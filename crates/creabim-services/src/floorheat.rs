@@ -44,6 +44,11 @@ pub struct Settings {
     /// floor's insulation layer (George 2026-11-27).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub radiators: Vec<ElementId>,
+    /// Those of them on an outlet of their own; the rest of a storey's
+    /// share one outlet, a branch running from one to the next (George
+    /// 2026-11-28: an outlet more only when added by hand).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub own_outlet: Vec<ElementId>,
     /// The radiators' supply and return, °C.
     pub radiator_supply_c: f64,
     pub radiator_return_c: f64,
@@ -65,6 +70,7 @@ impl Default for Settings {
             cabinet: Cabinet::Flush,
             mixing: false,
             radiators: vec![],
+            own_outlet: vec![],
             radiator_supply_c: crate::heating::HeatSettings::default().supply_c,
             radiator_return_c: crate::heating::HeatSettings::default().return_c,
             insulation: crate::pipeinsul::Product::default(),
@@ -976,9 +982,16 @@ pub struct RadiatorFeed {
     pub room: String,
     /// Its output at the radiators' temperatures, W.
     pub output_w: f64,
-    /// The way to it and back, m (as the crow flies × 1.2 each way).
+    /// The way to it and back, m (as the crow flies × 1.2 each way): from
+    /// the manifold, or on a shared outlet from the radiator before it.
     pub length: f64,
+    /// The pipe of that stretch, sized for it and the radiators after it
+    /// on the same outlet.
     pub pipe: Option<SizedPipe>,
+    /// It has an outlet of its own; else it is on the storey's shared one.
+    pub own: bool,
+    /// The stretch starts at the manifold (its outlet's first).
+    pub at_manifold: bool,
     /// What it is to give: its room's loss less what the floor and the
     /// other radiators give, W (George 2026-11-28: the floor short, the
     /// radiator larger).
@@ -1753,6 +1766,7 @@ fn manifold_designs(
             }
         }
         let mut radiators = vec![];
+        let mut spots: Vec<(glam::DVec2, f64)> = vec![];
         let dt = (s.radiator_supply_c - s.radiator_return_c).max(1.0);
         let fluid = crate::fluid::Fluid::water((s.radiator_supply_c + s.radiator_return_c) / 2.0);
         for &id in &s.radiators {
@@ -1792,6 +1806,8 @@ fn manifold_designs(
             let q = w / (fluid.rho * 4180.0 * dt) * 1000.0;
             let p = ob.to_plan(glam::DVec2::ZERO);
             let length = at.map_or(0.0, |m| 2.0 * 1.2 * m.distance(p));
+            let own = s.own_outlet.contains(&id);
+            spots.push((p, q));
             radiators.push(RadiatorFeed {
                 id,
                 room,
@@ -1802,6 +1818,8 @@ fn manifold_designs(
                     s.insulation,
                     s.radiator_supply_c,
                 ),
+                own,
+                at_manifold: true,
                 need_w: 0.0,
                 heater: creabim_core::objects::type_of(model, e)
                     .and_then(|t| t.catalogue.as_deref())
@@ -1809,15 +1827,42 @@ fn manifold_designs(
                 suggest: None,
             });
         }
-        let rad_flow: f64 = radiators
-            .iter()
-            .filter_map(|r| r.pipe.as_ref())
-            .map(|p| p.flow_ls)
-            .sum();
+        let rad_flow: f64 = spots.iter().map(|x| x.1).sum();
+        // the shared outlet: a branch from the manifold to the nearest
+        // radiator, on to the nearest of the rest, and so on; each
+        // stretch sized for what flows on past it
+        if let Some(mut from) = at {
+            let mut left: Vec<usize> = (0..radiators.len())
+                .filter(|&i| !radiators[i].own)
+                .collect();
+            let mut first = true;
+            while !left.is_empty() {
+                let k = (0..left.len())
+                    .min_by(|&a, &b| {
+                        from.distance(spots[left[a]].0)
+                            .total_cmp(&from.distance(spots[left[b]].0))
+                    })
+                    .unwrap_or(0);
+                let i = left.remove(k);
+                let q = spots[i].1 + left.iter().map(|&j| spots[j].1).sum::<f64>();
+                let r = &mut radiators[i];
+                r.length = 2.0 * 1.2 * from.distance(spots[i].0);
+                r.at_manifold = first;
+                r.pipe = insulated(
+                    size_pipe(dist, q, hs.vmax_branch, hs.rmax, s.radiator_supply_c),
+                    s.insulation,
+                    s.radiator_supply_c,
+                );
+                from = spots[i].0;
+                first = false;
+            }
+        }
+        let outlets = radiators.iter().filter(|r| r.own).count() as u32
+            + u32::from(radiators.iter().any(|r| !r.own));
         let config = ManifoldConfig {
             range: s.range.unwrap_or_else(|| Range::for_pipe(&maker)),
             loops,
-            extra: radiators.len() as u32,
+            extra: outlets,
             cabinet: s.cabinet,
             mixing: s.mixing,
         };
@@ -1968,21 +2013,44 @@ fn balance(
             });
         }
     }
-    for r in radiators {
+    let radiator = |label: String, id, flow_ls, dp_pipe_kpa| Circuit {
+        label,
+        id,
+        radiator: true,
+        flow_ls,
+        dp_pipe_kpa,
+        preset: None,
+        kv: None,
+        dp_valve_kpa: 0.0,
+        over_flowmeter: false,
+        index: false,
+        under: false,
+    };
+    let loss = |r: &RadiatorFeed| {
+        r.pipe
+            .as_ref()
+            .map_or(0.0, |p| p.r_pa_m * r.length * LOCAL_FACTOR / 1000.0)
+    };
+    for r in radiators.iter().filter(|r| r.own) {
         let Some(p) = &r.pipe else { continue };
-        c.push(Circuit {
-            label: r.room.clone(),
-            id: r.id,
-            radiator: true,
-            flow_ls: p.flow_ls,
-            dp_pipe_kpa: p.r_pa_m * r.length * LOCAL_FACTOR / 1000.0,
-            preset: None,
-            kv: None,
-            dp_valve_kpa: 0.0,
-            over_flowmeter: false,
-            index: false,
-            under: false,
-        });
+        c.push(radiator(r.room.clone(), r.id, p.flow_ls, loss(r)));
+    }
+    // the shared outlet: its flow the first stretch's, its loss the
+    // stretches' to the farthest radiator
+    let shared: Vec<&RadiatorFeed> = radiators.iter().filter(|r| !r.own).collect();
+    if let Some(first) = shared.iter().find(|r| r.at_manifold) {
+        let mut rooms: Vec<String> = vec![];
+        for r in &shared {
+            if !r.room.is_empty() && !rooms.contains(&r.room) {
+                rooms.push(r.room.clone());
+            }
+        }
+        c.push(radiator(
+            rooms.join(" + "),
+            first.id,
+            first.pipe.as_ref().map_or(0.0, |p| p.flow_ls),
+            shared.iter().map(|r| loss(r)).sum(),
+        ));
     }
     let presets = range.presets();
     let open = presets.iter().map(|p| p.1).fold(0.0, f64::max);
@@ -2147,7 +2215,7 @@ pub fn bill(d: &Design) -> Vec<BillLine> {
         if let Some(p) = &d.pipe {
             ends(&p.segment, 2.0 * m.config.loops as f64);
         }
-        for r in &m.radiators {
+        for r in m.radiators.iter().filter(|r| r.at_manifold) {
             if let Some(p) = &r.pipe {
                 ends(&p.pipe.segment, 2.0);
             }
@@ -2584,6 +2652,83 @@ mod tests {
         assert!(b.radiators_w > 0.0, "{b:?}");
         assert!((b.space_covered - (b.covered + b.radiators_w)).abs() < 1e-9);
         assert_eq!(b.ok, b.covered + b.radiators_w >= b.phi * 0.98);
+    }
+
+    #[test]
+    fn radiators_share_one_outlet_unless_given_their_own() {
+        use creabim_core::catalogue::radiators::{Panel, PanelKind};
+        use creabim_core::catalogue::ufhmanifold::{manifold, ManifoldConfig, Range};
+        use creabim_core::{Document, Element, Room, Transaction};
+        use glam::DVec2;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut r = Room::new(level, DVec2::new(2.5, 3.0));
+        r.number = "1.01".into();
+        r.ufh = Some(Underfloor {
+            spacing: 0.15,
+            loops: 1,
+            ..Underfloor::default()
+        });
+        doc.commit(Transaction::new("room").insert(Element::new("Kúpeľňa", ElementKind::Room(r))))
+            .unwrap();
+        let unit = manifold(&ManifoldConfig {
+            range: Range::for_pipe("HERZ"),
+            loops: 1,
+            extra: 1,
+            cabinet: Default::default(),
+            mixing: false,
+        });
+        let (tx, _) =
+            creabim_core::objects::place(doc.model(), &unit, level, DVec2::new(1.0, 1.0), 0.0);
+        doc.commit(tx).unwrap();
+        let p = Panel {
+            kind: PanelKind::ALL[2],
+            height: 600,
+            length: 800,
+        };
+        let mut rads = vec![];
+        for x in [3.0, 5.0, 7.0] {
+            let (tx, id) = creabim_core::objects::place(
+                doc.model(),
+                &p.object(),
+                level,
+                DVec2::new(x, 1.0),
+                0.0,
+            );
+            doc.commit(tx).unwrap();
+            rads.push(id);
+        }
+        let shared = Settings {
+            radiators: rads.clone(),
+            ..Settings::default()
+        };
+        let d = design(doc.model(), &heatloss::Opts::default(), &shared);
+        let m = &d.manifolds[0];
+        assert_eq!(m.config.extra, 1, "one outlet for all three");
+        let first: Vec<_> = m.radiators.iter().filter(|r| r.at_manifold).collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, rads[0], "the branch starts at the nearest");
+        // each stretch 2 m on from the last, both ways × 1.2
+        for r in &m.radiators[1..] {
+            assert!((r.length - 2.0 * 1.2 * 2.0).abs() < 1e-6, "{}", r.length);
+        }
+        // the first stretch carries all three radiators' flow
+        let flow = |r: &RadiatorFeed| r.pipe.as_ref().unwrap().flow_ls;
+        let all: f64 = m.radiators.iter().map(flow).sum::<f64>();
+        assert!(flow(first[0]) > flow(&m.radiators[2]) * 2.5 && flow(first[0]) < all);
+        assert_eq!(m.circuits.iter().filter(|c| c.radiator).count(), 1);
+        // one given an outlet of its own: two outlets
+        let own = Settings {
+            own_outlet: vec![rads[2]],
+            ..shared
+        };
+        let d = design(doc.model(), &heatloss::Opts::default(), &own);
+        let m = &d.manifolds[0];
+        assert_eq!(m.config.extra, 2);
+        assert_eq!(m.circuits.iter().filter(|c| c.radiator).count(), 2);
+        let last = m.radiators.iter().find(|r| r.id == rads[2]).unwrap();
+        assert!(last.own && last.at_manifold);
+        assert!((last.length - 2.0 * 1.2 * 6.0).abs() < 1e-6);
     }
 
     #[test]

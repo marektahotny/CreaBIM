@@ -1553,7 +1553,25 @@ fn manifold_ui(
                             s.radiators.push(e.id);
                         } else {
                             s.radiators.retain(|x| *x != e.id);
+                            s.own_outlet.retain(|x| *x != e.id);
                         }
+                    }
+                    // an outlet of its own only when asked for: the rest
+                    // share one (George 2026-11-28)
+                    if on {
+                        let mut own = s.own_outlet.contains(&e.id);
+                        if ui
+                            .checkbox(&mut own, t("own outlet"))
+                            .on_hover_text(t("Fed from an outlet of its own on the manifold; unticked, it is on the outlet the storey's radiators share, a branch from one to the next."))
+                            .changed()
+                        {
+                            if own {
+                                s.own_outlet.push(e.id);
+                            } else {
+                                s.own_outlet.retain(|x| *x != e.id);
+                            }
+                        }
+                        ui.separator();
                     }
                 }
             });
@@ -1574,7 +1592,7 @@ fn manifold_ui(
                 .suffix(" °C"),
         );
     });
-    ui.weak(t("Each pipe is its maker's: the loops the system board's (HERZ: plasthliník for underfloor heating, Wavin: PE-RT/EVOH), from the source to the manifold and to the radiators the maker's distribution pipe (HERZ PipeFix, Wavin Tigris K5), sized as the radiators' heating: 0.8 m/s on the main, 0.5 m/s to a radiator, 150 Pa/m. Radiators on the manifold are its extra outlets; their pipes run in the floor's insulation layer, insulated as heating pipes. The way to a radiator: as the crow flies × 1.2 until routes are drawn."));
+    ui.weak(t("Each pipe is its maker's: the loops the system board's (HERZ: plasthliník for underfloor heating, Wavin: PE-RT/EVOH), from the source to the manifold and to the radiators the maker's distribution pipe (HERZ PipeFix, Wavin Tigris K5), sized as the radiators' heating: 0.8 m/s on the main, 0.5 m/s to a radiator, 150 Pa/m. Radiators on the manifold share one of its outlets, a branch from one to the next (an outlet of their own when ticked); their pipes run in the floor's insulation layer, insulated as heating pipes. The way to a radiator: as the crow flies × 1.2 until routes are drawn."));
 }
 
 /// The balances (George 2026-11-28): of the whole underfloor heating,
