@@ -511,6 +511,132 @@ fn leaf_reach(
         .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
 }
 
+/// A length in decimetres as the office writes it: 600 mm "6", 450 mm
+/// "4,5".
+fn dm(mm: u32) -> String {
+    let v = mm as f64 / 100.0;
+    let t = format!("{v:.1}").replace('.', ",");
+    t.strip_suffix(",0").map_or(t.clone(), str::to_string)
+}
+
+/// The mark a radiator's valve of `kind` has in its label and the
+/// legend: TRV the thermostatic valve, RV the return valve.
+pub fn radiator_valve_mark(kind: &str) -> Option<&'static str> {
+    match kind {
+        "termostaticky" => Some("TRV"),
+        "spiatocka" => Some("RV"),
+        _ => None,
+    }
+}
+
+/// The valves at a radiator: on the heating pipes of its storey within
+/// its half length and 0,5 m of its middle; each with its mark, DN,
+/// product and presetting.
+pub fn radiator_valves(
+    model: &Model,
+    e: &creabim_core::Element,
+) -> Vec<(
+    &'static str,
+    u32,
+    Option<&'static creabim_services::herzvalves::HerzValve>,
+    Option<String>,
+)> {
+    use creabim_services::herzvalves;
+    let ElementKind::Object(ob) = &e.kind else {
+        return vec![];
+    };
+    let Some(h) = creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .and_then(creabim_core::catalogue::radiators::Heater::of_key)
+    else {
+        return vec![];
+    };
+    let len = match h {
+        creabim_core::catalogue::radiators::Heater::Panel(p) => p.length,
+        creabim_core::catalogue::radiators::Heater::Towel(t) => t.length,
+    } as f64
+        / 1000.0;
+    let at = ob.to_plan(glam::DVec2::ZERO);
+    let mut out: Vec<_> = model
+        .iter()
+        .filter_map(|v| {
+            let ElementKind::Valve(x) = &v.kind else {
+                return None;
+            };
+            let mark = radiator_valve_mark(&x.kind)?;
+            let ElementKind::Pipe(p) = &model.get(x.pipe)?.kind else {
+                return None;
+            };
+            if p.level != ob.level {
+                return None;
+            }
+            let q = p.start.lerp(p.end, x.t);
+            if glam::DVec2::new(q.x, q.y).distance(at) > len / 2.0 + 0.5 {
+                return None;
+            }
+            let dn = herzvalves::dn_for(p.outer_mm, p.inner_mm);
+            let product = match x.product.as_deref() {
+                Some("") => None,
+                Some(id) => herzvalves::by_id(id),
+                None => herzvalves::default_for(&x.kind, "ukur", dn),
+            };
+            Some((mark, dn, product, x.preset.clone()))
+        })
+        .collect();
+    // the return valve first, as the office writes it
+    out.sort_by_key(|v| v.0 != "RV");
+    out
+}
+
+/// A radiator's label: "KORALUX LINEAR CLASSIC-M 5/12,2" (width/height,
+/// dm) and under it its valves "RV10 (10 Otv.) - TRV10 (1)", each its
+/// DN and in brackets its presetting, "Otv." where wide open.
+fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
+    use creabim_core::catalogue::radiators::Heater;
+    if !matches!(e.kind, ElementKind::Object(_)) {
+        return None;
+    }
+    let h = creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .and_then(Heater::of_key)?;
+    let first = match h {
+        Heater::Panel(p) => format!(
+            "RADIK VK {} {}/{}",
+            p.kind.number(),
+            dm(p.length),
+            dm(p.height)
+        ),
+        Heater::Towel(t) => format!("KORALUX LINEAR CLASSIC-M {}/{}", dm(t.length), dm(t.height)),
+    };
+    let valves: Vec<String> = radiator_valves(model, e)
+        .into_iter()
+        .map(|(mark, dn, product, preset)| {
+            let dn = product.map_or(dn, |h| h.size_for(dn).dn);
+            match preset {
+                Some(p) => {
+                    let open = product.is_some_and(|h| {
+                        let pre = h.presets_of(h.size_for(dn));
+                        pre.iter()
+                            .max_by(|a, b| a.1.total_cmp(&b.1))
+                            .is_some_and(|m| m.0 == p)
+                    });
+                    if open {
+                        format!("{mark}{dn} ({p} Otv.)")
+                    } else {
+                        format!("{mark}{dn} ({p})")
+                    }
+                }
+                None => format!("{mark}{dn}"),
+            }
+        })
+        .collect();
+    Some(if valves.is_empty() {
+        first
+    } else {
+        format!("{first}\n{}", valves.join(" - "))
+    })
+}
+
 pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
     let Some(e) = model.get(id) else {
         return (String::new(), false);
@@ -561,6 +687,11 @@ pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
         {
             return (p.label(), true);
         }
+    }
+    // a radiator: its kind and size, its valves under it (George
+    // 2026-11-28, the rule for every radiator)
+    if let Some(t) = radiator_text(model, e) {
+        return (t, false);
     }
     match &e.kind {
         ElementKind::Opening(o) => (e.name.clone(), o.kind == OpeningKind::Door),
@@ -2308,6 +2439,17 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 };
                 let mut look = look_of(model, t.style, t.color);
                 look.leader_end = t.leader_end.or(look.leader_end);
+                // a radiator's label is its text alone on an opaque
+                // background, moved freely with no line back to the
+                // radiator (George 2026-11-28)
+                let radiator = !t.material
+                    && model
+                        .get(t.host)
+                        .is_some_and(|h| radiator_text(model, h).is_some());
+                if radiator {
+                    look.shape = TagShape::TextOnly;
+                    look.back = true;
+                }
                 let mm = view.scale / 1000.0;
                 // a door's or window's mark stands square to its wall, on
                 // a straight leader
@@ -2385,9 +2527,11 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 }
                 let at = centre + offset;
                 let anchor = match square {
+                    _ if radiator => at,
                     Some(_) => centre,
                     None => centre + t.end.unwrap_or(DVec2::ZERO),
                 };
+                let elbow = if radiator { None } else { elbow };
                 let radius = |text: &str| {
                     let o = tag_geometry(at, at, None, text, true, &look, mm).outline;
                     let (lo, hi) = o.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
@@ -2738,6 +2882,9 @@ pub struct TagGeometry {
     pub texts: Vec<(DVec2, String)>,
     /// The line across a split circle, between its two lines of text.
     pub divider: Option<(DVec2, DVec2)>,
+    /// The box filled white under text with no closed outline when its
+    /// look has a background (a radiator's label, George 2026-11-28).
+    pub patch: Option<Vec<DVec2>>,
 }
 
 /// Text height of tags and dimensions, paper mm.
@@ -2863,6 +3010,19 @@ pub fn tag_geometry(
             ],
             Some((at - DVec2::new(r, 0.0), at + DVec2::new(r, 0.0))),
         )
+    } else if rows.len() > 1 {
+        // rows one under another, each centred
+        let w = rows.iter().map(|r| look.width(r)).fold(0.0, f64::max);
+        let pitch = 1.5 * look.size * mm;
+        let top = (rows.len() - 1) as f64 * pitch / 2.0;
+        (
+            DVec2::new((w / 2.0 + 1.2 * k).max(2.2 * k) * mm, 2.2 * k * mm + top),
+            rows.iter()
+                .enumerate()
+                .map(|(i, r)| (at + DVec2::new(0.0, top - i as f64 * pitch), r.to_string()))
+                .collect(),
+            None,
+        )
     } else {
         (
             DVec2::new((look.width(text) / 2.0 + 1.2 * k).max(2.2 * k), 2.2 * k) * mm,
@@ -2911,7 +3071,9 @@ pub fn tag_geometry(
     if leader.len() < 2 {
         leader.clear();
     }
+    let patch = (look.back && !closed).then(|| tag_outline(TagShape::Box, at, half).0);
     TagGeometry {
+        patch,
         outline,
         closed,
         leader,
