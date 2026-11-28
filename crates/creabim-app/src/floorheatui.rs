@@ -114,6 +114,39 @@ impl CreaBimApp {
         );
     }
 
+    /// The manifolds standing in the model made the ones the design
+    /// picks once its circuits change (George 2026-11-28: 13 wanted, an
+    /// 11 placed): the same place, turn and main route, the new product.
+    fn sync_manifolds(&mut self, d: &floorheat::Design) {
+        let model = self.doc.model();
+        let mut tx = Transaction::new("Underfloor heating manifold updated");
+        let mut any = false;
+        for m in &d.manifolds {
+            let Some(e) = m.element.and_then(|id| model.get(id)) else {
+                continue;
+            };
+            let c = creabim_core::catalogue::ufhmanifold::manifold(&m.config);
+            let now = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.clone());
+            if now.as_deref() == Some(c.key.as_str()) {
+                continue;
+            }
+            let (add, type_id) = creabim_core::objects::add_to_model(model, &c);
+            tx.ops.extend(add.ops);
+            let mut after = e.clone();
+            after.name = c.name.clone();
+            after.of_type = Some(creabim_core::TypeRef::new(type_id));
+            tx = tx.replace(e.clone(), after);
+            any = true;
+        }
+        if any {
+            if let Err(err) = self.doc.commit(tx) {
+                self.status = format!("Couldn't do that: {err}");
+            } else {
+                self.status = crate::i18n::tr("Underfloor heating manifold updated");
+            }
+        }
+    }
+
     /// The window, while it is open.
     pub(super) fn floor_heat_window(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.floor_heat.clone() else {
@@ -131,6 +164,7 @@ impl CreaBimApp {
                 d
             }
         };
+        self.sync_manifolds(&d);
         let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
         let written = self.is_written(&found);
         let mut write_now = false;
@@ -140,6 +174,8 @@ impl CreaBimApp {
         let mut draw: Option<UfhZone> = None;
         // a manifold made to order, to place
         let mut place: Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig> = None;
+        // a radiator on the manifold made the size its room wants
+        let mut resize: Option<(ElementId, creabim_core::catalogue::radiators::Heater)> = None;
         // a room's underfloor heating to set (none takes it away)
         let mut set: Vec<(ElementId, Option<Underfloor>)> = vec![];
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -285,13 +321,56 @@ impl CreaBimApp {
                         t("No manifold stands in the model: the loops' way to it is not counted. Place one from the catalogue (Underfloor heating manifold)."),
                     );
                 }
+                // even the smallest presetting throttles too little: what helps
+                // (George 2026-11-28)
+                let mut split: Vec<(ElementId, u32)> = vec![];
+                for h in d.manifolds.iter().filter_map(|m| m.split.as_ref()) {
+                    let rooms: Vec<String> = h
+                        .rooms
+                        .iter()
+                        .map(|(_, n, a, b)| {
+                            t("{} from {} to {} loops")
+                                .replacen("{}", n, 1)
+                                .replacen("{}", &a.to_string(), 1)
+                                .replacen("{}", &b.to_string(), 1)
+                        })
+                        .collect();
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        format!(
+                            "{} {} kPa. {} {}. {} {} kPa.",
+                            t("Even the smallest presetting throttles too little: the index circuit loses"),
+                            num(h.from_kpa, 1),
+                            t("Split the longest loops into more:"),
+                            rooms.join(", "),
+                            t("The index circuit then loses"),
+                            num(h.to_kpa, 1),
+                        ),
+                    );
+                    if !h.solved {
+                        ui.weak(t("That alone is not enough: a radiator's own pipe or a loop that cannot be split further still sets the loss. Throttle it on the radiator's own valve (its presetting), or feed the radiators from a branch of their own."));
+                    }
+                    if ui.button(t("Split the loops as proposed")).clicked() {
+                        split.extend(h.rooms.iter().map(|(id, _, _, n)| (*id, *n)));
+                    }
+                }
+                for (id, n) in split {
+                    if let Some(x) = d.rooms.iter().find(|x| x.id == id) {
+                        let mut u = x.underfloor(None);
+                        u.loops = n;
+                        u.min_loops = Some(n);
+                        // the lines split evenly again
+                        u.split = None;
+                        set.push((id, Some(u)));
+                    }
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // step 1: the manifold and the pipes of each role
                     if !d.manifolds.is_empty() {
                         egui::CollapsingHeader::new(t("Manifold and pipes"))
                             .default_open(true)
                             .show(ui, |ui| {
-                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place);
+                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize);
                             });
                         ui.add_space(4.0);
                     }
@@ -661,6 +740,25 @@ impl CreaBimApp {
             self.start_ufh_zone(k);
             self.park(t(k.label()));
         }
+        if let Some((id, h)) = resize {
+            let c = match h {
+                creabim_core::catalogue::radiators::Heater::Panel(p) => p.object(),
+                creabim_core::catalogue::radiators::Heater::Towel(r) => r.object(),
+            };
+            let model = self.doc.model();
+            if let Some(before) = model.get(id).cloned() {
+                let (mut tx, type_id) = creabim_core::objects::add_to_model(model, &c);
+                tx.label = "Radiator resized".into();
+                let mut after = before.clone();
+                after.name = c.name.clone();
+                after.of_type = Some(creabim_core::TypeRef::new(type_id));
+                tx = tx.replace(before, after);
+                self.status = match self.doc.commit(tx) {
+                    Ok(_) => format!("{}: {}", t("Radiator resized"), c.name),
+                    Err(e) => format!("Couldn't do that: {e}"),
+                };
+            }
+        }
         if let Some(c) = place {
             let unit = creabim_core::catalogue::ufhmanifold::manifold(&c);
             self.status = format!(
@@ -990,6 +1088,7 @@ fn manifold_ui(
     d: &floorheat::Design,
     s: &mut floorheat::Settings,
     place: &mut Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig>,
+    resize: &mut Option<(ElementId, creabim_core::catalogue::radiators::Heater)>,
 ) {
     use creabim_core::catalogue::ufhmanifold::{Cabinet, Range};
     let t = crate::i18n::tr;
@@ -1197,6 +1296,61 @@ fn manifold_ui(
             .small()
             .weak(),
         );
+        // each radiator on it against what its room still wants of it:
+        // too small, the size that gives it (George 2026-11-28)
+        for r in &m.radiators {
+            let name = model.get(r.id).map_or(String::new(), |e| t(&e.name));
+            let short = r.output_w < r.need_w * 0.98;
+            ui.horizontal(|ui| {
+                let txt = format!(
+                    "{} {} {}: {} {} W, {} {} W",
+                    t("Radiator"),
+                    r.room,
+                    name,
+                    t("gives"),
+                    num(r.output_w, 0),
+                    t("the room wants of it (its loss less the floor's)"),
+                    num(r.need_w, 0)
+                );
+                if short {
+                    ui.colored_label(ui.visuals().warn_fg_color, txt);
+                } else {
+                    ui.label(txt);
+                }
+                match (short, r.suggest) {
+                    (true, Some(h)) => {
+                        if ui
+                            .button(format!("{} {}", t("Change to"), h.label()))
+                            .on_hover_text(format!(
+                                "{} {} W",
+                                t("gives at the radiators' temperatures"),
+                                num(
+                                    h.output_w(creabim_services::radiators::delta_t(
+                                        s.radiator_supply_c,
+                                        s.radiator_return_c,
+                                        d.rooms
+                                            .iter()
+                                            .find(|x| x.number == r.room)
+                                            .map_or(20.0, |x| x.ti)
+                                    )),
+                                    0
+                                )
+                            ))
+                            .clicked()
+                        {
+                            *resize = Some((r.id, h));
+                        }
+                    }
+                    (true, None) => {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("none of its kind is large enough: raise the radiators' temperatures or add a radiator"),
+                        );
+                    }
+                    _ => {}
+                }
+            });
+        }
         // the circuits balanced: presetting, flow on the flowmeter
         if !m.circuits.is_empty() {
             let cols = [

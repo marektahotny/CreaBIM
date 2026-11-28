@@ -14170,6 +14170,25 @@ impl eframe::App for CreaBimApp {
                 }
             }
         }
+        // for a shot: the wheel turned by "dy" points over "x,y" at frame
+        // 16 (`CREABIM_SHOT_SCROLL` = "x,y,dy"), to see what lies below
+        if let Ok(d) = std::env::var("CREABIM_SHOT_SCROLL") {
+            let v: Vec<f32> = d.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            let frame = ctx.cumulative_frame_nr();
+            if v.len() >= 3 && (14..=18).contains(&frame) {
+                raw_input
+                    .events
+                    .push(egui::Event::PointerMoved(egui::pos2(v[0], v[1])));
+                if frame == 16 {
+                    raw_input.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, v[2]),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+        }
         // for a shot: primary clicks at "x,y;x,y;…", one every 12 frames
         // from frame 14 (`CREABIM_SHOT_CLICKS`)
         if let Ok(d) = std::env::var("CREABIM_SHOT_CLICKS") {

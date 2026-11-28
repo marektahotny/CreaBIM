@@ -87,6 +87,39 @@ pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
     out
 }
 
+/// The open way `pts` along a room's wall moved `d` into the room
+/// `outline`.
+fn inward(pts: &[DVec2], d: f64, outline: &[DVec2]) -> Vec<DVec2> {
+    let left = offset(pts, d);
+    let probe = |q: &[DVec2]| {
+        q.windows(2)
+            .map(|w| (w[0] + w[1]) / 2.0)
+            .filter(|m| creabim_core::polygon::contains(outline, *m))
+            .count()
+    };
+    let right = offset(pts, -d);
+    if probe(&left) >= probe(&right) {
+        left
+    } else {
+        right
+    }
+}
+
+/// A strip pipes pass through: washed yellow under a dashed edge.
+fn band_items(out: &mut Vec<PlanItem>, id: ElementId, band: &[DVec2], mm: f64) {
+    if band.len() < 3 {
+        return;
+    }
+    out.push(PlanItem::Shade {
+        id,
+        points: band.to_vec(),
+        rgb: TRANSIT,
+    });
+    let mut ring = band.to_vec();
+    ring.push(band[0]);
+    strips(out, id, &ring, FIELD, Some((1.5, 1.0)), mm);
+}
+
 /// The point of the polyline `pts` nearest `p`, and how far along it, m.
 fn near_on(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
     let mut best = (pts.first().copied().unwrap_or(p), 0.0, f64::MAX);
@@ -483,6 +516,42 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             });
         }
     }
+    // the loops whose pipes pass through a heated room along its walls,
+    // and the strip they take there, yellow, its loops kept out of it
+    // (George 2026-11-28)
+    let mut passing: std::collections::HashMap<ElementId, Vec<(ElementId, usize)>> =
+        Default::default();
+    let mut walls: std::collections::HashMap<ElementId, Vec<DVec2>> = Default::default();
+    for x in design.rooms.iter().filter(|x| x.on) {
+        let Some(w) = x.route.as_ref() else { continue };
+        for (r, i0, i1) in &w.hug {
+            let Some(wall) = w.points.get(*i0..=*i1) else {
+                continue;
+            };
+            for j in 0..x.loops as usize {
+                passing.entry(*r).or_default().push((x.id, j));
+            }
+            let len = |q: &[DVec2]| q.windows(2).map(|v| v[0].distance(v[1])).sum::<f64>();
+            let e = walls.entry(*r).or_default();
+            if len(wall) > len(e) {
+                *e = wall.to_vec();
+            }
+        }
+    }
+    let gap = creabim_core::underfloor::EDGE / 2.0;
+    let pass_bands: std::collections::HashMap<ElementId, Vec<DVec2>> = rooms
+        .iter()
+        .filter_map(|(e, _, _, shape)| {
+            let wall = walls.get(&e.id)?;
+            let n = passing.get(&e.id).map_or(0, |v| v.len());
+            let depth = gap + (2 * n) as f64 * PITCH;
+            let mut band = wall.clone();
+            let mut inner = inward(wall, depth, &shape.outline);
+            inner.reverse();
+            band.extend(inner);
+            Some((e.id, band))
+        })
+        .collect();
     // each room's coils laid once, for its feeds and its loops
     let coils: std::collections::HashMap<ElementId, Vec<creabim_core::underfloor::Spiral>> = rooms
         .iter()
@@ -493,9 +562,10 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 .find(|x| x.id == e.id)
                 .and_then(|x| x.route.as_ref())
                 .and_then(|w| w.points.last().copied());
+            let extra: Vec<Vec<DVec2>> = pass_bands.get(&e.id).cloned().into_iter().collect();
             (
                 e.id,
-                creabim_core::underfloor::loops_from(&shape.outline, u, from),
+                creabim_core::underfloor::loops_banded(&shape.outline, u, from, &extra),
             )
         })
         .collect();
@@ -538,6 +608,30 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
     // the outlet of each loop: facing the manifold its left is the pipes'
     // right as they leave it
     let outlet = |room: ElementId, j: usize| order.len() - slot_of(room, j);
+    // the strips the pipes to a room's farther loops run in, yellow, its
+    // loops keeping out of them (George 2026-11-28): under the pipes
+    for (e, _, u, shape) in &rooms {
+        let from = design
+            .rooms
+            .iter()
+            .find(|x| x.id == e.id)
+            .and_then(|x| x.route.as_ref())
+            .and_then(|w| w.points.last().copied());
+        for band in creabim_core::underfloor::transit_bands(&shape.outline, u, from) {
+            band_items(&mut out, e.id, &band, mm);
+        }
+        if let Some(band) = pass_bands.get(&e.id) {
+            band_items(&mut out, e.id, band, mm);
+        }
+    }
+    // the loops passing each room, in their order in the bundle
+    for v in passing.values_mut() {
+        v.sort_by_key(|(r, j)| slot_of(*r, *j));
+    }
+    let outlines: std::collections::HashMap<ElementId, &Vec<DVec2>> = rooms
+        .iter()
+        .map(|(e, _, _, s)| (e.id, &s.outline))
+        .collect();
     // each loop's supply and return from the manifold, side by side
     let mut outlets: Vec<(ElementId, DVec2, usize)> = vec![];
     let mut rets: Vec<(ElementId, usize, Vec<DVec2>)> = vec![];
@@ -562,12 +656,56 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             // to the loop's ends, the last step straight onto them
             // along the way side by side, the last steps square onto
             // the loop's end
-            let along = |end: DVec2, d: f64| {
-                let c = tidy(&square(&w.points, end));
-                let body = &c[..c.len().saturating_sub(1)];
-                let o = offset(body, d);
-                square(&o, end)
+            // along the way side by side; through a heated room on the
+            // way along its wall in its lane; into its own room and along
+            // its wall to the loop when it is farther in
+            let build = |end: DVec2, d: f64, lane: Option<&[DVec2]>, second: bool| {
+                let pts = &w.points;
+                let mut out: Vec<DVec2> = vec![];
+                let push = |out: &mut Vec<DVec2>, part: Vec<DVec2>| {
+                    if part.is_empty() {
+                        return;
+                    }
+                    if out.is_empty() {
+                        *out = part;
+                    } else {
+                        let mut p = square(out, part[0]);
+                        p.extend(part.into_iter().skip(1));
+                        *out = p;
+                    }
+                };
+                let mut hugs = w.hug.clone();
+                hugs.sort_by_key(|h| h.1);
+                let mut k = 0usize;
+                for (r, i0, i1) in hugs {
+                    if i0 < k || i1 >= pts.len() {
+                        continue;
+                    }
+                    if i0 > k {
+                        push(&mut out, offset(&tidy(&pts[k..=i0]), d));
+                    }
+                    let m = passing
+                        .get(&r)
+                        .and_then(|v| v.iter().position(|o| *o == (e.id, j)))
+                        .unwrap_or(0);
+                    let depth = gap + (2 * m + usize::from(second)) as f64 * PITCH + PITCH / 2.0;
+                    match outlines.get(&r) {
+                        Some(o) => push(&mut out, inward(&pts[i0..=i1], depth, o)),
+                        None => push(&mut out, pts[i0..=i1].to_vec()),
+                    }
+                    k = i1;
+                }
+                if k + 1 < pts.len() {
+                    push(&mut out, offset(&tidy(&pts[k..]), d));
+                } else if out.is_empty() {
+                    push(&mut out, pts.to_vec());
+                }
+                if let Some(l) = lane {
+                    push(&mut out, l.to_vec());
+                }
+                tidy(&square(&out, end))
             };
+            let along = |end: DVec2, d: f64, second: bool| build(end, d, None, second);
             // the return outermost on the side it peels off to, so that a
             // spiral off it crosses no other pipe
             let right = w.peel.1 < 0.0;
@@ -576,8 +714,15 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             } else {
                 (off, off + PITCH)
             };
-            let sup = along(*a, so);
-            let ret = along(*b, ro);
+            // into the room, then along its wall in its own lane to the
+            // loop (George 2026-11-28)
+            let (sup, ret) = match &sp.feed {
+                Some([la, lb]) if !la.is_empty() && !lb.is_empty() => (
+                    build(*a, so, Some(la), right),
+                    build(*b, ro, Some(lb), !right),
+                ),
+                _ => (along(*a, so, right), along(*b, ro, !right)),
+            };
             // the outlet's number at the manifold, between its two pipes
             if let (Some(p), Some(q)) = (sup.first(), ret.first()) {
                 let u = sup
@@ -710,8 +855,27 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             c.extend(offset(&tail, d).into_iter().skip(1));
             tidy(&square(&c[..c.len().saturating_sub(1)], end))
         };
-        let l_in = lead(p0, a, PITCH / 2.0);
-        let l_out = lead(p1, b, -PITCH / 2.0);
+        // in through the doorway, then along the wall in the coil's lanes
+        let lane_lead = |from: DVec2, lane: &[DVec2], end: DVec2, d: f64| {
+            let mut c = vec![from];
+            c.extend(offset(&tail, d).into_iter().skip(1));
+            let mut p = square(&tidy(&c), lane[0]);
+            p.extend(lane.iter().skip(1).copied());
+            tidy(&square(&p, end))
+        };
+        let (l_in, l_out) = match &coil.feed {
+            Some([la, lb]) if !la.is_empty() && !lb.is_empty() => (
+                lane_lead(p0, la, a, PITCH / 2.0),
+                lane_lead(p1, lb, b, -PITCH / 2.0),
+            ),
+            _ => (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0)),
+        };
+        // the strip its leads run in, yellow
+        for band in
+            creabim_core::underfloor::transit_bands(&shape.outline, &u, w.points.last().copied())
+        {
+            band_items(&mut out, x.id, &band, mm);
+        }
         let cut = cut_at(&rets[k].2, run - PITCH, run + PITCH);
         rets[k].2 = cut.0;
         rets.push((sp.host, j, cut.1));
@@ -797,6 +961,12 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             strips(&mut out, e.id, &ring, FIELD, Some((1.5, 1.0)), mm);
         }
     }
+    // all its outlets: the loops' and the radiators' on it
+    let circuits = design
+        .manifolds
+        .iter()
+        .find(|m| m.level == level)
+        .map_or(circuits, |m| (m.config.needed() as usize).max(circuits));
     let look = TextLook {
         size: TEXT,
         ..Default::default()
