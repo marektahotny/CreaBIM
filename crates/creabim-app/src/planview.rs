@@ -7450,6 +7450,10 @@ pub fn draw_item_with(
             } else if pts.len() > 1 {
                 painter.add(egui::Shape::line(pts, Stroke::new(1.2, ink)));
             }
+            if let Some(b) = &g.patch {
+                let b: Vec<Pos2> = b.iter().map(|p| xf.to_screen(*p)).collect();
+                painter.add(egui::Shape::convex_polygon(b, Color32::WHITE, Stroke::NONE));
+            }
             if let Some((p, q)) = g.divider {
                 painter.line_segment([xf.to_screen(p), xf.to_screen(q)], Stroke::new(1.0, ink));
             }

@@ -405,6 +405,9 @@ pub const HERZ_VALVES: &[HerzValve] = &[
             },
         ],
     },
+    // the kv of each presetting, turns open, by HERZ's data sheet
+    // 3923/3924, issue 0625, p. 4 "HERZ-RL-5 Table for Pre-Setting, kv-
+    // and Zeta Values", the straight model (George 2026-11-28)
     HerzValve {
         id: "HZ-RL5",
         kind: "spiatocka",
@@ -417,18 +420,131 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 dn: 10,
                 code: "1 3923 00",
                 kvs: 1.4,
-                presets: &[],
+                presets: &[
+                    ("0,25", 0.05),
+                    ("0,5", 0.12),
+                    ("0,75", 0.17),
+                    ("1", 0.23),
+                    ("2", 0.44),
+                    ("3", 0.55),
+                    ("4", 0.72),
+                    ("5", 0.95),
+                    ("6", 1.12),
+                    ("7", 1.19),
+                    ("8", 1.21),
+                    ("9", 1.27),
+                    ("10", 1.4),
+                ],
             },
             HerzSize {
                 dn: 15,
                 code: "1 3923 01",
                 kvs: 1.5,
-                presets: &[],
+                presets: &[
+                    ("0,25", 0.05),
+                    ("0,5", 0.12),
+                    ("0,75", 0.17),
+                    ("1", 0.23),
+                    ("2", 0.44),
+                    ("3", 0.6),
+                    ("4", 0.8),
+                    ("5", 1.0),
+                    ("6", 1.16),
+                    ("7", 1.26),
+                    ("8", 1.32),
+                    ("9", 1.38),
+                    ("10", 1.5),
+                ],
             },
             HerzSize {
                 dn: 20,
                 code: "1 3923 02",
                 kvs: 1.65,
+                presets: &[
+                    ("0,25", 0.05),
+                    ("0,5", 0.12),
+                    ("0,75", 0.17),
+                    ("1", 0.23),
+                    ("2", 0.44),
+                    ("3", 0.6),
+                    ("4", 0.8),
+                    ("5", 1.0),
+                    ("6", 1.3),
+                    ("7", 1.34),
+                    ("8", 1.47),
+                    ("9", 1.55),
+                    ("10", 1.65),
+                ],
+            },
+        ],
+    },
+    // IMI Heimeier, the second maker to choose (George 2026-11-28): the
+    // V-exact II thermostatic valve, presettings 1–8 at xp 2 K, the same
+    // for DN 10/15/20 (technical sheet 1210-32.483 10.2014, p. 6), Kvs
+    // 0,86 (p. 8); the Regulux return valve, Kvs 1,31 (4200-32.483 CS
+    // 10.2014, p. 6): its kv by turns is given only in a diagram, so it
+    // is taken wide open
+    HerzValve {
+        id: "HM-VEXACT2",
+        kind: "termostaticky",
+        name: "IMI Heimeier V-exact II termostatický ventil priamy, s prednastavením",
+        cat: "3712",
+        media: &["ukur"],
+        presets: &[
+            ("1", 0.049),
+            ("2", 0.09),
+            ("3", 0.15),
+            ("4", 0.265),
+            ("5", 0.33),
+            ("6", 0.47),
+            ("7", 0.59),
+            ("8", 0.67),
+        ],
+        sizes: &[
+            HerzSize {
+                dn: 10,
+                code: "3712-01.000",
+                kvs: 0.86,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 15,
+                code: "3712-02.000",
+                kvs: 0.86,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 20,
+                code: "3712-03.000",
+                kvs: 0.86,
+                presets: &[],
+            },
+        ],
+    },
+    HerzValve {
+        id: "HM-REGULUX",
+        kind: "spiatocka",
+        name: "IMI Heimeier Regulux ventil do spiatočky priamy",
+        cat: "0352",
+        media: &["ukur"],
+        presets: &[],
+        sizes: &[
+            HerzSize {
+                dn: 10,
+                code: "0352-01.000",
+                kvs: 1.31,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 15,
+                code: "0352-02.000",
+                kvs: 1.31,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 20,
+                code: "0352-03.000",
+                kvs: 1.31,
                 presets: &[],
             },
         ],
@@ -616,6 +732,7 @@ pub fn by_id(id: &str) -> Option<&'static HerzValve> {
 pub fn default_for(kind: &str, medium: &str, dn: u32) -> Option<&'static HerzValve> {
     let pick = match (kind, medium) {
         ("termostaticky", "ukur") => Some("HZ-TS98V"),
+        ("spiatocka", "ukur") => Some("HZ-RL5"),
         ("vyvazovaci", "ukur" | "chlad") if dn <= 20 => Some("HZ-STROMAX-MS"),
         ("vyvazovaci", "ukur" | "chlad") => Some("HZ-STROMAX-4217GM"),
         _ => None,

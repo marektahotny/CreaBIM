@@ -89,7 +89,7 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
             None => found.push((r.id, 1)),
         }
     }
-    found
+    let mut out: Vec<(String, String)> = found
         .into_iter()
         .map(|(id, n)| {
             let name = model.get(id).map(|t| t.name.clone()).unwrap_or_default();
@@ -100,7 +100,23 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                 .unwrap_or_else(|| format!("{n}x"));
             (lead, name)
         })
-        .collect()
+        .collect();
+    // the radiators' valves by the marks their labels use, TRV and RV
+    // (George 2026-11-28), each product once
+    if matches!(trade, None | Some(Trade::Heating)) {
+        for e in model.iter() {
+            for (mark, dn, product, _) in crate::annotate::radiator_valves(model, e) {
+                let name = match product {
+                    Some(h) => format!("{} ({})", h.name, h.size_for(dn).code),
+                    None => format!("{mark} DN {dn}"),
+                };
+                if !out.iter().any(|o| o.0 == mark && o.1 == name) {
+                    out.push((mark.to_string(), name));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The site plan's objects with a legend line of their own (see
