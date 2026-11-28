@@ -1393,7 +1393,7 @@ fn manifold_ui(
                     name,
                     t("gives"),
                     num(r.output_w, 0),
-                    t("the room wants of it (its loss less the floor's)"),
+                    t("the room wants of it (its share of the loss less the floor's)"),
                     num(r.need_w, 0)
                 );
                 if short {

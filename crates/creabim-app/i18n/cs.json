@@ -9277,7 +9277,7 @@
  "Pipes passing through insulated": "Procházející potrubí izolované",
  "Underfloor heating manifold updated": "Rozdělovač podlahového vytápění aktualizován",
  "gives": "dává",
- "the room wants of it (its loss less the floor's)": "místnost od něj chce (ztráta mínus podlaha)",
+ "the room wants of it (its share of the loss less the floor's)": "místnost od něj chce (jeho podíl ze ztráty mínus podlaha)",
  "Change to": "Změnit na",
  "gives at the radiators' temperatures": "dává při teplotách radiátorů",
  "none of its kind is large enough: raise the radiators' temperatures or add a radiator": "žádný tohoto druhu nestačí: zvyšte teploty radiátorů nebo přidejte radiátor",

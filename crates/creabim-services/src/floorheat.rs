@@ -1685,12 +1685,19 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
                 continue;
             };
             let floor = if x.on { x.covered } else { 0.0 };
-            let others: f64 = all
+            // what the floor leaves, shared among the room's radiators by
+            // what each gives (George 2026-11-28: two where one fell short)
+            let all_w: f64 = all
                 .iter()
-                .filter(|g| g.room == f.room && g.id != f.id)
+                .filter(|g| g.room == f.room)
                 .map(|g| g.output_w)
                 .sum();
-            f.need_w = (x.phi - floor - others).max(0.0);
+            let share = if all_w > 0.0 {
+                f.output_w / all_w
+            } else {
+                1.0 / all.iter().filter(|g| g.room == f.room).count().max(1) as f64
+            };
+            f.need_w = (x.phi - floor).max(0.0) * share;
             if f.output_w >= f.need_w * 0.98 {
                 continue;
             }
@@ -1831,7 +1838,10 @@ fn manifold_designs(
         // the shared outlet: a branch from the manifold to the nearest
         // radiator, on to the nearest of the rest, and so on; each
         // stretch sized for what flows on past it
-        if let Some(mut from) = at {
+        // with no manifold placed yet, from the first of them (the way to
+        // the manifold unknown)
+        let start = at.or_else(|| radiators.iter().position(|r| !r.own).map(|i| spots[i].0));
+        if let Some(mut from) = start {
             let mut left: Vec<usize> = (0..radiators.len())
                 .filter(|&i| !radiators[i].own)
                 .collect();
@@ -2101,7 +2111,10 @@ fn balance(
             x.preset = Some(preset);
             x.kv = Some(kv);
             x.dp_valve_kpa = crate::herzvalves::dp_kpa(q, kv);
-            x.under = kv_req < min * 0.95;
+            // a radiator's branch is throttled further on the radiator's
+            // own valve (its presetting): it never asks the loops to be
+            // split (George 2026-11-28)
+            x.under = !x.radiator && kv_req < min * 0.95;
         }
     }
     (c, dp)
@@ -2717,6 +2730,10 @@ mod tests {
         let all: f64 = m.radiators.iter().map(flow).sum::<f64>();
         assert!(flow(first[0]) > flow(&m.radiators[2]) * 2.5 && flow(first[0]) < all);
         assert_eq!(m.circuits.iter().filter(|c| c.radiator).count(), 1);
+        // a radiator's branch is throttled on its own valve, never by
+        // splitting the loops
+        assert!(m.circuits.iter().all(|c| !(c.radiator && c.under)));
+        assert!(m.split.is_none() || m.circuits.iter().any(|c| !c.radiator && c.under));
         // one given an outlet of its own: two outlets
         let own = Settings {
             own_outlet: vec![rads[2]],
