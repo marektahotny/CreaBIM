@@ -37,6 +37,11 @@ pub struct Underfloor {
     /// the one on the shortest way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub door: Option<crate::ElementId>,
+    /// At least this many loops, set by hand (or from the design's hint
+    /// when the smallest presetting throttles too little): shorter loops
+    /// lose less, so the index circuit's loss comes down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_loops: Option<u32>,
     /// How far the coil keeps off the walls, m, as the system board's maker
     /// asks; none keeps [`EDGE`]. Set from the design, not stored.
     #[serde(skip)]
@@ -63,6 +68,7 @@ impl Default for Underfloor {
             zones: vec![],
             split: None,
             door: None,
+            min_loops: None,
             wall: None,
         }
     }

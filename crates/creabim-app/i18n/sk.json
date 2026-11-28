@@ -9275,5 +9275,17 @@
  "click from the manifold along the corridor where the connecting pipes go; Enter finishes it.": "klikajte od rozdeľovača po chodbe, kadiaľ vedú pripojovacie potrubia; Enter ju ukončí.",
  "Main route ({} points): click from the manifold along the corridor where the connecting pipes go. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.": "Hlavná trasa ({} bodov): klikajte od rozdeľovača po chodbe, kadiaľ vedú pripojovacie potrubia. Enter, pravé tlačidlo alebo dvojklik ju ukončí. Backspace vráti bod, Esc zruší.",
  "Pipes passing through insulated": "Prechádzajúce potrubia izolované",
- "Underfloor heating manifold updated": "Rozdeľovač podlahového vykurovania aktualizovaný"
+ "Underfloor heating manifold updated": "Rozdeľovač podlahového vykurovania aktualizovaný",
+ "gives": "dáva",
+ "the room wants of it (its loss less the floor's)": "izba od neho chce (strata mínus podlaha)",
+ "Change to": "Zmeniť na",
+ "gives at the radiators' temperatures": "dáva pri teplotách radiátorov",
+ "none of its kind is large enough: raise the radiators' temperatures or add a radiator": "žiadny tohto druhu nestačí: zvýšte teploty radiátorov alebo pridajte radiátor",
+ "Radiator resized": "Radiátor zmenený",
+ "Even the smallest presetting throttles too little: the index circuit loses": "Ani najmenšie prednastavenie neškrtí dosť: rozhodujúci okruh má stratu",
+ "Split the longest loops into more:": "Rozdeľte najdlhšie okruhy na viac:",
+ "{} from {} to {} loops": "{} z {} na {} okruhy",
+ "The index circuit then loses": "Rozhodujúci okruh potom stratí",
+ "That alone is not enough: a radiator's own pipe or a loop that cannot be split further still sets the loss. Throttle it on the radiator's own valve (its presetting), or feed the radiators from a branch of their own.": "To samo nestačí: stratu stále určuje potrubie radiátora alebo okruh, ktorý sa už ďalej deliť nedá. Priškrťte ho na ventile radiátora (jeho prednastavením) alebo napojte radiátory samostatnou vetvou.",
+ "Split the loops as proposed": "Rozdeliť okruhy podľa návrhu"
 }

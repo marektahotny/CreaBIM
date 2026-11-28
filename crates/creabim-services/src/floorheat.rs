@@ -934,6 +934,14 @@ pub struct RadiatorFeed {
     /// The way to it and back, m (as the crow flies × 1.2 each way).
     pub length: f64,
     pub pipe: Option<SizedPipe>,
+    /// What it is to give: its room's loss less what the floor and the
+    /// other radiators give, W (George 2026-11-28: the floor short, the
+    /// radiator larger).
+    pub need_w: f64,
+    /// It as it stands, and the smallest of its kind and height that
+    /// gives what it is to give, when it does not.
+    pub heater: Option<creabim_core::catalogue::radiators::Heater>,
+    pub suggest: Option<creabim_core::catalogue::radiators::Heater>,
 }
 
 /// The numbers of the rooms objects stand in.
@@ -974,6 +982,24 @@ pub struct ManifoldDesign {
     /// valve wide open, kPa.
     pub circuits: Vec<Circuit>,
     pub dp_kpa: f64,
+    /// When even the smallest presetting throttles too little: the rooms
+    /// whose loops to split so the index circuit loses less.
+    pub split: Option<SplitHint>,
+}
+
+/// What brings the index circuit's loss down so the smallest presetting
+/// of every other circuit is enough (George 2026-11-28): the rooms with
+/// the longest loops laid in more of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitHint {
+    /// The rooms, their numbers, their loops now and those proposed.
+    pub rooms: Vec<(ElementId, String, u32, u32)>,
+    /// The index circuit's loss before and after, kPa.
+    pub from_kpa: f64,
+    pub to_kpa: f64,
+    /// Every circuit then throttles enough (else a radiator's own pipe, or
+    /// a loop that cannot be split further, still sets the loss).
+    pub solved: bool,
 }
 
 impl Design {
@@ -1318,6 +1344,7 @@ fn one(
     let loops = ((coil + 2.0 * feed) / MAX_LOOP_M)
         .ceil()
         .max(by_flow)
+        .max(own.and_then(|u| u.min_loops).unwrap_or(1) as f64)
         .max(1.0) as u32;
     let loop_len = coil / loops as f64 + 2.0 * feed;
     let flow_ls = flow_all / loops as f64;
@@ -1523,6 +1550,7 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
         out.critical_kpa = out.critical_kpa.max(x.dp_kpa);
         out.loops += x.loops;
     }
+    out.pipe = Some(pipe.clone());
     out.manifolds = manifold_designs(model, s, &out, &placed);
     // the radiators on the manifold (a bathroom's ladder) cover the
     // room's loss with its floor (George 2026-11-28)
@@ -1562,6 +1590,48 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
             .fold(0.0, f64::max);
         out.manifolds = manifold_designs(model, s, &out, &placed);
     }
+    // each radiator on a manifold: what its room still wants of it, and
+    // a larger one of its kind when it gives less
+    for m in out.manifolds.iter_mut() {
+        let all = m.radiators.clone();
+        for f in m.radiators.iter_mut() {
+            let Some(x) = out
+                .rooms
+                .iter()
+                .find(|x| !f.room.is_empty() && x.number == f.room)
+            else {
+                continue;
+            };
+            let floor = if x.on { x.covered } else { 0.0 };
+            let others: f64 = all
+                .iter()
+                .filter(|g| g.room == f.room && g.id != f.id)
+                .map(|g| g.output_w)
+                .sum();
+            f.need_w = (x.phi - floor - others).max(0.0);
+            if f.output_w >= f.need_w * 0.98 {
+                continue;
+            }
+            let dt = crate::radiators::delta_t(s.radiator_supply_c, s.radiator_return_c, x.ti);
+            use creabim_core::catalogue::radiators::Heater;
+            f.suggest = match f.heater {
+                Some(Heater::Towel(_)) => creabim_core::catalogue::towels::TowelRail::all()
+                    .into_iter()
+                    .find(|t| t.output_w(dt) >= f.need_w)
+                    .map(Heater::Towel),
+                Some(Heater::Panel(p)) => crate::radiators::pick(
+                    f.need_w,
+                    dt,
+                    &crate::radiators::Settings {
+                        height: p.height,
+                        ..Default::default()
+                    },
+                )
+                .map(Heater::Panel),
+                None => None,
+            };
+        }
+    }
     open_spaces(model, &rooms, &mut out.rooms);
     // the worst manifold's index circuit, its valves wide open, and the
     // rest of the way to the source
@@ -1571,7 +1641,6 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
         .map(|m| m.dp_kpa)
         .fold(out.critical_kpa, f64::max);
     out.head_kpa = (worst + MANIFOLD_KPA) * 1.1;
-    out.pipe = Some(pipe);
     out
 }
 
@@ -1664,6 +1733,11 @@ fn manifold_designs(
                     s.insulation,
                     s.radiator_supply_c,
                 ),
+                need_w: 0.0,
+                heater: creabim_core::objects::type_of(model, e)
+                    .and_then(|t| t.catalogue.as_deref())
+                    .and_then(creabim_core::catalogue::radiators::Heater::of_key),
+                suggest: None,
             });
         }
         let rad_flow: f64 = radiators
@@ -1680,6 +1754,7 @@ fn manifold_designs(
         };
         let total = flow + rad_flow;
         let (circuits, dp_kpa) = balance(model, d, level, &radiators, config.range);
+        let split = split_hint(d, &circuits, dp_kpa, config.range);
         let temp = if rad_flow > 0.0 {
             s.radiator_supply_c
         } else {
@@ -1700,9 +1775,90 @@ fn manifold_designs(
             ),
             circuits,
             dp_kpa,
+            split,
         });
     }
     out
+}
+
+/// The loops to split when a circuit's smallest presetting throttles too
+/// little: the index loss each such circuit can take with its valve at the
+/// smallest presetting is the target; every room whose loop, its valve wide
+/// open, loses more is laid in the fewest more loops (the same flow split
+/// among them, each shorter) that lose no more than that.
+fn split_hint(d: &Design, c: &[Circuit], dp: f64, range: Range) -> Option<SplitHint> {
+    if !c.iter().any(|x| x.under) {
+        return None;
+    }
+    let pipe = d.pipe.as_ref()?;
+    let presets = range.presets();
+    let min = presets.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let open = presets.iter().map(|p| p.1).fold(0.0, f64::max);
+    if !(min.is_finite() && open > 0.0) {
+        return None;
+    }
+    let valve = |q_ls: f64, kv: f64| crate::herzvalves::dp_kpa(q_ls * 3.6, kv);
+    let target = c
+        .iter()
+        .filter(|x| x.under)
+        .map(|x| x.dp_pipe_kpa + valve(x.flow_ls, min))
+        .fold(f64::INFINITY, f64::min);
+    let mut rooms = vec![];
+    let mut worst: f64 = 0.0;
+    let mut solved = true;
+    let mut seen: Vec<ElementId> = vec![];
+    for x in c {
+        let wide = x.dp_pipe_kpa + valve(x.flow_ls, open);
+        if wide <= target + 1e-9 || x.under {
+            if !x.under {
+                worst = worst.max(wide);
+            }
+            continue;
+        }
+        let room = (!x.radiator)
+            .then(|| d.rooms.iter().find(|r| r.id == x.id && r.on))
+            .flatten();
+        let Some(r) = room else {
+            solved = false;
+            worst = worst.max(wide);
+            continue;
+        };
+        if seen.contains(&r.id) {
+            continue;
+        }
+        seen.push(r.id);
+        let flow_all = r.flow_ls * r.loops as f64;
+        // a return spiral it hosts stays on the loop whatever the split
+        let spiral: f64 = d
+            .rooms
+            .iter()
+            .filter_map(|o| o.spiral.as_ref())
+            .filter(|p| p.host == r.id)
+            .map(|p| p.length)
+            .sum();
+        let coil = (r.loop_len - 2.0 * r.feed - spiral).max(0.0) * r.loops as f64;
+        let at = |n: u32| {
+            let f = flow_all / n as f64;
+            loop_loss(pipe, f, coil / n as f64 + 2.0 * r.feed + spiral) + valve(f, open)
+        };
+        match (r.loops + 1..=r.loops + 8).find(|&n| at(n) <= target + 1e-9) {
+            Some(n) => {
+                worst = worst.max(at(n));
+                rooms.push((r.id, r.number.clone(), r.loops, n));
+            }
+            None => {
+                solved = false;
+                worst = worst.max(at(r.loops + 8));
+                rooms.push((r.id, r.number.clone(), r.loops, r.loops + 8));
+            }
+        }
+    }
+    (!rooms.is_empty()).then_some(SplitHint {
+        rooms,
+        from_kpa: dp,
+        to_kpa: worst,
+        solved,
+    })
 }
 
 /// A manifold's circuits balanced (STN EN 1264-4, the maker's sheet):

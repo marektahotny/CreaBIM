@@ -9275,5 +9275,17 @@
  "click from the manifold along the corridor where the connecting pipes go; Enter finishes it.": "klikejte od rozdělovače po chodbě, kudy vedou připojovací potrubí; Enter ji ukončí.",
  "Main route ({} points): click from the manifold along the corridor where the connecting pipes go. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.": "Hlavní trasa ({} bodů): klikejte od rozdělovače po chodbě, kudy vedou připojovací potrubí. Enter, pravé tlačítko nebo dvojklik ji ukončí. Backspace vrátí bod, Esc zruší.",
  "Pipes passing through insulated": "Procházející potrubí izolované",
- "Underfloor heating manifold updated": "Rozdělovač podlahového vytápění aktualizován"
+ "Underfloor heating manifold updated": "Rozdělovač podlahového vytápění aktualizován",
+ "gives": "dává",
+ "the room wants of it (its loss less the floor's)": "místnost od něj chce (ztráta mínus podlaha)",
+ "Change to": "Změnit na",
+ "gives at the radiators' temperatures": "dává při teplotách radiátorů",
+ "none of its kind is large enough: raise the radiators' temperatures or add a radiator": "žádný tohoto druhu nestačí: zvyšte teploty radiátorů nebo přidejte radiátor",
+ "Radiator resized": "Radiátor změněn",
+ "Even the smallest presetting throttles too little: the index circuit loses": "Ani nejmenší přednastavení neškrtí dost: rozhodující okruh má ztrátu",
+ "Split the longest loops into more:": "Rozdělte nejdelší okruhy na více:",
+ "{} from {} to {} loops": "{} z {} na {} okruhy",
+ "The index circuit then loses": "Rozhodující okruh pak ztratí",
+ "That alone is not enough: a radiator's own pipe or a loop that cannot be split further still sets the loss. Throttle it on the radiator's own valve (its presetting), or feed the radiators from a branch of their own.": "To samo nestačí: ztrátu stále určuje potrubí radiátoru nebo okruh, který už dále dělit nelze. Přiškrťte ho na ventilu radiátoru (jeho přednastavením) nebo napojte radiátory samostatnou větví.",
+ "Split the loops as proposed": "Rozdělit okruhy podle návrhu"
 }
