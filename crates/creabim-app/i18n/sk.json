@@ -9274,5 +9274,6 @@
  "Sketch with a polyline from the manifold where the connecting pipes go, mostly along the corridor. It is not printed; edit it like a line and the pipes follow it.": "Načrtnite lomenou čiarou od rozdeľovača, kadiaľ vedú pripojovacie potrubia, hlavne chodbou. Netlačí sa; upravuje sa ako čiara (pri vybranom rozdeľovači) a potrubia sa jej vždy prispôsobia.",
  "click from the manifold along the corridor where the connecting pipes go; Enter finishes it.": "klikajte od rozdeľovača po chodbe, kadiaľ vedú pripojovacie potrubia; Enter ju ukončí.",
  "Main route ({} points): click from the manifold along the corridor where the connecting pipes go. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.": "Hlavná trasa ({} bodov): klikajte od rozdeľovača po chodbe, kadiaľ vedú pripojovacie potrubia. Enter, pravé tlačidlo alebo dvojklik ju ukončí. Backspace vráti bod, Esc zruší.",
- "Pipes passing through insulated": "Prechádzajúce potrubia izolované"
+ "Pipes passing through insulated": "Prechádzajúce potrubia izolované",
+ "Underfloor heating manifold updated": "Rozdeľovač podlahového vykurovania aktualizovaný"
 }

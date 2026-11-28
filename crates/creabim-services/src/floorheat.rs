@@ -1040,6 +1040,8 @@ pub struct Feeds {
     /// storey's rooms with their outlines.
     pub main: Vec<glam::DVec2>,
     pub rooms: Vec<(ElementId, Vec<glam::DVec2>)>,
+    /// The storey's rooms with underfloor heating.
+    pub heated: Vec<ElementId>,
 }
 
 /// The ways from each storey's manifold.
@@ -1076,6 +1078,14 @@ fn feeds(model: &Model, rooms: &[heatloss::RoomAt]) -> Vec<Feeds> {
             at: ob.to_plan(glam::DVec2::ZERO),
             doors: crate::ufhroute::doors(model, ob.level, &on),
             main: ob.route.clone(),
+            heated: rooms
+                .iter()
+                .filter(|r| {
+                    r.level == ob.level
+                        && matches!(&r.e.kind, ElementKind::Room(x) if x.ufh.is_some())
+                })
+                .map(|r| r.e.id)
+                .collect(),
             rooms: on,
         });
     }
@@ -1287,7 +1297,7 @@ fn one(
         if f.main.len() >= 2 {
             // along the main route drawn (George 2026-11-28)
             crate::ufhroute::along(
-                &f.main, f.at, f.from, &f.doors, &f.rooms, f.start, hl.id, by,
+                &f.main, f.at, f.from, &f.doors, &f.rooms, f.start, hl.id, by, &f.heated,
             )
         } else {
             crate::ufhroute::route(&f.doors, f.start, f.from, hl.id, by)

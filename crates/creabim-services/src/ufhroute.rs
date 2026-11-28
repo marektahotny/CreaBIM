@@ -41,6 +41,11 @@ pub struct Route {
     pub peel: (f64, f64),
     /// The point it leaves the main route at.
     pub peel_at: DVec2,
+    /// Where it runs along the walls of a heated room it passes through:
+    /// the room and its points' first and last index there (George
+    /// 2026-11-28: by the wall, in a yellow strip the room's loops keep
+    /// out of, never across them).
+    pub hug: Vec<(ElementId, usize, usize)>,
 }
 
 /// The doorways of a storey with the rooms either side (`rooms` the
@@ -204,6 +209,116 @@ fn on_line(line: &[DVec2], p: DVec2) -> (DVec2, f64, usize) {
     (best.0, best.1, best.2)
 }
 
+/// `points` through the room `o` along its walls from where it comes in
+/// to where it goes out, the shorter way round; the new points and the
+/// indices of the way in and out. None when it does not pass through.
+fn hug(points: &[DVec2], o: &[DVec2]) -> Option<(Vec<DVec2>, usize, usize)> {
+    let inside = |p: DVec2| polygon::contains(o, p);
+    // the outline's crossings along the way, by how far along
+    let mut cross: Vec<(f64, usize, DVec2)> = vec![];
+    for (i, w) in points.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let r = b - a;
+        let n = o.len();
+        for k in 0..n {
+            let (p, q) = (o[k], o[(k + 1) % n]);
+            let e = q - p;
+            let den = r.perp_dot(e);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let t = (p - a).perp_dot(e) / den;
+            let v = (p - a).perp_dot(r) / den;
+            if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&v) {
+                cross.push((i as f64 + t, i, a + r * t));
+            }
+        }
+    }
+    cross.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (first, last) = (cross.first()?, cross.last()?);
+    if last.0 - first.0 < 1e-6 {
+        return None;
+    }
+    // it must really pass through
+    let mid = {
+        let s = (first.0 + last.0) / 2.0;
+        let i = (s.floor() as usize).min(points.len() - 2);
+        points[i].lerp(points[i + 1], s - i as f64)
+    };
+    if !inside(mid) {
+        return None;
+    }
+    // the way round the outline from one to the other
+    let n = o.len();
+    let lens: Vec<f64> = (0..n).map(|k| o[k].distance(o[(k + 1) % n])).collect();
+    let per: f64 = lens.iter().sum();
+    let param = |p: DVec2| {
+        let mut best = (f64::MAX, 0.0);
+        let mut run = 0.0;
+        for k in 0..n {
+            let (a, b) = (o[k], o[(k + 1) % n]);
+            let d = b - a;
+            let t = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            let q = a + d * t;
+            if q.distance(p) < best.0 {
+                best = (q.distance(p), run + lens[k] * t);
+            }
+            run += lens[k];
+        }
+        best.1
+    };
+    let (s0, s1) = (param(first.2), param(last.2));
+    let fwd = (s1 - s0).rem_euclid(per);
+    let (dir, len) = if fwd <= per - fwd {
+        (1.0, fwd)
+    } else {
+        (-1.0, per - fwd)
+    };
+    let corner_at = |s: f64| -> usize {
+        let mut s = s.rem_euclid(per);
+        #[allow(clippy::needless_range_loop)]
+        for k in 0..n {
+            if s < lens[k] {
+                return k;
+            }
+            s -= lens[k];
+        }
+        n - 1
+    };
+    let mut wall = vec![first.2];
+    let mut s = 0.0;
+    let mut k = corner_at(s0 + dir * 1e-6);
+    while s < len {
+        // to the end of this edge, that way
+        let start_of = |k: usize| lens[..k].iter().sum::<f64>();
+        let here = (s0 + dir * s).rem_euclid(per);
+        let to_end = if dir > 0.0 {
+            start_of(k) + lens[k] - here
+        } else {
+            here - start_of(k)
+        };
+        let to_end = if to_end < 0.0 { to_end + per } else { to_end };
+        if s + to_end >= len - 1e-9 {
+            break;
+        }
+        s += to_end;
+        let c = if dir > 0.0 { o[(k + 1) % n] } else { o[k] };
+        wall.push(c);
+        k = if dir > 0.0 {
+            (k + 1) % n
+        } else {
+            (k + n - 1) % n
+        };
+    }
+    wall.push(last.2);
+    let mut out: Vec<DVec2> = points[..=first.1].to_vec();
+    let i0 = out.len();
+    out.extend(&wall);
+    let i1 = out.len() - 1;
+    out.extend_from_slice(&points[last.1 + 1..]);
+    Some((out, i0, i1))
+}
+
 /// The way from `from` along the main route `main` drawn by hand (George
 /// 2026-11-28: the connecting pipes along the corridor), off it at its
 /// point nearest the room's connection doorway and in through it; into a
@@ -220,6 +335,7 @@ pub fn along(
     start: ElementId,
     to: ElementId,
     by: Option<ElementId>,
+    heated: &[ElementId],
 ) -> Option<Route> {
     if main.len() < 2 {
         return None;
@@ -321,6 +437,22 @@ pub fn along(
         }
     }
     points.dedup_by(|a, b| a.distance(*b) < 1e-6);
+    // through a heated room on the way: along its walls instead
+    for (id, o) in rooms {
+        if *id == to || o.len() < 3 || !heated.contains(id) {
+            continue;
+        }
+        if let Some((pts, i0, i1)) = hug(&points, o) {
+            // the ones after it moved on by what it put in
+            let delta = pts.len() as isize - points.len() as isize;
+            for h in out.hug.iter_mut().filter(|h| h.1 >= i0) {
+                h.1 = (h.1 as isize + delta) as usize;
+                h.2 = (h.2 as isize + delta) as usize;
+            }
+            points = pts;
+            out.hug.push((*id, i0, i1));
+        }
+    }
     // the doorways it crosses and the rooms it passes through
     let room_at = |p: DVec2| {
         rooms
@@ -417,8 +549,8 @@ mod tests {
         let doors = vec![door(0.0, 3.5, 0.2, h, l), door(2.0, 7.5, -0.2, h, r)];
         let main = vec![DVec2::new(1.0, 9.8), DVec2::new(1.0, 0.5)];
         let at = DVec2::new(1.0, 10.0);
-        let wl = along(&main, at, main[0], &doors, &rooms, h, l, None).unwrap();
-        let wr = along(&main, at, main[0], &doors, &rooms, h, r, None).unwrap();
+        let wl = along(&main, at, main[0], &doors, &rooms, h, l, None, &[]).unwrap();
+        let wr = along(&main, at, main[0], &doors, &rooms, h, r, None, &[]).unwrap();
         // going south, east is the left
         assert_eq!(wr.peel.1, 1.0);
         assert_eq!(wl.peel.1, -1.0);

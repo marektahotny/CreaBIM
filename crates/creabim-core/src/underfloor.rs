@@ -428,6 +428,10 @@ pub struct Spiral {
     /// More pieces of it: where an edge zone cuts it, and the edge zone's
     /// own; `true` for the supply.
     pub more: Vec<(Vec<DVec2>, bool)>,
+    /// Its supply's and return's way in the room from where the pipes come
+    /// in to its ends, along the walls through the yellow transit strip
+    /// (George 2026-11-28); none when it starts right there.
+    pub feed: Option<[Vec<DVec2>; 2]>,
 }
 
 impl Spiral {
@@ -466,10 +470,23 @@ pub fn spiral_by(
     let o: Vec<DVec2> = (0..n).map(|i| outline[(i + start) % n]).collect();
     let mut rings: Vec<Vec<DVec2>> = vec![];
     let mut current = o.clone();
+    let mut raster: Option<Raster> = None;
     for j in 0..400 {
         let d = |a: DVec2, b: DVec2| dist(a, b, j);
         let ring = match inset_ring_by(&current, &d) {
             Some(r) => Some(r),
+            None if rectilinear(&o) => {
+                // the narrower part filled (round a unit along a wall,
+                // George 2026-11-28): the rings go on round what is left
+                // of the whole field, its part the last ring ended in
+                let d = {
+                    let mut v: Vec<f64> = (0..n).map(|i| dist(o[i], o[(i + 1) % n], j)).collect();
+                    v.sort_by(|a, b| a.total_cmp(b));
+                    v[v.len() / 2]
+                };
+                let near = rings.last().map(|r| r[r.len() - 1]);
+                raster.get_or_insert_with(|| Raster::of(&o)).ring(d, near)
+            }
             None => {
                 // the narrower part filled: on round the largest convex
                 // part it still has room in
@@ -536,6 +553,261 @@ pub fn spiral_by(
         supply,
         ret,
         more: vec![],
+        feed: None,
+    }
+}
+
+/// A room's outline drawn a centimetre off square (a plaster's step
+/// taken out) made square, so its parts can be cut square: each edge
+/// along the axis it nearly runs along.
+fn squared(poly: Vec<DVec2>) -> Vec<DVec2> {
+    let n = poly.len();
+    if n < 4 || !rectilinear(&poly) {
+        return poly;
+    }
+    let mut out = poly.clone();
+    for i in 0..n {
+        let (a, b) = (out[i], out[(i + 1) % n]);
+        let d = b - a;
+        if i + 1 == n {
+            break;
+        }
+        if d.y.abs() <= d.x.abs() {
+            out[i + 1].y = a.y;
+        } else {
+            out[i + 1].x = a.x;
+        }
+    }
+    // the last edge back to the first point along its axis too
+    let (a, b) = (out[n - 1], out[0]);
+    let d = b - a;
+    if d.y.abs() <= d.x.abs() {
+        out[n - 1].y = b.y;
+    } else {
+        out[n - 1].x = b.x;
+    }
+    if rectilinear(&out) {
+        clean(out)
+    } else {
+        poly
+    }
+}
+
+/// Its edges all along the axes (a few millimetres off still are).
+fn rectilinear(poly: &[DVec2]) -> bool {
+    (0..poly.len()).all(|i| {
+        let d = poly[(i + 1) % poly.len()] - poly[i];
+        d.x.abs() < 0.011 || d.y.abs() < 0.011
+    })
+}
+
+/// A square field on a centimetre grid with each cell's distance to its
+/// edge (the farther of the two axes', as a mitred inset takes it): the
+/// rings inside it at any distance, whatever its shape (an arm of it
+/// closing leaves the rest to go on round).
+struct Raster {
+    lo: DVec2,
+    w: usize,
+    h: usize,
+    /// Each cell's distance in cells to the nearest cell outside.
+    dist: Vec<u32>,
+    /// The field's own coordinates, to snap a ring's onto.
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+}
+
+const CELL: f64 = 0.01;
+
+impl Raster {
+    fn of(poly: &[DVec2]) -> Raster {
+        let lo = poly.iter().fold(DVec2::splat(f64::MAX), |a, p| a.min(*p));
+        let hi = poly.iter().fold(DVec2::splat(f64::MIN), |a, p| a.max(*p));
+        let w = ((hi.x - lo.x) / CELL).round().max(1.0) as usize;
+        let h = ((hi.y - lo.y) / CELL).round().max(1.0) as usize;
+        let mut dist = vec![0u32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let c = lo + DVec2::new((x as f64 + 0.5) * CELL, (y as f64 + 0.5) * CELL);
+                if crate::polygon::contains(poly, c) {
+                    dist[y * w + x] = u32::MAX / 2;
+                }
+            }
+        }
+        // the chessboard distance, two passes
+        let at = |d: &Vec<u32>, x: isize, y: isize| -> u32 {
+            if x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+                0
+            } else {
+                d[y as usize * w + x as usize]
+            }
+        };
+        for y in 0..h as isize {
+            for x in 0..w as isize {
+                let i = y as usize * w + x as usize;
+                if dist[i] == 0 {
+                    continue;
+                }
+                let m = [(-1, -1), (0, -1), (1, -1), (-1, 0)]
+                    .iter()
+                    .map(|(dx, dy)| at(&dist, x + dx, y + dy))
+                    .min()
+                    .unwrap_or(0);
+                dist[i] = dist[i].min(m + 1);
+            }
+        }
+        for y in (0..h as isize).rev() {
+            for x in (0..w as isize).rev() {
+                let i = y as usize * w + x as usize;
+                if dist[i] == 0 {
+                    continue;
+                }
+                let m = [(1, 1), (0, 1), (-1, 1), (1, 0)]
+                    .iter()
+                    .map(|(dx, dy)| at(&dist, x + dx, y + dy))
+                    .min()
+                    .unwrap_or(0);
+                dist[i] = dist[i].min(m + 1);
+            }
+        }
+        Raster {
+            lo,
+            w,
+            h,
+            dist,
+            xs: poly.iter().map(|p| p.x).collect(),
+            ys: poly.iter().map(|p| p.y).collect(),
+        }
+    }
+
+    /// The ring `d` in from the field's edge round its part nearest
+    /// `near` (else its largest), none once nothing is left.
+    fn ring(&self, d: f64, near: Option<DVec2>) -> Option<Vec<DVec2>> {
+        let k = (d / CELL).round() as u32;
+        let inside = |x: usize, y: usize| self.dist[y * self.w + x] > k;
+        // its parts
+        let mut part = vec![usize::MAX; self.w * self.h];
+        let mut parts: Vec<Vec<usize>> = vec![];
+        for start in 0..self.w * self.h {
+            if part[start] != usize::MAX || !inside(start % self.w, start / self.w) {
+                continue;
+            }
+            let id = parts.len();
+            let mut cells = vec![];
+            let mut stack = vec![start];
+            part[start] = id;
+            while let Some(i) = stack.pop() {
+                cells.push(i);
+                let (x, y) = (i % self.w, i / self.w);
+                let mut push = |nx: usize, ny: usize| {
+                    let j = ny * self.w + nx;
+                    if part[j] == usize::MAX && inside(nx, ny) {
+                        part[j] = id;
+                        stack.push(j);
+                    }
+                };
+                if x > 0 {
+                    push(x - 1, y);
+                }
+                if x + 1 < self.w {
+                    push(x + 1, y);
+                }
+                if y > 0 {
+                    push(x, y - 1);
+                }
+                if y + 1 < self.h {
+                    push(x, y + 1);
+                }
+            }
+            parts.push(cells);
+        }
+        let centre = |i: usize| {
+            self.lo
+                + DVec2::new(
+                    ((i % self.w) as f64 + 0.5) * CELL,
+                    ((i / self.w) as f64 + 0.5) * CELL,
+                )
+        };
+        let pick = match near {
+            Some(p) => (0..parts.len()).min_by(|a, b| {
+                let m = |k: usize| {
+                    parts[k]
+                        .iter()
+                        .map(|i| centre(*i).distance_squared(p))
+                        .fold(f64::MAX, f64::min)
+                };
+                m(*a).total_cmp(&m(*b))
+            }),
+            None => (0..parts.len()).max_by_key(|k| parts[*k].len()),
+        }?;
+        // a part too small for a ring of its own
+        if parts[pick].len() < 9 {
+            return None;
+        }
+        // its outline: the cells' edges with no cell of it beyond,
+        // linked head to tail (counter-clockwise round it)
+        let mine = |x: isize, y: isize| {
+            x >= 0
+                && y >= 0
+                && (x as usize) < self.w
+                && (y as usize) < self.h
+                && part[y as usize * self.w + x as usize] == pick
+        };
+        let mut next: std::collections::HashMap<(isize, isize), (isize, isize)> =
+            Default::default();
+        for i in &parts[pick] {
+            let (x, y) = ((i % self.w) as isize, (i / self.w) as isize);
+            if !mine(x, y - 1) {
+                next.insert((x, y), (x + 1, y));
+            }
+            if !mine(x + 1, y) {
+                next.insert((x + 1, y), (x + 1, y + 1));
+            }
+            if !mine(x, y + 1) {
+                next.insert((x + 1, y + 1), (x, y + 1));
+            }
+            if !mine(x - 1, y) {
+                next.insert((x, y + 1), (x, y));
+            }
+        }
+        // the outer loop: the one through its lowest corner
+        let first = *next.keys().min_by_key(|(x, y)| (*y, *x))?;
+        let mut pts = vec![first];
+        let mut at = first;
+        for _ in 0..next.len() + 1 {
+            let n = *next.get(&at)?;
+            if n == first {
+                break;
+            }
+            pts.push(n);
+            at = n;
+        }
+        // only its corners
+        let m = pts.len();
+        let corners: Vec<(isize, isize)> = (0..m)
+            .filter(|&i| {
+                let (p, c, q) = (pts[(i + m - 1) % m], pts[i], pts[(i + 1) % m]);
+                (c.0 - p.0) * (q.1 - c.1) != (c.1 - p.1) * (q.0 - c.0)
+            })
+            .map(|i| pts[i])
+            .collect();
+        // on the grid's edge lines, the cells' borders the ring's own
+        // line: snapped onto the field's line moved in by d
+        let snap = |v: f64, own: &[f64]| {
+            own.iter()
+                .flat_map(|c| [c + d, c - d])
+                .filter(|c| (c - v).abs() <= 1.5 * CELL)
+                .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+                .unwrap_or(v)
+        };
+        let ring: Vec<DVec2> = corners
+            .iter()
+            .map(|(x, y)| {
+                let p = self.lo + DVec2::new(*x as f64 * CELL, *y as f64 * CELL);
+                DVec2::new(snap(p.x, &self.xs), snap(p.y, &self.ys))
+            })
+            .collect();
+        let ring = clean(ring);
+        (ring.len() >= 4).then_some(ring)
     }
 }
 
@@ -669,6 +941,7 @@ fn meander_at(outline: &[DVec2], t: f64, edge: f64, first: f64) -> Spiral {
         supply,
         ret,
         more: vec![],
+        feed: None,
     }
 }
 
@@ -731,6 +1004,7 @@ pub fn double_meander(outline: &[DVec2], t: f64, edge: f64) -> Spiral {
         supply,
         ret,
         more: vec![],
+        feed: None,
     }
 }
 
@@ -1005,8 +1279,19 @@ pub fn loops(outline: &[DVec2], u: &Underfloor) -> Vec<Spiral> {
 /// The loops, each spiral setting out from its corner nearest `from`
 /// (where the pipes come in from the manifold).
 pub fn loops_from(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec<Spiral> {
+    loops_banded(outline, u, from, &[])
+}
+
+/// The loops, kept out of `bands` too: the yellow strips other rooms'
+/// pipes pass through it in along its walls (George 2026-11-28).
+pub fn loops_banded(
+    outline: &[DVec2],
+    u: &Underfloor,
+    from: Option<DVec2>,
+    bands: &[Vec<DVec2>],
+) -> Vec<Spiral> {
     let edge = u.wall.filter(|w| *w > 0.0).unwrap_or(EDGE);
-    let tidied = tidy(outline, 0.05);
+    let tidied = squared(tidy(outline, 0.05));
     let strips = split_zones(&tidied, u.loops.max(1) as usize, u.split.as_ref());
     // the holes along the walls (under kitchen units) taken off the field
     // the coil is laid in, so it goes round them as one pipe
@@ -1038,8 +1323,41 @@ pub fn loops_from(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec
             f
         })
         .collect();
+    // the pipes to each loop along the walls, their strip carved off the
+    // loops they pass (George 2026-11-28)
+    let plan = from.and_then(|f| lanes(&tidied, &strips, f, edge));
+    let all_bands: Vec<Vec<DVec2>> = plan
+        .iter()
+        .flat_map(|p| p.bands.iter().cloned())
+        .chain(bands.iter().cloned())
+        .collect();
+    let strips: Vec<Vec<DVec2>> = match all_bands.is_empty() {
+        false => strips
+            .iter()
+            .map(|z| {
+                let cut: Vec<Vec<DVec2>> = all_bands
+                    .iter()
+                    .filter_map(|b| clip_box(b, z))
+                    .filter(|b| crate::polygon::signed_area2(b).abs() > 1e-4)
+                    .collect();
+                if cut.is_empty() {
+                    return z.clone();
+                }
+                let refs: Vec<&[DVec2]> = cut.iter().map(|c| &c[..]).collect();
+                square_less(z, &refs)
+                    .filter(|r| r.len() >= 3)
+                    .unwrap_or_else(|| z.clone())
+            })
+            .collect(),
+        true => strips,
+    };
+    let target = |part: &[DVec2]| {
+        let k = strips.iter().position(|s| s.as_slice() == part);
+        k.and_then(|k| plan.as_ref().and_then(|p| p.ends.get(k).copied().flatten()))
+            .or(from)
+    };
     let corner = |part: &[DVec2]| {
-        from.map_or(0, |f| {
+        target(part).map_or(0, |f| {
             (0..part.len())
                 .min_by(|a, b| part[*a].distance(f).total_cmp(&part[*b].distance(f)))
                 .unwrap_or(0)
@@ -1112,6 +1430,7 @@ pub fn loops_from(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec
                 ret: coil.ret,
                 length,
                 more: vec![],
+                feed: None,
             };
         }
         let mut all = Spiral::default();
@@ -1153,7 +1472,7 @@ pub fn loops_from(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec
                             return Some(sp);
                         }
                     }
-                    loop_with_edges(z, &marked, u.spacing, edge, from, &lay)
+                    loop_with_edges(z, &marked, u.spacing, edge, target(z), &lay)
                 })
                 .collect()
         })
@@ -1210,8 +1529,228 @@ pub fn loops_from(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec
             sp.more.push((m.ret, false));
         }
     }
+    if let Some(pl) = &plan {
+        for (sp, f) in out.iter_mut().zip(&pl.feeds) {
+            sp.feed = f.clone();
+        }
+    }
     out.retain(|s| s.pieces().next().is_some());
     out
+}
+
+/// The pipes side by side in the floor, m (heatplan draws them so).
+pub const PIPE_PITCH: f64 = 0.05;
+
+/// The pipes' ways in a room from where they come in to each loop:
+/// along the walls, the loops' farthest nearest the wall; the strips
+/// they run in (yellow) and where each loop sets out.
+struct LanePlan {
+    bands: Vec<Vec<DVec2>>,
+    ends: Vec<Option<DVec2>>,
+    feeds: Vec<Option<[Vec<DVec2>; 2]>>,
+}
+
+/// The yellow strips the pipes to a room's loops run in along its walls
+/// (George 2026-11-28: the loops keep out of them).
+pub fn transit_bands(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec<Vec<DVec2>> {
+    let edge = u.wall.filter(|w| *w > 0.0).unwrap_or(EDGE);
+    let tidied = squared(tidy(outline, 0.05));
+    let strips = split_zones(&tidied, u.loops.max(1) as usize, u.split.as_ref());
+    from.and_then(|f| lanes(&tidied, &strips, f, edge))
+        .map(|p| p.bands)
+        .unwrap_or_default()
+}
+
+fn lanes(outline: &[DVec2], strips: &[Vec<DVec2>], from: DVec2, edge: f64) -> Option<LanePlan> {
+    if outline.len() < 3 || !rectilinear(outline) {
+        return None;
+    }
+    let mut o = outline.to_vec();
+    if crate::polygon::signed_area2(&o) < 0.0 {
+        o.reverse();
+    }
+    let n = o.len();
+    let lens: Vec<f64> = (0..n).map(|i| o[i].distance(o[(i + 1) % n])).collect();
+    let per: f64 = lens.iter().sum();
+    let at = |s: f64| -> (DVec2, DVec2, usize) {
+        let mut s = s.rem_euclid(per);
+        for i in 0..n {
+            if s <= lens[i] || i == n - 1 {
+                let u = (o[(i + 1) % n] - o[i]).normalize_or_zero();
+                return (o[i] + u * s.min(lens[i]), u.perp(), i);
+            }
+            s -= lens[i];
+        }
+        (o[0], DVec2::ZERO, 0)
+    };
+    // where they come in: the wall nearest
+    let mut s0 = 0.0;
+    let mut best = f64::MAX;
+    let mut run = 0.0;
+    for i in 0..n {
+        let (a, b) = (o[i], o[(i + 1) % n]);
+        let d = b - a;
+        let t = ((from - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        let q = a + d * t;
+        if q.distance(from) < best {
+            best = q.distance(from);
+            s0 = run + lens[i] * t;
+        }
+        run += lens[i];
+    }
+    let strip_at = |s: f64| {
+        let (p, nrm, _) = at(s);
+        let q = p + nrm * (edge / 2.0).max(0.03);
+        strips.iter().position(|z| crate::polygon::contains(z, q))
+    };
+    let k0 = strip_at(s0)?;
+    let step = 0.02;
+    let steps = (per / step) as usize;
+    // each loop's way along the walls: how far and which way round
+    let mut walks: Vec<Option<(f64, f64)>> = vec![None; strips.len()];
+    #[allow(clippy::needless_range_loop)]
+    for k in 0..strips.len() {
+        let mut found: Vec<(f64, f64)> = vec![];
+        for dir in [1.0, -1.0] {
+            for i in 1..steps {
+                let s = s0 + dir * step * i as f64;
+                if k == k0 {
+                    // its own: on to the room's corner or out of its strip
+                    let (_, _, e) = at(s);
+                    let (_, _, e0) = at(s - dir * step);
+                    if e != e0 || strip_at(s) != Some(k0) {
+                        found.push((dir, step * (i - 1) as f64));
+                        break;
+                    }
+                } else if strip_at(s) == Some(k) {
+                    // its edge exactly, short of the strip
+                    let (mut lo, mut hi) = (step * (i - 1) as f64, step * i as f64);
+                    for _ in 0..20 {
+                        let m = (lo + hi) / 2.0;
+                        if strip_at(s0 + dir * m) == Some(k) {
+                            hi = m;
+                        } else {
+                            lo = m;
+                        }
+                    }
+                    found.push((dir, lo));
+                    break;
+                }
+            }
+        }
+        walks[k] = found
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|w| k != k0 || w.1 > 0.6);
+    }
+    // the lanes: the farthest nearest the wall, each pair side by side
+    let gap = edge / 2.0;
+    let mut bands = vec![];
+    let mut feeds: Vec<Option<[Vec<DVec2>; 2]>> = vec![None; strips.len()];
+    let mut ends: Vec<Option<DVec2>> = vec![None; strips.len()];
+    for dir in [1.0, -1.0] {
+        let mut mine: Vec<(usize, f64)> = walks
+            .iter()
+            .enumerate()
+            .filter_map(|(k, w)| w.filter(|w| w.0 == dir).map(|w| (k, w.1)))
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        mine.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let path = |len: f64| -> Vec<DVec2> {
+            let mut pts = vec![at(s0).0];
+            let mut s = 0.0;
+            // the corners on the way
+            while s < len {
+                let next = {
+                    let (_, _, e) = at(s0 + dir * s);
+                    let mut t = s;
+                    loop {
+                        t += step / 4.0;
+                        if t >= len || at(s0 + dir * t).2 != e {
+                            break t.min(len);
+                        }
+                    }
+                };
+                if next < len {
+                    // the corner itself
+                    let (_, _, e) = at(s0 + dir * s);
+                    let c = if dir > 0.0 { o[(e + 1) % n] } else { o[e] };
+                    pts.push(c);
+                }
+                s = next;
+            }
+            pts.push(at(s0 + dir * len).0);
+            pts.dedup_by(|a, b| a.distance(*b) < 1e-6);
+            pts
+        };
+        // in from the wall on the room's side: left going round anti-
+        // clockwise, right the other way
+        let inward = |pts: &[DVec2], d: f64| offset_open(pts, d * dir);
+        for (m, (k, len)) in mine.iter().enumerate() {
+            let p = path(*len);
+            let a = inward(&p, gap + (2 * m) as f64 * PIPE_PITCH);
+            let b = inward(&p, gap + (2 * m + 1) as f64 * PIPE_PITCH);
+            ends[*k] = b.last().copied();
+            feeds[*k] = Some([a, b]);
+        }
+        let depth = gap + (2 * mine.len()) as f64 * PIPE_PITCH;
+        let wall = path(mine[0].1);
+        let mut band = wall.clone();
+        let mut inner = inward(&wall, depth);
+        inner.reverse();
+        band.extend(inner);
+        bands.push(band);
+    }
+    Some(LanePlan { bands, ends, feeds })
+}
+
+/// The open polyline `pts` moved `d` to its left, each corner mitred.
+fn offset_open(pts: &[DVec2], d: f64) -> Vec<DVec2> {
+    let n = pts.len();
+    if n < 2 {
+        return pts.to_vec();
+    }
+    let dir = |i: usize| (pts[i + 1] - pts[i]).normalize_or_zero();
+    (0..n)
+        .map(|i| {
+            let a = if i > 0 { dir(i - 1) } else { dir(0) };
+            let b = if i + 1 < n { dir(i) } else { dir(n - 2) };
+            let m = (a.perp() + b.perp()).normalize_or_zero();
+            let c = m.dot(b.perp()).max(0.3);
+            pts[i] + m * d / c
+        })
+        .collect()
+}
+
+/// `poly` clipped to the box round `by`.
+fn clip_box(poly: &[DVec2], by: &[DVec2]) -> Option<Vec<DVec2>> {
+    let lo = by.iter().fold(DVec2::splat(f64::MAX), |a, p| a.min(*p));
+    let hi = by.iter().fold(DVec2::splat(f64::MIN), |a, p| a.max(*p));
+    let mut out = poly.to_vec();
+    for (ax, c, keep) in [
+        (0, lo.x, 1.0),
+        (0, hi.x, -1.0),
+        (1, lo.y, 1.0),
+        (1, hi.y, -1.0),
+    ] {
+        let src = std::mem::take(&mut out);
+        for i in 0..src.len() {
+            let (a, b) = (src[i], src[(i + 1) % src.len()]);
+            let (ia, ib) = ((a[ax] - c) * keep >= -1e-9, (b[ax] - c) * keep >= -1e-9);
+            if ia {
+                out.push(a);
+            }
+            if ia != ib {
+                out.push(a + (b - a) * ((c - a[ax]) / (b[ax] - a[ax])));
+            }
+        }
+        if out.len() < 3 {
+            return None;
+        }
+    }
+    Some(clean(out))
 }
 
 /// How far ring `j` keeps off the edge `a`–`b`: along an edge zone's edge
@@ -1325,6 +1864,7 @@ fn loop_with_edges(
             ret,
             length,
             more: vec![],
+            feed: None,
         });
     }
     let coil = lay(&rest, nearest(&rest, at));
@@ -1340,6 +1880,7 @@ fn loop_with_edges(
         ret: coil.ret,
         length,
         more: coil.more,
+        feed: None,
     })
 }
 
@@ -1351,7 +1892,7 @@ pub fn joints(outline: &[DVec2], u: &Underfloor) -> Vec<[DVec2; 2]> {
     if n < 2 || u.layout == Layout::Hidden {
         return vec![];
     }
-    let tidied = tidy(outline, 0.05);
+    let tidied = squared(tidy(outline, 0.05));
     let (vertical, lines) = split_lines(&tidied, n, u.split.as_ref());
     let ax = usize::from(!vertical);
     let m = tidied.len();
@@ -1860,5 +2401,86 @@ mod hole_tests {
         let area = crate::polygon::signed_area2(&left) / 2.0;
         let want = 1.99 * 2.39 - 1.8 * 0.62;
         assert!((area - want).abs() < 1e-6, "{area} {want} {left:?}");
+    }
+
+    #[test]
+    fn the_pipes_to_the_far_loop_run_along_the_wall_through_a_strip_of_their_own() {
+        // a bedroom of two loops side by side, the door at its top left
+        // (George 2026-11-28, 1.11)
+        let room = vec![
+            DVec2::new(0.0, 0.0),
+            DVec2::new(4.7, 0.0),
+            DVec2::new(4.7, 4.0),
+            DVec2::new(0.0, 4.0),
+        ];
+        let u = Underfloor {
+            spacing: 0.13,
+            loops: 2,
+            layout: Layout::Spiral,
+            ..Default::default()
+        };
+        let from = Some(DVec2::new(0.4, 3.8));
+        let loops = loops_from(&room, &u, from);
+        assert_eq!(loops.len(), 2);
+        let bands = transit_bands(&room, &u, from);
+        assert_eq!(bands.len(), 1, "{bands:?}");
+        let band = &bands[0];
+        // the far loop's pipes in it along the top wall
+        let far = loops
+            .iter()
+            .find(|l| l.feed.is_some())
+            .expect("a loop fed along the wall");
+        let [a, b] = far.feed.clone().unwrap();
+        for p in a.iter().chain(&b) {
+            assert!(p.y > 3.8, "{p:?}");
+        }
+        // no pipe of either loop's coil in the strip
+        for l in &loops {
+            for (pts, _) in l.pieces() {
+                for p in pts {
+                    assert!(!crate::polygon::contains(band, *p), "{p:?} in {band:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_coil_goes_round_a_unit_along_the_wall_as_one_spiral() {
+        // the kitchen 1.03 of George's house: units along two walls and
+        // the fridge off the third, a narrow strip left above it
+        let room = vec![
+            DVec2::new(0.31, 0.31),
+            DVec2::new(4.29, 0.31),
+            DVec2::new(4.29, 3.3),
+            DVec2::new(0.31, 3.3),
+        ];
+        let units = vec![
+            DVec2::new(0.31, 0.31),
+            DVec2::new(4.29, 0.31),
+            DVec2::new(4.29, 3.3),
+            DVec2::new(3.69, 3.3),
+            DVec2::new(3.69, 0.91),
+            DVec2::new(0.31, 0.91),
+        ];
+        let fridge = vec![
+            DVec2::new(0.31, 2.2),
+            DVec2::new(2.11, 2.2),
+            DVec2::new(2.11, 2.82),
+            DVec2::new(0.31, 2.82),
+        ];
+        let field = square_less(&room, &[&units, &fridge]).unwrap();
+        let t = 0.13;
+        let sp = spiral(&field, t, EDGE, 0);
+        let area = crate::polygon::signed_area2(&field).abs() / 2.0;
+        // one coil filling it: about its area over the spacing
+        assert!(sp.length >= 0.8 * area / t, "{} {}", sp.length, area / t);
+        assert!(sp.more.is_empty());
+        // its rings all inside, none over the fridge
+        for p in sp.supply.iter().chain(&sp.ret) {
+            assert!(
+                !(p.x < 2.11 - 1e-6 && p.y > 2.2 + 1e-6 && p.y < 2.82 - 1e-6),
+                "{p:?}"
+            );
+        }
     }
 }

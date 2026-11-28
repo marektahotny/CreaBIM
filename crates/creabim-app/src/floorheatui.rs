@@ -114,6 +114,39 @@ impl CreaBimApp {
         );
     }
 
+    /// The manifolds standing in the model made the ones the design
+    /// picks once its circuits change (George 2026-11-28: 13 wanted, an
+    /// 11 placed): the same place, turn and main route, the new product.
+    fn sync_manifolds(&mut self, d: &floorheat::Design) {
+        let model = self.doc.model();
+        let mut tx = Transaction::new("Underfloor heating manifold updated");
+        let mut any = false;
+        for m in &d.manifolds {
+            let Some(e) = m.element.and_then(|id| model.get(id)) else {
+                continue;
+            };
+            let c = creabim_core::catalogue::ufhmanifold::manifold(&m.config);
+            let now = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.clone());
+            if now.as_deref() == Some(c.key.as_str()) {
+                continue;
+            }
+            let (add, type_id) = creabim_core::objects::add_to_model(model, &c);
+            tx.ops.extend(add.ops);
+            let mut after = e.clone();
+            after.name = c.name.clone();
+            after.of_type = Some(creabim_core::TypeRef::new(type_id));
+            tx = tx.replace(e.clone(), after);
+            any = true;
+        }
+        if any {
+            if let Err(err) = self.doc.commit(tx) {
+                self.status = format!("Couldn't do that: {err}");
+            } else {
+                self.status = crate::i18n::tr("Underfloor heating manifold updated");
+            }
+        }
+    }
+
     /// The window, while it is open.
     pub(super) fn floor_heat_window(&mut self, ctx: &egui::Context) {
         let Some(mut s) = self.floor_heat.clone() else {
@@ -131,6 +164,7 @@ impl CreaBimApp {
                 d
             }
         };
+        self.sync_manifolds(&d);
         let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
         let written = self.is_written(&found);
         let mut write_now = false;
