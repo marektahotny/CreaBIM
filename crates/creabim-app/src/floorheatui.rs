@@ -373,13 +373,23 @@ impl CreaBimApp {
                                 manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize);
                             });
                         ui.add_space(4.0);
+                        egui::CollapsingHeader::new(t("Balance"))
+                            .id_salt("floor.heat.balance")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                let b = floorheat::balance_of(self.doc.model(), &d, &s);
+                                balance_ui(ui, self.doc.model(), &b);
+                            });
+                        ui.add_space(4.0);
                     }
                     use crate::sheet::{self, Col};
                     let cols = [
                         Col::text(""),
                         Col::text("Room"),
                         Col::num("Φ", "W"),
+                        Col::num("Given · coverage", "W · %"),
                         Col::num("q / needed", "W/m²"),
+                        Col::num("θF / θF,max", "°C"),
                         Col::text("Spacing"),
                         Col::text("Laying"),
                         Col::text("Connected by"),
@@ -395,7 +405,23 @@ impl CreaBimApp {
                         row.empty();
                         row.text(t("Total"));
                         row.text(num(on.iter().map(|x| x.phi).sum::<f64>(), 0));
-                        for _ in 0..7 {
+                        let given: f64 = d
+                            .rooms
+                            .iter()
+                            .map(|x| if x.on { x.covered + x.radiators_w } else { x.space_covered })
+                            .sum();
+                        let need: f64 = d
+                            .rooms
+                            .iter()
+                            .filter(|x| x.on || x.space_covered > 0.0)
+                            .map(|x| x.phi)
+                            .sum();
+                        row.text(format!(
+                            "{} · {} %",
+                            num(given, 0),
+                            num(given / need.max(1e-9) * 100.0, 0)
+                        ));
+                        for _ in 0..8 {
                             row.empty();
                         }
                         row.text(d.loops.to_string());
@@ -439,6 +465,26 @@ impl CreaBimApp {
                             }
                         });
                         row.text(num(x.phi, 0));
+                        // what heats it and how much of its loss that is
+                        // (as the other program's Qvyk and Pokrytie)
+                        let given = if x.on {
+                            x.covered + x.radiators_w
+                        } else {
+                            x.space_covered
+                        };
+                        if x.on || given > 0.0 {
+                            let pct = given / x.phi.max(1e-9) * 100.0;
+                            let txt = format!("{} · {} %", num(given, 0), num(pct, 0));
+                            row.cell(|ui| {
+                                if pct < 98.0 && !(x.on && x.ok) {
+                                    ui.colored_label(ui.visuals().warn_fg_color, txt);
+                                } else {
+                                    ui.label(txt);
+                                }
+                            });
+                        } else {
+                            row.empty();
+                        }
                         let q = format!("{} / {}", num(x.q, 0), num(x.q_req, 0));
                         let space_ok = x.space_covered >= x.space_phi * 0.98;
                         if !x.on {
@@ -455,7 +501,20 @@ impl CreaBimApp {
                                     num(x.transit_len, 1),
                                     num(x.transit_w, 0),
                                     if x.insulate {
-                                        format!(" ({})", t("more than its loss: insulate them there"))
+                                        match &x.transit_tube {
+                                            Some(tube) => format!(
+                                                " ({}: {}, {} W{})",
+                                                t("more than its loss: insulated there"),
+                                                tube.name,
+                                                num(x.transit_ins_w, 0),
+                                                if x.tube_fits {
+                                                    String::new()
+                                                } else {
+                                                    format!("; {}", t("the tube is thicker than the screed"))
+                                                }
+                                            ),
+                                            None => format!(" ({})", t("more than its loss: insulate them there")),
+                                        }
                                     } else {
                                         String::new()
                                     }
@@ -552,6 +611,31 @@ impl CreaBimApp {
                                 ));
                             });
                         }
+                        // the floor's surface temperature where people stay
+                        // and in the edge zone, each against its most
+                        // (STN EN 1264-2; George 2026-11-28)
+                        row.cell(|ui| {
+                            if !x.on || x.theta_f <= 0.0 {
+                                return;
+                            }
+                            let hot = x.theta_f > x.theta_f_max + 0.05
+                                || (x.theta_f_edge > 0.0 && x.theta_f_edge > x.theta_f_edge_max + 0.05);
+                            let mut txt = format!("{} / {}", num(x.theta_f, 1), num(x.theta_f_max, 0));
+                            if x.theta_f_edge > 0.0 {
+                                txt += &format!(
+                                    " · {} {} / {}",
+                                    t("OZ"),
+                                    num(x.theta_f_edge, 1),
+                                    num(x.theta_f_edge_max, 0)
+                                );
+                            }
+                            let tip = t("The floor's mean surface temperature θF,m (STN EN 1264-2: q = 8.92 · (θF,m − θi)^1.1) where people stay, and in the edge zone (OZ), against the most it may be θF,max.");
+                            if hot {
+                                ui.colored_label(ui.visuals().warn_fg_color, txt).on_hover_text(tip);
+                            } else {
+                                ui.label(txt).on_hover_text(tip);
+                            }
+                        });
                         row.cell(|ui| {
                             if x.on {
                                 let mut sp = x.spacing;
@@ -1357,6 +1441,7 @@ fn manifold_ui(
                 Col::text("Circuit"),
                 Col::num("Flow", "l/h"),
                 Col::num("Flowmeter", "l/min"),
+                Col::num("w", "m/s"),
                 Col::num("Δp pipe", "kPa"),
                 Col::text("Presetting"),
                 Col::num("kv", "m³/h"),
@@ -1392,6 +1477,23 @@ fn manifold_ui(
                         });
                     } else {
                         row.text(f);
+                    }
+                    // the velocity in the loop's pipe, or the radiator's
+                    let inner = if c.radiator {
+                        m.radiators
+                            .iter()
+                            .find(|r| r.id == c.id)
+                            .and_then(|r| r.pipe.as_ref())
+                            .map(|p| p.pipe.inner_mm)
+                    } else {
+                        d.pipe.as_ref().map(|p| p.inner_mm)
+                    };
+                    match inner.filter(|i| *i > 0.0) {
+                        Some(i) => {
+                            let a = std::f64::consts::PI * (i / 1000.0).powi(2) / 4.0;
+                            row.text(num(c.flow_ls / 1000.0 / a, 2));
+                        }
+                        None => row.empty(),
                     }
                     row.text(num(c.dp_pipe_kpa, 1));
                     match (c.preset, c.kv) {
@@ -1473,6 +1575,139 @@ fn manifold_ui(
         );
     });
     ui.weak(t("Each pipe is its maker's: the loops the system board's (HERZ: plasthliník for underfloor heating, Wavin: PE-RT/EVOH), from the source to the manifold and to the radiators the maker's distribution pipe (HERZ PipeFix, Wavin Tigris K5), sized as the radiators' heating: 0.8 m/s on the main, 0.5 m/s to a radiator, 150 Pa/m. Radiators on the manifold are its extra outlets; their pipes run in the floor's insulation layer, insulated as heating pipes. The way to a radiator: as the crow flies × 1.2 until routes are drawn."));
+}
+
+/// The balances (George 2026-11-28): of the whole underfloor heating,
+/// the manifolds side by side, and each manifold's.
+fn balance_ui(ui: &mut egui::Ui, model: &creabim_core::Model, b: &floorheat::Balance) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let lines = |p: &floorheat::Part| -> Vec<(&'static str, String, &'static str)> {
+        vec![
+            ("Systems used", p.systems.join(", "), ""),
+            ("Floor of the rooms with loops", num(p.area_rooms, 2), "m²"),
+            ("Floor laid with loops", num(p.area_loops, 2), "m²"),
+            (
+                "Floor heated by the pipes passing",
+                num(p.area_transit, 2),
+                "m²",
+            ),
+            (
+                "Heated floor in all",
+                num(p.area_loops + p.area_transit, 2),
+                "m²",
+            ),
+            ("Pipe of the loops", num(p.pipe_m, 1), "m"),
+            ("Output needed (the rooms' loss)", num(p.need_w, 0), "W"),
+            (
+                "Output of the underfloor heating",
+                num(p.loops_w + p.transit_w, 0),
+                "W",
+            ),
+            ("of it the loops", num(p.loops_w, 0), "W"),
+            (
+                "of it the pipes passing and the spirals",
+                num(p.transit_w, 0),
+                "W",
+            ),
+            (
+                "Input the floor takes (upwards and downwards)",
+                num(p.input_w, 0),
+                "W",
+            ),
+            ("The worst loop's loss", num(p.dp_max_kpa, 2), "kPa"),
+            ("Max. w", num(p.w_max, 2), "m/s"),
+            (
+                "Flow of the loops",
+                format!("{} l/h · {} kg/h", num(p.flow_lh, 0), num(p.flow_kgh, 0)),
+                "",
+            ),
+            ("Water in the loops", num(p.water_l, 1), "l"),
+        ]
+    };
+    let show =
+        |ui: &mut egui::Ui, id: (&str, usize), rows: Vec<(&'static str, String, &'static str)>| {
+            let cols = [Col::text("Item"), Col::text("Value"), Col::text("Unit")];
+            sheet::show(
+                ui,
+                id,
+                &cols,
+                rows.len(),
+                f32::INFINITY,
+                |row, i| {
+                    let (k, v, u) = &rows[i];
+                    row.text(t(k));
+                    row.text(v.clone());
+                    row.text(*u);
+                },
+                None,
+            );
+        };
+    ui.strong(t("The whole underfloor heating"));
+    show(ui, ("floor.heat.bal", 0), lines(&b.all));
+    ui.add_space(6.0);
+    ui.strong(t("Manifolds"));
+    let level = |id| model.get(id).map_or(String::new(), |e| e.name.clone());
+    let cols = [
+        Col::text("Manifold"),
+        Col::num("Outlets made", "pcs"),
+        Col::num("Taken", "pcs"),
+        Col::num("Temperature drop", "K"),
+        Col::num("Max. loss", "kPa"),
+        Col::num("Flow", "l/h"),
+        Col::num("Flow", "kg/h"),
+        Col::num("Velocity", "m/s"),
+        Col::text("Medium"),
+    ];
+    sheet::show(
+        ui,
+        "floor.heat.bal.m",
+        &cols,
+        b.manifolds.len(),
+        200.0,
+        |row, i| {
+            let m = &b.manifolds[i];
+            row.text(format!("{} · {}", level(m.level), m.name));
+            row.text(m.outlets.map_or("–".into(), |n| n.to_string()));
+            row.text(m.taken.to_string());
+            row.text(num(m.supply_c - m.return_c, 1));
+            row.text(num(m.head_kpa, 2));
+            row.text(num(m.flow_lh, 0));
+            row.text(num(m.flow_kgh, 0));
+            row.text(m.feed_w.map_or("–".into(), |w| num(w, 2)));
+            row.text(t("Water"));
+        },
+        None,
+    );
+    for (k, m) in b.manifolds.iter().enumerate() {
+        ui.add_space(6.0);
+        ui.strong(format!(
+            "{} {} · {}",
+            t("Balance of the manifold"),
+            level(m.level),
+            m.name
+        ));
+        let mut rows = vec![
+            ("Medium", t("Water"), ""),
+            ("Supply temperature", num(m.supply_c, 1), "°C"),
+            ("Return temperature", num(m.return_c, 1), "°C"),
+            (
+                "Flow through the manifold",
+                format!("{} l/h · {} kg/h", num(m.flow_lh, 0), num(m.flow_kgh, 0)),
+                "",
+            ),
+            ("Input the manifold wants", num(m.input_w, 0), "W"),
+            (
+                "Pressure the manifold wants (its index circuit, valve wide open)",
+                num(m.head_kpa, 2),
+                "kPa",
+            ),
+        ];
+        rows.extend(lines(&m.loops));
+        show(ui, ("floor.heat.bal", k + 1), rows);
+    }
+    ui.weak(t("Input: what the floor gives upwards and loses downwards (STN EN 1264-3), with what the pipes passing and the radiators on the manifold give. The water of the source and of the pipes to the manifold is not counted."));
 }
 
 fn cabinet_label(c: creabim_core::catalogue::ufhmanifold::Cabinet) -> &'static str {

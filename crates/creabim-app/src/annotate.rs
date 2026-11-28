@@ -741,6 +741,15 @@ pub fn click(
             } else {
                 hp
             };
+            // on an underfloor heating pipe: there, not where it snapped
+            let (hp, p) = match view.kind {
+                creabim_core::ViewKind::Plan { level, .. }
+                    if creabim_geom::heatplan::pipe_note(model, level, raw, tol).is_some() =>
+                {
+                    (attach(model, view, None, raw), raw)
+                }
+                _ => (hp, p),
+            };
             d.ready = Some(Ready::Leader { target: (hp, p) });
             Ok("Now click where the note's text goes.".into())
         }
@@ -1006,7 +1015,16 @@ fn place(
                 .host
                 .and_then(|h| model.get(h))
                 .and_then(creabim_core::marks::manual)
-                .map_or("Note".to_string(), |m| m.to_string());
+                .map(|m| m.to_string())
+                // on an underfloor heating pipe in a plan its size, "iz"
+                // where it is insulated (George 2026-11-28)
+                .or_else(|| match view.kind {
+                    creabim_core::ViewKind::Plan { level, .. } => {
+                        creabim_geom::heatplan::pipe_note(model, level, target.1, 0.05)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| "Note".to_string());
             let mut n = Note::new(view_id, at, text);
             n.leader = Some(target.0);
             Element::new("Note", ElementKind::Note(n))

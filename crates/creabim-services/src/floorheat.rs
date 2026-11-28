@@ -330,6 +330,13 @@ fn q_limit_edge(ti: f64) -> f64 {
     8.92 * (35.0 - ti).max(0.0).powf(1.1)
 }
 
+/// The floor's mean surface temperature, °C, giving `q` W/m² to a room
+/// at `ti` (STN EN 1264-2, the basic characteristic q = 8,92 · (θF,m −
+/// θi)^1,1).
+pub fn surface_c(ti: f64, q: f64) -> f64 {
+    ti + (q.max(0.0) / 8.92).powf(1.0 / 1.1)
+}
+
 /// The limit heat flux qG, W/m² (θF,max 29 °C where people stay, 33 °C
 /// in a bathroom).
 pub fn q_limit(ti: f64, bath: bool) -> f64 {
@@ -563,6 +570,14 @@ pub struct RoomDesign {
     pub edge_area: f64,
     pub edge_spacing: Option<f64>,
     pub q_edge: f64,
+    /// The floor's mean surface temperature θF,m, °C, where people stay
+    /// (or in the bathroom) and in the edge zones (0 with none), and the
+    /// most each may be, θF,max (STN EN 1264-2: q = 8,92 · (θF,m −
+    /// θi)^1,1; George 2026-11-28: "nekontrolujeme teplotu podlahy").
+    pub theta_f: f64,
+    pub theta_f_max: f64,
+    pub theta_f_edge: f64,
+    pub theta_f_edge_max: f64,
     pub reduced_area: f64,
     pub reduced_w: f64,
     /// The holes' area, m²: the board with no pipe in it.
@@ -607,6 +622,14 @@ pub struct RoomDesign {
     pub transit_len: f64,
     pub transit_w: f64,
     pub insulate: bool,
+    /// Insulated there (George 2026-11-28: "turbolit alebo mirelon a
+    /// hrúbka sa musí vypočítať"): the tube of the settings' product its
+    /// thickness reckoned by vyhláška MH SR č. 14/2016 Z. z. as for any
+    /// heating pipe; what the pipes give through it, W; and whether the
+    /// tube's outer diameter goes into the screed.
+    pub transit_tube: Option<crate::pipeinsul::Tube>,
+    pub transit_ins_w: f64,
+    pub tube_fits: bool,
     /// The spiral laid off a loop's return to heat it.
     pub spiral: Option<ReturnSpiral>,
 }
@@ -688,6 +711,28 @@ fn transit_and_spirals(
         let k = per_m(norm, x, pitch, d);
         x.transit_w = len * k * ((s.supply_c - x.ti).max(0.0) + (ret - x.ti).max(0.0));
         x.insulate = x.transit_w > x.phi + 1e-6 && x.phi > 0.0;
+        x.transit_tube = None;
+        x.transit_ins_w = 0.0;
+        x.tube_fits = true;
+        if x.insulate {
+            let rule = creabim_core::mep::heat_insulation_mm(pipe.inner_mm);
+            if let Some(tube) = s.insulation.tube(pipe.outer_mm, rule, s.supply_c) {
+                // through the tube and on through the floor (k a bare
+                // pipe's), in series; λ at the tube's mean temperature
+                let gives = |water: f64| {
+                    let dt = (water - x.ti).max(0.0);
+                    let tm = (water + x.ti) / 2.0;
+                    let lam = s.insulation.lambda(tm, tube.wall_mm);
+                    let dd = (pipe.outer_mm + 2.0 * tube.wall_mm as f64) / pipe.outer_mm;
+                    let r = dd.ln() / (2.0 * std::f64::consts::PI * lam) + 1.0 / k.max(1e-9);
+                    dt / r
+                };
+                x.transit_ins_w = len * (gives(s.supply_c) + gives(ret));
+                let outer = (tube.inner_mm + 2 * tube.wall_mm) as f64 / 1000.0;
+                x.tube_fits = x.floor.as_ref().is_none_or(|f| outer <= f.screed_t + 1e-6);
+                x.transit_tube = Some(tube);
+            }
+        }
     }
     // the spirals: where a main route is drawn, into each room with no
     // loop that the pipes passing (uninsulated) and the radiators leave
@@ -1291,6 +1336,23 @@ fn one(
         0.0
     };
     let _ = q_req;
+    let theta_max = |z: crate::ufhnorm::Zone| match (norm, z) {
+        (Some(n), z) => n.theta_f_max(z),
+        (None, crate::ufhnorm::Zone::Peripheral) => 35.0,
+        (None, _) => {
+            if bath {
+                33.0
+            } else {
+                29.0
+            }
+        }
+    };
+    let theta_f = surface_c(ti, q_main);
+    let theta_f_edge = if edge_area > 0.0 {
+        surface_c(ti, q_edge)
+    } else {
+        0.0
+    };
     // downwards (STN EN 1264-3): to the room under it, or the ground at
     // the year's mean outside temperature (as STN EN 12831-1 takes it)
     let below = below_ti(rooms, model, r.level, r.at);
@@ -1395,6 +1457,10 @@ fn one(
         edge_area,
         edge_spacing: edges.first().map(|e| e.1),
         q_edge,
+        theta_f,
+        theta_f_max: theta_max(zone),
+        theta_f_edge,
+        theta_f_edge_max: theta_max(crate::ufhnorm::Zone::Peripheral),
         reduced_area,
         reduced_w,
         hole_area,
@@ -1417,6 +1483,9 @@ fn one(
         transit_len: 0.0,
         transit_w: 0.0,
         insulate: false,
+        transit_tube: None,
+        transit_ins_w: 0.0,
+        tube_fits: true,
         spiral: None,
     })
 }
@@ -1574,9 +1643,9 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
             + if x.insulate { 0.0 } else { x.transit_w }
             + x.spiral.as_ref().map_or(0.0, |r| r.output_w);
         // the pipes passing give more than its loss: insulated there they
-        // are taken to give just that
+        // give what the tube lets through
         if x.insulate {
-            x.space_covered = x.space_covered.max(x.phi);
+            x.space_covered += x.transit_ins_w;
         }
         x.ok = x.space_covered >= x.phi * 0.98;
     }
@@ -2314,6 +2383,146 @@ fn model_bill_now(model: &Model) -> Vec<BillLine> {
     }
     let d = design(model, &o, &s);
     bill(&d)
+}
+
+/// The underfloor heating's balance, the whole of it and of each
+/// manifold (George 2026-11-28, as the balances of another program he
+/// sent): areas, lengths, outputs, flows, losses, the water in the loops.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Balance {
+    pub all: Part,
+    pub manifolds: Vec<ManifoldBalance>,
+}
+
+/// A balance of loops: of the whole or of one manifold's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    /// The floors' systems (the build-ups' boards).
+    pub systems: Vec<String>,
+    /// The floors of the rooms with loops, m²; of them laid with pipe
+    /// (holes off), m²; of the rooms heated by the pipes passing or a
+    /// spiral only, m².
+    pub area_rooms: f64,
+    pub area_loops: f64,
+    pub area_transit: f64,
+    /// The loops' pipe, m (with their ways to the manifold and back).
+    pub pipe_m: f64,
+    /// The loss of the rooms heated so, W; what the loops give, what the
+    /// pipes passing and the spirals give, W; the input the floor takes
+    /// (upwards and downwards), W.
+    pub need_w: f64,
+    pub loops_w: f64,
+    pub transit_w: f64,
+    pub input_w: f64,
+    /// The worst loop's loss, kPa, the fastest loop's velocity, m/s, the
+    /// loops' flow, l/h and kg/h, the water in them, l.
+    pub dp_max_kpa: f64,
+    pub w_max: f64,
+    pub flow_lh: f64,
+    pub flow_kgh: f64,
+    pub water_l: f64,
+}
+
+/// A manifold's balance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManifoldBalance {
+    pub level: ElementId,
+    pub name: String,
+    /// Its outlets as made and those taken.
+    pub outlets: Option<u32>,
+    pub taken: u32,
+    pub supply_c: f64,
+    pub return_c: f64,
+    /// All it feeds (loops and radiators), l/h and kg/h; the input, W;
+    /// the velocity in its feed, m/s; the pressure it wants, kPa (its
+    /// index circuit, the valve wide open).
+    pub flow_lh: f64,
+    pub flow_kgh: f64,
+    pub input_w: f64,
+    pub feed_w: Option<f64>,
+    pub head_kpa: f64,
+    pub loops: Part,
+}
+
+/// The balance of the design `d`.
+pub fn balance_of(model: &Model, d: &Design, s: &Settings) -> Balance {
+    let level_of = |id: ElementId| match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Room(r)) => Some(r.level),
+        _ => None,
+    };
+    let ret = s.supply_c - s.sigma_k;
+    let rho = crate::fluid::Fluid::water((s.supply_c + ret) / 2.0).rho;
+    let inner = d.pipe.as_ref().map_or(0.0, |p| p.inner_mm / 1000.0);
+    let a = std::f64::consts::PI * inner * inner / 4.0;
+    let part = |level: Option<ElementId>| {
+        let mut p = Part::default();
+        let rooms = d
+            .rooms
+            .iter()
+            .filter(|x| level.is_none_or(|l| level_of(x.id) == Some(l)));
+        for x in rooms {
+            if x.on {
+                p.area_rooms += x.area;
+                p.area_loops += (x.area - x.hole_area).max(0.0);
+                p.pipe_m += x.loop_len * x.loops as f64;
+                p.need_w += x.phi;
+                p.loops_w += x.covered;
+                p.input_w += (x.q + x.q_down) * x.area;
+                p.dp_max_kpa = p.dp_max_kpa.max(x.dp_kpa);
+                if a > 0.0 {
+                    p.w_max = p.w_max.max(x.flow_ls / 1000.0 / a);
+                }
+                p.flow_lh += x.flow_ls * x.loops as f64 * 3600.0;
+                if let Some(f) = &x.floor {
+                    let name = f.board.clone().unwrap_or_else(|| f.assembly.clone());
+                    if !p.systems.contains(&name) {
+                        p.systems.push(name);
+                    }
+                }
+            } else {
+                let w = if x.insulate {
+                    x.transit_ins_w
+                } else {
+                    x.transit_w
+                } + x.spiral.as_ref().map_or(0.0, |r| r.output_w);
+                if w > 0.0 {
+                    p.area_transit += x.area;
+                    p.need_w += x.phi;
+                    p.transit_w += w;
+                    p.input_w += w;
+                }
+            }
+        }
+        p.flow_kgh = p.flow_lh * rho / 1000.0;
+        p.water_l = p.pipe_m * a * 1000.0;
+        p
+    };
+    let manifolds = d
+        .manifolds
+        .iter()
+        .map(|m| {
+            let loops = part(Some(m.level));
+            let rad_w: f64 = m.radiators.iter().map(|r| r.output_w).sum();
+            ManifoldBalance {
+                level: m.level,
+                name: m.config.name(),
+                outlets: m.config.circuits(),
+                taken: m.config.needed(),
+                supply_c: s.supply_c,
+                return_c: ret,
+                flow_lh: m.flow_ls * 3600.0,
+                flow_kgh: m.flow_ls * 3600.0 * rho / 1000.0,
+                input_w: loops.input_w + rad_w,
+                feed_w: m.feed.as_ref().map(|f| f.velocity),
+                head_kpa: m.dp_kpa,
+                loops,
+            }
+        })
+        .collect();
+    Balance {
+        all: part(None),
+        manifolds,
+    }
 }
 
 #[cfg(test)]
