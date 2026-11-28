@@ -156,14 +156,16 @@ pub fn board_spec(name: &str) -> Option<(&'static str, &'static BoardSpec)> {
 
 impl BoardSpec {
     /// The spacings it can be laid at, m: those it is made for, or the
-    /// raster's multiples within the range STN EN 1264-2's basic
+    /// multiples of its raster (or its printed lines) within the range STN EN 1264-2's basic
     /// characteristic holds for, 0,050 ≤ T ≤ 0,375 m (George 2026-11-28:
     /// not 130–260 mm alone).
     pub fn spacings(&self) -> Vec<f64> {
         if !self.spacings_mm.is_empty() {
             return self.spacings_mm.iter().map(|v| v / 1000.0).collect();
         }
-        match self.raster_mm.filter(|r| *r > 0.0) {
+        // a flat board with clips at any spacing: by the lines printed on
+        // it (Wavin ROLLER 50 mm, REFLEX ULTRA 100 mm)
+        match self.raster_mm.or(self.guide_mm).filter(|r| *r > 0.0) {
             Some(r) => (1..=20)
                 .map(|k| k as f64 * r)
                 .filter(|v| (50.0 - 1e-6..=375.0 + 1e-6).contains(v))
