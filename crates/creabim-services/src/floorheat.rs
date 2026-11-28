@@ -156,7 +156,9 @@ pub fn board_spec(name: &str) -> Option<(&'static str, &'static BoardSpec)> {
 
 impl BoardSpec {
     /// The spacings it can be laid at, m: those it is made for, or the
-    /// raster's multiples from 100 to 300 mm (the range of [`SPACINGS`]).
+    /// raster's multiples within the range STN EN 1264-2's basic
+    /// characteristic holds for, 0,050 ≤ T ≤ 0,375 m (George 2026-11-28:
+    /// not 130–260 mm alone).
     pub fn spacings(&self) -> Vec<f64> {
         if !self.spacings_mm.is_empty() {
             return self.spacings_mm.iter().map(|v| v / 1000.0).collect();
@@ -164,7 +166,7 @@ impl BoardSpec {
         match self.raster_mm.filter(|r| *r > 0.0) {
             Some(r) => (1..=20)
                 .map(|k| k as f64 * r)
-                .filter(|v| (100.0 - 1e-6..=300.0 + 1e-6).contains(v))
+                .filter(|v| (50.0 - 1e-6..=375.0 + 1e-6).contains(v))
                 .map(|v| v / 1000.0)
                 .collect(),
             None => SPACINGS.to_vec(),
@@ -1231,6 +1233,17 @@ fn one(
         .map(|f| f.spec.spacings())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| SPACINGS.to_vec());
+    // picked by itself from 100 mm up: closer only when set by hand or
+    // in an edge zone
+    let auto: Vec<f64> = match spacings
+        .iter()
+        .copied()
+        .filter(|t| *t >= 0.1 - 1e-9)
+        .collect::<Vec<_>>()
+    {
+        v if v.is_empty() => spacings.clone(),
+        v => v,
+    };
     let dt = d_theta_h(s.supply_c, ret, ti);
     let zone = if bath {
         crate::ufhnorm::Zone::Bathroom
@@ -1285,12 +1298,11 @@ fn one(
     };
     // the widest spacing that covers the loss; the room's own is kept
     let spacing = own.map(|u| u.spacing).unwrap_or_else(|| {
-        spacings
-            .iter()
+        auto.iter()
             .rev()
             .copied()
             .find(|t| gives(*t).0 >= hl.phi)
-            .unwrap_or(spacings[0])
+            .unwrap_or(auto[0])
     });
     if own.is_some() && !spacings.iter().any(|v| (v - spacing).abs() < 1e-6) {
         notes.push(Note::SpacingNotForBoard);
