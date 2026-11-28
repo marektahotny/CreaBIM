@@ -491,6 +491,10 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                     ink_line(canvas, &pts, DIMENSION, look);
                     draw_ends(canvas, &g.ends, look, &to);
                 }
+                if let Some(b) = &g.patch {
+                    let b: Vec<DVec2> = b.iter().map(|p| to(*p)).collect();
+                    canvas.fill(&b, 1.0);
+                }
                 if let Some((p, q)) = g.divider {
                     ink_line(canvas, &[to(p), to(q)], SYMBOL, look);
                 }

@@ -120,6 +120,46 @@ fn band_items(out: &mut Vec<PlanItem>, id: ElementId, band: &[DVec2], mm: f64) {
     strips(out, id, &ring, FIELD, Some((1.5, 1.0)), mm);
 }
 
+/// The text of a note pointing at an underfloor heating pipe at `p` in
+/// a plan of `level` (George 2026-11-28): the pipe's size, "16x2,0", with
+/// "iz" where it runs insulated through a room ("16x2,0iz"); none where
+/// no such pipe is within `tol` m.
+pub fn pipe_note(model: &Model, level: ElementId, p: DVec2, tol: f64) -> Option<String> {
+    let design = design_of(model);
+    let pipe = design.pipe.as_ref()?;
+    let near = items(model, level, None, 0.05)
+        .into_iter()
+        .any(|it| match it {
+            PlanItem::Shade { points, rgb, .. } if rgb == SUPPLY || rgb == RETURN => {
+                let n = points.len();
+                creabim_core::polygon::contains(&points, p)
+                    || (0..n).any(|k| {
+                        let (a, b) = (points[k], points[(k + 1) % n]);
+                        let d = b - a;
+                        let t = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                        (a + d * t).distance(p) <= tol
+                    })
+            }
+            _ => false,
+        });
+    if !near {
+        return None;
+    }
+    let size = format!(
+        "{}x{}",
+        num(pipe.outer_mm, 0),
+        num((pipe.outer_mm - pipe.inner_mm) / 2.0, 1).replace('.', ",")
+    );
+    let insulated = design.rooms.iter().filter(|x| x.insulate).any(|x| {
+        match model.get(x.id).map(|e| &e.kind) {
+            Some(ElementKind::Room(r)) if r.level == level => room::shape_of(model, r)
+                .is_some_and(|s| creabim_core::polygon::contains(&s.outline, p)),
+            _ => false,
+        }
+    });
+    Some(if insulated { format!("{size}iz") } else { size })
+}
+
 /// The point of the polyline `pts` nearest `p`, and how far along it, m.
 fn near_on(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
     let mut best = (pts.first().copied().unwrap_or(p), 0.0, f64::MAX);
@@ -498,7 +538,11 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         }
         // the pipes passing give it more than its loss: insulated there
         // (George 2026-11-28)
-        if design.rooms.iter().any(|x| x.id == *t && x.insulate) {
+        if let Some(x) = design.rooms.iter().find(|x| x.id == *t && x.insulate) {
+            let mut text = creabim_core::words::tr("Pipes passing through insulated");
+            if let Some(tube) = &x.transit_tube {
+                text = format!("{text}: {}", tube.name);
+            }
             out.push(PlanItem::Annotation {
                 id: *t,
                 item: Box::new(Annotation {
@@ -506,7 +550,7 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                         at: r.at + DVec2::Y * -5.0 * mm,
                         angle: 0.0,
                     },
-                    text: creabim_core::words::tr("Pipes passing through insulated"),
+                    text,
                     look: TextLook {
                         size: TEXT,
                         ..Default::default()
@@ -1170,5 +1214,16 @@ mod tests {
             .any(|i| matches!(i, PlanItem::Line { id: i, .. } if *i == id)));
         assert!(count(FIELD) > 4);
         assert!(table.contains("l/min") && table.contains("kPa"), "{table}");
+        // a note's leader on a pipe reads its size, nowhere else
+        let on = out
+            .iter()
+            .find_map(|i| match i {
+                PlanItem::Shade { points, rgb, .. } if *rgb == SUPPLY => Some(points[0]),
+                _ => None,
+            })
+            .unwrap();
+        let text = pipe_note(doc.model(), level, on, 0.03).unwrap();
+        assert!(text.starts_with("16x2") && !text.ends_with("iz"), "{text}");
+        assert!(pipe_note(doc.model(), level, DVec2::new(-50.0, -50.0), 0.03).is_none());
     }
 }
