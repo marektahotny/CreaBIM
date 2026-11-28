@@ -26,6 +26,9 @@ pub enum Through {
     /// A suspended ceiling (podhľad).
     Ceiling,
     Roof,
+    /// A strip footing (základový pás): a water service pipe on its way
+    /// in from the meter shaft, in a sleeve (TP BVS 07/2025 čl. VI.2l).
+    Footing,
 }
 
 /// Where a trade's pipe passes through the building.
@@ -56,6 +59,8 @@ pub struct Crossing {
     /// A load-bearing wall, a slab or a roof: drawn in the structural
     /// drawings too.
     pub bearing: bool,
+    /// A pipe in the ground passing a foundation: in a sleeve.
+    pub sleeve: bool,
 }
 
 /// The trade code a pipe of `kind` is marked with.
@@ -133,6 +138,23 @@ pub fn pipe_dimension_mm(p: &creabim_core::mep::Pipe) -> f64 {
     }
 }
 
+/// The pipe of `id`.
+fn p_of(model: &Model, id: ElementId) -> Option<&creabim_core::mep::Pipe> {
+    match &model.get(id)?.kind {
+        ElementKind::Pipe(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// A pipe laid in the ground (a water service pipe of PE 100): where it
+/// passes a foundation wall or strip it goes in a sleeve, whatever its
+/// size (TP BVS 07/2025 čl. VI.2l: "Pri prestupe potrubia prípojky cez múr
+/// základov … sa potrubie prípojky vkladá do chráničky").
+pub fn sleeved(p: Option<&creabim_core::mep::Pipe>) -> bool {
+    p.and_then(|p| creabim_services::pipe_types::by_id(&p.pipe_type))
+        .is_some_and(|t| t.in_ground)
+}
+
 /// Every place a trade's pipe passes through a wall, a slab, a ceiling or
 /// a roof (where no penetration was drawn there by hand).
 pub fn crossings(model: &Model) -> Vec<Crossing> {
@@ -160,6 +182,7 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
         let b = p.end + DVec3::Z * z0;
         let (round, size, pipe_size) = hole_of(p);
         let code = code(p.kind());
+        let in_ground = sleeved(Some(p));
         let base = |host: ElementId, through, host_level, at: DVec3, bearing| Crossing {
             pipe: e.id,
             host,
@@ -174,6 +197,7 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
             sill: 0.0,
             dir: DVec2::X,
             bearing,
+            sleeve: in_ground && matches!(through, Through::Wall | Through::Footing),
         };
         // through something lying flat: where the axis passes height z
         let at_height = |z: f64| -> Option<DVec3> {
@@ -255,6 +279,32 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
                     }
                     out.push(base(h.id, Through::Ceiling, c.level, at, false));
                 }
+                ElementKind::Footing(f) if f.kind == creabim_core::FootingKind::Strip => {
+                    let (s0, t0) = f.line(model);
+                    let (pa, pb) = (a.truncate(), b.truncate());
+                    let d = pb - pa;
+                    let fd = t0 - s0;
+                    let den = d.perp_dot(fd);
+                    if den.abs() < 1e-9 || d.length() < 1e-6 || fd.length() < 1e-6 {
+                        continue;
+                    }
+                    let k = (s0 - pa).perp_dot(fd) / den;
+                    let u = (s0 - pa).perp_dot(d) / den;
+                    if !(0.0..=1.0).contains(&k) || !(0.0..=1.0).contains(&u) {
+                        continue;
+                    }
+                    let at = a.lerp(b, k);
+                    let top = f.top(model);
+                    if at.z > top || at.z < top - f.thickness {
+                        continue;
+                    }
+                    let lvl = f.plan_level(model);
+                    let mut c = base(h.id, Through::Footing, lvl, at, true);
+                    c.along = u * fd.length();
+                    c.dir = fd.normalize();
+                    c.sill = at.z - size[1] / 2.0 - elev(lvl);
+                    out.push(c);
+                }
                 ElementKind::Roof(r) => {
                     // a pipe standing up through it
                     if a.truncate().distance(b.truncate()) > 0.01 {
@@ -294,14 +344,10 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
     // through walls and slabs (George 2026-11-27); a suspended ceiling's
     // hole and an outlet through the roof whatever their size
     out.retain(|c| match c.through {
-        Through::Wall | Through::Slab => model
-            .get(c.pipe)
-            .and_then(|e| match &e.kind {
-                ElementKind::Pipe(p) => Some(pipe_dimension_mm(p)),
-                _ => None,
-            })
-            .is_some_and(|d| d >= MIN_DIMENSION_MM - 1e-6),
-        Through::Ceiling | Through::Roof => true,
+        Through::Wall | Through::Slab => p_of(model, c.pipe)
+            .map(pipe_dimension_mm)
+            .is_some_and(|d| d >= MIN_DIMENSION_MM - 1e-6 || sleeved(p_of(model, c.pipe))),
+        Through::Ceiling | Through::Roof | Through::Footing => true,
     });
     // a pipe's two pieces meeting in a wall or a slab: once
     let mut kept: Vec<Crossing> = vec![];
@@ -331,8 +377,8 @@ impl Crossing {
     pub fn label(&self) -> String {
         let p = self.pen();
         let size = p.slab_label();
-        match self.through {
-            Through::Wall => {
+        let label = match self.through {
+            Through::Wall | Through::Footing => {
                 let n = (self.sill * 1000.0).round() as i64;
                 let s = n.abs().to_string();
                 let mut sp = String::new();
@@ -346,6 +392,11 @@ impl Crossing {
                 format!("{size} {} sp. {sign}{sp}", self.code)
             }
             _ => format!("{size} {}", self.code),
+        };
+        if self.sleeve {
+            format!("{label} chránička")
+        } else {
+            label
         }
     }
 
@@ -353,7 +404,7 @@ impl Crossing {
     fn outline(&self) -> Vec<DVec2> {
         let c = self.at.truncate();
         match self.through {
-            Through::Wall => vec![],
+            Through::Wall | Through::Footing => vec![],
             _ => self.pen().slab_outline(c),
         }
     }
@@ -465,6 +516,40 @@ fn shown(
                 home: side * 8.0 + c.dir * 6.0,
             })
         }
+        Through::Footing => {
+            // in the foundation plan: across the strip, cut and crossed
+            if !structural || c.host_level != level {
+                return None;
+            }
+            let Some(ElementKind::Footing(f)) = model.get(c.host).map(|h| &h.kind) else {
+                return None;
+            };
+            let n = c.dir.perp();
+            let half = f.width / 2.0;
+            let (s0, _) = f.line(model);
+            let mid = s0 + c.dir * c.along;
+            let hw = c.size[0] / 2.0;
+            let ring = vec![
+                mid - c.dir * hw - n * half,
+                mid + c.dir * hw - n * half,
+                mid + c.dir * hw + n * half,
+                mid - c.dir * hw + n * half,
+            ];
+            let side = if n.y < -0.1 || (n.y.abs() <= 0.1 && n.x < 0.0) {
+                -n
+            } else {
+                n
+            };
+            Some(Shown {
+                pen: Pen::Symbol,
+                ring,
+                mark: vec![],
+                crossed: true,
+                anchor: mid,
+                label: c.label(),
+                home: side * 8.0 + c.dir * 6.0,
+            })
+        }
         Through::Slab | Through::Ceiling | Through::Roof => {
             // in its own floor: cut, crossed; in what is over the
             // storey: above the cut
@@ -473,7 +558,7 @@ fn shown(
                 Through::Slab => Some(c.host_level) == above,
                 Through::Ceiling => c.host_level == level,
                 // the roof plan shows where it comes out
-                Through::Roof | Through::Wall => false,
+                Through::Roof | Through::Wall | Through::Footing => false,
             };
             if !own_floor && !overhead {
                 return None;
@@ -1024,6 +1109,64 @@ mod tests {
                 mark: None,
             }),
         )
+    }
+
+    #[test]
+    fn the_water_service_pipe_through_a_strip_footing_goes_in_a_sleeve() {
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        // a strip 600 wide, its top 0,5 under the floor, 1 m deep
+        let mut f = creabim_core::Footing::strip(l, DVec2::new(2.0, -3.0), DVec2::new(2.0, 3.0));
+        f.thickness = 1.0;
+        f.below = 0.5;
+        let footing = Element::new("f", ElementKind::Footing(f));
+        let pipe = Element::new(
+            "service",
+            ElementKind::Pipe(Pipe {
+                level: l,
+                system: "SV".into(),
+                start: DVec3::new(-3.0, 0.0, -1.0),
+                end: DVec3::new(4.0, 0.0, -1.0),
+                pipe_type: "PE100V".into(),
+                nominal_mm: 32.0,
+                outer_mm: 32.0,
+                inner_mm: 26.0,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: true,
+                mark: None,
+            }),
+        );
+        creabim_core::Transaction::new("t")
+            .insert(lv)
+            .insert(footing)
+            .insert(pipe)
+            .apply(&mut m)
+            .unwrap();
+        let c = crossings(&m);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].through, Through::Footing);
+        // D32 with 20 mm clearance: a Ø60 hole, its bottom at -1 030
+        assert_eq!(c[0].label(), "P Ø60 ZTI sp. -1 030 chránička");
+        // in the structural (foundation) plan only
+        let texts = |structural| {
+            plan_items(&m, ElementId::new(), l, 1.2, 0.05, structural)
+                .into_iter()
+                .filter_map(|i| match i {
+                    PlanItem::Tag { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(true), ["P Ø60 ZTI sp. -1 030 chránička"]);
+        assert!(texts(false).is_empty());
     }
 
     #[test]

@@ -180,60 +180,100 @@ pub fn water_meter_shaft() -> CatalogueObject {
     let at = |x: f64| v3(x, ya, za);
     let pe = plastic("PE 100, blue stripe", [24, 30, 38]);
     let brass = metal("Brass", [196, 160, 92], 0.3);
-    let pipe = metal("Steel pipe 32 × 3,0, galvanised", [170, 174, 178], 0.5);
-    let red = plastic("Handle, red", [190, 40, 36]);
     let out = xo + 0.3;
     b.add(
         "Service pipe in, PE D32",
         pe.clone(),
-        rod(at(-out), at(-xi), 0.016),
+        rod(at(-out), at(-xi + 0.15), 0.016),
         false,
     );
     b.add(
         "Service pipe out, PE D32",
         pe,
-        rod(at(xi), at(out), 0.016),
+        rod(at(-xi + 0.975), at(out), 0.016),
         false,
     );
     let x = |d: f64| -xi + d; // from the inner face of the wall it comes in by
+                              // the meter assembly of TP BVS 07/2025 (Príloha č. 10: uzáver, Y
+                              // filter, vodomer, uzáver; Príloha č. 1: the meter's console L = 256
+                              // between the slanted inlet valve and the slanted KFR outlet valve with
+                              // its drain, 455 over both valves): the service pipe 150 into the
+                              // shaft, the transitions as ZTI.006 draws them, the HERZ strainer 2662
+                              // DN 25 (L 90), the straight lengths 3 × DN before the meter and 1 × DN
+                              // after it (čl. VI.5b)
+    let steel = metal("Steel, stainless", [150, 154, 158], 0.4);
     for (name, l, a, len, r) in [
-        ("Transition plastic-steel", &brass, 0.0, 0.1, 0.022),
-        ("Steel pipe DN 25", &pipe, 0.1, 0.14, 0.016),
-        ("Ball valve DN 25, PN 16", &brass, 0.24, 0.08, 0.026),
-        ("Steel pipe DN 25", &pipe, 0.32, 0.06, 0.016),
-        ("Reducer 25/20", &brass, 0.38, 0.04, 0.02),
+        ("Transition PE D32 / G 1\"", &brass, 0.15, 0.1, 0.022),
         (
-            "Water meter DN 20, wet dial, Qn 2,5 m³/h",
+            "Slanted shut-off valve G 1\", inlet, sealable union nut",
             &brass,
-            0.42,
-            0.19,
-            0.04,
+            0.25,
+            0.0995,
+            0.026,
         ),
-        ("Reducer 20/25", &brass, 0.61, 0.04, 0.02),
-        ("Steel pipe DN 25", &pipe, 0.65, 0.32, 0.016),
-        ("Ball valve DN 25, PN 16", &brass, 0.97, 0.08, 0.026),
-        ("Steel pipe DN 25", &pipe, 1.05, 0.05, 0.016),
-        ("Transition steel-plastic", &brass, 1.1, 0.1, 0.022),
+        (
+            "Strainer HERZ 2662 DN 25 (1 2662 03)",
+            &brass,
+            0.3495,
+            0.09,
+            0.024,
+        ),
+        ("Straight length 3 × DN", &brass, 0.4395, 0.06, 0.016),
+        ("Union nut", &brass, 0.4995, 0.0455, 0.02),
+        ("Water meter DN 20, 165 long", &brass, 0.545, 0.165, 0.04),
+        ("Union nut", &brass, 0.71, 0.0455, 0.02),
+        ("Straight length 1 × DN", &brass, 0.7555, 0.02, 0.016),
+        (
+            "Slanted shut-off valve KFR G 1\", outlet, test plug and drain",
+            &brass,
+            0.7755,
+            0.0995,
+            0.026,
+        ),
+        ("Transition G 1\" / PE D32", &brass, 0.875, 0.1, 0.022),
     ] {
         b.add(name, l.clone(), rod(at(x(a)), at(x(a + len)), r), false);
     }
+    // the console under the meter, 256 long, as high as the valves'
+    // axis needs (100 to 135)
+    b.add(
+        "Meter console, adjustable, L = 256",
+        steel,
+        cuboid(
+            v3(x(0.4995), ya - 0.03, za - 0.12),
+            v3(x(0.7555), ya + 0.03, za - 0.1),
+        ),
+        false,
+    );
     b.add(
         "Water meter register",
         plastic("Register, blue", [30, 80, 170]),
-        cylinder(v2(x(0.515), ya), 0.045, za + 0.035, za + 0.08),
+        cylinder(v2(x(0.6275), ya), 0.045, za + 0.035, za + 0.08),
         false,
     );
-    for hx in [x(0.28), x(1.01)] {
+    // the slanted valves' bonnets and handwheels, up at 45°
+    for (hx, lean) in [(x(0.30), -1.0), (x(0.825), 1.0)] {
+        let top = v3(hx + lean * 0.07, ya, za + 0.07);
         b.add(
-            "Valve handle",
-            red.clone(),
-            cuboid(
-                v3(hx - 0.01, ya - 0.06, za + 0.03),
-                v3(hx + 0.01, ya + 0.01, za + 0.045),
-            ),
+            "Valve bonnet",
+            brass.clone(),
+            rod(at(hx), top, 0.012),
+            false,
+        );
+        b.add(
+            "Handwheel",
+            plastic("Handwheel, green", [40, 150, 70]),
+            cylinder(v2(top.x, ya), 0.03, top.z, top.z + 0.012),
             false,
         );
     }
+    // the drain on the outlet valve
+    b.add(
+        "Drain valve",
+        brass.clone(),
+        rod(at(x(0.85)), v3(x(0.85), ya - 0.05, za), 0.008),
+        false,
+    );
     connection(&mut b, "SV", 32, v3(-out, ya, za + 0.016));
     connection(&mut b, "SV", 32, v3(out, ya, za + 0.016));
     // plan, as a site plan draws it: the walls dashed, the cover thin and
@@ -249,7 +289,7 @@ pub fn water_meter_shaft() -> CatalogueObject {
     b.finish(
         "site-water-meter-shaft",
         "Water meter shaft 1200 × 900 × 1800",
-        "Water meter shaft, watertight monolithic concrete, inside 1200 × 900 × 1800 (walls 100, floor 150, roof 120, its top 500 under the ground), concrete riser and cover 600 × 600 on the ground, five plastic-coated steps; on a 30 mm sand bed, 150 mm of lean concrete and 120 mm of gravel. The meter assembly 400 above its floor: transition plastic-steel, ball valve DN 25 PN 16, reducer 25/20, wet-dial water meter DN 20 (Qn 2,5 m³/h, Qmax 5 m³/h, 30 °C, PN 16), reducer 20/25, ball valve DN 25 PN 16, transition steel-plastic; the service pipe PE D32 in and out through its side walls",
+        "Water meter shaft, watertight monolithic concrete, inside 1200 × 900 × 1800 (walls 100, floor 150, roof 120, its top 500 under the ground), concrete riser and cover 600 × 600 on the ground, five plastic-coated steps; on a 30 mm sand bed, 150 mm of lean concrete and 120 mm of gravel. The meter assembly after TP BVS 07/2025 (Príloha 1 and 10) 400 above its floor: transition PE D32 / G 1\", slanted shut-off valve G 1\" sealable, strainer HERZ 2662 DN 25, straight length 3 × DN, water meter DN 20 (165) on an adjustable console L = 256, straight length 1 × DN, slanted KFR valve G 1\" with test plug and drain, transition G 1\" / PE D32; the service pipe PE D32 150 into the shaft through its side walls",
         ObjectCategory::Site,
         ("IfcDistributionChamberElement", "METERCHAMBER"),
         Mount::Floor,

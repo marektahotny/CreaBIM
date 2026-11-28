@@ -278,6 +278,51 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                                 .then(|| item(ty, "PeSteelBend", o2, None, None))
                                 .flatten()
                         });
+                    // PE in the ground to multilayer in the house: a
+                    // compression adaptor with a female thread on the PE
+                    // and the maker's press adaptor with the same male
+                    // thread on the multilayer pipe
+                    let pe_ml = |a: Option<&'static PipeType>,
+                                 oa: f64,
+                                 b: Option<&'static PipeType>,
+                                 ob: f64| {
+                        let f = item(a, "PeThreadF", oa, None, None)?;
+                        let th = f.thread.as_deref()?;
+                        let mut ms = b?
+                            .fittings
+                            .iter()
+                            .filter(|g| g.kind == "PressMale" && g.thread.as_deref() == Some(th));
+                        // the press end the pipe's size, else the nearest
+                        let first = ms.next()?;
+                        let g = ms.fold(first, |x, y| {
+                            if (y.d1 - ob).abs() < (x.d1 - ob).abs() {
+                                y
+                            } else {
+                                x
+                            }
+                        });
+                        Some((f, g))
+                    };
+                    let two = pe_ml(tx, o1, ty, o2).or_else(|| pe_ml(ty, o2, tx, o1));
+                    if let Some((f, g)) = two {
+                        let label = format!(
+                            "{} d{}×Rp {} + {} {}×R {}",
+                            f.name,
+                            sk(f.d1),
+                            f.thread.as_deref().unwrap_or(""),
+                            g.name,
+                            sk(g.d1),
+                            g.thread.as_deref().unwrap_or("")
+                        );
+                        let code = format!("{} + {}", f.code, g.code);
+                        push(
+                            FittingKind::Transition,
+                            (dev > 5.0).then_some(dev.round()),
+                            label,
+                            Some(code.as_str()),
+                        );
+                        continue;
+                    }
                     let label = match it {
                         Some(it) => format!(
                             "{} d{}{}",
@@ -644,6 +689,32 @@ mod tests {
             "{:?}",
             f[0]
         );
+    }
+
+    #[test]
+    fn the_service_pipe_meets_the_house_pipe_by_two_adaptors() {
+        // PE 100 D32 in from the meter shaft, HERZ PipeFix 32 x 3 on
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("SV", "HERZ", 32.0, [2.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].kind, FittingKind::Transition);
+        assert_eq!(f[0].code, "7030023 + 1 7032 13", "{}", f[0].label);
+        assert!(f[0].label.contains("Plasson 7030") && f[0].label.contains("HERZ PipeFix"));
+        // to 26 x 3 by the same thread 1"
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("SV", "HERZ", 26.0, [2.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+        ]);
+        assert_eq!(derive(&m)[0].code, "7030023 + 1 7026 13");
+        // PE 100 bends at 20 x D: a long sweep, no elbow
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+            ("SV", "PE100V", 32.0, [3.0, 0.0, -1.0], [3.0, 3.0, -1.0]),
+        ]);
+        assert!(derive(&m).is_empty());
     }
 
     #[test]
