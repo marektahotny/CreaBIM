@@ -952,7 +952,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 y -= 1.5;
                 continue;
             }
-            let top = lead_y - LINE + 0.6;
+            // from under the code's letters, clear of them (George 2026-11-29)
+            let top = lead_y - LINE / 2.0 - (TEXT + 0.6) / 2.0 - 0.6;
             let size = TEXT + 0.6;
             for (k, (a, b)) in parts[skip..].iter().rev().enumerate() {
                 let x = 2.0
