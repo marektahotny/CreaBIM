@@ -1712,9 +1712,8 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
                 1.0 / all.iter().filter(|g| g.room == f.room).count().max(1) as f64
             };
             f.need_w = (x.phi - floor).max(0.0) * share;
-            if f.output_w >= f.need_w * 0.98 {
-                continue;
-            }
+            // the smallest of its kind that gives it: larger when it falls
+            // short, smaller when a smaller one does (George 2026-11-29)
             let dt = crate::radiators::delta_t(s.radiator_supply_c, s.radiator_return_c, x.ti);
             use creabim_core::catalogue::radiators::Heater;
             f.suggest = match f.heater {
@@ -1732,7 +1731,8 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
                 )
                 .map(Heater::Panel),
                 None => None,
-            };
+            }
+            .filter(|h| Some(*h) != f.heater);
         }
     }
     open_spaces(model, &rooms, &mut out.rooms);

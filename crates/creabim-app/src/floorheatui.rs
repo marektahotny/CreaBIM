@@ -660,6 +660,9 @@ impl CreaBimApp {
                                     let mut u = x.underfloor(None);
                                     u.spacing = sp;
                                     u.loops = loops;
+                                    // the loops follow the new spacing: a split
+                                    // asked for earlier no longer holds
+                                    u.min_loops = None;
                                     set.push((x.id, Some(u)));
                                 }
                             } else {
@@ -720,7 +723,30 @@ impl CreaBimApp {
                         row.text(num(x.finish_r, 3));
                         row.text(num(x.su * 1000.0, 0));
                         row.text(num(x.q_down, 1));
-                        row.text(x.loops.to_string());
+                        row.cell(|ui| {
+                            // split by hand ("Split the loops as proposed"):
+                            // back to as many as the coil needs
+                            match x.ufh.as_ref().and_then(|u| u.min_loops) {
+                                Some(n) if x.on => {
+                                    ui.label(format!("{} ({})", x.loops, t("by hand"))).on_hover_text(format!(
+                                        "{} {n}",
+                                        t("Split by hand into at least")
+                                    ));
+                                    if ui
+                                        .small_button("auto")
+                                        .on_hover_text(t("As many loops as the coil needs (100 m each at most)"))
+                                        .clicked()
+                                    {
+                                        let mut u = x.underfloor(None);
+                                        u.min_loops = None;
+                                        set.push((x.id, Some(u)));
+                                    }
+                                }
+                                _ => {
+                                    ui.label(x.loops.to_string());
+                                }
+                            }
+                        });
                         row.text(num(x.loop_len, 0));
                         row.text(num(x.flow_ls * 3600.0, 0));
                         row.text(num(x.dp_kpa, 1));
@@ -1401,8 +1427,9 @@ fn manifold_ui(
                 } else {
                     ui.label(txt);
                 }
+                // larger when short, smaller when a smaller one gives it
                 match (short, r.suggest) {
-                    (true, Some(h)) => {
+                    (_, Some(h)) => {
                         if ui
                             .button(format!("{} {}", t("Change to"), h.label()))
                             .on_hover_text(format!(

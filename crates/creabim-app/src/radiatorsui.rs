@@ -26,6 +26,7 @@ impl CreaBimApp {
         let Some(mut s) = self.radiators else {
             return;
         };
+        let before = s;
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
@@ -202,6 +203,27 @@ impl CreaBimApp {
                     ui.weak("STN EN 442-1 · STN EN 442-2 · STN EN 12831-1 · STN EN 12828");
                 });
             });
+        // the temperatures, the height or the longest length changed: the
+        // standing radiators take the size the rooms need again, as every
+        // calculation follows every change (George 2026-11-29)
+        let changed = (s.supply_c, s.return_c, s.height, s.max_len)
+            != (
+                before.supply_c,
+                before.return_c,
+                before.height,
+                before.max_len,
+            );
+        if changed && !resize {
+            let d = radiators::design(self.doc.model(), &o, &s, &floor);
+            let tx = radiators::resize(self.doc.model(), &d, &s);
+            if !tx.ops.is_empty() {
+                let r = self.doc.commit(tx);
+                self.report(
+                    r,
+                    t("Radiators sized to the rooms; locked ones kept their size."),
+                );
+            }
+        }
         if resize {
             let tx = radiators::resize(self.doc.model(), &d, &s);
             if tx.ops.is_empty() {
