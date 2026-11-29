@@ -87,6 +87,9 @@ pub enum ConnKind {
     C,
     /// Fuel gas.
     P,
+    /// A split heat pump's refrigerant set: its liquid and gas pipes and
+    /// the communication cable, one outlet (George 2026-11-29).
+    CH,
 }
 
 impl ConnKind {
@@ -103,6 +106,7 @@ impl ConnKind {
             ConnKind::O2 | ConnKind::AIR | ConnKind::VAC | ConnKind::N2O => SystemKind::MedGas,
             ConnKind::C => SystemKind::Circulation,
             ConnKind::P => SystemKind::Gas,
+            ConnKind::CH => SystemKind::Refrigerant,
         }
     }
 
@@ -122,6 +126,7 @@ impl ConnKind {
             ConnKind::N2O => "N2O",
             ConnKind::C => "C",
             ConnKind::P => "P",
+            ConnKind::CH => "CH",
         }
     }
 
@@ -142,6 +147,7 @@ impl ConnKind {
             ConnKind::AIR => "MPL-AIR",
             ConnKind::VAC => "MPL-VAC",
             ConnKind::N2O => "MPL-N2O",
+            ConnKind::CH => "UK-CH",
         }
     }
 
@@ -161,6 +167,7 @@ impl ConnKind {
             ConnKind::N2O => "nitrous oxide",
             ConnKind::C => "circulation",
             ConnKind::P => "gas",
+            ConnKind::CH => "refrigerant set (liquid, gas, communication cable)",
         }
     }
 }
@@ -715,7 +722,8 @@ fn length_of(family: &str, t: &ObjectType) -> Option<f64> {
 /// boiler's or a cylinder's pipes): each at the middle of its part's
 /// top, in the object's own axes; Cu 12 × 1 where no size is said.
 pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
-    t.parts
+    let mut all: Vec<LocalConn> = t
+        .parts
         .iter()
         .filter_map(|p| {
             let mut words = p.name.strip_prefix("Connection ")?.split(' ');
@@ -731,6 +739,7 @@ pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
                 "UKP" => ConnKind::UKP,
                 "UKS" => ConnKind::UKS,
                 "P" => ConnKind::P,
+                "CH" => ConnKind::CH,
                 _ => return None,
             };
             // medical gases join in Cu 12 × 1; others say their size
@@ -751,7 +760,27 @@ pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
                 dn,
             })
         })
-        .collect()
+        .collect();
+    // a split heat pump's liquid and gas pipes are one outlet: the set
+    // runs to them as one pipe (George 2026-11-29), its size the liquid
+    // pipe's, the smaller
+    let ch: Vec<LocalConn> = all
+        .iter()
+        .filter(|c| c.kind == ConnKind::CH)
+        .copied()
+        .collect();
+    if ch.len() > 1 {
+        let n = ch.len() as f64;
+        let at = ch.iter().fold(DVec3::ZERO, |s, c| s + c.at) / n;
+        let dn = ch.iter().map(|c| c.dn).fold(f64::INFINITY, f64::min);
+        all.retain(|c| c.kind != ConnKind::CH);
+        all.push(LocalConn {
+            kind: ConnKind::CH,
+            at,
+            dn,
+        });
+    }
+    all
 }
 
 /// A placed object's connectors: in plan, and the height above its level.

@@ -31,6 +31,8 @@ pub enum Medium {
     Dym,
     /// Ventilation ducts.
     Vzt,
+    /// A split heat pump's refrigerant set.
+    Chladivo,
 }
 
 /// One size in a series, mm.
@@ -270,11 +272,11 @@ mod tests {
     #[test]
     fn the_catalogue_reads_whole() {
         let all = all();
-        assert_eq!(all.len(), 31);
+        assert_eq!(all.len(), 32);
         let mut ids: Vec<_> = all.iter().map(|t| t.id.as_str()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 31, "ids are unique");
+        assert_eq!(ids.len(), 32, "ids are unique");
         for t in all {
             assert!(!t.sizes.is_empty() && !t.media.is_empty(), "{}", t.id);
             assert!(t.roughness_mm > 0.0, "{}", t.id);

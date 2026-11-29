@@ -415,12 +415,14 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "gauge",
                 "The design heat loss of every room (STN EN 12831-1): through walls, windows, floor and roof and by ventilation, and the building's total",
             ),
-            act(
-                "heat:source",
-                "Heat source",
-                "flame",
-                "A hot water cylinder, a gas condensing boiler or a heat pump from the range: sized by the heat load, a heat pump by its bivalence point, then placed",
-            ),
+            // the heat source and the split heat pump's refrigerant set
+            // between its units under one icon (George 2026-11-29)
+            Entry::Menu {
+                key: "tab:heating.source",
+                label: "Heat source",
+                icon: "flame",
+                hint: "The heat source: a hot water cylinder, a gas boiler or a heat pump sized and placed, and the split heat pump's refrigerant set between its outdoor and indoor unit",
+            },
             act(
                 "heat:bill",
                 "Bill of materials",

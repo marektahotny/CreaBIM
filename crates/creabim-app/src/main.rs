@@ -45,6 +45,7 @@ mod placement;
 mod planview;
 mod printing;
 mod props;
+mod refscale;
 mod render3d;
 mod roomtool;
 mod schedulepane;

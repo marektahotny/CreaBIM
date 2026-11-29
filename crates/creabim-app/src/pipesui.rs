@@ -18,6 +18,7 @@ pub fn medium(kind: SystemKind) -> Medium {
         SystemKind::MedGas => Medium::Medplyn,
         SystemKind::Flue => Medium::Dym,
         SystemKind::AirSupply | SystemKind::AirExhaust => Medium::Vzt,
+        SystemKind::Refrigerant => Medium::Chladivo,
         SystemKind::Other => Medium::Voda,
     }
 }

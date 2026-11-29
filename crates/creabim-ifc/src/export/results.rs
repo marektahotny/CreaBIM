@@ -209,6 +209,7 @@ fn system_type(kind: creabim_core::mep::SystemKind) -> (&'static str, Option<&'s
         K::CoolingSupply | K::CoolingReturn => ("CHILLEDWATER", None),
         K::MedGas => ("USERDEFINED", Some("MEDICALGAS")),
         K::Flue => ("EXHAUST", None),
+        K::Refrigerant => ("REFRIGERATION", None),
         K::AirSupply | K::AirExhaust => ("VENTILATION", None),
         K::Other => ("NOTDEFINED", None),
     }

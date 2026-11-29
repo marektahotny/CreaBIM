@@ -9706,7 +9706,7 @@ crate::props::row(ui, "File names", |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let w = if narrow { ui.available_width() } else { ((ui.available_width() - 6.0) / 3.0).max(40.0) };
             for (i, (text, tip)) in [
-                ("Calibrate…", "Click two points on it a known distance apart, then type that distance: it is scaled to fit (the first point stays)."),
+                ("Scale by two points…", "Click the base point (it stays), then a second point on it, then click where the second point goes or type the real distance between the two points: it is scaled to fit, its sides in proportion. S does the same."),
                 ("Align…", "Click two points on it (a wall line on a scan), then two on the model, a guide or an edge: it turns and moves so the first line lies on the second. Its size stays."),
                 ("Back in place", "Where it was drawn: no move, turn or scale."),
             ]
@@ -9756,7 +9756,7 @@ crate::props::row(ui, "File names", |ui| {
             Some(0) => {
                 self.plan.calibrate = Some((id, vec![]));
                 self.plan.align_ref = None;
-                self.status = "Calibrate: click a first point on the reference (Alt: no snapping; Shift: square to it).".into();
+                self.status = crate::planview::SCALE_START.into();
             }
             Some(1) => {
                 self.plan.align_ref = Some((id, vec![]));
@@ -9786,7 +9786,7 @@ crate::props::row(ui, "File names", |ui| {
             .map(|c| c.0)
             .or(self.plan.align_ref.as_ref().map(|a| a.0))
             .or(self.plan.clip_ref.as_ref().map(|a| a.0))
-            .or(self.plan.calibrated.map(|c| c.0));
+            .or(self.plan.stretch.as_ref().map(|c| c.id));
         if let Some(id) = picking {
             if self.selection.active != Some(id) {
                 self.selection.only(id);
@@ -9945,62 +9945,80 @@ crate::props::row(ui, "File names", |ui| {
         }
     }
 
-    /// Calibrate's last step: the distance between the two points picked.
+    /// Scale by two points, its last step (George, 2026-11-29): the
+    /// underlay stretches with the pointer in the view; a click there
+    /// keeps it so, or the real distance between the two points typed
+    /// here and Enter.
     fn calibrate_window(&mut self, ctx: &egui::Context) {
-        let Some((id, a, b)) = self.plan.calibrated else {
+        let Some(st) = self.plan.stretch.as_ref() else {
             return;
         };
+        let picked = st.picked();
+        let live = st.live;
         let mut open = true;
-        let mut done = false;
+        let mut cancel = false;
         let mut go = false;
-        let id_d = egui::Id::new("calibrate.distance");
-        let mut d: f64 = ctx.data(|m| m.get_temp(id_d)).unwrap_or(a.distance(b));
-        crate::app::shell::small_window(crate::i18n::tr("Calibrate"))
+        let id_d = egui::Id::new("refscale.distance");
+        let mut text: String = ctx.data(|m| m.get_temp(id_d)).unwrap_or_default();
+        crate::app::shell::small_window(crate::i18n::tr("Scale by two points"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-24.0, 90.0))
             .show(ctx, |ui| {
                 ui.label(crate::i18n::tr(&format!(
-                    "The two points are {} apart now. How far apart should they be?",
-                    crate::units::len(a.distance(b))
+                    "The two points are {} apart now.",
+                    crate::units::len(picked)
                 )));
-                let r = ui.add(crate::units::drag(&mut d).range(0.001..=100000.0));
+                if let Some(l) = live {
+                    ui.label(crate::i18n::tr(&format!(
+                        "At the pointer: {} (× {:.3}). A click in the view keeps it so.",
+                        crate::units::len(l),
+                        l / picked.max(1e-9)
+                    )));
+                }
+                ui.separator();
+                ui.label(crate::i18n::t("Real distance between the two points:"));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .hint_text(crate::units::len(picked))
+                        .desired_width(140.0),
+                );
                 r.request_focus();
                 crate::props::flow(ui, |ui| {
                     go = ui.button(crate::i18n::t("Scale it")).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    done = ui.button(crate::i18n::t("Cancel")).clicked();
+                    cancel = ui.button(crate::i18n::t("Cancel")).clicked();
                 });
             });
-        ctx.data_mut(|m| m.insert_temp(id_d, d));
-        if go {
-            if let Some(e) = self.doc.model().get(id).cloned() {
-                let mut after = e.clone();
-                if let ElementKind::Reference(r) = &mut after.kind {
-                    match r.calibrate(a, b, d) {
-                        Ok(()) => {
-                            let k = r.scale;
-                            if self
-                                .doc
-                                .commit(
-                                    creabim_core::Transaction::new("Calibrate reference")
-                                        .replace(e, after),
-                                )
-                                .is_ok()
-                            {
-                                self.status = format!("Calibrated: scale {k:.4}.");
-                            }
-                        }
-                        Err(why) => self.status = why,
+        ctx.data_mut(|m| m.insert_temp(id_d, text.clone()));
+        let typed = crate::units::parse(text.trim()).filter(|d| *d > 1e-3);
+        let click = std::mem::take(&mut self.plan.stretch_click);
+        if let Some(st) = self.plan.stretch.as_mut() {
+            if st.typed != typed {
+                st.typed = typed;
+                // the typed distance shows at once; cleared, the pointer's
+                let d = typed.or(st.live);
+                if let Some(d) = d {
+                    if let Err(why) = st.preview(&mut self.doc, d) {
+                        self.status = why;
                     }
                 }
             }
-            done = true;
         }
-        if done || !open {
-            self.plan.calibrated = None;
-            ctx.data_mut(|m| m.remove::<f64>(id_d));
+        let finish = if go || click { typed.or(live) } else { None };
+        if let Some(d) = finish {
+            if let Some(mut st) = self.plan.stretch.take() {
+                self.status = st.finish(&mut self.doc, d);
+            }
+        } else if cancel || !open {
+            if let Some(mut st) = self.plan.stretch.take() {
+                st.cancel(&mut self.doc);
+            }
+            self.status = "Scale by two points cancelled.".into();
+        }
+        if self.plan.stretch.is_none() {
+            ctx.data_mut(|m| m.remove::<String>(id_d));
         }
     }
 
@@ -14131,7 +14149,11 @@ impl eframe::App for CreaBimApp {
                 .filter_map(|t| t.trim().parse().ok())
                 .collect();
             let frame = ctx.cumulative_frame_nr();
-            if v.len() >= 2 && frame >= 8 {
+            // with clicks too, from after the last one (a jump between a
+            // click's press and release would make it a drag)
+            let from = std::env::var("CREABIM_SHOT_CLICKS")
+                .map_or(8, |c| 16 + 12 * c.split(';').count() as u64);
+            if v.len() >= 2 && frame >= from {
                 raw_input
                     .events
                     .push(egui::Event::PointerMoved(egui::pos2(v[0], v[1])));
@@ -14199,6 +14221,35 @@ impl eframe::App for CreaBimApp {
                     .filter_map(|t| t.trim().parse().ok())
                     .collect();
                 let at_frame = 14 + 12 * k as u64;
+                // "text:…" types that text instead of a click
+                if let (Some(t), true) = (one.trim().strip_prefix("text:"), frame == at_frame) {
+                    raw_input.events.push(egui::Event::Text(t.to_string()));
+                }
+                // "move:x,y" only moves the pointer there
+                if let Some(m) = one.trim().strip_prefix("move:") {
+                    let v: Vec<f32> = m.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+                    if v.len() == 2 && (at_frame..at_frame + 12).contains(&frame) {
+                        raw_input
+                            .events
+                            .push(egui::Event::PointerMoved(egui::pos2(v[0], v[1])));
+                    }
+                }
+                // "key:S" presses that letter's key
+                if let Some(k) = one
+                    .trim()
+                    .strip_prefix("key:")
+                    .and_then(egui::Key::from_name)
+                {
+                    if (at_frame..=at_frame + 1).contains(&frame) {
+                        raw_input.events.push(egui::Event::Key {
+                            key: k,
+                            physical_key: None,
+                            pressed: frame == at_frame,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    }
+                }
                 // "enter" presses Enter instead of a click
                 if one.trim() == "enter" && (at_frame..=at_frame + 1).contains(&frame) {
                     raw_input.events.push(egui::Event::Key {
@@ -15355,6 +15406,11 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     // structural sections with their P/V marks and spot levels, once
     // (George 2026-11-24)
     if let Some(t) = creabim_geom::structural::section_marks(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // heat pump units without their refrigerant outlet (George 2026-11-29)
+    if let Some(t) = creabim_core::objects::mend_refrigerant_outlets(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }

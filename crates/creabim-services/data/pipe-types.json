@@ -2231,6 +2231,41 @@
   "standards": "STN EN 1057, STN EN 806"
  },
  {
+  "id": "CUCH",
+  "short": "Cu chladivo",
+  "name": "Zostava chladiva TČ split – Cu rúrky Wieland cuprofrio (kvapalina + plyn) s izoláciou a komunikačný kábel",
+  "material": "Meď",
+  "manufacturer": "Wieland – Plumbing, Heating, ACR and Medical Copper Tubes (2026)",
+  "roughnessMm": 0.0015,
+  "sizes": [
+   {
+    "outerMm": 15.87,
+    "innerMm": 14.27,
+    "nominalMm": 6.35,
+    "segment": "Cu 6,35x0,8 + 15,87x0,8",
+    "code": "436106358 + 436115878",
+    "coilM": 50
+   },
+   {
+    "outerMm": 15.87,
+    "innerMm": 14.27,
+    "nominalMm": 9.52,
+    "segment": "Cu 9,52x0,8 + 15,87x0,8",
+    "code": "436109528 + 436115878",
+    "coilM": 50
+   }
+  ],
+  "media": [
+   "chladivo"
+  ],
+  "densityKgDm3": 8.94,
+  "joint": "lemové (flare) spoje na prípojkách jednotiek, inak tvrdé spájkovanie pod dusíkom",
+  "standards": "STN EN 12735-1; STN EN 378",
+  "note": "Zostava medzi vonkajšou a vnútornou jednotkou tepelného čerpadla split, kreslená jedným potrubím (George 2026-11-29): rúrka kvapaliny + rúrka plynu, každá s vlastnou izoláciou, a komunikačný kábel. Veľkosť = rúrka kvapaliny; plyn Φ15,87 (5/8\") na všetkých jednotkách Midea M thermal Arctic split. Rúrky: Wieland cuprofrio, Cu-DHP mäkká, kotúče 50 m, STN EN 12735-1 (katalóg Wieland „Plumbing, Heating, ACR and Medical Copper Tubes“, 2026): 1/4\" 6,35 x 0,80 č. 436106358, 169 bar, 0,124 kg/m; 3/8\" 9,52 x 0,80 č. 436109528, 109 bar, 0,195 kg/m; 5/8\" 15,87 x 0,80 č. 436115878, 63 bar, 0,337 kg/m. Priemery rúrok podľa jednotiek (Midea Engineering Data Book 2026-01 V13): 4 a 6 kW Φ6,35/Φ15,9, 8–16 kW Φ9,52/Φ15,9; dĺžka 2–30 m, prevýšenie 20 m. Izolácia podľa montážneho návodu Midea (M-thermal Split Outdoor Unit, 7.3): uzavretá penová, trieda B1, odolnosť nad 120 °C, pri Φ ≤ 12,7 mm min. 15 mm, pri Φ ≥ 15,9 mm min. 20 mm. Komunikačný kábel podľa návodu Midea: 3-žilový tienený, svorky P, Q, E (prierez návod neuvádza).",
+  "label": "segment",
+  "fittings": []
+ },
+ {
   "id": "PEXAL",
   "name": "PEX-AL-PEX",
   "material": "PEX-AL-PEX",

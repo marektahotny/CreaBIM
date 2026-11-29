@@ -665,9 +665,15 @@ pub struct PlanState {
     /// saved in the project.
     /// What the project's references show, read (Trace & Reference v2).
     pub ref_cache: crate::trace::RefCache,
-    /// Calibrate: the reference being scaled and the points picked on
-    /// it so far; with two, `calibrated` asks for the distance.
+    /// Scale by two points: the reference being scaled and the point
+    /// picked on it so far (the base point); with the second, `stretch`
+    /// follows the pointer (George, 2026-11-29).
     pub calibrate: Option<(ElementId, Vec<DVec2>)>,
+    /// Both points picked: the reference stretching with the pointer
+    /// until a click or a typed distance.
+    pub stretch: Option<crate::refscale::RefStretch>,
+    /// The pointer clicked in the view while stretching: keep it so.
+    pub stretch_click: bool,
     /// The tool options' Close button was pressed (A5-3).
     pub close_outline: bool,
     /// Align (MU23): the reference, and the points picked so far (two on
@@ -681,7 +687,6 @@ pub struct PlanState {
     pub clipped: Option<(ElementId, DVec2, DVec2)>,
     /// Picture or DXF files dropped on a view, and where (MU23).
     pub dropped: Vec<(ElementId, DVec2, std::path::PathBuf)>,
-    pub calibrated: Option<(ElementId, DVec2, DVec2)>,
     /// Temporary dimensions muted (MU21): none shown, none clicked.
     pub temp_dims_off: bool,
     /// What temporary dimensions measure walls from: their core's faces
@@ -850,13 +855,14 @@ impl Default for PlanState {
             tracker: Default::default(),
             ref_cache: Default::default(),
             calibrate: None,
+            stretch: None,
+            stretch_click: false,
             close_outline: false,
             align_ref: None,
             aligned: None,
             clip_ref: None,
             clipped: None,
             dropped: vec![],
-            calibrated: None,
             temp_dims_off: false,
             temp_ref: Default::default(),
             plan_ranges: false,
@@ -3703,11 +3709,14 @@ fn show_pane(
     }
     // Calibrate: two clicks on the reference, then its distance (MU19);
     // right-click or Esc stops it (MU23)
-    if state.calibrate.is_some()
+    if (state.calibrate.is_some() || state.stretch.is_some())
         && (response.secondary_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
     {
         state.calibrate = None;
-        state.status = Some("Calibrate cancelled.".into());
+        if let Some(mut st) = state.stretch.take() {
+            st.cancel(doc);
+        }
+        state.status = Some("Scale by two points cancelled.".into());
         return None;
     }
     // files dropped on the view: pictures and DXF drawings become
@@ -3823,6 +3832,47 @@ fn show_pane(
         }
         return None;
     }
+    if let Some(st) = state.stretch.as_mut() {
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        let accent = accent_selected();
+        let base = xf.to_screen(st.base);
+        painter.circle_filled(base, 4.0, accent);
+        painter.circle_stroke(xf.to_screen(st.from), 5.0, Stroke::new(1.5, accent));
+        painter.line_segment(
+            [base, xf.to_screen(st.from)],
+            Stroke::new(1.0, accent.gamma_multiply(0.5)),
+        );
+        if let Some(h) = hover_world {
+            let d = st.base.distance(h);
+            st.live = Some(d);
+            let at = xf.to_screen(h);
+            painter.line_segment([base, at], Stroke::new(1.5, accent));
+            painter.circle_stroke(at, 4.0, Stroke::new(1.0, accent));
+            painter.text(
+                at + egui::vec2(10.0, -10.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!(
+                    "{}  (× {:.3})",
+                    crate::units::len(d),
+                    d / st.picked().max(1e-9)
+                ),
+                egui::FontId::proportional(13.0),
+                accent,
+            );
+            // a distance typed shows instead of the pointer's
+            if st.typed.is_none() {
+                if let Err(why) = st.preview(doc, d) {
+                    state.status = Some(why);
+                }
+            }
+        }
+        if response.clicked() && hover_world.is_some() {
+            state.stretch_click = true;
+        }
+        return None;
+    }
     if let Some((rid, pts)) = state.calibrate.as_mut() {
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -3832,7 +3882,7 @@ fn show_pane(
             painter.circle_stroke(xf.to_screen(h), 4.0, Stroke::new(1.0, accent_selected()));
         }
         for q in pts.iter() {
-            painter.circle_stroke(xf.to_screen(*q), 5.0, Stroke::new(1.5, accent_selected()));
+            painter.circle_filled(xf.to_screen(*q), 4.0, accent_selected());
         }
         if let (Some(a), Some(h)) = (pts.first(), hover_world) {
             painter.line_segment(
@@ -3842,14 +3892,23 @@ fn show_pane(
         }
         if response.clicked() {
             if let Some(q) = hover_world {
-                pts.push(q);
+                if pts.first().is_none_or(|a| a.distance(q) > 1e-4) {
+                    pts.push(q);
+                }
             }
             if pts.len() >= 2 {
-                state.calibrated = Some((*rid, pts[0], pts[1]));
+                let (rid, a, b) = (*rid, pts[0], pts[1]);
                 state.calibrate = None;
-            } else {
-                state.status =
-                    Some("Calibrate: click a second point a known distance from the first.".into());
+                state.stretch = crate::refscale::RefStretch::new(doc, rid, a, b);
+                state.status = Some(
+                    "Scale by two points: move the pointer and click where the second point goes, or type the real distance between the two points and press Enter. Esc cancels."
+                        .into(),
+                );
+            } else if !pts.is_empty() {
+                state.status = Some(
+                    "Scale by two points: click a second point on the underlay (one whose distance from the base point you know)."
+                        .into(),
+                );
             }
         }
         return None;
@@ -5481,6 +5540,24 @@ fn keyboard_edits(
     if keys.is_none() && only_paper(doc, &selection.all()) {
         return None;
     }
+    // Scale on one underlay: by two points, the base point staying
+    // (George, 2026-11-29)
+    if mode == (Mode::Scale, false) {
+        if let [one] = selection.all().as_slice() {
+            if let Some(e) = doc.model().get(*one) {
+                if let ElementKind::Reference(r) = &e.kind {
+                    state.armed = None;
+                    state.status = Some(if r.locked || e.locked {
+                        "The underlay is locked: unlock it first.".into()
+                    } else {
+                        state.calibrate = Some((*one, vec![]));
+                        SCALE_START.into()
+                    });
+                    return Some(None);
+                }
+            }
+        }
+    }
     let grab = response.hover_pos()?;
     state.armed = None;
     let extras = (state.armed_grip.take(), std::mem::take(&mut state.in_place));
@@ -5603,6 +5680,9 @@ pub fn restart_modal(
         Err(e) => e,
     }
 }
+
+/// The first step of Scale by two points, as told in the status.
+pub const SCALE_START: &str = "Scale by two points: click the base point on the underlay, the point that stays where it is (Alt: no snapping).";
 
 /// Which keyboard edit the keys pressed this frame start, if any:
 /// (mode, duplicate first).
