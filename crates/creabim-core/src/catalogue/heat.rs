@@ -649,6 +649,52 @@ pub fn hp_curve(size: u32, t_flow: f64) -> Vec<(f64, f64)> {
 }
 
 /// The unit of `kind` in `size` (the nearest of its range).
+/// The heat source or cylinder a catalogue key names
+/// (`heat-tcvonkmidea-8`, as [`unit`] keys them): its kind and size.
+pub fn of_key(key: &str) -> Option<(HeatKind, u32)> {
+    let key = key.rsplit('/').next().unwrap_or(key);
+    let (id, size) = key.strip_prefix("heat-")?.rsplit_once('-')?;
+    let kind = HeatKind::ALL
+        .into_iter()
+        .find(|k| k.id().to_lowercase() == id)?;
+    Some((kind, size.parse().ok()?))
+}
+
+/// What a legend says of a heat source or cylinder (George 2026-11-29:
+/// its output and basic data): its data sheet less the sizes,
+/// connections, weights and sources, and of a heat pump's outputs those
+/// at A7/W35, A-7/W35 and A7/W55 only.
+pub fn legend_params(u: &HeatUnit) -> Vec<(String, String)> {
+    const LEFT_OUT: [&str; 15] = [
+        "Rozmer",
+        "Hmotnosť",
+        "Prípojk",
+        "Výšky",
+        "Puzdro",
+        "Nátrubok",
+        "Hĺbka",
+        "Zdroj údajov",
+        "Pozn.",
+        "Rúrky chladiva",
+        "Dĺžka potrubia",
+        "Objem vody v jednotke",
+        "Výrobca a typ",
+        "Zásobník TV (dodávka stavby)",
+        "Akumulačná",
+    ];
+    u.params
+        .iter()
+        .filter(|(k, _)| !LEFT_OUT.iter().any(|x| k.starts_with(x)))
+        .filter(|(k, _)| {
+            !k.starts_with("Tepelný výkon A")
+                || ["A7/W35", "A-7/W35", "A7/W55"]
+                    .iter()
+                    .any(|w| k.ends_with(w))
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn describe(kind: HeatKind, size: u32) -> HeatUnit {
     let size = kind.size(size);
     // Midea's indoor units serve several outdoor sizes: one size each
@@ -1525,6 +1571,27 @@ pub fn starters() -> Vec<CatalogueObject> {
 mod tests {
     use super::*;
     use crate::fixture::{part_connectors, ConnKind};
+
+    #[test]
+    fn a_heat_unit_reads_back_from_its_key_and_its_legend_gives_its_output() {
+        for k in HeatKind::ALL {
+            for &size in k.sizes() {
+                let o = unit(k, size);
+                let (kk, ss) = of_key(&o.key).unwrap_or_else(|| panic!("{}", o.key));
+                assert_eq!(describe(kk, ss), describe(k, size), "{}", o.key);
+            }
+        }
+        let l = legend_params(&describe(HeatKind::HpOutdoorMidea, 8));
+        assert!(l.iter().any(|(k, _)| k == "Tepelný výkon A7/W35"), "{l:?}");
+        assert!(l.iter().any(|(k, _)| k.starts_with("SCOP")));
+        assert!(!l
+            .iter()
+            .any(|(k, _)| k.starts_with("Rozmer") || k == "Tepelný výkon A2/W35"));
+        let l = legend_params(&describe(HeatKind::Boiler, 25));
+        assert!(l
+            .iter()
+            .any(|(k, _)| k.starts_with("Menovitý tepelný výkon")));
+    }
 
     #[test]
     fn the_ranges_are_pilon_designers() {

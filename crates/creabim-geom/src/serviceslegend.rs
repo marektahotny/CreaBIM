@@ -91,14 +91,27 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     }
     let mut out: Vec<(String, String)> = found
         .into_iter()
-        .map(|(id, n)| {
+        .flat_map(|(id, n)| {
             let name = model.get(id).map(|t| t.name.clone()).unwrap_or_default();
             let lead = marks
                 .get(&id)
                 .filter(|m| !m.is_empty())
                 .cloned()
                 .unwrap_or_else(|| format!("{n}x"));
-            (lead, name)
+            // a heat source or cylinder: its output and basic data from
+            // the maker's sheet under it (George 2026-11-29)
+            let data = objects::type_of_id(model, id)
+                .and_then(|t| t.catalogue.as_deref())
+                .and_then(creabim_core::catalogue::heat::of_key)
+                .map(|(k, size)| {
+                    let u = creabim_core::catalogue::heat::describe(k, size);
+                    creabim_core::catalogue::heat::legend_params(&u)
+                })
+                .unwrap_or_default();
+            std::iter::once((lead, name)).chain(
+                data.into_iter()
+                    .map(|(k, v)| (String::new(), format!("– {k}: {v}"))),
+            )
         })
         .collect();
     // how a radiator's label reads, after the office's sample (George
