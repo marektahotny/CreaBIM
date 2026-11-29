@@ -1309,7 +1309,18 @@ fn apply_joins(model: &Model, items: &mut [SceneItem]) {
                 }
                 _ => None,
             };
-            let a_wins = match rule.and_then(|r| r.wins(a.id, b.id)).or(mortise) {
+            let bearing = creabim_core::joins::bearing_over_wrap(
+                model,
+                a.id,
+                a.layer.map(|l| l.priority),
+                b.id,
+                b.layer.map(|l| l.priority),
+            );
+            let a_wins = match rule
+                .and_then(|r| r.wins(a.id, b.id))
+                .or(mortise)
+                .or(bearing)
+            {
                 Some(w) => w,
                 None => {
                     let (sa, sb) = (strength(a), strength(b));
