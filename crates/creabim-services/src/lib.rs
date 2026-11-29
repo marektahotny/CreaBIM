@@ -48,6 +48,7 @@ pub mod psi;
 pub mod radiators;
 pub mod recuperation;
 pub mod sanitary;
+pub mod servicecheck;
 pub mod settings;
 mod sizing;
 pub mod storm;
