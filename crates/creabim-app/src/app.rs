@@ -7399,7 +7399,11 @@ impl CreaBimApp {
             (_, Some(s)) => format!(
                 "Sheet {} {name}  ·  {}",
                 s.number,
-                s.size_name().unwrap_or("custom size")
+                s.size_name().map(str::to_string).unwrap_or_else(|| format!(
+                    "{} × {} cm",
+                    sheet_cm(s.width),
+                    sheet_cm(s.height)
+                ))
             ),
             _ => name,
         };
@@ -11412,8 +11416,44 @@ crate::props::row(ui, "File names", |ui| {
                                         label = "Sheet size"
                                     }
                                 }
+                                // a size typed in below (George 2026-11-29)
+                                let _ = ui
+                                    .selectable_label(
+                                        current == "Custom",
+                                        crate::i18n::tw("Custom"),
+                                    )
+                                    .on_hover_text(crate::i18n::t(
+                                        "Any size: type the width and height below",
+                                    ));
                             })
                     });
+                    // the paper's own width and height, typed: cm, or
+                    // with a unit (594 mm, 0,594 m); George 2026-11-29
+                    for (row, across) in [("Width", true), ("Height", false)] {
+                        let mut v = if across { sh.width } else { sh.height };
+                        let r = crate::props::row(ui, row, |ui| {
+                            ui.add_sized(
+                                [ui.available_width(), 18.0],
+                                egui::DragValue::new(&mut v)
+                                    .speed(1.0)
+                                    .range(50.0..=20000.0)
+                                    .custom_formatter(|v, _| format!("{} cm", sheet_cm(v)))
+                                    .custom_parser(parse_paper),
+                            )
+                        })
+                        .on_hover_text(crate::i18n::t(
+                            "The sheet's paper size, typed in cm (59,4) or with a unit: 594 mm, 0,594 m. Measure on the sheet's toolbar reads distances on it 1:1.",
+                        ));
+                        if r.changed() {
+                            let v = (v * 10.0).round() / 10.0;
+                            if across {
+                                sh.width = v;
+                            } else {
+                                sh.height = v;
+                            }
+                            label = "Sheet size"
+                        }
+                    }
                     if let Some(l) = self.sheet_template_ui(ui, sh) {
                         label = l;
                     }
@@ -16659,5 +16699,41 @@ mod underlay_path_tests {
         );
         assert!(shows_picture(&again));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// A paper length in mm written in cm, one decimal: `59,4`.
+fn sheet_cm(mm: f64) -> String {
+    crate::i18n::num(mm / 10.0, 1)
+}
+
+/// A typed paper length, mm: a bare number is cm (as the field shows),
+/// else by its unit (`594 mm`, `59,4 cm`, `0,594 m`).
+fn parse_paper(text: &str) -> Option<f64> {
+    let t = text.trim().to_lowercase().replace(',', ".");
+    let (num, k) = if let Some(n) = t.strip_suffix("mm") {
+        (n, 1.0)
+    } else if let Some(n) = t.strip_suffix("cm") {
+        (n, 10.0)
+    } else if let Some(n) = t.strip_suffix('m') {
+        (n, 1000.0)
+    } else {
+        (t.as_str(), 10.0)
+    };
+    let v: f64 = num.trim().parse().ok()?;
+    (v > 0.0).then_some(v * k)
+}
+
+#[cfg(test)]
+mod paper_size_tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_paper_size_reads_cm_or_its_unit() {
+        assert_eq!(parse_paper("59,4"), Some(594.0));
+        assert_eq!(parse_paper("594 mm"), Some(594.0));
+        assert_eq!(parse_paper("0,594 m"), Some(594.0));
+        assert_eq!(parse_paper("42 cm"), Some(420.0));
+        assert_eq!(parse_paper("x"), None);
     }
 }

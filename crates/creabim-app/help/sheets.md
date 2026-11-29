@@ -6,12 +6,15 @@ A **sheet** is a page for printing, from A0 to A4, with a title block. Views pla
 
 *File › New sheet*, or **New sheet** on the *View* tab. Open a sheet from the browser's *Sheets* group, or in any [area](interface#view-areas) from its view-type menu. The *Sheets* and *Document* [workspaces](interface#workspaces) put a sheet beside the drawing you are placing on it. `PageUp` and `PageDown` step through the sheets.
 
+Besides the A sizes and their lengthened kinds (3×A4 … 12×A4), a sheet takes any size: type its **Width** and **Height** in *Properties*, in cm (`59,4`) or with a unit (`594 mm`, `0,594 m`). *Paper* then reads *Custom*.
+
 ## The sheet's header
 
 The header of an area showing a sheet holds what belongs to the paper, in groups:
 
 - **Place view…**;
 - **Text**, **North arrow**, **Scale bar**, **Revision cloud**, **Revisions table** and **Key plan**;
+- **Measure**: click two points on the paper and the distance between them shows 1:1 in paper mm, with its run across and up (`Shift`: level or plumb). It snaps to the paper's and views' corners, to what the views draw and to guides. Nothing is added to the sheet; `Esc` ends it;
 - **Guides**: the rulers and guides (below);
 - the **PDF** of this sheet and **Print preview**: the sheet as it prints, on white.
 

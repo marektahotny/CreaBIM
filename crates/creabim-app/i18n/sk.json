@@ -9359,5 +9359,15 @@
  "Real distance between the two points:": "Skutočná vzdialenosť medzi bodmi:",
  "It is no longer a reference.": "Už to nie je podklad.",
  "The reference is gone.": "Podklad už neexistuje.",
- "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)"
+ "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)",
+ "Measure": "Merať",
+ "Measure on the paper 1:1 in mm: click two points, the distance shows with its run across and up; nothing is added to the sheet. Shift: level or plumb": "Meranie na papieri 1:1 v mm: kliknite dva body, zobrazí sa vzdialenosť aj jej vodorovný a zvislý priemet; do výkresu sa nič nepridá. Shift: vodorovne alebo zvisle",
+ "Measure: click the first point on the sheet (1:1, paper mm).": "Merať: kliknite prvý bod na výkrese (1:1, mm na papieri).",
+ "Measure: click the first point. Esc again leaves the tool.": "Merať: kliknite prvý bod. Ďalší Esc ukončí nástroj.",
+ "{d}   (across {x}, up {y})": "{d}   (vodorovne {x}, zvislo {y})",
+ "Click to measure again; Esc leaves the tool.": "Kliknutím meriate znova; Esc ukončí nástroj.",
+ "Click the second point (Shift: level or plumb).": "Kliknite druhý bod (Shift: vodorovne alebo zvisle).",
+ "Any size: type the width and height below": "Ľubovoľný rozmer: zadajte šírku a výšku nižšie",
+ "The sheet's paper size, typed in cm (59,4) or with a unit: 594 mm, 0,594 m. Measure on the sheet's toolbar reads distances on it 1:1.": "Rozmer papiera výkresu, zadaný v cm (59,4) alebo s jednotkou: 594 mm, 0,594 m. Nástrojom Merať na lište výkresu odmeriate vzdialenosti na ňom 1:1.",
+ "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.": "Kliknite dva body na výkrese: vzdialenosť medzi nimi sa zobrazí 1:1 v mm na papieri, aj s vodorovným a zvislým priemetom. Nič sa nepridá. Shift: vodorovne alebo zvisle."
 }

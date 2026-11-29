@@ -54,6 +54,9 @@ pub struct SheetState {
     /// Move or G on the sheet's own notes and marks (MU23): them as they
     /// were, and the base point once picked.
     moving: Option<(Vec<creabim_core::Element>, Option<DVec2>)>,
+    /// Measure (George 2026-11-29): the first point clicked on the paper
+    /// and, once clicked, the second; nothing is added to the sheet.
+    measure: Option<(DVec2, Option<DVec2>)>,
 }
 
 /// The ruler strips a guide is dragged out of, along the sheet pane's top
@@ -265,6 +268,164 @@ fn sheet_snaps(
         corners(&mut out, v.bounds.0, v.bounds.1);
     }
     out
+}
+
+/// The corners and ends of what views draw on the sheet, in paper mm,
+/// to measure between (only within each view's extent: a crop hides the
+/// rest).
+fn drawing_snaps(views: &[PlacedView]) -> Vec<DVec2> {
+    use creabim_geom::PlanItem;
+    let mut out = vec![];
+    for v in views {
+        let (lo, hi) = (
+            v.bounds.0 - DVec2::splat(0.5),
+            v.bounds.1 + DVec2::splat(0.5),
+        );
+        let inside = |p: &DVec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+        for it in &v.drawing.items {
+            match it {
+                PlanItem::Line { a, b, .. } => {
+                    out.extend([*a, *b].iter().map(|p| v.map.to_paper(*p)).filter(inside))
+                }
+                PlanItem::Polygon { points, .. } | PlanItem::Fill { points, .. } => {
+                    out.extend(points.iter().map(|p| v.map.to_paper(*p)).filter(inside))
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// A paper length as Measure reads it: `123,4 mm`.
+pub fn paper_mm(v: f64) -> String {
+    format!("{} mm", crate::i18n::num(v, 1))
+}
+
+/// Measure on the sheet: the first click fixes a point, the pointer then
+/// shows the distance to it (Shift: level or plumb), the second click
+/// keeps the reading on screen and in the status bar until the next
+/// click starts again. Points snap to the paper's and views' corners,
+/// what the views draw and the guides.
+#[allow(clippy::too_many_arguments)]
+fn measure_input(
+    ui: &egui::Ui,
+    doc: &Document,
+    sheet: ElementId,
+    views: &[PlacedView],
+    guides: &[(bool, f64)],
+    response: &egui::Response,
+    xf: &PaperXf,
+    state: &mut SheetState,
+    plan: &mut PlanState,
+    painter: &egui::Painter,
+) {
+    let ink = interaction_ink();
+    let tol = 8.0 / xf.zoom as f64;
+    let free = state.measure.is_none_or(|(_, b)| b.is_some());
+    let here = response.hover_pos().map(|p| {
+        let raw = xf.to_paper(p);
+        let mut points = sheet_snaps(doc, sheet, views, &[]);
+        points.extend(drawing_snaps(views));
+        let (mut q, mut took) = snap_on_sheet(raw, &points, guides, tol);
+        // Shift: level or plumb from the first point
+        if let (false, Some((a, None))) = (free, state.measure) {
+            if ui.input(|i| i.modifiers.shift) {
+                let d = q - a;
+                q = if d.x.abs() >= d.y.abs() {
+                    DVec2::new(q.x, a.y)
+                } else {
+                    DVec2::new(a.x, q.y)
+                };
+                took = false;
+            }
+        }
+        if took {
+            painter.rect_stroke(
+                Rect::from_center_size(xf.to_screen(q), Vec2::splat(9.0)),
+                1.0,
+                egui::Stroke::new(1.5, ink),
+                egui::StrokeKind::Middle,
+            );
+        } else {
+            let c = xf.to_screen(q);
+            painter.line_segment(
+                [c - Vec2::new(6.0, 0.0), c + Vec2::new(6.0, 0.0)],
+                egui::Stroke::new(1.0, ink),
+            );
+            painter.line_segment(
+                [c - Vec2::new(0.0, 6.0), c + Vec2::new(0.0, 6.0)],
+                egui::Stroke::new(1.0, ink),
+            );
+        }
+        q
+    });
+    if response.clicked() {
+        if let Some(q) = here {
+            state.measure = match state.measure {
+                Some((a, None)) => Some((a, Some(q))),
+                _ => Some((q, None)),
+            };
+        }
+    }
+    let (a, b) = match state.measure {
+        Some((a, Some(b))) => (a, Some(b)),
+        Some((a, None)) => (a, here),
+        None => {
+            plan.status =
+                Some("Measure: click the first point on the sheet (1:1, paper mm).".into());
+            return;
+        }
+    };
+    let Some(b) = b else {
+        return;
+    };
+    let d = b - a;
+    let (sa, sb) = (xf.to_screen(a), xf.to_screen(b));
+    let stroke = egui::Stroke::new(1.5, ink);
+    painter.line_segment([sa, sb], stroke);
+    for s in [sa, sb] {
+        painter.circle_stroke(s, 3.5, stroke);
+    }
+    // the run across and up, dashed, when it slants
+    if d.x.abs() > 0.05 && d.y.abs() > 0.05 {
+        let corner = xf.to_screen(DVec2::new(b.x, a.y));
+        let thin = egui::Stroke::new(1.0, ink.gamma_multiply(0.6));
+        painter.extend(egui::Shape::dashed_line(&[sa, corner, sb], thin, 5.0, 4.0));
+    }
+    let text = crate::i18n::tr("{d}   (across {x}, up {y})")
+        .replace("{d}", &paper_mm(d.length()))
+        .replace("{x}", &paper_mm(d.x.abs()))
+        .replace("{y}", &paper_mm(d.y.abs()));
+    let mid = egui::pos2((sa.x + sb.x) / 2.0, (sa.y + sb.y) / 2.0) + Vec2::new(10.0, -10.0);
+    let font = egui::FontId::proportional(14.0);
+    let galley = painter.layout_no_wrap(text.clone(), font, Color32::from_gray(20));
+    // kept inside the pane, however near its edge the points are
+    let clip = painter.clip_rect().shrink(6.0);
+    let mid = egui::pos2(
+        mid.x.min(clip.right() - galley.size().x).max(clip.left()),
+        mid.y.min(clip.bottom() - galley.size().y).max(clip.top()),
+    );
+    let r = Rect::from_min_size(mid, galley.size()).expand(4.0);
+    painter.rect_filled(r, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+    painter.rect_stroke(
+        r,
+        3.0,
+        egui::Stroke::new(1.0, ink),
+        egui::StrokeKind::Outside,
+    );
+    painter.galley(mid, galley, Color32::from_gray(20));
+    let done = matches!(state.measure, Some((_, Some(_))));
+    plan.status = Some(format!(
+        "{}: {text}. {}",
+        crate::i18n::tr("Measure"),
+        crate::i18n::tr(if done {
+            "Click to measure again; Esc leaves the tool."
+        } else {
+            "Click the second point (Shift: level or plumb)."
+        })
+    ));
+    ui.ctx().request_repaint();
 }
 
 /// `p` pulled onto the nearest of `points` within `tol`, else onto the
@@ -1396,6 +1557,28 @@ pub fn show(
     }
     if response.drag_stopped() {
         state.col_drag = None;
+    }
+
+    // Measure (George 2026-11-29): two clicks on the paper, the distance
+    // between them 1:1 in paper mm; no dimension is made
+    if plan.tool != planview::Tool::Measure {
+        state.measure = None;
+    } else if state.active.is_none() {
+        let cancel = response.hovered()
+            && (response.secondary_clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    && !ui.ctx().egui_wants_keyboard_input());
+        if cancel && state.measure.is_some() {
+            state.measure = None;
+            plan.status = Some("Measure: click the first point. Esc again leaves the tool.".into());
+            return error;
+        }
+        if !cancel {
+            measure_input(
+                ui, doc, sheet_id, views, &guides, &response, &xf, state, plan, &painter,
+            );
+            return error;
+        }
     }
 
     // as everywhere (MU23): a right-click or Esc cancels what a tool has

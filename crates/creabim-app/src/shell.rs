@@ -158,6 +158,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::ArcLength => "arc-length",
         Tool::Note => "message-square-text",
         Tool::Text => "text-tool",
+        Tool::Measure => "ruler",
         Tool::SpotLevel => "spot-level",
         Tool::Sketch => "pen-tool",
         Tool::Guide => "guide",
@@ -196,7 +197,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
 
 fn tool_group(t: Tool) -> u8 {
     match t {
-        Tool::Select | Tool::Align => 0,
+        Tool::Select | Tool::Align | Tool::Measure => 0,
         Tool::Wall
         | Tool::Door
         | Tool::Window
@@ -2460,7 +2461,7 @@ impl CreaBimApp {
             "view.shaded" | "view.tag" | "view.tagfixtures" | "view.reveal" | "view.colour"
             | "view.xray" | "view.rooms" | "view.ceiling" | "view.tagrooms" | "view.roomtags"
             // (these four were handled below but never routed here: MU22)
-            | "view.tempdims" | "view.thin" | "view.dimopenings" | "view.dimrooms" | "view.joindims" | "view.binddims" | "view.ranges" | "view.levelsheets" | "view.reference" | "sheet.preview" | "sheet.text"
+            | "view.tempdims" | "view.thin" | "view.dimopenings" | "view.dimrooms" | "view.joindims" | "view.binddims" | "view.ranges" | "view.levelsheets" | "view.reference" | "sheet.preview" | "sheet.text" | "sheet.measure"
             | "sheet.north" | "sheet.scalebar" | "sheet.pdf" | "export.sheets" | "file.print" | "sheet.print" | "sheet.cloud"
             | "sheet.revtable" | "tag.all" | "sheet.keyplan" | "sheet.guides" => {
                 self.view_action(head)
@@ -3299,6 +3300,11 @@ impl CreaBimApp {
                 } else {
                     self.status = "Open a plan or a section first: references show in them.".into();
                 }
+            }
+            "sheet.measure" => {
+                self.plan.tool = Tool::Measure;
+                self.plan.cancel();
+                self.status = "Measure: click the first point on the sheet (1:1, paper mm).".into();
             }
             "sheet.text" => {
                 self.plan.tool = Tool::Text;
@@ -4521,6 +4527,11 @@ impl CreaBimApp {
             options.push(json!({
                 "kind": "button", "id": "sheet.revtable", "label": "Revisions table", "icon": "table-2",
                 "hint": "The sheet's revisions table: a row for each revision cloud on it",
+            }));
+            options.push(json!({
+                "kind": "button", "id": "sheet.measure", "label": "Measure", "icon": "ruler",
+                "on": self.plan.tool == Tool::Measure,
+                "hint": "Measure on the paper 1:1 in mm: click two points, the distance shows with its run across and up; nothing is added to the sheet. Shift: level or plumb",
             }));
             options.push(json!({
                 "kind": "toggle", "id": "sheet.guides", "label": "Guides", "icon": "guides",
