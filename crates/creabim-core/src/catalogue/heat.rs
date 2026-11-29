@@ -182,6 +182,19 @@ pub struct HeatPort {
     pub dn: u32,
 }
 
+/// The kind and size of a heat unit from its catalogue key
+/// ("heat-tcvonkmidea-8", as placed "starter/heat-tcvonkmidea-8").
+pub fn from_key(key: &str) -> Option<(HeatKind, u32)> {
+    let key = key.rsplit('/').next().unwrap_or(key);
+    let rest = key.strip_prefix("heat-")?;
+    let (id, size) = rest.rsplit_once('-')?;
+    let size = size.parse().ok()?;
+    HeatKind::ALL
+        .into_iter()
+        .find(|k| k.id().eq_ignore_ascii_case(id))
+        .map(|k| (k, size))
+}
+
 /// One piece of plant worked out: its size, connections and data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeatUnit {
@@ -902,7 +915,10 @@ pub fn describe(kind: HeatKind, size: u32) -> HeatUnit {
             name = format!("Midea M thermal Arctic {} – vonkajšia jednotka", a.outdoor);
             ifc = "IfcUnitaryEquipment";
             let x = w / 2.0 - 0.04;
-            port("Chladivo – kvapalina", "CH", [x, 0.05, 0.25], 10);
+            // the liquid pipe as the specification prints it: Φ6,35 on
+            // 4 and 6 kW, Φ9,52 on the rest
+            let liquid = if a.pipes.0 < 7.0 { 6 } else { 10 };
+            port("Chladivo – kvapalina", "CH", [x, 0.05, 0.25], liquid);
             port("Chladivo – plyn", "CH", [x, 0.12, 0.25], 16);
             port("Napájanie", "E", [x, -0.05, 0.4], 0);
             port("Odvod kondenzátu", "K", [0.0, 0.0, 0.06], 32);
@@ -1493,7 +1509,7 @@ pub fn unit(kind: HeatKind, size: u32) -> CatalogueObject {
     // a stub where each pipe joins: inside the back face and the floor,
     // so the unit still stands against its wall
     for p in &u.ports {
-        if !matches!(p.code, "SV" | "TV" | "C" | "K" | "UKP" | "UKS" | "P") {
+        if !matches!(p.code, "SV" | "TV" | "C" | "K" | "UKP" | "UKS" | "P" | "CH") {
             continue;
         }
         let r = 0.012;
@@ -1725,5 +1741,36 @@ mod tests {
         let sv = c.iter().find(|c| c.kind == ConnKind::SV).unwrap();
         assert!((sv.at.z - 0.075).abs() < 1e-9 && sv.dn == 20.0);
         assert!(c.iter().any(|c| c.kind == ConnKind::C));
+    }
+
+    #[test]
+    fn both_heat_pump_units_have_one_refrigerant_outlet() {
+        // the set runs to the liquid and gas pipe as one (George
+        // 2026-11-29), sized by the liquid pipe
+        for (kind, size, dn) in [
+            (HeatKind::HpOutdoorMidea, 6, 6.0),
+            (HeatKind::HpOutdoorMidea, 8, 10.0),
+            (HeatKind::HpIndoorMidea, 6, 6.0),
+            (HeatKind::HpIndoorMidea, 10, 10.0),
+            (HeatKind::HpIndoorMideaTank240, 16, 10.0),
+        ] {
+            let c = part_connectors(&unit(kind, size).object);
+            let ch: Vec<_> = c.iter().filter(|c| c.kind == ConnKind::CH).collect();
+            assert_eq!(ch.len(), 1, "{kind:?} {size}");
+            assert_eq!(ch[0].dn, dn, "{kind:?} {size}");
+        }
+        assert_eq!(
+            from_key("heat-tcvonkmidea-8"),
+            Some((HeatKind::HpOutdoorMidea, 8))
+        );
+        assert_eq!(
+            from_key("heat-tcvnutmidea-10"),
+            Some((HeatKind::HpIndoorMidea, 10))
+        );
+        assert_eq!(
+            from_key("starter/heat-tcvnutzasmidea240-16"),
+            Some((HeatKind::HpIndoorMideaTank240, 16))
+        );
+        assert_eq!(from_key("heat-xyz-1"), None);
     }
 }

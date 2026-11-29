@@ -457,7 +457,7 @@ pub fn system_class(code: &str) -> Option<&'static Class> {
         K::Flue => "JE03",
         K::AirSupply => "JJ04",
         K::AirExhaust => "JJ05",
-        K::MedGas | K::Other => return None,
+        K::MedGas | K::Refrigerant | K::Other => return None,
     };
     class(c)
 }

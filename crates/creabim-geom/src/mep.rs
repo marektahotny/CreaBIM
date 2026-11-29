@@ -486,6 +486,18 @@ pub fn pipe_text(p: &Pipe) -> String {
         K::Sanitary | K::Storm | K::Flue => {
             format!("DN{}{i}", n(p.nominal_mm))
         }
+        // a split heat pump's set: its liquid and gas pipe, insulated,
+        // and the communication cable with them (George 2026-11-29)
+        K::Refrigerant => {
+            let i = if p.insulation() > 0.0 { "i" } else { "" };
+            let mm = |v: f64| format!("{v:.2}").replace('.', ",");
+            format!(
+                "CH Cu {}/{}{i} + {}",
+                mm(p.nominal_mm),
+                mm(p.outer_mm),
+                creabim_core::words::tr("cable")
+            )
+        }
         _ => format!("{} {size}", p.system),
     }
 }

@@ -98,6 +98,13 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
         }
         sizes.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
         let system = format!("{} - {}", s.code, tr(s.name));
+        if s.kind == creabim_core::mep::SystemKind::Refrigerant {
+            // a split heat pump's set: its tubes by size, their
+            // insulation and the cable, each as long as the run
+            // (George 2026-11-29)
+            refrigerant_rows(model, s.code, &system, &mut rows, &mut total);
+            sizes.clear();
+        }
         for (name, size, _, length, id) in sizes {
             total += length;
             rows.push(row(
@@ -105,8 +112,11 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
                 [system.clone(), name, size, metres(length), "m".into()],
             ));
         }
-        // the fittings where its pipes meet (heating: George 2026-11-27)
-        if trade == Some(creabim_core::viewmodes::Trade::Heating) {
+        // the fittings where its pipes meet (heating: George 2026-11-27);
+        // a refrigerant set's soft copper is bent, not joined by elbows
+        if trade == Some(creabim_core::viewmodes::Trade::Heating)
+            && s.kind != creabim_core::mep::SystemKind::Refrigerant
+        {
             let found: Vec<creabim_services::fittings::Fitting> = fittings
                 .iter()
                 .filter(|f| f.system == s.code)
@@ -168,6 +178,50 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
     }
 }
 
+/// The rows of a split heat pump's refrigerant sets: each item of
+/// [`creabim_services::refrigerant::bill`] summed over the runs, the
+/// copper tubes counted in the total.
+fn refrigerant_rows(model: &Model, code: &str, system: &str, rows: &mut Vec<Row>, total: &mut f64) {
+    // (item, size, length, first pipe, a tube)
+    let mut lines: Vec<(String, String, f64, ElementId, bool)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        if p.system != code {
+            continue;
+        }
+        for l in creabim_services::refrigerant::bill(p, p.length()) {
+            let tube = l.item.starts_with("Rúrka");
+            match lines.iter_mut().find(|x| x.0 == l.item && x.1 == l.size) {
+                Some(x) => x.2 += l.length,
+                None => lines.push((l.item, l.size, l.length, e.id, tube)),
+            }
+        }
+    }
+    // tubes first, then the insulation, then the cable, as the bill
+    // lists them
+    let rank = |s: &str| {
+        if s.starts_with("Rúrka") {
+            0
+        } else if s.starts_with("Izolácia") {
+            1
+        } else {
+            2
+        }
+    };
+    lines.sort_by_key(|a| rank(&a.0));
+    for (item, size, length, id, tube) in lines {
+        if tube {
+            *total += length;
+        }
+        rows.push(row(
+            id,
+            [system.to_string(), item, size, metres(length), "m".into()],
+        ));
+    }
+}
+
 /// The heating's bill beyond its pipes and valves (George 2026-11-27):
 /// the drawn pipes' insulation as the maker's tubes, the heat sources,
 /// manifolds and radiators by type, and the underfloor heating as
@@ -226,7 +280,7 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
         }
         let on_heating = fixture::connectors(model, e)
             .iter()
-            .any(|c| matches!(c.kind, ConnKind::UKP | ConnKind::UKS));
+            .any(|c| matches!(c.kind, ConnKind::UKP | ConnKind::UKS | ConnKind::CH));
         let family = fixture::family_of(model, e);
         if !on_heating && !family.is_some_and(|f| fixture::is_heating(f) || fixture::is_manifold(f))
         {

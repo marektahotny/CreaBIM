@@ -959,6 +959,54 @@ pub fn mend_heat_pump_symbols(model: &Model) -> Option<crate::Transaction> {
     any.then_some(tx)
 }
 
+/// Heat pump units placed before they had their refrigerant outlet
+/// (George 2026-11-29: both units need one for the split set): the
+/// catalogue's stubs for the liquid and gas pipe added to their types.
+/// None when there is none to mend.
+pub fn mend_refrigerant_outlets(model: &Model) -> Option<crate::Transaction> {
+    let mut tx = crate::Transaction::new("Refrigerant outlet");
+    let mut any = false;
+    let mend = |t: &mut ObjectType| -> bool {
+        let Some((kind, size)) = t
+            .catalogue
+            .as_deref()
+            .and_then(crate::catalogue::heat::from_key)
+        else {
+            return false;
+        };
+        if !kind.is_heat_pump() || t.parts.iter().any(|p| p.name.starts_with("Connection CH ")) {
+            return false;
+        }
+        let stubs: Vec<ObjectPart> = crate::catalogue::heat::unit(kind, size)
+            .object
+            .parts
+            .into_iter()
+            .filter(|p| p.name.starts_with("Connection CH "))
+            .collect();
+        if stubs.is_empty() {
+            return false;
+        }
+        t.parts.extend(stubs);
+        true
+    };
+    for e in model.iter() {
+        let mut after = e.clone();
+        let changed = match &mut after.kind {
+            ElementKind::ElementType(ElementType {
+                params: TypeParams::Object(t),
+                ..
+            }) => mend(t),
+            ElementKind::Object(Object { own: Some(t), .. }) => mend(t),
+            _ => false,
+        };
+        if changed {
+            tx = tx.replace(e.clone(), after);
+            any = true;
+        }
+    }
+    any.then_some(tx)
+}
+
 /// The object type of a placed object: its own shape where it was drawn
 /// out to a length of its own.
 pub fn type_of<'a>(model: &'a Model, e: &'a Element) -> Option<&'a ObjectType> {
@@ -1605,6 +1653,34 @@ mod tests {
         assert!(doc.model().get(a).is_none() && doc.model().get(b).is_none());
         doc.undo();
         assert!(doc.model().get(a).is_some());
+    }
+
+    #[test]
+    fn heat_pump_units_placed_before_get_their_refrigerant_outlet() {
+        use crate::catalogue::heat::{unit, HeatKind};
+        use crate::fixture::{connectors, ConnKind};
+        let mut doc = Document::from_model(crate::sample::sample_house());
+        let l = level(doc.model());
+        // an outdoor unit as older versions placed it: no refrigerant stub
+        let mut old = unit(HeatKind::HpOutdoorMidea, 6);
+        old.object
+            .parts
+            .retain(|p| !p.name.starts_with("Connection CH "));
+        let (tx, id) = place(doc.model(), &old, l, DVec2::new(1.0, 1.0), 0.0);
+        doc.commit(tx).unwrap();
+        let has = |m: &Model| {
+            connectors(m, m.get(id).unwrap())
+                .iter()
+                .any(|c| c.kind == ConnKind::CH)
+        };
+        assert!(!has(doc.model()));
+        let tx = mend_refrigerant_outlets(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert!(has(doc.model()));
+        let c = connectors(doc.model(), doc.model().get(id).unwrap());
+        assert_eq!(c.iter().find(|c| c.kind == ConnKind::CH).unwrap().dn, 6.0);
+        // once
+        assert!(mend_refrigerant_outlets(doc.model()).is_none());
     }
 
     #[test]

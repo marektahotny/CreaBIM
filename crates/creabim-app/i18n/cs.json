@@ -9335,5 +9335,12 @@
  "site water pipe behind the meter": "vnitřní areálový rozvod (za vodoměrem)",
  "Split by hand into at least": "Rozděleno ručně alespoň na",
  "As many loops as the coil needs (100 m each at most)": "Tolik okruhů, kolik had potřebuje (každý nejvýše 100 m)",
- "The loop is longer than 100 m: split the room into more loops or give this loop a wider spacing.": "Okruh je delší než 100 m: rozdělte místnost na více okruhů nebo dejte tomuto okruhu větší rozteč."
+ "The loop is longer than 100 m: split the room into more loops or give this loop a wider spacing.": "Okruh je delší než 100 m: rozdělte místnost na více okruhů nebo dejte tomuto okruhu větší rozteč.",
+ "Refrigerant – heat pump split set (liquid, gas, communication cable)": "Chladivo – sestava TČ split (kapalina, plyn, komunikační kabel)",
+ "refrigerant set (liquid, gas, communication cable)": "sestava chladiva (kapalina, plyn, komunikační kabel)",
+ "cable": "kabel",
+ "Refrigerant set between heat pump units": "Sestava chladiva mezi jednotkami TČ",
+ "The heat source: a hot water cylinder, a gas boiler or a heat pump sized and placed, and the split heat pump's refrigerant set between its outdoor and indoor unit": "Zdroj tepla: zásobník TV, plynový kotel nebo tepelné čerpadlo, nadimenzovat a osadit, a sestava chladiva tepelného čerpadla split mezi venkovní a vnitřní jednotkou",
+ "One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does": "Jedna trasa od vývodu chladiva venkovní jednotky k vývodu vnitřní: měděné trubky kapaliny a plynu s izolací a komunikační kabel, průměry podle jednotek; stoupá a klesá podle výšky v liště nástroje Potrubí, kde stoupá nebo klesá, je kroužek",
+ "Refrigerant outlet": "Vývod chladiva"
 }

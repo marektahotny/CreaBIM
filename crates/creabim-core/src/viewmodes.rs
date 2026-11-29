@@ -552,9 +552,12 @@ impl Trade {
             | K::Storm
             | K::FireWater
             | K::Gas => self == Trade::Plumbing,
-            K::HeatingSupply | K::HeatingReturn | K::CoolingSupply | K::CoolingReturn | K::Flue => {
-                self == Trade::Heating
-            }
+            K::HeatingSupply
+            | K::HeatingReturn
+            | K::CoolingSupply
+            | K::CoolingReturn
+            | K::Flue
+            | K::Refrigerant => self == Trade::Heating,
             K::AirSupply | K::AirExhaust => self == Trade::Ventilation,
             K::MedGas => self == Trade::MedGas,
             K::Other => true,
