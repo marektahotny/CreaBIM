@@ -737,7 +737,10 @@ pub fn describe(kind: HeatKind, size: u32) -> HeatUnit {
             if let Some(v) = o.safety_mpa {
                 p("Otvárací tlak poistného ventilu", format!("{v} MPa"));
             }
-            p("Najvyššia teplota vykurovacej vody / TV", "110 / 80 °C".into());
+            p(
+                "Najvyššia teplota vykurovacej vody / TV",
+                "110 / 80 °C".into(),
+            );
             p(
                 "Prípojky SV / TV (vonkajší závit)",
                 format!("G {}", o.water_thread),
@@ -755,7 +758,10 @@ pub fn describe(kind: HeatKind, size: u32) -> HeatUnit {
                 "Výšky prípojok výmenníka vstup / výstup",
                 format!("{} / {} mm", mm(o.coil_in), mm(o.coil_out)),
             );
-            p("Jímka snímača G 1/2\" (vnútorný)", format!("{} mm", mm(o.sensor)));
+            p(
+                "Puzdro snímača G 1/2\" (vnútorný)",
+                format!("{} mm", mm(o.sensor)),
+            );
             if let Some(i) = o.heater {
                 p(
                     "Nátrubok G 6/4\" pre el. vykurovaciu jednotku",
