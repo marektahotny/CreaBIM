@@ -956,7 +956,13 @@ impl CreaBimApp {
                 .filter(|(_, u)| u.is_some())
                 .map(|(id, _)| *id)
                 .collect();
-            table_tags(self.doc.model(), &on)
+            let loops: Vec<(ElementId, u32)> = d
+                .rooms
+                .iter()
+                .filter(|x| x.on)
+                .map(|x| (x.id, x.loops))
+                .collect();
+            table_tags(self.doc.model(), &on, &loops)
         } else {
             vec![]
         };
@@ -992,8 +998,14 @@ impl CreaBimApp {
 
 /// The tags of the underfloor heating tables a heating plan wants and
 /// has not got: of the rooms with underfloor heating, and of `also`
-/// (just given it), in each plan of their storey that draws heating.
-fn table_tags(model: &creabim_core::Model, also: &[ElementId]) -> Vec<creabim_core::Element> {
+/// (just given it), in each plan of their storey that draws heating; a
+/// table for each loop of a room with several (`loops`, George
+/// 2026-11-29).
+fn table_tags(
+    model: &creabim_core::Model,
+    also: &[ElementId],
+    loops: &[(ElementId, u32)],
+) -> Vec<creabim_core::Element> {
     use creabim_core::{Element, ElementKind, Tag, ViewKind};
     let mut out = vec![];
     let rooms: Vec<(ElementId, ElementId)> = model
@@ -1019,18 +1031,29 @@ fn table_tags(model: &creabim_core::Model, also: &[ElementId]) -> Vec<creabim_co
             continue;
         }
         for (room, _) in rooms.iter().filter(|r| r.1 == *level) {
-            let has = model.iter().any(|t| {
-                matches!(&t.kind, ElementKind::Tag(x) if x.ufh && x.view == v.id && x.host == *room)
-            });
-            if !has {
-                // under the room's name, as the plan drew it (9 mm down)
-                let mm = view.scale / 1000.0;
-                let mut tag = Tag::new(v.id, *room, glam::DVec2::new(0.0, -9.0 * mm));
-                tag.ufh = true;
-                out.push(Element::new(
-                    "Underfloor heating table",
-                    ElementKind::Tag(tag),
-                ));
+            let n = loops
+                .iter()
+                .find(|l| l.0 == *room)
+                .map_or(1, |l| l.1.max(1));
+            for k in 0..n {
+                let has = model.iter().any(|t| {
+                    matches!(&t.kind, ElementKind::Tag(x) if x.ufh
+                        && x.view == v.id
+                        && x.host == *room
+                        && x.ufh_loop.unwrap_or(0) == k)
+                });
+                if !has {
+                    // under the room's name or the loop's middle, as the
+                    // plan drew it (9 mm down)
+                    let mm = view.scale / 1000.0;
+                    let mut tag = Tag::new(v.id, *room, glam::DVec2::new(0.0, -9.0 * mm));
+                    tag.ufh = true;
+                    tag.ufh_loop = (k > 0).then_some(k);
+                    out.push(Element::new(
+                        "Underfloor heating table",
+                        ElementKind::Tag(tag),
+                    ));
+                }
             }
         }
     }

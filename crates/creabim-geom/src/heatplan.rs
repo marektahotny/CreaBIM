@@ -984,16 +984,51 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 .collect::<Vec<_>>()
                 .join(","),
         };
+        let x = design.rooms.iter().find(|x| x.id == e.id);
+        let edge = u.edges().next().map(|z| z.1);
+        if n > 1 {
+            // a table for each of its loops, at the middle of the loop,
+            // its number its own outlet (George 2026-11-29)
+            for (k, sp) in loops.iter().enumerate() {
+                let pts = &sp.supply;
+                let (lo, hi) = pts.iter().fold(
+                    (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+                    |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+                );
+                let mid = if pts.is_empty() {
+                    r.at
+                } else {
+                    (lo + hi) / 2.0
+                };
+                let which = if order.iter().any(|o| o.0 == e.id && o.1 == k) {
+                    outlet(e.id, k).to_string()
+                } else {
+                    (circuits + k + 1).to_string()
+                };
+                tables.push((
+                    e.id,
+                    mid,
+                    which,
+                    format!("{}/{} - {}", r.number, k + 1, e.name),
+                    x,
+                    shape.outline.clone(),
+                    edge,
+                    Some(k),
+                ));
+            }
+        } else {
+            tables.push((
+                e.id,
+                r.at,
+                which,
+                format!("{} - {}", r.number, e.name),
+                x,
+                shape.outline.clone(),
+                edge,
+                None,
+            ));
+        }
         circuits += n;
-        tables.push((
-            e.id,
-            r.at,
-            which,
-            format!("{} - {}", r.number, e.name),
-            design.rooms.iter().find(|x| x.id == e.id),
-            shape.outline.clone(),
-            u.edges().next().map(|z| z.1),
-        ));
         // the heated field's edge, a yellow dashed line
         if let Some(mut ring) = creabim_core::underfloor::inset_ring(
             &shape.outline,
@@ -1024,17 +1059,25 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             mm,
         }),
     };
-    for (room_id, at, which, name, d, outline, edge) in tables {
-        // the room's table tag in this view: the table where it was moved
-        // to, picked and dragged as the tag (George 2026-11-28)
+    for (room_id, at, which, name, d, outline, edge, part) in tables {
+        // the room's table tag in this view (of the loop, when it has
+        // several): the table where it was moved to, picked and dragged
+        // as the tag (George 2026-11-28)
         let tag = view.and_then(|v| {
             model.iter().find_map(|t| match &t.kind {
-                ElementKind::Tag(x) if x.ufh && x.view == v && x.host == room_id => {
+                ElementKind::Tag(x)
+                    if x.ufh
+                        && x.view == v
+                        && x.host == room_id
+                        && x.ufh_loop.unwrap_or(0) as usize == part.unwrap_or(0) =>
+                {
                     Some((t.id, x.offset))
                 }
                 _ => None,
             })
         });
+        // the loop's own share: its spacing, length, loss, flow and area
+        let lp = part.and_then(|k| d.and_then(|d| d.parts.get(k)));
         let id = tag.map_or(room_id, |t| t.0);
         // two columns, as the office's table of a circuit
         let mut rows = vec![(
@@ -1051,16 +1094,26 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 ),
                 None => format!("Lpz = {} mm", num(d.spacing * 1000.0, 0)),
             };
+            let spacing = match lp {
+                Some(p) => {
+                    spacing.replacen(&num(d.spacing * 1000.0, 0), &num(p.spacing * 1000.0, 0), 1)
+                }
+                None => spacing,
+            };
+            let (len, dp, flow, area, w) = match lp {
+                Some(p) => (p.length, p.dp_kpa, p.flow_ls, p.area, p.covered),
+                None => (d.loop_len, d.dp_kpa, d.flow_ls, d.area, d.phi),
+            };
             rows.extend([
-                (spacing, format!("L = {} m", num(d.loop_len, 1))),
+                (spacing, format!("L = {} m", num(len, 1))),
                 (name, format!("{} {pipe}", creabim_core::words::tr("Pipe"))),
                 (
-                    format!("Δp = {} kPa", num(d.dp_kpa, 1)),
-                    format!("{} l/min", num(d.flow_ls * 60.0, 2)),
+                    format!("Δp = {} kPa", num(dp, 1)),
+                    format!("{} l/min", num(flow * 60.0, 2)),
                 ),
                 (
-                    format!("S = {} m²", num(d.area, 1)),
-                    format!("{} °C, {} W", num(d.ti, 0), num(d.phi, 0)),
+                    format!("S = {} m²", num(area, 1)),
+                    format!("{} °C, {} W", num(d.ti, 0), num(w, 0)),
                 ),
             ]);
         }
@@ -1203,7 +1256,15 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(table.contains("(2/1-2)"), "{table}");
+        // a table for each loop (George 2026-11-29)
+        assert!(
+            table.contains("(2/1)") && table.contains("(2/2)"),
+            "{table}"
+        );
+        assert!(
+            table.contains("1.01/1 - ") && table.contains("1.01/2 - "),
+            "{table}"
+        );
         assert!(
             table.contains("Lpz = 150 mm") && table.contains("16x2"),
             "{table}"

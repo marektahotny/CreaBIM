@@ -1104,6 +1104,10 @@ pub struct Tag {
     /// label point, moved on its own, on a leader once outside the room.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ufh: bool,
+    /// Of a room with several loops, the loop whose table it is, from 0
+    /// (George 2026-11-29: a table for every loop); none is the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ufh_loop: Option<u32>,
     /// Its texts cover what is drawn under them (George 2026-11-28).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
@@ -1125,6 +1129,7 @@ impl Tag {
             placed: false,
             underside: false,
             ufh: false,
+            ufh_loop: None,
             back: false,
         }
     }
