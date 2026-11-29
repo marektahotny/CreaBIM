@@ -4,8 +4,9 @@
 //! its outdoor unit and its indoor one, a wall hydromodule or one with a
 //! hot water cylinder built in. The heat pump is Panasonic's Aquarea
 //! (bi-bloc J and H, all-in-one J) with its catalogue's sizes and
-//! outputs; the cylinder and the boilers keep the ranges usual on the
-//! Slovak and Czech market, to be replaced by a maker's own.
+//! outputs; the cylinder is Dražice's OKC with one coil (its manual's
+//! dimensions, connections and data); the boilers keep the ranges usual
+//! on the Slovak and Czech market, to be replaced by a maker's own.
 //!
 //! Each connection is a small `Connection <code> DN<n>` part where its
 //! pipe joins ([`crate::fixture::part_connectors`]).
@@ -94,7 +95,7 @@ impl HeatKind {
 
     pub fn name(self) -> &'static str {
         match self {
-            HeatKind::Cylinder => "Zásobník TV nepriamo ohrievaný (stojatý)",
+            HeatKind::Cylinder => "Zásobník TV nepriamo ohrievaný Dražice OKC (stojatý)",
             HeatKind::Boiler => "Plynový kondenzačný kotol – systémový (s ohrevom zásobníka)",
             HeatKind::BoilerCombi => {
                 "Plynový kondenzačný kotol – kombinovaný (prietokový ohrev TV)"
@@ -122,7 +123,8 @@ impl HeatKind {
     /// The sizes of its range: litres for a cylinder, else rated kW.
     pub fn sizes(self) -> &'static [u32] {
         match self {
-            HeatKind::Cylinder => &[100, 125, 160, 200, 300, 400, 500],
+            // Dražice OKC with one coil (NTR/BP, R/BP/S)
+            HeatKind::Cylinder => &[160, 200, 300, 500],
             HeatKind::Boiler => &[12, 16, 20, 25, 30, 35],
             HeatKind::BoilerCombi => &[25, 30, 35],
             // Panasonic Aquarea all-in-one J: the 185 l unit with the J
@@ -194,16 +196,186 @@ pub struct HeatUnit {
     pub params: Vec<(String, String)>,
 }
 
-/// Cylinder: diameter, height, coil area m², coil output kW.
-fn cylinder_row(size: u32) -> [f64; 4] {
-    match size {
-        100 => [0.5, 0.9, 0.7, 20.0],
-        125 => [0.5, 1.06, 0.8, 23.0],
-        160 => [0.6, 1.1, 0.9, 26.0],
-        200 => [0.6, 1.3, 1.0, 30.0],
-        300 => [0.66, 1.7, 1.4, 37.0],
-        400 => [0.75, 1.75, 1.8, 46.0],
-        _ => [0.75, 2.05, 2.0, 50.0],
+/// One Dražice OKC cylinder with one coil, as the maker's manual prints
+/// it (Dražice's operating and installation manual for OKC NTR/BP and
+/// OKC R/BP/S, English edition of 25. 8. 2026, ch. 1.2.2–1.2.3 and 1.3.2–1.3.3, figures 1,
+/// 3, 4, 5 and tables 1, 3, 5, 6, 10; read from George's screenshots
+/// 2026-11-29). Heights are from the floor under the feet (feet 5–15 mm
+/// more), m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Okc {
+    pub size: u32,
+    pub model: &'static str,
+    /// Real capacity, l.
+    pub litres: u32,
+    pub kg: u32,
+    /// Jacket diameter D, height A, depth to the end of the connections B.
+    pub d: f64,
+    pub a: f64,
+    pub b: f64,
+    /// Cold water in E, hot water out F, circulation G.
+    pub cold: f64,
+    pub hot: f64,
+    pub circ: f64,
+    /// Coil: heating water in M, out L.
+    pub coil_in: f64,
+    pub coil_out: f64,
+    /// Sensor sleeve P (1/2" female).
+    pub sensor: f64,
+    /// 6/4" female socket for an electric heating unit, I; none on the
+    /// 160 l.
+    pub heater: Option<f64>,
+    /// Inspection flange J.
+    pub flange: f64,
+    /// Water connections (male), coil connections (male).
+    pub water_thread: &'static str,
+    pub coil_thread: &'static str,
+    /// Coil area m², coil output kW (heating water 80 °C, 720 l/h).
+    pub coil_m2: f64,
+    pub coil_kw: f64,
+    /// Continuous hot water output (45 °C) with the coil, l/h; none
+    /// where the manual prints none.
+    pub continuous: Option<u32>,
+    /// Heating time 10 → 60 °C with the coil, min.
+    pub heat_up_min: u32,
+    /// Static loss, W; energy efficiency class.
+    pub loss_w: f64,
+    pub class: &'static str,
+    /// Highest operating pressure in the tank and the coil, bar.
+    pub tank_bar: u32,
+    pub coil_bar: u32,
+    /// Safety valve opening pressure, MPa (table 10 and the one after
+    /// it); none where the read pages print none.
+    pub safety_mpa: Option<&'static str>,
+}
+
+pub const OKC: [Okc; 4] = [
+    Okc {
+        size: 160,
+        model: "OKC 160 NTR/BP",
+        litres: 148,
+        kg: 76,
+        d: 0.584,
+        a: 1.045,
+        b: 0.660,
+        cold: 0.075,
+        hot: 0.962,
+        circ: 0.645,
+        coil_in: 0.775,
+        coil_out: 0.205,
+        sensor: 0.350,
+        heater: None,
+        flange: 0.255,
+        water_thread: "3/4\"",
+        coil_thread: "1\"",
+        coil_m2: 1.19,
+        coil_kw: 27.0,
+        continuous: Some(990),
+        heat_up_min: 19,
+        loss_w: 75.0,
+        class: "C",
+        tank_bar: 6,
+        coil_bar: 10,
+        safety_mpa: Some("0,6"),
+    },
+    Okc {
+        size: 200,
+        model: "OKC 200 NTR/BP",
+        litres: 208,
+        kg: 92,
+        d: 0.584,
+        a: 1.355,
+        b: 0.660,
+        cold: 0.075,
+        hot: 1.275,
+        circ: 0.945,
+        coil_in: 0.775,
+        coil_out: 0.205,
+        sensor: 0.350,
+        heater: Some(0.810),
+        flange: 0.255,
+        water_thread: "3/4\"",
+        coil_thread: "1\"",
+        coil_m2: 1.19,
+        coil_kw: 27.0,
+        continuous: Some(990),
+        heat_up_min: 27,
+        loss_w: 82.0,
+        class: "C",
+        tank_bar: 6,
+        coil_bar: 10,
+        safety_mpa: Some("0,6"),
+    },
+    Okc {
+        size: 300,
+        model: "OKC 300 R/BP/S",
+        litres: 296,
+        kg: 112,
+        d: 0.690,
+        a: 1.560,
+        b: 0.752,
+        cold: 0.079,
+        hot: 1.451,
+        circ: 0.759,
+        coil_in: 0.859,
+        coil_out: 0.331,
+        sensor: 0.439,
+        heater: Some(0.897),
+        flange: 0.325,
+        water_thread: "1\"",
+        coil_thread: "1\"",
+        coil_m2: 1.5,
+        coil_kw: 35.0,
+        continuous: None,
+        heat_up_min: 30,
+        loss_w: 62.0,
+        class: "B",
+        tank_bar: 10,
+        coil_bar: 10,
+        safety_mpa: Some("1"),
+    },
+    Okc {
+        size: 500,
+        model: "OKC 500 R/BP/S",
+        litres: 447,
+        kg: 149,
+        d: 0.740,
+        a: 1.872,
+        b: 0.805,
+        cold: 0.055,
+        hot: 1.791,
+        circ: 1.253,
+        coil_in: 0.973,
+        coil_out: 0.228,
+        sensor: 0.380,
+        heater: Some(1.041),
+        flange: 0.288,
+        water_thread: "1\"",
+        coil_thread: "3/4\"",
+        coil_m2: 2.0,
+        coil_kw: 58.0,
+        continuous: None,
+        heat_up_min: 26,
+        loss_w: 79.5,
+        class: "B",
+        tank_bar: 10,
+        coil_bar: 10,
+        safety_mpa: None,
+    },
+];
+
+/// The OKC of `size` l (the largest when the range has none).
+pub fn okc(size: u32) -> &'static Okc {
+    OKC.iter().find(|o| o.size == size).unwrap_or(&OKC[3])
+}
+
+/// DN of a pipe thread.
+fn thread_dn(t: &str) -> u32 {
+    match t {
+        "1/2\"" => 15,
+        "3/4\"" => 20,
+        "1\"" => 25,
+        _ => 32,
     }
 }
 
@@ -502,50 +674,96 @@ pub fn describe(kind: HeatKind, size: u32) -> HeatUnit {
     let (name, ifc, dims);
     match kind {
         HeatKind::Cylinder => {
-            let [d, h, a, q] = cylinder_row(size);
+            let o = okc(size);
+            let (d, h) = (o.d, o.a);
             dims = [d, d, h];
-            name = format!("Zásobník TV {size} l nepriamo ohrievaný");
+            name = format!("Zásobník TV Dražice {}", o.model);
             ifc = "IfcTank";
-            let y = d / 2.0;
-            port("Studená voda – vstup", "SV", [-0.08, y, 0.12], 20);
-            port("Teplá voda – výstup", "TV", [-0.08, y, h - 0.12], 20);
-            port("Cirkulácia TV", "C", [-0.08, y, h * 0.62], 20);
+            // the connections stand in one vertical line at the back and
+            // end at the depth B from the front of the jacket
+            let y = o.b - d / 2.0;
+            let (w, c) = (thread_dn(o.water_thread), thread_dn(o.coil_thread));
+            port("Studená voda – vstup", "SV", [0.0, y, o.cold], w);
+            port("Teplá voda – výstup", "TV", [0.0, y, o.hot], w);
+            port("Cirkulácia TV", "C", [0.0, y, o.circ], 20);
             port(
                 "Výmenník – vstup vykurovacej vody",
                 "UKP",
-                [0.08, y, h * 0.55],
-                25,
+                [0.0, y, o.coil_in],
+                c,
             );
             port(
                 "Výmenník – výstup vykurovacej vody",
                 "UKS",
-                [0.08, y, 0.22],
-                25,
+                [0.0, y, o.coil_out],
+                c,
             );
+            // the safety valve with its check valve sits on the cold
+            // water inlet (the maker's connection schemes, P1)
             port(
-                "Poistný ventil – odtok do kanalizácie",
+                "Poistný ventil na prívode SV – odtok do kanalizácie",
                 "K",
-                [0.16, y, 0.12],
+                [0.16, y, o.cold],
                 20,
             );
-            p("Objem", format!("{size} l"));
-            p("Plocha výmenníka", format!("{} m²", n(a, 2)));
+            p("Výrobca a typ", format!("Dražice {}", o.model));
+            p("Objem", format!("{} l", o.litres));
+            p("Hmotnosť bez vody", format!("{} kg", o.kg));
+            p("Plocha výmenníka", format!("{} m²", n(o.coil_m2, 2)));
             p(
-                "Výkon výmenníka (80/60 °C, 10/45 °C)",
-                format!("{} kW", n(q, 1)),
+                "Výkon výmenníka (vykurovacia voda 80 °C, 720 l/h)",
+                format!("{} kW", n(o.coil_kw, 1)),
+            );
+            if let Some(l) = o.continuous {
+                p("Trvalý výkon TV (45 °C)", format!("{l} l/h"));
+            }
+            p(
+                "Doba ohrevu výmenníkom 10 → 60 °C",
+                format!("{} min", o.heat_up_min),
             );
             p(
-                "Trvalý výkon TV (10/45 °C)",
-                format!("{:.0} l/h", (q * 860.0 / 35.0).round()),
+                "Statická strata",
+                format!(
+                    "{} W ({} kWh/24 h)",
+                    n(o.loss_w, 1),
+                    n(r2(o.loss_w * 24.0 / 1000.0), 2)
+                ),
+            );
+            p("Trieda energetickej účinnosti", o.class.into());
+            p(
+                "Najvyšší prevádzkový tlak zásobník / výmenník",
+                format!("{} / {} bar", o.tank_bar, o.coil_bar),
+            );
+            if let Some(v) = o.safety_mpa {
+                p("Otvárací tlak poistného ventilu", format!("{v} MPa"));
+            }
+            p("Najvyššia teplota vykurovacej vody / TV", "110 / 80 °C".into());
+            p(
+                "Prípojky SV / TV (vonkajší závit)",
+                format!("G {}", o.water_thread),
+            );
+            p("Prípojka cirkulácie (vnútorný závit)", "G 3/4\"".into());
+            p(
+                "Prípojky výmenníka (vonkajší závit)",
+                format!("G {}", o.coil_thread),
             );
             p(
-                "Pohotovostné tepelné straty",
-                format!("{} kWh/24 h", n(r1(0.9 + s / 250.0), 1)),
+                "Výšky prípojok SV / C / TV",
+                format!("{} / {} / {} mm", mm(o.cold), mm(o.circ), mm(o.hot)),
             );
-            p("Najvyšší prevádzkový tlak", "1 MPa".into());
-            p("Prípojky vody / cirkulácie", "G 3/4\"".into());
-            p("Prípojky výmenníka", "G 1\"".into());
+            p(
+                "Výšky prípojok výmenníka vstup / výstup",
+                format!("{} / {} mm", mm(o.coil_in), mm(o.coil_out)),
+            );
+            p("Jímka snímača G 1/2\" (vnútorný)", format!("{} mm", mm(o.sensor)));
+            if let Some(i) = o.heater {
+                p(
+                    "Nátrubok G 6/4\" pre el. vykurovaciu jednotku",
+                    format!("{} mm", mm(i)),
+                );
+            }
             p("Rozmer Ø × výška", format!("{} × {} mm", mm(d), mm(h)));
+            p("Hĺbka s prípojkami", format!("{} mm", mm(o.b)));
         }
         HeatKind::Boiler | HeatKind::BoilerCombi => {
             let big = size > 30;
@@ -1096,7 +1314,13 @@ pub fn unit(kind: HeatKind, size: u32) -> CatalogueObject {
             b.add(
                 "Flange",
                 dark(),
-                cuboid(v3(-0.06, -d, h * 0.3), v3(0.06, -d + 0.02, h * 0.38)),
+                {
+                    // J; it stands out C − B = 50 mm on the 160/200 l,
+                    // about 30 mm as scaled off figures 4 and 5
+                    let j = okc(u.size).flange;
+                    let out = if u.size <= 200 { 0.05 } else { 0.03 };
+                    cuboid(v3(-0.08, -d - out, j - 0.08), v3(0.08, -d, j + 0.08))
+                },
                 false,
             );
         }
@@ -1303,10 +1527,15 @@ mod tests {
         assert_eq!(HeatKind::Boiler.pick(80.0), 35);
         assert_eq!(HeatKind::HpOutdoor.size(8), 9);
         let c = describe(HeatKind::Cylinder, 300);
-        assert_eq!(c.dims, [0.66, 0.66, 1.7]);
+        assert_eq!(c.dims, [0.69, 0.69, 1.56]);
+        assert_eq!(c.name, "Zásobník TV Dražice OKC 300 R/BP/S");
+        let c = describe(HeatKind::Cylinder, 200);
         assert!(c
             .params
-            .contains(&("Trvalý výkon TV (10/45 °C)".into(), "909 l/h".into())));
+            .contains(&("Trvalý výkon TV (45 °C)".into(), "990 l/h".into())));
+        assert!(c
+            .params
+            .contains(&("Statická strata".into(), "82 W (1,97 kWh/24 h)".into())));
         let k = describe(HeatKind::BoilerCombi, 25);
         assert!(k
             .params
@@ -1416,9 +1645,12 @@ mod tests {
         let tank = unit(HeatKind::Cylinder, 200);
         let c = part_connectors(&tank.object);
         assert_eq!(c.len(), 6);
-        // hot water leaves 120 mm under the top, at the back
+        // OKC 200 NTR/BP: hot water out at F = 1 275 mm, cold in at
+        // E = 75 mm, both G 3/4" ending B = 660 mm from the front
         let tv = c.iter().find(|c| c.kind == ConnKind::TV).unwrap();
-        assert!((tv.at.z - 1.18).abs() < 1e-9 && tv.at.y > -0.03);
+        assert!((tv.at.z - 1.275).abs() < 1e-9 && tv.at.y > -0.03);
+        let sv = c.iter().find(|c| c.kind == ConnKind::SV).unwrap();
+        assert!((sv.at.z - 0.075).abs() < 1e-9 && sv.dn == 20.0);
         assert!(c.iter().any(|c| c.kind == ConnKind::C));
     }
 }
