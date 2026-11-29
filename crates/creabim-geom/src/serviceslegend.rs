@@ -1323,7 +1323,12 @@ mod tests {
             .collect();
         assert!(texts.iter().any(|t| t == "PS PRŠ"), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("NORIA LUCA")), "{texts:?}");
-        assert!(d.items.iter().any(|i| matches!(i, PlanItem::Curve { .. })));
+        // drawn in the foul sewer's colour, heavy as proposed
+        let sewer = creabim_core::utility::NetKind::FoulSewer.rgb();
+        assert!(d
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Shade { rgb, .. } if *rgb == sewer)));
     }
 
     #[test]
