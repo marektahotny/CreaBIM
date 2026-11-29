@@ -51,10 +51,19 @@ pub fn square(pts: &[DVec2], end: DVec2) -> Vec<DVec2> {
                 } else {
                     d
                 };
-                let elbow = if came.x.abs() >= came.y.abs() {
-                    DVec2::new(q.x, p.y)
+                let (on, across) = (DVec2::new(q.x, p.y), DVec2::new(p.x, q.y));
+                let first = if came.x.abs() >= came.y.abs() {
+                    [on, across]
                 } else {
-                    DVec2::new(p.x, q.y)
+                    [across, on]
+                };
+                // never an elbow that turns back on the way it came: tidied
+                // away it would leave the pipe slanting across the others
+                // (George 2026-11-29: no pipe may cross another)
+                let elbow = if out.len() > 1 && (first[0] - p).dot(came) < -1e-9 {
+                    first[1]
+                } else {
+                    first[0]
                 };
                 out.push(elbow);
             }

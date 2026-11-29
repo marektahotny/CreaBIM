@@ -558,6 +558,15 @@ pub fn spiral_by(
                     };
                     let s = last + u * d;
                     pts.push(s);
+                    // on to the next ring square, never slanting across
+                    // the rings between (George 2026-11-29: no pipe may
+                    // cross another): when the next ring sets out parallel
+                    // to this edge, a step across to its line first
+                    let v = a - s;
+                    let n = u.perp();
+                    if v.dot(n).abs() > 1e-6 && v.dot(u).abs() > 1e-6 {
+                        pts.push(s + n * v.dot(n));
+                    }
                     if (s - a).dot(w) / w.length_squared().max(1e-12) < -1e-6 {
                         pts.push(a);
                     }
@@ -570,6 +579,26 @@ pub fn spiral_by(
     let mut supply = path(rings.iter().step_by(2).collect());
     let ret = path(rings.iter().skip(1).step_by(2).collect());
     if let (false, Some(&end)) = (supply.is_empty(), ret.last()) {
+        // the turn in the middle square, not a slant across the last
+        // rings (George 2026-11-29: no pipe may cross another): on along
+        // the last run, then across onto the return's end
+        let s = supply[supply.len() - 1];
+        let v = end - s;
+        if v.x.abs() > 1e-6 && v.y.abs() > 1e-6 {
+            let u = match supply.len() {
+                n if n >= 2 => (s - supply[n - 2]).normalize_or_zero(),
+                _ => DVec2::ZERO,
+            };
+            let c = if v.dot(u) > 1e-6 {
+                s + u * v.dot(u)
+            } else {
+                let n = u.perp();
+                s + n * v.dot(n)
+            };
+            if c.distance(s) > 1e-6 && c.distance(end) > 1e-6 {
+                supply.push(c);
+            }
+        }
         supply.push(end);
     }
     let len = |q: &[DVec2]| q.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
