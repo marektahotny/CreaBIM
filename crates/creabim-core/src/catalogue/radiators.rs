@@ -223,6 +223,23 @@ impl PanelKind {
         }
     }
 
+    /// Its water content per metre of length at `height` mm, l/m:
+    /// KORADO, catalogue RADIK, p. 76 "Základní technické parametry"
+    /// (RADIK KLASIK, VK, VK-Z, VKU, VKL), read 29 Nov 2026; none for a
+    /// height the table gives none.
+    pub fn water_l_per_m(self, height: u32) -> Option<f64> {
+        let j = HEIGHTS.iter().position(|h| *h == height)?;
+        // heights 300, 400, 500, 600, 700, 900 mm
+        let row: [f64; 6] = match self {
+            PanelKind::K10 | PanelKind::K11 => [1.9, 2.3, 2.7, 3.1, 3.5, 4.3],
+            PanelKind::K20 => [0.0, 0.0, 5.1, 5.8, 6.6, 0.0],
+            PanelKind::K21 => [3.7, 4.4, 5.1, 5.8, 6.6, 8.3],
+            PanelKind::K22 => [3.7, 4.4, 5.1, 5.8, 6.6, 8.4],
+            PanelKind::K33 => [5.3, 6.4, 7.6, 8.7, 10.0, 12.6],
+        };
+        (row[j] > 0.0).then_some(row[j])
+    }
+
     /// The exponent of its characteristic at `height` mm,
     /// Φ = Φn · (Δθ / 50)ⁿ; none for a height not made.
     pub fn exponent(self, height: u32) -> Option<f64> {
@@ -263,6 +280,11 @@ impl Panel {
             return 0.0;
         };
         self.kind.table().0[i][j] as f64
+    }
+
+    /// Its water content, l: KORADO's litres a metre times its length.
+    pub fn water_l(&self) -> Option<f64> {
+        Some(self.kind.water_l_per_m(self.height)? * self.length as f64 / 1000.0)
     }
 
     /// Its output at the mean temperature difference `dt` K to the
@@ -444,6 +466,14 @@ impl Heater {
         }
     }
 
+    /// Its water content, l, by KORADO's data.
+    pub fn water_l(&self) -> Option<f64> {
+        match self {
+            Heater::Panel(p) => p.water_l(),
+            Heater::Towel(t) => t.mass_water().map(|m| m.1),
+        }
+    }
+
     /// Its exponent n.
     pub fn exponent(&self) -> Option<f64> {
         match self {
@@ -475,6 +505,22 @@ impl Heater {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_radiators_water_is_koradoss_litres_a_metre() {
+        let p = Panel {
+            kind: PanelKind::K22,
+            height: 600,
+            length: 1000,
+        };
+        assert_eq!(p.water_l(), Some(5.8));
+        let p = Panel {
+            kind: PanelKind::K20,
+            height: 300,
+            length: 1000,
+        };
+        assert_eq!(p.water_l(), None);
+    }
 
     #[test]
     fn a_radiator_reads_back_from_its_key() {

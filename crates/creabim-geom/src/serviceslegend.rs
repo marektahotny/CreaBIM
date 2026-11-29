@@ -58,8 +58,10 @@ pub fn systems(model: &Model) -> Vec<(&'static SystemDef, Vec<String>)> {
 pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     use creabim_core::objects::{self, ObjectCategory};
     let marks = creabim_core::marks::object_marks(model);
-    // (type, how many)
-    let mut found: Vec<(ElementId, usize)> = vec![];
+    // (type, its mark as the plan shows it, how many): a mark typed on
+    // a placed object wins over its type's, as its tag shows (George
+    // 2026-11-29: a mark retyped in the plan follows into the legend)
+    let mut found: Vec<(ElementId, Option<String>, usize)> = vec![];
     for e in model.iter() {
         if !matches!(e.kind, ElementKind::Object(_)) {
             continue;
@@ -84,20 +86,19 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
         if family.is_some_and(|f| !creabim_core::fixture::is_manifold(f)) {
             continue;
         }
-        match found.iter_mut().find(|f| f.0 == r.id) {
-            Some(f) => f.1 += 1,
-            None => found.push((r.id, 1)),
+        let mark = creabim_core::marks::manual(e)
+            .map(str::to_string)
+            .or_else(|| marks.get(&r.id).filter(|m| !m.is_empty()).cloned());
+        match found.iter_mut().find(|f| f.0 == r.id && f.1 == mark) {
+            Some(f) => f.2 += 1,
+            None => found.push((r.id, mark, 1)),
         }
     }
     let mut out: Vec<(String, String)> = found
         .into_iter()
-        .flat_map(|(id, n)| {
+        .flat_map(|(id, mark, n)| {
             let name = model.get(id).map(|t| t.name.clone()).unwrap_or_default();
-            let lead = marks
-                .get(&id)
-                .filter(|m| !m.is_empty())
-                .cloned()
-                .unwrap_or_else(|| format!("{n}x"));
+            let lead = mark.unwrap_or_else(|| format!("{n}x"));
             // a heat source or cylinder: its output and basic data from
             // the maker's sheet under it (George 2026-11-29)
             let data = objects::type_of_id(model, id)
@@ -199,6 +200,34 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
             }
             block(example, name, &parts);
         }
+    }
+    out
+}
+
+/// The parts of a radiator's or a valve's code a legend explains, as
+/// byte ranges: split at `/` and spaces, and a radiator's `21VK` into
+/// its digits and letters.
+pub fn code_parts(code: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let mut start = 0;
+    for (i, c) in code.char_indices().chain([(code.len(), '/')]) {
+        if c != '/' && c != ' ' {
+            continue;
+        }
+        if i > start {
+            let seg = &code[start..i];
+            let digits = seg.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0
+                && digits < seg.len()
+                && seg[digits..].chars().all(|c| c.is_ascii_uppercase())
+            {
+                out.extend((0..digits).map(|d| (start + d, start + d + 1)));
+                out.push((start + digits, i));
+            } else {
+                out.push((start, i));
+            }
+        }
+        start = i + 1;
     }
     out
 }
@@ -892,7 +921,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= HEAD + 3.0;
-        for (lead, name) in &equipment {
+        let mut i = 0;
+        while i < equipment.len() {
+            let (lead, name) = &equipment[i];
+            let lead_y = y;
             text(
                 &mut items,
                 DVec2::new(2.0, y - LINE / 2.0),
@@ -904,6 +936,50 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
                 y -= LINE;
             }
+            i += 1;
+            // a code's parts explained under it (a radiator's or a
+            // valve's): a line from each part down and across to its
+            // words, the last part's on top so none cross (George
+            // 2026-11-29, as the office's sample draws them)
+            let rows: Vec<&str> = equipment[i..]
+                .iter()
+                .take_while(|(l, t)| l.is_empty() && t.starts_with("– "))
+                .map(|(_, t)| t.trim_start_matches("– "))
+                .collect();
+            let parts = code_parts(lead);
+            let skip = parts.len().wrapping_sub(rows.len());
+            if rows.is_empty() || skip > 1 {
+                y -= 1.5;
+                continue;
+            }
+            let top = lead_y - LINE + 0.6;
+            let size = TEXT + 0.6;
+            for (k, (a, b)) in parts[skip..].iter().rev().enumerate() {
+                let x = 2.0
+                    + crate::paper::text_width(&lead[..*a], size)
+                    + crate::paper::text_width(&lead[*a..*b], size) / 2.0;
+                let mid = y - 1.5 - LINE / 2.0;
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Projection,
+                    a: DVec2::new(x, top),
+                    b: DVec2::new(x, mid),
+                });
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Projection,
+                    a: DVec2::new(x, mid),
+                    b: DVec2::new(ind - 1.0, mid),
+                });
+                let words = rows[rows.len() - 1 - k];
+                // a row apart as the other rows of the legend
+                y -= 1.5;
+                for l in wrap(words, tw, TEXT) {
+                    text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
+                    y -= LINE;
+                }
+            }
+            i += rows.len();
             y -= 1.5;
         }
     }
@@ -1058,6 +1134,19 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codes_parts_are_its_digits_sizes_and_settings() {
+        let p = |c: &str| -> Vec<String> {
+            code_parts(c)
+                .iter()
+                .map(|(a, b)| c[*a..*b].to_string())
+                .collect()
+        };
+        assert_eq!(p("21VK/50 100"), ["2", "1", "VK", "50", "100"]);
+        assert_eq!(p("KLCM/70/75"), ["KLCM", "70", "75"]);
+        assert_eq!(p("TS-90-V/10/1,0"), ["TS-90-V", "10", "1,0"]);
+    }
     use creabim_core::mep::Pipe;
     use creabim_core::{Document, Element, Transaction};
     use glam::DVec3;
