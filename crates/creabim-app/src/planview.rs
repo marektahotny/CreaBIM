@@ -3713,9 +3713,7 @@ fn show_pane(
         && (response.secondary_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
     {
         state.calibrate = None;
-        if let Some(mut st) = state.stretch.take() {
-            st.cancel(doc);
-        }
+        state.stretch = None;
         state.status = Some("Scale by two points cancelled.".into());
         return None;
     }
@@ -3861,12 +3859,13 @@ fn show_pane(
                 egui::FontId::proportional(13.0),
                 accent,
             );
-            // a distance typed shows instead of the pointer's
-            if st.typed.is_none() {
-                if let Err(why) = st.preview(doc, d) {
-                    state.status = Some(why);
-                }
-            }
+        }
+        // only its outline follows; the picture is drawn again once, at
+        // the click or Enter (George, 2026-11-29: redrawing it every
+        // frame was too slow)
+        if let Some(o) = st.typed.or(st.live).and_then(|d| st.outline(d)) {
+            let pts: Vec<Pos2> = o.iter().map(|p| xf.to_screen(*p)).collect();
+            painter.add(egui::Shape::closed_line(pts, Stroke::new(1.5, accent)));
         }
         if response.clicked() && hover_world.is_some() {
             state.stretch_click = true;

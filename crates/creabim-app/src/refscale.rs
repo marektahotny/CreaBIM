@@ -5,11 +5,14 @@
 //! where the next click is, or as far from the base as the distance
 //! typed. Most underlays come with two points whose real distance is
 //! known (a dimension on a scan, a parcel side): type it and Enter.
+//! While stretching only its outline follows (George, 2026-11-29: the
+//! picture itself redrawn every frame was too slow); what it shows is
+//! drawn again once, at the click or Enter.
 
 use creabim_core::{Document, Element, ElementId, ElementKind, Transaction};
 use glam::DVec2;
 
-/// The undo step's name: one step, however long the stretching.
+/// The undo step's name.
 pub const LABEL: &str = "Scale reference by two points";
 
 /// A stretch under way: both points picked, following the pointer.
@@ -27,8 +30,6 @@ pub struct RefStretch {
     /// The real distance typed, if it reads as one: shown instead of
     /// the pointer's.
     pub typed: Option<f64>,
-    /// The preview is in the model (one undo step).
-    pub shown: bool,
 }
 
 impl RefStretch {
@@ -41,7 +42,6 @@ impl RefStretch {
             orig,
             live: None,
             typed: None,
-            shown: false,
         })
     }
 
@@ -61,56 +61,40 @@ impl RefStretch {
         Ok(after)
     }
 
-    /// Show it scaled so the two points are `d` apart (a live preview,
-    /// one undo step however often it changes).
-    pub fn preview(&mut self, doc: &mut Document, d: f64) -> Result<(), String> {
+    /// Its outline's corners as it would be with the two points `d`
+    /// apart: what the view draws while stretching.
+    pub fn outline(&self, d: f64) -> Option<[DVec2; 4]> {
         if d < 1e-3 || !d.is_finite() {
-            return Ok(());
+            return None;
         }
-        let after = self.scaled(d)?;
-        let Some(current) = doc.model().get(self.id).cloned() else {
-            return Err("The reference is gone.".into());
-        };
-        if current == after {
-            return Ok(());
+        match self.scaled(d).ok()?.kind {
+            ElementKind::Reference(r) => r.outline(),
+            _ => None,
         }
-        let tx = Transaction::new(LABEL).replace(current, after);
-        // the first frame starts a step of its own: never folded into an
-        // earlier stretch of the same name
-        let done = if self.shown && doc.undo_label() == Some(LABEL) {
-            doc.commit_merged(tx)
-        } else {
-            doc.commit(tx)
-        };
-        done.map_err(|e| e.to_string())?;
-        self.shown = true;
-        Ok(())
     }
 
-    /// Put it back as it was: the preview leaves no undo step.
-    pub fn cancel(&mut self, doc: &mut Document) {
-        if self.shown && doc.undo_label() == Some(LABEL) {
-            doc.discard_last();
-        }
-        self.shown = false;
-    }
-
-    /// Keep it scaled so the two points are `d` apart; the status to tell.
+    /// Keep it scaled so the two points are `d` apart, in one undo step;
+    /// the status to tell.
     pub fn finish(&mut self, doc: &mut Document, d: f64) -> String {
-        if (d - self.picked()).abs() < 1e-9 {
-            self.cancel(doc);
+        if (d - self.picked()).abs() < 1e-9 || d < 1e-3 || !d.is_finite() {
             return "Nothing to scale: the points are where they were.".into();
         }
-        match self.preview(doc, d) {
-            Ok(()) if self.shown => {
+        let after = match self.scaled(d) {
+            Ok(a) => a,
+            Err(why) => return why,
+        };
+        let Some(current) = doc.model().get(self.id).cloned() else {
+            return "The reference is gone.".into();
+        };
+        match doc.commit(Transaction::new(LABEL).replace(current, after)) {
+            Ok(()) => {
                 let k = d / self.picked().max(1e-9);
                 format!(
                     "Scaled by two points: they are {} apart now (× {k:.4}).",
                     crate::units::len(d)
                 )
             }
-            Ok(()) => "Nothing to scale: the points are where they were.".into(),
-            Err(why) => why,
+            Err(e) => e.to_string(),
         }
     }
 }
@@ -151,9 +135,15 @@ mod tests {
         let id = picture(&mut doc);
         let (base, from) = (DVec2::new(1.0, 1.0), DVec2::new(4.0, 1.0));
         let mut s = RefStretch::new(&doc, id, base, from).unwrap();
-        // the pointer moves, then 6 m is typed
-        s.preview(&mut doc, 4.5).unwrap();
-        s.preview(&mut doc, 5.0).unwrap();
+        // the pointer moves (only the outline follows), then 6 m is typed
+        let before = reference(&doc, id);
+        let o = s.outline(4.5).unwrap();
+        assert!((o[1].distance(o[0]) - 10.0 * 1.5).abs() < 1e-9);
+        assert_eq!(
+            reference(&doc, id),
+            before,
+            "nothing redrawn while stretching"
+        );
         s.finish(&mut doc, 6.0);
         let r = reference(&doc, id);
         let orig = match &s.orig.kind {
@@ -168,17 +158,5 @@ mod tests {
         // one undo step takes it all back
         assert!(doc.undo());
         assert_eq!(reference(&doc, id), orig);
-    }
-
-    #[test]
-    fn cancel_leaves_no_trace() {
-        let mut doc = Document::default();
-        let id = picture(&mut doc);
-        let before = reference(&doc, id);
-        let mut s = RefStretch::new(&doc, id, DVec2::ZERO, DVec2::X).unwrap();
-        s.preview(&mut doc, 3.0).unwrap();
-        s.cancel(&mut doc);
-        assert_eq!(reference(&doc, id), before);
-        assert_eq!(doc.undo_label(), Some("Add"));
     }
 }
