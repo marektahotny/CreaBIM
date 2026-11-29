@@ -9332,5 +9332,12 @@
  "falls only": "má sklon len",
  "more than": "viac ako",
  "water service connection": "vodovodná prípojka",
- "site water pipe behind the meter": "vnútorný areálový rozvod (za vodomerom)"
+ "site water pipe behind the meter": "vnútorný areálový rozvod (za vodomerom)",
+ "Refrigerant – heat pump split set (liquid, gas, communication cable)": "Chladivo – zostava TČ split (kvapalina, plyn, komunikačný kábel)",
+ "refrigerant set (liquid, gas, communication cable)": "zostava chladiva (kvapalina, plyn, komunikačný kábel)",
+ "cable": "kábel",
+ "Refrigerant set between heat pump units": "Zostava chladiva medzi jednotkami TČ",
+ "The heat source: a hot water cylinder, a gas boiler or a heat pump sized and placed, and the split heat pump's refrigerant set between its outdoor and indoor unit": "Zdroj tepla: zásobník TV, plynový kotol alebo tepelné čerpadlo, nadimenzovať a osadiť, a zostava chladiva tepelného čerpadla split medzi vonkajšou a vnútornou jednotkou",
+ "One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does": "Jedna trasa od vývodu chladiva vonkajšej jednotky k vývodu vnútornej: medené rúrky kvapaliny a plynu s izoláciou a komunikačný kábel, priemery podľa jednotiek; stúpa a klesá podľa výšky v lište nástroja Potrubie, kde stúpa alebo klesá, je krúžok",
+ "Refrigerant outlet": "Vývod chladiva"
 }

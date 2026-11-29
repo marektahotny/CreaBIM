@@ -47,6 +47,7 @@ pub mod pipeinsul;
 pub mod psi;
 pub mod radiators;
 pub mod recuperation;
+pub mod refrigerant;
 pub mod sanitary;
 pub mod servicecheck;
 pub mod servicepart;

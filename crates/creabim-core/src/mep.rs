@@ -27,6 +27,10 @@ pub enum SystemKind {
     Flue,
     AirSupply,
     AirExhaust,
+    /// A split heat pump's refrigerant: its liquid and gas copper pipes
+    /// and the communication cable between its units, drawn as one run
+    /// (George 2026-11-29).
+    Refrigerant,
     Other,
 }
 
@@ -66,6 +70,7 @@ impl SystemKind {
             SystemKind::Flue => "EXHAUST",
             SystemKind::AirSupply => "SUPPLYAIR",
             SystemKind::AirExhaust => "EXHAUSTAIR",
+            SystemKind::Refrigerant => "REFRIGERATION",
             SystemKind::Other => "USERDEFINED",
         }
     }
@@ -320,6 +325,18 @@ pub const SYSTEMS: &[SystemDef] = &[
         160.0,
         2.7,
     ),
+    // a split heat pump's set between its outdoor and indoor unit: the
+    // liquid and gas copper pipes, their insulation and the communication
+    // cable, one run (George 2026-11-29)
+    sys(
+        "CH",
+        "Refrigerant – heat pump split set (liquid, gas, communication cable)",
+        SystemKind::Refrigerant,
+        0xc026d3,
+        "CUCH",
+        9.52,
+        0.3,
+    ),
     dashed(sys(
         "VZE",
         "Ventilation – exhaust to outdoors",
@@ -507,7 +524,25 @@ pub fn default_insulation_mm(
                 13.0
             }
         }
+        // the split set's gas pipe, the thicker (Midea, [`refrigerant_insulation_mm`])
+        SystemKind::Refrigerant => refrigerant_insulation_mm(outer_mm),
         _ => 0.0,
+    }
+}
+
+/// The least insulation of a split heat pump's copper refrigerant pipe of
+/// `outer_mm`, mm, as Midea's "M-thermal Split Outdoor Unit Installation
+/// and Owner's Manual" (MHA-V4…10W/D2N8), 7.3, prints it: "When the
+/// external diameter of copper pipe ≤ Φ12.7mm, the thickness of the
+/// insulating layer at least more than 15mm; when … ≥ Φ15.9mm, … at
+/// least more than 20mm", closed cell foamed, fire-retardant B1, heat
+/// resistance over 120 °C. Between them the manual says nothing: the
+/// thicker.
+pub fn refrigerant_insulation_mm(outer_mm: f64) -> f64 {
+    if outer_mm <= 12.7 {
+        15.0
+    } else {
+        20.0
     }
 }
 
@@ -548,7 +583,7 @@ impl ValveMedium {
             SystemKind::CoolingSupply | SystemKind::CoolingReturn => ValveMedium::Cooling,
             SystemKind::MedGas => ValveMedium::MedGas,
             SystemKind::AirSupply | SystemKind::AirExhaust => ValveMedium::Air,
-            SystemKind::Flue | SystemKind::Other => return None,
+            SystemKind::Flue | SystemKind::Refrigerant | SystemKind::Other => return None,
         })
     }
 }
@@ -1275,7 +1310,8 @@ mod tests {
 
     #[test]
     fn systems_are_pilon_designers() {
-        assert_eq!(SYSTEMS.len(), 21);
+        // PilonDesigner's 21 and the split heat pump's refrigerant set
+        assert_eq!(SYSTEMS.len(), 22);
         let k = system("K").unwrap();
         assert!(k.kind.is_gravity() && k.slope_pct == 2.0 && k.pipe_type == "PPHT");
         assert!(system("UKS").unwrap().dashed);

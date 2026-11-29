@@ -666,6 +666,14 @@ impl CreaBimApp {
                 Item::Separator,
                 Item::new("discipline:heating.radiators", "Standards").icon("book-open"),
             ],
+            "tab:heating.source" => vec![
+                Item::new("heat:source", "Heat source")
+                    .icon("flame")
+                    .hint("A hot water cylinder, a gas condensing boiler or a heat pump from the range: sized by the heat load, a heat pump by its bivalence point, then placed"),
+                Item::new("pipe:CH", "Refrigerant set between heat pump units")
+                    .icon("pipe")
+                    .hint("One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does"),
+            ],
             "tab:heating.floor" => {
                 let zone = |k| {
                     self.plan.tool == Tool::UfhZone && self.plan.ufh_zone == k

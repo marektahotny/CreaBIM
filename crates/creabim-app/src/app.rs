@@ -15358,6 +15358,11 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
         tx.ops.extend(t.ops);
         any = true;
     }
+    // heat pump units without their refrigerant outlet (George 2026-11-29)
+    if let Some(t) = creabim_core::objects::mend_refrigerant_outlets(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
     // a heat pump's indoor unit without its cross (George 2026-11-23)
     if let Some(t) = creabim_core::objects::mend_heat_pump_symbols(&model) {
         tx.ops.extend(t.ops);
