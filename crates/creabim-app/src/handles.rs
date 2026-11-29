@@ -381,7 +381,7 @@ impl HandleKind {
             HandleKind::ViewFlip => "Click: turn the section to look the other way (Space)",
             HandleKind::CropFace(_) => "Drag: move the crop face",
             HandleKind::RefMove => "Drag: move the reference",
-            HandleKind::RefScale(_) => "Drag: scale it about its middle (Calibrate in Properties sets an exact size)",
+            HandleKind::RefScale(_) => "Drag: scale it about its middle (S scales it by two points, to a real distance)",
             HandleKind::Rotate => "Drag: turn it about its middle (steps of 5°; Alt for any angle)",
             HandleKind::ColumnSize { depth: false } => "Drag: change the width",
             HandleKind::ColumnSize { depth: true } => "Drag: change the depth",
