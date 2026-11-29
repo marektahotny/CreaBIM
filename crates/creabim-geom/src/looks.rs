@@ -289,6 +289,21 @@ impl Looks {
                     l.projection = Some(0.25);
                 }
             }
+            // a site object (a water meter shaft, a chamber, a meter
+            // pillar…): in its network's colour, heavy where proposed,
+            // thin where it is there already, in every drawing that shows
+            // it (George 2026-11-29)
+            if crate::siteobjects::is_site_object(model, e) {
+                if let Some(k) = crate::siteobjects::network(model, e) {
+                    l.colour = Some(k.rgb());
+                }
+                l.projection = Some(crate::siteobjects::weight(e));
+                l.thin = None;
+                l.fade = 0.0;
+                if l.dashes.is_none() {
+                    l.dashes = Some(None);
+                }
+            }
             if beyond.contains(&e.id) {
                 l.projection = Some(w.fine);
                 mix(&mut l.fade, 0.45);

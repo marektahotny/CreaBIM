@@ -6,7 +6,7 @@
 
 use crate::joinerylist::wrap;
 use crate::paper::Anchor;
-use crate::plan::{Pen, PlanItem, PlanView};
+use crate::plan::{PlanItem, PlanView};
 use creabim_core::mep::{SystemDef, SYSTEMS};
 use creabim_core::viewmodes::Trade;
 use creabim_core::words::tr;
@@ -203,14 +203,36 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     out
 }
 
+/// A site object's row of the site plan's legend.
+pub struct SiteRow {
+    pub symbol: Vec<creabim_core::objects::SymbolItem>,
+    pub line: String,
+    /// Its network's colour, as the plan draws it.
+    pub rgb: Option<[f32; 3]>,
+    /// Its line, paper mm: heavy where proposed, thin where existing.
+    pub weight: f64,
+}
+
 /// The site plan's objects with a legend line of their own (see
-/// [`creabim_core::catalogue::site::legend`]), each type once: its plan
-/// symbol and the line.
-pub fn site_objects(model: &Model) -> Vec<(Vec<creabim_core::objects::SymbolItem>, String)> {
-    let mut seen = vec![];
+/// [`creabim_core::catalogue::site::legend`]), each type once, proposed
+/// and existing apart: its plan symbol and the line.
+pub fn site_objects(model: &Model) -> Vec<SiteRow> {
+    let has_site_plan = model
+        .iter()
+        .any(|w| matches!(&w.kind, ElementKind::View(v) if v.graphics.range.is_site()));
+    let mut seen: Vec<(&str, bool)> = vec![];
     let mut out = vec![];
     for e in model.iter() {
-        if !matches!(e.kind, ElementKind::Object(_)) {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        // only what a site plan shows (its properties may leave it out)
+        let in_site_plan = model.iter().any(|w| {
+            matches!(&w.kind, ElementKind::View(v) if v.graphics.range.is_site()
+                && matches!(v.kind, creabim_core::ViewKind::Plan { .. }))
+                && crate::siteobjects::shown(model, e, w.id)
+        });
+        if has_site_plan && !in_site_plan {
             continue;
         }
         let Some(t) = creabim_core::objects::type_of(model, e) else {
@@ -219,14 +241,24 @@ pub fn site_objects(model: &Model) -> Vec<(Vec<creabim_core::objects::SymbolItem
         let Some(key) = t.catalogue.as_deref() else {
             continue;
         };
-        let Some(line) = creabim_core::catalogue::site::legend(key) else {
+        let line = if o.existing {
+            creabim_core::catalogue::site::legend_existing(key)
+        } else {
+            creabim_core::catalogue::site::legend(key)
+        };
+        let Some(line) = line else {
             continue;
         };
-        if seen.contains(&key) {
+        if seen.contains(&(key, o.existing)) {
             continue;
         }
-        seen.push(key);
-        out.push((t.plan_symbol(), tr(line)));
+        seen.push((key, o.existing));
+        out.push(SiteRow {
+            symbol: t.plan_symbol(),
+            line: tr(line),
+            rgb: crate::siteobjects::network(model, e).map(|k| k.rgb()),
+            weight: crate::siteobjects::weight(e),
+        });
     }
     out
 }
@@ -664,7 +696,13 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     // the site plan's objects that have their own mark: a water meter
     // shaft, a pumping shaft
     let marked = if site { site_objects(model) } else { vec![] };
-    for (symbol, line) in &marked {
+    for SiteRow {
+        symbol,
+        line,
+        rgb: net_rgb,
+        weight,
+    } in &marked
+    {
         let lines = wrap(line, tw, TEXT);
         let words = lines.len() as f64 * LINE;
         let row = DeviceRow {
@@ -684,35 +722,45 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                         code,
                         dashed,
                     } => {
-                        let rgb = creabim_core::utility::NetKind::of_code(code)
-                            .map_or([0.3, 0.3, 0.3], |n| n.rgb());
+                        // in its network's colour and weight, as the plan
+                        // draws it (George 2026-11-29)
+                        let rgb = net_rgb
+                            .or_else(|| {
+                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
+                            })
+                            .unwrap_or([0.3, 0.3, 0.3]);
                         let mut points: Vec<_> = points.iter().map(|p| at(*p)).collect();
                         points.extend(points.first().copied());
-                        items.push(PlanItem::Curve {
-                            id: view,
-                            points,
-                            rgb,
-                            dashed: *dashed,
-                        });
+                        let pieces = if *dashed {
+                            crate::siteobjects::dash(&points, 2.0, 1.0)
+                        } else {
+                            vec![points]
+                        };
+                        let strokes = pieces
+                            .into_iter()
+                            .map(crate::netlines::Stroke::Line)
+                            .collect();
+                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
                     }
                     creabim_core::objects::SymbolItem::Text { at: p, text: t } => {
-                        let rgb = symbol.iter().find_map(|s| match s {
-                            creabim_core::objects::SymbolItem::Net { code, .. } => {
-                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
-                            }
-                            _ => None,
+                        let rgb = net_rgb.or_else(|| {
+                            symbol.iter().find_map(|s| match s {
+                                creabim_core::objects::SymbolItem::Net { code, .. } => {
+                                    creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
+                                }
+                                _ => None,
+                            })
                         });
                         text(&mut items, at(*p), t, TEXT, rgb);
                     }
                     other => {
-                        for (a, b) in other.segments() {
-                            items.push(PlanItem::Line {
-                                id: view,
-                                pen: Pen::Projection,
-                                a: at(a),
-                                b: at(b),
-                            });
-                        }
+                        let strokes = other
+                            .segments()
+                            .into_iter()
+                            .map(|(a, b)| crate::netlines::Stroke::Line(vec![at(a), at(b)]))
+                            .collect();
+                        let rgb = net_rgb.unwrap_or([0.0, 0.0, 0.0]);
+                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
                     }
                 }
             }
@@ -1875,7 +1923,12 @@ mod tests {
             .collect();
         assert!(texts.iter().any(|t| t == "PS PRŠ"), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("NORIA LUCA")), "{texts:?}");
-        assert!(d.items.iter().any(|i| matches!(i, PlanItem::Curve { .. })));
+        // drawn in the foul sewer's colour, heavy as proposed
+        let sewer = creabim_core::utility::NetKind::FoulSewer.rgb();
+        assert!(d
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Shade { rgb, .. } if *rgb == sewer)));
     }
 
     #[test]

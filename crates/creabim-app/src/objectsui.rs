@@ -645,6 +645,97 @@ pub(super) fn length_field(
     Some("Object length")
 }
 
+/// A site object's plans (the water meter shaft, a chamber, a meter
+/// pillar, a soakaway…): a tick for each plan it is drawn in; by default
+/// the site plans and the plumbing foundation plans. Returns the undo
+/// label when it changed.
+pub(super) fn drawings_field(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+    o: &mut objects::Object,
+) -> Option<&'static str> {
+    use creabim_geom::siteobjects;
+    if !siteobjects::is_site_object(model, e) {
+        return None;
+    }
+    // proposed (heavy) or there already (thin), in its network's colour
+    // (George 2026-11-29)
+    let mut changed = None;
+    crate::props::row(ui, "State", |ui| {
+        let name = |x: bool| {
+            crate::i18n::t(if x {
+                "Existing (thin line)"
+            } else {
+                "Proposed (heavy line)"
+            })
+        };
+        ui.spacing_mut().combo_width = ui.available_width();
+        egui::ComboBox::from_id_salt("site_object_state")
+            .icon(crate::props::combo_icon)
+            .selected_text(name(o.existing))
+            .show_ui(ui, |ui| {
+                for x in [false, true] {
+                    if ui.selectable_label(o.existing == x, name(x)).clicked() && o.existing != x {
+                        o.existing = x;
+                        changed = Some("Object state");
+                    }
+                }
+            });
+    });
+    let now_net = siteobjects::network(model, e);
+    crate::props::row(ui, "Network", |ui| {
+        ui.spacing_mut().combo_width = ui.available_width();
+        egui::ComboBox::from_id_salt("site_object_net")
+            .icon(crate::props::combo_icon)
+            .selected_text(now_net.map_or(String::new(), |k| crate::i18n::t(k.label()).to_string()))
+            .show_ui(ui, |ui| {
+                for k in creabim_core::utility::NetKind::ALL {
+                    if ui
+                        .selectable_label(now_net == Some(k), crate::i18n::t(k.label()))
+                        .clicked()
+                        && now_net != Some(k)
+                    {
+                        o.net = Some(k);
+                        changed = Some("Object network");
+                    }
+                }
+            });
+    });
+    let views = siteobjects::plan_views(model);
+    let now = siteobjects::drawings_of(model, e);
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(crate::i18n::t("Shown in drawings")).strong())
+        .on_hover_text(crate::i18n::t(
+            "The plans this object is drawn in. By default the site plans and the plumbing foundation plans.",
+        ));
+    for (id, name) in &views {
+        let mut on = now.contains(id);
+        if ui.checkbox(&mut on, name.as_str()).changed() {
+            let mut list = now.clone();
+            if on {
+                list.push(*id);
+            } else {
+                list.retain(|v| v != id);
+            }
+            o.drawings = Some(list);
+            changed = Some("Object drawings");
+        }
+    }
+    if o.drawings.is_some()
+        && ui
+            .small_button(crate::i18n::t("As by default"))
+            .on_hover_text(crate::i18n::t(
+                "The site plans and the plumbing foundation plans, also those added later",
+            ))
+            .clicked()
+    {
+        o.drawings = None;
+        changed = Some("Object drawings");
+    }
+    changed
+}
+
 /// A placed object's own fields; `hung` when its type hangs from the
 /// ceiling. Returns the undo label, or "".
 pub(super) fn object_fields(

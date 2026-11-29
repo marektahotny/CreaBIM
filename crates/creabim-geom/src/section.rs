@@ -854,6 +854,18 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     let mut hidden = v.hidden.hidden_set(model);
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
+    // a site object chosen for this plan stays in it, whatever categories
+    // the view hides (a site plan hiding the furniture); hidden by itself,
+    // it goes
+    if matches!(v.kind, creabim_core::ViewKind::Plan { .. }) {
+        hidden.retain(|id| {
+            v.hidden.elements.contains(id)
+                || !model.get(*id).is_some_and(|x| {
+                    crate::siteobjects::is_site_object(model, x)
+                        && crate::siteobjects::shown(model, x, view)
+                })
+        });
+    }
     // a renovation stage: drawn from the model as it stands then, without
     // what is not there (doors not yet cut leave no hole)
     let staged;
@@ -1142,6 +1154,19 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         }
         d.items
             .retain(|it| crate::structural::shows_mark(model, it.id(), v));
+    }
+    // what stands on the plot (a water meter shaft, chambers, meter
+    // pillars, soakaways) in the plans chosen for it, by default the site
+    // plans and the plumbing foundation plans (George 2026-11-29)
+    if let creabim_core::ViewKind::Plan { cut_height, .. } = kind {
+        let parent = v
+            .callout
+            .and_then(|c| match model.get(c.parent).map(|p| &p.kind) {
+                Some(ElementKind::View(p)) => Some((c.parent, p)),
+                _ => None,
+            });
+        let (owner, ov) = parent.unwrap_or((view, v));
+        crate::siteobjects::apply(model, owner, ov, *cut_height, &mut d.items);
     }
     if reveal && v.hidden_in_colour {
         tint_hidden(model, view, kind, &mut d.items);

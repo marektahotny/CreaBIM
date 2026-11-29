@@ -7005,6 +7005,27 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             r.proj = (weight / w.projection.max(1e-6)) as f32;
         }
     }
+    // what stands on the plot (a water meter shaft, a chamber, a meter
+    // pillar…): its network's colour, heavy where proposed, thin where
+    // existing, in every drawing that shows it (George 2026-11-29)
+    for e in model.iter() {
+        if !creabim_geom::siteobjects::is_site_object(model, e) {
+            continue;
+        }
+        let r = out.entry(e.id).or_default();
+        if let Some(k) = creabim_geom::siteobjects::network(model, e) {
+            let [a, b, d] = k.rgb().map(|c| c + (1.0 - c) * 0.3);
+            r.colour = Some(Color32::from_rgb(
+                (a * 255.0) as u8,
+                (b * 255.0) as u8,
+                (d * 255.0) as u8,
+            ));
+        }
+        r.thin = false;
+        r.fade = 0.0;
+        r.dashed = false;
+        r.proj = (creabim_geom::siteobjects::weight(e) / w.projection.max(1e-6)) as f32;
+    }
     out
 }
 
