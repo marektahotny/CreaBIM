@@ -14182,6 +14182,18 @@ impl eframe::App for CreaBimApp {
                 let t = ((frame as f32 - f0 as f32) / 20.0).clamp(0.0, 1.0);
                 let at = egui::pos2(v[0] + (v[2] - v[0]) * t, v[1] + (v[3] - v[1]) * t);
                 raw_input.events.push(egui::Event::PointerMoved(at));
+                // `CREABIM_SHOT_SHIFT`: Shift held once the drag is going
+                if std::env::var_os("CREABIM_SHOT_SHIFT").is_some() {
+                    if frame == f0 + 2 {
+                        raw_input
+                            .events
+                            .push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+                    } else if frame == f0 + 20 {
+                        raw_input
+                            .events
+                            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+                    }
+                }
                 if frame == f0 || frame == f0 + 20 {
                     raw_input.events.push(egui::Event::PointerButton {
                         pos: at,

@@ -4620,7 +4620,13 @@ pub fn interact(
         }
         _ => point_snap,
     };
+    let shift = painter.ctx().input(|i| i.modifiers.shift);
     let held = match (d.kind, d.edit.originals().first(), d.constraint) {
+        // Shift: only level or plumb from where it was grabbed, a point
+        // it caught brought onto that line
+        (Some(_), Some(_), Constraint::Plane { .. }) if shift && input.view.is_some() => {
+            Some(shift_hold(input, d.grab, now))
+        }
         (Some(k), Some(orig), Constraint::Plane { .. }) if !point_snap => {
             // from the pointer itself when a point it gave way to caught it
             let from = if any_point { free } else { now };
@@ -4777,6 +4783,35 @@ fn hold_lines(
             if v.length() > 1e-9 {
                 own.push((from.extend(z), v.normalize().extend(0.0)));
             }
+            anchors.push(from.extend(z));
+        }
+        // a beam's, a grid line's or a strip footing's end: on along
+        // itself from its other end, then level and plumb from that end
+        // (George 2026-11-29)
+        (HandleKind::Member { i, .. }, ElementKind::Beam(b)) if i < 2 => {
+            let (from, to) = if i == 0 {
+                (b.end, b.start)
+            } else {
+                (b.start, b.end)
+            };
+            line_end(&mut own, &mut anchors, from, to, now.z);
+        }
+        (HandleKind::Member { i, .. }, ElementKind::Footing(f))
+            if i < 2
+                && matches!(f.kind, creabim_core::FootingKind::Strip)
+                && !f.host.is_some_and(|h| model.get(h).is_some()) =>
+        {
+            let (a, b) = f.line(model);
+            let (from, to) = if i == 0 { (b, a) } else { (a, b) };
+            line_end(&mut own, &mut anchors, from, to, now.z);
+        }
+        (HandleKind::GridEnd { end }, ElementKind::Grid(g)) => {
+            let (from, to) = if end {
+                (g.start, g.end)
+            } else {
+                (g.end, g.start)
+            };
+            line_end(&mut own, &mut anchors, from, to, now.z);
         }
         // a pipe's or duct's end: on along the pipe, and on along the
         // pipes joined at that end (their other ends stay)
@@ -4847,11 +4882,7 @@ fn hold_lines(
     if input.view.is_none() || anchors.is_empty() {
         return None;
     }
-    let (h, v) = if input.look.z.abs() > 0.99 {
-        (DVec3::X, DVec3::Y)
-    } else {
-        (DVec3::Z.cross(input.look).normalize_or_zero(), DVec3::Z)
-    };
+    let (h, v) = pane_level_plumb(input);
     let mut hs: Vec<(f32, DVec3, DVec3)> = vec![];
     let mut vs: Vec<(f32, DVec3, DVec3)> = vec![];
     for a in &anchors {
@@ -4884,6 +4915,48 @@ fn hold_lines(
         (None, Some(y)) => Some((y.1, vec![(y.2, y.2 + v)], "Vertical")),
         (None, None) => None,
     }
+}
+
+/// A straight element's end dragged away from `from` (its other end,
+/// which stays) towards `to`: its own line and the anchor for level and
+/// plumb, at height `z`.
+fn line_end(
+    own: &mut Vec<(DVec3, DVec3)>,
+    anchors: &mut Vec<DVec3>,
+    from: DVec2,
+    to: DVec2,
+    z: f64,
+) {
+    let v = to - from;
+    if v.length() > 1e-9 {
+        own.push((from.extend(z), v.normalize().extend(0.0)));
+    }
+    anchors.push(from.extend(z));
+}
+
+/// The pane's level and plumb directions: X and Y in a plan, along the
+/// section and up in a section or an elevation.
+fn pane_level_plumb(input: &PaneInput) -> (DVec3, DVec3) {
+    if input.look.z.abs() > 0.99 {
+        (DVec3::X, DVec3::Y)
+    } else {
+        (DVec3::Z.cross(input.look).normalize_or_zero(), DVec3::Z)
+    }
+}
+
+/// With Shift held a dragged grip goes only level or plumb from where it
+/// was grabbed, whichever way the pointer has gone further (George
+/// 2026-11-29): `now` brought onto that line, with the guide to draw and
+/// what it holds to.
+fn shift_hold(input: &PaneInput, grab: DVec3, now: DVec3) -> Held {
+    let (h, v) = pane_level_plumb(input);
+    let d = now - grab;
+    let (dir, what) = if d.dot(h).abs() >= d.dot(v).abs() {
+        (h, "Horizontal")
+    } else {
+        (v, "Vertical")
+    };
+    (grab + dir * d.dot(dir), vec![(grab, grab + dir)], what)
 }
 
 /// The bearings (degrees, 0..180) a line can hold to: level, plumb, and
