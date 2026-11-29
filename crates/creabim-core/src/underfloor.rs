@@ -526,9 +526,11 @@ pub fn spiral_by(
         };
         let Some(mut r) = ring else { break };
         // each ring set out from the corner nearest the last one's
-        if let Some(prev) = rings.last() {
+        // (the first from the corner it is to set out from)
+        {
+            let at = rings.last().map_or(o[0], |prev| prev[0]);
             let k = (0..r.len())
-                .min_by(|a, b| r[*a].distance(prev[0]).total_cmp(&r[*b].distance(prev[0])))
+                .min_by(|a, b| r[*a].distance(at).total_cmp(&r[*b].distance(at)))
                 .unwrap_or(0);
             r.rotate_left(k);
         }
@@ -589,11 +591,25 @@ pub fn spiral_by(
                 n if n >= 2 => (s - supply[n - 2]).normalize_or_zero(),
                 _ => DVec2::ZERO,
             };
-            let c = if v.dot(u) > 1e-6 {
-                s + u * v.dot(u)
+            // of the two square turns the one crossing no ring
+            let n = u.perp();
+            let (c1, c2) = (s + u * v.dot(u), s + n * v.dot(n));
+            let crossings = |c: DVec2| {
+                [(s, c), (c, end)]
+                    .iter()
+                    .map(|(p, q)| {
+                        supply[..supply.len().saturating_sub(1)]
+                            .windows(2)
+                            .chain(ret[..ret.len().saturating_sub(1)].windows(2))
+                            .filter(|w| seg_cross(*p, *q, w[0], w[1]))
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let c = if crossings(c2) < crossings(c1) || (u == DVec2::ZERO) {
+                c2
             } else {
-                let n = u.perp();
-                s + n * v.dot(n)
+                c1
             };
             if c.distance(s) > 1e-6 && c.distance(end) > 1e-6 {
                 supply.push(c);
@@ -601,6 +617,12 @@ pub fn spiral_by(
         }
         supply.push(end);
     }
+    // the return laid from the middle out to where it leaves, as every
+    // coil's: its last point beside the supply's first, where the leads
+    // come in (George 2026-11-29: the return's lead went into the middle
+    // across every ring)
+    let mut ret = ret;
+    ret.reverse();
     let len = |q: &[DVec2]| q.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
     Spiral {
         length: len(&supply) + len(&ret),
@@ -609,6 +631,18 @@ pub fn spiral_by(
         more: vec![],
         feed: None,
     }
+}
+
+/// Whether segments `a`–`b` and `c`–`d` cross inside both.
+fn seg_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
+    let (r, q) = (b - a, d - c);
+    let den = r.perp_dot(q);
+    if den.abs() < 1e-12 {
+        return false;
+    }
+    let t = (c - a).perp_dot(q) / den;
+    let u = (c - a).perp_dot(r) / den;
+    t > 1e-6 && t < 1.0 - 1e-6 && u > 1e-6 && u < 1.0 - 1e-6
 }
 
 /// A room's outline drawn a centimetre off square (a plaster's step
@@ -1379,7 +1413,7 @@ pub fn loops_banded(
         .collect();
     // the pipes to each loop along the walls, their strip carved off the
     // loops they pass (George 2026-11-28)
-    let plan = from.and_then(|f| lanes(&tidied, &strips, f, edge));
+    let plan = from.and_then(|f| lanes(&tidied, &strips, f, edge, bands));
     let all_bands: Vec<Vec<DVec2>> = plan
         .iter()
         .flat_map(|p| p.bands.iter().cloned())
@@ -1389,10 +1423,34 @@ pub fn loops_banded(
         false => strips
             .iter()
             .map(|z| {
+                // a rectangular loop gives up the whole of its side the strip
+                // runs along, staying a rectangle (George 2026-11-29 sample:
+                // the coil set back along the strip's full length, no notch
+                // its rings would wind into)
+                let (zlo, zhi) = z.iter().fold(
+                    (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+                    |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+                );
+                let square_z = z.len() == 4 && rectilinear(z);
                 let cut: Vec<Vec<DVec2>> = all_bands
                     .iter()
                     .filter_map(|b| clip_box(b, z))
                     .filter(|b| crate::polygon::signed_area2(b).abs() > 1e-4)
+                    .map(|b| {
+                        if !square_z {
+                            return b;
+                        }
+                        let (lo, hi) = b.iter().fold(
+                            (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+                            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+                        );
+                        let (lo, hi) = if hi.x - lo.x < hi.y - lo.y {
+                            (DVec2::new(lo.x, zlo.y), DVec2::new(hi.x, zhi.y))
+                        } else {
+                            (DVec2::new(zlo.x, lo.y), DVec2::new(zhi.x, hi.y))
+                        };
+                        vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
+                    })
                     .collect();
                 if cut.is_empty() {
                     return z.clone();
@@ -1416,6 +1474,31 @@ pub fn loops_banded(
                 .min_by(|a, b| part[*a].distance(f).total_cmp(&part[*b].distance(f)))
                 .unwrap_or(0)
         })
+    };
+    // the coil set out so that its pipes leave it towards the side they
+    // come from: its last edge along the wall nearest, the return out
+    // through the gap there beside the supply (George 2026-11-29: the
+    // pipes in to the coil flow on into it, crossing none)
+    let facing = |part: &[DVec2]| -> (Vec<DVec2>, usize) {
+        let Some(f) = target(part) else {
+            return (part.to_vec(), 0);
+        };
+        let near = |q: &[DVec2]| {
+            (0..q.len())
+                .min_by(|a, b| q[*a].distance(f).total_cmp(&q[*b].distance(f)))
+                .unwrap_or(0)
+        };
+        let n = part.len();
+        let c = near(part);
+        let (prev, next) = (part[(c + n - 1) % n], part[(c + 1) % n]);
+        if n == 4 && seg_dist(f, part[c], next) < seg_dist(f, prev, part[c]) - 1e-6 {
+            let mut r = part.to_vec();
+            r.reverse();
+            let c = near(&r);
+            (r, c)
+        } else {
+            (part.to_vec(), c)
+        }
     };
     // a loop is one coil (George 2026-11-28); an L-shaped strip spiralled
     // whole, and only one that cannot be (a U) laid part by convex part,
@@ -1521,7 +1604,8 @@ pub fn loops_banded(
                 .map(|(i, z)| {
                     let t = u.spacing_at(i);
                     if matches!(u.layout, Layout::Spiral | Layout::SpiralLeading) {
-                        let sp = spiral_by(z, t, corner(z), &|a, b, j| {
+                        let (zf, c) = facing(z);
+                        let sp = spiral_by(&zf, t, c, &|a, b, j| {
                             zoned_offset(a, b, j, t, edge, &marked)
                         });
                         let area = crate::polygon::signed_area2(z).abs() / 2.0;
@@ -1540,7 +1624,10 @@ pub fn loops_banded(
         None => strips
             .iter()
             .enumerate()
-            .map(|(i, z)| lay_at(u.spacing_at(i))(z, corner(z)))
+            .map(|(i, z)| {
+                let (zf, c) = facing(z);
+                lay_at(u.spacing_at(i))(&zf, c)
+            })
             .collect(),
     };
     // no pipe in a hole, nor the room's in an edge zone
@@ -1613,16 +1700,27 @@ struct LanePlan {
 
 /// The yellow strips the pipes to a room's loops run in along its walls
 /// (George 2026-11-28: the loops keep out of them).
-pub fn transit_bands(outline: &[DVec2], u: &Underfloor, from: Option<DVec2>) -> Vec<Vec<DVec2>> {
+pub fn transit_bands(
+    outline: &[DVec2],
+    u: &Underfloor,
+    from: Option<DVec2>,
+    pass: &[Vec<DVec2>],
+) -> Vec<Vec<DVec2>> {
     let edge = u.wall.filter(|w| *w > 0.0).unwrap_or(EDGE);
     let tidied = squared(tidy(outline, 0.05));
     let strips = split_zones(&tidied, u.loops.max(1) as usize, u.split.as_ref());
-    from.and_then(|f| lanes(&tidied, &strips, f, edge))
+    from.and_then(|f| lanes(&tidied, &strips, f, edge, pass))
         .map(|p| p.bands)
         .unwrap_or_default()
 }
 
-fn lanes(outline: &[DVec2], strips: &[Vec<DVec2>], from: DVec2, edge: f64) -> Option<LanePlan> {
+fn lanes(
+    outline: &[DVec2],
+    strips: &[Vec<DVec2>],
+    from: DVec2,
+    edge: f64,
+    pass: &[Vec<DVec2>],
+) -> Option<LanePlan> {
     if outline.len() < 3 || !rectilinear(outline) {
         return None;
     }
@@ -1749,16 +1847,34 @@ fn lanes(outline: &[DVec2], strips: &[Vec<DVec2>], from: DVec2, edge: f64) -> Op
         // in from the wall on the room's side: left going round anti-
         // clockwise, right the other way
         let inward = |pts: &[DVec2], d: f64| offset_open(pts, d * dir);
+        // where other rooms' pipes pass along the same wall in their
+        // strip, the lanes inside it: those pipes peel off to their
+        // doorways in the wall without crossing these (George 2026-11-29)
+        let wall = path(mine[0].1);
+        let extra = pass
+            .iter()
+            .filter(|b| b.len() >= 3)
+            .filter(|b| {
+                let probe = inward(&wall, gap / 2.0);
+                probe.windows(2).any(|w| {
+                    w[0].distance(w[1]) > 0.1 && crate::polygon::contains(b, (w[0] + w[1]) / 2.0)
+                })
+            })
+            .map(|b| {
+                let area = crate::polygon::signed_area2(b).abs() / 2.0;
+                let per: f64 = (0..b.len()).map(|i| b[i].distance(b[(i + 1) % b.len()])).sum();
+                2.0 * area / per.max(1e-9) + PIPE_PITCH / 2.0
+            })
+            .fold(0.0, f64::max);
         for (m, (k, len)) in mine.iter().enumerate() {
             let p = path(*len);
-            let a = inward(&p, gap + (2 * m) as f64 * PIPE_PITCH);
-            let b = inward(&p, gap + (2 * m + 1) as f64 * PIPE_PITCH);
+            let a = inward(&p, extra + gap + (2 * m) as f64 * PIPE_PITCH);
+            let b = inward(&p, extra + gap + (2 * m + 1) as f64 * PIPE_PITCH);
             ends[*k] = b.last().copied();
             feeds[*k] = Some([a, b]);
         }
-        let depth = gap + (2 * mine.len()) as f64 * PIPE_PITCH;
-        let wall = path(mine[0].1);
-        let mut band = wall.clone();
+        let depth = extra + gap + (2 * mine.len()) as f64 * PIPE_PITCH;
+        let mut band = inward(&wall, extra);
         let mut inner = inward(&wall, depth);
         inner.reverse();
         band.extend(inner);
@@ -2133,7 +2249,7 @@ mod tests {
         let sp = spiral(&rect(4.0, 3.0), 0.15, 0.1, 0);
         assert!(sp.supply.len() > 10 && sp.ret.len() > 10);
         assert!((sp.supply[0] - DVec2::new(0.1, 0.1)).length() < 1e-9);
-        assert!((sp.ret[0].x - 0.25).abs() < 1e-9);
+        assert!((sp.ret[sp.ret.len() - 1].x - 0.25).abs() < 1e-9);
         // the inside 3.8 × 2.8 m over 0.15 m
         let ideal = 3.8 * 2.8 / 0.15;
         assert!(
@@ -2491,7 +2607,7 @@ mod hole_tests {
         let from = Some(DVec2::new(0.4, 3.8));
         let loops = loops_from(&room, &u, from);
         assert_eq!(loops.len(), 2);
-        let bands = transit_bands(&room, &u, from);
+        let bands = transit_bands(&room, &u, from, &[]);
         assert_eq!(bands.len(), 1, "{bands:?}");
         let band = &bands[0];
         // the far loop's pipes in it along the top wall

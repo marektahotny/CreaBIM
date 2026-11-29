@@ -77,9 +77,14 @@ pub fn square(pts: &[DVec2], end: DVec2) -> Vec<DVec2> {
 /// where it turns back.
 pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
     let mut out: Vec<DVec2> = vec![];
-    for p in pts {
-        if out.last().is_some_and(|q| q.distance(*p) < 1e-4) {
-            continue;
+    for (i, p) in pts.iter().enumerate() {
+        // a step of a centimetre or so (the walls' own steps) left out;
+        // the last point kept in place of the one before it
+        if out.last().is_some_and(|q| q.distance(*p) < 0.015) {
+            if i + 1 < pts.len() || out.len() < 2 {
+                continue;
+            }
+            out.pop();
         }
         while out.len() >= 2 {
             let (a, b) = (out[out.len() - 2], out[out.len() - 1]);
@@ -94,6 +99,53 @@ pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
         out.push(*p);
     }
     out
+}
+
+/// How far `p` is from the segment `a`–`b`.
+fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
+    let r = b - a;
+    let t = ((p - a).dot(r) / r.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    p.distance(a + r * t)
+}
+
+/// The way without a short step back the way it came (where two offsets
+/// meet at a corner): the step before it and the one after it meet
+/// where their lines cross instead.
+fn unspike(mut pts: Vec<DVec2>) -> Vec<DVec2> {
+    let mut i = 1;
+    while i + 2 < pts.len() {
+        let (u, v) = (pts[i] - pts[i - 1], pts[i + 1] - pts[i]);
+        let (lu, lv) = (u.length(), v.length());
+        let back = lu > 1e-9 && lv > 1e-9 && u.dot(v) < 0.0 && (u.perp_dot(v) / (lu * lv)).abs() < 0.3;
+        // or the same with a step of a few centimetres between
+        if !back && lv < 0.05 && i + 3 < pts.len() {
+            let x = pts[i + 2] - pts[i + 1];
+            let lx = x.length();
+            let back2 = lu > 1e-9 && lx > 1e-9 && u.dot(x) < 0.0 && (u.perp_dot(x) / (lu * lx)).abs() < 0.3;
+            if back2 && lx < 0.3 {
+                let w = pts[i + 3] - pts[i + 2];
+                let den = u.perp_dot(w);
+                if den.abs() > 1e-9 {
+                    let t = (pts[i + 2] - pts[i - 1]).perp_dot(w) / den;
+                    let p = pts[i - 1] + u * t;
+                    pts.splice(i..=i + 2, [p]);
+                    continue;
+                }
+            }
+        }
+        if back && lv < 0.3 {
+            let w = pts[i + 2] - pts[i + 1];
+            let den = u.perp_dot(w);
+            if den.abs() > 1e-9 {
+                let t = (pts[i + 1] - pts[i - 1]).perp_dot(w) / den;
+                let x = pts[i - 1] + u * t;
+                pts.splice(i..=i + 1, [x]);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    pts
 }
 
 /// The open way `pts` along a room's wall moved `d` into the room
@@ -229,6 +281,95 @@ fn cut_at(pts: &[DVec2], a: f64, b: f64) -> (Vec<DVec2>, Vec<DVec2>) {
 }
 
 /// `pts` moved `d` to its left, each corner mitred.
+/// The way a pipe goes in to a coil's end (see the pipes to the loops).
+#[derive(Clone, Copy)]
+struct CoilIn {
+    /// The coil's end.
+    end: DVec2,
+    /// Its first ring's first run from there.
+    e1: DVec2,
+    /// Along the wall it leaves towards, the way the coil lies.
+    nw: DVec2,
+    /// How far the end is off that wall, m.
+    to_wall: f64,
+    /// The coil's margin off the wall, m.
+    edge: f64,
+    /// The return's end.
+    ret: bool,
+}
+
+/// How the pipes go in to a coil's two ends, the supply's and the
+/// return's: through the gap its rings leave by its first corner.
+fn coil_in(sp: &creabim_core::underfloor::Spiral, edge: f64) -> Option<(CoilIn, CoilIn)> {
+    let (a, b) = (*sp.supply.first()?, *sp.ret.last()?);
+    if sp.supply.len() < 2 {
+        return None;
+    }
+    let e1 = (sp.supply[1] - sp.supply[0]).normalize_or_zero();
+    let p = e1.perp();
+    let nw = if (b - a).dot(p) >= 0.0 { p } else { -p };
+    let tb = (b - a).dot(e1);
+    Some((
+        CoilIn { end: a, e1, nw, to_wall: edge, edge, ret: false },
+        CoilIn { end: b, e1, nw, to_wall: edge + tb, edge, ret: true },
+    ))
+}
+
+/// `out` on into the coil's end `c`: along its margin by the wall from
+/// the side it comes from, the pipe turning in first kept off the wall,
+/// the other passing between it and the wall; false when it cannot.
+fn enter(out: &mut Vec<DVec2>, c: &CoilIn) -> bool {
+    let Some(&q) = out.last() else { return false };
+    let ahead = (q - c.end).dot(c.nw) > 0.0;
+    let d = if ahead == c.ret { 0.75 } else { 0.25 } * c.edge;
+    let stub = c.end - c.e1 * (c.to_wall - d);
+    let far = stub + c.nw * if ahead { 50.0 } else { -50.0 };
+    meet(out, &[far, stub, c.end])
+}
+
+/// How many times the polylines `p` and `q` cross.
+fn crossings(p: &[DVec2], q: &[DVec2]) -> usize {
+    let mut n = 0;
+    for a in p.windows(2) {
+        for b in q.windows(2) {
+            let (r, t) = (a[1] - a[0], b[1] - b[0]);
+            let den = r.perp_dot(t);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let u = (b[0] - a[0]).perp_dot(t) / den;
+            let v = (b[0] - a[0]).perp_dot(r) / den;
+            if u > 1e-6 && u < 1.0 - 1e-6 && v > 1e-6 && v < 1.0 - 1e-6 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// `out` carried on into `part` where their lines meet, square, without
+/// stepping back (no pipe laid over another); false when they do not.
+fn meet(out: &mut Vec<DVec2>, part: &[DVec2]) -> bool {
+    let n = out.len();
+    if n < 2 || part.len() < 2 {
+        return false;
+    }
+    let (p, q) = (out[n - 2], out[n - 1]);
+    let (u, v) = (q - p, part[1] - part[0]);
+    let den = u.perp_dot(v);
+    if den.abs() < 1e-9 {
+        return false;
+    }
+    let t = (part[0] - p).perp_dot(v) / den;
+    let x = p + u * t;
+    if t <= 1e-9 || (x - part[0]).dot(v) / v.length_squared() >= 1.0 {
+        return false;
+    }
+    out[n - 1] = x;
+    out.extend(part.iter().skip(1).copied());
+    true
+}
+
 pub fn offset(pts: &[DVec2], d: f64) -> Vec<DVec2> {
     let n = pts.len();
     if n < 2 {
@@ -638,7 +779,30 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         else {
             continue;
         };
-        for j in 0..coils.get(&e.id).map_or(0, |l| l.len()) {
+        // the room's own loops side by side as they go off into it: the
+        // one going left on the left (no pair crossing another there)
+        let lat = |j: usize| -> f64 {
+            let n = w.points.len();
+            let Some(sp) = coils.get(&e.id).and_then(|l| l.get(j)) else {
+                return 0.0;
+            };
+            let to = match &sp.feed {
+                Some([la, _]) if !la.is_empty() => la.last().copied(),
+                _ => sp.supply.first().copied(),
+            };
+            match (to, n >= 2) {
+                (Some(t), true) => {
+                    let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
+                    u.perp_dot(t - w.points[n - 1])
+                }
+                _ => 0.0,
+            }
+        };
+        let mut js: Vec<(usize, f64)> = (0..coils.get(&e.id).map_or(0, |l| l.len()))
+            .map(|j| (j, lat(j)))
+            .collect();
+        js.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (j, _) in js {
             order.push((e.id, j, w.peel.0, w.peel.1));
         }
     }
@@ -670,7 +834,8 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             .find(|x| x.id == e.id)
             .and_then(|x| x.route.as_ref())
             .and_then(|w| w.points.last().copied());
-        for band in creabim_core::underfloor::transit_bands(&shape.outline, u, from) {
+        let extra: Vec<Vec<DVec2>> = pass_bands.get(&e.id).cloned().into_iter().collect();
+        for band in creabim_core::underfloor::transit_bands(&shape.outline, u, from, &extra) {
             band_items(&mut out, e.id, &band, mm);
         }
         if let Some(band) = pass_bands.get(&e.id) {
@@ -705,6 +870,14 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 continue;
             };
             let idx = slot_of(e.id, j) * 2;
+            // where the way peels off the main route
+            let ip = (0..w.points.len())
+                .min_by(|a, b| {
+                    w.points[*a]
+                        .distance(w.peel_at)
+                        .total_cmp(&w.points[*b].distance(w.peel_at))
+                })
+                .unwrap_or(0);
             let off = ((slots as f64 - 1.0) / 2.0 - idx as f64 - 1.0) * PITCH;
             // to the loop's ends, the last step straight onto them
             // along the way side by side, the last steps square onto
@@ -712,9 +885,38 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             // along the way side by side; through a heated room on the
             // way along its wall in its lane; into its own room and along
             // its wall to the loop when it is farther in
-            let build = |end: DVec2, d: f64, lane: Option<&[DVec2]>, second: bool| {
+            let build = |end: DVec2,
+                         (d, dl): (f64, f64),
+                         lane: Option<&[DVec2]>,
+                         ins: Option<&CoilIn>,
+                         second: bool,
+                         mine_left: bool| {
                 let pts = &w.points;
                 let mut out: Vec<DVec2> = vec![];
+                // the stretch from `a` to `b` of the way at its offset: in
+                // the bundle up to where it peels off, then side by side
+                // with the room's own pipes only, so they keep to the way
+                // (through the doorway, not in the walls beside it)
+                let stretch = |out: &mut Vec<DVec2>, a: usize, b: usize| {
+                    let parts: Vec<Vec<DVec2>> = if ip > a && ip < b {
+                        vec![offset(&tidy(&pts[a..=ip]), d), offset(&tidy(&pts[ip..=b]), dl)]
+                    } else if ip <= a {
+                        vec![offset(&tidy(&pts[a..=b]), dl)]
+                    } else {
+                        vec![offset(&tidy(&pts[a..=b]), d)]
+                    };
+                    for part in parts {
+                        if !meet(out, &part) {
+                            if out.is_empty() {
+                                *out = part;
+                            } else if !part.is_empty() {
+                                let mut p = square(out, part[0]);
+                                p.extend(part.into_iter().skip(1));
+                                *out = p;
+                            }
+                        }
+                    }
+                };
                 let push = |out: &mut Vec<DVec2>, part: Vec<DVec2>| {
                     if part.is_empty() {
                         return;
@@ -735,13 +937,24 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                         continue;
                     }
                     if i0 > k {
-                        push(&mut out, offset(&tidy(&pts[k..=i0]), d));
+                        stretch(&mut out, k, i0);
                     }
                     let m = passing
                         .get(&r)
                         .and_then(|v| v.iter().position(|o| *o == (e.id, j)))
                         .unwrap_or(0);
-                    let depth = gap + (2 * m + usize::from(second)) as f64 * PITCH + PITCH / 2.0;
+                    // the pair in the order it comes in: the pipe on the
+                    // wall's side of the bundle nearer the wall
+                    let wall_left = match (pts.get(i0), pts.get(i0 + 1), outlines.get(&r)) {
+                        (Some(p), Some(q), Some(o)) if p.distance(*q) > 1e-6 => {
+                            let u = (*q - *p).normalize_or_zero();
+                            !creabim_core::polygon::contains(o, (*p + *q) / 2.0 + u.perp() * 0.05)
+                        }
+                        _ => true,
+                    };
+                    let outer = if wall_left { mine_left } else { !mine_left };
+                    let _ = second;
+                    let depth = gap + (2 * m + usize::from(!outer)) as f64 * PITCH + PITCH / 2.0;
                     match outlines.get(&r) {
                         Some(o) => push(&mut out, inward(&pts[i0..=i1], depth, o)),
                         None => push(&mut out, pts[i0..=i1].to_vec()),
@@ -749,33 +962,151 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                     k = i1;
                 }
                 if k + 1 < pts.len() {
-                    push(&mut out, offset(&tidy(&pts[k..]), d));
+                    stretch(&mut out, k, pts.len() - 1);
                 } else if out.is_empty() {
                     push(&mut out, pts.to_vec());
                 }
                 if let Some(l) = lane {
-                    push(&mut out, l.to_vec());
+                    // on into the lane where its line meets the pipe's,
+                    // not back to its start (no pipe over another)
+                    if !meet(&mut out, l) {
+                        push(&mut out, l.to_vec());
+                    }
                 }
-                tidy(&square(&out, end))
+                // in to the coil square through the gap its own rings leave
+                if let Some(c) = ins {
+                    if enter(&mut out, c) {
+                        return unspike(tidy(&out));
+                    }
+                }
+                unspike(tidy(&square(&out, end)))
             };
-            let along = |end: DVec2, d: f64, second: bool| build(end, d, None, second);
+            let along = |end: DVec2, d: (f64, f64), ins: Option<&CoilIn>, second: bool, ml: bool| {
+                build(end, d, None, ins, second, ml)
+            };
             // the return outermost on the side it peels off to, so that a
             // spiral off it crosses no other pipe
             let right = w.peel.1 < 0.0;
-            let (so, ro) = if right {
-                (off + PITCH, off)
-            } else {
-                (off, off + PITCH)
+            // into its lanes: the pipe whose lane it meets first on the
+            // side the lanes turn to (no pair crossed over itself)
+            let lane_left = match (&sp.feed, w.points.len()) {
+                (Some([la, lb]), n) if n >= 2 && la.len() >= 2 && lb.len() >= 2 => {
+                    let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
+                    let turn = u.perp_dot(la[1] - la[0]);
+                    let first_a = la[0].dot(u) < lb[0].dot(u);
+                    (turn.abs() > 1e-9).then_some((turn > 0.0) == first_a)
+                }
+                _ => None,
             };
-            // into the room, then along its wall in its own lane to the
-            // loop (George 2026-11-28)
-            let (sup, ret) = match &sp.feed {
-                Some([la, lb]) if !la.is_empty() && !lb.is_empty() => (
-                    build(*a, so, Some(la), right),
-                    build(*b, ro, Some(lb), !right),
-                ),
-                _ => (along(*a, so, right), along(*b, ro, !right)),
+            // the coil's way in (George 2026-11-29: the pipes flow on into
+            // it): along the wall it leaves towards, in its margin, the
+            // supply nearer the wall onto its first ring's corner, the
+            // return beside it out of the gap the rings leave there
+            let edge_w = u.wall.filter(|x| *x > 0.0).unwrap_or(creabim_core::underfloor::EDGE);
+            let ins = coil_in(sp, edge_w);
+            // a loop an unheated room's spiral is cut into keeps its
+            // return outermost on the side it peels off to
+            // (the side the unheated room's own way peels off to)
+            let host: Option<bool> = design.rooms.iter().find_map(|x| {
+                let (Some(h), Some(xw)) = (x.spiral.as_ref(), x.route.as_ref()) else {
+                    return None;
+                };
+                if x.on || h.host != e.id {
+                    return None;
+                }
+                // the loop the spiral is cut into, as below
+                let js = 0..loops.len();
+                let pick = if xw.peel.1 < 0.0 {
+                    js.max_by_key(|k| slot_of(e.id, *k))
+                } else {
+                    js.min_by_key(|k| slot_of(e.id, *k))
+                };
+                if pick != Some(j) {
+                    return None;
+                }
+                // the side of this way its doorway lies on, else its peel
+                let n = xw.points.len();
+                let o = (n >= 2).then(|| xw.points[n - 2])?;
+                let seg = w
+                    .points
+                    .windows(2)
+                    .filter(|s| s[0].distance(s[1]) > 1e-6)
+                    .min_by(|s, t| seg_dist(s[0], s[1], o).total_cmp(&seg_dist(t[0], t[1], o)));
+                Some(match seg {
+                    Some(s) => (s[1] - s[0]).perp_dot(o - s[0]) < 0.0,
+                    None => xw.peel.1 < 0.0,
+                })
+            });
+            let left_first = match (lane_left, &ins, w.points.len()) {
+                (Some(v), _, _) => v,
+                _ if host.is_some() => host.unwrap_or(right),
+                (None, Some((c, _)), n) if n >= 2 => {
+                    let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
+                    u.perp_dot(-c.nw) > 0.0
+                }
+                _ => right,
             };
+            // its place among the room's own pipes only
+            let off_l = {
+                let mut mine: Vec<usize> = (0..loops.len()).collect();
+                mine.sort_by_key(|k| slot_of(e.id, *k));
+                let m = mine.iter().position(|k| *k == j).unwrap_or(0);
+                ((2 * loops.len()) as f64 / 2.0 - 0.5 - (2 * m) as f64 - 1.0) * PITCH
+            };
+            // the pair laid each way it can be (which pipe on the left in
+            // the bundle, which lane each takes): the one crossing least,
+            // as worked out first when it is no worse (George 2026-11-29:
+            // no pipe may cross another)
+            let make = |lf: bool, swap: bool, fl: bool| {
+                let ins: Option<(CoilIn, CoilIn)> = ins.map(|(mut x, mut y)| {
+                    if fl {
+                        x.ret = !x.ret;
+                        y.ret = !y.ret;
+                    }
+                    (x, y)
+                });
+                let (so, ro) = if lf {
+                    ((off + PITCH, off_l + PITCH), (off, off_l))
+                } else {
+                    ((off, off_l), (off + PITCH, off_l + PITCH))
+                };
+                match &sp.feed {
+                    Some([la, lb]) if !la.is_empty() && !lb.is_empty() => {
+                        let (la, lb) = if swap { (lb, la) } else { (la, lb) };
+                        (
+                            build(*a, so, Some(la), ins.as_ref().map(|x| &x.0), right, lf),
+                            build(*b, ro, Some(lb), ins.as_ref().map(|x| &x.1), !right, !lf),
+                        )
+                    }
+                    _ => (
+                        along(*a, so, ins.as_ref().map(|x| &x.0), right, lf),
+                        along(*b, ro, ins.as_ref().map(|x| &x.1), !right, !lf),
+                    ),
+                }
+            };
+            let cost = |(p, q): &(Vec<DVec2>, Vec<DVec2>)| {
+                let mut n = crossings(p, q);
+                for (c, _) in sp.pieces() {
+                    n += crossings(p, c) + crossings(q, c);
+                }
+                n
+            };
+            let mut best = make(left_first, false, false);
+            let mut best_n = cost(&best);
+            let lanes = sp.feed.is_some();
+            for k in 1..8 {
+                let (lf, sw, fl) = (left_first ^ (k & 1 == 1), k & 2 == 2, k & 4 == 4);
+                if best_n == 0 || (host.is_some() && lf != left_first) || (sw && !lanes) {
+                    continue;
+                }
+                let c = make(lf, sw, fl);
+                let n = cost(&c);
+                if n < best_n {
+                    best = c;
+                    best_n = n;
+                }
+            }
+            let (sup, ret) = best;
             // the outlet's number at the manifold, between its two pipes
             if let (Some(p), Some(q)) = (sup.first(), ret.first()) {
                 let u = sup
@@ -887,26 +1218,35 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         };
         // where the way to the room leaves the main route, the return
         // nearest it
-        let peel = w.peel_at;
-        let (at, run) = near_on(&rets[k].2, peel);
+        // (the way's own point there: along the walls of a heated room
+        // on the way the point it peels off at may have moved)
+        let i = (0..w.points.len())
+            .min_by(|a, b| {
+                w.points[*a]
+                    .distance(w.peel_at)
+                    .total_cmp(&w.points[*b].distance(w.peel_at))
+            })
+            .unwrap_or(0);
+        let peel = w.points.get(i).copied().unwrap_or(w.peel_at);
+        // cut straight across from the doorway the way goes in by, the
+        // two leads straight through it (no pipe laid along another)
+        let np = w.points.len();
+        let door = (np >= 2).then(|| (w.points[np - 2], w.points[np - 1]));
+        let (at, run) = match door {
+            Some((o, _)) if near_on(&rets[k].2, o).0.distance(o) < 1.5 => near_on(&rets[k].2, o),
+            _ => near_on(&rets[k].2, peel),
+        };
         let _ = at;
         let (p0, p1) = (
             point_at(&rets[k].2, run - PITCH),
             point_at(&rets[k].2, run + PITCH),
         );
         // the way in after the route, from the return's two cut ends
-        let tail: Vec<DVec2> = {
-            let i = w
-                .points
-                .iter()
-                .position(|p| p.distance(peel) < 1e-6)
-                .unwrap_or(0);
-            w.points[i..].to_vec()
-        };
+        let tail: Vec<DVec2> = w.points[i..].to_vec();
         let lead = |from: DVec2, end: DVec2, d: f64| {
             let mut c = vec![from];
             c.extend(offset(&tail, d).into_iter().skip(1));
-            tidy(&square(&c[..c.len().saturating_sub(1)], end))
+            unspike(tidy(&square(&c[..c.len().saturating_sub(1)], end)))
         };
         // in through the doorway, then along the wall in the coil's lanes
         let lane_lead = |from: DVec2, lane: &[DVec2], end: DVec2, d: f64| {
@@ -914,18 +1254,48 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             c.extend(offset(&tail, d).into_iter().skip(1));
             let mut p = square(&tidy(&c), lane[0]);
             p.extend(lane.iter().skip(1).copied());
-            tidy(&square(&p, end))
+            // off the lane square where the coil's end lies beside it,
+            // not on past it and back (over the coil's first ring)
+            let n = p.len();
+            if n >= 2 {
+                let (s0, s1) = (p[n - 2], p[n - 1]);
+                let r = s1 - s0;
+                let t = (end - s0).dot(r) / r.length_squared().max(1e-12);
+                if t > 0.0 && t < 1.0 {
+                    p[n - 1] = s0 + r * t;
+                }
+            }
+            unspike(tidy(&square(&p, end)))
         };
         let (l_in, l_out) = match &coil.feed {
             Some([la, lb]) if !la.is_empty() && !lb.is_empty() => (
                 lane_lead(p0, la, a, PITCH / 2.0),
                 lane_lead(p1, lb, b, -PITCH / 2.0),
             ),
-            _ => (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0)),
+            _ => match (door, coil_in(&coil, creabim_core::underfloor::EDGE)) {
+                (Some((o, inner)), Some((ca, cb))) if o.distance(inner) > 1e-6 => {
+                    let lat = (inner - o).normalize_or_zero().perp();
+                    let straight = |from: DVec2, c: &CoilIn, end: DVec2| {
+                        let k = lat.dot(from - o);
+                        let mut l = tidy(&[from, o + lat * k, inner + lat * k]);
+                        if !enter(&mut l, c) {
+                            l = square(&l, end);
+                        }
+                        unspike(tidy(&l))
+                    };
+                    // the one nearer the coil's corner to its supply
+                    if (p0 - p1).dot(-ca.nw) > 0.0 {
+                        (straight(p0, &ca, a), straight(p1, &cb, b))
+                    } else {
+                        (straight(p1, &ca, a), straight(p0, &cb, b))
+                    }
+                }
+                _ => (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0)),
+            },
         };
         // the strip its leads run in, yellow
         for band in
-            creabim_core::underfloor::transit_bands(&shape.outline, &u, w.points.last().copied())
+            creabim_core::underfloor::transit_bands(&shape.outline, &u, w.points.last().copied(), &[])
         {
             band_items(&mut out, x.id, &band, mm);
         }

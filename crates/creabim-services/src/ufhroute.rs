@@ -419,7 +419,15 @@ pub fn along(
                 out.peel_at = p;
                 points.extend_from_slice(&main[..=i]);
                 points.push(p);
-                points.push(d.sides[1 - k]);
+                // square on to the doorway, straight through it (no pipe
+                // laid aslant across others, George 2026-11-29)
+                let o = d.sides[1 - k];
+                let c = (d.sides[k] - o).normalize_or_zero();
+                let corner = o - c * (o - p).dot(c);
+                if corner.distance(p) > 1e-6 && corner.distance(o) > 1e-6 {
+                    points.push(corner);
+                }
+                points.push(o);
                 points.push(d.sides[k]);
             }
             None => {
@@ -437,6 +445,18 @@ pub fn along(
         }
     }
     points.dedup_by(|a, b| a.distance(*b) < 1e-6);
+    // no step out and straight back (the manifold's front past where the
+    // route drawn sets out): the pipes would run over themselves
+    let mut i = 1;
+    while i + 1 < points.len() {
+        let (u, v) = (points[i] - points[i - 1], points[i + 1] - points[i]);
+        if u.perp_dot(v).abs() < 1e-9 && u.dot(v) < 0.0 {
+            points.remove(i);
+            i = i.saturating_sub(1).max(1);
+        } else {
+            i += 1;
+        }
+    }
     // through a heated room on the way: along its walls instead
     for (id, o) in rooms {
         if *id == to || o.len() < 3 || !heated.contains(id) {
