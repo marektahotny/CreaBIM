@@ -244,7 +244,7 @@ impl Looks {
             // and line type, unless the view says otherwise
             if let (true, ElementKind::Pipe(p)) = (services, &e.kind) {
                 if l.colour.is_none() {
-                    l.colour = Some(crate::mep::color(p));
+                    l.colour = Some(crate::mep::color_in(model, e.id, p));
                 }
                 // a duct is drawn in outline: told apart by its colour,
                 // its lines solid

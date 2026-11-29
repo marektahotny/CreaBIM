@@ -6922,7 +6922,7 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             };
             let r = out.entry(e.id).or_default();
             if r.colour.is_none() {
-                let [a, b, d] = creabim_geom::mep::color(p);
+                let [a, b, d] = creabim_geom::mep::color_in(model, e.id, p);
                 r.colour = Some(Color32::from_rgb(
                     (a * 255.0) as u8,
                     (b * 255.0) as u8,

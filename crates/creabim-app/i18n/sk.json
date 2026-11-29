@@ -9386,5 +9386,9 @@
  "The project has no site plan yet: make it with the drawing set first.": "Projekt ešte nemá situáciu: najprv ju vytvorte cez Sadu výkresov.",
  "Site plan legend made and laid on the site plan's sheet: move it where it belongs. Ctrl+Z to undo.": "Legenda situácie vytvorená a položená na výkres situácie: presuňte ju na požadované miesto. Ctrl+Z vráti späť.",
  "The site plan legend is there already: its sheet is open.": "Legenda situácie už existuje: jej výkres je otvorený.",
- "SITE AND MAP": "SITUÁCIA A MAPOVÝ PODKLAD"
+ "SITE AND MAP": "SITUÁCIA A MAPOVÝ PODKLAD",
+ "radiator heating circuit - supply": "okruh radiátorového vykurovania prívodný",
+ "radiator heating circuit - return": "okruh radiátorového vykurovania vratný",
+ "from the heat source to the manifold - supply": "okruh podlahového vykurovania zo zdroja do rozdeľovača prívodný",
+ "from the heat source to the manifold - return": "okruh podlahového vykurovania zo zdroja do rozdeľovača vratný"
 }

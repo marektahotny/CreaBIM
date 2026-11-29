@@ -1527,8 +1527,21 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             };
             d.items
                 .retain(|it| !(matches!(it, PlanItem::Line { .. }) && heated(it.id())));
-            d.items
-                .extend(crate::heatplan::items(model, *level, Some(view), mm));
+            // the yellow of the transit areas under everything, the
+            // devices standing in them (a heat pump's indoor unit) seen
+            // (George 2026-11-29)
+            let (under, over): (Vec<PlanItem>, Vec<PlanItem>) = crate::heatplan::items(
+                model,
+                *level,
+                Some(view),
+                mm,
+            )
+            .into_iter()
+            .partition(
+                |it| matches!(it, PlanItem::Shade { rgb, .. } if *rgb == crate::heatplan::TRANSIT),
+            );
+            d.items.splice(0..0, under);
+            d.items.extend(over);
         }
     }
     // a plan that shows the fire zones shows the fire-dangerous space

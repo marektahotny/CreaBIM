@@ -1168,6 +1168,103 @@ pub struct Feeds {
     pub heated: Vec<ElementId>,
 }
 
+/// The ways of the radiators' pipes from each storey's manifold (George
+/// 2026-11-29): through the doorways to the room each radiator stands
+/// in, the rooms' walls not followed (they lie deeper, in the extra
+/// insulation, and may pass over the loops); those on the shared outlet
+/// teed off one another where their ways part. Each with where its
+/// pipes end: its
+/// supply and return connections.
+pub fn radiator_ways(model: &Model, d: &Design) -> Vec<RadiatorWay> {
+    let rooms = heatloss::rooms_of(model);
+    let ways = feeds(model, &rooms);
+    let mut out = vec![];
+    for m in &d.manifolds {
+        let Some(f) = ways.iter().find(|f| f.level == m.level) else {
+            continue;
+        };
+        for r in &m.radiators {
+            let Some(e) = model.get(r.id) else { continue };
+            let ElementKind::Object(ob) = &e.kind else {
+                continue;
+            };
+            let front = ob.to_plan(glam::DVec2::new(0.0, -0.2));
+            let Some(room) = f
+                .rooms
+                .iter()
+                .find(|x| x.1.len() > 2 && polygon::contains(&x.1, front))
+                .map(|x| x.0)
+            else {
+                continue;
+            };
+            let conn = |k: fixture::ConnKind| {
+                fixture::connectors(model, e)
+                    .into_iter()
+                    .find(|c| c.kind == k)
+                    .map(|c| c.at.truncate())
+            };
+            let (Some(sup), Some(ret)) =
+                (conn(fixture::ConnKind::UKP), conn(fixture::ConnKind::UKS))
+            else {
+                continue;
+            };
+            // a radiator on the shared outlet the same way from the
+            // manifold as the others as far as they go together: teed off
+            // there
+            let way = if f.main.len() >= 2 {
+                crate::ufhroute::along(
+                    &f.main,
+                    f.at,
+                    f.from,
+                    &f.doors,
+                    &f.rooms,
+                    f.start,
+                    room,
+                    None,
+                    &[],
+                )
+            } else {
+                crate::ufhroute::route(&f.doors, f.start, f.from, room, None).map(|mut w| {
+                    w.points.insert(0, f.at);
+                    w
+                })
+            };
+            let Some(way) = way else { continue };
+            out.push(RadiatorWay {
+                id: r.id,
+                way,
+                supply: sup,
+                ret,
+                label: r.pipe.as_ref().map(|p| {
+                    let n = |v: f64| {
+                        if (v - v.round()).abs() < 0.05 {
+                            format!("{v:.0}")
+                        } else {
+                            format!("{v:.1}").replace('.', ",")
+                        }
+                    };
+                    let wall = format!("{:.1}", (p.pipe.outer_mm - p.pipe.inner_mm) / 2.0)
+                        .replace('.', ",");
+                    let iz = if p.insulation_mm > 0.0 { "iz" } else { "" };
+                    format!("{}x{wall}{iz}", n(p.pipe.outer_mm))
+                }),
+            });
+        }
+    }
+    out
+}
+
+/// A radiator's pipes' way from the manifold (see [`radiator_ways`]).
+#[derive(Clone, Debug)]
+pub struct RadiatorWay {
+    pub id: ElementId,
+    pub way: crate::ufhroute::Route,
+    pub supply: glam::DVec2,
+    pub ret: glam::DVec2,
+    /// Its pipe as the plans write it: "16x2,0", "17x2,0iz" insulated.
+    pub label: Option<String>,
+}
+
 /// The ways from each storey's manifold.
 fn feeds(model: &Model, rooms: &[heatloss::RoomAt]) -> Vec<Feeds> {
     let mut out: Vec<Feeds> = vec![];
