@@ -106,12 +106,14 @@ pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
     out
 }
 
-/// The pipe `pipe` leaving the manifold at `at` towards `next`, its
-/// start pulled in to `squeeze` of its offset there: straight out, then
-/// across to its place in the bundle, the outermost turning first so
-/// that none crosses another; `half_w` the bundle's half width.
+/// The pipe `pipe` leaving the manifold at `at` towards `next`, pulled
+/// in to `squeeze` of its offset there and kept so through its first
+/// turn (George 2026-11-29: at the outlets' pitch up to the first turn,
+/// not spread out just past the manifold), then across to its place in
+/// the bundle, the outermost first so that none crosses another;
+/// `half_w` the bundle's half width.
 fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f64) -> Vec<DVec2> {
-    let (Some(next), true) = (next, pipe.len() >= 2) else {
+    let (Some(next), true) = (next, pipe.len() >= 3) else {
         return pipe.to_vec();
     };
     let u = (next - at).normalize_or_zero();
@@ -120,11 +122,30 @@ fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f
     if u == DVec2::ZERO || (pipe[1] - pipe[0]).normalize_or_zero().dot(u) < 0.99 || o.abs() < 1e-9 {
         return pipe.to_vec();
     }
-    let first = pipe[0].distance(pipe[1]);
-    let d = (0.03 + (half_w - o.abs()).max(0.0) / PITCH * 0.012).min(first * 0.8);
-    let s = at + (pipe[0] - at).dot(u) * u + lat * o * squeeze;
-    let mut out = vec![s, s + u * d, pipe[0] + u * d];
-    out.extend_from_slice(&pipe[1..]);
+    let v = (pipe[2] - pipe[1]).normalize_or_zero();
+    if v == DVec2::ZERO || u.perp_dot(v).abs() < 0.5 {
+        return pipe.to_vec();
+    }
+    // its offset `o` on both stretches pulled in to `o · squeeze`: the
+    // start, and the turn where the two moved lines meet
+    let dd = o * (squeeze - 1.0);
+    let lat2 = v.perp();
+    let k = lat + u * ((lat2 - lat).perp_dot(v) / u.perp_dot(v));
+    let s0 = pipe[0] + lat * dd;
+    let c = pipe[1] + k * dd;
+    // on past the turn to a place measured from the way's own turn, the
+    // pipes farthest out from the middle first, then across to its place
+    // in the bundle (none crosses another)
+    let corner = pipe[1] - k * o;
+    let base = half_w * squeeze * k.dot(v).abs() + 0.03;
+    let at_v = corner.dot(v) + base + (half_w - o.abs()).max(0.0) / PITCH * 0.012;
+    if at_v > pipe[2].dot(v) - 0.02 || at_v < c.dot(v) {
+        return pipe.to_vec();
+    }
+    let e = at_v - c.dot(v);
+    let back = c + v * e - lat2 * dd;
+    let mut out = vec![s0, c, c + v * e, back];
+    out.extend_from_slice(&pipe[2..]);
     tidy(&out)
 }
 
