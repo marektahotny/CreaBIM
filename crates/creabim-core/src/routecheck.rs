@@ -33,6 +33,12 @@ pub enum Problem {
     GasGap { other: ElementId, gap: f64 },
     /// It passes from one fire zone into another.
     FireZone { from: String, to: String },
+    /// A water service pipe in the ground `depth` m under it (to its
+    /// top), less than `least` (TP BVS čl. VI.2i).
+    ServiceDepth { depth: f64, least: f64 },
+    /// A water service pipe falling `fall` (m per m), less than `least`
+    /// (TP BVS čl. VI.2g).
+    ServiceFall { fall: f64, least: f64 },
 }
 
 /// A critical place on a route.

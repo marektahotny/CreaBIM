@@ -9326,5 +9326,9 @@
  "Given · coverage": "Výkon · pokrytie",
  "w": "w",
  "own outlet": "vlastný vývod",
- "Fed from an outlet of its own on the manifold; unticked, it is on the outlet the storey's radiators share, a branch from one to the next.": "Napojený na vlastný vývod rozdeľovača; nezaškrtnutý je na spoločnom vývode radiátorov podlažia, vetve od jedného k ďalšiemu."
+ "Fed from an outlet of its own on the manifold; unticked, it is on the outlet the storey's radiators share, a branch from one to the next.": "Napojený na vlastný vývod rozdeľovača; nezaškrtnutý je na spoločnom vývode radiátorov podlažia, vetve od jedného k ďalšiemu.",
+ "lies under the ground only": "leží pod terénom len",
+ "at least, else insulated against frost:": "najmenej, inak tepelne izolovať proti zamrznutiu:",
+ "falls only": "má sklon len",
+ "more than": "viac ako"
 }

@@ -43,7 +43,10 @@ impl CreaBimApp {
         let mut show: Option<creabim_core::ElementId> = None;
         let mut lead: Option<(creabim_core::ElementId, creabim_core::ElementId)> = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
-        let found = routecheck::check(self.doc.model());
+        let mut found = routecheck::check(self.doc.model());
+        // the water service pipe in the ground, by the water company's
+        // conditions
+        found.extend(creabim_services::servicecheck::check(self.doc.model()));
         let name = |id| {
             self.doc
                 .model()
@@ -102,6 +105,22 @@ impl CreaBimApp {
                                     "{}: {} {from} → {to}",
                                     name(c.pipe),
                                     t("passes into another fire zone: fire-stop it, a duct with a fire damper")
+                                ),
+                                Problem::ServiceDepth { depth, least } => format!(
+                                    "{}: {} {} m ({} {} m, TP BVS čl. VI.2i)",
+                                    name(c.pipe),
+                                    t("lies under the ground only"),
+                                    crate::i18n::num(*depth, 2),
+                                    t("at least, else insulated against frost:"),
+                                    crate::i18n::num(*least, 2)
+                                ),
+                                Problem::ServiceFall { fall, least } => format!(
+                                    "{}: {} {} ‰ ({} {} ‰, TP BVS čl. VI.2g)",
+                                    name(c.pipe),
+                                    t("falls only"),
+                                    crate::i18n::num(fall * 1000.0, 1),
+                                    t("more than"),
+                                    crate::i18n::num(least * 1000.0, 0)
                                 ),
                             };
                             ui.label(what);
