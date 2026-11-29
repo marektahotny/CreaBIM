@@ -13,7 +13,7 @@
 use crate::mesh::TriMesh;
 use crate::plan::{Pen, PlanItem};
 use creabim_core::mep::Pipe;
-use creabim_core::{Element, Model};
+use creabim_core::{Element, ElementId, Model};
 use glam::{DVec2, DVec3};
 
 /// Sides of a pipe's cylinder.
@@ -27,6 +27,156 @@ pub fn color(p: &Pipe) -> [f32; 3] {
         ((c >> 8) & 0xff) as f32 / 255.0,
         (c & 0xff) as f32 / 255.0,
     ]
+}
+
+/// Radiator pipes from an underfloor heating manifold, green (George
+/// 2026-11-29, the office's legend): they lie deeper, in the extra
+/// insulation.
+pub const RADIATOR_PIPE: u32 = 0x22cc22;
+/// The pipes from the heat source to the manifold, dark blue (George
+/// 2026-11-29), also in the extra insulation under the nub-foil board.
+pub const SOURCE_PIPE: u32 = 0x1a2a9c;
+
+/// What a heating pipe is for in a model with underfloor heating, when
+/// its run (the pipes joined end to end, a tee onto another) ties an
+/// underfloor heating manifold to radiators (`RADIATOR_PIPE`) or to the
+/// heat source (`SOURCE_PIPE`): its colour then. Worked out once per
+/// revision.
+pub fn heating_roles(model: &Model) -> std::sync::Arc<std::collections::HashMap<ElementId, u32>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    type Roles = Arc<HashMap<ElementId, u32>>;
+    static CACHE: Mutex<Option<(u64, u64, Roles)>> = Mutex::new(None);
+    let key = (model as *const Model as u64, model.revision());
+    if key.1 != 0 {
+        if let Some((p, r, d)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if (*p, *r) == key {
+                return d.clone();
+            }
+        }
+    }
+    let d = Arc::new(roles_of(model));
+    if key.1 != 0 {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.0, key.1, d.clone()));
+    }
+    d
+}
+
+fn roles_of(model: &Model) -> std::collections::HashMap<ElementId, u32> {
+    use creabim_core::fixture;
+    use creabim_core::mep::SystemKind as K;
+    use creabim_core::ElementKind;
+    let mut out = std::collections::HashMap::new();
+    if !model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()))
+    {
+        return out;
+    }
+    let pipes: Vec<(ElementId, &Pipe)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if matches!(p.kind(), K::HeatingSupply | K::HeatingReturn) => {
+                Some((e.id, p))
+            }
+            _ => None,
+        })
+        .collect();
+    if pipes.is_empty() {
+        return out;
+    }
+    // the runs: pipes joined at their ends or teed onto another
+    let n = pipes.len();
+    let mut up: Vec<usize> = (0..n).collect();
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    let seg = |i: usize| (pipes[i].1.start.truncate(), pipes[i].1.end.truncate());
+    let near_seg = |p: DVec2, (a, b): (DVec2, DVec2)| {
+        let r = b - a;
+        let t = ((p - a).dot(r) / r.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        p.distance(a + r * t) < 0.02
+    };
+    for i in 0..n {
+        for j in i + 1..n {
+            if pipes[i].1.level != pipes[j].1.level {
+                continue;
+            }
+            let (a, b) = seg(i);
+            let (c, d) = seg(j);
+            if near_seg(a, (c, d))
+                || near_seg(b, (c, d))
+                || near_seg(c, (a, b))
+                || near_seg(d, (a, b))
+            {
+                let (x, y) = (root(&mut up, i), root(&mut up, j));
+                up[x] = y;
+            }
+        }
+    }
+    // what each run reaches: 1 a manifold, 2 a radiator, 4 a source
+    let mut reach: std::collections::HashMap<usize, u8> = Default::default();
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        let conns: Vec<DVec2> = fixture::connectors(model, e)
+            .into_iter()
+            .filter(|c| matches!(c.kind, fixture::ConnKind::UKP | fixture::ConnKind::UKS))
+            .map(|c| c.at.truncate())
+            .collect();
+        if conns.is_empty() {
+            continue;
+        }
+        let what = match fixture::family_of(model, e) {
+            Some(f) if fixture::is_manifold(f) => 1,
+            Some(f) if fixture::is_heating(f) => 2,
+            _ => 4,
+        };
+        for (i, (_, p)) in pipes.iter().enumerate() {
+            if p.level != o.level {
+                continue;
+            }
+            let (a, b) = seg(i);
+            if conns
+                .iter()
+                .any(|c| c.distance(a) < 0.15 || c.distance(b) < 0.15)
+            {
+                let r = root(&mut up, i);
+                *reach.entry(r).or_default() |= what;
+            }
+        }
+    }
+    for (i, (id, _)) in pipes.iter().enumerate() {
+        let r = root(&mut up, i);
+        match reach.get(&r).copied().unwrap_or(0) {
+            x if x & 1 != 0 && x & 2 != 0 => {
+                out.insert(*id, RADIATOR_PIPE);
+            }
+            x if x & 1 != 0 && x & 4 != 0 => {
+                out.insert(*id, SOURCE_PIPE);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A pipe's colour in the model's drawings: its system's, or green or
+/// dark blue for what it is for (see [`heating_roles`]).
+pub fn color_in(model: &Model, id: ElementId, p: &Pipe) -> [f32; 3] {
+    match heating_roles(model).get(&id) {
+        Some(c) => [
+            ((c >> 16) & 0xff) as f32 / 255.0,
+            ((c >> 8) & 0xff) as f32 / 255.0,
+            (c & 0xff) as f32 / 255.0,
+        ],
+        None => color(p),
+    }
 }
 
 /// Its ends in the model, m.
@@ -497,6 +647,18 @@ pub fn pipe_text(p: &Pipe) -> String {
                 mm(p.outer_mm),
                 creabim_core::words::tr("cable")
             )
+        }
+        // heating: its size and "iz" when insulated, as the office's
+        // plans write it: "16x2,0", "17x2,0iz" (George 2026-11-29)
+        K::HeatingSupply | K::HeatingReturn => {
+            let c = |v: f64| n(v).replace('.', ",");
+            let iz = if p.insulation_mm > 0.0 { "iz" } else { "" };
+            format!(
+                "{}x{:.1}{iz}",
+                c(p.outer_mm),
+                (p.outer_mm - p.inner_mm).max(0.0) / 2.0
+            )
+            .replace('.', ",")
         }
         _ => format!("{} {size}", p.system),
     }
@@ -1260,7 +1422,7 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
         items.push(PlanItem::Shade {
             id: e.id,
             points: pts.clone(),
-            rgb: color(p),
+            rgb: color_in(model, e.id, p),
         });
         for i in 0..pts.len() {
             line(&mut items, pts[i], pts[(i + 1) % pts.len()]);
@@ -1328,7 +1490,7 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
         items.push(PlanItem::Shade {
             id: e.id,
             points: vec![node - nb, tip - n, tip + n, node + nb],
-            rgb: color(p),
+            rgb: color_in(model, e.id, p),
         });
         line(&mut items, node - nb, tip - n);
         line(&mut items, node + nb, tip + n);
@@ -1339,7 +1501,7 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
     if let Some((rs, ls)) = socket(p) {
         let ls = ls.min(run.length() / 2.0);
         let ns = d.perp() * rs;
-        let c = color(p);
+        let c = color_in(model, e.id, p);
         let dark = [c[0] * 0.7, c[1] * 0.7, c[2] * 0.7];
         for (i, j) in js.iter().enumerate() {
             if !fitted(j) || red[i].is_some() {
@@ -1362,7 +1524,7 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
     items.push(PlanItem::Shade {
         id: e.id,
         points: vec![ar, br, bl, al],
-        rgb: color(p),
+        rgb: color_in(model, e.id, p),
     });
     line(&mut items, ar, br);
     line(&mut items, al, bl);
@@ -1389,7 +1551,7 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
         items.push(PlanItem::Shade {
             id: e.id,
             points,
-            rgb: color(p),
+            rgb: color_in(model, e.id, p),
         });
         for s in [&r, &l] {
             for q in s.windows(2) {
@@ -1584,6 +1746,13 @@ mod tests {
             unreachable!()
         };
         assert_eq!(pipe_text(p), "C 20x2.8");
+        // heating: its size, "iz" when insulated (George 2026-11-29)
+        let mut h = p.clone();
+        h.system = "UKP".into();
+        (h.outer_mm, h.inner_mm, h.insulation_mm) = (16.0, 12.0, 0.0);
+        assert_eq!(pipe_text(&h), "16x2,0");
+        (h.outer_mm, h.inner_mm, h.insulation_mm) = (17.0, 13.0, 9.0);
+        assert_eq!(pipe_text(&h), "17x2,0iz");
         let mut doc = creabim_core::Document::from_model(m);
         let mut tx = creabim_core::Transaction::new("pipes");
         for e in &es {

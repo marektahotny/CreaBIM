@@ -9359,5 +9359,9 @@
  "Real distance between the two points:": "Skutočná vzdialenosť medzi bodmi:",
  "It is no longer a reference.": "Už to nie je podklad.",
  "The reference is gone.": "Podklad už neexistuje.",
- "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)"
+ "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)",
+ "radiator heating circuit - supply": "okruh radiátorového vykurovania prívodný",
+ "radiator heating circuit - return": "okruh radiátorového vykurovania vratný",
+ "from the heat source to the manifold - supply": "okruh podlahového vykurovania zo zdroja do rozdeľovača prívodný",
+ "from the heat source to the manifold - return": "okruh podlahového vykurovania zo zdroja do rozdeľovača vratný"
 }

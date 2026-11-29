@@ -1312,14 +1312,21 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 _ => (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0)),
             },
         };
-        // the strip its leads run in, yellow
-        for band in creabim_core::underfloor::transit_bands(
+        // the whole room yellow: heated off a return it is all transit
+        // pipe (George 2026-11-29)
+        if let Some(mut ring) = creabim_core::underfloor::inset_ring(
             &shape.outline,
-            &u,
-            w.points.last().copied(),
-            &[],
+            creabim_core::underfloor::EDGE / 2.0,
         ) {
-            band_items(&mut out, x.id, &band, mm);
+            out.push(PlanItem::Shade {
+                id: x.id,
+                points: ring.clone(),
+                rgb: TRANSIT,
+            });
+            if let Some(first) = ring.first().copied() {
+                ring.push(first);
+            }
+            strips(&mut out, x.id, &ring, FIELD, Some((1.5, 1.0)), mm);
         }
         let cut = cut_at(&rets[k].2, run - PITCH, run + PITCH);
         rets[k].2 = cut.0;

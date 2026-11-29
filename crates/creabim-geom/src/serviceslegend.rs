@@ -774,6 +774,57 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             );
             y -= LINE + 1.0;
         }
+        // the radiators' pipes from the manifold, green, and the source's
+        // to it, dark blue, as the office's legend (George 2026-11-29)
+        let roles = crate::mep::heating_roles(model);
+        let rgb = |c: u32| {
+            [
+                ((c >> 16) & 0xff) as f32 / 255.0,
+                ((c >> 8) & 0xff) as f32 / 255.0,
+                (c & 0xff) as f32 / 255.0,
+            ]
+        };
+        for (c, names, temps) in [
+            (
+                crate::mep::RADIATOR_PIPE,
+                [
+                    "radiator heating circuit - supply",
+                    "radiator heating circuit - return",
+                ],
+                [set.radiator_supply_c, set.radiator_return_c],
+            ),
+            (
+                crate::mep::SOURCE_PIPE,
+                [
+                    "from the heat source to the manifold - supply",
+                    "from the heat source to the manifold - return",
+                ],
+                [set.supply_c, set.supply_c - set.sigma_k],
+            ),
+        ] {
+            if !roles.values().any(|v| *v == c) {
+                continue;
+            }
+            for (k, (name, t)) in names.iter().zip(temps).enumerate() {
+                let a = DVec2::new(0.0, y - LINE / 2.0);
+                crate::heatplan::strips(
+                    &mut items,
+                    view,
+                    &[a, a + DVec2::X * SAMPLE],
+                    rgb(c),
+                    (k == 1).then_some((3.0, 1.5)),
+                    1.0,
+                );
+                text(
+                    &mut items,
+                    DVec2::new(ind, y - LINE / 2.0),
+                    &format!("{}, {}", tr(name), deg(t)),
+                    TEXT,
+                    None,
+                );
+                y -= LINE + 1.0;
+            }
+        }
         // the edge of a heated field
         let a = DVec2::new(0.0, y - LINE / 2.0);
         crate::heatplan::strips(
