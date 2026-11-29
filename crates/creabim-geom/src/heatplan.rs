@@ -26,7 +26,12 @@ const TEXT: f64 = 2.0;
 pub const TRANSIT: [f32; 3] = [1.0, 0.96, 0.72];
 /// The sleeves' dots, and how far a sleeve runs past a doorway's side, m.
 pub const SLEEVE: [f32; 3] = [0.15, 0.15, 0.15];
-const SLEEVE_HALF: f64 = 0.1;
+/// Half a sleeve's width round a pipe in a doorway, m (drawn).
+const SLEEVE_HALF: f64 = 0.016;
+/// A sleeve's line, paper mm (thin).
+const SLEEVE_W: f64 = 0.13;
+/// How far a sleeve runs past each face of the partition, m.
+const SLEEVE_PAST: f64 = 0.05;
 /// A movement joint between loops, and its dashes, paper mm.
 pub const JOINT: [f32; 3] = [0.0, 0.0, 0.0];
 pub const JOINT_DASH: (f64, f64) = (6.0, 1.0);
@@ -116,12 +121,14 @@ fn unspike(mut pts: Vec<DVec2>) -> Vec<DVec2> {
     while i + 2 < pts.len() {
         let (u, v) = (pts[i] - pts[i - 1], pts[i + 1] - pts[i]);
         let (lu, lv) = (u.length(), v.length());
-        let back = lu > 1e-9 && lv > 1e-9 && u.dot(v) < 0.0 && (u.perp_dot(v) / (lu * lv)).abs() < 0.3;
+        let back =
+            lu > 1e-9 && lv > 1e-9 && u.dot(v) < 0.0 && (u.perp_dot(v) / (lu * lv)).abs() < 0.3;
         // or the same with a step of a few centimetres between
         if !back && lv < 0.05 && i + 3 < pts.len() {
             let x = pts[i + 2] - pts[i + 1];
             let lx = x.length();
-            let back2 = lu > 1e-9 && lx > 1e-9 && u.dot(x) < 0.0 && (u.perp_dot(x) / (lu * lx)).abs() < 0.3;
+            let back2 =
+                lu > 1e-9 && lx > 1e-9 && u.dot(x) < 0.0 && (u.perp_dot(x) / (lu * lx)).abs() < 0.3;
             if back2 && lx < 0.3 {
                 let w = pts[i + 3] - pts[i + 2];
                 let den = u.perp_dot(w);
@@ -310,8 +317,22 @@ fn coil_in(sp: &creabim_core::underfloor::Spiral, edge: f64) -> Option<(CoilIn, 
     let nw = if (b - a).dot(p) >= 0.0 { p } else { -p };
     let tb = (b - a).dot(e1);
     Some((
-        CoilIn { end: a, e1, nw, to_wall: edge, edge, ret: false },
-        CoilIn { end: b, e1, nw, to_wall: edge + tb, edge, ret: true },
+        CoilIn {
+            end: a,
+            e1,
+            nw,
+            to_wall: edge,
+            edge,
+            ret: false,
+        },
+        CoilIn {
+            end: b,
+            e1,
+            nw,
+            to_wall: edge + tb,
+            edge,
+            ret: true,
+        },
     ))
 }
 
@@ -551,7 +572,20 @@ pub fn strips(
     dashes: Option<(f64, f64)>,
     mm: f64,
 ) {
-    let half = WIDTH / 2.0 * mm;
+    strips_w(items, id, pts, rgb, dashes, mm, WIDTH);
+}
+
+/// As [`strips`], `width` paper mm wide.
+fn strips_w(
+    items: &mut Vec<PlanItem>,
+    id: ElementId,
+    pts: &[DVec2],
+    rgb: [f32; 3],
+    dashes: Option<(f64, f64)>,
+    mm: f64,
+    width: f64,
+) {
+    let half = width / 2.0 * mm;
     let mut strip = |a: DVec2, b: DVec2| {
         let n = (b - a).perp().normalize_or_zero() * half;
         items.push(PlanItem::Shade {
@@ -594,7 +628,7 @@ fn num(x: f64, places: usize) -> String {
 /// The model's underfloor heating design as the window last wrote it,
 /// worked out once per revision (every heating plan of every storey and
 /// sheet draws from it).
-fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
+pub fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
     use std::sync::{Arc, Mutex};
     static CACHE: Mutex<Option<(u64, u64, Arc<floorheat::Design>)>> = Mutex::new(None);
     let key = (model as *const Model as u64, model.revision());
@@ -685,29 +719,6 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 ring.push(first);
             }
             strips(&mut out, *t, &ring, FIELD, Some((1.5, 1.0)), mm);
-        }
-        // the pipes passing give it more than its loss: insulated there
-        // (George 2026-11-28)
-        if let Some(x) = design.rooms.iter().find(|x| x.id == *t && x.insulate) {
-            let mut text = creabim_core::words::tr("Pipes passing through insulated");
-            if let Some(tube) = &x.transit_tube {
-                text = format!("{text}: {}", tube.name);
-            }
-            out.push(PlanItem::Annotation {
-                id: *t,
-                item: Box::new(Annotation {
-                    shape: Shape::Along {
-                        at: r.at + DVec2::Y * -5.0 * mm,
-                        angle: 0.0,
-                    },
-                    text,
-                    look: TextLook {
-                        size: TEXT,
-                        ..Default::default()
-                    },
-                    mm,
-                }),
-            });
         }
     }
     // the loops whose pipes pass through a heated room along its walls,
@@ -853,6 +864,10 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
     // each loop's supply and return from the manifold, side by side
     let mut outlets: Vec<(ElementId, DVec2, usize)> = vec![];
     let mut rets: Vec<(ElementId, usize, Vec<DVec2>)> = vec![];
+    // the pipes drawn, and the doorways they go through: in sleeves
+    // across the partition there
+    let mut drawn: Vec<(ElementId, Vec<DVec2>)> = vec![];
+    let mut doorways: Vec<(ElementId, [DVec2; 2], f64)> = vec![];
     for (e, _, u, shape) in &rooms {
         let Some(w) = design
             .rooms
@@ -899,7 +914,10 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 // (through the doorway, not in the walls beside it)
                 let stretch = |out: &mut Vec<DVec2>, a: usize, b: usize| {
                     let parts: Vec<Vec<DVec2>> = if ip > a && ip < b {
-                        vec![offset(&tidy(&pts[a..=ip]), d), offset(&tidy(&pts[ip..=b]), dl)]
+                        vec![
+                            offset(&tidy(&pts[a..=ip]), d),
+                            offset(&tidy(&pts[ip..=b]), dl),
+                        ]
                     } else if ip <= a {
                         vec![offset(&tidy(&pts[a..=b]), dl)]
                     } else {
@@ -981,9 +999,10 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 }
                 unspike(tidy(&square(&out, end)))
             };
-            let along = |end: DVec2, d: (f64, f64), ins: Option<&CoilIn>, second: bool, ml: bool| {
-                build(end, d, None, ins, second, ml)
-            };
+            let along =
+                |end: DVec2, d: (f64, f64), ins: Option<&CoilIn>, second: bool, ml: bool| {
+                    build(end, d, None, ins, second, ml)
+                };
             // the return outermost on the side it peels off to, so that a
             // spiral off it crosses no other pipe
             let right = w.peel.1 < 0.0;
@@ -1002,7 +1021,10 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             // it): along the wall it leaves towards, in its margin, the
             // supply nearer the wall onto its first ring's corner, the
             // return beside it out of the gap the rings leave there
-            let edge_w = u.wall.filter(|x| *x > 0.0).unwrap_or(creabim_core::underfloor::EDGE);
+            let edge_w = u
+                .wall
+                .filter(|x| *x > 0.0)
+                .unwrap_or(creabim_core::underfloor::EDGE);
             let ins = coil_in(sp, edge_w);
             // a loop an unheated room's spiral is cut into keeps its
             // return outermost on the side it peels off to
@@ -1114,13 +1136,9 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                     .map_or(DVec2::Y, |n| (*n - *p).normalize_or_zero());
                 outlets.push((e.id, (*p + *q) / 2.0 - u * 1.8 * mm, outlet(e.id, j)));
             }
-            // the pipes in sleeves where they cross a doorway's joint
-            for [p, q] in &w.sides {
-                let u = (*q - *p).normalize_or_zero();
-                let ext = SLEEVE_HALF;
-                for d in [off, off + PITCH] {
-                    let o = offset(&[*p - u * ext, *q + u * ext], d);
-                    strips(&mut out, e.id, &o, SLEEVE, Some((0.3, 0.5)), mm);
+            for ((id, f), wd) in w.doors.iter().zip(&w.sides).zip(&w.widths) {
+                if !doorways.iter().any(|x| x.0 == *id) {
+                    doorways.push((*id, *f, *wd));
                 }
             }
             // and where they cross a joint between the room's loops
@@ -1151,6 +1169,7 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 }
             }
             strips(&mut out, e.id, &sup, SUPPLY, None, mm);
+            drawn.push((e.id, sup));
             rets.push((e.id, j, ret));
         }
     }
@@ -1294,9 +1313,12 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             },
         };
         // the strip its leads run in, yellow
-        for band in
-            creabim_core::underfloor::transit_bands(&shape.outline, &u, w.points.last().copied(), &[])
-        {
+        for band in creabim_core::underfloor::transit_bands(
+            &shape.outline,
+            &u,
+            w.points.last().copied(),
+            &[],
+        ) {
             band_items(&mut out, x.id, &band, mm);
         }
         let cut = cut_at(&rets[k].2, run - PITCH, run + PITCH);
@@ -1305,12 +1327,54 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         for piece in [&l_in, &l_out] {
             strips(&mut out, x.id, piece, RETURN, Some(DASH), mm);
         }
+        drawn.push((x.id, l_in));
+        drawn.push((x.id, l_out));
+        for ((id, f), wd) in w.doors.iter().zip(&w.sides).zip(&w.widths) {
+            if !doorways.iter().any(|d| d.0 == *id) {
+                doorways.push((*id, *f, *wd));
+            }
+        }
         for (pts, _) in coil.pieces() {
             strips(&mut out, x.id, pts, RETURN, Some(DASH), mm);
         }
     }
     for (id, _, ret) in &rets {
         strips(&mut out, *id, ret, RETURN, Some(DASH), mm);
+    }
+    drawn.extend(rets.iter().map(|r| (r.0, r.2.clone())));
+    // each pipe through a doorway in its sleeve (George 2026-11-29): a
+    // thin dashed rectangle round it, across the partition's thickness
+    // and a little past each face
+    for (_, [f0, f1], wd) in &doorways {
+        let c = (*f0 + *f1) / 2.0;
+        let n = (*f1 - *f0).normalize_or_zero();
+        let along = n.perp();
+        let half = f0.distance(*f1) / 2.0 + SLEEVE_PAST;
+        for (id, pipe) in &drawn {
+            for s in pipe.windows(2) {
+                let r = s[1] - s[0];
+                let den = r.dot(n);
+                if den.abs() < 1e-9 {
+                    continue;
+                }
+                let t = (c - s[0]).dot(n) / den;
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let h = s[0] + r * t;
+                if (h - c).dot(along).abs() > *wd {
+                    continue;
+                }
+                let (a, b) = (n * half, along * SLEEVE_HALF);
+                // its long sides dashed, its ends closing it
+                for side in [[h - a - b, h + a - b], [h - a + b, h + a + b]] {
+                    strips_w(&mut out, *id, &side, SLEEVE, Some((0.8, 0.4)), mm, SLEEVE_W);
+                }
+                for end in [[h - a - b, h - a + b], [h + a - b, h + a + b]] {
+                    strips_w(&mut out, *id, &end, SLEEVE, None, mm, SLEEVE_W);
+                }
+            }
+        }
     }
     for (id, at, n) in &outlets {
         out.push(PlanItem::Annotation {

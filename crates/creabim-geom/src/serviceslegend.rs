@@ -729,18 +729,31 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= HEAD + 3.0;
-        let pipe = {
-            use creabim_services::floorheat;
-            let s: floorheat::Settings =
-                creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
-            floorheat::model_pipe(model, &s).segment.replace(' ', "")
+        use creabim_services::floorheat;
+        let set: floorheat::Settings =
+            creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
+        let pipe = floorheat::model_pipe(model, &set).segment.replace(' ', "");
+        // with their temperatures, as the office's legend has them
+        // (George 2026-11-29)
+        let deg = |t: f64| {
+            format!(
+                "{} °C",
+                format!("{t:.1}").trim_end_matches(".0").replace('.', ",")
+            )
         };
-        for (name, rgb, dashes) in [
-            ("underfloor heating - supply", crate::heatplan::SUPPLY, None),
+        let (ts, tr_) = (deg(set.supply_c), deg(set.supply_c - set.sigma_k));
+        for (name, rgb, dashes, t) in [
+            (
+                "underfloor heating - supply",
+                crate::heatplan::SUPPLY,
+                None,
+                &ts,
+            ),
             (
                 "underfloor heating - return",
                 crate::heatplan::RETURN,
                 Some(crate::heatplan::DASH),
+                &tr_,
             ),
         ] {
             let a = DVec2::new(0.0, y - LINE / 2.0);
@@ -755,7 +768,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             text(
                 &mut items,
                 DVec2::new(ind, y - LINE / 2.0),
-                &format!("{} {pipe}", tr(name)),
+                &format!("{} {pipe}, {t}", tr(name)),
                 TEXT,
                 None,
             );
@@ -831,14 +844,49 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= LINE + 1.0;
-        // pipes in sleeves
+        // a pipe in its sleeve: the pipe, the sleeve's dashed rectangle
+        // round it
         let a = DVec2::new(0.0, y - LINE / 2.0);
         crate::heatplan::strips(
             &mut items,
             view,
             &[a, a + DVec2::X * SAMPLE],
+            crate::heatplan::SUPPLY,
+            None,
+            1.0,
+        );
+        let (l, r) = (a + DVec2::X * SAMPLE * 0.25, a + DVec2::X * SAMPLE * 0.75);
+        let h = DVec2::Y * 0.8;
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l - h, r - h],
             crate::heatplan::SLEEVE,
-            Some((0.3, 0.5)),
+            Some((0.8, 0.4)),
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l + h, r + h],
+            crate::heatplan::SLEEVE,
+            Some((0.8, 0.4)),
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l - h, l + h],
+            crate::heatplan::SLEEVE,
+            None,
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[r - h, r + h],
+            crate::heatplan::SLEEVE,
+            None,
             1.0,
         );
         text(
@@ -848,7 +896,33 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             TEXT,
             None,
         );
-        y -= LINE + 4.0;
+        y -= LINE + 1.0;
+        // what the pipes passing through heated rooms are insulated with
+        // (George 2026-11-29: in the legend, not on the plan)
+        let design = crate::heatplan::design_of(model);
+        let tubes: Vec<String> = design
+            .rooms
+            .iter()
+            .filter(|x| x.insulate)
+            .filter_map(|x| x.transit_tube.as_ref().map(|t| t.name.clone()))
+            .fold(vec![], |mut v, n| {
+                if !v.contains(&n) {
+                    v.push(n);
+                }
+                v
+            });
+        if !tubes.is_empty() {
+            let line = format!(
+                "{}: {}",
+                tr("Pipes passing through insulated"),
+                tubes.join(", ")
+            );
+            for l in wrap(&line, tw, TEXT) {
+                text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
+                y -= LINE;
+            }
+        }
+        y -= 3.0;
     }
     let rows = if of(Trade::Plumbing) {
         creabim_services::fixturespec::legend(model, None)

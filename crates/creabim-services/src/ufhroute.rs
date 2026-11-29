@@ -31,9 +31,12 @@ pub struct Route {
     pub transit: Vec<ElementId>,
     /// Its length, m.
     pub length: f64,
-    /// Where it crosses each doorway's joint, a step either side; none for
-    /// a way through the doorways' own points.
+    /// Where it crosses each doorway: the wall's two faces on its way
+    /// (the pipes there lie in sleeves across the partition, George
+    /// 2026-11-29); none for a way through the doorways' own points.
     pub sides: Vec<[DVec2; 2]>,
+    /// Those doorways' widths, m.
+    pub widths: Vec<f64>,
     /// Where it leaves the main route, m along it, and to which side (1
     /// left, −1 right, 0 on at its end): the pipes side by side along the
     /// route are ordered by it, so that each pair peels off in turn
@@ -506,8 +509,15 @@ pub fn along(
             if (-1e-6..=1.0 + 1e-6).contains(&t) && (-1e-6..=1.0 + 1e-6).contains(&v) {
                 out.doors.push(d.id);
                 let x = w[0] + r * t;
-                let u = r.normalize_or_zero();
-                out.sides.push([x - u * 0.2, x + u * 0.2]);
+                // the wall's faces, on the side the way comes from first
+                let half = (d.sides[0].distance(d.sides[1]) / 2.0 - 0.2).max(0.0);
+                let n = if across.dot(r) >= 0.0 {
+                    across
+                } else {
+                    -across
+                };
+                out.sides.push([x - n * half, x + n * half]);
+                out.widths.push(d.width);
             }
         }
     }
