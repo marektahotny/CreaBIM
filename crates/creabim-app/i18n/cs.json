@@ -9359,5 +9359,15 @@
  "Real distance between the two points:": "Skutečná vzdálenost mezi body:",
  "It is no longer a reference.": "Už to není podklad.",
  "The reference is gone.": "Podklad už neexistuje.",
- "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Tažení: změna měřítka kolem středu (S: měřítko dvěma body na skutečnou vzdálenost)"
+ "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Tažení: změna měřítka kolem středu (S: měřítko dvěma body na skutečnou vzdálenost)",
+ "Measure": "Měřit",
+ "Measure on the paper 1:1 in mm: click two points, the distance shows with its run across and up; nothing is added to the sheet. Shift: level or plumb": "Měření na papíře 1:1 v mm: klikněte dva body, zobrazí se vzdálenost i její vodorovný a svislý průmět; do výkresu se nic nepřidá. Shift: vodorovně nebo svisle",
+ "Measure: click the first point on the sheet (1:1, paper mm).": "Měřit: klikněte první bod na výkrese (1:1, mm na papíře).",
+ "Measure: click the first point. Esc again leaves the tool.": "Měřit: klikněte první bod. Další Esc ukončí nástroj.",
+ "{d}   (across {x}, up {y})": "{d}   (vodorovně {x}, svisle {y})",
+ "Click to measure again; Esc leaves the tool.": "Kliknutím měříte znovu; Esc ukončí nástroj.",
+ "Click the second point (Shift: level or plumb).": "Klikněte druhý bod (Shift: vodorovně nebo svisle).",
+ "Any size: type the width and height below": "Libovolný rozměr: zadejte šířku a výšku níže",
+ "The sheet's paper size, typed in cm (59,4) or with a unit: 594 mm, 0,594 m. Measure on the sheet's toolbar reads distances on it 1:1.": "Rozměr papíru výkresu, zadaný v cm (59,4) nebo s jednotkou: 594 mm, 0,594 m. Nástrojem Měřit na liště výkresu odměříte vzdálenosti na něm 1:1.",
+ "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.": "Klikněte dva body na výkrese: vzdálenost mezi nimi se zobrazí 1:1 v mm na papíře, i s vodorovným a svislým průmětem. Nic se nepřidá. Shift: vodorovně nebo svisle."
 }

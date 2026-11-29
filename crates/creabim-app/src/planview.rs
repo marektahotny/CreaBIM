@@ -114,6 +114,9 @@ pub enum Tool {
     /// An underfloor heating zone in a room: an edge zone, a place of
     /// reduced output or a hole, drawn as a polygon or a rectangle.
     UfhZone,
+    /// Measure on a sheet: two clicks, the paper distance 1:1 in mm, no
+    /// dimension made (George 2026-11-29).
+    Measure,
 }
 
 impl Tool {
@@ -184,6 +187,7 @@ impl Tool {
     pub fn label(self) -> &'static str {
         match self {
             Tool::Select => "Select",
+            Tool::Measure => "Measure",
             Tool::Wall => "Wall",
             Tool::Door => "Door",
             Tool::Window => "Window",
@@ -244,6 +248,7 @@ impl Tool {
 
     pub fn hint(self) -> &'static str {
         match self {
+            Tool::Measure => "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.",
             Tool::Select => "Click an element to select it. Drag a selected element to move it. M (Move) moves it by a base point; over a view, G moves it with the pointer, R rotates, S scales, Shift+D duplicates.",
             Tool::Wall => "Click to start, click again to place each wall. Esc or right-click ends the chain. Shift keeps it orthogonal.",
             Tool::Door => "Click on a wall to place a door.",
@@ -4354,7 +4359,7 @@ fn plan_click(
     selection: &mut Selection,
 ) -> Result<(), creabim_core::ModelError> {
     match tool {
-        Tool::Select | Tool::Align => Ok(()),
+        Tool::Select | Tool::Align | Tool::Measure => Ok(()),
         Tool::Level => {
             state.status = Some(
                 "Level lines are drawn in a section or elevation. Here, add, rename and move levels in the Levels window.".into(),

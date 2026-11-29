@@ -6,12 +6,15 @@
 
 *Súbor › Nový list* alebo **Nový list** na karte *Pohľad*. List otvoríte zo skupiny *Listy* v prehliadači alebo v ktorejkoľvek [oblasti](interface#view-areas) z jej ponuky druhu pohľadu. [Pracovné priestory](interface#workspaces) *Listy* a *Dokumentácia* zobrazia list vedľa výkresu, ktorý naň umiestňujete. `PageUp` a `PageDown` prechádzajú listami.
 
+Okrem formátov A a ich predĺžených formátov (3×A4 … 12×A4) môže mať list ľubovoľný rozmer: v *Vlastnostiach* zadajte **Šírku** a **Výšku** v cm (`59,4`) alebo s jednotkou (`594 mm`, `0,594 m`). *Papier* potom ukazuje *Vlastné*.
+
 ## Hlavička listu {#the-sheet-s-header}
 
 Hlavička oblasti, ktorá zobrazuje list, obsahuje to, čo patrí k papieru, v skupinách:
 
 - **Umiestniť pohľad…**;
 - **Text**, **Severka**, **Grafická mierka**, **Revízny obláčik**, **Tabuľka revízií** a **Orientačný pôdorys**;
+- **Merať**: kliknite dva body na papieri a zobrazí sa vzdialenosť medzi nimi 1:1 v mm na papieri, aj jej vodorovný a zvislý priemet (`Shift`: vodorovne alebo zvisle). Prichytáva sa na rohy papiera a pohľadov, na to, čo pohľady kreslia, a na pomocné čiary. Do listu sa nič nepridá; `Esc` meranie ukončí;
 - **Pomocné čiary**: pravítka a pomocné čiary (nižšie);
 - **PDF** tohto listu a **Ukážka tlače**: list tak, ako sa vytlačí, na bielom.
 

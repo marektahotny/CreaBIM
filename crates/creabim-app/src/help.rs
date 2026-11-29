@@ -359,6 +359,7 @@ pub fn targets(md: &str) -> (Vec<&str>, Vec<&str>) {
 pub fn tool_page(t: Tool) -> &'static str {
     match t {
         Tool::Select => "select",
+        Tool::Measure => "sheets",
         Tool::Wall => "walls",
         Tool::Door | Tool::Window => "doors-windows",
         Tool::Pipe => "pipes",
