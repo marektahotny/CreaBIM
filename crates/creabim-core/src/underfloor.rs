@@ -1862,7 +1862,9 @@ fn lanes(
             })
             .map(|b| {
                 let area = crate::polygon::signed_area2(b).abs() / 2.0;
-                let per: f64 = (0..b.len()).map(|i| b[i].distance(b[(i + 1) % b.len()])).sum();
+                let per: f64 = (0..b.len())
+                    .map(|i| b[i].distance(b[(i + 1) % b.len()]))
+                    .sum();
                 2.0 * area / per.max(1e-9) + PIPE_PITCH / 2.0
             })
             .fold(0.0, f64::max);
