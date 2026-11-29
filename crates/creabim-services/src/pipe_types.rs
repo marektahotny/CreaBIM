@@ -143,6 +143,9 @@ pub struct PipeType {
     pub bar_m: Option<f64>,
     pub max_temp_c: Option<f64>,
     pub max_bar: Option<f64>,
+    /// Laid in the ground (a water service pipe): checked for its depth
+    /// and fall, sleeved through foundations.
+    pub in_ground: bool,
 }
 
 /// Every type, in PilonDesigner's order: the first for a medium is its
@@ -267,11 +270,11 @@ mod tests {
     #[test]
     fn the_catalogue_reads_whole() {
         let all = all();
-        assert_eq!(all.len(), 30);
+        assert_eq!(all.len(), 31);
         let mut ids: Vec<_> = all.iter().map(|t| t.id.as_str()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 30, "ids are unique");
+        assert_eq!(ids.len(), 31, "ids are unique");
         for t in all {
             assert!(!t.sizes.is_empty() && !t.media.is_empty(), "{}", t.id);
             assert!(t.roughness_mm > 0.0, "{}", t.id);

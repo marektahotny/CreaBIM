@@ -568,6 +568,34 @@
     "code": "P 7226 03",
     "d1": 26,
     "d2": 16
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7026 12",
+    "d1": 26,
+    "thread": "3/4\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7026 13",
+    "d1": 26,
+    "thread": "1\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7032 13",
+    "d1": 32,
+    "thread": "1\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7032 14",
+    "d1": 32,
+    "thread": "1 1/4\""
    }
   ],
   "bend": {
@@ -1121,6 +1149,34 @@
     "code": "P 7226 03",
     "d1": 26,
     "d2": 16
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7026 12",
+    "d1": 26,
+    "thread": "3/4\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7026 13",
+    "d1": 26,
+    "thread": "1\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7032 13",
+    "d1": 32,
+    "thread": "1\""
+   },
+   {
+    "kind": "PressMale",
+    "name": "HERZ PipeFix lisovacia prechodka s vonkajším závitom R (mosadz odolná proti odzinkovaniu)",
+    "code": "1 7032 14",
+    "d1": 32,
+    "thread": "1 1/4\""
    }
   ],
   "maxTempC": 95,
@@ -11054,6 +11110,141 @@
   },
   "maxTempC": 85,
   "maxBar": 10
+ },
+ {
+  "id": "PE100V",
+  "short": "PE 100",
+  "name": "PE 100 (HDPE) SDR 11 PN 16 – vodovodná prípojka a vonkajší rozvod v zemi",
+  "material": "PE 100",
+  "manufacturer": null,
+  "roughnessMm": 0.007,
+  "sizes": [
+   {
+    "outerMm": 25,
+    "innerMm": 20.4,
+    "nominalMm": 25,
+    "kgm": 0.17,
+    "segment": "SDR 11 PN16, 25 x 2,3",
+    "waterLm": 0.327,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 32,
+    "innerMm": 26.0,
+    "nominalMm": 32,
+    "kgm": 0.28,
+    "segment": "SDR 11 PN16, 32 x 3,0",
+    "waterLm": 0.531,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 40,
+    "innerMm": 32.6,
+    "nominalMm": 40,
+    "kgm": 0.43,
+    "segment": "SDR 11 PN16, 40 x 3,7",
+    "waterLm": 0.835,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 50,
+    "innerMm": 40.8,
+    "nominalMm": 50,
+    "kgm": 0.67,
+    "segment": "SDR 11 PN16, 50 x 4,6",
+    "waterLm": 1.307,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 63,
+    "innerMm": 51.4,
+    "nominalMm": 63,
+    "kgm": 1.05,
+    "segment": "SDR 11 PN16, 63 x 5,8",
+    "waterLm": 2.075,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 75,
+    "innerMm": 61.4,
+    "nominalMm": 75,
+    "kgm": 1.47,
+    "segment": "SDR 11 PN16, 75 x 6,8",
+    "waterLm": 2.961,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 90,
+    "innerMm": 73.6,
+    "nominalMm": 90,
+    "kgm": 2.12,
+    "segment": "SDR 11 PN16, 90 x 8,2",
+    "waterLm": 4.254,
+    "coilM": 100,
+    "barM": 12
+   },
+   {
+    "outerMm": 110,
+    "innerMm": 90.0,
+    "nominalMm": 110,
+    "kgm": 3.14,
+    "segment": "SDR 11 PN16, 110 x 10,0",
+    "waterLm": 6.362,
+    "coilM": 100,
+    "barM": 12
+   }
+  ],
+  "media": [
+   "voda"
+  ],
+  "densityKgDm3": 0.95,
+  "joint": "elektrotvarovky alebo zváranie na tupo (od +5 °C), pri malých priemeroch svierne (šróbované) spojky; prechod na iný materiál prírubou alebo závitom",
+  "standards": "STN EN 12201-2; uloženie podľa TP BVS 07/2025 (Príloha 9)",
+  "note": "Všeobecná rúra PE 100 / PE 100 RC na pitnú vodu, čierna s modrými pruhmi. Rozmery a hmotnosti: Pipelife (PE 100+ / AQUALINE RC1, ČSN EN 12201-2), drsnosť k = 0,007 mm: Wavin, hydraulické tabuľky PE 100. Polomer ohybu pri pokládke 20·D pri 20 °C, 35·D pri 10 °C, 50·D pri 0 °C (Pipelife), nezávisle od tlakového radu. α = 0,2 mm/(m·K), λ = 0,41 W/(m·K), E = 900 MPa (Pipelife AQUALINE). Náviny 100 m do D 110, tyče 12 m. TP BVS: min. PN 10, uloženie min. 0,80 m pod terénom (inak tepelná izolácia), sklon min. 3 ‰ stúpajúci k vodomeru, pieskové lôžko 100 mm, obsyp 300 mm nad rúrou, signalizačná fólia modrá alebo biela 0,30 m nad potrubím, pri prestupe základovým múrom chránička. Prechod na plasthliník: zverná spojka Plasson 7030 s vnútorným závitom (katalóg Plasson 2024, s. 46; rozmery E = D, H = L) a lisovacia prechodka HERZ PipeFix s vonkajším závitom R.",
+  "label": "ds",
+  "fittings": [
+   {
+    "kind": "PeThreadF",
+    "name": "Plasson 7030 zverná spojka PE s vnútorným závitom Rp, PN 16",
+    "code": "7030020",
+    "d1": 25,
+    "thread": "3/4\"",
+    "D": 54,
+    "L": 88
+   },
+   {
+    "kind": "PeThreadF",
+    "name": "Plasson 7030 zverná spojka PE s vnútorným závitom Rp, PN 16",
+    "code": "7030023",
+    "d1": 32,
+    "thread": "1\"",
+    "D": 64,
+    "L": 94
+   },
+   {
+    "kind": "PeThreadF",
+    "name": "Plasson 7030 zverná spojka PE s vnútorným závitom Rp, PN 16",
+    "code": "7030026",
+    "d1": 40,
+    "thread": "1 1/4\"",
+    "D": 82,
+    "L": 114
+   }
+  ],
+  "bend": {
+   "maxOuterMm": 110,
+   "rTool": 20,
+   "rHand": 20
+  },
+  "maxTempC": 40,
+  "maxBar": 16,
+  "inGround": true
  },
  {
   "id": "OCEL",
