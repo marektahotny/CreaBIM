@@ -510,7 +510,7 @@ mod tests {
 /// radiators by size, with their output at 75/65/20 °C, and under them
 /// the fittings each is connected with, by order code, counted.
 pub fn heaters(model: &Model) -> Schedule {
-    use creabim_core::catalogue::radiators::Heater;
+    use creabim_core::catalogue::radiators::{cm, Heater};
     let mut by_size: Vec<(Heater, Vec<ElementId>)> = vec![];
     for e in model.iter() {
         if !matches!(e.kind, ElementKind::Object(_)) {
@@ -533,14 +533,15 @@ pub fn heaters(model: &Model) -> Schedule {
     for (h, ids) in &by_size {
         let what = match h {
             Heater::Panel(p) => format!(
-                "KORADO RADIK VK {} × {} mm, typ {}",
-                p.height,
-                p.length,
+                "KORADO RADIK VK {} × {} cm, typ {}",
+                cm(p.height),
+                cm(p.length),
                 p.kind.number()
             ),
             Heater::Towel(t) => format!(
-                "KORADO KORALUX LINEAR CLASSIC-M {} × {} mm",
-                t.height, t.length
+                "KORADO KORALUX LINEAR CLASSIC-M {} × {} cm",
+                cm(t.height),
+                cm(t.length)
             ),
         };
         let n = h
@@ -655,7 +656,7 @@ mod heater_tests {
         let radik = s
             .rows
             .iter()
-            .find(|r| r.cells[0] == "RADIK VK 22-600×1000")
+            .find(|r| r.cells[0] == "RADIK VK 22-60×100 cm")
             .unwrap();
         assert_eq!(radik.cells[3], "1679");
     }

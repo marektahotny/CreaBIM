@@ -42,6 +42,10 @@ pub struct Underfloor {
     /// lose less, so the index circuit's loss comes down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_loops: Option<u32>,
+    /// Each loop's own spacing, m, by its number from 0 (George
+    /// 2026-11-29: every loop its own); 0 or none takes `spacing`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loop_spacing: Vec<f64>,
     /// How far the coil keeps off the walls, m, as the system board's maker
     /// asks; none keeps [`EDGE`]. Set from the design, not stored.
     #[serde(skip)]
@@ -69,6 +73,7 @@ impl Default for Underfloor {
             split: None,
             door: None,
             min_loops: None,
+            loop_spacing: vec![],
             wall: None,
         }
     }
@@ -155,6 +160,20 @@ impl Zone {
 }
 
 impl Underfloor {
+    /// The spacing loop `i` (from 0) is laid at, m.
+    pub fn spacing_at(&self, i: usize) -> f64 {
+        self.loop_spacing
+            .get(i)
+            .copied()
+            .filter(|t| *t > 0.0)
+            .unwrap_or(self.spacing)
+    }
+
+    /// Some loop has a spacing of its own, other than the room's.
+    pub fn loops_differ(&self) -> bool {
+        (0..self.loops.max(1) as usize).any(|i| (self.spacing_at(i) - self.spacing).abs() > 1e-9)
+    }
+
     /// Its zones that are on, of either kind.
     pub fn edges(&self) -> impl Iterator<Item = (&Zone, f64)> {
         self.zones
@@ -758,7 +777,7 @@ impl Raster {
                 && (y as usize) < self.h
                 && part[y as usize * self.w + x as usize] == pick
         };
-        let mut next: std::collections::HashMap<(isize, isize), (isize, isize)> =
+        let mut next: std::collections::BTreeMap<(isize, isize), (isize, isize)> =
             Default::default();
         for i in &parts[pick] {
             let (x, y) = ((i % self.w) as isize, (i / self.w) as isize);
@@ -1372,93 +1391,94 @@ pub fn loops_banded(
     // a loop is one coil (George 2026-11-28); an L-shaped strip spiralled
     // whole, and only one that cannot be (a U) laid part by convex part,
     // so it is filled all over (George 2026-11-27)
-    let lay = |z: &[DVec2], start: usize| -> Spiral {
-        if matches!(u.layout, Layout::Spiral | Layout::SpiralLeading) {
-            let sp = spiral(z, u.spacing, edge, start);
-            let area = crate::polygon::signed_area2(z).abs() / 2.0;
-            if sp.length >= 0.8 * area / u.spacing || convex_parts(z).len() < 2 {
-                return sp;
-            }
-            // the rings cannot fill it (round a notch): its smaller parts
-            // a serpentine each, then on into the coil over the largest,
-            // still one pipe
-            let mut parts = convex_parts(z);
-            parts.sort_by(|a, b| {
-                crate::polygon::signed_area2(b)
-                    .abs()
-                    .total_cmp(&crate::polygon::signed_area2(a).abs())
-            });
-            let main = parts.remove(0);
-            let mut supply: Vec<DVec2> = vec![];
-            let mut length = 0.0;
-            let mut at = from;
-            while !parts.is_empty() {
-                // the nearest part next
-                let k = (0..parts.len())
-                    .min_by(|a, b| {
-                        let d = |q: &Vec<DVec2>| {
-                            at.map_or(0.0, |f| {
-                                q.iter().map(|p| p.distance(f)).fold(f64::MAX, f64::min)
-                            })
-                        };
-                        d(&parts[*a]).total_cmp(&d(&parts[*b]))
-                    })
-                    .unwrap_or(0);
-                let p = parts.remove(k);
-                let mut s = meander_at(&p, u.spacing, edge, u.spacing / 2.0).supply;
-                if s.len() < 2 {
-                    continue;
+    // each loop at its own spacing (George 2026-11-29)
+    let lay_at = |t: f64| {
+        move |z: &[DVec2], start: usize| -> Spiral {
+            if matches!(u.layout, Layout::Spiral | Layout::SpiralLeading) {
+                let sp = spiral(z, t, edge, start);
+                let area = crate::polygon::signed_area2(z).abs() / 2.0;
+                if sp.length >= 0.8 * area / t || convex_parts(z).len() < 2 {
+                    return sp;
                 }
-                if let Some(f) = at {
-                    if s[s.len() - 1].distance(f) < s[0].distance(f) {
-                        s.reverse();
+                // the rings cannot fill it (round a notch): its smaller parts
+                // a serpentine each, then on into the coil over the largest,
+                // still one pipe
+                let mut parts = convex_parts(z);
+                parts.sort_by(|a, b| {
+                    crate::polygon::signed_area2(b)
+                        .abs()
+                        .total_cmp(&crate::polygon::signed_area2(a).abs())
+                });
+                let main = parts.remove(0);
+                let mut supply: Vec<DVec2> = vec![];
+                let mut length = 0.0;
+                let mut at = from;
+                while !parts.is_empty() {
+                    // the nearest part next
+                    let k = (0..parts.len())
+                        .min_by(|a, b| {
+                            let d = |q: &Vec<DVec2>| {
+                                at.map_or(0.0, |f| {
+                                    q.iter().map(|p| p.distance(f)).fold(f64::MAX, f64::min)
+                                })
+                            };
+                            d(&parts[*a]).total_cmp(&d(&parts[*b]))
+                        })
+                        .unwrap_or(0);
+                    let p = parts.remove(k);
+                    let mut s = meander_at(&p, t, edge, t / 2.0).supply;
+                    if s.len() < 2 {
+                        continue;
                     }
+                    if let Some(f) = at {
+                        if s[s.len() - 1].distance(f) < s[0].distance(f) {
+                            s.reverse();
+                        }
+                    }
+                    if let Some(&l) = supply.last() {
+                        let c = square_corner(z, l, s[0]);
+                        length += plen(&[l, c, s[0]]);
+                        supply.push(c);
+                    }
+                    length += plen(&s);
+                    at = s.last().copied();
+                    supply.extend(s);
                 }
-                if let Some(&l) = supply.last() {
-                    let c = square_corner(z, l, s[0]);
-                    length += plen(&[l, c, s[0]]);
+                let coil = spiral(&main, t, edge, nearest(&main, at));
+                if let (Some(&l), Some(&f)) = (supply.last(), coil.supply.first()) {
+                    let c = square_corner(z, l, f);
+                    length += plen(&[l, c, f]);
                     supply.push(c);
                 }
-                length += plen(&s);
-                at = s.last().copied();
-                supply.extend(s);
+                length += coil.length;
+                supply.extend(coil.supply);
+                return Spiral {
+                    supply,
+                    ret: coil.ret,
+                    length,
+                    more: vec![],
+                    feed: None,
+                };
             }
-            let coil = spiral(&main, u.spacing, edge, nearest(&main, at));
-            if let (Some(&l), Some(&f)) = (supply.last(), coil.supply.first()) {
-                let c = square_corner(z, l, f);
-                length += plen(&[l, c, f]);
-                supply.push(c);
-            }
-            length += coil.length;
-            supply.extend(coil.supply);
-            return Spiral {
-                supply,
-                ret: coil.ret,
-                length,
-                more: vec![],
-                feed: None,
-            };
-        }
-        let mut all = Spiral::default();
-        for (k, part) in convex_parts(z).iter().enumerate() {
-            let sp = match u.layout {
-                Layout::Spiral | Layout::SpiralLeading => {
-                    spiral(part, u.spacing, edge, corner(part))
+            let mut all = Spiral::default();
+            for (k, part) in convex_parts(z).iter().enumerate() {
+                let sp = match u.layout {
+                    Layout::Spiral | Layout::SpiralLeading => spiral(part, t, edge, corner(part)),
+                    Layout::Meander => meander(part, t, edge),
+                    Layout::DoubleMeander => double_meander(part, t, edge),
+                    Layout::Hidden => Spiral::default(),
+                };
+                all.length += sp.length;
+                if k == 0 {
+                    all.supply = sp.supply;
+                    all.ret = sp.ret;
+                } else {
+                    all.more.push((sp.supply, true));
+                    all.more.push((sp.ret, false));
                 }
-                Layout::Meander => meander(part, u.spacing, edge),
-                Layout::DoubleMeander => double_meander(part, u.spacing, edge),
-                Layout::Hidden => Spiral::default(),
-            };
-            all.length += sp.length;
-            if k == 0 {
-                all.supply = sp.supply;
-                all.ret = sp.ret;
-            } else {
-                all.more.push((sp.supply, true));
-                all.more.push((sp.ret, false));
             }
+            all
         }
-        all
     };
     // an edge zone set off from an edge (George 2026-11-28) runs through
     // every loop it lies in: each loop's coil laid closer there, the
@@ -1468,17 +1488,19 @@ pub fn loops_banded(
         .then(|| {
             strips
                 .iter()
-                .map(|z| {
+                .enumerate()
+                .map(|(i, z)| {
+                    let t = u.spacing_at(i);
                     if matches!(u.layout, Layout::Spiral | Layout::SpiralLeading) {
-                        let sp = spiral_by(z, u.spacing, corner(z), &|a, b, j| {
-                            zoned_offset(a, b, j, u.spacing, edge, &marked)
+                        let sp = spiral_by(z, t, corner(z), &|a, b, j| {
+                            zoned_offset(a, b, j, t, edge, &marked)
                         });
                         let area = crate::polygon::signed_area2(z).abs() / 2.0;
-                        if sp.length >= 0.8 * area / u.spacing {
+                        if sp.length >= 0.8 * area / t {
                             return Some(sp);
                         }
                     }
-                    loop_with_edges(z, &marked, u.spacing, edge, target(z), &lay)
+                    loop_with_edges(z, &marked, t, edge, target(z), &lay_at(t))
                 })
                 .collect()
         })
@@ -1486,7 +1508,11 @@ pub fn loops_banded(
     let edges_in_loops = through.is_some();
     let mut out: Vec<Spiral> = match through {
         Some(v) => v,
-        None => strips.iter().map(|z| lay(z, corner(z))).collect(),
+        None => strips
+            .iter()
+            .enumerate()
+            .map(|(i, z)| lay_at(u.spacing_at(i))(z, corner(z)))
+            .collect(),
     };
     // no pipe in a hole, nor the room's in an edge zone
     let cut: Vec<&Zone> = u
@@ -1996,8 +2022,11 @@ pub fn square_less(poly: &[DVec2], holes: &[&[DVec2]]) -> Option<Vec<DVec2>> {
             && on[i as usize * (ny - 1) + j as usize]
     };
     // the cells' outline: an edge where a cell meets one that is off,
-    // counter-clockwise round the cells, keyed by grid corners
-    let mut next: std::collections::HashMap<(usize, usize), Vec<(usize, usize)>> =
+    // counter-clockwise round the cells, keyed by grid corners in order:
+    // the same cells always give the same ring from the same corner (a
+    // hash map began it anywhere, so coils changed when a mark was moved,
+    // George 2026-11-29)
+    let mut next: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
         Default::default();
     for i in 0..nx - 1 {
         for j in 0..ny - 1 {
@@ -2407,6 +2436,11 @@ mod hole_tests {
         let area = crate::polygon::signed_area2(&left) / 2.0;
         let want = 1.99 * 2.39 - 1.8 * 0.62;
         assert!((area - want).abs() < 1e-6, "{area} {want} {left:?}");
+        // the same every time: moving a mark lays the coils again, and
+        // they must not change (George 2026-11-29)
+        for _ in 0..50 {
+            assert_eq!(square_less(&room, &[&units, &fridge]).unwrap(), left);
+        }
     }
 
     #[test]

@@ -9332,5 +9332,8 @@
  "falls only": "má sklon jen",
  "more than": "více než",
  "water service connection": "vodovodní přípojka",
- "site water pipe behind the meter": "vnitřní areálový rozvod (za vodoměrem)"
+ "site water pipe behind the meter": "vnitřní areálový rozvod (za vodoměrem)",
+ "Split by hand into at least": "Rozděleno ručně alespoň na",
+ "As many loops as the coil needs (100 m each at most)": "Tolik okruhů, kolik had potřebuje (každý nejvýše 100 m)",
+ "The loop is longer than 100 m: split the room into more loops or give this loop a wider spacing.": "Okruh je delší než 100 m: rozdělte místnost na více okruhů nebo dejte tomuto okruhu větší rozteč."
 }

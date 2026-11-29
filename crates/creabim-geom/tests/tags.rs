@@ -156,12 +156,12 @@ fn a_radiator_reads_its_kind_size_and_valves() {
     let (text, _) = tag_text(doc.model(), rid);
     // the office's sample (George 2026-11-29): the type code, then each
     // valve's type/DN/presetting, wide open written without one
-    assert_eq!(text, "KLCM/1220/500\nTS-90-V/10/1,0\nRL-5/10", "{text}");
+    assert_eq!(text, "KLCM/122/50\nTS-90-V/10/1,0\nRL-5/10", "{text}");
     // the legend explains them
     let legend = creabim_geom::serviceslegend::equipment(doc.model(), None);
-    assert!(legend.iter().any(|r| r.0 == "KLCM/1220/500"), "{legend:?}");
+    assert!(legend.iter().any(|r| r.0 == "KLCM/122/50"), "{legend:?}");
     assert!(legend
         .iter()
-        .any(|r| r.1.contains("šírka vykurovacieho telesa (mm)")));
+        .any(|r| r.1.contains("šírka vykurovacieho telesa (cm)")));
     assert!(legend.iter().any(|r| r.0.starts_with("TS-90-V/10")));
 }

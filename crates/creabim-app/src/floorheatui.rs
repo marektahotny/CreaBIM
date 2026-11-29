@@ -429,8 +429,71 @@ impl CreaBimApp {
                         row.text(num(d.flow_ls * 3600.0, 0));
                         row.text(num(d.critical_kpa, 1));
                     };
-                    sheet::show(ui, "floor.heat.rooms", &cols, d.rooms.len(), 400.0, |row, i| {
+                    // a row for each loop under a room laid in more than
+                    // one, its spacing its own (George 2026-11-29)
+                    let lines: Vec<(usize, Option<usize>)> = d
+                        .rooms
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, x)| {
+                            let n = if x.on && x.loops > 1 { x.parts.len() } else { 0 };
+                            std::iter::once((i, None)).chain((0..n).map(move |k| (i, Some(k))))
+                        })
+                        .collect();
+                    sheet::show(ui, "floor.heat.rooms", &cols, lines.len(), 400.0, |row, li| {
+                        let (i, part) = lines[li];
                         let x = &d.rooms[i];
+                        if let (Some(k), Some(p)) = (part, part.and_then(|k| x.parts.get(k))) {
+                            row.empty();
+                            row.cell(|ui| {
+                                ui.weak(format!("    {}/{}", x.number, k + 1));
+                            });
+                            row.empty();
+                            row.text(num(p.covered, 0));
+                            row.text(num(p.q, 0));
+                            row.text(format!("{} / {}", num(p.theta_f, 1), num(x.theta_f_max, 0)));
+                            row.cell(|ui| {
+                                let mut sp = p.spacing;
+                                egui::ComboBox::from_id_salt(("floor.heat.tk", x.id, k))
+                                    .width(70.0)
+                                    .selected_text(format!("{} mm", num(sp * 1000.0, 0)))
+                                    .show_ui(ui, |ui| {
+                                        for v in &x.spacings {
+                                            ui.selectable_value(
+                                                &mut sp,
+                                                *v,
+                                                format!("{} mm", num(v * 1000.0, 0)),
+                                            );
+                                        }
+                                    });
+                                if (sp - p.spacing).abs() > 1e-9 {
+                                    let mut u = x.underfloor(None);
+                                    let n = x.loops as usize;
+                                    u.loop_spacing.resize(n.max(u.loop_spacing.len()), 0.0);
+                                    u.loop_spacing[k] = sp;
+                                    // all at the room's spacing: none of their own
+                                    if (0..n).all(|j| (u.spacing_at(j) - u.spacing).abs() < 1e-9) {
+                                        u.loop_spacing.clear();
+                                    }
+                                    set.push((x.id, Some(u)));
+                                }
+                            });
+                            for _ in 0..6 {
+                                row.empty();
+                            }
+                            row.cell(|ui| {
+                                let text = num(p.length, 0);
+                                if p.length > floorheat::MAX_LOOP_M + 1e-6 {
+                                    ui.colored_label(ui.visuals().warn_fg_color, text)
+                                        .on_hover_text(t("The loop is longer than 100 m: split the room into more loops or give this loop a wider spacing."));
+                                } else {
+                                    ui.label(text);
+                                }
+                            });
+                            row.text(num(p.flow_ls * 3600.0, 0));
+                            row.text(num(p.dp_kpa, 1));
+                            return;
+                        }
                         row.cell(|ui| {
                             let mut is_on = x.on;
                             if ui.checkbox(&mut is_on, "").changed() {
@@ -660,6 +723,11 @@ impl CreaBimApp {
                                     let mut u = x.underfloor(None);
                                     u.spacing = sp;
                                     u.loops = loops;
+                                    // the room's spacing for all its loops
+                                    u.loop_spacing.clear();
+                                    // the loops follow the new spacing: a split
+                                    // asked for earlier no longer holds
+                                    u.min_loops = None;
                                     set.push((x.id, Some(u)));
                                 }
                             } else {
@@ -720,7 +788,30 @@ impl CreaBimApp {
                         row.text(num(x.finish_r, 3));
                         row.text(num(x.su * 1000.0, 0));
                         row.text(num(x.q_down, 1));
-                        row.text(x.loops.to_string());
+                        row.cell(|ui| {
+                            // split by hand ("Split the loops as proposed"):
+                            // back to as many as the coil needs
+                            match x.ufh.as_ref().and_then(|u| u.min_loops) {
+                                Some(n) if x.on => {
+                                    ui.label(format!("{} ({})", x.loops, t("by hand"))).on_hover_text(format!(
+                                        "{} {n}",
+                                        t("Split by hand into at least")
+                                    ));
+                                    if ui
+                                        .small_button("auto")
+                                        .on_hover_text(t("As many loops as the coil needs (100 m each at most)"))
+                                        .clicked()
+                                    {
+                                        let mut u = x.underfloor(None);
+                                        u.min_loops = None;
+                                        set.push((x.id, Some(u)));
+                                    }
+                                }
+                                _ => {
+                                    ui.label(x.loops.to_string());
+                                }
+                            }
+                        });
                         row.text(num(x.loop_len, 0));
                         row.text(num(x.flow_ls * 3600.0, 0));
                         row.text(num(x.dp_kpa, 1));
@@ -1290,9 +1381,7 @@ fn manifold_ui(
                     matches!(model.get(x.id).map(|e| &e.kind),
                     Some(creabim_core::ElementKind::Room(r)) if r.level == m.level)
                 })
-                .fold((0, 0.0), |(n, l), x| {
-                    (n + x.loops, l + x.loop_len * x.loops as f64)
-                });
+                .fold((0, 0.0), |(n, l), x| (n + x.loops, l + x.pipe_m()));
             rows.push([
                 format!("{} ({n})", t("Loops")),
                 format!("{} {}", p.name, p.segment),
@@ -1401,8 +1490,9 @@ fn manifold_ui(
                 } else {
                     ui.label(txt);
                 }
+                // larger when short, smaller when a smaller one gives it
                 match (short, r.suggest) {
-                    (true, Some(h)) => {
+                    (_, Some(h)) => {
                         if ui
                             .button(format!("{} {}", t("Change to"), h.label()))
                             .on_hover_text(format!(

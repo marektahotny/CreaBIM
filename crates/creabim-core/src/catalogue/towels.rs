@@ -17,6 +17,7 @@
 //! KORADO's sheets give no count of the tubes; they are drawn evenly
 //! spaced.
 
+use super::radiators::cm;
 use super::{appliance_white, cuboid, cylinder, metal, rrect, soft_box, v2, v3, Build};
 use crate::objects::{CatalogueObject, Mount, ObjectCategory, Supply};
 
@@ -138,9 +139,10 @@ impl TowelRail {
         self.size().map_or(0, |s| s.el_max)
     }
 
-    /// As KORADO writes it: KLCM 1220.600.
+    /// Its type and size, height × width in cm as the office writes
+    /// radiators (George 2026-11-29): KLCM 122×60 cm.
     pub fn label(&self) -> String {
-        format!("KLCM {}.{}", self.height, self.length)
+        format!("KLCM {}×{} cm", cm(self.height), cm(self.length))
     }
 
     /// KORADO's order code: KLC-122060-00M10.
@@ -260,11 +262,15 @@ impl TowelRail {
         let (mass, water) = self.mass_water().unwrap_or((0.0, 0.0));
         let mut c = b.finish(
             &self.key(),
-            &format!("KORADO KORALUX LINEAR CLASSIC-M {}.{}", self.height, self.length),
             &format!(
-                "KORADO KORALUX LINEAR CLASSIC-M towel radiator {} × {} mm ({}), {} W at 75/65/20 °C, n = {:.4}, {} kg, {} l; middle bottom connection 50 mm with ARMATURA HM Z-D040; EL07 electric element {} W with regulator (Z-KT7R-{:04}-10)",
-                self.height,
-                self.length,
+                "KORADO KORALUX LINEAR CLASSIC-M {}×{} cm",
+                cm(self.height),
+                cm(self.length)
+            ),
+            &format!(
+                "KORADO KORALUX LINEAR CLASSIC-M towel radiator {} × {} cm ({}), {} W at 75/65/20 °C, n = {:.4}, {} kg, {} l; middle bottom connection 50 mm with ARMATURA HM Z-D040; EL07 electric element {} W with regulator (Z-KT7R-{:04}-10)",
+                cm(self.height),
+                cm(self.length),
                 self.code(),
                 self.nominal_w().round(),
                 self.exponent().unwrap_or(0.0),
@@ -295,7 +301,7 @@ mod tests {
         assert_eq!(t.nominal_w(), 596.0);
         assert_eq!(t.electric_w(), 500);
         assert_eq!(t.code(), "KLC-122060-00M10");
-        assert_eq!(t.label(), "KLCM 1220.600");
+        assert_eq!(t.label(), "KLCM 122×60 cm");
         assert_eq!(TowelRail::of_key(&t.key()), Some(t));
         assert_eq!(TowelRail::of_key("koralux-klcm-1220-550"), None);
         assert_eq!(
