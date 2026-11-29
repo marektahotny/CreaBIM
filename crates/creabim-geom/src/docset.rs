@@ -398,14 +398,14 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
             v.scale = 200.0;
             b.view(tr("Site plan"), v)
         });
-    // its legend once networks are drawn
-    let legend = (!crate::serviceslegend::networks(model).is_empty()).then(|| {
-        b.find(|_, v| v.site_legend).unwrap_or_else(|| {
-            let mut v = View::schedule(ScheduleCategory::ServicesLegend);
-            v.site_legend = true;
-            b.view(tr("Site plan legend"), v)
-        })
-    });
+    // its legend, always: the map's lines, the building, the networks
+    // drawn now or later (George 2026-11-29: a site plan made before its
+    // networks never got one)
+    let legend = Some(b.find(|_, v| v.site_legend).unwrap_or_else(|| {
+        let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+        v.site_legend = true;
+        b.view(tr("Site plan legend"), v)
+    }));
     // beside it the area data and the identification of the construction
     let figures = schedule(&mut b, ScheduleCategory::BuildingFigures, "Area data");
     let ident = schedule(
@@ -421,6 +421,21 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
             .chain([figures, ident])
             .collect::<Vec<_>>(),
     );
+    // a site plan's sheet made before: its legend beside it, once
+    if let Some(legend) = legend {
+        let placed = |m: &Model, v: ElementId| {
+            m.iter().find_map(|e| match &e.kind {
+                ElementKind::Viewport(vp) if vp.view == v => Some(vp.sheet),
+                _ => None,
+            })
+        };
+        if let (None, Some(sheet)) = (placed(&b.m, legend), placed(&b.m, site)) {
+            let at = crate::sheet::legend_spot(&b.m, sheet, legend);
+            let vp = crate::sheet::new_viewport(&b.m, sheet, legend, at);
+            b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
+            b.fixed = true;
+        }
+    }
 
     // D S01 ASR: foundations, a plan a storey, the roof, sections,
     // elevations, the lists of windows and doors
@@ -1243,9 +1258,10 @@ mod tests {
         let (tx, made) = drawing_set(&m).unwrap();
         tx.apply(&mut m).unwrap();
         // the site, the plan, two sections, four elevations, the material
-        // take-off, the area data and identification on the site sheet,
-        // the list and the picture on the title page
-        assert_eq!(made.views, 13);
+        // take-off, the site plan's legend (always, George 2026-11-29),
+        // the area data and identification on the site sheet, the list
+        // and the picture on the title page
+        assert_eq!(made.views, 14);
         let cover = m
             .iter()
             .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if crate::coverpage::cover_of(s) == Some("project")))

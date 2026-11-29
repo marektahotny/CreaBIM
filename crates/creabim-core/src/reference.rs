@@ -206,6 +206,34 @@ impl LayerStyle {
     }
 }
 
+/// What a map's layer draws, for the site plan's legend (English, to be
+/// translated): the same reading of its name as [`LayerStyle::for_map_layer`];
+/// none for a layer it can't tell.
+pub fn map_layer_meaning(layer: &str) -> Option<&'static str> {
+    let n = fold(layer);
+    let has = |w: &[&str]| w.iter().any(|w| n.contains(w));
+    if has(&["cisl", "text", "kot", "popis", "label"]) {
+        return None;
+    }
+    if has(&["vrstev", "contour"]) {
+        return Some(if has(&["hlav", "major", "zosil", "zesil", "index"]) {
+            "main contour lines"
+        } else {
+            "contour lines"
+        });
+    }
+    if has(&["budov", "zbgis", "build", "objekt"]) {
+        return Some("existing buildings (ZBGIS)");
+    }
+    if has(&[
+        "katast", "cadast", "parcel", "hranic", "pozem", "plot", "kn_", "kn-", "kn ",
+    ]) || n == "kn"
+    {
+        return Some("parcel boundaries (cadastral map)");
+    }
+    None
+}
+
 fn yes() -> bool {
     true
 }
@@ -385,6 +413,25 @@ mod tests {
         assert!(st("Kataster C – čísla").is_none());
         assert!(st("Kóty vrstevníc").is_none());
         assert!(st("Počiatok").is_none());
+    }
+
+    #[test]
+    fn a_maps_layers_are_named_in_the_site_legend() {
+        assert_eq!(
+            map_layer_meaning("KN_parcely_C"),
+            Some("parcel boundaries (cadastral map)")
+        );
+        assert_eq!(
+            map_layer_meaning("ZBGIS_budovy"),
+            Some("existing buildings (ZBGIS)")
+        );
+        assert_eq!(map_layer_meaning("TEREN_vrstevnice"), Some("contour lines"));
+        assert_eq!(
+            map_layer_meaning("TEREN_vrstevnice_hlavne"),
+            Some("main contour lines")
+        );
+        assert_eq!(map_layer_meaning("KN_cisla"), None);
+        assert_eq!(map_layer_meaning("Vodovod"), None);
     }
 
     #[test]

@@ -9359,5 +9359,22 @@
  "Real distance between the two points:": "Skutočná vzdialenosť medzi bodmi:",
  "It is no longer a reference.": "Už to nie je podklad.",
  "The reference is gone.": "Podklad už neexistuje.",
- "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)"
+ "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Ťahanie: zmena mierky okolo stredu (S: mierka dvoma bodmi na skutočnú vzdialenosť)",
+ "main contour lines": "hlavné vrstevnice",
+ "contour lines": "vrstevnice",
+ "existing buildings (ZBGIS)": "existujúce objekty (ZBGIS)",
+ "parcel boundaries (cadastral map)": "hranice parciel (katastrálna mapa)",
+ "proposed building (outer walls with thermal insulation)": "navrhovaný objekt (obvodové steny s tepelnou izoláciou)",
+ "outline of the roof": "obrys strechy",
+ "parcel number (cadastral map)": "parcelné číslo (katastrálna mapa)",
+ "point coordinates in S-JTSK (Y, X)": "súradnice bodu v S-JTSK (Y, X)",
+ "spot height in metres above sea level (Bpv)": "výšková kóta v m n. m. (Bpv)",
+ "spot height from ±0,000 (m)": "výšková kóta od ±0,000 (m)",
+ "Coordinate system S-JTSK, height system Bpv.": "Súradnicový systém S-JTSK, výškový systém Bpv.",
+ "m above sea level Bpv": "m n. m. Bpv",
+ "The site plan's legend: what the site plan shows (the building, the roof's outline, the map's parcels, buildings and contours, paving, planting, spot heights, S-JTSK coordinates, the networks and symbols), each as drawn. Made and laid on the site plan's sheet if missing": "Legenda situácie: čo situácia zobrazuje (objekt, obrys strechy, parcely, budovy a vrstevnice z mapy, spevnené plochy, zeleň, výškové kóty, súradnice S-JTSK, siete a značky), každé tak, ako je nakreslené. Ak chýba, vytvorí sa a položí na výkres situácie",
+ "The project has no site plan yet: make it with the drawing set first.": "Projekt ešte nemá situáciu: najprv ju vytvorte cez Sadu výkresov.",
+ "Site plan legend made and laid on the site plan's sheet: move it where it belongs. Ctrl+Z to undo.": "Legenda situácie vytvorená a položená na výkres situácie: presuňte ju na požadované miesto. Ctrl+Z vráti späť.",
+ "The site plan legend is there already: its sheet is open.": "Legenda situácie už existuje: jej výkres je otvorený.",
+ "SITE AND MAP": "SITUÁCIA A MAPOVÝ PODKLAD"
 }

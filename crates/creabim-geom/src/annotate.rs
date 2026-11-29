@@ -2315,7 +2315,7 @@ pub fn spot_from(model: &Model, view: &View) -> Option<(f64, bool)> {
 }
 
 /// A spot level as a drawing item, if it can be drawn in the view.
-fn spot(
+pub fn spot(
     model: &Model,
     view: &View,
     id: ElementId,
