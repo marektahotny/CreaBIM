@@ -9334,5 +9334,6 @@
  "water service connection": "vodovodná prípojka",
  "site water pipe behind the meter": "vnútorný areálový rozvod (za vodomerom)",
  "Split by hand into at least": "Rozdelené ručne aspoň na",
- "As many loops as the coil needs (100 m each at most)": "Toľko okruhov, koľko had potrebuje (každý najviac 100 m)"
+ "As many loops as the coil needs (100 m each at most)": "Toľko okruhov, koľko had potrebuje (každý najviac 100 m)",
+ "The loop is longer than 100 m: split the room into more loops or give this loop a wider spacing.": "Okruh je dlhší ako 100 m: rozdeľte miestnosť na viac okruhov alebo dajte tomuto okruhu väčší rozostup."
 }

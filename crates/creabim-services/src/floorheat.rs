@@ -642,6 +642,26 @@ pub struct RoomDesign {
     pub tube_fits: bool,
     /// The spiral laid off a loop's return to heat it.
     pub spiral: Option<ReturnSpiral>,
+    /// Each loop as laid, by its number from 0: its own spacing (George
+    /// 2026-11-29), share of the floor, output, length, flow and loss.
+    pub parts: Vec<LoopPart>,
+}
+
+/// One loop of a room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoopPart {
+    pub spacing: f64,
+    /// Its share of the room's floor, m², and what it gives, W.
+    pub area: f64,
+    pub covered: f64,
+    /// Its flux, W/m², and the floor's mean surface temperature there, °C.
+    pub q: f64,
+    pub theta_f: f64,
+    /// Its length with the way to it and back, m; its flow, l/s; its loss
+    /// with the valve wide open, kPa.
+    pub length: f64,
+    pub flow_ls: f64,
+    pub dp_kpa: f64,
 }
 
 /// A spiral laid off a loop's return into a room with no loop of its own,
@@ -829,7 +849,15 @@ fn transit_and_spirals(
         });
         let h = &mut out[j];
         h.loop_len += length;
-        h.dp_kpa = loop_loss(pipe, h.flow_ls, h.loop_len);
+        for p in h.parts.iter_mut() {
+            p.length += length;
+            p.dp_kpa = loop_loss(pipe, p.flow_ls, p.length);
+        }
+        h.dp_kpa = h
+            .parts
+            .iter()
+            .map(|p| p.dp_kpa)
+            .fold(loop_loss(pipe, h.flow_ls, h.loop_len), f64::max);
     }
 }
 
@@ -874,6 +902,14 @@ impl Circuit {
 impl RoomDesign {
     /// The room's underfloor heating as designed, keeping how it is
     /// laid and its zones.
+    /// All its loops' pipe, m.
+    pub fn pipe_m(&self) -> f64 {
+        match self.parts.len() == self.loops as usize && !self.parts.is_empty() {
+            true => self.parts.iter().map(|p| p.length).sum(),
+            false => self.loop_len * self.loops as f64,
+        }
+    }
+
     pub fn underfloor(&self, own_r: Option<f64>) -> Underfloor {
         Underfloor {
             spacing: self.spacing,
@@ -1437,6 +1473,79 @@ fn one(
         .max(1.0) as u32;
     let loop_len = coil / loops as f64 + 2.0 * feed;
     let flow_ls = flow_all / loops as f64;
+    // each loop at its own spacing (George 2026-11-29): its share of the
+    // floor by the strip it is laid in, the edge zones and holes shared
+    // by the same share
+    let differ = own.is_some_and(|u| u.loops_differ());
+    let n = loops as usize;
+    let shares: Vec<f64> = match differ {
+        true => {
+            let outline = rooms
+                .iter()
+                .find(|x| x.e.id == hl.id)
+                .map(|x| x.shape.outline.clone())
+                .unwrap_or_default();
+            let a: Vec<f64> = creabim_core::underfloor::split_zones(
+                &outline,
+                n,
+                own.and_then(|u| u.split.as_ref()),
+            )
+            .iter()
+            .map(|z| polygon::signed_area2(z).abs() / 2.0)
+            .collect();
+            let sum: f64 = a.iter().sum();
+            if a.len() == n && sum > 0.0 {
+                a.iter().map(|x| x / sum).collect()
+            } else {
+                vec![1.0 / n as f64; n]
+            }
+        }
+        false => vec![1.0 / n as f64; n],
+    };
+    let parts: Vec<LoopPart> = (0..n)
+        .map(|i| {
+            let t = match (differ, own) {
+                (true, Some(u)) => u.spacing_at(i),
+                _ => spacing,
+            };
+            let k = shares[i];
+            let a = area * k;
+            let cov = gives(t).0 * k;
+            let qi = if a > 0.0 { cov / a } else { 0.0 };
+            let qd = match r_down {
+                Some(ru) => ((r_up * qi + ti - theta_u) / ru).max(0.0),
+                None => qi * (DOWN_FACTOR - 1.0),
+            };
+            let flow = a * (qi + qd) / (4180.0 * s.sigma_k);
+            let len = k
+                * ((area - edge_area - hole_area) / t
+                    + edges.iter().map(|(ea, et)| ea / et).sum::<f64>())
+                + 2.0 * feed;
+            LoopPart {
+                spacing: t,
+                area: a,
+                covered: cov,
+                q: qi,
+                theta_f: surface_c(ti, flux(t)),
+                length: len,
+                flow_ls: flow,
+                dp_kpa: loop_loss(pipe, flow, len),
+            }
+        })
+        .collect();
+    let (covered, q, flow_ls, theta_f) = match differ {
+        true => {
+            let c: f64 = parts.iter().map(|p| p.covered).sum();
+            (
+                c,
+                if area > 0.0 { c / area } else { q },
+                parts.iter().map(|p| p.flow_ls).sum::<f64>() / n as f64,
+                parts.iter().map(|p| p.theta_f).fold(0.0, f64::max),
+            )
+        }
+        false => (covered, q, flow_ls, theta_f),
+    };
+    let dp_kpa = parts.iter().map(|p| p.dp_kpa).fold(0.0, f64::max);
     let outline = rooms
         .iter()
         .find(|x| x.e.id == hl.id)
@@ -1497,7 +1606,7 @@ fn one(
         loop_len,
         feed,
         flow_ls,
-        dp_kpa: loop_loss(pipe, flow_ls, loop_len),
+        dp_kpa,
         ok: covered >= hl.phi * 0.98,
         open_to: vec![],
         space_phi: hl.phi,
@@ -1514,6 +1623,7 @@ fn one(
         transit_ins_w: 0.0,
         tube_fits: true,
         spiral: None,
+        parts,
     })
 }
 
@@ -2026,8 +2136,9 @@ fn balance(
                 },
                 id: x.id,
                 radiator: false,
-                flow_ls: x.flow_ls,
-                dp_pipe_kpa: x.dp_kpa,
+                // each loop its own (George 2026-11-29: own spacing)
+                flow_ls: x.parts.get(i as usize).map_or(x.flow_ls, |p| p.flow_ls),
+                dp_pipe_kpa: x.parts.get(i as usize).map_or(x.dp_kpa, |p| p.dp_kpa),
                 preset: None,
                 kv: None,
                 dp_valve_kpa: 0.0,
@@ -2191,7 +2302,10 @@ pub fn bill(d: &Design) -> Vec<BillLine> {
     if let Some(p) = &d.pipe {
         let loops: Vec<f64> = on
             .iter()
-            .flat_map(|x| std::iter::repeat_n(x.loop_len, x.loops as usize))
+            .flat_map(|x| match x.parts.len() == x.loops as usize {
+                true => x.parts.iter().map(|p| p.length).collect::<Vec<_>>(),
+                false => vec![x.loop_len; x.loops as usize],
+            })
             .collect();
         let total: f64 = loops.iter().sum();
         if let Some(x) = on.first() {
@@ -2559,7 +2673,7 @@ pub fn balance_of(model: &Model, d: &Design, s: &Settings) -> Balance {
             if x.on {
                 p.area_rooms += x.area;
                 p.area_loops += (x.area - x.hole_area).max(0.0);
-                p.pipe_m += x.loop_len * x.loops as f64;
+                p.pipe_m += x.pipe_m();
                 p.need_w += x.phi;
                 p.loops_w += x.covered;
                 p.input_w += (x.q + x.q_down) * x.area;
@@ -2848,5 +2962,42 @@ mod tests {
         assert!(b
             .iter()
             .any(|l| l.code == "1609803" && l.quantity == 2.0 * bath.loops as f64));
+    }
+
+    #[test]
+    fn each_loop_keeps_its_own_spacing() {
+        use creabim_core::{Document, Element, Room, Transaction};
+        use glam::DVec2;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut r = Room::new(level, DVec2::new(2.5, 3.0));
+        r.number = "1.01".into();
+        r.floor_finish = "dlažba".into();
+        r.ufh = Some(Underfloor {
+            spacing: 0.15,
+            loops: 2,
+            loop_spacing: vec![0.15, 0.3],
+            ..Underfloor::default()
+        });
+        doc.commit(Transaction::new("room").insert(Element::new("Kúpeľňa", ElementKind::Room(r))))
+            .unwrap();
+        let d = design(
+            doc.model(),
+            &heatloss::Opts::default(),
+            &Settings::default(),
+        );
+        let x = &d.rooms[0];
+        assert_eq!(x.parts.len(), 2);
+        let (a, b) = (&x.parts[0], &x.parts[1]);
+        assert!(a.spacing == 0.15 && b.spacing == 0.3);
+        // the denser loop gives more and takes more pipe per square metre
+        assert!(a.q > b.q, "{a:?} {b:?}");
+        assert!(a.length / a.area > b.length / b.area);
+        assert!((x.covered - (a.covered + b.covered)).abs() < 1e-9);
+        // the manifold's circuits carry each loop's own flow
+        let m = &d.manifolds[0];
+        assert_eq!(m.circuits.len(), 2);
+        let f: f64 = x.parts.iter().map(|p| p.flow_ls).sum();
+        assert!((d.flow_ls - f).abs() < 1e-12);
     }
 }
