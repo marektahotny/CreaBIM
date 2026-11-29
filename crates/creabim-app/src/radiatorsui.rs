@@ -82,21 +82,21 @@ impl CreaBimApp {
                     ui.label(t("Height"));
                     egui::ComboBox::from_id_salt("radiators.height")
                         .width(70.0)
-                        .selected_text(format!("{} mm", s.height))
+                        .selected_text(format!("{} cm", s.height / 10))
                         .show_ui(ui, |ui| {
                             for h in HEIGHTS {
-                                ui.selectable_value(&mut s.height, h, format!("{h} mm"));
+                                ui.selectable_value(&mut s.height, h, format!("{} cm", h / 10));
                             }
                         });
                     ui.label(t("Longest"));
-                    let mut len = s.max_len as f64;
+                    let mut len = s.max_len as f64 / 10.0;
                     ui.add(
                         egui::DragValue::new(&mut len)
-                            .range(400.0..=3000.0)
-                            .speed(100.0)
-                            .suffix(" mm"),
+                            .range(40.0..=300.0)
+                            .speed(10.0)
+                            .suffix(" cm"),
                     );
-                    s.max_len = (len / 100.0).round() as u32 * 100;
+                    s.max_len = (len / 10.0).round() as u32 * 100;
                 });
                 if d.rooms.is_empty() {
                     ui.label(t("No rooms to calculate: place rooms first."));

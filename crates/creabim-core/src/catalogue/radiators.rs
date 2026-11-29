@@ -274,9 +274,15 @@ impl Panel {
         }
     }
 
-    /// As makers write it: 22-600×1000.
+    /// Its type and size, height × length in cm as the office writes
+    /// radiators (George 2026-11-29): 22-60×100 cm.
     pub fn label(&self) -> String {
-        format!("{}-{}×{}", self.kind.number(), self.height, self.length)
+        format!(
+            "{}-{}×{} cm",
+            self.kind.number(),
+            cm(self.height),
+            cm(self.length)
+        )
     }
 
     /// Its catalogue key.
@@ -380,11 +386,11 @@ impl Panel {
             &self.key(),
             &format!("KORADO RADIK VK {}", self.label()),
             &format!(
-                "KORADO RADIK VK steel panel radiator type {}, {} × {} mm, {} mm deep, {} W at 75/65/20 °C (KORADO), n = {}; valve built in, connected from below on the right at 50 mm; Heimeier Vekolux 0530-50.000 and thermostatic head K 6000-09.500",
+                "KORADO RADIK VK steel panel radiator type {}, {} × {} cm, {} cm deep, {} W at 75/65/20 °C (KORADO), n = {}; valve built in, connected from below on the right at 50 mm; Heimeier Vekolux 0530-50.000 and thermostatic head K 6000-09.500",
                 self.kind.number(),
-                self.height,
-                self.length,
-                (d * 1000.0).round(),
+                cm(self.height),
+                cm(self.length),
+                cm((d * 1000.0).round() as u32),
                 self.nominal_w().round(),
                 self.kind.exponent(self.height).map_or_else(|| "–".into(), |n| format!("{n:.4}")),
             ),
@@ -393,6 +399,12 @@ impl Panel {
             Mount::Wall,
         )
     }
+}
+
+/// A size in mm as centimetres, the way radiators are written (George
+/// 2026-11-29): 60, 122, 4,7.
+pub fn cm(mm: u32) -> String {
+    format!("{}", mm as f64 / 10.0).replace('.', ",")
 }
 
 /// A heater standing in a model: a panel radiator or a towel radiator.
@@ -476,7 +488,7 @@ mod tests {
         assert_eq!(Panel::of_key("starter/radiator").unwrap().length, 800);
         assert_eq!(Panel::of_key("radiator-12-600-1000"), None);
         assert_eq!(Panel::of_key("towel-radiator"), None);
-        assert_eq!(p.label(), "22-600×1000");
+        assert_eq!(p.label(), "22-60×100 cm");
     }
 
     #[test]

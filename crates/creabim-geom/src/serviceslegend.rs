@@ -173,8 +173,8 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                 "rúrkové vykurovacie teleso KORADO KORALUX".into(),
                 &[
                     "typ vykurovacieho telesa – KORALUX LINEAR CLASSIC-M",
-                    "výška vykurovacieho telesa (mm)",
-                    "šírka vykurovacieho telesa (mm)",
+                    "výška vykurovacieho telesa (cm)",
+                    "šírka vykurovacieho telesa (cm)",
                 ],
             );
         }

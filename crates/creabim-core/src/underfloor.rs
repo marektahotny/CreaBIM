@@ -777,7 +777,7 @@ impl Raster {
                 && (y as usize) < self.h
                 && part[y as usize * self.w + x as usize] == pick
         };
-        let mut next: std::collections::HashMap<(isize, isize), (isize, isize)> =
+        let mut next: std::collections::BTreeMap<(isize, isize), (isize, isize)> =
             Default::default();
         for i in &parts[pick] {
             let (x, y) = ((i % self.w) as isize, (i / self.w) as isize);
@@ -2022,8 +2022,11 @@ pub fn square_less(poly: &[DVec2], holes: &[&[DVec2]]) -> Option<Vec<DVec2>> {
             && on[i as usize * (ny - 1) + j as usize]
     };
     // the cells' outline: an edge where a cell meets one that is off,
-    // counter-clockwise round the cells, keyed by grid corners
-    let mut next: std::collections::HashMap<(usize, usize), Vec<(usize, usize)>> =
+    // counter-clockwise round the cells, keyed by grid corners in order:
+    // the same cells always give the same ring from the same corner (a
+    // hash map began it anywhere, so coils changed when a mark was moved,
+    // George 2026-11-29)
+    let mut next: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
         Default::default();
     for i in 0..nx - 1 {
         for j in 0..ny - 1 {
@@ -2433,6 +2436,11 @@ mod hole_tests {
         let area = crate::polygon::signed_area2(&left) / 2.0;
         let want = 1.99 * 2.39 - 1.8 * 0.62;
         assert!((area - want).abs() < 1e-6, "{area} {want} {left:?}");
+        // the same every time: moving a mark lays the coils again, and
+        // they must not change (George 2026-11-29)
+        for _ in 0..50 {
+            assert_eq!(square_less(&room, &[&units, &fridge]).unwrap(), left);
+        }
     }
 
     #[test]

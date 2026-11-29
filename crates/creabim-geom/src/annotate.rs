@@ -603,15 +603,15 @@ fn preset_text(p: &str) -> String {
 }
 
 /// A radiator's type code: "21VK/50 100" (KORADO RADIK VK: panels and
-/// convector sheets, VK, height and length in cm) or "KLCM/1220/500"
-/// (KORADO KORALUX LINEAR CLASSIC-M: height and width in mm), after the
-/// office's sample (George 2026-11-29).
+/// convector sheets, VK, height and length) or "KLCM/122/50" (KORADO
+/// KORALUX LINEAR CLASSIC-M: height and width), every size in cm, after
+/// the office's sample (George 2026-11-29).
 pub fn radiator_code(h: &creabim_core::catalogue::radiators::Heater) -> String {
+    use creabim_core::catalogue::radiators::cm;
     use creabim_core::catalogue::radiators::Heater;
-    let cm = |mm: u32| format!("{}", mm as f64 / 10.0).replace('.', ",");
     match h {
         Heater::Panel(p) => format!("{}VK/{} {}", p.kind.number(), cm(p.height), cm(p.length)),
-        Heater::Towel(t) => format!("KLCM/{}/{}", t.height, t.length),
+        Heater::Towel(t) => format!("KLCM/{}/{}", cm(t.height), cm(t.length)),
     }
 }
 
@@ -630,7 +630,53 @@ pub fn radiator_output_w(model: &Model, id: ElementId) -> Option<f64> {
             let s: heating::HeatSettings = creabim_core::results::settings_of(model, "heating")?;
             heating::radiator_w(model, id, &s)
         })
+        .or_else(|| at_saved_temperatures(model, id))
         .filter(|w| *w > 0.0)
+}
+
+/// A radiator's output, W, by the maker's table at the temperatures the
+/// underfloor heating window gives the radiators on its manifold, else
+/// those of the radiators window, as written with their results, in its
+/// room at the room's θint from the heat loss calculation (20 °C while
+/// that is not written).
+fn at_saved_temperatures(model: &Model, id: ElementId) -> Option<f64> {
+    use creabim_core::catalogue::radiators::Heater;
+    use creabim_services::{floorheat, radiators};
+    let e = model.get(id)?;
+    let h = creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .and_then(Heater::of_key)?;
+    let (supply, ret) =
+        creabim_core::results::settings_of::<floorheat::Settings>(model, "floorheat")
+            .filter(|f| f.radiators.contains(&id))
+            .map(|f| (f.radiator_supply_c, f.radiator_return_c))
+            .or_else(|| {
+                creabim_core::results::settings_of::<radiators::Settings>(model, "radiators")
+                    .map(|r| (r.supply_c, r.return_c))
+            })?;
+    let ElementKind::Object(ob) = &e.kind else {
+        return None;
+    };
+    let at = ob.to_plan(glam::DVec2::ZERO);
+    let ti = model
+        .iter()
+        .find(|r| match &r.kind {
+            ElementKind::Room(room) => {
+                room.level == ob.level
+                    && creabim_core::room::shape_of(model, room)
+                        .is_some_and(|s| creabim_core::polygon::contains(&s.outline, at))
+            }
+            _ => false,
+        })
+        .and_then(|r| {
+            creabim_core::results::of(model, r.id)
+                .into_iter()
+                .flat_map(|(_, v)| v)
+                .find(|v| v.key == "ti")
+                .and_then(|v| v.number())
+        })
+        .unwrap_or(20.0);
+    Some(h.output_w(radiators::delta_t(supply, ret, ti)))
 }
 
 /// A radiator's label: its type code ("21VK/50 100") and under it each of
