@@ -9342,5 +9342,22 @@
  "Refrigerant set between heat pump units": "Sestava chladiva mezi jednotkami TČ",
  "The heat source: a hot water cylinder, a gas boiler or a heat pump sized and placed, and the split heat pump's refrigerant set between its outdoor and indoor unit": "Zdroj tepla: zásobník TV, plynový kotel nebo tepelné čerpadlo, nadimenzovat a osadit, a sestava chladiva tepelného čerpadla split mezi venkovní a vnitřní jednotkou",
  "One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does": "Jedna trasa od vývodu chladiva venkovní jednotky k vývodu vnitřní: měděné trubky kapaliny a plynu s izolací a komunikační kabel, průměry podle jednotek; stoupá a klesá podle výšky v liště nástroje Potrubí, kde stoupá nebo klesá, je kroužek",
- "Refrigerant outlet": "Vývod chladiva"
+ "Refrigerant outlet": "Vývod chladiva",
+ "Scale reference by two points": "Měřítko podkladu dvěma body",
+ "Scale by two points cancelled.": "Měřítko dvěma body zrušeno.",
+ "Scale by two points: click the base point on the underlay, the point that stays where it is (Alt: no snapping).": "Měřítko dvěma body: klikněte na základní bod na podkladu, ten zůstane na místě (Alt: bez přichycení).",
+ "Scale by two points: click a second point on the underlay (one whose distance from the base point you know).": "Měřítko dvěma body: klikněte na druhý bod na podkladu (takový, jehož vzdálenost od základního bodu znáte).",
+ "Scale by two points: move the pointer and click where the second point goes, or type the real distance between the two points and press Enter. Esc cancels.": "Měřítko dvěma body: pohybem myši podklad natahujete; klikněte, kam má přijít druhý bod, nebo zadejte skutečnou vzdálenost mezi body a stiskněte Enter. Esc zruší.",
+ "The underlay is locked: unlock it first.": "Podklad je zamčený: nejprve ho odemkněte.",
+ "Scaled by two points: they are {} apart now (× {k:.4}).": "Měřítko dvěma body: body jsou nyní od sebe {} (× {k:.4}).",
+ "Nothing to scale: the points are where they were.": "Měřítko se nezměnilo: body jsou tam, kde byly.",
+ "Scale by two points…": "Měřítko dvěma body…",
+ "Click the base point (it stays), then a second point on it, then click where the second point goes or type the real distance between the two points: it is scaled to fit, its sides in proportion. S does the same.": "Klikněte na základní bod (zůstane na místě), potom na druhý bod na podkladu, potom klikněte, kam má druhý bod přijít, nebo zadejte skutečnou vzdálenost mezi body: podklad se zvětší nebo zmenší v poměru stran. Totéž dělá klávesa S.",
+ "Scale by two points": "Měřítko dvěma body",
+ "The two points are {} apart now.": "Body jsou nyní od sebe {}.",
+ "At the pointer: {} (× {:.3}). A click in the view keeps it so.": "U kurzoru: {} (× {:.3}). Kliknutím v pohledu to potvrdíte.",
+ "Real distance between the two points:": "Skutečná vzdálenost mezi body:",
+ "It is no longer a reference.": "Už to není podklad.",
+ "The reference is gone.": "Podklad už neexistuje.",
+ "Drag: scale it about its middle (S scales it by two points, to a real distance)": "Tažení: změna měřítka kolem středu (S: měřítko dvěma body na skutečnou vzdálenost)"
 }
