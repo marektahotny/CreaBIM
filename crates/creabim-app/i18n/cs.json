@@ -9369,5 +9369,22 @@
  "Click the second point (Shift: level or plumb).": "Klikněte druhý bod (Shift: vodorovně nebo svisle).",
  "Any size: type the width and height below": "Libovolný rozměr: zadejte šířku a výšku níže",
  "The sheet's paper size, typed in cm (59,4) or with a unit: 594 mm, 0,594 m. Measure on the sheet's toolbar reads distances on it 1:1.": "Rozměr papíru výkresu, zadaný v cm (59,4) nebo s jednotkou: 594 mm, 0,594 m. Nástrojem Měřit na liště výkresu odměříte vzdálenosti na něm 1:1.",
- "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.": "Klikněte dva body na výkrese: vzdálenost mezi nimi se zobrazí 1:1 v mm na papíře, i s vodorovným a svislým průmětem. Nic se nepřidá. Shift: vodorovně nebo svisle."
+ "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.": "Klikněte dva body na výkrese: vzdálenost mezi nimi se zobrazí 1:1 v mm na papíře, i s vodorovným a svislým průmětem. Nic se nepřidá. Shift: vodorovně nebo svisle.",
+ "main contour lines": "hlavní vrstevnice",
+ "contour lines": "vrstevnice",
+ "existing buildings (ZBGIS)": "stávající objekty (ZBGIS)",
+ "parcel boundaries (cadastral map)": "hranice parcel (katastrální mapa)",
+ "proposed building (outer walls with thermal insulation)": "navrhovaný objekt (obvodové stěny s tepelnou izolací)",
+ "outline of the roof": "obrys střechy",
+ "parcel number (cadastral map)": "parcelní číslo (katastrální mapa)",
+ "point coordinates in S-JTSK (Y, X)": "souřadnice bodu v S-JTSK (Y, X)",
+ "spot height in metres above sea level (Bpv)": "výšková kóta v m n. m. (Bpv)",
+ "spot height from ±0,000 (m)": "výšková kóta od ±0,000 (m)",
+ "Coordinate system S-JTSK, height system Bpv.": "Souřadnicový systém S-JTSK, výškový systém Bpv.",
+ "m above sea level Bpv": "m n. m. Bpv",
+ "The site plan's legend: what the site plan shows (the building, the roof's outline, the map's parcels, buildings and contours, paving, planting, spot heights, S-JTSK coordinates, the networks and symbols), each as drawn. Made and laid on the site plan's sheet if missing": "Legenda situace: co situace zobrazuje (objekt, obrys střechy, parcely, budovy a vrstevnice z mapy, zpevněné plochy, zeleň, výškové kóty, souřadnice S-JTSK, sítě a značky), každé tak, jak je nakresleno. Pokud chybí, vytvoří se a umístí na výkres situace",
+ "The project has no site plan yet: make it with the drawing set first.": "Projekt ještě nemá situaci: nejprve ji vytvořte přes Sadu výkresů.",
+ "Site plan legend made and laid on the site plan's sheet: move it where it belongs. Ctrl+Z to undo.": "Legenda situace vytvořena a umístěna na výkres situace: přesuňte ji na požadované místo. Ctrl+Z vrátí zpět.",
+ "The site plan legend is there already: its sheet is open.": "Legenda situace už existuje: její výkres je otevřen.",
+ "SITE AND MAP": "SITUACE A MAPOVÝ PODKLAD"
 }

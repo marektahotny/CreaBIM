@@ -226,6 +226,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "The site plan's networks (6.152–6.732, 8.021) and point symbols (hydrant, valve, manhole, gully, overflow, gas sniffer, outdoor lamps 6.120–6.580, the entrances to the building and the plot) after the map symbol tables. What is placed goes into the site plan's legend",
             ),
             act(
+                "site:legend",
+                "Site plan legend",
+                "file-text",
+                "The site plan's legend: what the site plan shows (the building, the roof's outline, the map's parcels, buildings and contours, paving, planting, spot heights, S-JTSK coordinates, the networks and symbols), each as drawn. Made and laid on the site plan's sheet if missing",
+            ),
+            act(
                 "site:coords",
                 "S-JTSK coordinates",
                 "crosshair",
