@@ -671,6 +671,9 @@ impl CreaBimApp {
                 Item::new("heat:source", "Heat source")
                     .icon("flame")
                     .hint("A hot water cylinder, a gas condensing boiler or a heat pump from the range: sized by the heat load, a heat pump by its bivalence point, then placed"),
+                Item::new("calc:expvessel", "Expansion vessel")
+                    .icon("gauge")
+                    .hint("The water in the heating (loops, pipes, radiators, heat source) and the membrane expansion vessel it needs, the heat source's built-in vessel checked (STN EN 12828, Annex D)"),
                 Item::new("pipe:CH", "Refrigerant set between heat pump units")
                     .icon("pipe")
                     .hint("One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does"),

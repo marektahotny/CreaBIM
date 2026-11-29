@@ -65,6 +65,8 @@ mod ductsui;
 mod earthworksui;
 #[path = "editui.rs"]
 mod editui;
+#[path = "expvesselui.rs"]
+mod expvesselui;
 #[path = "extractui.rs"]
 mod extractui;
 #[path = "fireparamsui.rs"]
@@ -501,6 +503,8 @@ pub struct CreaBimApp {
     parked: Option<parkui::Parked>,
     /// The radiators window, while it is open.
     radiators: Option<creabim_services::radiators::Settings>,
+    /// The expansion vessel window, while it is open.
+    exp_vessel: Option<creabim_services::expvessel::Settings>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -758,6 +762,7 @@ impl CreaBimApp {
             ufh_edge: None,
             parked: None,
             radiators: None,
+            exp_vessel: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -14872,6 +14877,7 @@ impl eframe::App for CreaBimApp {
         self.floor_heat_window(&ctx);
         self.ufh_edge_window(&ctx);
         self.radiators_window(&ctx);
+        self.exp_vessel_window(&ctx);
         self.cooling_window(&ctx);
         self.air_balance_window(&ctx);
         self.ducts_window(&ctx);

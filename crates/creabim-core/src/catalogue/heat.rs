@@ -678,6 +678,31 @@ pub fn of_key(key: &str) -> Option<(HeatKind, u32)> {
 /// connections, weights and sources, and of a heat pump's outputs those
 /// at A7/W35, A-7/W35 and A7/W55 only.
 pub fn legend_params(u: &HeatUnit) -> Vec<(String, String)> {
+    // a Midea indoor unit: its name and only the DHW cylinder volume,
+    // the electric backup heater and the expansion vessel (George
+    // 2026-11-29: lines 1, 3, 8 and 13 of its sheet)
+    if matches!(
+        u.kind,
+        HeatKind::HpIndoorMidea | HeatKind::HpIndoorMideaTank190 | HeatKind::HpIndoorMideaTank240
+    ) {
+        const KEPT: [&str; 3] = ["Objem zásobníka TV", "Elektrický dohrev", "Expanzná nádoba"];
+        return u
+            .params
+            .iter()
+            .filter(|(k, _)| KEPT.iter().any(|x| k.starts_with(x)))
+            .cloned()
+            .collect();
+    }
+    // a Midea outdoor unit: its name, the output at A-7/W35 and the
+    // refrigerant (George 2026-11-29: lines 1, 5 and 10 of its sheet)
+    if u.kind == HeatKind::HpOutdoorMidea {
+        return u
+            .params
+            .iter()
+            .filter(|(k, _)| k == "Tepelný výkon A-7/W35" || k.starts_with("Chladivo"))
+            .cloned()
+            .collect();
+    }
     const LEFT_OUT: [&str; 15] = [
         "Rozmer",
         "Hmotnosť",
@@ -1597,12 +1622,21 @@ mod tests {
                 assert_eq!(describe(kk, ss), describe(k, size), "{}", o.key);
             }
         }
-        let l = legend_params(&describe(HeatKind::HpOutdoorMidea, 8));
-        assert!(l.iter().any(|(k, _)| k == "Tepelný výkon A7/W35"), "{l:?}");
-        assert!(l.iter().any(|(k, _)| k.starts_with("SCOP")));
+        // a Midea outdoor unit: only lines 5 and 10
+        let l = legend_params(&describe(HeatKind::HpOutdoorMidea, 10));
+        let keys: Vec<&str> = l.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["Tepelný výkon A-7/W35", "Chladivo"], "{l:?}");
+        let l = legend_params(&describe(HeatKind::HpOutdoor, 9));
         assert!(!l
             .iter()
             .any(|(k, _)| k.starts_with("Rozmer") || k == "Tepelný výkon A2/W35"));
+        // a Midea indoor unit with its cylinder: only lines 3, 8 and 13
+        let l = legend_params(&describe(HeatKind::HpIndoorMideaTank190, 10));
+        let keys: Vec<&str> = l.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["Objem zásobníka TV", "Elektrický dohrev", "Expanzná nádoba"]
+        );
         let l = legend_params(&describe(HeatKind::Boiler, 25));
         assert!(l
             .iter()
