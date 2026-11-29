@@ -802,7 +802,13 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 [set.supply_c, set.supply_c - set.sigma_k],
             ),
         ] {
-            if !roles.values().any(|v| *v == c) {
+            let drawn = c == crate::mep::RADIATOR_PIPE
+                && !creabim_services::floorheat::radiator_ways(
+                    model,
+                    &crate::heatplan::design_of(model),
+                )
+                .is_empty();
+            if !drawn && !roles.values().any(|v| *v == c) {
                 continue;
             }
             for (k, (name, t)) in names.iter().zip(temps).enumerate() {

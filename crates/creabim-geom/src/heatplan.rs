@@ -8,13 +8,15 @@
 use crate::annotation::{Annotation, Shape, TextLook};
 use crate::plan::PlanItem;
 use creabim_core::{fixture, room, ElementId, ElementKind, Model};
-use creabim_services::{floorheat, heatloss};
+use creabim_services::{floorheat, heatloss, ufhroute};
 use glam::DVec2;
 
 /// The supply's and the return's colour.
 pub const SUPPLY: [f32; 3] = [0.84, 0.1, 0.1];
 pub const RETURN: [f32; 3] = [0.1, 0.3, 0.82];
 /// The edge of a heated field.
+/// The radiators' pipes from the manifold, green (the office's legend).
+pub const RADIATOR: [f32; 3] = [0.13, 0.8, 0.13];
 pub const FIELD: [f32; 3] = [0.98, 0.82, 0.05];
 /// The return's dash and gap, paper mm.
 pub const DASH: (f64, f64) = (4.0, 1.5);
@@ -149,6 +151,43 @@ fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f
     tidy(&out)
 }
 
+/// A radiator's supply and return, its way and its pipe's label.
+pub type RadiatorPipes = (
+    ElementId,
+    Vec<DVec2>,
+    Vec<DVec2>,
+    ufhroute::Route,
+    Option<String>,
+);
+
+/// The radiators' pipes on `level` from the manifold: each radiator's
+/// supply and return side by side along its way, square onto its two
+/// connections, and the way itself.
+pub fn radiator_pipes(model: &Model, level: ElementId) -> Vec<RadiatorPipes> {
+    let design = design_of(model);
+    let mut out = vec![];
+    for rw in floorheat::radiator_ways(model, &design) {
+        let on = matches!(model.get(rw.id).map(|e| &e.kind),
+            Some(ElementKind::Object(o)) if o.level == level);
+        if !on || rw.way.points.len() < 2 {
+            continue;
+        }
+        let pts = tidy(&rw.way.points);
+        if pts.len() < 2 {
+            continue;
+        }
+        // the supply on the side of its connection
+        let n = pts.len();
+        let u = (pts[n - 1] - pts[n - 2]).normalize_or_zero();
+        let left = u.perp_dot(rw.supply - rw.ret) > 0.0;
+        let d = if left { PITCH / 2.0 } else { -PITCH / 2.0 };
+        let sup = unspike(tidy(&square(&offset(&pts, d), rw.supply)));
+        let ret = unspike(tidy(&square(&offset(&pts, -d), rw.ret)));
+        out.push((rw.id, sup, ret, rw.way.clone(), rw.label.clone()));
+    }
+    out
+}
+
 /// How far `p` is from the segment `a`–`b`.
 fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
     let r = b - a;
@@ -236,6 +275,19 @@ fn band_items(out: &mut Vec<PlanItem>, id: ElementId, band: &[DVec2], mm: f64) {
 /// "iz" where it runs insulated through a room ("16x2,0iz"); none where
 /// no such pipe is within `tol` m.
 pub fn pipe_note(model: &Model, level: ElementId, p: DVec2, tol: f64) -> Option<String> {
+    // a radiator's pipe: its own size
+    for (_, sup, ret, _, label) in radiator_pipes(model, level) {
+        let hit = [&sup, &ret].iter().any(|q| {
+            q.windows(2).any(|w| {
+                let d = w[1] - w[0];
+                let t = ((p - w[0]).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                (w[0] + d * t).distance(p) <= tol
+            })
+        });
+        if hit {
+            return label;
+        }
+    }
     let design = design_of(model);
     let pipe = design.pipe.as_ref()?;
     let near = items(model, level, None, 0.05)
@@ -1407,6 +1459,19 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         strips(&mut out, *id, ret, RETURN, Some(DASH), mm);
     }
     drawn.extend(rets.iter().map(|r| (r.0, r.2.clone())));
+    // the radiators' supply and return from the manifold, green, side by
+    // side through the doorways to each radiator (George 2026-11-29)
+    for rw in radiator_pipes(model, level) {
+        strips(&mut out, rw.0, &rw.1, RADIATOR, None, mm);
+        strips(&mut out, rw.0, &rw.2, RADIATOR, Some(DASH), mm);
+        drawn.push((rw.0, rw.1));
+        drawn.push((rw.0, rw.2));
+        for ((id, f), wd) in rw.3.doors.iter().zip(&rw.3.sides).zip(&rw.3.widths) {
+            if !doorways.iter().any(|d| d.0 == *id) {
+                doorways.push((*id, *f, *wd));
+            }
+        }
+    }
     // each pipe through a doorway in its sleeve (George 2026-11-29): a
     // thin dashed rectangle round it, across the partition's thickness
     // and a little past each face
