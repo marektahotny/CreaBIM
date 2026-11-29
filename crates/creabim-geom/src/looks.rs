@@ -869,8 +869,21 @@ fn batt_stretch(polygon: &[DVec2], dir: DVec2, unit: f64) -> Vec<(DVec2, DVec2)>
         .sum::<f64>()
         .abs()
         / 2.0;
-    // a band's thickness: across the fill, or its mean width for an L
-    let band = (hi.y - lo.y).min(area / longest.max(1e-12));
+    // a band's thickness: across the fill, or its mean width for an L;
+    // a side of a wrap's frame (a trapezoid, its faces along the run)
+    // as thick as it is, its loops cut on the mitres
+    let faces = n == 4
+        && (0..n).any(|i| {
+            (local[i].y - lo.y).abs() < 1e-9 && (local[(i + 1) % n].y - lo.y).abs() < 1e-9
+        })
+        && (0..n).any(|i| {
+            (local[i].y - hi.y).abs() < 1e-9 && (local[(i + 1) % n].y - hi.y).abs() < 1e-9
+        });
+    let band = if faces {
+        hi.y - lo.y
+    } else {
+        (hi.y - lo.y).min(area / longest.max(1e-12))
+    };
     // a very thick fill (a whole roof's insulation in a patch) in rows of
     // at most 25 mm on paper
     let t = band / (band / (25.0 * unit)).ceil().max(1.0);
@@ -880,6 +893,14 @@ fn batt_stretch(polygon: &[DVec2], dir: DVec2, unit: f64) -> Vec<(DVec2, DVec2)>
     // loops about as far apart as the sample's (EPS 140, MW 160, 220 mm)
     let p = (t * 0.6).clamp(0.6 * unit, 3.0 * unit);
     let r = p / 2.0;
+    // a frame's side: its loops even about its middle, so the two
+    // mitred ends match
+    let x0 = if faces {
+        let mid = (lo.x + hi.x) / 2.0;
+        mid - (mid / p).floor() * p
+    } else {
+        0.0
+    };
     let at = |x: f64, y: f64| dir * x + nrm * y;
     let mut out = vec![];
     let push = |a: DVec2, b: DVec2, out: &mut Vec<(DVec2, DVec2)>| {
@@ -891,9 +912,9 @@ fn batt_stretch(polygon: &[DVec2], dir: DVec2, unit: f64) -> Vec<(DVec2, DVec2)>
     while y0 < hi.y - t * 0.5 {
         let top = y0 + t;
         let r = r.min(t / 2.0);
-        let mut k = ((lo.x - p) / p).floor() as i64;
-        while (k as f64) * p < hi.x + p {
-            let x = k as f64 * p;
+        let mut k = ((lo.x - p - x0) / p).floor() as i64;
+        while (k as f64) * p + x0 < hi.x + p {
+            let x = k as f64 * p + x0;
             // a half circle at the top round x, one at the bottom half a
             // pitch on, and the two straights between them, crossing
             let arc = |c: DVec2, from: f64| -> Vec<DVec2> {

@@ -637,6 +637,99 @@ type Grid = (i64, i64);
 /// overlap, when it is one loop: each edge split where another's corner
 /// lies on it, and the edges two of them share (run opposite ways)
 /// dropped. None when the parts do not make one simple outline.
+/// A wrap's insulation boards (rectangles round a core, the boards on two
+/// opposite faces running over the corners) as a picture frame: one
+/// trapezoid a side, mitred from each outer corner to the inner one.
+/// None when the boards are not such a clean ring (one cut away in part).
+fn wrap_frame(parts: &[&[DVec2]]) -> Option<Vec<Vec<DVec2>>> {
+    let n = parts.len();
+    let first = parts.first()?;
+    let dir = (0..first.len())
+        .map(|i| first[(i + 1) % first.len()] - first[i])
+        .max_by(|a, b| a.length().total_cmp(&b.length()))?
+        .normalize_or_zero();
+    if dir == DVec2::ZERO {
+        return None;
+    }
+    let nrm = dir.perp();
+    let to = |p: DVec2| DVec2::new(p.dot(dir), p.dot(nrm));
+    let from = |p: DVec2| dir * p.x + nrm * p.y;
+    let area = |p: &[DVec2]| -> f64 {
+        (0..p.len())
+            .map(|i| p[i].perp_dot(p[(i + 1) % p.len()]))
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let boxes: Vec<(DVec2, DVec2)> = parts
+        .iter()
+        .map(|p| {
+            p.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), q| {
+                (lo.min(to(*q)), hi.max(to(*q)))
+            })
+        })
+        .collect();
+    let lo = boxes.iter().fold(DVec2::MAX, |a, b| a.min(b.0));
+    let hi = boxes.iter().fold(DVec2::MIN, |a, b| a.max(b.1));
+    let eps = 1e-5 * (hi - lo).max_element().max(1e-3);
+    // each board a rectangle, on one face of the frame
+    let (mut bottom, mut right, mut top, mut left) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let close = |a: f64, b: f64| (a - b).abs() < eps;
+    for (k, (b0, b1)) in boxes.iter().enumerate() {
+        let w = *b1 - *b0;
+        if (area(parts[k]) - w.x * w.y).abs() > 1e-3 * w.x * w.y {
+            return None;
+        }
+        if close(b0.x, lo.x) && close(b1.x, hi.x) && close(b1.y, hi.y) && top == 0.0 {
+            top = w.y;
+        } else if close(b0.x, lo.x) && close(b1.x, hi.x) && close(b0.y, lo.y) && bottom == 0.0 {
+            bottom = w.y;
+        } else if close(b0.x, lo.x) && left == 0.0 {
+            left = w.x;
+        } else if close(b1.x, hi.x) && right == 0.0 {
+            right = w.x;
+        } else {
+            return None;
+        }
+    }
+    let (i0, i1) = (lo + DVec2::new(left, bottom), hi - DVec2::new(right, top));
+    if i0.x >= i1.x - eps || i0.y >= i1.y - eps {
+        return None;
+    }
+    // the boards make up the frame and nothing else: none cut away
+    let ring = (hi.x - lo.x) * (hi.y - lo.y) - (i1.x - i0.x) * (i1.y - i0.y);
+    let sum: f64 = parts.iter().map(|p| area(p)).sum();
+    if (sum - ring).abs() > 1e-3 * ring || n > 4 {
+        return None;
+    }
+    let (o00, o10, o11, o01) = (lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y));
+    let (n00, n10, n11, n01) = (i0, DVec2::new(i1.x, i0.y), i1, DVec2::new(i0.x, i1.y));
+    let mut out = vec![];
+    for (t, quad) in [
+        (bottom, [o00, o10, n10, n00]),
+        (right, [o10, o11, n11, n10]),
+        (top, [o11, o01, n01, n11]),
+        (left, [o01, o00, n00, n01]),
+    ] {
+        if t <= eps {
+            continue;
+        }
+        let mut q: Vec<DVec2> = vec![];
+        for p in quad {
+            if q.last().is_none_or(|l: &DVec2| l.distance(p) > eps) {
+                q.push(p);
+            }
+        }
+        if q.len() > 1 && q[0].distance(q[q.len() - 1]) <= eps {
+            q.pop();
+        }
+        if q.len() >= 3 {
+            out.push(q.into_iter().map(from).collect());
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn union_touching(parts: &[&[DVec2]], eps: f64) -> Option<Vec<DVec2>> {
     let area = |p: &[DVec2]| -> f64 {
         (0..p.len())
@@ -786,6 +879,49 @@ fn clean_up_pieces_with(
     // over a wall, the wall's top running into the wool) filled as one,
     // so its loops run on over the joints (George 2026-11-25)
     let mut filled = vec![false; polys.len()];
+    // a column's or beam's wrap: its insulation boards drawn as a picture
+    // frame, each side its own trapezoid mitred at the corners, so each
+    // side's loops run along it and meet the next side's on the
+    // diagonal (George 2026-11-29)
+    let mut hosts: Vec<(ElementId, Vec<usize>)> = vec![];
+    for (i, p) in polys.iter().enumerate() {
+        let Some(w) = model.get(p.id).and_then(creabim_core::wrap::piece_of) else {
+            continue;
+        };
+        if w.plaster || p.layer.is_some() {
+            continue;
+        }
+        match hosts.iter_mut().find(|(h, _)| *h == w.host) {
+            Some((_, g)) => g.push(i),
+            None => hosts.push((w.host, vec![i])),
+        }
+    }
+    for (_, group) in &hosts {
+        let hatch = polys[group[0]].hatch(model, section);
+        if group.len() < 2
+            || group
+                .iter()
+                .any(|&g| polys[g].hatch(model, section) != hatch || keys[g] != keys[group[0]])
+        {
+            continue;
+        }
+        let parts: Vec<&[DVec2]> = group.iter().map(|&g| &polys[g].points[..]).collect();
+        let Some(frame) = wrap_frame(&parts) else {
+            continue;
+        };
+        let p = &polys[group[0]];
+        for points in frame {
+            items.push(PlanItem::Fill {
+                id: p.id,
+                points,
+                hatch,
+                rgb: p.colour(model, section),
+            });
+        }
+        for &g in group {
+            filled[g] = true;
+        }
+    }
     for (i, p) in polys.iter().enumerate() {
         if filled[i] {
             continue;
@@ -4851,5 +4987,43 @@ mod tests {
         // two apart make no one outline
         let far = vec![p(5.0, 0.0), p(6.0, 0.0), p(6.0, 0.05), p(5.0, 0.05)];
         assert!(super::union_touching(&[&left, &far], 1e-5).is_none());
+    }
+}
+
+#[cfg(test)]
+mod wrap_frame_tests {
+    use super::*;
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<DVec2> {
+        vec![
+            DVec2::new(x0, y0),
+            DVec2::new(x1, y0),
+            DVec2::new(x1, y1),
+            DVec2::new(x0, y1),
+        ]
+    }
+
+    #[test]
+    fn a_wrapped_columns_boards_make_a_mitred_frame() {
+        // core 0..0,25, 100 front and back over the corners, 50 aside
+        let b = [
+            rect(-0.05, -0.1, 0.3, 0.0),
+            rect(-0.05, 0.25, 0.3, 0.35),
+            rect(0.25, 0.0, 0.3, 0.25),
+            rect(-0.05, 0.0, 0.0, 0.25),
+        ];
+        let parts: Vec<&[DVec2]> = b.iter().map(|p| &p[..]).collect();
+        let f = wrap_frame(&parts).unwrap();
+        assert_eq!(f.len(), 4);
+        assert!(f.iter().all(|q| q.len() == 4));
+        // a side's trapezoid reaches the outer corners
+        assert!(f.iter().any(
+            |q| q.iter().any(|p| p.distance(DVec2::new(-0.05, -0.1)) < 1e-9)
+                && q.iter().any(|p| p.distance(DVec2::new(0.0, 0.0)) < 1e-9)
+        ));
+        // one cut short: not a clean ring, left as it is
+        let short = [b[0].clone(), b[1].clone(), rect(0.25, 0.0, 0.3, 0.2)];
+        let parts: Vec<&[DVec2]> = short.iter().map(|p| &p[..]).collect();
+        assert!(wrap_frame(&parts).is_none());
     }
 }
