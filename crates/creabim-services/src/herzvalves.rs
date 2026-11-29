@@ -731,6 +731,8 @@ pub fn by_id(id: &str) -> Option<&'static HerzValve> {
 /// to DN 20 (STRÖMAX GM above), else the first of the kind.
 pub fn default_for(kind: &str, medium: &str, dn: u32) -> Option<&'static HerzValve> {
     let pick = match (kind, medium) {
+        // TS-98-V is in the program in DN 15 only: DN 10 takes TS-90-V
+        ("termostaticky", "ukur") if dn <= 10 => Some("HZ-TS90V"),
         ("termostaticky", "ukur") => Some("HZ-TS98V"),
         ("spiatocka", "ukur") => Some("HZ-RL5"),
         ("vyvazovaci", "ukur" | "chlad") if dn <= 20 => Some("HZ-STROMAX-MS"),
@@ -744,28 +746,18 @@ pub fn default_for(kind: &str, medium: &str, dn: u32) -> Option<&'static HerzVal
     })
 }
 
-/// The DN a valve joins a HERZ multilayer pipe of outside diameter
-/// `outer` with (HERZ adaptors: 16, 20 → ½", 26 → ¾", 32 → 1"...).
-pub fn dn_for(outer_mm: f64, inner_mm: f64) -> u32 {
-    const T: [(f64, u32); 10] = [
-        (14.0, 10),
-        (16.0, 15),
-        (18.0, 15),
-        (20.0, 15),
-        (26.0, 20),
-        (32.0, 25),
-        (40.0, 32),
-        (50.0, 40),
-        (63.0, 50),
-        (75.0, 65),
-    ];
-    if let Some(&(_, dn)) = T.iter().find(|(d, _)| (d - outer_mm).abs() < 0.6) {
-        return dn;
-    }
-    [10, 15, 20, 25, 32, 40, 50, 65, 80, 100]
+/// The DN of a valve on a pipe: the nominal size nearest the pipe's
+/// inner diameter (George 2026-11-29: the DN written is about the inner
+/// diameter, 16 × 2,0 → DN 10; steel ⅜" 12,5 → 10, Cu 15 × 1 → 15).
+pub fn dn_for(_outer_mm: f64, inner_mm: f64) -> u32 {
+    [10u32, 15, 20, 25, 32, 40, 50, 65, 80, 100]
         .into_iter()
-        .find(|&d| d as f64 >= inner_mm - 1.0)
-        .unwrap_or(100)
+        .min_by(|a, b| {
+            (*a as f64 - inner_mm)
+                .abs()
+                .total_cmp(&(*b as f64 - inner_mm).abs())
+        })
+        .unwrap_or(10)
 }
 
 impl HerzValve {
@@ -885,7 +877,9 @@ mod tests {
             default_for("vyvazovaci", "ukur", 32).unwrap().id,
             "HZ-STROMAX-4217GM"
         );
-        assert_eq!(dn_for(16.0, 12.0), 15);
+        assert_eq!(dn_for(16.0, 12.0), 10);
+        assert_eq!(dn_for(18.0, 14.0), 15);
+        assert_eq!(dn_for(15.0, 13.0), 15);
         assert_eq!(dn_for(26.0, 20.0), 20);
     }
 }

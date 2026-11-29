@@ -513,12 +513,6 @@ fn leaf_reach(
 
 /// A length in decimetres as the office writes it: 600 mm "6", 450 mm
 /// "4,5".
-fn dm(mm: u32) -> String {
-    let v = mm as f64 / 100.0;
-    let t = format!("{v:.1}").replace('.', ",");
-    t.strip_suffix(",0").map_or(t.clone(), str::to_string)
-}
-
 /// The mark a radiator's valve of `kind` has in its label and the
 /// legend: TRV the thermostatic valve, RV the return valve.
 pub fn radiator_valve_mark(kind: &str) -> Option<&'static str> {
@@ -588,9 +582,61 @@ pub fn radiator_valves(
     out
 }
 
-/// A radiator's label: "KORALUX LINEAR CLASSIC-M 5/12,2" (width/height,
-/// dm) and under it its valves "RV10 (10 Otv.) - TRV10 (1)", each its
-/// DN and in brackets its presetting, "Otv." where wide open.
+/// A radiator valve's short name in a label: "TS-90-V", "RL-5".
+pub fn valve_short(h: &creabim_services::herzvalves::HerzValve) -> &'static str {
+    match h.id {
+        "HZ-TS90V" => "TS-90-V",
+        "HZ-TS98V" => "TS-98-V",
+        "HZ-RL5" => "RL-5",
+        "HM-VEXACT2" => "V-exact II",
+        "HM-REGULUX" => "Regulux",
+        _ => h.id,
+    }
+}
+
+/// A presetting as the sample writes it: "2,0", "0,25".
+fn preset_text(p: &str) -> String {
+    match p.replace(',', ".").parse::<f64>() {
+        Ok(v) if (v - v.round()).abs() < 1e-9 => format!("{v:.1}").replace('.', ","),
+        _ => p.replace('.', ","),
+    }
+}
+
+/// A radiator's type code: "21VK/50 100" (KORADO RADIK VK: panels and
+/// convector sheets, VK, height and length in cm) or "KLCM/1220/500"
+/// (KORADO KORALUX LINEAR CLASSIC-M: height and width in mm), after the
+/// office's sample (George 2026-11-29).
+pub fn radiator_code(h: &creabim_core::catalogue::radiators::Heater) -> String {
+    use creabim_core::catalogue::radiators::Heater;
+    let cm = |mm: u32| format!("{}", mm as f64 / 10.0).replace('.', ",");
+    match h {
+        Heater::Panel(p) => format!("{}VK/{} {}", p.kind.number(), cm(p.height), cm(p.length)),
+        Heater::Towel(t) => format!("KLCM/{}/{}", t.height, t.length),
+    }
+}
+
+/// A radiator's design output, W: as the heating calculation wrote it,
+/// else the maker's output (KORADO's tables by its size) at the heating
+/// calculation's saved temperatures.
+pub fn radiator_output_w(model: &Model, id: ElementId) -> Option<f64> {
+    use creabim_services::heating;
+    creabim_core::results::of(model, id)
+        .into_iter()
+        .filter(|(s, _)| s.calc == "heating")
+        .flat_map(|(_, v)| v)
+        .find(|v| v.key == "power")
+        .and_then(|v| v.number())
+        .or_else(|| {
+            let s: heating::HeatSettings = creabim_core::results::settings_of(model, "heating")?;
+            heating::radiator_w(model, id, &s)
+        })
+        .filter(|w| *w > 0.0)
+}
+
+/// A radiator's label: its type code ("21VK/50 100") and under it each of
+/// its valves, its type, DN and presetting ("TS-98-V/10/3,0", "RL-5/10";
+/// a valve wide open has no presetting written), after the office's
+/// sample (George 2026-11-29).
 fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
     use creabim_core::catalogue::radiators::Heater;
     if !matches!(e.kind, ElementKind::Object(_)) {
@@ -599,42 +645,31 @@ fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
     let h = creabim_core::objects::type_of(model, e)
         .and_then(|t| t.catalogue.as_deref())
         .and_then(Heater::of_key)?;
-    let first = match h {
-        Heater::Panel(p) => format!(
-            "RADIK VK {} {}/{}",
-            p.kind.number(),
-            dm(p.length),
-            dm(p.height)
-        ),
-        Heater::Towel(t) => format!("KORALUX LINEAR CLASSIC-M {}/{}", dm(t.length), dm(t.height)),
-    };
-    let valves: Vec<String> = radiator_valves(model, e)
-        .into_iter()
-        .map(|(mark, dn, product, preset)| {
-            let dn = product.map_or(dn, |h| h.size_for(dn).dn);
-            match preset {
-                Some(p) => {
-                    let open = product.is_some_and(|h| {
-                        let pre = h.presets_of(h.size_for(dn));
-                        pre.iter()
-                            .max_by(|a, b| a.1.total_cmp(&b.1))
-                            .is_some_and(|m| m.0 == p)
-                    });
-                    if open {
-                        format!("{mark}{dn} ({p} Otv.)")
-                    } else {
-                        format!("{mark}{dn} ({p})")
-                    }
-                }
-                None => format!("{mark}{dn}"),
-            }
-        })
-        .collect();
-    Some(if valves.is_empty() {
-        first
-    } else {
-        format!("{first}\n{}", valves.join(" - "))
-    })
+    let mut rows = vec![];
+    if let Some(w) = radiator_output_w(model, e.id) {
+        rows.push(format!("{w:.0} W"));
+    }
+    rows.push(radiator_code(&h));
+    let mut valves = radiator_valves(model, e);
+    // the thermostatic valve first, then the return
+    valves.sort_by_key(|v| v.0 != "TRV");
+    for (mark, dn, product, preset) in valves {
+        let dn = product.map_or(dn, |h| h.size_for(dn).dn);
+        let name = product.map_or(mark, valve_short);
+        let open = |p: &str| {
+            product.is_some_and(|h| {
+                h.presets_of(h.size_for(dn))
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .is_some_and(|m| m.0 == p)
+            })
+        };
+        rows.push(match preset {
+            Some(p) if !open(&p) => format!("{name}/{dn}/{}", preset_text(&p)),
+            _ => format!("{name}/{dn}"),
+        });
+    }
+    Some(rows.join("\n"))
 }
 
 pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {

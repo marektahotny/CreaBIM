@@ -154,8 +154,14 @@ fn a_radiator_reads_its_kind_size_and_valves() {
         .insert(Element::new("RV", ElementKind::Valve(rv)));
     doc.commit(tx).unwrap();
     let (text, _) = tag_text(doc.model(), rid);
-    assert_eq!(
-        text, "KORALUX LINEAR CLASSIC-M 5/12,2\nRV15 (10 Otv.) - TRV15 (1)",
-        "{text}"
-    );
+    // the office's sample (George 2026-11-29): the type code, then each
+    // valve's type/DN/presetting, wide open written without one
+    assert_eq!(text, "KLCM/1220/500\nTS-90-V/10/1,0\nRL-5/10", "{text}");
+    // the legend explains them
+    let legend = creabim_geom::serviceslegend::equipment(doc.model(), None);
+    assert!(legend.iter().any(|r| r.0 == "KLCM/1220/500"), "{legend:?}");
+    assert!(legend
+        .iter()
+        .any(|r| r.1.contains("šírka vykurovacieho telesa (mm)")));
+    assert!(legend.iter().any(|r| r.0.starts_with("TS-90-V/10")));
 }

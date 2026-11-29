@@ -369,6 +369,39 @@ pub fn trade_room_tags(model: &crate::Model) -> Vec<crate::Element> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_towel_radiator_shows_in_the_architects_drawings_a_panel_does_not() {
+        use crate::catalogue::radiators::{Panel, PanelKind};
+        use crate::catalogue::towels::TowelRail;
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut put = |c: &crate::objects::CatalogueObject| {
+            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+            let e = crate::objects::instance(t, "R", level, glam::DVec2::new(1.0, 1.0), 0.0);
+            let id = e.id;
+            doc.commit(crate::Transaction::new("r").insert(e)).unwrap();
+            id
+        };
+        let towel = put(&TowelRail {
+            height: 1220,
+            length: 500,
+        }
+        .object());
+        let panel = put(&Panel {
+            kind: PanelKind::ALL[2],
+            height: 600,
+            length: 1000,
+        }
+        .object());
+        let m = doc.model();
+        assert_eq!(super::belongs_id(m, towel), super::Belongs::Plant);
+        assert_eq!(
+            super::belongs_id(m, panel),
+            super::Belongs::Trade(super::Trade::Heating)
+        );
+    }
+
     use super::*;
     use crate::{ElementKind, ViewKind};
 
@@ -651,6 +684,16 @@ pub fn belongs(model: &crate::Model, e: &crate::Element) -> Belongs {
                 return Belongs::Building;
             };
             if is_plant(t) {
+                return Belongs::Plant;
+            }
+            // a bathroom's towel radiator: the architect's drawings show it
+            // too, no other radiator (George 2026-11-29)
+            if matches!(
+                t.catalogue
+                    .as_deref()
+                    .and_then(crate::catalogue::radiators::Heater::of_key),
+                Some(crate::catalogue::radiators::Heater::Towel(_))
+            ) {
                 return Belongs::Plant;
             }
             let class = t.ifc.class.to_ascii_lowercase();

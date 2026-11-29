@@ -101,19 +101,90 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
             (lead, name)
         })
         .collect();
-    // the radiators' valves by the marks their labels use, TRV and RV
-    // (George 2026-11-28), each product once
+    // how a radiator's label reads, after the office's sample (George
+    // 2026-11-29): a code like the first in the drawing, and under it
+    // what each of its parts is; then each valve type the same way
     if matches!(trade, None | Some(Trade::Heating)) {
+        use creabim_core::catalogue::radiators::Heater;
+        let mut panel: Option<String> = None;
+        let mut towel: Option<String> = None;
+        let mut first_w: Option<f64> = None;
+        let mut valves: Vec<(String, &'static str, String)> = vec![];
         for e in model.iter() {
-            for (mark, dn, product, _) in crate::annotate::radiator_valves(model, e) {
-                let name = match product {
-                    Some(h) => format!("{} ({})", h.name, h.size_for(dn).code),
-                    None => format!("{mark} DN {dn}"),
-                };
-                if !out.iter().any(|o| o.0 == mark && o.1 == name) {
-                    out.push((mark.to_string(), name));
-                }
+            let Some(h) = creabim_core::objects::type_of(model, e)
+                .and_then(|t| t.catalogue.as_deref())
+                .and_then(Heater::of_key)
+            else {
+                continue;
+            };
+            if first_w.is_none() {
+                first_w = crate::annotate::radiator_output_w(model, e.id);
             }
+            let code = crate::annotate::radiator_code(&h);
+            match h {
+                Heater::Panel(_) => panel.get_or_insert(code),
+                Heater::Towel(_) => towel.get_or_insert(code),
+            };
+            for (mark, dn, product, preset) in crate::annotate::radiator_valves(model, e) {
+                let Some(h) = product else { continue };
+                if valves
+                    .iter()
+                    .any(|v| v.0.starts_with(crate::annotate::valve_short(h)))
+                {
+                    continue;
+                }
+                let dn = h.size_for(dn).dn;
+                let short = crate::annotate::valve_short(h);
+                let example = match (mark, preset) {
+                    ("TRV", Some(p)) => format!("{short}/{dn}/{}", p.replace('.', ",")),
+                    _ => format!("{short}/{dn}"),
+                };
+                valves.push((example, mark, h.name.to_string()));
+            }
+        }
+        if let Some(w) = first_w {
+            out.push((
+                format!("{w:.0} W"),
+                "výpočtový tepelný výkon vykurovacieho telesa".into(),
+            ));
+        }
+        let mut block = |code: String, title: String, parts: &[&str]| {
+            out.push((code, title));
+            for p in parts {
+                out.push((String::new(), format!("– {p}")));
+            }
+        };
+        if let Some(c) = panel {
+            block(
+                c,
+                "doskové vykurovacie teleso KORADO RADIK VK".into(),
+                &[
+                    "počet základných vykurovacích plôch",
+                    "počet prídavných vykurovacích plôch",
+                    "spôsob pripojenia vykurovacieho telesa – ventil kompakt, spodné pravé",
+                    "výška vykurovacieho telesa (cm)",
+                    "dĺžka vykurovacieho telesa (cm)",
+                ],
+            );
+        }
+        if let Some(c) = towel {
+            block(
+                c,
+                "rúrkové vykurovacie teleso KORADO KORALUX".into(),
+                &[
+                    "typ vykurovacieho telesa – KORALUX LINEAR CLASSIC-M",
+                    "výška vykurovacieho telesa (mm)",
+                    "šírka vykurovacieho telesa (mm)",
+                ],
+            );
+        }
+        valves.sort_by_key(|v| v.1 != "TRV");
+        for (example, mark, name) in valves {
+            let mut parts = vec!["dimenzia tvarovky – DN (mm)"];
+            if mark == "TRV" || example.matches('/').count() > 1 {
+                parts.push("nastavenie ventilu");
+            }
+            block(example, name, &parts);
         }
     }
     out
