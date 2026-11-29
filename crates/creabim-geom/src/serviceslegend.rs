@@ -6,7 +6,7 @@
 
 use crate::joinerylist::wrap;
 use crate::paper::Anchor;
-use crate::plan::{PlanItem, PlanView};
+use crate::plan::{Pen, PlanItem, PlanView};
 use creabim_core::mep::{SystemDef, SYSTEMS};
 use creabim_core::viewmodes::Trade;
 use creabim_core::words::tr;
