@@ -33,11 +33,18 @@ pub enum Problem {
     GasGap { other: ElementId, gap: f64 },
     /// It passes from one fire zone into another.
     FireZone { from: String, to: String },
-    /// A water service pipe in the ground `depth` m under it (to its
-    /// top), less than `least` (TP BVS čl. VI.2i).
-    ServiceDepth { depth: f64, least: f64 },
-    /// A water service pipe falling `fall` (m per m), less than `least`
-    /// (TP BVS čl. VI.2g).
+    /// A water pipe in the ground `depth` m under it (to its top), less
+    /// than `least`, the frost-free depth: on the service connection TP
+    /// BVS čl. VI.2i, on the site pipe behind the meter (`connection`
+    /// false) George's rule (2026-11-29: "hĺbku treba kontrolovať, to je
+    /// nezamŕzna hĺbka").
+    ServiceDepth {
+        depth: f64,
+        least: f64,
+        connection: bool,
+    },
+    /// A water service connection falling `fall` (m per m), less than
+    /// `least` (TP BVS čl. VI.2g; not the site pipe behind the meter).
     ServiceFall { fall: f64, least: f64 },
 }
 

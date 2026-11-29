@@ -49,6 +49,7 @@ pub mod radiators;
 pub mod recuperation;
 pub mod sanitary;
 pub mod servicecheck;
+pub mod servicepart;
 pub mod settings;
 mod sizing;
 pub mod storm;
