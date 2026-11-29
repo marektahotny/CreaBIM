@@ -195,6 +195,15 @@ impl Joining {
         if member(a) && member(b) && tenoned(a) != tenoned(b) {
             return tenoned(a);
         }
+        if let Some(w) = creabim_core::joins::bearing_over_wrap(
+            model,
+            a.id,
+            a.layer.map(|l| l.priority),
+            b.id,
+            b.layer.map(|l| l.priority),
+        ) {
+            return w;
+        }
         let strength = |p: &CutPiece| {
             (
                 std::cmp::Reverse(p.layer.map_or(1, |l| l.priority)),

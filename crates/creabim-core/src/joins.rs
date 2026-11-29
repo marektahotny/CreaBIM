@@ -277,6 +277,37 @@ pub fn joinable(kind: &ElementKind) -> bool {
     )
 }
 
+/// Where a column's or beam's wrap (its insulation or render board, see
+/// [`crate::wrap`]) meets a load-bearing beam (a lintel) or slab, the
+/// bearing part runs through and the wrap stops at it (George 2026-11-29:
+/// a column's insulation ran up through its RC lintel). `a_layer` and
+/// `b_layer` are the join priorities of the layers met (None: the whole
+/// element). Some(true) when `a` cuts `b`, Some(false) when `b` cuts `a`,
+/// None when this rule says nothing.
+pub fn bearing_over_wrap(
+    model: &Model,
+    a: ElementId,
+    a_layer: Option<u8>,
+    b: ElementId,
+    b_layer: Option<u8>,
+) -> Option<bool> {
+    let wrap = |id: ElementId| model.get(id).and_then(crate::wrap::piece_of).is_some();
+    let bearing = |id: ElementId, layer: Option<u8>| {
+        layer.is_none_or(|p| p <= 1)
+            && model.get(id).is_some_and(|e| {
+                crate::wrap::piece_of(e).is_none()
+                    && matches!(e.kind, ElementKind::Beam(_) | ElementKind::Slab(_))
+            })
+    };
+    if wrap(b) && bearing(a, a_layer) {
+        Some(true)
+    } else if wrap(a) && bearing(b, b_layer) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Of `a` and `b`, the one that runs through where their layers are as
 /// strong and no rule says otherwise: the higher kind, then the one drawn
 /// first.
