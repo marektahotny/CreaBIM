@@ -109,12 +109,9 @@ pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
 }
 
 /// The pipe `pipe` leaving the manifold at `at` towards `next`, pulled
-/// in to `squeeze` of its offset there and kept so through its first
-/// turn (George 2026-11-29: at the outlets' pitch up to the first turn,
-/// not spread out just past the manifold), then across to its place in
-/// the bundle, the outermost first so that none crosses another;
-/// `half_w` the bundle's half width.
-fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f64) -> Vec<DVec2> {
+/// in to `squeeze` of its offset there up to its first turn, where it
+/// turns straight onto its place in the bundle (George 2026-11-29).
+fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64) -> Vec<DVec2> {
     let (Some(next), true) = (next, pipe.len() >= 3) else {
         return pipe.to_vec();
     };
@@ -128,25 +125,17 @@ fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f
     if v == DVec2::ZERO || u.perp_dot(v).abs() < 0.5 {
         return pipe.to_vec();
     }
-    // its offset `o` on both stretches pulled in to `o · squeeze`: the
-    // start, and the turn where the two moved lines meet
-    let dd = o * (squeeze - 1.0);
-    let lat2 = v.perp();
-    let k = lat + u * ((lat2 - lat).perp_dot(v) / u.perp_dot(v));
-    let s0 = pipe[0] + lat * dd;
-    let c = pipe[1] + k * dd;
-    // on past the turn to a place measured from the way's own turn, the
-    // pipes farthest out from the middle first, then across to its place
-    // in the bundle (none crosses another)
-    let corner = pipe[1] - k * o;
-    let base = half_w * squeeze * k.dot(v).abs() + 0.03;
-    let at_v = corner.dot(v) + base + (half_w - o.abs()).max(0.0) / PITCH * 0.012;
-    if at_v > pipe[2].dot(v) - 0.02 || at_v < c.dot(v) {
+    // its start and first stretch pulled in to `o · squeeze`, straight on
+    // to where its second stretch runs and turned there (George
+    // 2026-11-29: turned at once, no short piece at the manifold's pitch
+    // and then spread out)
+    let s0 = pipe[0] + lat * (o * (squeeze - 1.0));
+    let t = (pipe[1] - s0).perp_dot(v) / u.perp_dot(v);
+    let c = s0 + u * t;
+    if t <= 0.0 || (c - pipe[1]).dot(v) >= pipe[1].distance(pipe[2]) {
         return pipe.to_vec();
     }
-    let e = at_v - c.dot(v);
-    let back = c + v * e - lat2 * dd;
-    let mut out = vec![s0, c, c + v * e, back];
+    let mut out = vec![s0, c];
     out.extend_from_slice(&pipe[2..]);
     tidy(&out)
 }
@@ -930,7 +919,6 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         let pitch = set.range.map_or(50.0, |r| r.pitch_mm()) / 1000.0;
         (pitch / 2.0 / PITCH).min(1.0)
     };
-    let half_w = slots as f64 / 2.0 * PITCH;
     let slot_of = |room: ElementId, j: usize| {
         order
             .iter()
@@ -1236,8 +1224,8 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             // into the manifold close together, at its outlets' pitch,
             // then spread out to the bundle's (George 2026-11-29)
             let (sup, ret) = (
-                dense(&sup, w.points[0], w.points.get(1).copied(), squeeze, half_w),
-                dense(&ret, w.points[0], w.points.get(1).copied(), squeeze, half_w),
+                dense(&sup, w.points[0], w.points.get(1).copied(), squeeze),
+                dense(&ret, w.points[0], w.points.get(1).copied(), squeeze),
             );
             // the outlet's number at the manifold, between its two pipes
             if let (Some(p), Some(q)) = (sup.first(), ret.first()) {
@@ -1461,7 +1449,46 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
     drawn.extend(rets.iter().map(|r| (r.0, r.2.clone())));
     // the radiators' supply and return from the manifold, green, side by
     // side through the doorways to each radiator (George 2026-11-29)
-    for rw in radiator_pipes(model, level) {
+    // their outlets on the manifold after the loops' (the numbers go on),
+    // straight out of them like the loops' pipes, then to their way
+    let pitch = squeeze * 2.0 * PITCH;
+    let first = outlets.iter().min_by_key(|o| o.2).map(|o| o.1);
+    let last = outlets.iter().max_by_key(|o| o.2).map(|o| o.1);
+    let mut k_rad = 0usize;
+    for mut rw in radiator_pipes(model, level) {
+        if let (Some(f), Some(l), true) = (first, last, rw.3.points.len() >= 2) {
+            let u = (rw.3.points[1] - rw.3.points[0]).normalize_or_zero();
+            let along = (l - f).normalize_or_zero();
+            let along = if along == DVec2::ZERO {
+                u.perp()
+            } else {
+                along
+            };
+            let mid = l + along * (pitch * (k_rad + 1) as f64);
+            k_rad += 1;
+            // the supply on the side the supply comes in on
+            let side = |q: &[DVec2]| q.first().map_or(0.0, |a| (*a - mid).dot(along));
+            let (ds, dr) = if side(&rw.1) < side(&rw.2) {
+                (-pitch / 4.0, pitch / 4.0)
+            } else {
+                (pitch / 4.0, -pitch / 4.0)
+            };
+            for (q, d) in [(&mut rw.1, ds), (&mut rw.2, dr)] {
+                if q.len() < 2 {
+                    continue;
+                }
+                let s0 = mid + along * d - u * (mid - q[0]).dot(u);
+                let corner = s0 + u * (q[1] - s0).dot(u);
+                let mut p = vec![s0, corner];
+                p.extend_from_slice(&q[1..]);
+                *q = unspike(tidy(&p));
+            }
+            outlets.push((
+                rw.0,
+                mid,
+                outlets.iter().map(|o| o.2).max().unwrap_or(0) + 1,
+            ));
+        }
         strips(&mut out, rw.0, &rw.1, RADIATOR, None, mm);
         strips(&mut out, rw.0, &rw.2, RADIATOR, Some(DASH), mm);
         drawn.push((rw.0, rw.1));
