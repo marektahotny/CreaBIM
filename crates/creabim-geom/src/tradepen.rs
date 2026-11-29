@@ -302,7 +302,9 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
                     let mut c = base(h.id, Through::Footing, lvl, at, true);
                     c.along = u * fd.length();
                     c.dir = fd.normalize();
-                    c.sill = at.z - size[1] / 2.0 - elev(lvl);
+                    // its bottom from ±0,000, as the foundation drawing
+                    // gives heights
+                    c.sill = at.z - size[1] / 2.0;
                     out.push(c);
                 }
                 ElementKind::Roof(r) => {
@@ -517,13 +519,17 @@ fn shown(
             })
         }
         Through::Footing => {
-            // in the foundation plan: across the strip, cut and crossed
-            if !structural || c.host_level != level {
-                return None;
-            }
+            // in the foundation plan, whose cut passes through the
+            // footings (or just over them): across the strip, cut and
+            // crossed
             let Some(ElementKind::Footing(f)) = model.get(c.host).map(|h| &h.kind) else {
                 return None;
             };
+            let cut = here + cut_height;
+            let top = f.top(model);
+            if cut < top - f.thickness - 1e-6 || cut > top + 0.5 {
+                return None;
+            }
             let n = c.dir.perp();
             let half = f.width / 2.0;
             let (s0, _) = f.line(model);
@@ -1155,9 +1161,9 @@ mod tests {
         assert_eq!(c[0].through, Through::Footing);
         // D32 with 20 mm clearance: a Ø60 hole, its bottom at -1 030
         assert_eq!(c[0].label(), "P Ø60 ZTI sp. -1 030 chránička");
-        // in the structural (foundation) plan only
-        let texts = |structural| {
-            plan_items(&m, ElementId::new(), l, 1.2, 0.05, structural)
+        // in the foundation plan, cut through the footings, only
+        let texts = |cut| {
+            plan_items(&m, ElementId::new(), l, cut, 0.05, true)
                 .into_iter()
                 .filter_map(|i| match i {
                     PlanItem::Tag { text, .. } => Some(text),
@@ -1165,8 +1171,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(texts(true), ["P Ø60 ZTI sp. -1 030 chránička"]);
-        assert!(texts(false).is_empty());
+        assert_eq!(texts(-1.0), ["P Ø60 ZTI sp. -1 030 chránička"]);
+        assert!(texts(1.2).is_empty());
     }
 
     #[test]
