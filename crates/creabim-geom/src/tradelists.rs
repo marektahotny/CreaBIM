@@ -51,6 +51,9 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
     } else {
         vec![]
     };
+    // the water pipe in the ground: the service connection apart from
+    // the site pipe behind the meter (TP BVS čl. I.3, I.9)
+    let parts = creabim_services::servicepart::parts(model);
     for s in SYSTEMS {
         if trade.is_some_and(|t| !t.shows(s.kind) || s.kind == creabim_core::mep::SystemKind::Other)
         {
@@ -64,7 +67,10 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
             match &e.kind {
                 ElementKind::Pipe(p) if p.system == s.code => {
                     let t = creabim_services::pipe_types::by_id(&p.pipe_type);
-                    let name = t.map_or(p.pipe_type.clone(), |t| t.name.clone());
+                    let mut name = t.map_or(p.pipe_type.clone(), |t| t.name.clone());
+                    if let Some(part) = parts.get(&e.id) {
+                        name = format!("{name} – {}", tr(part.name()));
+                    }
                     let size = t.map_or_else(
                         || format!("{:.0}", p.nominal_mm),
                         |t| t.size_label(p.nominal_mm, p.height_mm),

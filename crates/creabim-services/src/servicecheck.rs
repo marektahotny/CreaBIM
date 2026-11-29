@@ -12,7 +12,10 @@
 //!   steeply (into the house, into the shaft) are left out.
 //!
 //! The pipes checked are those of a type laid in the ground
-//! ([`crate::pipe_types::PipeType::in_ground`]).
+//! ([`crate::pipe_types::PipeType::in_ground`]). TP BVS holds for the
+//! service connection only, the public main to the meter (George
+//! 2026-11-29); behind the meter, the site pipe to the house is checked
+//! for the frost-free depth alone ([`crate::servicepart`]).
 
 use crate::pipe_types;
 use creabim_core::mep::Pipe;
@@ -69,6 +72,7 @@ fn under_slab(model: &Model, p: DVec2, z: f64) -> bool {
 /// Where the service pipes are too shallow or too flat.
 pub fn check(model: &Model) -> Vec<Clash> {
     let mut out = vec![];
+    let parts = crate::servicepart::parts(model);
     for e in model.iter() {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
@@ -83,9 +87,10 @@ pub fn check(model: &Model) -> Vec<Clash> {
         if run < 1e-3 || rise / run > STEEP {
             continue;
         }
-        // 1) the fall
+        let connection = parts.get(&e.id).copied() != Some(crate::servicepart::ServicePart::Site);
+        // 1) the fall, the service connection's only
         let fall = rise / run;
-        if fall < LEAST_FALL - 1e-9 {
+        if connection && fall < LEAST_FALL - 1e-9 {
             out.push(Clash {
                 pipe: e.id,
                 problem: Problem::ServiceFall {
@@ -110,6 +115,7 @@ pub fn check(model: &Model) -> Vec<Clash> {
                     problem: Problem::ServiceDepth {
                         depth,
                         least: LEAST_DEPTH,
+                        connection,
                     },
                     at: q,
                 });

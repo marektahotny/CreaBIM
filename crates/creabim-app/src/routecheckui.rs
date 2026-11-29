@@ -106,17 +106,28 @@ impl CreaBimApp {
                                     name(c.pipe),
                                     t("passes into another fire zone: fire-stop it, a duct with a fire damper")
                                 ),
-                                Problem::ServiceDepth { depth, least } => format!(
-                                    "{}: {} {} m ({} {} m, TP BVS čl. VI.2i)",
+                                Problem::ServiceDepth {
+                                    depth,
+                                    least,
+                                    connection,
+                                } => format!(
+                                    "{} – {}: {} {} m ({} {} m{})",
                                     name(c.pipe),
+                                    t(if *connection {
+                                        "water service connection"
+                                    } else {
+                                        "site water pipe behind the meter"
+                                    }),
                                     t("lies under the ground only"),
                                     crate::i18n::num(*depth, 2),
                                     t("at least, else insulated against frost:"),
-                                    crate::i18n::num(*least, 2)
+                                    crate::i18n::num(*least, 2),
+                                    if *connection { ", TP BVS čl. VI.2i" } else { "" }
                                 ),
                                 Problem::ServiceFall { fall, least } => format!(
-                                    "{}: {} {} ‰ ({} {} ‰, TP BVS čl. VI.2g)",
+                                    "{} – {}: {} {} ‰ ({} {} ‰, TP BVS čl. VI.2g)",
                                     name(c.pipe),
+                                    t("water service connection"),
                                     t("falls only"),
                                     crate::i18n::num(fall * 1000.0, 1),
                                     t("more than"),
