@@ -9999,16 +9999,7 @@ crate::props::row(ui, "File names", |ui| {
         let typed = crate::units::parse(text.trim()).filter(|d| *d > 1e-3);
         let click = std::mem::take(&mut self.plan.stretch_click);
         if let Some(st) = self.plan.stretch.as_mut() {
-            if st.typed != typed {
-                st.typed = typed;
-                // the typed distance shows at once; cleared, the pointer's
-                let d = typed.or(st.live);
-                if let Some(d) = d {
-                    if let Err(why) = st.preview(&mut self.doc, d) {
-                        self.status = why;
-                    }
-                }
-            }
+            st.typed = typed;
         }
         let finish = if go || click { typed.or(live) } else { None };
         if let Some(d) = finish {
@@ -10016,9 +10007,7 @@ crate::props::row(ui, "File names", |ui| {
                 self.status = st.finish(&mut self.doc, d);
             }
         } else if cancel || !open {
-            if let Some(mut st) = self.plan.stretch.take() {
-                st.cancel(&mut self.doc);
-            }
+            self.plan.stretch = None;
             self.status = "Scale by two points cancelled.".into();
         }
         if self.plan.stretch.is_none() {
