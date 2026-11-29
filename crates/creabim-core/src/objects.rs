@@ -860,6 +860,20 @@ pub struct Object {
     /// 2026-11-28): the loops' supplies and returns run along it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route: Vec<DVec2>,
+    /// The plans a site object (a water meter shaft, a chamber, a meter
+    /// pillar, a soakaway…) is drawn in, chosen in its properties
+    /// (George 2026-11-29); none: the site plans and the plumbing
+    /// foundation plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawings: Option<Vec<ElementId>>,
+    /// A site object's network, where not its type's (a chamber on the
+    /// storm sewer): its colour (George 2026-11-29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<crate::utility::NetKind>,
+    /// A site object already there: drawn thin, a proposed one heavy
+    /// (George 2026-11-29).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -876,6 +890,9 @@ impl Object {
             mark: None,
             own: None,
             route: vec![],
+            drawings: None,
+            net: None,
+            existing: false,
         }
     }
 

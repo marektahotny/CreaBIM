@@ -65,6 +65,8 @@ mod ductsui;
 mod earthworksui;
 #[path = "editui.rs"]
 mod editui;
+#[path = "expvesselui.rs"]
+mod expvesselui;
 #[path = "extractui.rs"]
 mod extractui;
 #[path = "fireparamsui.rs"]
@@ -501,6 +503,8 @@ pub struct CreaBimApp {
     parked: Option<parkui::Parked>,
     /// The radiators window, while it is open.
     radiators: Option<creabim_services::radiators::Settings>,
+    /// The expansion vessel window, while it is open.
+    exp_vessel: Option<creabim_services::expvessel::Settings>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -758,6 +762,7 @@ impl CreaBimApp {
             ufh_edge: None,
             parked: None,
             radiators: None,
+            exp_vessel: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -9999,16 +10004,7 @@ crate::props::row(ui, "File names", |ui| {
         let typed = crate::units::parse(text.trim()).filter(|d| *d > 1e-3);
         let click = std::mem::take(&mut self.plan.stretch_click);
         if let Some(st) = self.plan.stretch.as_mut() {
-            if st.typed != typed {
-                st.typed = typed;
-                // the typed distance shows at once; cleared, the pointer's
-                let d = typed.or(st.live);
-                if let Some(d) = d {
-                    if let Err(why) = st.preview(&mut self.doc, d) {
-                        self.status = why;
-                    }
-                }
-            }
+            st.typed = typed;
         }
         let finish = if go || click { typed.or(live) } else { None };
         if let Some(d) = finish {
@@ -10016,9 +10012,7 @@ crate::props::row(ui, "File names", |ui| {
                 self.status = st.finish(&mut self.doc, d);
             }
         } else if cancel || !open {
-            if let Some(mut st) = self.plan.stretch.take() {
-                st.cancel(&mut self.doc);
-            }
+            self.plan.stretch = None;
             self.status = "Scale by two points cancelled.".into();
         }
         if self.plan.stretch.is_none() {
@@ -12659,6 +12653,10 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(l) = objectsui::length_field(ui, self.doc.model(), &e, o) {
                         label = l;
                     }
+                    // a site object: which plans draw it (George 2026-11-29)
+                    if let Some(l) = objectsui::drawings_field(ui, self.doc.model(), &e, o) {
+                        label = l;
+                    }
                     object_type = true;
                     objectsui::connector_rows(ui, self.doc.model(), &e);
                 }
@@ -14879,6 +14877,7 @@ impl eframe::App for CreaBimApp {
         self.floor_heat_window(&ctx);
         self.ufh_edge_window(&ctx);
         self.radiators_window(&ctx);
+        self.exp_vessel_window(&ctx);
         self.cooling_window(&ctx);
         self.air_balance_window(&ctx);
         self.ducts_window(&ctx);

@@ -3718,9 +3718,7 @@ fn show_pane(
         && (response.secondary_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
     {
         state.calibrate = None;
-        if let Some(mut st) = state.stretch.take() {
-            st.cancel(doc);
-        }
+        state.stretch = None;
         state.status = Some("Scale by two points cancelled.".into());
         return None;
     }
@@ -3866,12 +3864,13 @@ fn show_pane(
                 egui::FontId::proportional(13.0),
                 accent,
             );
-            // a distance typed shows instead of the pointer's
-            if st.typed.is_none() {
-                if let Err(why) = st.preview(doc, d) {
-                    state.status = Some(why);
-                }
-            }
+        }
+        // only its outline follows; the picture is drawn again once, at
+        // the click or Enter (George, 2026-11-29: redrawing it every
+        // frame was too slow)
+        if let Some(o) = st.typed.or(st.live).and_then(|d| st.outline(d)) {
+            let pts: Vec<Pos2> = o.iter().map(|p| xf.to_screen(*p)).collect();
+            painter.add(egui::Shape::closed_line(pts, Stroke::new(1.5, accent)));
         }
         if response.clicked() && hover_world.is_some() {
             state.stretch_click = true;
@@ -6923,7 +6922,7 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             };
             let r = out.entry(e.id).or_default();
             if r.colour.is_none() {
-                let [a, b, d] = creabim_geom::mep::color(p);
+                let [a, b, d] = creabim_geom::mep::color_in(model, e.id, p);
                 r.colour = Some(Color32::from_rgb(
                     (a * 255.0) as u8,
                     (b * 255.0) as u8,
@@ -7005,6 +7004,27 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
         if r.proj == 1.0 {
             r.proj = (weight / w.projection.max(1e-6)) as f32;
         }
+    }
+    // what stands on the plot (a water meter shaft, a chamber, a meter
+    // pillar…): its network's colour, heavy where proposed, thin where
+    // existing, in every drawing that shows it (George 2026-11-29)
+    for e in model.iter() {
+        if !creabim_geom::siteobjects::is_site_object(model, e) {
+            continue;
+        }
+        let r = out.entry(e.id).or_default();
+        if let Some(k) = creabim_geom::siteobjects::network(model, e) {
+            let [a, b, d] = k.rgb().map(|c| c + (1.0 - c) * 0.3);
+            r.colour = Some(Color32::from_rgb(
+                (a * 255.0) as u8,
+                (b * 255.0) as u8,
+                (d * 255.0) as u8,
+            ));
+        }
+        r.thin = false;
+        r.fade = 0.0;
+        r.dashed = false;
+        r.proj = (creabim_geom::siteobjects::weight(e) / w.projection.max(1e-6)) as f32;
     }
     out
 }

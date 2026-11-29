@@ -4,7 +4,9 @@
 use crate::paper::{self, Anchor, Canvas, PaperMap, PdfWriter, Stroke, SvgCanvas};
 use crate::section::{view_drawing, Drawing};
 use creabim_core::titleblock::{fill_fields, TextAlign, TitleItem};
-use creabim_core::{ElementId, ElementKind, Model, Sheet, SheetTemplate, View, Viewport};
+use creabim_core::{
+    ElementId, ElementKind, Model, ScheduleCategory, Sheet, SheetTemplate, View, ViewKind, Viewport,
+};
 use glam::DVec2;
 use std::collections::BTreeMap;
 
@@ -229,6 +231,34 @@ pub fn top_left_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 
 
 /// How far a list sits in from the frame, mm.
 pub const LIST_INSET: f64 = 3.0;
+
+/// Where a site plan's legend `legend` goes on `sheet`: over the area
+/// data and the identification beside the plan, its left edge on theirs,
+/// its top under the frame (George's C00_SIT_001); where the sheet has
+/// none of those, the first free spot.
+pub fn legend_spot(model: &Model, sheet: ElementId, legend: ElementId) -> DVec2 {
+    let Some(s) = sheet_of(model, sheet) else {
+        return DVec2::ZERO;
+    };
+    let tables: Vec<(DVec2, DVec2)> = placed_views(model, sheet, &mut |v| view_drawing(model, v))
+        .iter()
+        .filter(|p| {
+            matches!(view_of(model, p.view).map(|v| &v.kind),
+                Some(ViewKind::Schedule { category, .. })
+                    if matches!(category, ScheduleCategory::BuildingFigures | ScheduleCategory::Identification))
+        })
+        .map(|p| p.bounds)
+        .collect();
+    let (Some(left), Some(v), Some((lo, hi))) = (
+        tables.iter().map(|b| b.0.x).reduce(f64::min),
+        view_of(model, legend),
+        crate::turn::paper_drawing(model, legend).and_then(|d| d.bounds()),
+    ) else {
+        return free_spot(model, sheet, legend);
+    };
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    DVec2::new(left + half.x, s.height - MARGIN - 8.0 - half.y)
+}
 
 /// A spot on the sheet where `view` fits without covering the views
 /// already there or the title block; the middle of the sheet if none does.

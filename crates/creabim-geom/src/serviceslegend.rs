@@ -58,8 +58,10 @@ pub fn systems(model: &Model) -> Vec<(&'static SystemDef, Vec<String>)> {
 pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     use creabim_core::objects::{self, ObjectCategory};
     let marks = creabim_core::marks::object_marks(model);
-    // (type, how many)
-    let mut found: Vec<(ElementId, usize)> = vec![];
+    // (type, its mark as the plan shows it, how many): a mark typed on
+    // a placed object wins over its type's, as its tag shows (George
+    // 2026-11-29: a mark retyped in the plan follows into the legend)
+    let mut found: Vec<(ElementId, Option<String>, usize)> = vec![];
     for e in model.iter() {
         if !matches!(e.kind, ElementKind::Object(_)) {
             continue;
@@ -84,20 +86,19 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
         if family.is_some_and(|f| !creabim_core::fixture::is_manifold(f)) {
             continue;
         }
-        match found.iter_mut().find(|f| f.0 == r.id) {
-            Some(f) => f.1 += 1,
-            None => found.push((r.id, 1)),
+        let mark = creabim_core::marks::manual(e)
+            .map(str::to_string)
+            .or_else(|| marks.get(&r.id).filter(|m| !m.is_empty()).cloned());
+        match found.iter_mut().find(|f| f.0 == r.id && f.1 == mark) {
+            Some(f) => f.2 += 1,
+            None => found.push((r.id, mark, 1)),
         }
     }
     let mut out: Vec<(String, String)> = found
         .into_iter()
-        .flat_map(|(id, n)| {
+        .flat_map(|(id, mark, n)| {
             let name = model.get(id).map(|t| t.name.clone()).unwrap_or_default();
-            let lead = marks
-                .get(&id)
-                .filter(|m| !m.is_empty())
-                .cloned()
-                .unwrap_or_else(|| format!("{n}x"));
+            let lead = mark.unwrap_or_else(|| format!("{n}x"));
             // a heat source or cylinder: its output and basic data from
             // the maker's sheet under it (George 2026-11-29)
             let data = objects::type_of_id(model, id)
@@ -203,14 +204,64 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     out
 }
 
+/// A site object's row of the site plan's legend.
+pub struct SiteRow {
+    pub symbol: Vec<creabim_core::objects::SymbolItem>,
+    pub line: String,
+    /// Its network's colour, as the plan draws it.
+    pub rgb: Option<[f32; 3]>,
+    /// Its line, paper mm: heavy where proposed, thin where existing.
+    pub weight: f64,
+}
+
+/// The parts of a radiator's or a valve's code a legend explains, as
+/// byte ranges: split at `/` and spaces, and a radiator's `21VK` into
+/// its digits and letters.
+pub fn code_parts(code: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let mut start = 0;
+    for (i, c) in code.char_indices().chain([(code.len(), '/')]) {
+        if c != '/' && c != ' ' {
+            continue;
+        }
+        if i > start {
+            let seg = &code[start..i];
+            let digits = seg.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0
+                && digits < seg.len()
+                && seg[digits..].chars().all(|c| c.is_ascii_uppercase())
+            {
+                out.extend((0..digits).map(|d| (start + d, start + d + 1)));
+                out.push((start + digits, i));
+            } else {
+                out.push((start, i));
+            }
+        }
+        start = i + 1;
+    }
+    out
+}
+
 /// The site plan's objects with a legend line of their own (see
-/// [`creabim_core::catalogue::site::legend`]), each type once: its plan
-/// symbol and the line.
-pub fn site_objects(model: &Model) -> Vec<(Vec<creabim_core::objects::SymbolItem>, String)> {
-    let mut seen = vec![];
+/// [`creabim_core::catalogue::site::legend`]), each type once, proposed
+/// and existing apart: its plan symbol and the line.
+pub fn site_objects(model: &Model) -> Vec<SiteRow> {
+    let has_site_plan = model
+        .iter()
+        .any(|w| matches!(&w.kind, ElementKind::View(v) if v.graphics.range.is_site()));
+    let mut seen: Vec<(&str, bool)> = vec![];
     let mut out = vec![];
     for e in model.iter() {
-        if !matches!(e.kind, ElementKind::Object(_)) {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        // only what a site plan shows (its properties may leave it out)
+        let in_site_plan = model.iter().any(|w| {
+            matches!(&w.kind, ElementKind::View(v) if v.graphics.range.is_site()
+                && matches!(v.kind, creabim_core::ViewKind::Plan { .. }))
+                && crate::siteobjects::shown(model, e, w.id)
+        });
+        if has_site_plan && !in_site_plan {
             continue;
         }
         let Some(t) = creabim_core::objects::type_of(model, e) else {
@@ -219,14 +270,24 @@ pub fn site_objects(model: &Model) -> Vec<(Vec<creabim_core::objects::SymbolItem
         let Some(key) = t.catalogue.as_deref() else {
             continue;
         };
-        let Some(line) = creabim_core::catalogue::site::legend(key) else {
+        let line = if o.existing {
+            creabim_core::catalogue::site::legend_existing(key)
+        } else {
+            creabim_core::catalogue::site::legend(key)
+        };
+        let Some(line) = line else {
             continue;
         };
-        if seen.contains(&key) {
+        if seen.contains(&(key, o.existing)) {
             continue;
         }
-        seen.push(key);
-        out.push((t.plan_symbol(), tr(line)));
+        seen.push((key, o.existing));
+        out.push(SiteRow {
+            symbol: t.plan_symbol(),
+            line: tr(line),
+            rgb: crate::siteobjects::network(model, e).map(|k| k.rgb()),
+            weight: crate::siteobjects::weight(e),
+        });
     }
     out
 }
@@ -340,6 +401,12 @@ pub fn notes(model: &Model, view: ElementId) -> Vec<String> {
                 .map(str::to_string)
                 .collect();
         }
+    }
+    // the site plan's legend: its own notes, not the trades'
+    if matches!(model.get(view).map(|e| &e.kind),
+        Some(ElementKind::View(v)) if v.site_legend)
+    {
+        return site_notes(model);
     }
     let trade = trade_of(model, view);
     if trade.is_some_and(|t| t != Trade::Plumbing && t != Trade::Heating) {
@@ -595,6 +662,11 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
         y -= 3.0;
     }
+    // the site plan's own lines: the building, its roof, the map's
+    // layers, the paving and planting, the spot heights and coordinates
+    if site {
+        y = site_rows(model, view, &mut items, y, ind, tw);
+    }
     // the utility networks of the site, with the water and drains
     let nets = if site || of(Trade::Plumbing) {
         networks(model)
@@ -653,7 +725,13 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     // the site plan's objects that have their own mark: a water meter
     // shaft, a pumping shaft
     let marked = if site { site_objects(model) } else { vec![] };
-    for (symbol, line) in &marked {
+    for SiteRow {
+        symbol,
+        line,
+        rgb: net_rgb,
+        weight,
+    } in &marked
+    {
         let lines = wrap(line, tw, TEXT);
         let words = lines.len() as f64 * LINE;
         let row = DeviceRow {
@@ -673,35 +751,45 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                         code,
                         dashed,
                     } => {
-                        let rgb = creabim_core::utility::NetKind::of_code(code)
-                            .map_or([0.3, 0.3, 0.3], |n| n.rgb());
+                        // in its network's colour and weight, as the plan
+                        // draws it (George 2026-11-29)
+                        let rgb = net_rgb
+                            .or_else(|| {
+                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
+                            })
+                            .unwrap_or([0.3, 0.3, 0.3]);
                         let mut points: Vec<_> = points.iter().map(|p| at(*p)).collect();
                         points.extend(points.first().copied());
-                        items.push(PlanItem::Curve {
-                            id: view,
-                            points,
-                            rgb,
-                            dashed: *dashed,
-                        });
+                        let pieces = if *dashed {
+                            crate::siteobjects::dash(&points, 2.0, 1.0)
+                        } else {
+                            vec![points]
+                        };
+                        let strokes = pieces
+                            .into_iter()
+                            .map(crate::netlines::Stroke::Line)
+                            .collect();
+                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
                     }
                     creabim_core::objects::SymbolItem::Text { at: p, text: t } => {
-                        let rgb = symbol.iter().find_map(|s| match s {
-                            creabim_core::objects::SymbolItem::Net { code, .. } => {
-                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
-                            }
-                            _ => None,
+                        let rgb = net_rgb.or_else(|| {
+                            symbol.iter().find_map(|s| match s {
+                                creabim_core::objects::SymbolItem::Net { code, .. } => {
+                                    creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
+                                }
+                                _ => None,
+                            })
                         });
                         text(&mut items, at(*p), t, TEXT, rgb);
                     }
                     other => {
-                        for (a, b) in other.segments() {
-                            items.push(PlanItem::Line {
-                                id: view,
-                                pen: Pen::Projection,
-                                a: at(a),
-                                b: at(b),
-                            });
-                        }
+                        let strokes = other
+                            .segments()
+                            .into_iter()
+                            .map(|(a, b)| crate::netlines::Stroke::Line(vec![at(a), at(b)]))
+                            .collect();
+                        let rgb = net_rgb.unwrap_or([0.0, 0.0, 0.0]);
+                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
                     }
                 }
             }
@@ -729,18 +817,31 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= HEAD + 3.0;
-        let pipe = {
-            use creabim_services::floorheat;
-            let s: floorheat::Settings =
-                creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
-            floorheat::model_pipe(model, &s).segment.replace(' ', "")
+        use creabim_services::floorheat;
+        let set: floorheat::Settings =
+            creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
+        let pipe = floorheat::model_pipe(model, &set).segment.replace(' ', "");
+        // with their temperatures, as the office's legend has them
+        // (George 2026-11-29)
+        let deg = |t: f64| {
+            format!(
+                "{} °C",
+                format!("{t:.1}").trim_end_matches(".0").replace('.', ",")
+            )
         };
-        for (name, rgb, dashes) in [
-            ("underfloor heating - supply", crate::heatplan::SUPPLY, None),
+        let (ts, tr_) = (deg(set.supply_c), deg(set.supply_c - set.sigma_k));
+        for (name, rgb, dashes, t) in [
+            (
+                "underfloor heating - supply",
+                crate::heatplan::SUPPLY,
+                None,
+                &ts,
+            ),
             (
                 "underfloor heating - return",
                 crate::heatplan::RETURN,
                 Some(crate::heatplan::DASH),
+                &tr_,
             ),
         ] {
             let a = DVec2::new(0.0, y - LINE / 2.0);
@@ -755,11 +856,68 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             text(
                 &mut items,
                 DVec2::new(ind, y - LINE / 2.0),
-                &format!("{} {pipe}", tr(name)),
+                &format!("{} {pipe}, {t}", tr(name)),
                 TEXT,
                 None,
             );
             y -= LINE + 1.0;
+        }
+        // the radiators' pipes from the manifold, green, and the source's
+        // to it, dark blue, as the office's legend (George 2026-11-29)
+        let roles = crate::mep::heating_roles(model);
+        let rgb = |c: u32| {
+            [
+                ((c >> 16) & 0xff) as f32 / 255.0,
+                ((c >> 8) & 0xff) as f32 / 255.0,
+                (c & 0xff) as f32 / 255.0,
+            ]
+        };
+        for (c, names, temps) in [
+            (
+                crate::mep::RADIATOR_PIPE,
+                [
+                    "radiator heating circuit - supply",
+                    "radiator heating circuit - return",
+                ],
+                [set.radiator_supply_c, set.radiator_return_c],
+            ),
+            (
+                crate::mep::SOURCE_PIPE,
+                [
+                    "from the heat source to the manifold - supply",
+                    "from the heat source to the manifold - return",
+                ],
+                [set.supply_c, set.supply_c - set.sigma_k],
+            ),
+        ] {
+            let drawn = c == crate::mep::RADIATOR_PIPE
+                && !creabim_services::floorheat::radiator_ways(
+                    model,
+                    &crate::heatplan::design_of(model),
+                )
+                .is_empty();
+            if !drawn && !roles.values().any(|v| *v == c) {
+                continue;
+            }
+            for (k, (name, t)) in names.iter().zip(temps).enumerate() {
+                let a = DVec2::new(0.0, y - LINE / 2.0);
+                crate::heatplan::strips(
+                    &mut items,
+                    view,
+                    &[a, a + DVec2::X * SAMPLE],
+                    rgb(c),
+                    (k == 1).then_some((3.0, 1.5)),
+                    1.0,
+                );
+                text(
+                    &mut items,
+                    DVec2::new(ind, y - LINE / 2.0),
+                    &format!("{}, {}", tr(name), deg(t)),
+                    TEXT,
+                    None,
+                );
+                y -= LINE + 1.0;
+            }
         }
         // the edge of a heated field
         let a = DVec2::new(0.0, y - LINE / 2.0);
@@ -831,14 +989,49 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= LINE + 1.0;
-        // pipes in sleeves
+        // a pipe in its sleeve: the pipe, the sleeve's dashed rectangle
+        // round it
         let a = DVec2::new(0.0, y - LINE / 2.0);
         crate::heatplan::strips(
             &mut items,
             view,
             &[a, a + DVec2::X * SAMPLE],
+            crate::heatplan::SUPPLY,
+            None,
+            1.0,
+        );
+        let (l, r) = (a + DVec2::X * SAMPLE * 0.25, a + DVec2::X * SAMPLE * 0.75);
+        let h = DVec2::Y * 0.8;
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l - h, r - h],
             crate::heatplan::SLEEVE,
-            Some((0.3, 0.5)),
+            Some((0.8, 0.4)),
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l + h, r + h],
+            crate::heatplan::SLEEVE,
+            Some((0.8, 0.4)),
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[l - h, l + h],
+            crate::heatplan::SLEEVE,
+            None,
+            1.0,
+        );
+        crate::heatplan::strips(
+            &mut items,
+            view,
+            &[r - h, r + h],
+            crate::heatplan::SLEEVE,
+            None,
             1.0,
         );
         text(
@@ -848,7 +1041,33 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             TEXT,
             None,
         );
-        y -= LINE + 4.0;
+        y -= LINE + 1.0;
+        // what the pipes passing through heated rooms are insulated with
+        // (George 2026-11-29: in the legend, not on the plan)
+        let design = crate::heatplan::design_of(model);
+        let tubes: Vec<String> = design
+            .rooms
+            .iter()
+            .filter(|x| x.insulate)
+            .filter_map(|x| x.transit_tube.as_ref().map(|t| t.name.clone()))
+            .fold(vec![], |mut v, n| {
+                if !v.contains(&n) {
+                    v.push(n);
+                }
+                v
+            });
+        if !tubes.is_empty() {
+            let line = format!(
+                "{}: {}",
+                tr("Pipes passing through insulated"),
+                tubes.join(", ")
+            );
+            for l in wrap(&line, tw, TEXT) {
+                text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
+                y -= LINE;
+            }
+        }
+        y -= 3.0;
     }
     let rows = if of(Trade::Plumbing) {
         creabim_services::fixturespec::legend(model, None)
@@ -881,7 +1100,12 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             y -= 1.5;
         }
     }
-    let equipment = equipment(model, trade);
+    // the site plan's legend names no trade's equipment
+    let equipment = if site {
+        vec![]
+    } else {
+        equipment(model, trade)
+    };
     if !equipment.is_empty() {
         y -= 1.5;
         text(
@@ -892,7 +1116,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             None,
         );
         y -= HEAD + 3.0;
-        for (lead, name) in &equipment {
+        let mut i = 0;
+        while i < equipment.len() {
+            let (lead, name) = &equipment[i];
+            let lead_y = y;
             text(
                 &mut items,
                 DVec2::new(2.0, y - LINE / 2.0),
@@ -904,6 +1131,51 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
                 y -= LINE;
             }
+            i += 1;
+            // a code's parts explained under it (a radiator's or a
+            // valve's): a line from each part down and across to its
+            // words, the last part's on top so none cross (George
+            // 2026-11-29, as the office's sample draws them)
+            let rows: Vec<&str> = equipment[i..]
+                .iter()
+                .take_while(|(l, t)| l.is_empty() && t.starts_with("– "))
+                .map(|(_, t)| t.trim_start_matches("– "))
+                .collect();
+            let parts = code_parts(lead);
+            let skip = parts.len().wrapping_sub(rows.len());
+            if rows.is_empty() || skip > 1 {
+                y -= 1.5;
+                continue;
+            }
+            // from under the code's letters, clear of them (George 2026-11-29)
+            let top = lead_y - LINE / 2.0 - (TEXT + 0.6) / 2.0 - 0.6;
+            let size = TEXT + 0.6;
+            for (k, (a, b)) in parts[skip..].iter().rev().enumerate() {
+                let x = 2.0
+                    + crate::paper::text_width(&lead[..*a], size)
+                    + crate::paper::text_width(&lead[*a..*b], size) / 2.0;
+                let mid = y - 1.5 - LINE / 2.0;
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Projection,
+                    a: DVec2::new(x, top),
+                    b: DVec2::new(x, mid),
+                });
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Projection,
+                    a: DVec2::new(x, mid),
+                    b: DVec2::new(ind - 1.0, mid),
+                });
+                let words = rows[rows.len() - 1 - k];
+                // a row apart as the other rows of the legend
+                y -= 1.5;
+                for l in wrap(words, tw, TEXT) {
+                    text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
+                    y -= LINE;
+                }
+            }
+            i += rows.len();
             y -= 1.5;
         }
     }
@@ -1004,7 +1276,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= HEAD + 3.0;
         for n in &notes {
             let n = format!("- {}", n.trim_start_matches("- "));
-            for l in wrap(&n.to_uppercase(), ind + tw, TEXT) {
+            // the site plan's notes keep their case (S-JTSK, Bpv)
+            let n = if site { n } else { n.to_uppercase() };
+            for l in wrap(&n, ind + tw, TEXT) {
                 text(&mut items, DVec2::new(0.0, y - LINE / 2.0), &l, TEXT, None);
                 y -= LINE;
             }
@@ -1017,7 +1291,15 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             text(
                 &mut items,
                 DVec2::new(0.0, y - LINE / 2.0),
-                &format!("±0,000 = {}", format!("{zero:.2}").replace('.', ",")),
+                &if site {
+                    format!(
+                        "±0,000 = {} {}",
+                        format!("{zero:.3}").replace('.', ","),
+                        tr("m above sea level Bpv")
+                    )
+                } else {
+                    format!("±0,000 = {}", format!("{zero:.2}").replace('.', ","))
+                },
                 TEXT + 0.6,
                 None,
             );
@@ -1036,7 +1318,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             );
         }
     }
-    if systems.is_empty()
+    if !site
+        && systems.is_empty()
         && rows.is_empty()
         && !heated
         && equipment.is_empty()
@@ -1055,9 +1338,464 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     PlanView { items }
 }
 
+/// The site plan the site legend `legend` explains: one on the same
+/// sheet, else one placed on a sheet, else the first.
+pub fn site_plan_of(model: &Model, legend: ElementId) -> Option<ElementId> {
+    let sites: Vec<ElementId> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::View(v)
+                if v.callout.is_none()
+                    && matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+                    && v.graphics.range.is_site() =>
+            {
+                Some(e.id)
+            }
+            _ => None,
+        })
+        .collect();
+    let sheet_of = |view: ElementId| {
+        model.iter().find_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.view == view => Some(vp.sheet),
+            _ => None,
+        })
+    };
+    let own = sheet_of(legend);
+    sites
+        .iter()
+        .find(|s| own.is_some() && sheet_of(**s) == own)
+        .or_else(|| sites.iter().find(|s| sheet_of(**s).is_some()))
+        .or(sites.first())
+        .copied()
+}
+
+/// The site plan's legend made where it is missing and put on the site
+/// plan's sheet where it is on none (George 2026-11-29: his site plan,
+/// drawn before its networks, never got one): the changes (perhaps
+/// none) and the legend; none when the project has no site plan.
+pub fn ensure_site_legend(model: &Model) -> Option<(creabim_core::Transaction, ElementId)> {
+    use creabim_core::{Element, Transaction};
+    let mut m = model.clone();
+    let mut tx = Transaction::new("Site plan legend");
+    let mut legend = model.iter().find_map(|e| match &e.kind {
+        ElementKind::View(v) if v.site_legend => Some(e.id),
+        _ => None,
+    });
+    let site = site_plan_of(model, legend.unwrap_or_default())?;
+    if legend.is_none() {
+        let mut v = creabim_core::View::schedule(creabim_core::ScheduleCategory::ServicesLegend);
+        v.site_legend = true;
+        let e = Element::new(tr("Site plan legend"), ElementKind::View(v));
+        legend = Some(e.id);
+        Transaction::new("one")
+            .insert(e.clone())
+            .apply(&mut m)
+            .ok()?;
+        tx = tx.insert(e);
+    }
+    let legend = legend?;
+    let placed = m
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == legend));
+    let sheet = m.iter().find_map(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.view == site => Some(vp.sheet),
+        _ => None,
+    });
+    if let (false, Some(sheet)) = (placed, sheet) {
+        let at = crate::sheet::legend_spot(&m, sheet, legend);
+        let vp = crate::sheet::new_viewport(&m, sheet, legend, at);
+        tx = tx.insert(Element::new("Viewport", ElementKind::Viewport(vp)));
+    }
+    Some((tx, legend))
+}
+
+/// A sample row: what `draw` puts in the sample's column at its middle
+/// height, and the words beside it; the next row's top.
+#[allow(clippy::too_many_arguments)]
+fn row(
+    items: &mut Vec<PlanItem>,
+    view: ElementId,
+    y: f64,
+    ind: f64,
+    tw: f64,
+    words: &str,
+    tall: f64,
+    draw: impl FnOnce(&mut Vec<PlanItem>, DVec2),
+) -> f64 {
+    let lines = wrap(words, tw, TEXT);
+    let h = (lines.len() as f64 * LINE).max(tall);
+    draw(items, DVec2::new(0.0, y - h / 2.0));
+    let mut ty = y - (h - lines.len() as f64 * LINE) / 2.0;
+    for l in lines {
+        items.push(PlanItem::Text {
+            id: view,
+            at: DVec2::new(ind, ty - LINE / 2.0),
+            text: l,
+            size: TEXT,
+            align: Anchor::Start,
+            mm: 1.0,
+            rgb: None,
+            bold: false,
+        });
+        ty -= LINE;
+    }
+    y - h - 1.5
+}
+
+/// Is `t` a parcel's number as the cadastral map writes it (1992,
+/// 1992/2)?
+fn parcel_number(t: &str) -> bool {
+    let t = t.trim();
+    let mut parts = t.split('/');
+    let digits =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    digits(parts.next()) && parts.clone().count() <= 1 && parts.all(|p| digits(Some(p)))
+}
+
+/// The site legend's rows for what its site plan draws of its own: the
+/// building as the site plan fills it, the roof's outline, the map's
+/// layers in their styles (with a parcel's number as the map writes
+/// them), the paving and planting, the spot heights and S-JTSK
+/// coordinates as placed; each only when the site plan has it. The next
+/// row's top.
+fn site_rows(
+    model: &Model,
+    view: ElementId,
+    items: &mut Vec<PlanItem>,
+    mut y: f64,
+    ind: f64,
+    tw: f64,
+) -> f64 {
+    use creabim_core::site::SiteForm;
+    let Some(site) = site_plan_of(model, view) else {
+        return y;
+    };
+    let Some(ElementKind::View(sv)) = model.get(site).map(|e| &e.kind) else {
+        return y;
+    };
+    let start = items.len();
+    let head_at = y;
+    y -= HEAD + 3.0;
+    // the building: its outer walls filled dark grey, outlined heavy
+    let building =
+        sv.graphics.range.footprint && model.iter().any(|e| matches!(e.kind, ElementKind::Wall(_)));
+    if building {
+        y = row(
+            items,
+            view,
+            y,
+            ind,
+            tw,
+            &tr("proposed building (outer walls with thermal insulation)"),
+            4.0,
+            |items, a| {
+                let pts = vec![
+                    a + DVec2::new(0.0, -1.5),
+                    a + DVec2::new(SAMPLE, -1.5),
+                    a + DVec2::new(SAMPLE, 1.5),
+                    a + DVec2::new(0.0, 1.5),
+                ];
+                items.push(PlanItem::Shade {
+                    id: view,
+                    points: pts.clone(),
+                    rgb: crate::sitefoot::GREY,
+                });
+                items.push(PlanItem::Polygon {
+                    id: view,
+                    pen: Pen::Cut,
+                    points: pts,
+                });
+            },
+        );
+    }
+    // the roof's outline as the site plan draws it
+    if building && model.iter().any(|e| matches!(e.kind, ElementKind::Roof(_))) {
+        y = row(
+            items,
+            view,
+            y,
+            ind,
+            tw,
+            &tr("outline of the roof"),
+            3.0,
+            |items, a| {
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Drafted(creabim_core::LineLook {
+                        pen: creabim_core::LinePen::VeryThin,
+                        kind: creabim_core::LineType::DashDotDot,
+                    }),
+                    a,
+                    b: a + DVec2::X * SAMPLE,
+                });
+            },
+        );
+    }
+    // the map's layers, as its sheet prints them: in their styles, faded
+    // as the map is
+    let mut seen: Vec<String> = vec![];
+    let mut parcel: Option<(String, [f32; 3])> = None;
+    let texts = crate::refs::items(model, site, false)
+        .into_iter()
+        .chain(crate::refs::items(model, site, true));
+    let texts: Vec<PlanItem> = texts.collect();
+    for (rid, r) in creabim_core::reference::in_view(model, site) {
+        if r.hidden || r.opacity <= 0.0 {
+            continue;
+        }
+        let a = r.opacity.clamp(0.0, 1.0);
+        let fade = |c: [u8; 3]| c.map(|v| 1.0 - (1.0 - v as f32 / 255.0) * a);
+        for st in &r.layer_styles {
+            let words = creabim_core::reference::map_layer_meaning(&st.layer)
+                .map(tr)
+                .unwrap_or_else(|| st.layer.clone());
+            if seen.contains(&words) {
+                continue;
+            }
+            seen.push(words.clone());
+            let (rgb, dashed) = (fade(st.rgb), st.dashed);
+            y = row(items, view, y, ind, tw, &words, 3.0, |items, a| {
+                items.push(PlanItem::Curve {
+                    id: view,
+                    points: vec![a, a + DVec2::X * SAMPLE],
+                    rgb,
+                    dashed,
+                });
+            });
+        }
+        if parcel.is_none() {
+            parcel = texts.iter().find_map(|i| match i {
+                PlanItem::Text { id, text, rgb, .. } if *id == rid && parcel_number(text) => {
+                    Some((text.trim().to_string(), rgb.unwrap_or([0.0; 3])))
+                }
+                _ => None,
+            });
+        }
+    }
+    if let Some((number, rgb)) = parcel {
+        y = row(
+            items,
+            view,
+            y,
+            ind,
+            tw,
+            &tr("parcel number (cadastral map)"),
+            3.0,
+            |items, a| {
+                items.push(PlanItem::Text {
+                    id: view,
+                    at: a + DVec2::X * SAMPLE / 2.0,
+                    text: number,
+                    size: TEXT,
+                    align: Anchor::Middle,
+                    mm: 1.0,
+                    rgb: Some(rgb),
+                    bold: false,
+                });
+            },
+        );
+    }
+    // paving and planting, each kind once, at the site plan's scale
+    let k = 1000.0 / sv.scale.max(1.0);
+    let mut areas: Vec<(String, creabim_core::site::Pattern)> = vec![];
+    let mut plants: Vec<creabim_core::site::PlantForm> = vec![];
+    for e in model.iter() {
+        let ElementKind::Site(s) = &e.kind else {
+            continue;
+        };
+        match &s.form {
+            SiteForm::Area { pattern, .. } => {
+                let name = s
+                    .material
+                    .and_then(|m| model.get(m))
+                    .map_or_else(|| e.name.clone(), |m| m.name.clone());
+                if !areas.iter().any(|(n, _)| *n == name) {
+                    areas.push((name, *pattern));
+                }
+            }
+            SiteForm::Plant { form, .. } if !plants.contains(form) => plants.push(*form),
+            _ => {}
+        }
+    }
+    for (name, pattern) in &areas {
+        let scaled = match *pattern {
+            creabim_core::site::Pattern::Units {
+                size,
+                stagger,
+                angle,
+            } => creabim_core::site::Pattern::Units {
+                size: size * k,
+                stagger,
+                angle,
+            },
+            creabim_core::site::Pattern::Lines { spacing, angle } => {
+                creabim_core::site::Pattern::Lines {
+                    spacing: spacing * k,
+                    angle,
+                }
+            }
+            creabim_core::site::Pattern::Stipple { spacing } => {
+                creabim_core::site::Pattern::Stipple {
+                    spacing: spacing * k,
+                }
+            }
+            creabim_core::site::Pattern::None => creabim_core::site::Pattern::None,
+        };
+        y = row(items, view, y, ind, tw, name, 5.0, |items, a| {
+            let pts = vec![
+                a + DVec2::new(0.0, -2.5),
+                a + DVec2::new(SAMPLE, -2.5),
+                a + DVec2::new(SAMPLE, 2.5),
+                a + DVec2::new(0.0, 2.5),
+            ];
+            for (p, q) in crate::parts::pattern_lines(&scaled, std::slice::from_ref(&pts)) {
+                items.push(PlanItem::Line {
+                    id: view,
+                    pen: Pen::Fine,
+                    a: p,
+                    b: q,
+                });
+            }
+            items.push(PlanItem::Polygon {
+                id: view,
+                pen: Pen::Projection,
+                points: pts,
+            });
+        });
+    }
+    for form in &plants {
+        y = row(
+            items,
+            view,
+            y,
+            ind,
+            tw,
+            &tr(form.label()).to_lowercase(),
+            7.0,
+            |items, a| {
+                crate::parts::plant_symbol(items, view, a + DVec2::X * SAMPLE / 2.0, *form, 3.0);
+            },
+        );
+    }
+    // the spot heights and coordinate marks placed in the site plan, each
+    // kind once, drawn as there with what it reads there
+    let mut kinds: Vec<&'static str> = vec![];
+    for e in model.iter() {
+        let ElementKind::Dimension(d) = &e.kind else {
+            continue;
+        };
+        if d.view != site || d.kind != creabim_core::DimensionKind::Spot {
+            continue;
+        }
+        let Some(PlanItem::Annotation { item, .. }) = crate::annotate::spot(model, sv, e.id, d)
+        else {
+            continue;
+        };
+        let crate::annotation::Shape::Spot {
+            at, text_at, cross, ..
+        } = item.shape
+        else {
+            continue;
+        };
+        let pattern = d
+            .pattern
+            .as_deref()
+            .unwrap_or(creabim_core::annotation::SPOT_PATTERN);
+        let words = if cross {
+            "point coordinates in S-JTSK (Y, X)"
+        } else if pattern.contains("{Bpv}") {
+            "spot height in metres above sea level (Bpv)"
+        } else {
+            "spot height from ±0,000 (m)"
+        };
+        if kinds.contains(&words) {
+            continue;
+        }
+        kinds.push(words);
+        let lines = item.text.lines().count().max(1) as f64;
+        let tall = lines * item.look.size * 1.6 + 2.0;
+        let dir = (text_at - at)
+            .try_normalize()
+            .unwrap_or(DVec2::new(1.0, 1.0).normalize());
+        let mut item = item.clone();
+        // its words past the mark's text, which runs wider than the column
+        let wide = item
+            .text
+            .lines()
+            .map(|l| crate::paper::text_width(l, item.look.size))
+            .fold(0.0, f64::max)
+            + 4.5;
+        let at = ind.max(wide + 3.0);
+        y = row(
+            items,
+            view,
+            y,
+            at,
+            (tw - (at - ind)).max(20.0),
+            &tr(words),
+            tall,
+            |items, a| {
+                let p = a + DVec2::new(2.0, -tall / 2.0 + 1.5);
+                let q =
+                    p + DVec2::new(dir.x.abs().max(0.5), dir.y.abs().max(0.5)).normalize() * 3.0;
+                item.shape = crate::annotation::Shape::Spot {
+                    at: p,
+                    text_at: q,
+                    plan: true,
+                    cross,
+                    short: false,
+                };
+                item.mm = 1.0;
+                items.push(PlanItem::Annotation { id: view, item });
+            },
+        );
+    }
+    if items.len() == start {
+        return head_at;
+    }
+    items.insert(
+        start,
+        PlanItem::Text {
+            id: view,
+            at: DVec2::new(0.0, head_at - HEAD / 2.0),
+            text: tr("SITE AND MAP"),
+            size: HEAD,
+            align: Anchor::Start,
+            mm: 1.0,
+            rgb: None,
+            bold: false,
+        },
+    );
+    y - 3.0
+}
+
+/// The site plan's usual notes: the coordinates' and heights' systems
+/// when the project lies in S-JTSK.
+fn site_notes(model: &Model) -> Vec<String> {
+    let jtsk = model.project_info().is_some_and(|(_, i)| i.sjtsk.is_some());
+    if jtsk {
+        vec![tr("Coordinate system S-JTSK, height system Bpv.")]
+    } else {
+        vec![]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codes_parts_are_its_digits_sizes_and_settings() {
+        let p = |c: &str| -> Vec<String> {
+            code_parts(c)
+                .iter()
+                .map(|(a, b)| c[*a..*b].to_string())
+                .collect()
+        };
+        assert_eq!(p("21VK/50 100"), ["2", "1", "VK", "50", "100"]);
+        assert_eq!(p("KLCM/70/75"), ["KLCM", "70", "75"]);
+        assert_eq!(p("TS-90-V/10/1,0"), ["TS-90-V", "10", "1,0"]);
+    }
     use creabim_core::mep::Pipe;
     use creabim_core::{Document, Element, Transaction};
     use glam::DVec3;
@@ -1275,7 +2013,77 @@ mod tests {
             .collect();
         assert!(texts.iter().any(|t| t == "PS PRŠ"), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("NORIA LUCA")), "{texts:?}");
-        assert!(d.items.iter().any(|i| matches!(i, PlanItem::Curve { .. })));
+        // drawn in the foul sewer's colour, heavy as proposed
+        let sewer = creabim_core::utility::NetKind::FoulSewer.rgb();
+        assert!(d
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Shade { rgb, .. } if *rgb == sewer)));
+    }
+
+    #[test]
+    fn a_site_plan_drawn_without_a_legend_gets_one_on_its_sheet_once() {
+        // George 2026-11-29: his site plan's sheet came before its networks
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut v = creabim_core::View::plan(level);
+        v.graphics.range.from_above = true;
+        v.graphics.range.footprint = true;
+        v.scale = 200.0;
+        let site = Element::new("Situácia", ElementKind::View(v));
+        let sheet = Element::new(
+            "Situácia",
+            ElementKind::Sheet(creabim_core::Sheet::a("C00_SIT_001", "A3")),
+        );
+        let vp =
+            crate::sheet::new_viewport(doc.model(), sheet.id, site.id, DVec2::new(150.0, 150.0));
+        let (site_id, sheet_id) = (site.id, sheet.id);
+        doc.commit(
+            Transaction::new("site")
+                .insert(site)
+                .insert(sheet)
+                .insert(Element::new("Viewport", ElementKind::Viewport(vp))),
+        )
+        .unwrap();
+        let (tx, legend) = ensure_site_legend(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        assert!(m.iter().any(|e| matches!(&e.kind,
+            ElementKind::Viewport(vp) if vp.view == legend && vp.sheet == sheet_id)));
+        assert_eq!(site_plan_of(m, legend), Some(site_id));
+        // a second time: nothing to do
+        let (tx, again) = ensure_site_legend(m).unwrap();
+        assert!(tx.ops.is_empty());
+        assert_eq!(again, legend);
+        // its rows: the building filled as the site plan fills it, the
+        // site plan's own notes, no trade's equipment
+        let d = drawing(legend, "Legend", m);
+        let texts: Vec<String> = d
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                PlanItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == "SITE AND MAP"), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.starts_with("proposed building")),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t == "EQUIPMENT"), "{texts:?}");
+        assert!(d.items.iter().any(|i| matches!(i,
+            PlanItem::Shade { rgb, .. } if *rgb == crate::sitefoot::GREY)));
+    }
+
+    #[test]
+    fn parcel_numbers_are_told_from_other_map_texts() {
+        assert!(parcel_number("1992"));
+        assert!(parcel_number("1992/2"));
+        assert!(!parcel_number("č.d. 142"));
+        assert!(!parcel_number("1992/"));
+        assert!(!parcel_number("1/2/3"));
+        assert!(!parcel_number("185,75"));
     }
 
     #[test]

@@ -671,6 +671,9 @@ impl CreaBimApp {
                 Item::new("heat:source", "Heat source")
                     .icon("flame")
                     .hint("A hot water cylinder, a gas condensing boiler or a heat pump from the range: sized by the heat load, a heat pump by its bivalence point, then placed"),
+                Item::new("calc:expvessel", "Expansion vessel")
+                    .icon("gauge")
+                    .hint("The water in the heating (loops, pipes, radiators, heat source) and the membrane expansion vessel it needs, the heat source's built-in vessel checked (STN EN 12828, Annex D)"),
                 Item::new("pipe:CH", "Refrigerant set between heat pump units")
                     .icon("pipe")
                     .hint("One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does"),
@@ -1992,6 +1995,36 @@ impl CreaBimApp {
             }
             "site" if arg == "symbols" => {
                 self.site_symbols_open = true;
+            }
+            // the site plan's legend, made and laid on the site plan's
+            // sheet if missing, then that sheet opened (George 2026-11-29)
+            "site" if arg == "legend" => {
+                let Some((tx, legend)) =
+                    creabim_geom::serviceslegend::ensure_site_legend(self.doc.model())
+                else {
+                    self.status = crate::i18n::tr(
+                        "The project has no site plan yet: make it with the drawing set first.",
+                    );
+                    return;
+                };
+                let made = !tx.ops.is_empty();
+                if made {
+                    if let Err(e) = self.doc.commit(tx) {
+                        self.status = e.to_string();
+                        return;
+                    }
+                }
+                let model = self.doc.model();
+                let sheet = model.iter().find_map(|e| match &e.kind {
+                    ElementKind::Viewport(vp) if vp.view == legend => Some(vp.sheet),
+                    _ => None,
+                });
+                self.active_view = Some(sheet.unwrap_or(legend));
+                self.status = crate::i18n::tr(if made {
+                    "Site plan legend made and laid on the site plan's sheet: move it where it belongs. Ctrl+Z to undo."
+                } else {
+                    "The site plan legend is there already: its sheet is open."
+                });
             }
             // the sketch tool drawing utility networks (PilonDesigner's
             // Inžinierska sieť): kind, state and text in Properties
