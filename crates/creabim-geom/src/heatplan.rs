@@ -106,6 +106,28 @@ pub fn tidy(pts: &[DVec2]) -> Vec<DVec2> {
     out
 }
 
+/// The pipe `pipe` leaving the manifold at `at` towards `next`, its
+/// start pulled in to `squeeze` of its offset there: straight out, then
+/// across to its place in the bundle, the outermost turning first so
+/// that none crosses another; `half_w` the bundle's half width.
+fn dense(pipe: &[DVec2], at: DVec2, next: Option<DVec2>, squeeze: f64, half_w: f64) -> Vec<DVec2> {
+    let (Some(next), true) = (next, pipe.len() >= 2) else {
+        return pipe.to_vec();
+    };
+    let u = (next - at).normalize_or_zero();
+    let lat = u.perp();
+    let o = (pipe[0] - at).dot(lat);
+    if u == DVec2::ZERO || (pipe[1] - pipe[0]).normalize_or_zero().dot(u) < 0.99 || o.abs() < 1e-9 {
+        return pipe.to_vec();
+    }
+    let first = pipe[0].distance(pipe[1]);
+    let d = (0.03 + (half_w - o.abs()).max(0.0) / PITCH * 0.012).min(first * 0.8);
+    let s = at + (pipe[0] - at).dot(u) * u + lat * o * squeeze;
+    let mut out = vec![s, s + u * d, pipe[0] + u * d];
+    out.extend_from_slice(&pipe[1..]);
+    tidy(&out)
+}
+
 /// How far `p` is from the segment `a`–`b`.
 fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
     let r = b - a;
@@ -827,6 +849,15 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         ra.0.cmp(&rb.0).then(ra.1.total_cmp(&rb.1))
     });
     let slots = order.len() * 2;
+    // the pipes at the manifold: each outlet's supply and return half its
+    // pitch apart (the return bar's outlets set off by half a pitch)
+    let squeeze = {
+        let set: floorheat::Settings =
+            creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
+        let pitch = set.range.map_or(50.0, |r| r.pitch_mm()) / 1000.0;
+        (pitch / 2.0 / PITCH).min(1.0)
+    };
+    let half_w = slots as f64 / 2.0 * PITCH;
     let slot_of = |room: ElementId, j: usize| {
         order
             .iter()
@@ -1129,6 +1160,12 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 }
             }
             let (sup, ret) = best;
+            // into the manifold close together, at its outlets' pitch,
+            // then spread out to the bundle's (George 2026-11-29)
+            let (sup, ret) = (
+                dense(&sup, w.points[0], w.points.get(1).copied(), squeeze, half_w),
+                dense(&ret, w.points[0], w.points.get(1).copied(), squeeze, half_w),
+            );
             // the outlet's number at the manifold, between its two pipes
             if let (Some(p), Some(q)) = (sup.first(), ret.first()) {
                 let u = sup
