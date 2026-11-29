@@ -756,6 +756,52 @@ pub fn legend(catalogue: &str) -> Option<&'static str> {
         "site-pumping-shaft-laura-l" => {
             "Proposed domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
         }
+        "site-electricity-pillar" => "Proposed electricity meter pillar",
+        "site-gas-meter-box" => "Proposed gas meter box with the main shut-off valve (HUP)",
+        k if k.starts_with("site-soakaway-") => "Proposed rainwater soakaway EKODREN DRENBLOK",
+        k if k.starts_with("site-retention-") => {
+            "Proposed rainwater retention tank EKODREN DRENBLOK"
+        }
+        _ => return None,
+    })
+}
+
+/// The network a site object of the catalogue (`starter/<key>`) is on,
+/// whose colour it is drawn in: the water meter shaft the water's, the
+/// chambers and the pumping shaft the foul sewer's, the soakaway and the
+/// retention tank the storm sewer's, the meter pillar the low voltage's,
+/// the gas meter box the low pressure gas's.
+/// The legend line of a site object already there (drawn thin), if its
+/// type has one.
+pub fn legend_existing(catalogue: &str) -> Option<&'static str> {
+    Some(match catalogue.trim_start_matches("starter/") {
+        "site-water-meter-shaft" => "Existing water meter shaft with the water meter assembly",
+        "site-tegra-425" => "Existing sewer manhole Wavin Tegra 425",
+        "site-tegra-600" => "Existing sewer manhole Wavin Tegra 600",
+        "site-pumping-shaft-laura-l" => {
+            "Existing domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
+        }
+        "site-electricity-pillar" => "Existing electricity meter pillar",
+        "site-gas-meter-box" => "Existing gas meter box with the main shut-off valve (HUP)",
+        k if k.starts_with("site-soakaway-") => "Existing rainwater soakaway EKODREN DRENBLOK",
+        k if k.starts_with("site-retention-") => {
+            "Existing rainwater retention tank EKODREN DRENBLOK"
+        }
+        _ => return None,
+    })
+}
+
+pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
+    use crate::utility::NetKind;
+    let k = catalogue.trim_start_matches("starter/");
+    Some(match k {
+        "site-water-meter-shaft" => NetKind::Water,
+        "site-tegra-425" | "site-tegra-600" | "site-pumping-shaft-laura-l" => NetKind::FoulSewer,
+        "site-electricity-pillar" => NetKind::PowerLow,
+        "site-gas-meter-box" => NetKind::GasLow,
+        k if k.starts_with("site-soakaway-") || k.starts_with("site-retention-") => {
+            NetKind::StormSewer
+        }
         _ => return None,
     })
 }

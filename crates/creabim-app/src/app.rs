@@ -12659,6 +12659,10 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(l) = objectsui::length_field(ui, self.doc.model(), &e, o) {
                         label = l;
                     }
+                    // a site object: which plans draw it (George 2026-11-29)
+                    if let Some(l) = objectsui::drawings_field(ui, self.doc.model(), &e, o) {
+                        label = l;
+                    }
                     object_type = true;
                     objectsui::connector_rows(ui, self.doc.model(), &e);
                 }
