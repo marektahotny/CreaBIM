@@ -249,10 +249,19 @@ fn lay_now(model: &Model) -> Vec<Element> {
                     } else {
                         "spiatocka"
                     };
+                    // the thermostatic valve at its presetting from the
+                    // design (HERZ's table), the return valve wide open
+                    let mut valve = Valve::new(pe.id, 0.75, kind);
+                    if run.supply {
+                        valve.preset = feeds
+                            .get(&run.owner)
+                            .and_then(|f| f.trv_preset)
+                            .map(str::to_string);
+                    }
                     let v = element(
                         &format!("{key}/valve"),
                         format!("Podlahové vykurovanie – ventil, {label}"),
-                        ElementKind::Valve(Valve::new(pe.id, 0.75, kind)),
+                        ElementKind::Valve(valve),
                     );
                     out.push(pe);
                     out.push(v);

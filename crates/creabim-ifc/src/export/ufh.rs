@@ -78,7 +78,7 @@ fn coils(model: &Model) -> Vec<Coil> {
                 length: sp.length,
                 // a loop sized to the loss heats its pipe's length by the
                 // spacing; a spiral the room's field
-                area: sp.pass.map_or(x.area, |l| l * sp.spacing),
+                area: sp.pass.map_or(x.area, |p| p.length * sp.spacing),
                 spacing: sp.spacing,
                 output: sp.output_w,
             });

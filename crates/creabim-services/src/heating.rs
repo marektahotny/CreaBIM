@@ -144,6 +144,56 @@ pub struct HeatResult {
     pub no_power: usize,
     pub no_return: bool,
     pub unreached: usize,
+    /// The underfloor heating's manifolds on the system, their output,
+    /// flow and index circuit taken from its design (George 2026-11-30),
+    /// and the water it is designed for: supply and return, °C.
+    pub manifolds: Vec<ManifoldOnSystem>,
+}
+
+/// An underfloor heating manifold fed by the system.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManifoldOnSystem {
+    pub id: ElementId,
+    pub supply_c: f64,
+    pub return_c: f64,
+    /// Its output, W, and flow, l/s, the loops' and its radiators'.
+    pub power_w: f64,
+    pub flow_ls: f64,
+    /// Its index circuit with the valve wide open, kPa: what it takes in
+    /// place of a radiator and its valve.
+    pub dp_kpa: f64,
+}
+
+/// The manifolds of the underfloor heating's design among `ids`.
+fn manifolds_of(model: &Model, ids: &[ElementId]) -> Vec<ManifoldOnSystem> {
+    let is_manifold = |id: &ElementId| {
+        model
+            .get(*id)
+            .and_then(|e| creabim_core::fixture::family_of(model, e))
+            .is_some_and(creabim_core::fixture::is_manifold)
+    };
+    if !ids.iter().any(is_manifold) {
+        return vec![];
+    }
+    let fs: crate::floorheat::Settings =
+        creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
+    let d = crate::floorheat::design(model, &crate::floorheat::heat_opts(model), &fs);
+    let (sup, ret) = (fs.supply_c, fs.supply_c - fs.sigma_k);
+    let w = Fluid::water((sup + ret) / 2.0);
+    d.manifolds
+        .iter()
+        .filter_map(|m| {
+            let id = m.element.filter(|id| ids.contains(id))?;
+            Some(ManifoldOnSystem {
+                id,
+                supply_c: sup,
+                return_c: ret,
+                power_w: m.flow_ls / 1000.0 * w.rho * w.cp * fs.sigma_k,
+                flow_ls: m.flow_ls,
+                dp_kpa: m.dp_kpa,
+            })
+        })
+        .collect()
 }
 
 /// A valve on the system's pipes, and its HERZ product.
@@ -281,6 +331,7 @@ fn side(
     model: &Model,
     tree: Tree,
     flow_of: &dyn Fn(ElementId) -> f64,
+    main: &dyn Fn(ElementId) -> bool,
     fluid: &Fluid,
     s: &HeatSettings,
 ) -> Side {
@@ -313,7 +364,9 @@ fn side(
         .collect();
     let mut pick: Vec<Option<usize>> = (0..n)
         .map(|i| {
-            let vmax = if below[i].len() <= 1 {
+            // a manifold is fed by a main, not a radiator's branch
+            let to_main = below[i].iter().any(|&h| main(tree.terminals[h].id));
+            let vmax = if below[i].len() <= 1 && !to_main {
                 s.vmax_branch
             } else {
                 s.vmax_main
@@ -428,6 +481,16 @@ impl Side {
 }
 
 fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatResult {
+    // a system feeding only underfloor heating manifolds runs at their
+    // water (the heat pump to the manifold)
+    let ids: Vec<ElementId> = sup.terminals.iter().map(|t| t.id).collect();
+    let manifolds = manifolds_of(model, &ids);
+    let mut s = *s;
+    if !manifolds.is_empty() && manifolds.len() == ids.len() {
+        s.supply_c = manifolds[0].supply_c;
+        s.return_c = manifolds[0].return_c;
+    }
+    let s = &s;
     let mean = Fluid::water((s.supply_c + s.return_c) / 2.0);
     let dt = s.dt();
     let mut out = HeatResult {
@@ -440,20 +503,33 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
         .terminals
         .iter()
         .map(|t| {
-            let w = radiator_w(model, t.id, s).unwrap_or(0.0);
+            let w = match manifolds.iter().find(|m| m.id == t.id) {
+                Some(m) => m.power_w,
+                None => radiator_w(model, t.id, s).unwrap_or(0.0),
+            };
             (t.id, t.name.clone(), w)
         })
         .collect();
     out.no_power = rads.iter().filter(|r| r.2 <= 0.0).count();
-    let flow_of = |id: ElementId| {
-        rads.iter()
+    let flow_of = |id: ElementId| match manifolds.iter().find(|m| m.id == id) {
+        Some(m) => m.flow_ls,
+        None => rads
+            .iter()
             .find(|r| r.0 == id)
-            .map_or(0.0, |r| mean.flow_for_power(r.2, dt))
+            .map_or(0.0, |r| mean.flow_for_power(r.2, dt)),
     };
-    let sup = side(model, sup, &flow_of, &Fluid::water(s.supply_c), s);
-    let ret = ret.map(|t| side(model, t, &flow_of, &Fluid::water(s.return_c), s));
+    // a manifold takes its index circuit, a radiator its valve
+    let term_of = |id: ElementId| {
+        manifolds
+            .iter()
+            .find(|m| m.id == id)
+            .map_or(s.terminal_kpa, |m| m.dp_kpa)
+            * 1000.0
+    };
+    let main = |id: ElementId| manifolds.iter().any(|m| m.id == id);
+    let sup = side(model, sup, &flow_of, &main, &Fluid::water(s.supply_c), s);
+    let ret = ret.map(|t| side(model, t, &flow_of, &main, &Fluid::water(s.return_c), s));
     let sides: Vec<&Side> = std::iter::once(&sup).chain(ret.as_ref()).collect();
-    let term = s.terminal_kpa * 1000.0;
     // each circuit with the valves wide open
     let circuit = |k: usize, open: bool| -> (f64, f64, bool) {
         let id = rads[k].0;
@@ -465,7 +541,7 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
     let open: Vec<f64> = (0..rads.len())
         .map(|k| {
             let (a, b, _) = circuit(k, true);
-            a + b + term
+            a + b + term_of(rads[k].0)
         })
         .collect();
     let m = open.iter().copied().fold(0.0, f64::max);
@@ -553,6 +629,7 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
     out.pump_kpa = (top / 1000.0 + s.source_kpa) * (1.0 + s.reserve_pct / 100.0);
     out.pump_m = out.pump_kpa * 1000.0 / (mean.rho * hydraulics::G);
     out.power_w = rads.iter().map(|r| r.2).sum();
+    out.manifolds = manifolds.clone();
     out.flow_ls = rads.iter().map(|r| flow_of(r.0)).sum();
     // the pipes
     let crit_id = crit.map(|k| rads[k].0);

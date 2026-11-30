@@ -1039,6 +1039,79 @@ fn meander_at(outline: &[DVec2], t: f64, edge: f64, first: f64) -> Spiral {
     }
 }
 
+/// `lay` over `part` mirrored whichever way brings its ends nearest
+/// `from` (where the pipes come in), and mirrored back.
+fn oriented(part: &[DVec2], from: Option<DVec2>, lay: &dyn Fn(&[DVec2]) -> Spiral) -> Spiral {
+    let Some(f) = from else {
+        return lay(part);
+    };
+    let (lo, hi) = part.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let c = (lo + hi) / 2.0;
+    let mut best: Option<(f64, Spiral)> = None;
+    for (fx, fy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let m = |p: DVec2| DVec2::new(c.x + (p.x - c.x) * fx, c.y + (p.y - c.y) * fy);
+        let mut o: Vec<DVec2> = part.iter().map(|p| m(*p)).collect();
+        // mirrored once it turns the other way round
+        if fx * fy < 0.0 {
+            o.reverse();
+        }
+        let mut sp = lay(&o);
+        for q in sp.supply.iter_mut().chain(sp.ret.iter_mut()) {
+            *q = m(*q);
+        }
+        let (Some(a), Some(b)) = (sp.supply.first(), sp.ret.last()) else {
+            continue;
+        };
+        let d = a.distance(f) + b.distance(f);
+        if best.as_ref().is_none_or(|(bd, _)| d < *bd - 1e-9) {
+            best = Some((d, sp));
+        }
+    }
+    best.map_or_else(|| lay(part), |b| b.1)
+}
+
+/// One pipe's supply and return run on into each other, split again at
+/// half its length: the water is the supply's till there.
+fn split_half(sp: Spiral) -> Spiral {
+    let mut all = sp.supply.clone();
+    match (all.last(), sp.ret.first()) {
+        (Some(a), Some(b)) if a.distance(*b) < 1e-9 => all.extend(sp.ret.iter().skip(1)),
+        _ => all.extend(sp.ret.iter()),
+    }
+    let total = plen(&all);
+    if all.len() < 2 || total <= 0.0 {
+        return sp;
+    }
+    let half = total / 2.0;
+    let mut run = 0.0;
+    let mut supply = vec![all[0]];
+    let mut ret = vec![];
+    for w in all.windows(2) {
+        let l = w[0].distance(w[1]);
+        if ret.is_empty() && run + l >= half {
+            let m = w[0].lerp(w[1], ((half - run) / l.max(1e-12)).clamp(0.0, 1.0));
+            supply.push(m);
+            ret.push(m);
+            ret.push(w[1]);
+        } else if ret.is_empty() {
+            supply.push(w[1]);
+        } else {
+            ret.push(w[1]);
+        }
+        run += l;
+    }
+    Spiral {
+        length: sp.length,
+        supply,
+        ret,
+        more: sp.more,
+        feed: sp.feed,
+    }
+}
+
 /// The open polyline `p` moved sideways by `d` (left of its way), its
 /// corners mitred.
 fn offset(p: &[DVec2], d: f64) -> Vec<DVec2> {
@@ -1582,8 +1655,13 @@ pub fn loops_banded(
             for (k, part) in convex_parts(z).iter().enumerate() {
                 let sp = match u.layout {
                     Layout::Spiral | Layout::SpiralLeading => spiral(part, t, edge, corner(part)),
-                    Layout::Meander => meander(part, t, edge),
-                    Layout::DoubleMeander => double_meander(part, t, edge),
+                    // in and out at the corner the pipes come in by, so
+                    // the leads cross none of its rows; a single meander
+                    // the supply until half the pipe, the return on from
+                    // there (George 2026-11-30: "preco je privodne skoro
+                    // po celej ploche a krizuju sa vratne s privodnym")
+                    Layout::Meander => split_half(oriented(part, from, &|o| meander(o, t, edge))),
+                    Layout::DoubleMeander => oriented(part, from, &|o| double_meander(o, t, edge)),
                     Layout::Hidden => Spiral::default(),
                 };
                 all.length += sp.length;

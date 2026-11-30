@@ -703,13 +703,259 @@ pub struct ReturnSpiral {
     pub spacing: f64,
     pub length: f64,
     pub output_w: f64,
-    /// Laid as one loop only, its pipe in the room this long, m (supply
-    /// and return), sized to the room's loss: a room heated off a return
-    /// is not to be heated over (George 2026-11-30: "Nemozu byt predsa
-    /// prekurovane o 611 %. daj roztec omnoho vacsiu, prejdi iba jednou
-    /// sluckou"); none where even a loop round the whole room is short
-    /// and the room is covered by a spiral.
-    pub pass: Option<f64>,
+    /// Laid as one loop only: a ring of pipe inside the room this far in
+    /// from its walls, m, this long, m, sized to the room's loss: a room
+    /// heated off a return is not to be heated over (George 2026-11-30:
+    /// "Nemozu byt predsa prekurovane o 611 %. daj roztec omnoho vacsiu,
+    /// prejdi iba jednou sluckou"; "nech prekuruje napriklad o 110, 120 %
+    /// to nevadi, ale nesmie to byt 200, 300 percent"); none where even a
+    /// ring by the walls is short and the room is covered by a spiral.
+    pub pass: Option<Pass>,
+}
+
+/// One loop off a return sized to the room's loss.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pass {
+    /// Its pipe in the room, m.
+    pub length: f64,
+    /// The ring by the walls kept round where it comes in: this share of
+    /// the room's depth and width (0 to 1); none for the whole ring.
+    pub cut: Option<f64>,
+    /// The ring by the walls with short meanders folded in from its side
+    /// across from where it comes in, as long as the loss needs (where
+    /// the ring alone is too short; George 2026-11-30: "nejaky kratky
+    /// meander, ale zase podla vykonu"), else one ring.
+    pub meander: bool,
+}
+
+/// The ring `inset` in from the walls of the field `o`, closed, with
+/// `extra` m more of pipe folded in as narrow meanders `t` wide from its
+/// side farthest from `from` (where the pipes come in): each a U in and
+/// back out, `t` apart, no deeper than leaves `t` to the ring across.
+/// None when the ring isn't there or the meanders can't take `extra`.
+pub fn meander_ring(
+    o: &[glam::DVec2],
+    inset: f64,
+    from: glam::DVec2,
+    extra: f64,
+    t: f64,
+) -> Option<Vec<glam::DVec2>> {
+    use glam::DVec2;
+    let ring = creabim_core::underfloor::inset_ring(o, inset)?;
+    let n = ring.len();
+    if n < 3 {
+        return None;
+    }
+    if extra <= 1e-6 {
+        return Some(ring);
+    }
+    // the side farthest from the way in, of those long enough
+    let k = (0..n)
+        .filter(|&i| ring[i].distance(ring[(i + 1) % n]) >= 3.0 * t)
+        .max_by(|&a, &b| {
+            let m = |i: usize| (ring[i] + ring[(i + 1) % n]) / 2.0;
+            m(a).distance(from).total_cmp(&m(b).distance(from))
+        })?;
+    let (a, b) = (ring[k], ring[(k + 1) % n]);
+    let len = a.distance(b);
+    let u = (b - a) / len;
+    let mid = (a + b) / 2.0;
+    let mut nrm = u.perp();
+    if !polygon::contains(&ring, mid + nrm * 0.01) {
+        nrm = -nrm;
+    }
+    // how deep: to the ring across, less a spacing
+    let mut reach = f64::MAX;
+    for j in 0..n {
+        if j == k {
+            continue;
+        }
+        let (c, d) = (ring[j], ring[(j + 1) % n]);
+        // the ray mid + s·nrm against the side c–d
+        let e = d - c;
+        let den = nrm.perp_dot(e);
+        if den.abs() < 1e-12 {
+            continue;
+        }
+        let s = (c - mid).perp_dot(e) / den;
+        let r = (c - mid).perp_dot(nrm) / den;
+        if s > 1e-6 && (-1e-9..=1.0 + 1e-9).contains(&r) {
+            reach = reach.min(s);
+        }
+    }
+    let deep = reach - t;
+    if !deep.is_finite() || deep <= t {
+        return None;
+    }
+    // as few meanders as take it, each a U t wide, t apart along the side
+    let fit = ((len - 2.0 * t + t) / (2.0 * t)).floor() as usize;
+    let count = (extra / (2.0 * deep)).ceil().max(1.0) as usize;
+    if count > fit {
+        return None;
+    }
+    let h = extra / (2.0 * count as f64);
+    let span = count as f64 * t + (count as f64 - 1.0) * t;
+    let start = len / 2.0 - span / 2.0;
+    let mut pts: Vec<DVec2> = vec![];
+    for (i, p) in ring.iter().enumerate() {
+        pts.push(*p);
+        if i == k {
+            for f in 0..count {
+                let s0 = start + f as f64 * 2.0 * t;
+                let p0 = a + u * s0;
+                let p1 = a + u * (s0 + t);
+                pts.extend([p0, p0 + nrm * h, p1 + nrm * h, p1]);
+            }
+        }
+    }
+    Some(pts)
+}
+
+/// How far over its loss a room heated off a return may be heated by its
+/// one loop (George 2026-11-30: 110, 120 % is fine, not 200, 300 %): the
+/// ring is sized for the middle, 110 %.
+pub const PASS_OVER: f64 = 1.2;
+
+/// One loop in the field `o` as long as `need` m × the middle of 1 to
+/// `over`: the ring by the walls cut short across the room on the side
+/// it comes in from at `from` (George 2026-11-30, his sketch), or where
+/// even the whole ring is too short, that ring with meanders `t` wide
+/// folded in from its side across from `from`; none when they can't take
+/// it.
+pub fn ring_for(
+    o: &[glam::DVec2],
+    from: glam::DVec2,
+    need: f64,
+    over: f64,
+    t: f64,
+) -> Option<Pass> {
+    use creabim_core::underfloor::{inset_ring, EDGE};
+    let ring = inset_ring(o, EDGE)?;
+    let outer = perimeter_of(&ring);
+    let want = need * (1.0 + over) / 2.0;
+    if outer < need {
+        meander_ring(o, EDGE, from, want - outer, t)?;
+        return Some(Pass {
+            length: want,
+            cut: None,
+            meander: true,
+        });
+    }
+    if outer <= want {
+        return Some(Pass {
+            length: outer,
+            cut: None,
+            meander: false,
+        });
+    }
+    // smaller round the way in, shorter: halve the step to the length
+    // wanted
+    let dir = cut_dir(&ring, from);
+    let len = |k: f64| {
+        cut_ring(&ring, from, dir, k, t)
+            .map(|r| perimeter_of(&r))
+            .unwrap_or(0.0)
+    };
+    let (mut a, mut b) = (0.0, 1.0);
+    for _ in 0..50 {
+        let m = (a + b) / 2.0;
+        if len(m) > want {
+            b = m;
+        } else {
+            a = m;
+        }
+    }
+    let l = len(b);
+    (l > 0.0).then_some(Pass {
+        length: l,
+        cut: Some(b),
+        meander: false,
+    })
+}
+
+/// Into the room from `from`: square to the ring's side nearest it.
+fn cut_dir(ring: &[glam::DVec2], from: glam::DVec2) -> glam::DVec2 {
+    // square to the side nearest the way in, into the room
+    let n = ring.len();
+    let seg_d = |a: glam::DVec2, b: glam::DVec2| {
+        let e = b - a;
+        let k = ((from - a).dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        from.distance(a + e * k)
+    };
+    let i = (0..n)
+        .min_by(|&x, &y| {
+            seg_d(ring[x], ring[(x + 1) % n]).total_cmp(&seg_d(ring[y], ring[(y + 1) % n]))
+        })
+        .unwrap_or(0);
+    let (a, b) = (ring[i], ring[(i + 1) % n]);
+    let mut dir = (b - a).normalize_or_zero().perp();
+    if !polygon::contains(ring, (a + b) / 2.0 + dir * 0.01) {
+        dir = -dir;
+    }
+    dir
+}
+
+/// The ring kept within the half-plane `f(p) ≥ 0`.
+fn clip(ring: &[glam::DVec2], f: &dyn Fn(glam::DVec2) -> f64) -> Vec<glam::DVec2> {
+    let n = ring.len();
+    let mut out = vec![];
+    for i in 0..n {
+        let (p, q) = (ring[i], ring[(i + 1) % n]);
+        let (fp, fq) = (f(p), f(q));
+        if fp >= 0.0 {
+            out.push(p);
+        }
+        if (fp >= 0.0) != (fq >= 0.0) {
+            out.push(p + (q - p) * (fp / (fp - fq)));
+        }
+    }
+    out
+}
+
+/// The ring kept near the way in at `from`: the share `k` (0 to 1) of
+/// its depth into the room along `dir` and of its width either side,
+/// at least a spacing `t` each.
+fn cut_ring(
+    ring: &[glam::DVec2],
+    from: glam::DVec2,
+    dir: glam::DVec2,
+    k: f64,
+    t: f64,
+) -> Option<Vec<glam::DVec2>> {
+    let along = |p: glam::DVec2| (p - from).dot(dir);
+    let side = dir.perp();
+    let across = |p: glam::DVec2| (p - from).dot(side);
+    let near = ring.iter().map(|p| along(*p)).fold(f64::MAX, f64::min);
+    let far = ring.iter().map(|p| along(*p)).fold(f64::MIN, f64::max);
+    let left = ring.iter().map(|p| across(*p)).fold(f64::MAX, f64::min);
+    let right = ring.iter().map(|p| across(*p)).fold(f64::MIN, f64::max);
+    let depth = near + (t + k * (far - near - t)).min(far - near);
+    // its width round the way in, as much each side as there is
+    let half = |room: f64| (t / 2.0 + k * (room - t / 2.0).max(0.0)).min(room.max(0.0));
+    let (l, r) = (half(-left), half(right));
+    let mut out = clip(ring, &|p| depth - along(p));
+    out = clip(&out, &|p| across(p) + l);
+    out = clip(&out, &|p| r - across(p));
+    (out.len() >= 3).then_some(out)
+}
+
+/// The loop `pass` laid in the field `o`, closed, coming in at `from`;
+/// meanders `t` wide.
+pub fn pass_ring(
+    o: &[glam::DVec2],
+    from: glam::DVec2,
+    pass: &Pass,
+    t: f64,
+) -> Option<Vec<glam::DVec2>> {
+    use creabim_core::underfloor::{inset_ring, EDGE};
+    let ring = inset_ring(o, EDGE)?;
+    if pass.meander {
+        return meander_ring(o, EDGE, from, pass.length - perimeter_of(&ring), t);
+    }
+    match pass.cut {
+        Some(k) => cut_ring(&ring, from, cut_dir(&ring, from), k, t),
+        None => Some(ring),
+    }
 }
 
 /// The holes no coil off a return goes in of a room with no loop of its
@@ -910,12 +1156,19 @@ fn transit_and_spirals(
         // STN EN 1264-2), up to once round the room by its walls
         let widest = x.spacings.last().copied().unwrap_or(0.1);
         let per_metre = gives(widest) / area.max(1e-9) * widest;
-        let round = 2.0
-            * creabim_core::underfloor::inset_ring(&o, creabim_core::underfloor::EDGE)
-                .map_or(0.0, |r| perimeter_of(&r));
-        let one = (per_metre > 1e-9).then(|| short / per_metre);
+        let one = (per_metre > 1e-9)
+            .then(|| {
+                ring_for(
+                    &o,
+                    w.points.last().copied().unwrap_or_default(),
+                    short / per_metre,
+                    PASS_OVER,
+                    widest,
+                )
+            })
+            .flatten();
         let (t, output, length, pass) = match one {
-            Some(l) if l <= round => (widest, l * per_metre, l + 2.0 * lead, Some(l)),
+            Some(p) => (widest, p.length * per_metre, p.length + 2.0 * lead, Some(p)),
             _ => {
                 let t = x
                     .spacings
@@ -1128,6 +1381,11 @@ pub struct RadiatorFeed {
     /// gives what it is to give, when it does not.
     pub heater: Option<creabim_core::catalogue::radiators::Heater>,
     pub suggest: Option<creabim_core::catalogue::radiators::Heater>,
+    /// Its thermostatic valve's presetting by HERZ's table for what is
+    /// left to throttle after its circuit's valve on the manifold (the
+    /// index circuit's loss less its way's and that valve's); none for no
+    /// HERZ valve. Its return valve stays wide open.
+    pub trv_preset: Option<&'static str>,
 }
 
 /// The numbers of the rooms objects stand in.
@@ -2053,6 +2311,37 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
         }
     }
     open_spaces(model, &rooms, &mut out.rooms);
+    // each radiator's thermostatic valve preset for what its circuit's
+    // valve on the manifold leaves to throttle (HERZ: kv = Q / √(Δp/100))
+    let w = crate::fluid::Fluid::water((s.radiator_supply_c + s.radiator_return_c) / 2.0);
+    let dt = (s.radiator_supply_c - s.radiator_return_c).max(0.1);
+    for m in out.manifolds.iter_mut() {
+        let circuits = m.circuits.clone();
+        let index = m.dp_kpa;
+        let own: Vec<ElementId> = m.radiators.iter().filter(|f| f.own).map(|f| f.id).collect();
+        for f in m.radiators.iter_mut() {
+            // its own outlet's circuit, else the shared outlet's
+            let c = circuits.iter().filter(|c| c.radiator).find(|c| {
+                if f.own {
+                    c.id == f.id
+                } else {
+                    !own.contains(&c.id)
+                }
+            });
+            let Some(c) = c else { continue };
+            let Some(p) = &f.pipe else { continue };
+            let dn = crate::herzvalves::dn_for(p.pipe.outer_mm, p.pipe.inner_mm);
+            let Some(h) = crate::herzvalves::default_for("termostaticky", "ukur", dn) else {
+                continue;
+            };
+            let pre = h.presets_of(h.size_for(dn));
+            let q = w.flow_for_power(f.output_w, dt) * 3.6;
+            let kv_max = pre.iter().map(|x| x.1).fold(0.0, f64::max);
+            let base = crate::herzvalves::dp_kpa(q, kv_max);
+            let excess = (index - c.dp_pipe_kpa - c.dp_valve_kpa).max(0.0);
+            f.trv_preset = crate::herzvalves::pick(pre, q, base + excess).map(|x| x.preset);
+        }
+    }
     // the worst manifold's index circuit, its valves wide open, and the
     // rest of the way to the source
     let worst = out
@@ -2163,6 +2452,7 @@ fn manifold_designs(
                     .and_then(|t| t.catalogue.as_deref())
                     .and_then(creabim_core::catalogue::radiators::Heater::of_key),
                 suggest: None,
+                trv_preset: None,
             });
         }
         let rad_flow: f64 = spots.iter().map(|x| x.1).sum();

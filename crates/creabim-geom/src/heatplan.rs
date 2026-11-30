@@ -321,21 +321,20 @@ fn near_on(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
     (best.0, best.1)
 }
 
-/// One loop of `l` m of pipe in the room `outline` (supply and return):
-/// the supply by the walls at the edge's distance from the point nearest
-/// `from`, the return back beside it `t` further in.
-fn one_pass(
+/// One loop as a ring `d` in from the walls of the room `outline`
+/// (George 2026-11-30, his sketch): in by the point nearest `from`, the
+/// supply round one half, the return round the other back beside it.
+fn one_ring(
     outline: &[DVec2],
     from: Option<DVec2>,
-    l: f64,
+    pass: &floorheat::Pass,
     t: f64,
 ) -> Option<creabim_core::underfloor::Spiral> {
-    use creabim_core::underfloor::{inset_ring, Spiral, EDGE};
-    let mut ring = inset_ring(outline, EDGE)?;
+    use creabim_core::underfloor::Spiral;
+    let mut ring = floorheat::pass_ring(outline, from?, pass, t)?;
     let first = *ring.first()?;
     ring.push(first);
     let round: f64 = ring.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let half = (l / 2.0).min(round - t).max(t);
     // from the point nearest where the way comes in, round the ring
     let (start, s0) = near_on(&ring, from.unwrap_or(first));
     let mut rot = vec![start];
@@ -352,42 +351,28 @@ fn one_pass(
     rot.extend(before);
     rot.push(start);
     let rot = tidy(&rot);
-    let mut supply = vec![start];
-    let mut run = 0.0;
-    for w in rot.windows(2) {
-        let seg = w[0].distance(w[1]);
-        if run + seg >= half {
-            supply.push(w[0].lerp(w[1], ((half - run) / seg.max(1e-12)).clamp(0.0, 1.0)));
-            break;
+    // the two ends apart as the pipes come in side by side
+    let gap = 2.0 * PITCH;
+    let piece = |s: f64, e: f64| {
+        let mut p = vec![point_at(&rot, s)];
+        let mut run = 0.0;
+        for w in rot.windows(2) {
+            let seg = w[0].distance(w[1]);
+            if run + seg > s + 1e-9 && run + seg < e - 1e-9 {
+                p.push(w[1]);
+            }
+            run += seg;
         }
-        supply.push(w[1]);
-        run += seg;
-    }
-    let supply = tidy(&supply);
-    if supply.len() < 2 {
+        p.push(point_at(&rot, e));
+        tidy(&p)
+    };
+    let half = (round - gap) / 2.0;
+    let supply = piece(gap / 2.0, gap / 2.0 + half);
+    let ret = piece(gap / 2.0 + half, round - gap / 2.0);
+    if supply.len() < 2 || ret.len() < 2 {
         return None;
     }
-    // the return beside it, on the room's side
-    let mid = |p: &[DVec2]| {
-        point_at(
-            p,
-            p.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / 2.0,
-        )
-    };
-    let inner = offset(&supply, t);
-    let back = if creabim_core::polygon::contains(outline, mid(&inner)) {
-        inner
-    } else {
-        offset(&supply, -t)
-    };
-    let mut ret = vec![*supply.last()?];
-    ret.extend(back.iter().rev().copied());
-    let ret = tidy(&ret);
-    let length = supply
-        .windows(2)
-        .chain(ret.windows(2))
-        .map(|w| w[0].distance(w[1]))
-        .sum();
+    let length = round - gap;
     Some(Spiral {
         supply,
         ret,
@@ -1737,10 +1722,10 @@ fn build(
         // one loop sized to the room's loss (George 2026-11-30): out by
         // the walls from where the way comes in, back beside it
         let coil = match sp.pass {
-            Some(l) => one_pass(
+            Some(p) => one_ring(
                 &floorheat::return_field(&shape.outline, &holes),
                 w.points.last().copied(),
-                l,
+                &p,
                 sp.spacing,
             ),
             None => {
