@@ -591,7 +591,11 @@ impl CreaBimApp {
                                     .map_or(String::new(), |h| h.number.clone());
                                 parts.push(format!(
                                     "{} {} ({} {} mm, {} m): {} W",
-                                    t("a spiral off the return of the loop of"),
+                                    if sp.pass.is_some() {
+                                        t("one loop sized to its loss off the return of the loop of")
+                                    } else {
+                                        t("a spiral off the return of the loop of")
+                                    },
                                     host,
                                     t("spacing"),
                                     num(sp.spacing * 1000.0, 0),

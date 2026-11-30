@@ -106,6 +106,21 @@ pub struct Room {
     /// 2026-11-24); none goes by its type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heated_to: Option<f64>,
+    /// Not heated by design (a store, "komora"; George 2026-11-30): no
+    /// heat loss of its own, the heated rooms next to it lose heat to it
+    /// as to an unheated space (STN EN 12831-1, 6.3.2.3 (3): its
+    /// temperature where known, which [`Room::heated_to`] then holds,
+    /// else f1 of table B.2), and no underfloor heating's pipes pass it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unheated: bool,
+    /// Holes where no coil may go in a room with no loop of its own, one
+    /// the floor heating's pipes pass through or that is heated off a
+    /// return (George 2026-11-30: "aj v ramci miestnosti s prechodovymi
+    /// potrubiami (aj vykurovanymi cez spiatocku) ... aby sa dala vytvorit
+    /// diera, kde had nemoze ist"). A room with its own loops keeps them
+    /// among its [`Underfloor`](crate::underfloor::Underfloor) zones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ufh_holes: Vec<crate::underfloor::Zone>,
 }
 
 /// Tiles on a room's walls: `height` high from `bottom` above the floor,

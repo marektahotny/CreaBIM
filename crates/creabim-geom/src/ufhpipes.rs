@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 /// A stable id from a key: the same pipe keeps its id from edit to edit
 /// (its valves stay on it, IFC exports keep its GlobalId).
-fn id_of(key: &str) -> ElementId {
+pub fn id_of(key: &str) -> ElementId {
     // FNV-1a, twice over, for 128 bits that stay the same between runs
     let mut h: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x8422_2325_cbf2_9ce4];
     for (k, seed) in h.iter_mut().enumerate() {
@@ -249,10 +249,19 @@ fn lay_now(model: &Model) -> Vec<Element> {
                     } else {
                         "spiatocka"
                     };
+                    // the thermostatic valve at its presetting from the
+                    // design (HERZ's table), the return valve wide open
+                    let mut valve = Valve::new(pe.id, 0.75, kind);
+                    if run.supply {
+                        valve.preset = feeds
+                            .get(&run.owner)
+                            .and_then(|f| f.trv_preset)
+                            .map(str::to_string);
+                    }
                     let v = element(
                         &format!("{key}/valve"),
                         format!("Podlahové vykurovanie – ventil, {label}"),
-                        ElementKind::Valve(Valve::new(pe.id, 0.75, kind)),
+                        ElementKind::Valve(valve),
                     );
                     out.push(pe);
                     out.push(v);

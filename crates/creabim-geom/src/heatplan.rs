@@ -321,6 +321,66 @@ fn near_on(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
     (best.0, best.1)
 }
 
+/// One loop as a ring `d` in from the walls of the room `outline`
+/// (George 2026-11-30, his sketch): in by the point nearest `from`, the
+/// supply round one half, the return round the other back beside it.
+fn one_ring(
+    outline: &[DVec2],
+    from: Option<DVec2>,
+    pass: &floorheat::Pass,
+    t: f64,
+) -> Option<creabim_core::underfloor::Spiral> {
+    use creabim_core::underfloor::Spiral;
+    let mut ring = floorheat::pass_ring(outline, from?, pass, t)?;
+    let first = *ring.first()?;
+    ring.push(first);
+    let round: f64 = ring.windows(2).map(|w| w[0].distance(w[1])).sum();
+    // from the point nearest where the way comes in, round the ring
+    let (start, s0) = near_on(&ring, from.unwrap_or(first));
+    let mut rot = vec![start];
+    let mut at = 0.0;
+    let mut before = vec![];
+    for w in ring.windows(2) {
+        at += w[0].distance(w[1]);
+        if at > s0 + 1e-9 {
+            rot.push(w[1]);
+        } else {
+            before.push(w[1]);
+        }
+    }
+    rot.extend(before);
+    rot.push(start);
+    let rot = tidy(&rot);
+    // the two ends apart as the pipes come in side by side
+    let gap = 2.0 * PITCH;
+    let piece = |s: f64, e: f64| {
+        let mut p = vec![point_at(&rot, s)];
+        let mut run = 0.0;
+        for w in rot.windows(2) {
+            let seg = w[0].distance(w[1]);
+            if run + seg > s + 1e-9 && run + seg < e - 1e-9 {
+                p.push(w[1]);
+            }
+            run += seg;
+        }
+        p.push(point_at(&rot, e));
+        tidy(&p)
+    };
+    let half = (round - gap) / 2.0;
+    let supply = piece(gap / 2.0, gap / 2.0 + half);
+    let ret = piece(gap / 2.0 + half, round - gap / 2.0);
+    if supply.len() < 2 || ret.len() < 2 {
+        return None;
+    }
+    let length = round - gap;
+    Some(Spiral {
+        supply,
+        ret,
+        length,
+        ..Spiral::default()
+    })
+}
+
 /// The point `s` m along the polyline `pts`.
 fn point_at(pts: &[DVec2], s: f64) -> DVec2 {
     let mut run = 0.0;
@@ -1654,13 +1714,27 @@ fn build(
             spacing: sp.spacing,
             loops: 1,
             layout: creabim_core::underfloor::Layout::Spiral,
+            // round the holes no coil goes in (George 2026-11-30)
+            zones: r.ufh_holes.clone(),
             ..Default::default()
         };
-        let Some(coil) =
-            creabim_core::underfloor::loops_from(&shape.outline, &u, w.points.last().copied())
-                .into_iter()
-                .next()
-        else {
+        let holes = floorheat::ufh_holes(model, x.id);
+        // one loop sized to the room's loss (George 2026-11-30): out by
+        // the walls from where the way comes in, back beside it
+        let coil = match sp.pass {
+            Some(p) => one_ring(
+                &floorheat::return_field(&shape.outline, &holes),
+                w.points.last().copied(),
+                &p,
+                sp.spacing,
+            ),
+            None => {
+                creabim_core::underfloor::loops_from(&shape.outline, &u, w.points.last().copied())
+                    .into_iter()
+                    .next()
+            }
+        };
+        let Some(coil) = coil else {
             continue;
         };
         let (Some(a), Some(b)) = (coil.supply.first().copied(), coil.ret.last().copied()) else {
@@ -1964,6 +2038,20 @@ fn build(
                 mm,
             }),
         });
+    }
+    // the holes in rooms with no loop of their own (George 2026-11-30)
+    for e in model.iter() {
+        let ElementKind::Room(r) = &e.kind else {
+            continue;
+        };
+        if r.level != level || r.ufh.is_some() || r.ufh_holes.is_empty() {
+            continue;
+        }
+        let u = creabim_core::underfloor::Underfloor {
+            zones: r.ufh_holes.clone(),
+            ..Default::default()
+        };
+        zone_items(&mut out, e.id, &u, mm);
     }
     for (e, r, u, shape) in &rooms {
         let Some(loops) = coils.get(&e.id) else {

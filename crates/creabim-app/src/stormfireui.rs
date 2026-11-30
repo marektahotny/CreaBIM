@@ -807,6 +807,27 @@ fn heat_body(
             num(r.pump_m, 2)
         ),
     );
+    // the underfloor heating's manifolds: from its design (George
+    // 2026-11-30)
+    for m in &r.manifolds {
+        let name = model.get(m.id).map_or(String::new(), |e| e.name.clone());
+        ui.label(format!(
+            "{} {}: {} {} kW, {} l/s, {} {} / {} °C, {} {} kPa",
+            t("Underfloor heating manifold"),
+            name,
+            t("output"),
+            num(m.power_w / 1000.0, 2),
+            num(m.flow_ls, 3),
+            t("water"),
+            num(m.supply_c, 0),
+            num(m.return_c, 0),
+            t("index circuit"),
+            num(m.dp_kpa, 1)
+        ));
+    }
+    if !r.manifolds.is_empty() {
+        ui.weak(t("Taken from the underfloor heating's design; with only manifolds on the system the pipes are sized at its water."));
+    }
     if r.no_power > 0 {
         warn(
             ui,
