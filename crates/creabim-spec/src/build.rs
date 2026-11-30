@@ -1704,6 +1704,7 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         decentral_hrv: false,
         living: None,
         heated_to: None,
+        unheated: false,
     };
     c.insert(
         &r.id,

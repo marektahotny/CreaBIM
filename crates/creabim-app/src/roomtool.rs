@@ -641,6 +641,19 @@ pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -
                 });
         });
         let mut n = found.unwrap_or(RoomType::Other).needs();
+        // not heated at all (a store room): left out of the heat loss as a
+        // room of its own, its neighbours losing to it by STN EN 12831-1
+        // tab. B.2 or its temperature set here; no floor-heating pipe
+        // passes through it (George 2026-11-30)
+        crate::props::row(ui, "Unheated", |ui| {
+            if ui
+                .checkbox(&mut r.unheated, tr("not heated"))
+                .on_hover_text(tr("A room not heated (a store room): no heat loss of its own and no floor-heating pipe through it. The heated rooms beside it lose heat to it by STN EN 12831-1 table B.2 from its outside walls; inside the house with no outside wall set its temperature with “own”."))
+                .changed()
+            {
+                label = "Room data";
+            }
+        });
         // the temperature it is heated to: by its type, or set here
         crate::props::row(ui, "Heated to", |ui| {
             let mut own = r.heated_to.is_some();

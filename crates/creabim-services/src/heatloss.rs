@@ -227,6 +227,10 @@ pub enum Missing {
     MeanTemperature,
     /// A floor or ceiling to a colder room with no build-up.
     InnerSlabBuildUp,
+    /// An unheated room next to it with no outside wall and no
+    /// temperature set: table B.2 has no row for it (annex D needs its
+    /// temperature), its wall is left out.
+    UnheatedTemperature,
 }
 
 impl Missing {
@@ -253,6 +257,9 @@ impl Missing {
             }
             Missing::InnerSlabBuildUp => {
                 "a floor or ceiling to a colder room with no build-up: its loss is left out"
+            }
+            Missing::UnheatedTemperature => {
+                "an unheated room next to it with no outside wall: set its temperature (STN EN 12831-1, annex D); the wall to it is left out"
             }
         }
     }
@@ -430,6 +437,75 @@ pub(crate) struct RoomAt<'a> {
     pub ti: f64,
     pub kind: RoomType,
     pub usage: RoomUse,
+    /// Not heated by design: no loss of its own; its temperature, where
+    /// known, is `ti` ([`known`](Self::known)).
+    pub unheated: bool,
+    pub known: bool,
+}
+
+/// Table B.2 of STN EN 12831-1: f1 through an adjacent unheated space.
+/// Columns `key`, `value`, `text`; the rows for a room are `room_1_wall`,
+/// `room_2_walls`, `room_2_walls_door`, `room_3_walls`.
+pub const F1_UNHEATED: &str = "heat_f1_unheated";
+
+/// f of a wall from a room heated to `ti` to the unheated room `j`
+/// (STN EN 12831-1, 6.3.2.3 (3), table 7): by its temperature where it is
+/// set, else f1 of table B.2 by its outside walls and doors.
+pub(crate) fn unheated_f(
+    model: &Model,
+    rooms: &[RoomAt],
+    j: usize,
+    ti: f64,
+    te: f64,
+) -> Result<f64, Missing> {
+    let r = &rooms[j];
+    let dt = ti - te;
+    if r.known {
+        return Ok(if dt.abs() > 1e-9 { (ti - r.ti) / dt } else { 0.0 });
+    }
+    // its outside walls (no room beyond them) and their outside doors
+    let mut walls: Vec<ElementId> = vec![];
+    let mut door = false;
+    let n = r.shape.outline.len();
+    for i in 0..n {
+        let (a, b) = (r.shape.outline[i], r.shape.outline[(i + 1) % n]);
+        let Some((we, wall)) = wall_of(model, r.shape.bounded_by.get(i).copied().flatten())
+        else {
+            continue;
+        };
+        let p = beyond(a, b, wall.thickness);
+        let next = rooms
+            .iter()
+            .any(|x| x.level == r.level && x.e.id != r.e.id && polygon::contains(&x.shape.outline, p));
+        if next {
+            continue;
+        }
+        if !walls.contains(&we.id) {
+            walls.push(we.id);
+        }
+        let u = (wall.end - wall.start).normalize_or_zero();
+        let (x, y) = ((a - wall.start).dot(u), (b - wall.start).dot(u));
+        let (s0, s1) = (x.min(y), x.max(y));
+        door |= model.iter().any(|e| {
+            matches!(&e.kind, ElementKind::Opening(o)
+                if o.host == we.id
+                    && o.kind == OpeningKind::Door
+                    && (s0 - 1e-3..=s1 + 1e-3).contains(&(o.offset + o.width / 2.0)))
+        });
+    }
+    let key = match (walls.len(), door) {
+        (0, _) => return Err(Missing::UnheatedTemperature),
+        (1, _) => "room_1_wall",
+        (2, false) => "room_2_walls",
+        (2, true) => "room_2_walls_door",
+        _ => "room_3_walls",
+    };
+    let tables = creabim_core::room::project_tables(model);
+    tables
+        .iter()
+        .find(|t| t.id == F1_UNHEATED)
+        .and_then(|t| creabim_core::fireparams::number(t.cell(key, "value")))
+        .ok_or(Missing::NormTable)
 }
 
 /// The model's rooms with a shape, what they are used for and heated to.
@@ -453,6 +529,8 @@ pub(crate) fn rooms_of(model: &Model) -> Vec<RoomAt<'_>> {
                 ti: usage.temp,
                 kind,
                 usage,
+                unheated: r.unheated,
+                known: r.unheated && r.heated_to.is_some(),
             })
         })
         .collect()
@@ -512,6 +590,10 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
         let ElementKind::Room(room) = &r.e.kind else {
             continue;
         };
+        // an unheated room has no loss of its own (George 2026-11-30)
+        if r.unheated {
+            continue;
+        }
         let (ti, dt) = (r.ti, r.ti - o.te);
         let area = r.shape.area();
         let h = room::height(model, room);
@@ -632,6 +714,19 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                             )
                         }
                         None => miss(Missing::WallBuildUp),
+                    }
+                }
+                Some(j) if j.unheated => {
+                    // an unheated room next door (6.3.2.3 (3))
+                    let jk = rooms.iter().position(|x| x.e.id == j.e.id).unwrap_or(0);
+                    match (unheated_f(model, &rooms, jk, ti, o.te), u_of(model, we, R_INNER)) {
+                        (Ok(f), Some((uw, _))) if f > 0.0 => {
+                            let label = format!("{} {} (nevykurovaná)", room_number(j.e), j.e.name);
+                            add("To the room", label.trim(), gross, uw, round3(f), None)
+                        }
+                        (Ok(_), Some(_)) => {}
+                        (Err(m), _) => miss(m),
+                        (_, None) => miss(Missing::InnerWallBuildUp),
                     }
                 }
                 Some(j) if ti - j.ti > 0.05 => {
@@ -1139,6 +1234,40 @@ mod tests {
         let out = b1.v_inf.max(q_min - 90.0);
         let phi = 0.34 * (out * (24.0 + 11.0) + 90.0 * (24.0 - 20.0));
         assert!((b1.phi_v - phi).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unheated_room_has_no_loss_and_its_neighbour_loses_to_it() {
+        let mut doc = creabim_core::Document::from_model(house());
+        let bath = doc
+            .model()
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Room(r) if r.number == "1.01"))
+            .unwrap()
+            .clone();
+        let mut after = bath.clone();
+        if let ElementKind::Room(r) = &mut after.kind {
+            r.unheated = true;
+            // its temperature known (annex D): f by table 7
+            r.heated_to = Some(10.0);
+        }
+        doc.commit(creabim_core::Transaction::new("unheated").replace(bath, after))
+            .unwrap();
+        let m = doc.model().clone();
+        let o = Opts::default();
+        let b = building(&m, &o);
+        assert!(b.rooms.iter().all(|r| r.number != "1.01"), "{b:#?}");
+        let living = b.rooms.iter().find(|r| r.number == "1.02").unwrap();
+        let to: Vec<&Item> = living
+            .items
+            .iter()
+            .filter(|i| i.detail.contains("nevykurovaná"))
+            .collect();
+        assert!(!to.is_empty(), "{living:#?}");
+        let f = (20.0 - 10.0) / (20.0 - o.te);
+        for i in to {
+            assert!((i.f - round3(f)).abs() < 1e-9, "{i:?}");
+        }
     }
 
     #[test]

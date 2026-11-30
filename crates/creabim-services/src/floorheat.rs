@@ -1324,7 +1324,21 @@ fn feeds(model: &Model, rooms: &[heatloss::RoomAt]) -> Vec<Feeds> {
             start,
             from,
             at: ob.to_plan(glam::DVec2::ZERO),
-            doors: crate::ufhroute::doors(model, ob.level, &on),
+            // no pipe through an unheated room (George 2026-11-30: "pri
+            // niektorych miestnostiach dalo zadat, ze je nevykurovana
+            // (napriklad KOMORA). potom tam nepojde ani prechodove
+            // potrubie"): its doorways are not crossed
+            doors: crate::ufhroute::doors(model, ob.level, &on)
+                .into_iter()
+                .filter(|d| {
+                    !d.rooms.iter().flatten().any(|id| {
+                        rooms.iter().any(|r| {
+                            r.e.id == *id
+                                && matches!(&r.e.kind, ElementKind::Room(x) if x.unheated)
+                        })
+                    })
+                })
+                .collect(),
             main: ob.route.clone(),
             heated: rooms
                 .iter()

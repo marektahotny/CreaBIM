@@ -309,6 +309,18 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
         let ElementKind::Room(rm) = &r.e.kind else {
             continue;
         };
+        // an unheated room has no loss of its own, nor a share of the
+        // zone's air (George 2026-11-30); its part kept for the order
+        if r.unheated {
+            parts.push(Part {
+                items: vec![],
+                missing: vec![],
+                a_env: 0.0,
+                facades: vec![],
+                volume: 0.0,
+            });
+            continue;
+        }
         let ti = r.ti;
         let dt = ti - o.te;
         let h = room::height(model, rm);
@@ -466,6 +478,21 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                             add("Outside wall", &name, net.max(0.0), uw + tb, 1.0, Some(az))
                         }
                         None => miss(Missing::WallBuildUp),
+                    }
+                }
+                Edge::Room(j, _) if rooms[j].unheated => {
+                    let x = &rooms[j];
+                    match (
+                        crate::heatloss::unheated_f(model, &rooms, j, ti, o.te),
+                        u_of(model, we, R_INNER),
+                    ) {
+                        (Ok(f), Some((uw, _))) if f > 0.0 => {
+                            let label = format!("{} {} (nevykurovaná)", room_number(x.e), x.e.name);
+                            add("To the room", label.trim(), gross, uw, round3(f), None)
+                        }
+                        (Ok(_), Some(_)) => {}
+                        (Err(m), _) => miss(m),
+                        (_, None) => miss(Missing::InnerWallBuildUp),
                     }
                 }
                 Edge::Room(j, _) if ti - rooms[j].ti > 0.05 => {
@@ -763,6 +790,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
     let q_exh_z: f64 = if o.exhaust_fans {
         rooms
             .iter()
+            .filter(|r| !r.unheated)
             .map(|r| crate::heatloss::q_exh_of(r, true))
             .sum()
     } else {
@@ -789,6 +817,9 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
         let ElementKind::Room(rm) = &r.e.kind else {
             continue;
         };
+        if r.unheated {
+            continue;
+        }
         let dt = r.ti - o.te;
         // q_v,env,i (18) with q_v,leak+ATD,i = q_v,env,z·A_env,i/A_env,z (19)
         let v_inf = match (q_env_z, q_add_z, f_dir) {
