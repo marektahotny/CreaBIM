@@ -97,14 +97,40 @@ pub struct DxfCanvas {
     version: DxfVersion,
     factor: f64,
     layer: String,
+    /// What is drawn in the space being drawn in: its lines and texts...
     body: String,
+    /// ...and its fills, written before them so they lie under every
+    /// line instead of hiding it.
+    back: String,
+    /// The other space's, while it is not drawn in.
+    parked: (String, String),
+    /// Drawing on paper (a layout) rather than in the model.
+    paper: bool,
+    /// Whether fills are drawn: not for furniture and fixtures, whose
+    /// outline is enough in a CAD drawing.
+    fills: bool,
     layers: Vec<String>,
     /// The dashes met: name, dash and gap in the file's units.
     ltypes: Vec<(String, [f64; 2])>,
     handle: u32,
-    lo: DVec2,
-    hi: DVec2,
+    /// Model and paper extents.
+    lo: [DVec2; 2],
+    hi: [DVec2; 2],
+    /// The layout the paper space is: its name and paper size.
+    layout: Option<(String, DVec2)>,
+    /// Viewports opened so far (the paper's own is the first).
+    viewports: u32,
 }
+
+/// The layer viewports' frames are on; it does not print.
+pub const VIEWPORT_LAYER: &str = "Vyrezy";
+
+/// How see-through a light or coloured fill is, in percent (written from
+/// AutoCAD 2010 on, which knows transparency).
+const FILL_TRANSPARENCY: u32 = 50;
+
+/// A fill smaller than this on paper (mm²) is a symbol's, drawn solid.
+const SMALL_FILL: f64 = 16.0;
 
 /// The handles the fixed parts of a file take; entities count on from
 /// [`FIRST`].
@@ -119,12 +145,99 @@ impl DxfCanvas {
             factor,
             layer: SHEET_LAYER.into(),
             body: String::new(),
+            back: String::new(),
+            parked: Default::default(),
+            paper: false,
+            fills: true,
             layers: vec![],
             ltypes: vec![],
             handle: FIRST,
-            lo: DVec2::splat(f64::MAX),
-            hi: DVec2::splat(f64::MIN),
+            lo: [DVec2::splat(f64::MAX); 2],
+            hi: [DVec2::splat(f64::MIN); 2],
+            layout: None,
+            viewports: 1,
         }
+    }
+
+    /// The canvas's paper millimetres to the file's units from now on.
+    pub fn set_factor(&mut self, factor: f64) {
+        self.factor = factor;
+    }
+
+    /// Whether fills are drawn from now on.
+    pub fn set_fills(&mut self, fills: bool) {
+        self.fills = fills;
+    }
+
+    /// Makes the paper space a layout named `name` of paper `size` (mm):
+    /// what is drawn on paper goes on it, the drawings stay in the model
+    /// at their true size and are seen through viewports. Not in R12,
+    /// whose file stays one flat sheet.
+    pub fn set_layout(&mut self, name: &str, size: DVec2) -> bool {
+        if self.r12() {
+            return false;
+        }
+        let name: String = name
+            .chars()
+            .map(|c| {
+                if "<>/\\\":;?*|,=`".contains(c) {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let name = if name.trim().is_empty() {
+            "Harok".to_string()
+        } else {
+            name
+        };
+        self.layout = Some((name, size));
+        true
+    }
+
+    /// Draws on the layout's paper (`true`) or in the model from now on.
+    pub fn set_paper(&mut self, paper: bool) {
+        if paper != self.paper {
+            std::mem::swap(&mut self.body, &mut self.parked.0);
+            std::mem::swap(&mut self.back, &mut self.parked.1);
+            self.paper = paper;
+        }
+    }
+
+    /// A viewport on the layout's paper: its centre and size there (mm),
+    /// looking at `target` in the model, `height` of the model across its
+    /// height; that is, at the scale `height / size.y`. It is locked, so
+    /// the scale stays as drawn.
+    pub fn viewport(&mut self, center: DVec2, size: DVec2, target: DVec2, height: f64) {
+        if self.layout.is_none() {
+            return;
+        }
+        let was = (self.paper, self.layer.clone(), self.factor);
+        self.set_paper(true);
+        self.factor = 1.0;
+        self.layer = VIEWPORT_LAYER.into();
+        self.viewports += 1;
+        let id = self.viewports;
+        self.at(center - size / 2.0);
+        self.at(center + size / 2.0);
+        self.open("VIEWPORT", "AcDbViewport");
+        self.body += "62\n7\n";
+        self.class("AcDbViewport");
+        let _ = write!(
+            self.body,
+            "10\n{}\n20\n{}\n30\n0.0\n40\n{}\n41\n{}\n68\n{id}\n69\n{id}\n12\n{}\n22\n{}\n13\n0.0\n23\n0.0\n14\n10.0\n24\n10.0\n15\n10.0\n25\n10.0\n16\n0.0\n26\n0.0\n36\n1.0\n17\n0.0\n27\n0.0\n37\n0.0\n42\n50.0\n43\n0.0\n44\n0.0\n45\n{}\n50\n0.0\n51\n0.0\n72\n100\n90\n16384\n1\n\n281\n0\n71\n0\n74\n0\n110\n0.0\n120\n0.0\n130\n0.0\n111\n1.0\n121\n0.0\n131\n0.0\n112\n0.0\n122\n1.0\n132\n0.0\n79\n0\n146\n0.0\n",
+            n(center.x),
+            n(center.y),
+            n(size.x),
+            n(size.y),
+            n(target.x),
+            n(target.y),
+            n(height),
+        );
+        self.set_paper(was.0);
+        self.layer = was.1;
+        self.factor = was.2;
     }
 
     /// What is drawn from now on goes to `layer`.
@@ -138,8 +251,9 @@ impl DxfCanvas {
 
     fn at(&mut self, p: DVec2) -> DVec2 {
         let q = p * self.factor;
-        self.lo = self.lo.min(q);
-        self.hi = self.hi.max(q);
+        let i = self.paper as usize;
+        self.lo[i] = self.lo[i].min(q);
+        self.hi[i] = self.hi[i].max(q);
         q
     }
 
@@ -153,10 +267,15 @@ impl DxfCanvas {
         if !self.r12() {
             let h = self.handle;
             self.handle += 1;
-            let _ = write!(
-                self.body,
-                "5\n{h:X}\n330\n{MODEL_RECORD:X}\n100\nAcDbEntity\n"
-            );
+            let owner = if self.paper {
+                PAPER_RECORD
+            } else {
+                MODEL_RECORD
+            };
+            let _ = write!(self.body, "5\n{h:X}\n330\n{owner:X}\n100\nAcDbEntity\n");
+        }
+        if self.paper {
+            self.body += "67\n1\n";
         }
         let _ = write!(self.body, "8\n{}\n", self.layer);
         let _ = class;
@@ -246,7 +365,56 @@ impl DxfCanvas {
         }
     }
 
+    /// A fill, behind every line: none for what is white as the paper
+    /// (it only hid what lies under it) nor on a layer without fills; a
+    /// solid hatch from AutoCAD 2000 on, see-through unless dark.
     fn solid(&mut self, pts: &[DVec2], rgb: [f32; 3]) {
+        if !self.fills || rgb.iter().all(|v| *v > 0.93) {
+            return;
+        }
+        let front = std::mem::replace(&mut self.body, std::mem::take(&mut self.back));
+        self.fill_entity(pts, rgb);
+        self.back = std::mem::replace(&mut self.body, front);
+    }
+
+    fn fill_entity(&mut self, pts: &[DVec2], rgb: [f32; 3]) {
+        if !self.r12() {
+            let mut q: Vec<DVec2> = pts.iter().map(|p| self.at(*p)).collect();
+            q.dedup_by(|a, b| a.distance(*b) < 1e-9);
+            if q.len() > 3 && q[0].distance(q[q.len() - 1]) < 1e-9 {
+                q.pop();
+            }
+            if q.len() < 3 {
+                return;
+            }
+            self.open("HATCH", "AcDbHatch");
+            self.pen(None, rgb);
+            // dark fills and small ones (arrowheads, dots, symbols) are
+            // ink and stay solid; areas let what is under them show
+            let dark = rgb.iter().all(|v| *v < 0.3);
+            let area = pts
+                .iter()
+                .zip(pts.iter().cycle().skip(1))
+                .map(|(a, b)| a.perp_dot(*b))
+                .sum::<f64>()
+                .abs()
+                / 2.0;
+            if self.version >= DxfVersion::R2010 && !dark && area > SMALL_FILL {
+                let alpha = (255 * (100 - FILL_TRANSPARENCY) / 100).min(255);
+                let _ = write!(self.body, "440\n{}\n", 0x0200_0000 | alpha);
+            }
+            self.class("AcDbHatch");
+            let _ = write!(
+                self.body,
+                "10\n0.0\n20\n0.0\n30\n0.0\n210\n0.0\n220\n0.0\n230\n1.0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n3\n72\n0\n73\n1\n93\n{}\n",
+                q.len()
+            );
+            for p in &q {
+                let _ = write!(self.body, "10\n{}\n20\n{}\n", n(p.x), n(p.y));
+            }
+            self.body += "97\n0\n75\n0\n76\n1\n98\n0\n";
+            return;
+        }
         for [a, b, c] in crate::triangulate::triangulate(pts) {
             let q = [pts[a], pts[b], pts[c], pts[c]].map(|p| self.at(p));
             self.open("SOLID", "AcDbTrace");
@@ -309,13 +477,29 @@ impl DxfCanvas {
     }
 
     /// The whole file.
-    pub fn finish(self) -> String {
+    pub fn finish(mut self) -> String {
         let r12 = self.r12();
-        let (lo, hi) = if self.lo.x > self.hi.x {
-            (DVec2::ZERO, DVec2::ONE)
-        } else {
-            (self.lo, self.hi)
+        // both spaces back in their places
+        self.set_paper(false);
+        let extent = |i: usize| {
+            if self.lo[i].x > self.hi[i].x {
+                (DVec2::ZERO, DVec2::ONE)
+            } else {
+                (self.lo[i], self.hi[i])
+            }
         };
+        let ((lo, hi), (plo, phi)) = (extent(0), extent(1));
+        let layout = self.layout.clone();
+        if layout.is_some() && !self.layers.iter().any(|l| l == VIEWPORT_LAYER) {
+            self.layers.push(VIEWPORT_LAYER.into());
+        }
+        // the fixed records' handles follow the entities': first the
+        // layouts' dictionary, the model's and the paper's layout and the
+        // paper's own viewport, then the tables' entries
+        let h = self.handle;
+        let (dict, model_layout, paper_layout, paper_vp) = (h + 1, h + 2, h + 3, h + 4);
+        let mut next = h + 0x10;
+        let seed = next + 0x40 + (self.layers.len() + self.ltypes.len()) as u32;
         let mut s = String::new();
         let mut w = |code: i32, value: &str| {
             let _ = write!(s, "{code}\n{value}\n");
@@ -328,7 +512,7 @@ impl DxfCanvas {
             w(9, "$DWGCODEPAGE");
             w(3, "ANSI_1250");
             w(9, "$HANDSEED");
-            w(5, &format!("{:X}", self.handle + 0x100));
+            w(5, &format!("{seed:X}"));
             w(9, "$INSUNITS");
             w(70, "4");
             w(9, "$MEASUREMENT");
@@ -344,6 +528,25 @@ impl DxfCanvas {
         }
         w(9, "$LTSCALE");
         w(40, "1.0");
+        if let Some((_, size)) = &layout {
+            // opens on the layout; the model's dashes are at its scale
+            // already, so viewports show them as they are
+            w(9, "$TILEMODE");
+            w(70, "0");
+            w(9, "$PSLTSCALE");
+            w(70, "0");
+            for (name, p) in [("$PEXTMIN", plo), ("$PEXTMAX", phi)] {
+                w(9, name);
+                w(10, &n(p.x));
+                w(20, &n(p.y));
+                w(30, "0.0");
+            }
+            for (name, p) in [("$PLIMMIN", DVec2::ZERO), ("$PLIMMAX", *size)] {
+                w(9, name);
+                w(10, &n(p.x));
+                w(20, &n(p.y));
+            }
+        }
         w(0, "ENDSEC");
         if !r12 {
             w(0, "SECTION");
@@ -353,7 +556,6 @@ impl DxfCanvas {
         w(0, "SECTION");
         w(2, "TABLES");
         // a table's head, and an entry's, as the version wants them
-        let mut next = 0x30u32;
         let head = |s: &mut String, name: &str, handle: u32, count: usize| {
             let _ = write!(s, "0\nTABLE\n2\n{name}\n");
             if !r12 {
@@ -421,6 +623,10 @@ impl DxfCanvas {
         for name in std::iter::once("0").chain(self.layers.iter().map(|l| l.as_str())) {
             entry(&mut s, "LAYER", 0x2, "AcDbLayerTableRecord", None);
             let _ = write!(s, "2\n{name}\n70\n0\n62\n7\n6\nCONTINUOUS\n");
+            if !r12 && name == VIEWPORT_LAYER {
+                // viewports' frames show, but do not print
+                s += "290\n0\n";
+            }
         }
         s += "0\nENDTAB\n";
         head(&mut s, "STYLE", 0x3, 2);
@@ -456,6 +662,14 @@ impl DxfCanvas {
             ] {
                 entry(&mut s, "BLOCK_RECORD", 0x1, "AcDbBlockTableRecord", Some(h));
                 let _ = write!(s, "2\n{name}\n");
+                if layout.is_some() {
+                    let l = if h == MODEL_RECORD {
+                        model_layout
+                    } else {
+                        paper_layout
+                    };
+                    let _ = write!(s, "340\n{l:X}\n");
+                }
             }
             s += "0\nENDTAB\n";
         }
@@ -473,10 +687,53 @@ impl DxfCanvas {
             }
         }
         s += "0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
+        // the model's fills under its lines, then the paper's
+        s += &self.back;
         s += &self.body;
+        if let Some((_, size)) = &layout {
+            // the paper's own viewport first, as AutoCAD writes it
+            let c = *size / 2.0;
+            let _ = write!(
+                s,
+                "0\nVIEWPORT\n5\n{paper_vp:X}\n330\n{PAPER_RECORD:X}\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n10\n{x}\n20\n{y}\n30\n0.0\n40\n{}\n41\n{}\n68\n1\n69\n1\n12\n{x}\n22\n{y}\n13\n0.0\n23\n0.0\n14\n10.0\n24\n10.0\n15\n10.0\n25\n10.0\n16\n0.0\n26\n0.0\n36\n1.0\n17\n0.0\n27\n0.0\n37\n0.0\n42\n50.0\n43\n0.0\n44\n0.0\n45\n{}\n50\n0.0\n51\n0.0\n72\n100\n90\n32864\n1\n\n281\n0\n71\n0\n74\n0\n110\n0.0\n120\n0.0\n130\n0.0\n111\n1.0\n121\n0.0\n131\n0.0\n112\n0.0\n122\n1.0\n132\n0.0\n79\n0\n146\n0.0\n",
+                n(size.x * 1.1),
+                n(size.y * 1.1),
+                n(size.y * 1.1),
+                x = n(c.x),
+                y = n(c.y),
+            );
+        }
+        s += &self.parked.1;
+        s += &self.parked.0;
         s += "0\nENDSEC\n";
         if !r12 {
-            s += "0\nSECTION\n2\nOBJECTS\n0\nDICTIONARY\n5\nC\n330\n0\n100\nAcDbDictionary\n281\n1\n3\nACAD_GROUP\n350\nD\n0\nDICTIONARY\n5\nD\n330\nC\n100\nAcDbDictionary\n281\n1\n0\nENDSEC\n";
+            let (entry, layouts) = match &layout {
+                Some((name, size)) => {
+                    let one = |h: u32, name: &str, record: u32, tab: u32, lo: DVec2, hi: DVec2| {
+                        format!(
+                            "0\nLAYOUT\n5\n{h:X}\n330\n{dict:X}\n100\nAcDbPlotSettings\n1\n\n4\n\n6\n\n40\n0.0\n41\n0.0\n42\n0.0\n43\n0.0\n44\n{pw}\n45\n{ph}\n46\n0.0\n47\n0.0\n48\n0.0\n49\n0.0\n140\n0.0\n141\n0.0\n142\n1.0\n143\n1.0\n70\n{flags}\n72\n1\n73\n0\n74\n5\n7\n\n75\n16\n76\n0\n77\n2\n78\n300\n147\n1.0\n148\n0.0\n149\n0.0\n100\nAcDbLayout\n1\n{name}\n70\n1\n71\n{tab}\n10\n0.0\n20\n0.0\n11\n{pw}\n21\n{ph}\n12\n0.0\n22\n0.0\n32\n0.0\n14\n{}\n24\n{}\n34\n0.0\n15\n{}\n25\n{}\n35\n0.0\n146\n0.0\n13\n0.0\n23\n0.0\n33\n0.0\n16\n1.0\n26\n0.0\n36\n0.0\n17\n0.0\n27\n1.0\n37\n0.0\n76\n1\n330\n{record:X}\n",
+                            n(lo.x),
+                            n(lo.y),
+                            n(hi.x),
+                            n(hi.y),
+                            pw = n(size.x),
+                            ph = n(size.y),
+                            flags = if tab == 0 { 1024 } else { 0 },
+                        )
+                    };
+                    let mut o = format!(
+                        "0\nDICTIONARY\n5\n{dict:X}\n330\nC\n100\nAcDbDictionary\n281\n1\n3\nModel\n350\n{model_layout:X}\n3\n{name}\n350\n{paper_layout:X}\n"
+                    );
+                    o += &one(model_layout, "Model", MODEL_RECORD, 0, lo, hi);
+                    o += &one(paper_layout, name, PAPER_RECORD, 1, plo, phi);
+                    (format!("3\nACAD_LAYOUT\n350\n{dict:X}\n"), o)
+                }
+                None => (String::new(), String::new()),
+            };
+            let _ = write!(
+                s,
+                "0\nSECTION\n2\nOBJECTS\n0\nDICTIONARY\n5\nC\n330\n0\n100\nAcDbDictionary\n281\n1\n3\nACAD_GROUP\n350\nD\n{entry}0\nDICTIONARY\n5\nD\n330\nC\n100\nAcDbDictionary\n281\n1\n{layouts}0\nENDSEC\n"
+            );
         }
         s += "0\nEOF\n";
         s
@@ -654,6 +911,19 @@ pub fn layer_of(
         })
 }
 
+/// Whether an element's fills are drawn: not furniture's and fixtures',
+/// which a CAD drawing shows by their outline.
+fn fills_of(
+    model: &Model,
+    id: creabim_core::ElementId,
+    cutters: &std::collections::HashSet<creabim_core::ElementId>,
+) -> bool {
+    model
+        .get(id)
+        .and_then(|e| creabim_core::visibility::Category::of(e, cutters))
+        != Some(creabim_core::visibility::Category::Objects)
+}
+
 /// Draws `drawing` on the canvas, each element's lines on the layer of
 /// what it is.
 pub fn draw_layered(
@@ -664,23 +934,27 @@ pub fn draw_layered(
     looks: &Looks,
 ) {
     let cutters = creabim_core::visibility::cutters(model);
-    let mut groups: Vec<(String, PlanView)> = vec![];
+    let mut groups: Vec<(String, bool, PlanView)> = vec![];
     for it in &drawing.items {
         let layer = layer_of(model, it.id(), &cutters);
-        match groups.iter_mut().find(|g| g.0 == layer) {
-            Some(g) => g.1.items.push(it.clone()),
+        let fills = fills_of(model, it.id(), &cutters);
+        match groups.iter_mut().find(|g| g.0 == layer && g.1 == fills) {
+            Some(g) => g.2.items.push(it.clone()),
             None => groups.push((
                 layer,
+                fills,
                 PlanView {
                     items: vec![it.clone()],
                 },
             )),
         }
     }
-    for (layer, part) in &groups {
+    for (layer, fills, part) in &groups {
         c.set_layer(layer);
+        c.set_fills(*fills);
         crate::paper::draw_looks(c, part, map, looks);
     }
+    c.set_fills(true);
     c.set_layer(SHEET_LAYER);
 }
 
@@ -801,5 +1075,92 @@ mod tests {
         assert!(r2018.contains("Obývačka 20,5 m²"));
         assert!(r2018.contains("\n420\n"));
         assert!(r2018.contains("\n370\n50\n"));
+    }
+
+    #[test]
+    fn fills_lie_under_the_lines_and_let_them_show() {
+        let mut c = DxfCanvas::new(DxfVersion::R2018, 50.0);
+        c.line(
+            &[DVec2::ZERO, DVec2::new(10.0, 0.0)],
+            Stroke::solid(0.5, 0.0),
+        );
+        let square = [
+            DVec2::ZERO,
+            DVec2::new(10.0, 0.0),
+            DVec2::new(10.0, 10.0),
+            DVec2::new(0.0, 10.0),
+        ];
+        // a light area: under the line, see-through
+        c.fill_rgb(&square, [1.0, 0.9, 0.3]);
+        // white as the paper: none
+        c.fill(&square, 0.97);
+        // furniture's: none
+        c.set_fills(false);
+        c.fill_rgb(&square, [0.9, 0.85, 0.7]);
+        let s = c.finish();
+        assert_eq!(s.matches("\nHATCH\n").count(), 1);
+        assert!(!s.contains("\nSOLID\n0\n"));
+        assert!(s.find("\nHATCH\n").unwrap() < s.find("\nLINE\n").unwrap());
+        assert!(s.contains("\n440\n33554559\n"));
+    }
+
+    #[test]
+    fn a_sheet_is_a_layout_looking_at_the_model_at_scale() {
+        let mut c = DxfCanvas::new(DxfVersion::R2018, 1.0);
+        assert!(c.set_layout("A01 Pôdorys", DVec2::new(420.0, 297.0)));
+        c.set_paper(true);
+        c.text(
+            DVec2::new(10.0, 10.0),
+            3.5,
+            "Rohová pečiatka",
+            Anchor::Start,
+        );
+        c.set_paper(false);
+        c.set_factor(50.0);
+        c.line(
+            &[DVec2::ZERO, DVec2::new(100.0, 0.0)],
+            Stroke::solid(0.5, 0.0),
+        );
+        c.viewport(
+            DVec2::new(150.0, 100.0),
+            DVec2::new(120.0, 60.0),
+            DVec2::new(2500.0, 0.0),
+            3000.0,
+        );
+        let s = c.finish();
+        let g = groups(&s);
+        // the line in the model at true size: 100 mm on paper at 1:50
+        assert!(s.contains("\n11\n5000.0\n"));
+        // the title block's text on paper
+        let text = s.find("Rohová pečiatka").unwrap();
+        assert!(s[..text].rfind("\n67\n1\n").unwrap() > s[..text].rfind("\nTEXT\n").unwrap());
+        // the paper's own viewport and the drawing's, 1:50 and locked
+        let vps: Vec<usize> = g
+            .iter()
+            .enumerate()
+            .filter(|(_, (c, v))| *c == 0 && v == "VIEWPORT")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(vps.len(), 2);
+        let at = |i: usize, code: i32| {
+            g[i..]
+                .iter()
+                .skip(1)
+                .take_while(|(c, _)| *c != 0)
+                .find(|(c, _)| *c == code)
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        assert_eq!(at(vps[1], 69), "2");
+        assert_eq!(at(vps[1], 45), "3000.0");
+        assert_eq!(at(vps[1], 41), "60.0");
+        assert_eq!(at(vps[1], 90), "16384");
+        assert_eq!(at(vps[1], 8), VIEWPORT_LAYER);
+        // the layout, named after the sheet, opened first
+        assert!(s.contains("\n1\nA01 Pôdorys\n"));
+        assert!(s.contains("ACAD_LAYOUT"));
+        assert!(s.contains("$TILEMODE\n70\n0\n"));
+        // no layouts in R12
+        assert!(!DxfCanvas::new(DxfVersion::R12, 1.0).set_layout("A", DVec2::ONE));
     }
 }
