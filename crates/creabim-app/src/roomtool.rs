@@ -215,12 +215,28 @@ fn ufh_zone(
     let ElementKind::Room(r) = &before.kind else {
         return Ok(String::new());
     };
-    let Some(u) = r.ufh.clone() else {
-        return Ok("The room has no underfloor heating: switch it on in the Underfloor heating window first.".into());
-    };
     if creabim_core::polygon::signed_area2(&outline) < 0.0 {
         outline.reverse();
     }
+    // a hole in a room with no loop of its own: no coil off a return there
+    // (George 2026-11-30)
+    if r.ufh.is_none() && matches!(kind, UfhZone::Hole) {
+        let mut after = before.clone();
+        if let ElementKind::Room(r) = &mut after.kind {
+            r.ufh_holes.push(Zone {
+                kind: ZoneKind::Hole,
+                outline,
+                on: true,
+                mark: None,
+            });
+        }
+        doc.commit(Transaction::new("Underfloor heating zone").replace(before, after))?;
+        selection.only(id);
+        return Ok("Hole added: no coil off a return goes there. Ctrl+Z to undo.".into());
+    }
+    let Some(u) = r.ufh.clone() else {
+        return Ok("The room has no underfloor heating: switch it on in the Underfloor heating window first.".into());
+    };
     let kind = match kind {
         // the closest spacing the board allows, else half the room's
         UfhZone::Edge => {
@@ -654,6 +670,17 @@ pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -
                 label = "Room data";
             }
         });
+        // the holes drawn where no coil off a return goes (George
+        // 2026-11-30)
+        if !r.ufh_holes.is_empty() {
+            crate::props::row(ui, "Holes with no pipe", |ui| {
+                ui.label(r.ufh_holes.len().to_string());
+                if ui.button(tr("Remove")).clicked() {
+                    r.ufh_holes.clear();
+                    label = "Room data";
+                }
+            });
+        }
         // the temperature it is heated to: by its type, or set here
         crate::props::row(ui, "Heated to", |ui| {
             let mut own = r.heated_to.is_some();

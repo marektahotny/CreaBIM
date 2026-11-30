@@ -1705,6 +1705,7 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         living: None,
         heated_to: None,
         unheated: false,
+        ufh_holes: vec![],
     };
     c.insert(
         &r.id,

@@ -1720,12 +1720,20 @@ fn build(
             spacing: sp.spacing,
             loops: 1,
             layout: creabim_core::underfloor::Layout::Spiral,
+            // round the holes no coil goes in (George 2026-11-30)
+            zones: r.ufh_holes.clone(),
             ..Default::default()
         };
+        let holes = floorheat::ufh_holes(model, x.id);
         // one loop sized to the room's loss (George 2026-11-30): out by
         // the walls from where the way comes in, back beside it
         let coil = match sp.pass {
-            Some(l) => one_pass(&shape.outline, w.points.last().copied(), l, sp.spacing),
+            Some(l) => one_pass(
+                &floorheat::return_field(&shape.outline, &holes),
+                w.points.last().copied(),
+                l,
+                sp.spacing,
+            ),
             None => creabim_core::underfloor::loops_from(
                 &shape.outline,
                 &u,
@@ -2038,6 +2046,20 @@ fn build(
                 mm,
             }),
         });
+    }
+    // the holes in rooms with no loop of their own (George 2026-11-30)
+    for e in model.iter() {
+        let ElementKind::Room(r) = &e.kind else {
+            continue;
+        };
+        if r.level != level || r.ufh.is_some() || r.ufh_holes.is_empty() {
+            continue;
+        }
+        let u = creabim_core::underfloor::Underfloor {
+            zones: r.ufh_holes.clone(),
+            ..Default::default()
+        };
+        zone_items(&mut out, e.id, &u, mm);
     }
     for (e, r, u, shape) in &rooms {
         let Some(loops) = coils.get(&e.id) else {

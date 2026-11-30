@@ -712,6 +712,32 @@ pub struct ReturnSpiral {
     pub pass: Option<f64>,
 }
 
+/// The holes no coil off a return goes in of a room with no loop of its
+/// own.
+pub fn ufh_holes(model: &Model, id: ElementId) -> Vec<Vec<glam::DVec2>> {
+    match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Room(r)) => r
+            .ufh_holes
+            .iter()
+            .filter(|z| z.on && z.outline.len() > 2)
+            .map(|z| z.outline.clone())
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// The field a coil off a return is laid in: the room `outline` less
+/// the `holes` along its walls.
+pub fn return_field(outline: &[glam::DVec2], holes: &[Vec<glam::DVec2>]) -> Vec<glam::DVec2> {
+    if holes.is_empty() {
+        return outline.to_vec();
+    }
+    let hs: Vec<&[glam::DVec2]> = holes.iter().map(|h| &h[..]).collect();
+    creabim_core::underfloor::square_less(outline, &hs)
+        .filter(|r| r.len() >= 3)
+        .unwrap_or_else(|| outline.to_vec())
+}
+
 /// The length of the polyline `pts` inside `outline`, m.
 fn inside_len(pts: &[glam::DVec2], outline: &[glam::DVec2]) -> f64 {
     if outline.len() < 3 {
@@ -746,6 +772,7 @@ fn per_m(norm: Option<&crate::ufhnorm::Norm>, x: &RoomDesign, t: f64, d: f64) ->
 /// and the spirals off their returns that heat such rooms where a main
 /// route is drawn.
 fn transit_and_spirals(
+    model: &Model,
     s: &Settings,
     pipe: &Pipe,
     norm: Option<&crate::ufhnorm::Norm>,
@@ -853,6 +880,17 @@ fn transit_and_spirals(
                     .max_by(|a, b| a.1.total_cmp(&b.1))
             });
         let Some((j, _, _)) = host else { continue };
+        // the leads off the main route to the room and back
+        let lead = (w.length - s0).max(0.0);
+        // its field: the room less the holes no coil goes in (George
+        // 2026-11-30)
+        let holes = ufh_holes(model, x.id);
+        let o = return_field(&outline(x.id), &holes);
+        let area = (x.area - holes.iter().map(|h| polygon::signed_area2(h).abs() / 2.0).sum::<f64>())
+            .max(0.0);
+        if area <= 1e-6 {
+            continue;
+        }
         // the return's water, nearly its own all the way
         let dt = (ret - x.ti).max(0.0);
         let gives = |t: f64| {
@@ -861,16 +899,13 @@ fn transit_and_spirals(
                 None => k_h(t, x.finish_r, x.lambda_e, d),
             };
             let q = kh * dt;
-            (if x.q_limit > 0.0 { q.min(x.q_limit) } else { q }) * x.area
+            (if x.q_limit > 0.0 { q.min(x.q_limit) } else { q }) * area
         };
-        // the leads off the main route to the room and back
-        let lead = (w.length - s0).max(0.0);
-        let o = outline(x.id);
         // one loop at the widest spacing, as long as the loss needs: what
         // a metre of it gives (q = KH · ΔθH over the spacing T it heats,
         // STN EN 1264-2), up to once round the room by its walls
         let widest = x.spacings.last().copied().unwrap_or(0.1);
-        let per_metre = gives(widest) / x.area.max(1e-9) * widest;
+        let per_metre = gives(widest) / area.max(1e-9) * widest;
         let round = 2.0
             * creabim_core::underfloor::inset_ring(&o, creabim_core::underfloor::EDGE)
                 .map_or(0.0, |r| perimeter_of(&r));
@@ -885,7 +920,7 @@ fn transit_and_spirals(
                     .copied()
                     .find(|t| gives(*t) >= short)
                     .unwrap_or(x.spacings.first().copied().unwrap_or(0.1));
-                (t, gives(t), x.area / t + 2.0 * lead, None)
+                (t, gives(t), area / t + 2.0 * lead, None)
             }
         };
         let host_id = out[j].id;
@@ -1943,7 +1978,7 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
             x.space_covered = x.covered + x.radiators_w;
         }
     }
-    transit_and_spirals(s, &pipe, norm.as_ref(), &ways, &mut out.rooms);
+    transit_and_spirals(model, s, &pipe, norm.as_ref(), &ways, &mut out.rooms);
     for x in out.rooms.iter_mut().filter(|x| !x.on) {
         x.space_covered = x.radiators_w
             + if x.insulate { 0.0 } else { x.transit_w }
