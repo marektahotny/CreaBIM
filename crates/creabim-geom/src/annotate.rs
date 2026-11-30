@@ -2393,7 +2393,8 @@ pub fn crossed_sizes(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
         };
-        if p.level != level || p.is_vertical() {
+        // the underfloor heating's own pipes are written from its plan
+        if p.level != level || p.is_vertical() || creabim_core::mep::is_ufh(e) {
             continue;
         }
         if let Some((t, _)) =

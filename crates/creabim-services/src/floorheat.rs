@@ -201,6 +201,12 @@ pub struct FloorBuild {
     /// The layers under the pipes, the board's first, and their R, m²K/W.
     pub under: Vec<String>,
     pub r_under: f64,
+    /// The floor's top over its storey, m; how deep under it the board's
+    /// top is (the screed's underside where there is no board), and the
+    /// board's thickness, m: where the pipes lie.
+    pub top_z: f64,
+    pub above_board: f64,
+    pub board_t: f64,
 }
 
 /// The layer's R, m²K/W, and the material's name; none with no λ.
@@ -258,6 +264,16 @@ pub fn floor_build(model: &Model, level: ElementId, at: glam::DVec2) -> Option<F
             .iter()
             .position(|l| l.function == LayerFunction::Substrate && l.thickness >= 0.02),
     };
+    if let ElementKind::Slab(sl) = &slab.kind {
+        out.top_z = sl.top_offset;
+    }
+    let depth = |n: usize| ls[..n].iter().map(|l| l.thickness.max(0.0)).sum::<f64>();
+    out.above_board = match (b, s) {
+        (Some(b), _) => depth(b),
+        (None, Some(s)) => depth(s + 1),
+        _ => 0.0,
+    };
+    out.board_t = b.map_or(0.0, |b| ls[b].thickness.max(0.0));
     if let Some(b) = b {
         let (name, _, _) = material_of(model, &ls[b]).unwrap_or_default();
         if let Some((maker, spec)) = board_spec(&name) {

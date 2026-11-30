@@ -177,6 +177,10 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
         };
+        // the underfloor heating's pipes pass doorways in their sleeves
+        if creabim_core::mep::is_ufh(e) {
+            continue;
+        }
         let z0 = elev(p.level);
         let a = p.start + DVec3::Z * z0;
         let b = p.end + DVec3::Z * z0;

@@ -717,7 +717,10 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 && fixture::family_of(model, e).is_some_and(pick)
         })
     };
-    let pipes = model.iter().any(|e| matches!(e.kind, ElementKind::Pipe(_)));
+    // the underfloor heating's own pipes go with its drawing
+    let pipes = model
+        .iter()
+        .any(|e| matches!(e.kind, ElementKind::Pipe(_)) && !creabim_core::mep::is_ufh(e));
     let plumbing = pipes || !creabim_services::fixturespec::legend(model, None).is_empty();
     let heating = object(&|f| fixture::is_heating(f) || fixture::is_manifold(f))
         || model

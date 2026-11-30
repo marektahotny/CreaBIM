@@ -65,7 +65,8 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
         let mut valves: Vec<(String, usize, ElementId)> = vec![];
         for e in model.iter() {
             match &e.kind {
-                ElementKind::Pipe(p) if p.system == s.code => {
+                // the underfloor heating's pipes are in its own bill
+                ElementKind::Pipe(p) if p.system == s.code && !creabim_core::mep::is_ufh(e) => {
                     let t = creabim_services::pipe_types::by_id(&p.pipe_type);
                     let mut name = t.map_or(p.pipe_type.clone(), |t| t.name.clone());
                     if let Some(part) = parts.get(&e.id) {
@@ -247,6 +248,9 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
         };
+        if creabim_core::mep::is_ufh(e) {
+            continue;
+        }
         let medium = match p.kind() {
             SystemKind::HeatingSupply => s.radiator_supply_c,
             SystemKind::HeatingReturn => s.radiator_return_c,

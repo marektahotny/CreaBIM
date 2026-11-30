@@ -80,6 +80,7 @@ pub mod titleblock;
 pub mod tradelists;
 pub mod tradepen;
 pub mod triangulate;
+pub mod ufhpipes;
 pub mod valves;
 pub mod wall;
 pub mod wateraxo;

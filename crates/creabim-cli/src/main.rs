@@ -251,7 +251,9 @@ fn main() -> ExitCode {
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }
         }),
-        ["ifc", input, out] => load(input).and_then(|m| {
+        ["ifc", input, out] => load(input).and_then(|mut m| {
+            // the underfloor heating's pipes and valves as its design lays them
+            let _ = creabim_geom::ufhpipes::bring_up_to_date(&m).apply(&mut m);
             let name = std::path::Path::new(out)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())

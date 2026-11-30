@@ -200,7 +200,10 @@ impl Graph {
         let (ids, pipes): (Vec<ElementId>, Vec<Pipe>) = model
             .iter()
             .filter_map(|e| match &e.kind {
-                ElementKind::Pipe(p) if p.system == code && p.length() > 0.005 => {
+                // the underfloor heating's own pipes carry its own valves
+                ElementKind::Pipe(p)
+                    if p.system == code && p.length() > 0.005 && !crate::mep::is_ufh(e) =>
+                {
                     Some((e.id, p.clone()))
                 }
                 _ => None,

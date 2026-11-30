@@ -353,6 +353,18 @@ pub fn system(code: &str) -> Option<&'static SystemDef> {
     SYSTEMS.iter().find(|s| s.code == code)
 }
 
+/// The source file of the pipes and valves the underfloor heating's
+/// design lays (its loops' feeds and returns between the manifold and
+/// the coils, the radiators' pipes from the manifold and their valves):
+/// the design keeps them in step with every edit, and the plans draw
+/// them from the design, not as pipes (see `creabim_geom::ufhpipes`).
+pub const UFH_SOURCE: &str = "creabim:ufh";
+
+/// Laid by the underfloor heating's design ([`UFH_SOURCE`]).
+pub fn is_ufh(e: &crate::Element) -> bool {
+    e.source.as_ref().is_some_and(|s| s.file == UFH_SOURCE)
+}
+
 /// A straight pipe or duct segment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pipe {
