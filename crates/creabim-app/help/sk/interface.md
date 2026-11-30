@@ -52,7 +52,7 @@ Každá oblasť sa posúva a približuje samostatne, aj dve oblasti s tým istý
 
 ## Prehliadač projektu (vľavo) {#the-project-browser-left}
 
-Všetko v projekte, zoskupené: pohľady podľa druhu, listy, výkazy, podlažia, potom steny, dvere, materiály, typy, profily a tak ďalej, každá skupina s vlastnou ikonou. Písaním do jeho vyhľadávacieho poľa filtrujete podľa názvu alebo označenia (`D01`, `W05`). Kliknutím na riadok ho vyberiete, alebo otvoríte pohľad či list. Dvojklikom na prvok naň priblížite, dvojklikom na typ ho uvidíte samostatne. `Shift` alebo `Ctrl` pridáva k výberu. Ťahaním pohľadu hore alebo dole meníte poradie v skupine. Tlačidlo hore zbalí alebo rozbalí všetky skupiny. Ťahaním okraja panela ho rozšírite.
+Všetko v projekte, zoskupené: pohľady podľa druhu, listy, výkazy, podlažia, potom steny, dvere, materiály, typy, profily a tak ďalej, každá skupina s vlastnou ikonou. Písaním do jeho vyhľadávacieho poľa filtrujete podľa názvu alebo označenia (`D01`, `O-05`). Kliknutím na riadok ho vyberiete, alebo otvoríte pohľad či list. Dvojklikom na prvok naň priblížite, dvojklikom na typ ho uvidíte samostatne. `Shift` alebo `Ctrl` pridáva k výberu. Ťahaním pohľadu hore alebo dole meníte poradie v skupine. Tlačidlo hore zbalí alebo rozbalí všetky skupiny. Ťahaním okraja panela ho rozšírite.
 
 Úzky úchyt na jeho okraji alebo `Ctrl+[` zbalí prehliadač na úzky **pás** ikon skupín. Kliknutím na skupinu v páse vypíšete jej položky a vyberiete jednu bez otvorenia prehliadača.
 

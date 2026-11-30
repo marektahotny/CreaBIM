@@ -29,7 +29,7 @@ Dvere majú **stranu závesov** (na ktorom ostení sú pánty) a **smer otváran
 
 ## Značky a výkazy {#tags-and-schedules}
 
-Nástroj **Značka** označí dvere alebo okno jeho označením (D01, W01). *Označiť všetko* (`Shift+T`) alebo *Označiť otvory* v hlavičke pohľadu označí naraz všetky v pohľade. Výkaz dverí alebo okien ich vypíše všetky a rozmery môžete upravovať v tabuľke. Pozri [Značky](tags) a [Výkazy](schedules).
+Nástroj **Značka** označí dvere alebo okno jeho označením (D01, O-01). *Označiť všetko* (`Shift+T`) alebo *Označiť otvory* v hlavičke pohľadu označí naraz všetky v pohľade. Výkaz dverí alebo okien ich vypíše všetky a rozmery môžete upravovať v tabuľke. Pozri [Značky](tags) a [Výkazy](schedules).
 
 ## Prázdne otvory {#holes-with-nothing-in-them}
 
