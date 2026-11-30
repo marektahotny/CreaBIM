@@ -278,7 +278,7 @@ pub fn pipe_note(model: &Model, level: ElementId, p: DVec2, tol: f64) -> Option<
         }
     }
     let design = design_of(model);
-    let pipe = design.pipe.as_ref()?;
+    design.pipe.as_ref()?;
     let near = items(model, level, None, 0.05)
         .into_iter()
         .any(|it| match it {
@@ -297,19 +297,7 @@ pub fn pipe_note(model: &Model, level: ElementId, p: DVec2, tol: f64) -> Option<
     if !near {
         return None;
     }
-    let size = format!(
-        "{}x{}",
-        num(pipe.outer_mm, 0),
-        num((pipe.outer_mm - pipe.inner_mm) / 2.0, 1).replace('.', ",")
-    );
-    let insulated = design.rooms.iter().filter(|x| x.insulate).any(|x| {
-        match model.get(x.id).map(|e| &e.kind) {
-            Some(ElementKind::Room(r)) if r.level == level => room::shape_of(model, r)
-                .is_some_and(|s| creabim_core::polygon::contains(&s.outline, p)),
-            _ => false,
-        }
-    });
-    Some(if insulated { format!("{size}iz") } else { size })
+    ufh_size(model, &design, level, p)
 }
 
 /// The point of the polyline `pts` nearest `p`, and how far along it, m.
@@ -492,6 +480,81 @@ pub fn offset(pts: &[DVec2], d: f64) -> Vec<DVec2> {
         .collect()
 }
 
+/// The polyline `pts` with each segment set off by its own distance
+/// `lat[i]` to its left (negative to its right), the segments meeting
+/// where their lines cross.
+pub fn offset_by(pts: &[DVec2], lat: &[f64]) -> Vec<DVec2> {
+    let n = pts.len();
+    if n < 2 || lat.len() + 1 < n {
+        return pts.to_vec();
+    }
+    let seg = |i: usize| {
+        let u = (pts[i + 1] - pts[i]).normalize_or_zero();
+        (pts[i] + u.perp() * lat[i], u)
+    };
+    let mut out = vec![seg(0).0];
+    for i in 1..n - 1 {
+        let ((p0, u0), (p1, u1)) = (seg(i - 1), seg(i));
+        let den = u0.perp_dot(u1);
+        if den.abs() < 1e-6 {
+            // straight on: a step across where the lane changes
+            out.push(pts[i] + u0.perp() * lat[i - 1]);
+            out.push(pts[i] + u1.perp() * lat[i]);
+        } else {
+            let t = (p1 - p0).perp_dot(u1) / den;
+            out.push(p0 + u0 * t);
+        }
+    }
+    let (p, u) = seg(n - 2);
+    out.push(p + u * pts[n - 2].distance(pts[n - 1]));
+    out
+}
+
+/// For each segment of `way`, how far to its `side` (1 left, -1 right) a
+/// pipe beside the pipes already `drawn` alongside it goes: a pitch past
+/// the outermost of those side by side round it, or half a pitch with
+/// none.
+fn beside(way: &[DVec2], drawn: &[(ElementId, Vec<DVec2>)], side: f64) -> Vec<f64> {
+    way.windows(2)
+        .map(|w| {
+            let len = w[0].distance(w[1]);
+            let u = (w[1] - w[0]) / len.max(1e-9);
+            let n = u.perp();
+            let mut offs: Vec<f64> = vec![];
+            for (_, pipe) in drawn {
+                for v in pipe.windows(2) {
+                    let d = v[1] - v[0];
+                    let l = d.length();
+                    if l < 1e-6 || (d / l).perp_dot(u).abs() > 0.1 {
+                        continue;
+                    }
+                    let (s0, s1) = ((v[0] - w[0]).dot(u), (v[1] - w[0]).dot(u));
+                    let (lo, hi) = (s0.min(s1).max(0.0), s0.max(s1).min(len));
+                    if hi - lo < 0.05 {
+                        continue;
+                    }
+                    let off = ((v[0] + v[1]) / 2.0 - w[0]).dot(n) * side;
+                    offs.push(off);
+                }
+            }
+            // the bundle round the way: from the way outwards, pipe by
+            // pipe while they lie side by side (not those past a wall)
+            offs.sort_by(f64::total_cmp);
+            let mut edge = -PITCH / 2.0;
+            for off in offs {
+                if off <= edge {
+                    continue;
+                }
+                if off > edge + 2.5 * PITCH {
+                    break;
+                }
+                edge = off;
+            }
+            side * (edge + PITCH)
+        })
+        .collect()
+}
+
 /// The outline `o` with its corners rounded off by `r` (an arc of a few
 /// chords at each), closed.
 pub fn rounded(o: &[DVec2], r: f64) -> Vec<DVec2> {
@@ -659,6 +722,119 @@ pub fn strips(
     strips_w(items, id, pts, rgb, dashes, mm, WIDTH);
 }
 
+type PipeLines = Vec<(ElementId, Vec<DVec2>, [f32; 3])>;
+
+thread_local! {
+    /// The lines drawn as strips while [`pipe_crossings`] collects them.
+    static PIPE_LINES: std::cell::RefCell<Option<PipeLines>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The size of the loops' pipe as the labels write it, "16x2,0", with
+/// "iz" where it runs insulated (through a room whose transit pipes are).
+fn ufh_size(
+    model: &Model,
+    design: &floorheat::Design,
+    level: ElementId,
+    p: DVec2,
+) -> Option<String> {
+    let pipe = design.pipe.as_ref()?;
+    let size = format!(
+        "{}x{}",
+        num(pipe.outer_mm, 0),
+        num((pipe.outer_mm - pipe.inner_mm) / 2.0, 1).replace('.', ",")
+    );
+    let insulated = design.rooms.iter().filter(|x| x.insulate).any(|x| {
+        match model.get(x.id).map(|e| &e.kind) {
+            Some(ElementKind::Room(r)) if r.level == level => room::shape_of(model, r)
+                .is_some_and(|s| creabim_core::polygon::contains(&s.outline, p)),
+            _ => false,
+        }
+    });
+    Some(if insulated { format!("{size}iz") } else { size })
+}
+
+/// Where the line from `a` to `b` crosses the underfloor heating's
+/// pipes of `level` (the loops, their feeds, the radiators' pipes from
+/// the manifold), how far along it (0 to 1), and each pipe's size as
+/// its label writes it: for a size line drawn by hand across several
+/// pipes (George 2026-11-30).
+pub fn pipe_crossings(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec<(f64, String)> {
+    use std::sync::{Arc, Mutex};
+    type Cached = (u64, u64, ElementId, Arc<PipeLines>);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+    let key = (model as *const Model as u64, model.revision());
+    let cached = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|c| (c.0, c.1, c.2) == (key.0, key.1, level) && key.1 != 0)
+        .map(|c| c.3.clone());
+    let lines = match cached {
+        Some(l) => l,
+        None => {
+            PIPE_LINES.with(|c| *c.borrow_mut() = Some(vec![]));
+            build(model, level, None, 0.05, &mut vec![]);
+            let got = PIPE_LINES
+                .with(|c| c.borrow_mut().take())
+                .unwrap_or_default();
+            let got = Arc::new(got);
+            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((key.0, key.1, level, got.clone()));
+            got
+        }
+    };
+    let design = design_of(model);
+    let mut out = vec![];
+    let mut cross = |pts: &[DVec2], label: &dyn Fn(DVec2) -> Option<String>| {
+        for w in pts.windows(2) {
+            if let Some((t, p)) = segment_cross(a, b, w[0], w[1]) {
+                if let Some(l) = label(p) {
+                    out.push((t, l));
+                }
+            }
+        }
+    };
+    // the radiators' pipes as drawn, from their outlets on: each its own size
+    let radiators: Vec<(ElementId, Option<String>)> = if lines.iter().any(|l| l.2 == RADIATOR) {
+        radiator_pipes(model, level)
+            .into_iter()
+            .map(|r| (r.0, r.4))
+            .collect()
+    } else {
+        vec![]
+    };
+    for (id, pts, rgb) in lines.iter() {
+        if *rgb == SUPPLY || *rgb == RETURN {
+            cross(pts, &|p| ufh_size(model, &design, level, p));
+        } else if *rgb == RADIATOR {
+            let label = radiators
+                .iter()
+                .find(|r| r.0 == *id)
+                .and_then(|r| r.1.clone());
+            cross(pts, &|_| label.clone());
+        }
+    }
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    // a pipe drawn twice over (a loop's feed and its coil's lead) is
+    // one pipe: crossings closer than 1 cm with the same size are one
+    let len = a.distance(b).max(1e-9);
+    out.dedup_by(|x, y| (x.0 - y.0) * len < 0.01 && x.1 == y.1);
+    out
+}
+
+/// Where the segments `a`–`b` and `c`–`d` cross: how far along the first
+/// (0 to 1) and the point.
+pub fn segment_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<(f64, DVec2)> {
+    let (r, s) = (b - a, d - c);
+    let den = r.perp_dot(s);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = (c - a).perp_dot(s) / den;
+    let u = (c - a).perp_dot(r) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| (t, a + r * t))
+}
+
 /// As [`strips`], `width` paper mm wide.
 fn strips_w(
     items: &mut Vec<PlanItem>,
@@ -669,6 +845,11 @@ fn strips_w(
     mm: f64,
     width: f64,
 ) {
+    PIPE_LINES.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push((id, pts.to_vec(), rgb));
+        }
+    });
     let half = width / 2.0 * mm;
     let mut strip = |a: DVec2, b: DVec2| {
         let n = (b - a).perp().normalize_or_zero() * half;
@@ -1539,6 +1720,29 @@ fn build(
             } else {
                 (pitch / 4.0, -pitch / 4.0)
             };
+            // their own lanes beside the loops' pipes all the way, on the
+            // side their outlets are on, a pitch past the outermost pipe
+            // running alongside, never over one (they lie deeper, so
+            // they may cross a loop peeling off; George 2026-11-30)
+            let way = tidy(&rw.3.points);
+            if way.len() >= 2 {
+                let n0 = (way[1] - way[0]).normalize_or_zero().perp();
+                let side = if (mid - way[0]).dot(n0) < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let lanes = beside(&way, &drawn, side);
+                let first = (along * ds).dot(n0) * side < (along * dr).dot(n0) * side;
+                for (q, extra) in [(&mut rw.1, !first), (&mut rw.2, first)] {
+                    let Some(end) = q.last().copied() else {
+                        continue;
+                    };
+                    let add = if extra { PITCH } else { 0.0 };
+                    let lat: Vec<f64> = lanes.iter().map(|l| l + side * add).collect();
+                    *q = unspike(tidy(&square(&offset_by(&way, &lat), end)));
+                }
+            }
             for (q, d) in [(&mut rw.1, ds), (&mut rw.2, dr)] {
                 if q.len() < 2 {
                     continue;
@@ -1897,6 +2101,35 @@ fn build(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_size_line_meets_a_segment_once_where_they_cross() {
+        let (a, b) = (DVec2::new(0.0, 0.0), DVec2::new(2.0, 0.0));
+        let (t, p) = segment_cross(a, b, DVec2::new(0.5, -1.0), DVec2::new(0.5, 1.0)).unwrap();
+        assert!((t - 0.25).abs() < 1e-9 && p.distance(DVec2::new(0.5, 0.0)) < 1e-9);
+        assert!(segment_cross(a, b, DVec2::new(3.0, -1.0), DVec2::new(3.0, 1.0)).is_none());
+        assert!(segment_cross(a, b, DVec2::new(0.0, 1.0), DVec2::new(2.0, 1.0)).is_none());
+    }
+
+    #[test]
+    fn lanes_beside_a_bundle_keep_a_pitch_past_its_outer_pipe() {
+        let way = [DVec2::new(0.0, 0.0), DVec2::new(0.0, -3.0)];
+        // pipes at x 0, 0.05, 0.10 beside the way and one past a wall at 1.0
+        let drawn: Vec<(ElementId, Vec<DVec2>)> = [0.0, 0.05, 0.10, 1.0]
+            .iter()
+            .map(|x| {
+                (
+                    ElementId::new(),
+                    vec![DVec2::new(*x, 0.0), DVec2::new(*x, -3.0)],
+                )
+            })
+            .collect();
+        // going down, its left is +x
+        let l = beside(&way, &drawn, 1.0);
+        assert!((l[0] - (0.10 + PITCH)).abs() < 1e-9, "{l:?}");
+        let pts = offset_by(&way, &l);
+        assert!((pts[0].x - (0.10 + PITCH)).abs() < 1e-9);
+    }
+
     use super::*;
     use creabim_core::underfloor::Underfloor;
     use creabim_core::{Document, Element, Room, Transaction};

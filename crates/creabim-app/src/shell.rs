@@ -157,6 +157,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Diameter => "diameter",
         Tool::ArcLength => "arc-length",
         Tool::Note => "message-square-text",
+        Tool::PipeSizes => "slash",
         Tool::Text => "text-tool",
         Tool::Measure => "ruler",
         Tool::SpotLevel => "spot-level",
@@ -235,6 +236,7 @@ fn tool_group(t: Tool) -> u8 {
         | Tool::Diameter
         | Tool::ArcLength
         | Tool::Note
+        | Tool::PipeSizes
         | Tool::Text
         | Tool::Detail
         | Tool::Line
