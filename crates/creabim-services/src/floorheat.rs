@@ -703,6 +703,13 @@ pub struct ReturnSpiral {
     pub spacing: f64,
     pub length: f64,
     pub output_w: f64,
+    /// Laid as one loop only, its pipe in the room this long, m (supply
+    /// and return), sized to the room's loss: a room heated off a return
+    /// is not to be heated over (George 2026-11-30: "Nemozu byt predsa
+    /// prekurovane o 611 %. daj roztec omnoho vacsiu, prejdi iba jednou
+    /// sluckou"); none where even a loop round the whole room is short
+    /// and the room is covered by a spiral.
+    pub pass: Option<f64>,
 }
 
 /// The length of the polyline `pts` inside `outline`, m.
@@ -856,23 +863,38 @@ fn transit_and_spirals(
             let q = kh * dt;
             (if x.q_limit > 0.0 { q.min(x.q_limit) } else { q }) * x.area
         };
-        let t = x
-            .spacings
-            .iter()
-            .rev()
-            .copied()
-            .find(|t| gives(*t) >= short)
-            .unwrap_or(x.spacings.first().copied().unwrap_or(0.1));
-        let output = gives(t);
         // the leads off the main route to the room and back
         let lead = (w.length - s0).max(0.0);
-        let length = x.area / t + 2.0 * lead;
+        let o = outline(x.id);
+        // one loop at the widest spacing, as long as the loss needs: what
+        // a metre of it gives (q = KH · ΔθH over the spacing T it heats,
+        // STN EN 1264-2), up to once round the room by its walls
+        let widest = x.spacings.last().copied().unwrap_or(0.1);
+        let per_metre = gives(widest) / x.area.max(1e-9) * widest;
+        let round = 2.0
+            * creabim_core::underfloor::inset_ring(&o, creabim_core::underfloor::EDGE)
+                .map_or(0.0, |r| perimeter_of(&r));
+        let one = (per_metre > 1e-9).then(|| short / per_metre);
+        let (t, output, length, pass) = match one {
+            Some(l) if l <= round => (widest, l * per_metre, l + 2.0 * lead, Some(l)),
+            _ => {
+                let t = x
+                    .spacings
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|t| gives(*t) >= short)
+                    .unwrap_or(x.spacings.first().copied().unwrap_or(0.1));
+                (t, gives(t), x.area / t + 2.0 * lead, None)
+            }
+        };
         let host_id = out[j].id;
         out[i].spiral = Some(ReturnSpiral {
             host: host_id,
             spacing: t,
             length,
             output_w: output,
+            pass,
         });
         let h = &mut out[j];
         h.loop_len += length;
