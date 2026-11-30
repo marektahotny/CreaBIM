@@ -780,8 +780,24 @@ pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
             dn,
         });
     }
+    // a manifold's supply and return come in at its bars' ends, one over
+    // the other (HERZ 1 8532: bars 200 mm apart), so in plan they would
+    // be one point and only the supply could be drawn to: the return's
+    // point goes one outlet pitch (50 mm) further out, so both can be
+    // picked (George 2026-11-30)
+    let sup = all.iter().find(|c| c.kind == ConnKind::UKP).copied();
+    if let (Some(s), Some(r)) = (sup, all.iter_mut().find(|c| c.kind == ConnKind::UKS)) {
+        if s.at.truncate().distance(r.at.truncate()) < 0.01 {
+            let out = if s.at.x < 0.0 { -1.0 } else { 1.0 };
+            r.at.x = s.at.x + out * MANIFOLD_PLAN_STEP;
+        }
+    }
     all
 }
+
+/// How far apart a manifold's supply and return points lie in plan, m:
+/// the HERZ and Wavin manifolds' outlet pitch.
+pub const MANIFOLD_PLAN_STEP: f64 = 0.05;
 
 /// A placed object's connectors: in plan, and the height above its level.
 /// Heights are PilonDesigner's above the floor, moved with an object
@@ -881,6 +897,25 @@ mod tests {
         assert_eq!(fc[0].kind, ConnKind::CHP);
         assert!((fc[0].at.z - 2.5).abs() < 1e-12);
         assert_eq!(shape("Fan-coil kazetový (strop)", None).label, Some("FCK"));
+    }
+
+    #[test]
+    fn a_manifolds_supply_and_return_are_two_points_in_plan() {
+        use crate::catalogue::ufhmanifold::{manifold, ManifoldConfig};
+        for right in [false, true] {
+            let o = manifold(&ManifoldConfig {
+                right,
+                ..Default::default()
+            });
+            let c = part_connectors(&o.object);
+            let s = c.iter().find(|c| c.kind == ConnKind::UKP).unwrap();
+            let r = c.iter().find(|c| c.kind == ConnKind::UKS).unwrap();
+            let d = s.at.truncate().distance(r.at.truncate());
+            assert!((d - MANIFOLD_PLAN_STEP).abs() < 1e-9);
+            // the return further out, on the side they come in on
+            assert_eq!(r.at.x > s.at.x, right);
+            assert!(s.at.z > r.at.z);
+        }
     }
 
     #[test]
