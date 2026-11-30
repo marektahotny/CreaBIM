@@ -3326,6 +3326,27 @@ fn show_pane(
             }
         }
     }
+    // the Pipe tool: Page Up / Page Down raise or lower the height by
+    // 5 cm, while a run is drawn the next click rising or dropping there
+    // first (George 2026-11-30)
+    if tool == Tool::Pipe && response.hovered() && !ui.ctx().egui_wants_keyboard_input() {
+        let step = ui.input(|i| {
+            if i.key_pressed(egui::Key::PageUp) {
+                0.05
+            } else if i.key_pressed(egui::Key::PageDown) {
+                -0.05
+            } else {
+                0.0
+            }
+        });
+        if step != 0.0 {
+            let d = &state.members.pipe;
+            let now = d.rise().map_or(d.z_now(), |r| r.1);
+            let to = ((now + step) * 1000.0).round() / 1000.0;
+            crate::memberstool::set_option(state, "member.pipe_height", to);
+            state.status = Some(format!("Z {} m", crate::i18n::num(to, 3)));
+        }
+    }
     // the Pipe tool over a riser: which of its points a click takes,
     // before the click (George 2026-11-30)
     if let (Tool::Pipe, PaneKind::Plan { level }, Some(b)) = (tool, kind, hover_world) {
@@ -3345,6 +3366,7 @@ fn show_pane(
             if pos.x + galley.size().x + 4.0 > clip.right() {
                 pos.x = at.x - 14.0 - galley.size().x;
             }
+            pos.x = pos.x.max(clip.left() + 4.0);
             pos.y = pos.y.max(clip.top() + 4.0);
             let back = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
             painter.rect_filled(back, 3.0, egui::Color32::from_rgb(255, 244, 200));
@@ -6008,6 +6030,7 @@ fn refresh_snaps(
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
+        s.add_connectors(model, view);
         add_reference_snaps(&mut s, state, model, view);
         if let Some(under) = underlay_view(model, view) {
             add_reference_snaps(&mut s, state, model, under);

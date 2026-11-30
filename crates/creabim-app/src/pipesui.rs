@@ -1132,12 +1132,29 @@ pub fn hover_text(
     draft: &PipeDraft,
     drawing: bool,
 ) -> Option<String> {
+    let num = |v: f64| crate::i18n::num(v, 3);
+    // a fixture's or device's connection right under the pointer: its
+    // medium, size and height, the height the pipe ends or starts at
+    let conn = connector_at(model, level, p, drawing.then_some(draft.system.as_str()))
+        .filter(|c| c.at.truncate().distance(p) <= CONNECTOR_REACH);
+    if let Some(c) = conn {
+        let dn = if c.dn > 0.0 {
+            format!(" DN {:.0}", c.dn)
+        } else {
+            String::new()
+        };
+        return Some(format!(
+            "{} {}{dn}  Z {}",
+            crate::i18n::tr("Outlet"),
+            c.kind.code(),
+            num(c.at.z)
+        ));
+    }
     let system = drawing.then_some(draft.system.as_str());
     let st = stack_at(model, level, p, system)?;
     let (lo, hi) = (st.lo, st.hi);
     let z = if drawing { draft.z_now() } else { draft.height };
     let (h, tee) = draft.riser_pick.height(lo, hi, z);
-    let num = |v: f64| crate::i18n::num(v, 3);
     let what = if tee {
         crate::i18n::tr("tee at")
     } else if (h - lo).abs() < 1e-6 {

@@ -412,6 +412,11 @@ fn one_ring(
     })
 }
 
+/// The length of the polyline `pts`, m.
+fn polylen(pts: &[DVec2]) -> f64 {
+    pts.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
 /// The point `s` m along the polyline `pts`.
 fn point_at(pts: &[DVec2], s: f64) -> DVec2 {
     let mut run = 0.0;
@@ -1889,13 +1894,45 @@ fn build(
                         unspike(tidy(&l))
                     };
                     // the one nearer the coil's corner to its supply
-                    if (p0 - p1).dot(-ca.nw) > 0.0 {
+                    let picked = if (p0 - p1).dot(-ca.nw) > 0.0 {
                         (straight(p0, &ca, a), straight(p1, &cb, b))
                     } else {
                         (straight(p1, &ca, a), straight(p0, &cb, b))
+                    };
+                    // a single ring off a return: each lead to the end on
+                    // its own side, the shorter pair, so they never cross
+                    // (George 2026-11-30)
+                    if sp.pass.is_some() {
+                        let other = if (p0 - p1).dot(-ca.nw) > 0.0 {
+                            (straight(p1, &ca, a), straight(p0, &cb, b))
+                        } else {
+                            (straight(p0, &ca, a), straight(p1, &cb, b))
+                        };
+                        if polylen(&other.0) + polylen(&other.1) + 1e-6
+                            < polylen(&picked.0) + polylen(&picked.1)
+                        {
+                            other
+                        } else {
+                            picked
+                        }
+                    } else {
+                        picked
                     }
                 }
-                _ => (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0)),
+                // each cut end to the coil's end on its own side, so the
+                // two leads never cross (George 2026-11-30: a ring off a
+                // return crossed itself at its doorway)
+                _ => {
+                    let straight = (lead(p0, a, PITCH / 2.0), lead(p1, b, -PITCH / 2.0));
+                    let crossed = (lead(p0, b, PITCH / 2.0), lead(p1, a, -PITCH / 2.0));
+                    if polylen(&crossed.0) + polylen(&crossed.1) + 1e-6
+                        < polylen(&straight.0) + polylen(&straight.1)
+                    {
+                        crossed
+                    } else {
+                        straight
+                    }
+                }
             },
         };
         // the whole room yellow: heated off a return it is all transit
