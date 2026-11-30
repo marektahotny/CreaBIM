@@ -978,6 +978,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // the underfloor heating's pipes and valves laid by its
+                // design, in a file saved before they were (2026-11-30)
+                let tx = creabim_geom::ufhpipes::bring_up_to_date(self.doc.model());
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: {n} underfloor heating pipes and valves laid in {path}"
+                        ));
+                    }
+                }
                 // copies a Duplicate left on their originals (MU24)
                 let stacked = creabim_core::checks::stacked_copies(self.doc.model()).len();
                 if stacked > 0 {

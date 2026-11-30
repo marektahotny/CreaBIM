@@ -724,9 +724,77 @@ pub fn strips(
 
 type PipeLines = Vec<(ElementId, Vec<DVec2>, [f32; 3])>;
 
+/// A pipe of the underfloor heating as the plan lays it, outside the
+/// coils: a loop's feed or return between the manifold and its coil, or
+/// a radiator's supply or return from the manifold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    /// The room of the loop (of a return spiral: the room it heats), or
+    /// the radiator.
+    pub owner: ElementId,
+    /// Which of the room's loops; 0 for a radiator.
+    pub part: usize,
+    /// Its way in plan, from the manifold.
+    pub pts: Vec<DVec2>,
+    pub supply: bool,
+    pub radiator: bool,
+}
+
 thread_local! {
     /// The lines drawn as strips while [`pipe_crossings`] collects them.
     static PIPE_LINES: std::cell::RefCell<Option<PipeLines>> = const { std::cell::RefCell::new(None) };
+    /// The pipes outside the coils while [`runs`] collects them.
+    static RUNS: std::cell::RefCell<Option<Vec<Run>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn laid(owner: ElementId, part: usize, pts: &[DVec2], supply: bool, radiator: bool) {
+    RUNS.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Run {
+                owner,
+                part,
+                pts: pts.to_vec(),
+                supply,
+                radiator,
+            });
+        }
+    });
+}
+
+/// The plan of `level` built once per [`inputs_key`] for what other
+/// parts read of it: the lines drawn and the pipes outside the coils.
+fn collected(model: &Model, level: ElementId) -> std::sync::Arc<(PipeLines, Vec<Run>)> {
+    use std::sync::{Arc, Mutex};
+    type Cached = (u64, ElementId, Arc<(PipeLines, Vec<Run>)>);
+    static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
+    let key = inputs_key(model);
+    if let Some(c) = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|c| (c.0, c.1) == (key, level))
+    {
+        return c.2.clone();
+    }
+    PIPE_LINES.with(|c| *c.borrow_mut() = Some(vec![]));
+    RUNS.with(|c| *c.borrow_mut() = Some(vec![]));
+    build(model, level, None, 0.05, &mut vec![]);
+    let lines = PIPE_LINES
+        .with(|c| c.borrow_mut().take())
+        .unwrap_or_default();
+    let runs = RUNS.with(|c| c.borrow_mut().take()).unwrap_or_default();
+    let got = Arc::new((lines, runs));
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    // the storeys of these inputs only
+    cache.retain(|c| c.0 == key);
+    cache.push((key, level, got.clone()));
+    got
+}
+
+/// The underfloor heating's pipes of `level` outside the coils, as the
+/// plan lays them (once per model revision).
+pub fn runs(model: &Model, level: ElementId) -> Vec<Run> {
+    collected(model, level).1.clone()
 }
 
 /// The size of the loops' pipe as the labels write it, "16x2,0", with
@@ -759,30 +827,8 @@ fn ufh_size(
 /// its label writes it: for a size line drawn by hand across several
 /// pipes (George 2026-11-30).
 pub fn pipe_crossings(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec<(f64, String)> {
-    use std::sync::{Arc, Mutex};
-    type Cached = (u64, u64, ElementId, Arc<PipeLines>);
-    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
-    let key = (model as *const Model as u64, model.revision());
-    let cached = CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .filter(|c| (c.0, c.1, c.2) == (key.0, key.1, level) && key.1 != 0)
-        .map(|c| c.3.clone());
-    let lines = match cached {
-        Some(l) => l,
-        None => {
-            PIPE_LINES.with(|c| *c.borrow_mut() = Some(vec![]));
-            build(model, level, None, 0.05, &mut vec![]);
-            let got = PIPE_LINES
-                .with(|c| c.borrow_mut().take())
-                .unwrap_or_default();
-            let got = Arc::new(got);
-            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((key.0, key.1, level, got.clone()));
-            got
-        }
-    };
+    let got = collected(model, level);
+    let lines = &got.0;
     let design = design_of(model);
     let mut out = vec![];
     let mut cross = |pts: &[DVec2], label: &dyn Fn(DVec2) -> Option<String>| {
@@ -895,13 +941,11 @@ fn num(x: f64, places: usize) -> String {
 /// sheet draws from it).
 pub fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
     use std::sync::{Arc, Mutex};
-    static CACHE: Mutex<Option<(u64, u64, Arc<floorheat::Design>)>> = Mutex::new(None);
-    let key = (model as *const Model as u64, model.revision());
-    if key.1 != 0 {
-        if let Some((p, r, d)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if (*p, *r) == key {
-                return d.clone();
-            }
+    static CACHE: Mutex<Option<(u64, Arc<floorheat::Design>)>> = Mutex::new(None);
+    let key = inputs_key(model);
+    if let Some((k, d)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *k == key {
+            return d.clone();
         }
     }
     let settings: floorheat::Settings =
@@ -911,10 +955,51 @@ pub fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
         &floorheat::heat_opts(model),
         &settings,
     ));
-    if key.1 != 0 {
-        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.0, key.1, d.clone()));
-    }
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, d.clone()));
     d
+}
+
+/// A fingerprint of what the underfloor heating's design and its plan's
+/// ways are worked out from: every element but the annotations, views
+/// and sheets and the pipes and valves (the design's own among them, so
+/// laying them works nothing out again). Once per model revision.
+pub fn inputs_key(model: &Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
+    let at = (model as *const Model as u64, model.revision());
+    if at.1 != 0 {
+        if let Some((p, r, k)) = *CACHE.lock().unwrap_or_else(|e| e.into_inner()) {
+            if (p, r) == at {
+                return k;
+            }
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for e in model.iter() {
+        if matches!(
+            e.kind,
+            ElementKind::Tag(_)
+                | ElementKind::Note(_)
+                | ElementKind::Dimension(_)
+                | ElementKind::View(_)
+                | ElementKind::Sheet(_)
+                | ElementKind::Viewport(_)
+                | ElementKind::PaperMark(_)
+                | ElementKind::TextStyle(_)
+                | ElementKind::StylePack(_)
+                | ElementKind::Pipe(_)
+                | ElementKind::Valve(_)
+        ) {
+            continue;
+        }
+        serde_json::to_string(e).unwrap_or_default().hash(&mut h);
+    }
+    let k = h.finish();
+    if at.1 != 0 {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((at.0, at.1, k));
+    }
+    k
 }
 
 pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) -> Vec<PlanItem> {
@@ -1514,6 +1599,7 @@ fn build(
                 }
             }
             strips(&mut out, e.id, &sup, SUPPLY, None, mm);
+            laid(e.id, j, &sup, true, false);
             drawn.push((e.id, sup));
             rets.push((e.id, j, ret));
         }
@@ -1679,6 +1765,8 @@ fn build(
         for piece in [&l_in, &l_out] {
             strips(&mut out, x.id, piece, RETURN, Some(DASH), mm);
         }
+        laid(x.id, 0, &l_in, false, false);
+        laid(x.id, 0, &l_out, false, false);
         drawn.push((x.id, l_in));
         drawn.push((x.id, l_out));
         for ((id, f), wd) in w.doors.iter().zip(&w.sides).zip(&w.widths) {
@@ -1690,8 +1778,9 @@ fn build(
             strips(&mut out, x.id, pts, RETURN, Some(DASH), mm);
         }
     }
-    for (id, _, ret) in &rets {
+    for (id, j, ret) in &rets {
         strips(&mut out, *id, ret, RETURN, Some(DASH), mm);
+        laid(*id, *j, ret, false, false);
     }
     drawn.extend(rets.iter().map(|r| (r.0, r.2.clone())));
     // the radiators' supply and return from the manifold, green, side by
@@ -1809,6 +1898,8 @@ fn build(
         }
         strips(&mut out, rw.0, &rw.1, RADIATOR, None, mm);
         strips(&mut out, rw.0, &rw.2, RADIATOR, Some(DASH), mm);
+        laid(rw.0, 0, &rw.1, true, true);
+        laid(rw.0, 0, &rw.2, false, true);
         drawn.push((rw.0, rw.1));
         drawn.push((rw.0, rw.2));
         for ((id, f), wd) in rw.3.doors.iter().zip(&rw.3.sides).zip(&rw.3.widths) {

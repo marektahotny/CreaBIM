@@ -197,7 +197,7 @@ pub fn check(model: &Model) -> Vec<Clash> {
     let pipes: Vec<(ElementId, &Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if p.length() > 0.005 => Some((e.id, p)),
+            ElementKind::Pipe(p) if p.length() > 0.005 && !crate::mep::is_ufh(e) => Some((e.id, p)),
             _ => None,
         })
         .collect();

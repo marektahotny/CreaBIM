@@ -70,7 +70,10 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     let pipes: Vec<(ElementId, Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if p.system == code && p.length() > 1e-6 => {
+            // the underfloor heating's own pipes are its design's
+            ElementKind::Pipe(p)
+                if p.system == code && p.length() > 1e-6 && !creabim_core::mep::is_ufh(e) =>
+            {
                 Some((e.id, p.clone()))
             }
             _ => None,

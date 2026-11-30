@@ -1,0 +1,376 @@
+//! The underfloor heating's pipes outside the coils as real pipes of the
+//! model (George 2026-11-30): its loops' feeds and returns between the
+//! manifold and the coils, and the radiators' supply and return from the
+//! manifold with a thermostatic valve and a lockshield at each radiator.
+//! They are pipes and valves like any other, so they are in 3D, in the
+//! sections, in IFC with their DSS class; but they are the design's: laid
+//! from the plan's ways ([`heatplan::runs`]), kept in step with every edit
+//! ([`settle`], run by the document after each edit), and drawn in the
+//! plans by the underfloor heating's own drawing, not as pipes.
+//!
+//! Heights from the floor's build-up under them: the loops' pipes on the
+//! system board, the radiators' in the insulation under it (they lie
+//! deeper; George 2026-11-29); at the manifold they rise to its supply
+//! and return bars, at a radiator to its connections.
+
+use crate::heatplan;
+use creabim_core::mep::{is_ufh, Pipe, Valve, UFH_SOURCE};
+use creabim_core::ops::Op;
+use creabim_core::{fixture, Element, ElementId, ElementKind, Model, Source, Transaction};
+use creabim_services::floorheat;
+use glam::DVec3;
+use std::collections::HashMap;
+
+/// A stable id from a key: the same pipe keeps its id from edit to edit
+/// (its valves stay on it, IFC exports keep its GlobalId).
+fn id_of(key: &str) -> ElementId {
+    // FNV-1a, twice over, for 128 bits that stay the same between runs
+    let mut h: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x8422_2325_cbf2_9ce4];
+    for (k, seed) in h.iter_mut().enumerate() {
+        for b in key.bytes().chain(std::iter::once(k as u8)) {
+            *seed ^= b as u64;
+            *seed = seed.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    // a version 8 (custom) uuid
+    let mut v = ((h[0] as u128) << 64) | h[1] as u128;
+    v = (v & !(0xf << 76)) | (0x8 << 76);
+    v = (v & !(0x3 << 62)) | (0x2 << 62);
+    ElementId::from_u128(v)
+}
+
+fn element(key: &str, name: String, kind: ElementKind) -> Element {
+    let mut e = Element::new(name, kind);
+    e.id = id_of(key);
+    e.source = Some(Source {
+        file: UFH_SOURCE.to_string(),
+        object: key.to_string(),
+        stamp: 0,
+    });
+    e
+}
+
+/// What the pipe of a run is: its type, outer and inner diameter, mm.
+struct Spec {
+    pipe_type: String,
+    outer: f64,
+    inner: f64,
+}
+
+/// Every pipe and valve the underfloor heating's design lays: worked out
+/// once for the same inputs ([`heatplan::inputs_key`]), so an edit that
+/// does not change them (laying these, a label moved) costs nothing.
+pub fn lay(model: &Model) -> Vec<Element> {
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<Option<(u64, Arc<Vec<Element>>)>> = Mutex::new(None);
+    let key = heatplan::inputs_key(model);
+    if let Some((k, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *k == key {
+            return (**v).clone();
+        }
+    }
+    let v = Arc::new(lay_now(model));
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, v.clone()));
+    (*v).clone()
+}
+
+fn lay_now(model: &Model) -> Vec<Element> {
+    let mut levels: Vec<ElementId> = vec![];
+    for e in model.iter() {
+        if let ElementKind::Room(r) = &e.kind {
+            if r.ufh.is_some() && !levels.contains(&r.level) {
+                levels.push(r.level);
+            }
+        }
+    }
+    if levels.is_empty() {
+        return vec![];
+    }
+    let design = heatplan::design_of(model);
+    let mut out = vec![];
+    for level in levels {
+        // the manifold's supply and return bars, over the storey
+        let mut bars: Option<(f64, f64)> = None;
+        for e in model.iter() {
+            let ElementKind::Object(o) = &e.kind else {
+                continue;
+            };
+            if o.level != level || !fixture::family_of(model, e).is_some_and(fixture::is_manifold) {
+                continue;
+            }
+            let cs = fixture::connectors(model, e);
+            let z = |code: &str| cs.iter().find(|c| c.kind.code() == code).map(|c| c.at.z);
+            if let (Some(s), Some(r)) = (z("UKP"), z("UKS")) {
+                bars = Some((s, r));
+                break;
+            }
+        }
+        // the radiators' connections, over the storey
+        let conns = |id: ElementId, code: &str| -> Option<DVec3> {
+            let e = model.get(id)?;
+            fixture::connectors(model, e)
+                .into_iter()
+                .find(|c| c.kind.code() == code)
+                .map(|c| c.at)
+        };
+        let feeds: HashMap<ElementId, &floorheat::RadiatorFeed> = design
+            .manifolds
+            .iter()
+            .flat_map(|m| m.radiators.iter())
+            .map(|f| (f.id, f))
+            .collect();
+        let rooms: HashMap<ElementId, &floorheat::RoomDesign> =
+            design.rooms.iter().map(|r| (r.id, r)).collect();
+        let mut counts: HashMap<(ElementId, usize, bool, bool), usize> = HashMap::new();
+        for run in heatplan::runs(model, level) {
+            if run.pts.len() < 2 {
+                continue;
+            }
+            let (spec, ins, label) = if run.radiator {
+                let Some(sp) = feeds.get(&run.owner).and_then(|f| f.pipe.as_ref()) else {
+                    continue;
+                };
+                let ins = sp
+                    .tube
+                    .as_ref()
+                    .map_or(sp.insulation_mm, |t| t.wall_mm as f64);
+                let room = feeds
+                    .get(&run.owner)
+                    .map_or(String::new(), |f| f.room.clone());
+                (
+                    Spec {
+                        pipe_type: sp.pipe.id.clone(),
+                        outer: sp.pipe.outer_mm,
+                        inner: sp.pipe.inner_mm,
+                    },
+                    ins,
+                    format!("teleso {room}"),
+                )
+            } else {
+                let Some(p) = design.pipe.as_ref() else {
+                    continue;
+                };
+                let r = rooms.get(&run.owner);
+                // insulated where it passes the rooms its transit pipes
+                // would overheat (as the plans' labels write "iz")
+                let ins = r
+                    .and_then(|r| r.transit_tube.as_ref())
+                    .filter(|_| r.is_some_and(|r| r.insulate))
+                    .map_or(0.0, |t| t.wall_mm as f64);
+                let name = r.map_or(String::new(), |r| {
+                    if r.loops > 1 {
+                        format!("okruh {}/{}", r.number, run.part + 1)
+                    } else {
+                        format!("okruh {}", r.number)
+                    }
+                });
+                (
+                    Spec {
+                        pipe_type: p.id.clone(),
+                        outer: p.outer_mm,
+                        inner: p.inner_mm,
+                    },
+                    ins,
+                    name,
+                )
+            };
+            // the floor's build-up where it leaves the manifold
+            let at = run.pts[0];
+            let fb = floorheat::floor_build(model, level, at)
+                .or_else(|| floorheat::floor_build(model, level, run.pts[run.pts.len() / 2]));
+            let (top, above, board) =
+                fb.map_or((0.0, 0.0, 0.0), |f| (f.top_z, f.above_board, f.board_t));
+            let r = spec.outer / 2000.0;
+            let z = if run.radiator {
+                top - above - board - r - ins / 1000.0
+            } else {
+                top - above + r
+            };
+            let mut path: Vec<DVec3> = vec![];
+            if let Some((s, rr)) = bars {
+                let bz = if run.supply { s } else { rr };
+                path.push(at.extend(bz));
+            }
+            path.extend(run.pts.iter().map(|p| p.extend(z)));
+            if run.radiator {
+                let code = if run.supply { "UKP" } else { "UKS" };
+                if let Some(c) = conns(run.owner, code) {
+                    let end = *run.pts.last().unwrap_or(&at);
+                    if end.distance(c.truncate()) > 1e-3 {
+                        path.push(c.truncate().extend(z));
+                    }
+                    path.push(c);
+                }
+            }
+            path.dedup_by(|a, b| a.distance(*b) < 1e-4);
+            if path.len() < 2 {
+                continue;
+            }
+            let n = counts
+                .entry((run.owner, run.part, run.supply, run.radiator))
+                .or_insert(0);
+            let piece = *n;
+            *n += 1;
+            let what = if run.supply { "prívod" } else { "spiatočka" };
+            let system = if run.supply { "UKP" } else { "UKS" };
+            let segs = path.len() - 1;
+            for (k, w) in path.windows(2).enumerate() {
+                let key = format!(
+                    "{UFH_SOURCE}/{}/{}/{}/{}/{piece}/{k}",
+                    run.owner.0,
+                    run.part,
+                    if run.supply { "s" } else { "r" },
+                    if run.radiator { "rad" } else { "loop" },
+                );
+                let pipe = Pipe {
+                    level,
+                    system: system.to_string(),
+                    start: w[0],
+                    end: w[1],
+                    pipe_type: spec.pipe_type.clone(),
+                    nominal_mm: spec.outer,
+                    outer_mm: spec.outer,
+                    inner_mm: spec.inner,
+                    height_mm: None,
+                    insulation_mm: ins,
+                    insulation_set: true,
+                    mark: None,
+                };
+                if pipe.validate().is_err() {
+                    continue;
+                }
+                let name = format!("Podlahové vykurovanie – {what}, {label}");
+                let pe = element(&key, name, ElementKind::Pipe(pipe));
+                // at a radiator: its thermostatic valve on the supply and
+                // the lockshield on the return, on the riser up to it
+                if run.radiator && k + 1 == segs && path.len() >= 3 {
+                    let kind = if run.supply {
+                        "termostaticky"
+                    } else {
+                        "spiatocka"
+                    };
+                    let v = element(
+                        &format!("{key}/valve"),
+                        format!("Podlahové vykurovanie – ventil, {label}"),
+                        ElementKind::Valve(Valve::new(pe.id, 0.75, kind)),
+                    );
+                    out.push(pe);
+                    out.push(v);
+                    continue;
+                }
+                out.push(pe);
+            }
+        }
+    }
+    out
+}
+
+/// Whether an edit of these elements can change what the design lays.
+fn matters(e: &Element) -> bool {
+    !is_ufh(e)
+        && !matches!(
+            e.kind,
+            ElementKind::Tag(_)
+                | ElementKind::Note(_)
+                | ElementKind::Dimension(_)
+                | ElementKind::View(_)
+                | ElementKind::Sheet(_)
+                | ElementKind::Viewport(_)
+                | ElementKind::PaperMark(_)
+                | ElementKind::TextStyle(_)
+                | ElementKind::StylePack(_)
+                | ElementKind::Guide(_)
+                | ElementKind::CropBox(_)
+                | ElementKind::Sketch(_)
+                | ElementKind::Detail(_)
+                | ElementKind::Valve(_)
+        )
+}
+
+/// The ops that bring the design's pipes and valves in the model in step
+/// with `model` after the edit `tx`: none when the edit cannot touch them
+/// or they are as laid already.
+pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
+    let mut out = Transaction::new("Underfloor heating pipes");
+    let touched = tx.ops.iter().any(|op| match op {
+        Op::Insert(e) | Op::Remove(e) => matters(e),
+        Op::Replace { before, after } => matters(before) || matters(after),
+    });
+    if !touched {
+        return out;
+    }
+    let heated = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()));
+    let had: Vec<&Element> = model.iter().filter(|e| is_ufh(e)).collect();
+    if !heated && had.is_empty() {
+        return out;
+    }
+    sync(model, &had, lay(model), &mut out);
+    out
+}
+
+/// The ops that turn `had` into `want`.
+fn sync(model: &Model, had: &[&Element], want: Vec<Element>, out: &mut Transaction) {
+    let want_ids: std::collections::HashSet<ElementId> = want.iter().map(|e| e.id).collect();
+    // what is no longer laid, its valves before its pipes
+    let mut gone: Vec<&Element> = had
+        .iter()
+        .copied()
+        .filter(|e| !want_ids.contains(&e.id))
+        .collect();
+    gone.sort_by_key(|e| !matches!(e.kind, ElementKind::Valve(_)));
+    for e in gone {
+        out.ops.push(Op::Remove(e.clone()));
+    }
+    // what is laid anew or otherwise, the pipes before their valves
+    let mut want = want;
+    want.sort_by_key(|e| matches!(e.kind, ElementKind::Valve(_)));
+    for w in want {
+        match model.get(w.id) {
+            Some(e) if e.kind == w.kind && e.name == w.name && e.source == w.source => {}
+            Some(e) => out.ops.push(Op::Replace {
+                before: e.clone(),
+                after: Element {
+                    // what was set on it by hand stays (its mark, its lock)
+                    mark: e.mark.clone(),
+                    ..w
+                },
+            }),
+            None => out.ops.push(Op::Insert(w)),
+        }
+    }
+}
+
+/// The ops that lay the design's pipes and valves in `model` as it is,
+/// for a model opened from a file saved before they were laid.
+pub fn bring_up_to_date(model: &Model) -> Transaction {
+    let mut out = Transaction::new("Underfloor heating pipes");
+    let had: Vec<&Element> = model.iter().filter(|e| is_ufh(e)).collect();
+    let heated = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()));
+    if heated || !had.is_empty() {
+        sync(model, &had, lay(model), &mut out);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_gives_the_same_id_each_time_and_another_key_another() {
+        assert_eq!(id_of("a/1"), id_of("a/1"));
+        assert_ne!(id_of("a/1"), id_of("a/2"));
+    }
+
+    #[test]
+    fn a_model_without_underfloor_heating_lays_nothing() {
+        let m = creabim_core::starter::starter_house();
+        assert!(lay(&m).is_empty());
+        let tx = Transaction::new("x");
+        assert!(settle(&m, &tx).ops.is_empty());
+    }
+}

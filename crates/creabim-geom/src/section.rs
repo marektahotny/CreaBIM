@@ -1541,6 +1541,15 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 d.items = wires;
             }
         }
+        // the pipes the underfloor heating's design lays are drawn in
+        // plan by its own drawing below, not as pipes
+        if matches!(kind, creabim_core::ViewKind::Plan { .. }) {
+            d.items.retain(|it| {
+                !model.get(it.id()).is_some_and(|e| {
+                    creabim_core::mep::is_ufh(e) && matches!(e.kind, ElementKind::Pipe(_))
+                })
+            });
+        }
         // underfloor heating: the loops' supply red, their return blue
         // and dashed, each room's circuits written in it
         if let (creabim_core::ViewKind::Plan { level, .. }, false, true) =

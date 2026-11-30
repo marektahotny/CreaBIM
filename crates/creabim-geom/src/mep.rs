@@ -76,7 +76,10 @@ fn roles_of(model: &Model) -> std::collections::HashMap<ElementId, u32> {
     let pipes: Vec<(ElementId, &Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if matches!(p.kind(), K::HeatingSupply | K::HeatingReturn) => {
+            ElementKind::Pipe(p)
+                if matches!(p.kind(), K::HeatingSupply | K::HeatingReturn)
+                    && !creabim_core::mep::is_ufh(e) =>
+            {
                 Some((e.id, p))
             }
             _ => None,

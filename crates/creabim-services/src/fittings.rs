@@ -112,7 +112,8 @@ fn nodes(model: &Model) -> BTreeMap<[i64; 3], (DVec3, Vec<End<'_>>)> {
     let mut pipes: Vec<(ElementId, &Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) => Some((e.id, p)),
+            // the underfloor heating's are in its own bill
+            ElementKind::Pipe(p) if !creabim_core::mep::is_ufh(e) => Some((e.id, p)),
             _ => None,
         })
         .collect();

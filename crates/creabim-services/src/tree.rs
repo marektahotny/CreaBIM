@@ -146,7 +146,10 @@ fn build_inner(model: &Model, code: &str, kind: Option<(ConnKind, bool)>) -> Opt
     let pipes: Vec<(ElementId, Pipe, DVec3, DVec3)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if p.system == code && p.length() > 1e-6 => {
+            // the underfloor heating's own pipes are its design's
+            ElementKind::Pipe(p)
+                if p.system == code && p.length() > 1e-6 && !creabim_core::mep::is_ufh(e) =>
+            {
                 let z = DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
                 Some((e.id, p.clone(), p.start + z, p.end + z))
             }

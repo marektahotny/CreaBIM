@@ -179,6 +179,10 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
         };
+        // the underfloor heating's are in its circuits' water below
+        if creabim_core::mep::is_ufh(e) {
+            continue;
+        }
         let heating = creabim_core::mep::SYSTEMS.iter().any(|d| {
             d.code == p.system
                 && matches!(

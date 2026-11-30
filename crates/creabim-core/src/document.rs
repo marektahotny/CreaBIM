@@ -1,6 +1,20 @@
 use crate::{Element, ElementId, Model, ModelError, Transaction};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// What an edit brings with it that the core cannot work out itself: the
+/// app sets it once (the underfloor heating's pipes and valves laid by
+/// its design, kept in step with every edit; see `creabim_geom`). It
+/// returns the ops to add to the edit, none when nothing changes.
+pub type Settler = fn(&Model, &Transaction) -> Transaction;
+
+static SETTLER: std::sync::OnceLock<Settler> = std::sync::OnceLock::new();
+
+/// Set the [`Settler`] every edit runs last (once; later calls are
+/// ignored).
+pub fn set_settler(f: Settler) {
+    let _ = SETTLER.set(f);
+}
+
 /// Identity of one undo step's content. A new id is issued whenever a step is
 /// committed or amended, so a persistence layer can tell which steps changed
 /// since it last looked by comparing ids instead of whole transactions.
@@ -222,6 +236,13 @@ impl Document {
         for round in crate::holds::settle(&self.model, tx) {
             if round.apply(&mut self.model).is_ok() {
                 tx.ops.extend(round.ops);
+            }
+        }
+        // what the app keeps in step (the underfloor heating's pipes)
+        if let Some(f) = SETTLER.get() {
+            let extra = f(&self.model, tx);
+            if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+                tx.ops.extend(extra.ops);
             }
         }
         Ok(())

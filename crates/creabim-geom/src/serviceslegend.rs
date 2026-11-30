@@ -34,7 +34,8 @@ pub fn systems(model: &Model) -> Vec<(&'static SystemDef, Vec<String>)> {
             let ElementKind::Pipe(p) = &e.kind else {
                 continue;
             };
-            if p.system != s.code {
+            // the underfloor heating's own pipes have its own lines
+            if p.system != s.code || creabim_core::mep::is_ufh(e) {
                 continue;
             }
             any = true;
@@ -429,9 +430,10 @@ pub fn notes(model: &Model, view: ElementId) -> Vec<String> {
         return vec![];
     }
     let has = |codes: &[&str]| {
-        model
-            .iter()
-            .any(|e| matches!(&e.kind, ElementKind::Pipe(p) if codes.contains(&p.system.as_str())))
+        model.iter().any(|e| {
+            matches!(&e.kind, ElementKind::Pipe(p) if codes.contains(&p.system.as_str()))
+                && !creabim_core::mep::is_ufh(e)
+        })
     };
     let mut out = vec![];
     if has(&["SV", "TV", "CTV"]) {
@@ -439,7 +441,10 @@ pub fn notes(model: &Model, view: ElementId) -> Vec<String> {
             "Insulate the water pipes with foamed polyethylene insulation of the prescribed thickness.",
         ));
     }
-    if model.iter().any(|e| matches!(e.kind, ElementKind::Pipe(_))) {
+    if model
+        .iter()
+        .any(|e| matches!(e.kind, ElementKind::Pipe(_)) && !creabim_core::mep::is_ufh(e))
+    {
         out.push(tr(
             "Where pipes in the floor pass through masonry, lay them in a sleeve.",
         ));
