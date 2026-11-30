@@ -1,6 +1,6 @@
 # Značky
 
-**Značka** je popis, ktorý číta údaje z prvku, na ktorý ukazuje: [označenie](marks) dverí (D01), okna (W01), materiál a hrúbku steny, hrúbku a sklon strechy, profil stĺpa, rozmer nosníka, označenie typu nábytku alebo zariaďovacieho predmetu (E01 pre typ zásuvky, L01 pre svietidlo). Zmeňte prvok a jeho značka sa zmení.
+**Značka** je popis, ktorý číta údaje z prvku, na ktorý ukazuje: [označenie](marks) dverí (D01), okna (O-01), materiál a hrúbku steny, hrúbku a sklon strechy, profil stĺpa, rozmer nosníka, označenie typu nábytku alebo zariaďovacieho predmetu (E01 pre typ zásuvky, L01 pre svietidlo). Zmeňte prvok a jeho značka sa zmení.
 
 ## Označovanie {#tagging}
 
