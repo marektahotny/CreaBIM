@@ -1,4 +1,8 @@
 use crate::camera::OrbitCamera;
+/// Place view… lists every part's views, not only the sheet's part's.
+pub(crate) static PLACE_ALL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 use crate::commands::Command;
 use crate::editmode;
 use crate::handles::{self, PaneInput, Ray};
@@ -7648,6 +7652,48 @@ impl CreaBimApp {
     }
 
     /// "Place view" picker shown while a sheet is open.
+    /// The views a sheet can take, by kind, alphabetically: only those of
+    /// its part of the documentation (George 2026-11-30: on an ASR sheet
+    /// only ASR's) unless every part's are asked for; its part's code,
+    /// and whether views of other parts are left out.
+    pub(super) fn place_view_groups(
+        &self,
+        sheet: ElementId,
+    ) -> (
+        Vec<(crate::browser::ViewGroup, Vec<(ElementId, String)>)>,
+        Option<&'static str>,
+        bool,
+    ) {
+        let model = self.doc.model();
+        let every = PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed);
+        let part = match model.get(sheet).map(|e| &e.kind) {
+            Some(ElementKind::Sheet(s)) => creabim_geom::docset::part_code(&s.number),
+            _ => None,
+        };
+        let fits = |id: ElementId| match (part, creabim_geom::docset::view_part(model, id)) {
+            (None, _) => true,
+            (Some(p), Some(v)) => p == v,
+            // a legend or a drawing of every trade: on the trades' sheets
+            (Some(p), None) => !matches!(p, "A" | "B" | "C" | "E" | "ASR" | "STA"),
+        };
+        let all = crate::browser::view_groups(model);
+        let others =
+            !every && part.is_some() && all.iter().any(|(_, ids)| ids.iter().any(|id| !fits(*id)));
+        let groups = all
+            .into_iter()
+            .map(|(g, ids)| {
+                let rows = ids
+                    .into_iter()
+                    .filter(|id| every || fits(*id))
+                    .filter_map(|id| Some((id, model.get(id)?.name.clone())))
+                    .collect::<Vec<_>>();
+                (g, rows)
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect();
+        (groups, part, others)
+    }
+
     fn place_view_combo(&mut self, ui: &mut egui::Ui, sheet: ElementId) {
         let placed: Vec<ElementId> = self
             .doc
@@ -7658,22 +7704,41 @@ impl CreaBimApp {
                 _ => None,
             })
             .collect();
+        let mut every = PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed);
+        let (groups, part, others) = self.place_view_groups(sheet);
         let mut chosen = None;
         egui::ComboBox::from_id_salt("place_view")
             .icon(crate::props::combo_icon)
             .selected_text(crate::i18n::tw("Place view…"))
             .width(ui.available_width().min(150.0))
             .truncate()
+            .height(600.0)
             .show_ui(ui, |ui| {
-                for (id, name, _) in self.views() {
-                    let label = if placed.contains(&id) {
-                        format!("{name} (placed)")
-                    } else {
-                        name
-                    };
-                    if ui.selectable_label(false, crate::i18n::tw(label)).clicked() {
-                        chosen = Some(id);
+                if part.is_some() {
+                    if ui
+                        .checkbox(&mut every, crate::i18n::tw("Show every part's views"))
+                        .changed()
+                    {
+                        PLACE_ALL.store(every, std::sync::atomic::Ordering::Relaxed);
                     }
+                    ui.separator();
+                }
+                for (g, rows) in &groups {
+                    ui.label(egui::RichText::new(crate::i18n::tr(g.title())).strong());
+                    for (id, name) in rows {
+                        let name = crate::i18n::tr(name);
+                        let label = if placed.contains(id) {
+                            format!("{name} ({})", crate::i18n::tr("placed"))
+                        } else {
+                            name
+                        };
+                        if ui.selectable_label(false, format!("    {label}")).clicked() {
+                            chosen = Some(*id);
+                        }
+                    }
+                }
+                if others {
+                    ui.weak(crate::i18n::tr("Views of other parts are hidden."));
                 }
             });
         if let Some(view) = chosen {

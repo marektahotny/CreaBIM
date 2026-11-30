@@ -1796,6 +1796,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::TimberList => core::ScheduleCategory::TimberList,
                 f::ScheduleCategory::SteelList => core::ScheduleCategory::SteelList,
                 f::ScheduleCategory::KariList => core::ScheduleCategory::KariList,
+                f::ScheduleCategory::FloorBuildUps => core::ScheduleCategory::FloorBuildUps,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {

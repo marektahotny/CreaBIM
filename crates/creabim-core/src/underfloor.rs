@@ -1073,6 +1073,93 @@ fn oriented(part: &[DVec2], from: Option<DVec2>, lay: &dyn Fn(&[DVec2]) -> Spira
     best.map_or_else(|| lay(part), |b| b.1)
 }
 
+/// A meander's ends brought to the door when it opens on its first row
+/// (George 2026-11-30, 1.08: the return's lead ran along the supply's
+/// first row to the door): the first row starts half a spacing past the
+/// door, the return comes on along the row's freed part and ends half a
+/// spacing short of it, so both leads go straight out through the door.
+fn at_door(mut sp: Spiral, from: Option<DVec2>, t: f64) -> Spiral {
+    let (Some(f), true) = (from, sp.supply.len() >= 2) else {
+        return sp;
+    };
+    let (s0, s1) = (sp.supply[0], sp.supply[1]);
+    let row = s1 - s0;
+    let len = row.length();
+    if len < 1e-9 {
+        return sp;
+    }
+    let u = row / len;
+    let Some(&r) = sp.ret.last() else {
+        return sp;
+    };
+    // the return ends beside the supply's start, behind it along the row
+    if (r - s0).dot(u) > -1e-9 || (r - s0).perp_dot(u).abs() > 1e-6 {
+        return sp;
+    }
+    let d = (f - s0).dot(u);
+    if d <= 0.0 || d + t / 2.0 >= len - t {
+        return sp;
+    }
+    sp.supply[0] = s0 + u * (d + t / 2.0);
+    let end = s0 + u * (d - t / 2.0);
+    sp.length += r.distance(end) - (d + t / 2.0);
+    sp.ret.push(end);
+    sp
+}
+
+/// A meander laid each way its ends come nearest `from`, brought to the
+/// door ([`at_door`]): the nearest, or with `flip` the nearest of those
+/// running the other way along its first row.
+fn meander_door(
+    part: &[DVec2],
+    from: Option<DVec2>,
+    t: f64,
+    flip: bool,
+    lay: &dyn Fn(&[DVec2]) -> Spiral,
+) -> Spiral {
+    let Some(f) = from else {
+        return lay(part);
+    };
+    let (lo, hi) = part.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let c = (lo + hi) / 2.0;
+    let mut all: Vec<(f64, Spiral)> = vec![];
+    for (fx, fy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let m = |p: DVec2| DVec2::new(c.x + (p.x - c.x) * fx, c.y + (p.y - c.y) * fy);
+        let mut o: Vec<DVec2> = part.iter().map(|p| m(*p)).collect();
+        if fx * fy < 0.0 {
+            o.reverse();
+        }
+        let mut sp = lay(&o);
+        for q in sp.supply.iter_mut().chain(sp.ret.iter_mut()) {
+            *q = m(*q);
+        }
+        let sp = at_door(sp, from, t);
+        let (Some(a), Some(b)) = (sp.supply.first(), sp.ret.last()) else {
+            continue;
+        };
+        all.push((a.distance(f) + b.distance(f), sp));
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, best)) = all.first() else {
+        return lay(part);
+    };
+    if !flip {
+        return best.clone();
+    }
+    // the other way along the first row: its supply runs the other way
+    let dir = |sp: &Spiral| match (sp.supply.first(), sp.supply.get(1)) {
+        (Some(a), Some(b)) => (*b - *a).normalize_or_zero(),
+        _ => DVec2::ZERO,
+    };
+    let d0 = dir(best);
+    all.iter()
+        .find(|(_, sp)| dir(sp).dot(d0) < -0.5)
+        .map_or_else(|| best.clone(), |x| x.1.clone())
+}
+
 /// One pipe's supply and return run on into each other, split again at
 /// half its length: the water is the supply's till there.
 fn split_half(sp: Spiral) -> Spiral {
@@ -1457,6 +1544,19 @@ pub fn loops_banded(
     from: Option<DVec2>,
     bands: &[Vec<DVec2>],
 ) -> Vec<Spiral> {
+    loops_banded_flip(outline, u, from, bands, false)
+}
+
+/// [`loops_banded`], a single meander laid the other way along its rows
+/// with `flip` (its ends at the door still): where the pipes come
+/// through the door the other way round, so their leads cross none.
+pub fn loops_banded_flip(
+    outline: &[DVec2],
+    u: &Underfloor,
+    from: Option<DVec2>,
+    bands: &[Vec<DVec2>],
+    flip: bool,
+) -> Vec<Spiral> {
     let edge = u.wall.filter(|w| *w > 0.0).unwrap_or(EDGE);
     let tidied = squared(tidy(outline, 0.05));
     let strips = split_zones(&tidied, u.loops.max(1) as usize, u.split.as_ref());
@@ -1660,7 +1760,9 @@ pub fn loops_banded(
                     // the supply until half the pipe, the return on from
                     // there (George 2026-11-30: "preco je privodne skoro
                     // po celej ploche a krizuju sa vratne s privodnym")
-                    Layout::Meander => split_half(oriented(part, from, &|o| meander(o, t, edge))),
+                    Layout::Meander => {
+                        split_half(meander_door(part, from, t, flip, &|o| meander(o, t, edge)))
+                    }
                     Layout::DoubleMeander => oriented(part, from, &|o| double_meander(o, t, edge)),
                     Layout::Hidden => Spiral::default(),
                 };

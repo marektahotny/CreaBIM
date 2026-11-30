@@ -4,7 +4,7 @@
 //! in its group keeps that place (`View::browser_order`); "Sort by level"
 //! (or "Sort automatically") gives the group back its automatic order.
 
-use creabim_core::{levels, ElementId, ElementKind, Model, Transaction, ViewKind};
+use creabim_core::{ElementId, ElementKind, Model, Transaction, ViewKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewGroup {
@@ -76,8 +76,7 @@ impl ViewGroup {
     /// What the automatic order of the group is called.
     pub fn auto_label(self) -> &'static str {
         match self {
-            ViewGroup::Plans => "Sort by level",
-            _ => "Sort automatically",
+            _ => "Sort alphabetically",
         }
     }
 }
@@ -85,31 +84,21 @@ impl ViewGroup {
 /// Every view of the model, grouped by kind in browser order, leaving out
 /// empty groups.
 pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
-    let elevations: Vec<(ElementId, f64)> = levels::sorted(model)
-        .into_iter()
-        .map(|(id, _, l)| (id, l.elevation))
-        .collect();
-    let level_rank = |level: ElementId| {
-        elevations
-            .iter()
-            .position(|(id, _)| *id == level)
-            .unwrap_or(usize::MAX)
-    };
     let mut out = vec![];
     for g in ViewGroup::ALL {
-        // (manual place, automatic place, model order, id)
-        let mut rows: Vec<(u32, usize, usize, ElementId)> = model
+        // (manual place, name as listed, model order, id): those never
+        // moved by name, alphabetically as Slovak orders words, numbers
+        // by their value (George 2026-11-30)
+        let mut rows: Vec<(u32, Vec<(u8, u64, u32)>, usize, ElementId)> = model
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match &e.kind {
-                ElementKind::View(v) if ViewGroup::of_view(v) == g => {
-                    let auto = match v.kind {
-                        ViewKind::Plan { level, .. } => level_rank(level),
-                        _ => 0,
-                    };
-                    // views never moved go after those placed by hand
-                    Some((v.browser_order.unwrap_or(u32::MAX), auto, i, e.id))
-                }
+                ElementKind::View(v) if ViewGroup::of_view(v) == g => Some((
+                    v.browser_order.unwrap_or(u32::MAX),
+                    collation_key(&crate::i18n::tr(&e.name)),
+                    i,
+                    e.id,
+                )),
                 _ => None,
             })
             .collect();
@@ -120,6 +109,74 @@ pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
         out.push((g, rows.into_iter().map(|r| r.3).collect()));
     }
     out
+}
+
+/// A name's key in Slovak alphabetical order (STN 01 0181): ä, č, ch,
+/// ô, š and ž letters of their own, the other accents only telling
+/// otherwise equal words apart; a run of digits by its value. Each part:
+/// (0 a number, 1 a letter, 2 anything else), its value or letter's
+/// place, and the accent's rank.
+pub fn collation_key(name: &str) -> Vec<(u8, u64, u32)> {
+    const ORDER: &str = "aäbcčdefghijklmnoôpqrsštuvwxyzž";
+    let base = |c: char| -> (char, u32) {
+        match c {
+            'á' => ('a', 1),
+            'ď' => ('d', 1),
+            'é' | 'ě' => ('e', 1),
+            'í' => ('i', 1),
+            'ĺ' => ('l', 1),
+            'ľ' => ('l', 2),
+            'ň' => ('n', 1),
+            'ó' => ('o', 1),
+            'ŕ' => ('r', 1),
+            'ř' => ('r', 2),
+            'ť' => ('t', 1),
+            'ú' | 'ů' => ('u', 1),
+            'ý' => ('y', 1),
+            c => (c, 0),
+        }
+    };
+    let chars: Vec<char> = name.trim().to_lowercase().chars().collect();
+    let mut key = vec![];
+    let mut accents = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_digit() {
+            let mut n: u64 = 0;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                n = n
+                    .saturating_mul(10)
+                    .saturating_add(chars[i] as u64 - '0' as u64);
+                i += 1;
+            }
+            key.push((0, n, 0));
+            continue;
+        }
+        // "ch" after "h"
+        if c == 'c' && chars.get(i + 1) == Some(&'h') {
+            key.push((
+                1,
+                ORDER.chars().position(|x| x == 'h').unwrap_or(0) as u64 * 2 + 1,
+                0,
+            ));
+            i += 2;
+            continue;
+        }
+        let (b, accent) = base(c);
+        match ORDER.chars().position(|x| x == b) {
+            Some(p) => {
+                key.push((1, p as u64 * 2, 0));
+                accents.push(accent);
+            }
+            None => key.push((2, c as u64, 0)),
+        }
+        i += 1;
+    }
+    // the accents last: they only tell equal words apart
+    key.push((3, 0, 0));
+    key.extend(accents.into_iter().map(|a| (3, 0, a)));
+    key
 }
 
 /// Does any view of the group have a place set by hand?
@@ -179,7 +236,7 @@ fn set_order(model: &Model, tx: Transaction, id: ElementId, order: Option<u32>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use creabim_core::{sample::sample_house, Document, Element, View};
+    use creabim_core::{levels, sample::sample_house, Document, Element, View};
 
     fn names(model: &Model, group: ViewGroup) -> Vec<String> {
         view_groups(model)
@@ -191,6 +248,18 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn views_go_alphabetically_the_slovak_way() {
+        let mut names = vec![
+            "Rez 10", "Rez 2", "Čelo", "Cesta", "Chodba", "Hala", "Žabka", "Zima",
+        ];
+        names.sort_by_key(|n| collation_key(n));
+        assert_eq!(
+            names,
+            ["Cesta", "Čelo", "Hala", "Chodba", "Rez 2", "Rez 10", "Zima", "Žabka"]
+        );
     }
 
     #[test]

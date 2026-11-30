@@ -679,6 +679,12 @@ fn at_saved_temperatures(model: &Model, id: ElementId) -> Option<f64> {
     Some(h.output_w(radiators::delta_t(supply, ret, ti)))
 }
 
+/// Is the radiator fed from the underfloor heating's manifold?
+fn on_ufh_manifold(model: &Model, id: ElementId) -> bool {
+    creabim_core::results::settings_of::<creabim_services::floorheat::Settings>(model, "floorheat")
+        .is_some_and(|f| f.radiators.contains(&id))
+}
+
 /// A radiator's label: its type code ("21VK/50 100") and under it each of
 /// its valves, its type, DN and presetting ("TS-98-V/10/3,0", "RL-5/10";
 /// a valve wide open has no presetting written), after the office's
@@ -699,6 +705,8 @@ fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
     let mut valves = radiator_valves(model, e);
     // the thermostatic valve first, then the return
     valves.sort_by_key(|v| v.0 != "TRV");
+    // the valves side by side on one line (George 2026-11-30)
+    let mut line = vec![];
     for (mark, dn, product, preset) in valves {
         let dn = product.map_or(dn, |h| h.size_for(dn).dn);
         let name = product.map_or(mark, valve_short);
@@ -710,10 +718,13 @@ fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
                     .is_some_and(|m| m.0 == p)
             })
         };
-        rows.push(match preset {
+        line.push(match preset {
             Some(p) if !open(&p) => format!("{name}/{dn}/{}", preset_text(&p)),
             _ => format!("{name}/{dn}"),
         });
+    }
+    if !line.is_empty() {
+        rows.push(line.join("  "));
     }
     Some(rows.join("\n"))
 }
@@ -2636,6 +2647,12 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 if radiator {
                     look.shape = TagShape::TextOnly;
                     look.back = true;
+                    // a radiator on the underfloor heating's manifold
+                    // in its pipes' green (George 2026-11-30); one on
+                    // radiator heating drawn by hand in the ink
+                    if on_ufh_manifold(model, t.host) {
+                        look.rgb = Some(crate::heatplan::RADIATOR);
+                    }
                 }
                 let mm = view.scale / 1000.0;
                 // a door's or window's mark stands square to its wall, on

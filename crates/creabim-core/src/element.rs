@@ -2919,10 +2919,14 @@ pub enum ScheduleCategory {
     /// The list of KARI mesh in base slabs (výkaz KARI sietí): mark, edge,
     /// area, lap, sheets, kg a sheet and tonnes, with the total.
     KariList,
+    /// The build-ups of the floors under the rooms with underfloor
+    /// heating (skladba podlahy), drawn as sections with their layers
+    /// numbered, for the heating drawing.
+    FloorBuildUps,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 35] = [
+    pub const ALL: [ScheduleCategory; 36] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -2958,6 +2962,7 @@ impl ScheduleCategory {
         ScheduleCategory::TimberList,
         ScheduleCategory::SteelList,
         ScheduleCategory::KariList,
+        ScheduleCategory::FloorBuildUps,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -2998,6 +3003,7 @@ impl ScheduleCategory {
             ScheduleCategory::TimberList => return "Timber list".into(),
             ScheduleCategory::SteelList => return "Steel list".into(),
             ScheduleCategory::KariList => return "KARI mesh list".into(),
+            ScheduleCategory::FloorBuildUps => return "Floor build-up".into(),
         };
         format!("{one} Schedule")
     }
@@ -3047,6 +3053,7 @@ impl ScheduleCategory {
             ScheduleCategory::TimberList => "Timber list",
             ScheduleCategory::SteelList => "Steel list",
             ScheduleCategory::KariList => "KARI mesh list",
+            ScheduleCategory::FloorBuildUps => "Floor build-up",
         }
     }
 
@@ -3062,6 +3069,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::FlashingTable
                     | ScheduleCategory::DrainSections
                     | ScheduleCategory::WaterAxonometry
+                    | ScheduleCategory::FloorBuildUps
             )
     }
 
