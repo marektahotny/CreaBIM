@@ -1,0 +1,501 @@
+//! Changing pipes already drawn with the Pipe tool: an offset (odskok)
+//! of part of a pipe to another height, with a vertical piece where it
+//! starts, and two pipes joined where their lines meet (a corner, or a
+//! tee into the other's middle) with a vertical piece where their
+//! heights differ there (George 2026-11-30). Sloped pipes keep their
+//! slope: heights along a pipe are taken from its own run.
+
+use crate::pipesui::{halves, insert, PipeDraft};
+use creabim_core::mep::Pipe;
+use creabim_core::{Document, Element, ElementId, ElementKind, Model, ModelError, Transaction};
+use glam::{DVec2, DVec3};
+
+/// What a click with the Pipe tool does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PipeMode {
+    /// Draws new pipes.
+    #[default]
+    Draw,
+    /// Takes part of a pipe up or down to the Height in the bar.
+    Offset,
+    /// Joins two pipes where their lines meet.
+    Join,
+}
+
+impl PipeMode {
+    pub const ALL: [PipeMode; 3] = [PipeMode::Draw, PipeMode::Offset, PipeMode::Join];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            PipeMode::Draw => "draw",
+            PipeMode::Offset => "offset",
+            PipeMode::Join => "join",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PipeMode::Draw => "Draw pipes",
+            PipeMode::Offset => "Offset part of a pipe",
+            PipeMode::Join => "Join two pipes",
+        }
+    }
+
+    /// The status line for its first click.
+    pub fn first_hint(self) -> &'static str {
+        match self {
+            PipeMode::Draw => "",
+            PipeMode::Offset => {
+                "Offset: set the Height in the bar, then click the pipe where the offset is."
+            }
+            PipeMode::Join => {
+                "Join: click the first pipe (a main one gets a tee where the other meets it)."
+            }
+        }
+    }
+}
+
+/// How near a click must be to a pipe's axis in plan, m.
+const REACH: f64 = 0.15;
+
+/// The pipe of `level` under `p` in plan (not a vertical one), of the
+/// trade of the system in the bar: it, where on its axis the click is
+/// and how far along it that is (0 at its start, 1 at its end).
+pub fn pipe_under(
+    model: &Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> Option<(Element, DVec3, f64)> {
+    use creabim_core::viewmodes::Trade;
+    let trade = Trade::of_system(draft.kind());
+    let mut best: Option<(f64, Element, DVec3, f64)> = None;
+    for e in model.iter() {
+        let ElementKind::Pipe(q) = &e.kind else {
+            continue;
+        };
+        if q.level != level {
+            continue;
+        }
+        let same_trade =
+            creabim_core::mep::system(&q.system).is_some_and(|s| Trade::of_system(s.kind) == trade);
+        if !same_trade {
+            continue;
+        }
+        let (a, b) = (q.start.truncate(), q.end.truncate());
+        let run = b - a;
+        if run.length_squared() < 1e-9 {
+            continue;
+        }
+        let s = ((p - a).dot(run) / run.length_squared()).clamp(0.0, 1.0);
+        let d = (a + run * s).distance(p);
+        let reach = REACH.max(q.outer_mm / 2000.0 + 0.05);
+        if d > reach || best.as_ref().is_some_and(|b| b.0 <= d) {
+            continue;
+        }
+        best = Some((d, e.clone(), q.start + (q.end - q.start) * s, s));
+    }
+    best.map(|(_, e, at, s)| (e, at, s))
+}
+
+fn pipe(e: &Element) -> Option<&Pipe> {
+    match &e.kind {
+        ElementKind::Pipe(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// The pipe `e` with its end `i` (0 start, 1 end) moved to `to`.
+fn with_end(e: &Element, i: usize, to: DVec3) -> Element {
+    let mut n = e.clone();
+    if let ElementKind::Pipe(p) = &mut n.kind {
+        if i == 0 {
+            p.start = to;
+        } else {
+            p.end = to;
+        }
+    }
+    n
+}
+
+/// A vertical pipe like `like` at `at` in plan from `z0` to `z1`.
+fn riser(like: &Pipe, at: DVec2, z0: f64, z1: f64) -> Pipe {
+    let mut r = like.clone();
+    r.start = at.extend(z0);
+    r.end = at.extend(z1);
+    r
+}
+
+/// The pipes joined to the ends of pipes that moved, carried along
+/// (each `moved` given as it should be, but only the ends listed in
+/// `ends` count as moved: (element, which end)).
+fn carried(model: &Model, moved: &[(Element, usize, DVec3)]) -> Vec<(Element, Element)> {
+    let mut fake: Vec<Element> = moved
+        .iter()
+        .filter_map(|(e, i, to)| model.get(e.id).map(|o| with_end(o, *i, *to)))
+        .collect();
+    let skip: Vec<ElementId> = moved.iter().map(|m| m.0.id).collect();
+    creabim_core::joins::follow(model, &mut fake)
+        .into_iter()
+        .filter(|(o, _)| !skip.contains(&o.id))
+        .collect()
+}
+
+/// A click with the Pipe tool in Offset or Join mode.
+pub fn click(
+    doc: &mut Document,
+    level: ElementId,
+    p: DVec2,
+    draft: &mut PipeDraft,
+    status: &mut Option<String>,
+    selection: &mut crate::selection::Selection,
+) -> Result<(), ModelError> {
+    let model = doc.model();
+    let tr = crate::i18n::tr;
+    // an offset's second click only says which side moves
+    if let (PipeMode::Offset, Some((id, at))) = (draft.mode, draft.edit_first) {
+        if let Some(e) = model.get(id).cloned() {
+            draft.edit_first = None;
+            match offset(model, level, &e, at, p, draft.height) {
+                Ok((tx, msg)) => {
+                    doc.commit(tx)?;
+                    *status = Some(tr(msg).into());
+                }
+                Err(m) => *status = Some(tr(m).into()),
+            }
+            return Ok(());
+        }
+    }
+    let Some((e, at, s)) = pipe_under(model, level, p, draft) else {
+        *status = Some(
+            tr("Click on a pipe of this trade (vertical pipes: use the pipe joined to them).")
+                .into(),
+        );
+        return Ok(());
+    };
+    let Some((first, first_at)) = draft
+        .edit_first
+        .filter(|f| model.get(f.0).is_some() && f.0 != e.id)
+    else {
+        if draft.mode == PipeMode::Offset {
+            let q = pipe(&e).expect("a pipe");
+            let len = q.start.truncate().distance(q.end.truncate());
+            if s * len < 0.02 || (1.0 - s) * len < 0.02 {
+                *status = Some(
+                    tr("Click a little away from the pipe's end: the offset goes into the pipe there.")
+                        .into(),
+                );
+                return Ok(());
+            }
+        }
+        draft.edit_first = Some((e.id, at));
+        selection.only(e.id);
+        *status = Some(
+            match draft.mode {
+                PipeMode::Offset => tr(
+                    "Now click the part of this pipe, on either side of the point, that goes to the Height in the bar. Esc cancels.",
+                ),
+                _ => tr("Now click the second pipe, on the part of it that stays. Esc cancels."),
+            }
+            .into(),
+        );
+        return Ok(());
+    };
+    draft.edit_first = None;
+    let _ = first_at;
+    let result = join(model, first, &e, p);
+    match result {
+        Ok((tx, msg)) => {
+            doc.commit(tx)?;
+            *status = Some(tr(msg).into());
+        }
+        Err(m) => *status = Some(tr(m).into()),
+    }
+    Ok(())
+}
+
+/// The offset of pipe `e` at `at`: the part of it on the side of `side`
+/// moves up or down so that it is at `height` there, keeping its slope,
+/// with a vertical pipe at `at` between the two parts. Pipes joined to
+/// the far end of the part that moves go with it.
+pub fn offset(
+    model: &Model,
+    _level: ElementId,
+    e: &Element,
+    at: DVec3,
+    side: DVec2,
+    height: f64,
+) -> Result<(Transaction, &'static str), &'static str> {
+    let q = pipe(e).ok_or("Click on a pipe.")?;
+    let run = q.end - q.start;
+    let s = (at - q.start).dot(run) / run.length_squared();
+    let delta = height - at.z;
+    if delta.abs() < 0.001 {
+        return Err("The pipe is at the Height in the bar there already: set the height the part should go to first.");
+    }
+    let (lower, upper, valves) = halves(model, e, s, at);
+    // which part: the side of the point the click is on
+    let toward_end = (side - at.truncate()).dot(run.truncate()) > 0.0;
+    let up = DVec3::Z * delta;
+    let (mut keep, mut moved) = if toward_end {
+        (lower, upper)
+    } else {
+        (upper, lower)
+    };
+    if let ElementKind::Pipe(m) = &mut moved.kind {
+        m.start += up;
+        m.end += up;
+    }
+    // the far end of the moved part carries what is joined there
+    let far = if toward_end {
+        (e.clone(), 1, q.end + up)
+    } else {
+        (e.clone(), 0, q.start + up)
+    };
+    let carry = carried(model, &[far]);
+    let mut tx = Transaction::new("Pipe offset");
+    // the original element stays the part at its start
+    if toward_end {
+        tx = tx.replace(e.clone(), keep).insert(moved);
+    } else {
+        std::mem::swap(&mut keep, &mut moved);
+        // keep is now the moved lower part: the original id goes with it
+        tx = tx.replace(e.clone(), keep).insert(moved);
+    }
+    for (o, n) in valves {
+        tx = tx.replace(o, n);
+    }
+    let (tx, _) = insert(tx, riser(q, at.truncate(), at.z, at.z + delta));
+    let mut tx = tx;
+    for (o, n) in carry {
+        tx = tx.replace(o, n);
+    }
+    Ok((
+        tx,
+        "Offset done: part of the pipe moved to the height set, with a vertical piece.",
+    ))
+}
+
+/// Joins pipe `b` (clicked at `click`, on the part that stays) to pipe
+/// `a` where their lines meet: `a` gets a tee there when they meet in
+/// its middle, else its nearer end goes there; `b`'s end on the other
+/// side of the meeting point from the click goes there. Each keeps its
+/// own slope; where their heights differ there a vertical pipe joins
+/// them. Parallel pipes get a pipe between their nearest ends.
+pub fn join(
+    model: &Model,
+    a_id: ElementId,
+    b: &Element,
+    click: DVec2,
+) -> Result<(Transaction, &'static str), &'static str> {
+    let a = model.get(a_id).ok_or("The first pipe is gone.")?;
+    let (pa, pb) = (
+        pipe(a).ok_or("Click on a pipe.")?,
+        pipe(b).ok_or("Click on a pipe.")?,
+    );
+    if pa.level != pb.level {
+        return Err("Both pipes must be in the same storey.");
+    }
+    let (a0, a1) = (pa.start.truncate(), pa.end.truncate());
+    let (b0, b1) = (pb.start.truncate(), pb.end.truncate());
+    let Some(hit) = creabim_geom::annotation::line_intersection(a0, a1, b0, b1) else {
+        // side by side: a pipe between the nearest ends
+        let ends = [
+            (pa.start, pb.start),
+            (pa.start, pb.end),
+            (pa.end, pb.start),
+            (pa.end, pb.end),
+        ];
+        let (x, y) = ends
+            .into_iter()
+            .min_by(|u, v| u.0.distance(u.1).total_cmp(&v.0.distance(v.1)))
+            .expect("four pairs");
+        if x.distance(y) < 0.005 {
+            return Err("They are joined already.");
+        }
+        let mut c = pb.clone();
+        c.start = y;
+        c.end = x;
+        let (tx, _) = insert(Transaction::new("Join pipes"), c);
+        return Ok((
+            tx,
+            "Joined: the pipes run side by side, so a pipe now joins their nearest ends.",
+        ));
+    };
+    let along = |p: &Pipe, h: DVec2| {
+        let run = p.end.truncate() - p.start.truncate();
+        (h - p.start.truncate()).dot(run) / run.length_squared()
+    };
+    let z_at = |p: &Pipe, t: f64| p.start.z + (p.end.z - p.start.z) * t;
+    let inside = |p: &Pipe, t: f64| {
+        let len = p.start.truncate().distance(p.end.truncate());
+        t * len > 0.01 && (1.0 - t) * len > 0.01
+    };
+    let (ta, tb) = (along(pa, hit), along(pb, hit));
+    let (za, zb) = (z_at(pa, ta), z_at(pb, tb));
+    let mut tx = Transaction::new("Join pipes");
+    let mut moved = vec![];
+    if inside(pa, ta) {
+        let (x, y, valves) = halves(model, a, ta, hit.extend(za));
+        tx = tx.replace(a.clone(), x).insert(y);
+        for (o, n) in valves {
+            tx = tx.replace(o, n);
+        }
+    } else {
+        let i = usize::from(hit.distance(a1) < hit.distance(a0));
+        let n = with_end(a, i, hit.extend(za));
+        moved.push((a.clone(), i, hit.extend(za)));
+        tx = tx.replace(a.clone(), n);
+    }
+    let i = if inside(pb, tb) {
+        // the end on the far side from the click
+        usize::from(along(pb, click) < tb)
+    } else {
+        usize::from(hit.distance(b1) < hit.distance(b0))
+    };
+    let nb = with_end(b, i, hit.extend(zb));
+    if pipe(&nb).is_some_and(|p| p.start.truncate().distance(p.end.truncate()) < 0.01) {
+        return Err("That would leave the second pipe with no length.");
+    }
+    moved.push((b.clone(), i, hit.extend(zb)));
+    tx = tx.replace(b.clone(), nb);
+    for (o, n) in carried(model, &moved) {
+        tx = tx.replace(o, n);
+    }
+    if (za - zb).abs() > 0.005 {
+        let (t, _) = insert(tx, riser(pb, hit, zb, za));
+        tx = t;
+        return Ok((
+            tx,
+            "Joined, with a vertical pipe where their heights differ.",
+        ));
+    }
+    Ok((tx, "Joined."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (Document, ElementId) {
+        let doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        (doc, level)
+    }
+
+    fn add(doc: &mut Document, level: ElementId, a: DVec3, b: DVec3) -> ElementId {
+        let mut p = PipeDraft::default().pipe(level, a.truncate(), b.truncate());
+        p.start = a;
+        p.end = b;
+        let e = Element::new("p", ElementKind::Pipe(p));
+        let id = e.id;
+        doc.commit(Transaction::new("p").insert(e)).unwrap();
+        id
+    }
+
+    fn pipes(doc: &Document) -> Vec<Pipe> {
+        doc.model()
+            .iter()
+            .filter_map(|e| pipe(e).cloned())
+            .filter(|p| {
+                p.start.x > -0.5
+                    && p.start.x < 5.0
+                    && p.start.y > -0.5
+                    && p.start.y < 4.0
+                    && p.start.z > 0.2
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_offset_takes_one_side_to_the_height_with_a_vertical_piece() {
+        let (mut doc, level) = setup();
+        let id = add(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 0.0, 1.0),
+            DVec3::new(4.0, 0.0, 0.96),
+        );
+        let e = doc.model().get(id).unwrap().clone();
+        let at = DVec3::new(1.0, 0.0, 0.99);
+        let (tx, _) = offset(doc.model(), level, &e, at, DVec2::new(3.0, 0.0), 0.5).unwrap();
+        doc.commit(tx).unwrap();
+        let ps = pipes(&doc);
+        assert_eq!(ps.len(), 3);
+        // the moved part keeps its slope: 0.5 at x 1, 0.47 at x 4
+        assert!(ps
+            .iter()
+            .any(|p| p.start.distance(DVec3::new(1.0, 0.0, 0.5)) < 1e-9
+                && p.end.distance(DVec3::new(4.0, 0.0, 0.47)) < 1e-9));
+        assert!(ps.iter().any(
+            |p| p.start.distance(DVec3::new(0.0, 0.0, 1.0)) < 1e-9 && p.end.distance(at) < 1e-9
+        ));
+        assert!(ps
+            .iter()
+            .any(|p| p.start.truncate().distance(p.end.truncate()) < 1e-9
+                && (p.start.z - 0.99).abs() < 1e-9
+                && (p.end.z - 0.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn joining_makes_a_tee_in_a_main_and_a_riser_between_heights() {
+        let (mut doc, level) = setup();
+        let main = add(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 0.0, 0.5),
+            DVec3::new(4.0, 0.0, 0.5),
+        );
+        let branch = add(
+            &mut doc,
+            level,
+            DVec3::new(2.0, 1.0, 1.0),
+            DVec3::new(2.0, 3.0, 1.0),
+        );
+        let b = doc.model().get(branch).unwrap().clone();
+        let (tx, _) = join(doc.model(), main, &b, DVec2::new(2.0, 2.5)).unwrap();
+        doc.commit(tx).unwrap();
+        let ps = pipes(&doc);
+        // the main in two at x 2, the branch down to y 0, a riser 0.5–1.0
+        assert_eq!(ps.len(), 4);
+        assert!(ps
+            .iter()
+            .any(|p| p.end.distance(DVec3::new(2.0, 0.0, 0.5)) < 1e-9 && p.start.x < 1.0));
+        assert!(ps
+            .iter()
+            .any(|p| p.start.distance(DVec3::new(2.0, 0.0, 1.0)) < 1e-9
+                && p.end.distance(DVec3::new(2.0, 3.0, 1.0)) < 1e-9));
+        assert!(ps
+            .iter()
+            .any(|p| p.start.truncate().distance(p.end.truncate()) < 1e-9
+                && (p.start.z - 1.0).abs() < 1e-9
+                && (p.end.z - 0.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn two_pipes_meet_in_a_corner_each_keeping_its_slope() {
+        let (mut doc, level) = setup();
+        let a = add(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 0.0, 0.3),
+            DVec3::new(2.0, 0.0, 0.28),
+        );
+        let b = add(
+            &mut doc,
+            level,
+            DVec3::new(3.0, 1.0, 0.28),
+            DVec3::new(3.0, 3.0, 0.26),
+        );
+        let be = doc.model().get(b).unwrap().clone();
+        let (tx, _) = join(doc.model(), a, &be, DVec2::new(3.0, 2.0)).unwrap();
+        doc.commit(tx).unwrap();
+        let ps = pipes(&doc);
+        let pa = ps.iter().find(|p| p.start.x < 0.1).unwrap();
+        assert!(pa.end.distance(DVec3::new(3.0, 0.0, 0.27)) < 1e-9);
+        let pb = ps.iter().find(|p| p.end.y > 2.9 && p.end.x > 2.9).unwrap();
+        assert!(pb.start.distance(DVec3::new(3.0, 0.0, 0.29)) < 1e-9);
+        // 0.29 vs 0.27: a vertical piece between them
+        assert_eq!(ps.len(), 3);
+    }
+}

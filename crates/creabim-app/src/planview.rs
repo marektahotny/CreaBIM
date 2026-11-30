@@ -925,6 +925,7 @@ impl PlanState {
         self.chain.1.clear();
         self.rested.1.clear();
         self.align.clear();
+        self.members.pipe.edit_first = None;
         self.details.path.clear();
         self.temp = Default::default();
     }
@@ -932,6 +933,7 @@ impl PlanState {
     /// Is a tool part way through, with clicks to undo?
     pub fn has_input(&self) -> bool {
         self.pending.is_some()
+            || self.members.pipe.edit_first.is_some()
             || !self.dim.is_empty()
             || self.anno.has_input()
             || self.tag_host.is_some()

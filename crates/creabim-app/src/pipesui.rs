@@ -752,6 +752,10 @@ pub struct PipeDraft {
     pub slope_pct: f64,
     /// Which point of a riser a click on it takes.
     pub riser_pick: RiserPick,
+    /// Draw new pipes, or offset or join ones drawn.
+    pub mode: crate::pipeedit::PipeMode,
+    /// The pipe and point of the first click of an offset or a join.
+    pub edit_first: Option<(ElementId, DVec3)>,
 }
 
 impl Default for PipeDraft {
@@ -774,6 +778,8 @@ impl PipeDraft {
             terminal_at: None,
             slope_pct: s.slope_pct,
             riser_pick: RiserPick::Auto,
+            mode: Default::default(),
+            edit_first: None,
         }
     }
 
@@ -1203,38 +1209,58 @@ pub fn split_at(
         if (q.start + run * s).distance(at) > 0.003 {
             continue;
         }
-        let mut first = e.clone();
-        let mut second = Element::new(e.name.clone(), ElementKind::Pipe(q.clone()));
-        if let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&mut first.kind, &mut second.kind) {
-            a.end = at;
-            b.start = at;
-        }
-        let second_id = second.id;
+        let (first, second, valves) = halves(model, e, s, at);
         tx = tx.replace(e.clone(), first).insert(second);
-        for v in model.iter() {
-            let ElementKind::Valve(x) = &v.kind else {
-                continue;
-            };
-            if x.pipe != e.id {
-                continue;
-            }
-            let mut n = v.clone();
-            if let ElementKind::Valve(y) = &mut n.kind {
-                if x.t <= s {
-                    y.t = x.t / s;
-                } else {
-                    y.pipe = second_id;
-                    y.t = (x.t - s) / (1.0 - s);
-                }
-            }
-            tx = tx.replace(v.clone(), n);
+        for (o, n) in valves {
+            tx = tx.replace(o, n);
         }
         return tx;
     }
     tx
 }
 
-fn insert(tx: Transaction, pipe: Pipe) -> (Transaction, ElementId) {
+/// The pipe `e` cut in two at `at`, `s` of the way along it: itself up
+/// to there and a new one on from there, with its valves moved onto the
+/// part they fall on (as (before, after)).
+pub fn halves(
+    model: &creabim_core::Model,
+    e: &Element,
+    s: f64,
+    at: DVec3,
+) -> (Element, Element, Vec<(Element, Element)>) {
+    let ElementKind::Pipe(q) = &e.kind else {
+        return (e.clone(), e.clone(), vec![]);
+    };
+    let mut first = e.clone();
+    let mut second = Element::new(e.name.clone(), ElementKind::Pipe(q.clone()));
+    if let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&mut first.kind, &mut second.kind) {
+        a.end = at;
+        b.start = at;
+    }
+    let second_id = second.id;
+    let mut valves = vec![];
+    for v in model.iter() {
+        let ElementKind::Valve(x) = &v.kind else {
+            continue;
+        };
+        if x.pipe != e.id {
+            continue;
+        }
+        let mut n = v.clone();
+        if let ElementKind::Valve(y) = &mut n.kind {
+            if x.t <= s {
+                y.t = x.t / s;
+            } else {
+                y.pipe = second_id;
+                y.t = (x.t - s) / (1.0 - s);
+            }
+        }
+        valves.push((v.clone(), n));
+    }
+    (first, second, valves)
+}
+
+pub(crate) fn insert(tx: Transaction, pipe: Pipe) -> (Transaction, ElementId) {
     let name = format!("{} {}", pipe.system, size_label(&pipe));
     let e = Element::new(name, ElementKind::Pipe(pipe));
     let id = e.id;
@@ -1255,6 +1281,17 @@ pub fn click(
     state: &mut crate::planview::PlanState,
     selection: &mut crate::selection::Selection,
 ) -> Result<(), ModelError> {
+    if state.members.pipe.mode != crate::pipeedit::PipeMode::Draw {
+        state.pending = None;
+        return crate::pipeedit::click(
+            doc,
+            level,
+            p,
+            &mut state.members.pipe,
+            &mut state.status,
+            selection,
+        );
+    }
     let system = state.members.pipe.system.clone();
     let conn = connector_at(doc.model(), level, p, Some(&system));
     let draft = &mut state.members.pipe;
@@ -1491,6 +1528,11 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
     });
     let mut out = vec![
         json!({
+            "kind": "menu", "key": "pipe.mode", "label": "Do",
+            "value": crate::i18n::tr(draft.mode.name()),
+            "hint": "Draw new pipes; or offset part of a pipe drawn to the Height set (click the point, then the part that moves), with a vertical piece; or join two pipes where their lines meet (a corner or a tee, a vertical piece where heights differ). Sloped pipes keep their slope",
+        }),
+        json!({
             "kind": "menu", "key": "pipe.system", "label": "System", "value": sys, "icon": "pipe",
             "hint": "The system new pipes are in: cold and hot water, drainage, gas, heating, medical gases, ventilation",
         }),
@@ -1568,6 +1610,16 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
                     .collect()
             })
             .unwrap_or_default(),
+        "pipe.mode" => crate::pipeedit::PipeMode::ALL
+            .iter()
+            .map(|m| {
+                (
+                    format!("pipe.mode:{}", m.code()),
+                    crate::i18n::tr(m.name()),
+                    *m == draft.mode,
+                )
+            })
+            .collect(),
         "pipe.riser" => RiserPick::ALL
             .iter()
             .map(|r| {
@@ -1589,10 +1641,16 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
         "pipe" | "pipe.system" => {
             if let Some(s) = creabim_core::mep::system(arg) {
                 let (height, slope, pick) = (draft.height, draft.slope_pct, draft.riser_pick);
+                let mode = draft.mode;
                 let same = draft.system == s.code;
                 let keep_height = head == "pipe.system" && s.kind == draft.kind();
                 *draft = PipeDraft::for_system(s);
                 draft.riser_pick = pick;
+                // a tab's pipe button starts drawing; the bar's system
+                // keeps what the tool does
+                if head == "pipe.system" {
+                    draft.mode = mode;
+                }
                 if keep_height {
                     draft.height = height;
                 }
@@ -1617,6 +1675,15 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
         "pipe.size" => {
             if let Ok(v) = arg.parse::<f64>() {
                 draft.nominal_mm = v;
+            }
+        }
+        "pipe.mode" => {
+            if let Some(m) = crate::pipeedit::PipeMode::ALL
+                .iter()
+                .find(|m| m.code() == arg)
+            {
+                draft.mode = *m;
+                draft.edit_first = None;
             }
         }
         // the run being drawn goes on as it is
