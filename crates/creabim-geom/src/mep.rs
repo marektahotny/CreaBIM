@@ -1379,6 +1379,132 @@ pub fn duct_plan(
     items
 }
 
+/// The storeys a plan may show a pipe in: each level's id, elevation,
+/// height and how many walls it holds (of two levels at one elevation,
+/// a helper level such as the terrain's gives way to the storey).
+pub struct Storeys(Vec<(ElementId, f64, f64, usize)>);
+
+impl Storeys {
+    pub fn new(model: &Model) -> Self {
+        let mut v: Vec<(ElementId, f64, f64, usize)> = model
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation, l.height, 0))
+            .collect();
+        for e in model.iter() {
+            if let creabim_core::ElementKind::Wall(w) = &e.kind {
+                if let Some(s) = v.iter_mut().find(|s| s.0 == w.level) {
+                    s.3 += 1;
+                }
+            }
+        }
+        // the highest first, the one with more walls first at one height
+        v.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.3.cmp(&a.3)));
+        Storeys(v)
+    }
+
+    /// The storey `z` (absolute) lies in: the highest level at or under
+    /// it whose height reaches it.
+    pub fn at(&self, z: f64) -> Option<ElementId> {
+        self.0
+            .iter()
+            .find(|s| s.1 <= z + 1e-6 && z <= s.1 + s.2 + 1e-6)
+            .map(|s| s.0)
+    }
+
+    /// Whether a level is the one drawn at its elevation.
+    fn first_at(&self, id: ElementId) -> bool {
+        self.0
+            .iter()
+            .find(|s| self.0.iter().any(|t| t.0 == id && (t.1 - s.1).abs() < 1e-6))
+            .is_some_and(|s| s.0 == id)
+    }
+
+    /// Where the storey at elevation `e0` begins: the top of the storey
+    /// under it (a pipe in its floor is its), at most its floor.
+    pub fn floor_of(&self, e0: f64) -> f64 {
+        self.0
+            .iter()
+            .filter(|s| s.1 < e0 - 1e-6)
+            .map(|s| s.1 + s.2)
+            .fold(f64::NEG_INFINITY, f64::max)
+            .min(e0)
+    }
+
+    fn get(&self, id: ElementId) -> Option<&(ElementId, f64, f64, usize)> {
+        self.0.iter().find(|s| s.0 == id)
+    }
+}
+
+/// The heights a plan of `level` shows pipes between, absolute: its
+/// range's bottom and top where they are set (George 2026-11-30: "musí
+/// to byť podľa nastavenia aj zobrazenia výšky pohľadu, spodná a horná
+/// hranica"), else its storey: from the top of the storey under it to
+/// its own height.
+pub fn pipe_window(
+    model: &Model,
+    storeys: &Storeys,
+    level: ElementId,
+    range: &creabim_core::graphics::PlanRange,
+) -> Option<(f64, f64)> {
+    if range.bottom.is_none() && range.top.is_none() {
+        return None;
+    }
+    let &(_, e0, h0, _) = storeys.get(level)?;
+    let bottom = range
+        .bottom
+        .map_or_else(|| storeys.floor_of(e0), |b| b.z(model, e0));
+    let top = range.top.map_or(e0 + h0, |t| t.z(model, e0));
+    Some((bottom, top))
+}
+
+/// Whether the plan of `level` shows a pipe: within its range's heights
+/// where the range sets them ([`pipe_window`]), else as
+/// [`pipe_levels`] puts it.
+pub fn pipe_shown(
+    storeys: &Storeys,
+    p: &Pipe,
+    level: ElementId,
+    window: Option<(f64, f64)>,
+) -> bool {
+    let Some((bottom, top)) = window else {
+        return pipe_levels(storeys, p).contains(&level);
+    };
+    let e0 = storeys.get(p.level).map_or(0.0, |s| s.1);
+    let (lo, hi) = (e0 + p.start.z.min(p.end.z), e0 + p.start.z.max(p.end.z));
+    lo <= top + 1e-6 && hi >= bottom - 1e-6
+}
+
+/// The levels whose plans show a pipe (George 2026-11-30: a water
+/// service pipe drawn in the foundations' plan, rising to 500 over the
+/// ground floor, went on there; the run after the riser lay still in the
+/// foundations' plan): a run in the plan of the storey its height lies in
+/// (its own level's while it stays within that storey, under its floor
+/// down to the top of the storey below included); a riser in its own
+/// level's plan and in every other storey's it passes through. A vertical
+/// offset within one storey is not a riser and stays in that storey.
+pub fn pipe_levels(storeys: &Storeys, p: &Pipe) -> Vec<ElementId> {
+    let own = p.level;
+    let Some(&(_, e0, h0, _)) = storeys.get(own) else {
+        return vec![own];
+    };
+    let (lo, hi) = (e0 + p.start.z.min(p.end.z), e0 + p.start.z.max(p.end.z));
+    if p.start.truncate().distance(p.end.truncate()) < 1e-6 {
+        let mut out = vec![own];
+        for s in &storeys.0 {
+            let overlap = hi.min(s.1 + s.2) - lo.max(s.1);
+            if s.0 != own && overlap > 0.05 && storeys.first_at(s.0) && (s.1 - e0).abs() > 1e-6 {
+                out.push(s.0);
+            }
+        }
+        return out;
+    }
+    let mid = (lo + hi) / 2.0;
+    if mid > storeys.floor_of(e0) + 1e-6 && mid <= e0 + h0 + 1e-6 {
+        return vec![own];
+    }
+    vec![storeys.at(mid).unwrap_or(own)]
+}
+
 /// The pipe in a plan cut `cut` above its level: its outline in plan,
 /// washed in its system's colour, in the lightest line where it is cut
 /// or seen below, dashed above. Its ends are closed only where it meets no
@@ -1603,6 +1729,76 @@ mod tests {
             insulation_set: false,
             mark: None,
         }
+    }
+
+    #[test]
+    fn a_pipe_shows_in_the_storey_its_height_lies_in_a_riser_in_both() {
+        // George 2026-11-30: foundations −1,30 (0,88 high), ground floor
+        // ±0,000; the service pipe drawn in the foundations rises to 500
+        // over the ground floor and goes on there
+        let mut m = Model::new();
+        let lv = |n: &str, z: f64, h: f64| {
+            Element::new(
+                n,
+                ElementKind::Level(Level {
+                    elevation: z,
+                    height: h,
+                }),
+            )
+        };
+        let (f, g) = (lv("Základy", -1.3, 0.884), lv("1. NP", 0.0, 3.0));
+        let (fid, gid) = (f.id, g.id);
+        Transaction::new("levels")
+            .insert(f)
+            .insert(g)
+            .apply(&mut m)
+            .unwrap();
+        let at = |a: [f64; 3], b: [f64; 3]| Pipe {
+            start: DVec3::from(a),
+            end: DVec3::from(b),
+            ..pipe(fid, None)
+        };
+        let s = Storeys::new(&m);
+        let under = at([0.0, 0.0, 0.1], [4.0, 0.0, 0.08]);
+        let riser = at([4.0, 0.0, 0.08], [4.0, 0.0, 1.8]);
+        let over = at([4.0, 0.0, 1.8], [5.0, 0.0, 1.8]);
+        assert_eq!(pipe_levels(&s, &under), vec![fid]);
+        assert_eq!(pipe_levels(&s, &riser), vec![fid, gid]);
+        assert_eq!(pipe_levels(&s, &over), vec![gid]);
+        // a ground floor pipe in the floor's build-up stays there, and a
+        // vertical offset within the storey is no riser
+        let floor = Pipe {
+            start: DVec3::new(0.0, 0.0, -0.05),
+            end: DVec3::new(2.0, 0.0, -0.05),
+            ..pipe(gid, None)
+        };
+        assert_eq!(pipe_levels(&s, &floor), vec![gid]);
+        let up = Pipe {
+            start: DVec3::new(0.0, 0.0, -0.05),
+            end: DVec3::new(0.0, 0.0, 1.0),
+            ..pipe(gid, None)
+        };
+        assert_eq!(pipe_levels(&s, &up), vec![gid]);
+        // the ground floor's plan with its range's bottom lowered to the
+        // foundations shows the pipe under the ground too; its top set
+        // under 500 leaves the run over the floor out
+        let mut range = creabim_core::graphics::PlanRange::default();
+        assert_eq!(pipe_window(&m, &s, gid, &range), None);
+        range.bottom = Some(creabim_core::graphics::RangeLimit {
+            level: fid,
+            offset: 0.0,
+        });
+        let w = pipe_window(&m, &s, gid, &range);
+        assert_eq!(w, Some((-1.3, 3.0)));
+        assert!(pipe_shown(&s, &under, gid, w));
+        assert!(pipe_shown(&s, &over, gid, w));
+        range.top = Some(creabim_core::graphics::RangeLimit {
+            level: gid,
+            offset: 0.3,
+        });
+        let w = pipe_window(&m, &s, gid, &range);
+        assert!(pipe_shown(&s, &under, gid, w) && pipe_shown(&s, &riser, gid, w));
+        assert!(!pipe_shown(&s, &over, gid, w));
     }
 
     #[test]

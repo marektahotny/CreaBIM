@@ -1830,6 +1830,8 @@ pub fn plan_view_with(
     let mut doors: Vec<Vec<DVec2>> = Vec::new();
     // the layers of layered walls, cut
     let mut layers: Vec<CutPiece> = Vec::new();
+    let storeys = crate::mep::Storeys::new(model);
+    let window = crate::mep::pipe_window(model, &storeys, own, &graphics.range);
     for e in model.iter() {
         if cutters.contains(&e.id) || (borrowed && matches!(e.kind, ElementKind::Site(_))) {
             continue;
@@ -1856,6 +1858,9 @@ pub fn plan_view_with(
                 }
             },
             ElementKind::Footing(f) => f.plan_level(model) == level,
+            // a pipe in the plan of the storey its height lies in, a riser
+            // in every storey it passes (George 2026-11-30)
+            ElementKind::Pipe(p) => crate::mep::pipe_shown(&storeys, p, level, window),
             k => creabim_core::members::level_of(k) == Some(level),
         };
         if on_level && (targets.contains(&e.id) || matches!(e.kind, ElementKind::FreeMesh(_))) {
@@ -2194,7 +2199,10 @@ pub fn plan_view_with(
                 items.extend(crate::objects::object_plan(model, e, cut_height));
                 shades.extend(crate::objects::object_shade(model, e, cut_height, graphics));
             }
-            ElementKind::Valve(v) if v.host(model).is_some_and(|p| p.level == level) => {
+            ElementKind::Valve(v)
+                if v.host(model)
+                    .is_some_and(|p| crate::mep::pipe_shown(&storeys, p, level, window)) =>
+            {
                 items.extend(crate::valves::valve_plan(model, e, v));
             }
             // gutters and downpipes, from whatever level: a downpipe runs
@@ -2208,11 +2216,16 @@ pub fn plan_view_with(
             ElementKind::Roof(r)
                 if on_level && crate::members::roof_low(model, r) >= range_top - 1e-3 => {}
             k if on_level && creabim_core::members::is_member(k) => {
-                items.extend(crate::framing::plan_items(
-                    model,
-                    e,
-                    crate::members::member_plan(model, e, cut_height),
-                ));
+                let drawn = match k {
+                    // a pipe of another level's drawing cut at this plan's
+                    // height, measured from its own level
+                    ElementKind::Pipe(p) => {
+                        let elev = |l: ElementId| model.level(l).map_or(0.0, |l| l.elevation);
+                        crate::mep::pipe_plan(model, e, p, cut_height + elev(level) - elev(p.level))
+                    }
+                    _ => crate::members::member_plan(model, e, cut_height),
+                };
+                items.extend(crate::framing::plan_items(model, e, drawn));
                 // a rafter drawn as its axis only, no fill (the krov plan)
                 let schematic = creabim_core::framing::of(e).is_some_and(|f| f.role.schematic());
                 // a mass or sweep below the cut: its top seen tinted, in

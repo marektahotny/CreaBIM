@@ -164,8 +164,20 @@ pub fn plan(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
     let drawn: HashSet<ElementId> = d.items.iter().map(|it| it.id()).collect();
     let foundation = crate::plan::is_foundation_plan(model, level, cut);
     for (l, z, band) in bands(model, level, cut, r) {
-        let theirs =
-            |it: &PlanItem| element_level(model, it.id()) == Some(l) && !drawn.contains(&it.id());
+        // pipes and the valves on them: where the range sets its heights,
+        // the plan's own drawing shows them all (`mep::pipe_window`)
+        let windowed = r.bottom.is_some() || r.top.is_some();
+        let piped = |id: ElementId| {
+            matches!(
+                model.get(id).map(|e| &e.kind),
+                Some(ElementKind::Pipe(_)) | Some(ElementKind::Valve(_))
+            )
+        };
+        let theirs = |it: &PlanItem| {
+            element_level(model, it.id()) == Some(l)
+                && !drawn.contains(&it.id())
+                && !(windowed && piped(it.id()))
+        };
         match band {
             Band::Below | Band::Beyond => {
                 let sub = crate::plan::plan_view_with(model, l, own + cut - z, &g);
