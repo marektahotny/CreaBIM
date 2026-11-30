@@ -277,7 +277,7 @@ impl CreaBimApp {
             d.size_label()
         );
         if head == "pipe.mode" && d.mode != crate::pipeedit::PipeMode::Draw {
-            self.status = crate::i18n::tr(d.mode.first_hint()).into();
+            self.status = crate::i18n::tr(d.mode.first_hint());
         }
         true
     }

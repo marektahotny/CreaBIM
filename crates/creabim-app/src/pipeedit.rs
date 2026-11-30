@@ -159,18 +159,17 @@ pub fn click(
             match offset(model, level, &e, at, p, draft.height) {
                 Ok((tx, msg)) => {
                     doc.commit(tx)?;
-                    *status = Some(tr(msg).into());
+                    *status = Some(tr(msg));
                 }
-                Err(m) => *status = Some(tr(m).into()),
+                Err(m) => *status = Some(tr(m)),
             }
             return Ok(());
         }
     }
     let Some((e, at, s)) = pipe_under(model, level, p, draft) else {
-        *status = Some(
-            tr("Click on a pipe of this trade (vertical pipes: use the pipe joined to them).")
-                .into(),
-        );
+        *status = Some(tr(
+            "Click on a pipe of this trade (vertical pipes: use the pipe joined to them).",
+        ));
         return Ok(());
     };
     let Some((first, first_at)) = draft
@@ -181,10 +180,9 @@ pub fn click(
             let q = pipe(&e).expect("a pipe");
             let len = q.start.truncate().distance(q.end.truncate());
             if s * len < 0.02 || (1.0 - s) * len < 0.02 {
-                *status = Some(
-                    tr("Click a little away from the pipe's end: the offset goes into the pipe there.")
-                        .into(),
-                );
+                *status = Some(tr(
+                    "Click a little away from the pipe's end: the offset goes into the pipe there.",
+                ));
                 return Ok(());
             }
         }
@@ -196,8 +194,7 @@ pub fn click(
                     "Now click the part of this pipe, on either side of the point, that goes to the Height in the bar. Esc cancels.",
                 ),
                 _ => tr("Now click the second pipe, on the part of it that stays. Esc cancels."),
-            }
-            .into(),
+            },
         );
         return Ok(());
     };
@@ -207,9 +204,9 @@ pub fn click(
     match result {
         Ok((tx, msg)) => {
             doc.commit(tx)?;
-            *status = Some(tr(msg).into());
+            *status = Some(tr(msg));
         }
-        Err(m) => *status = Some(tr(m).into()),
+        Err(m) => *status = Some(tr(m)),
     }
     Ok(())
 }
