@@ -87,7 +87,7 @@ pub fn text(
         s.format.italics = look.italic;
     }
     let galley = painter.layout_job(job);
-    let stretch = creabim_geom::font::setup().stretch as f32;
+    let stretch = (creabim_geom::font::setup().stretch * look.stretch) as f32;
     let size = galley.size();
     let w = size.x * stretch;
     let shift = match anchor {

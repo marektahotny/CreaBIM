@@ -8,7 +8,7 @@
 use crate::annotation::{Annotation, Shape, TextLook};
 use crate::plan::PlanItem;
 use creabim_core::{fixture, room, ElementId, ElementKind, Model};
-use creabim_services::{floorheat, heatloss, ufhroute};
+use creabim_services::{floorheat, ufhroute};
 use glam::DVec2;
 
 /// The supply's and the return's colour.
@@ -908,7 +908,7 @@ pub fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
         creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
     let d = Arc::new(floorheat::design(
         model,
-        &heatloss::Opts::default(),
+        &floorheat::heat_opts(model),
         &settings,
     ));
     if key.1 != 0 {
@@ -1702,7 +1702,15 @@ fn build(
     let first = outlets.iter().min_by_key(|o| o.2).map(|o| o.1);
     let last = outlets.iter().max_by_key(|o| o.2).map(|o| o.1);
     let mut k_rad = 0usize;
+    // the radiators with no outlet of their own share one: one pair out
+    // of the manifold, branching where their ways part (George
+    // 2026-11-30: "rozdeľovač by stačil so 14 vývodmi a nie 15")
+    // the shared outlet's number, way, lanes and the radiators on it
+    type Shared = (usize, Vec<DVec2>, Vec<f64>, Vec<ElementId>);
+    let mut shared: Option<Shared> = None;
+    let mut rad_ids: Vec<ElementId> = vec![];
     for mut rw in radiator_pipes(model, level) {
+        let own = settings.own_outlet.contains(&rw.0);
         if let (Some(f), Some(l), true) = (first, last, rw.3.points.len() >= 2) {
             let u = (rw.3.points[1] - rw.3.points[0]).normalize_or_zero();
             let along = (l - f).normalize_or_zero();
@@ -1711,8 +1719,16 @@ fn build(
             } else {
                 along
             };
-            let mid = l + along * (pitch * (k_rad + 1) as f64);
-            k_rad += 1;
+            let reuse = if own {
+                None
+            } else {
+                shared.as_ref().map(|s| s.0)
+            };
+            let k_here = reuse.unwrap_or_else(|| {
+                k_rad += 1;
+                k_rad
+            });
+            let mid = l + along * (pitch * k_here as f64);
             // the supply on the side the supply comes in on
             let side = |q: &[DVec2]| q.first().map_or(0.0, |a| (*a - mid).dot(along));
             let (ds, dr) = if side(&rw.1) < side(&rw.2) {
@@ -1732,7 +1748,36 @@ fn build(
                 } else {
                     1.0
                 };
-                let lanes = beside(&way, &drawn, side);
+                let others: Vec<(ElementId, Vec<DVec2>)> = match (&shared, own) {
+                    (Some(sh), false) => drawn
+                        .iter()
+                        .filter(|d| !sh.3.contains(&d.0))
+                        .cloned()
+                        .collect(),
+                    _ => drawn.clone(),
+                };
+                let mut lanes = beside(&way, &others, side);
+                match (&mut shared, own) {
+                    // on the shared pair's lanes as long as the ways run
+                    // together
+                    (Some(sh), false) => {
+                        for i in 0..lanes.len().min(sh.2.len()) {
+                            let same =
+                                sh.1.get(i + 1)
+                                    .is_some_and(|q| q.distance(way[i + 1]) < 1e-3)
+                                    && sh.1[i].distance(way[i]) < 1e-3;
+                            if !same {
+                                break;
+                            }
+                            lanes[i] = sh.2[i];
+                        }
+                        sh.3.push(rw.0);
+                    }
+                    (None, false) => {
+                        shared = Some((k_here, way.clone(), lanes.clone(), vec![rw.0]))
+                    }
+                    _ => {}
+                }
                 let first = (along * ds).dot(n0) * side < (along * dr).dot(n0) * side;
                 for (q, extra) in [(&mut rw.1, !first), (&mut rw.2, first)] {
                     let Some(end) = q.last().copied() else {
@@ -1753,11 +1798,14 @@ fn build(
                 p.extend_from_slice(&q[1..]);
                 *q = unspike(tidy(&p));
             }
-            outlets.push((
-                rw.0,
-                mid,
-                outlets.iter().map(|o| o.2).max().unwrap_or(0) + 1,
-            ));
+            if reuse.is_none() {
+                rad_ids.push(rw.0);
+                outlets.push((
+                    rw.0,
+                    mid,
+                    outlets.iter().map(|o| o.2).max().unwrap_or(0) + 1,
+                ));
+            }
         }
         strips(&mut out, rw.0, &rw.1, RADIATOR, None, mm);
         strips(&mut out, rw.0, &rw.2, RADIATOR, Some(DASH), mm);
@@ -1803,7 +1851,11 @@ fn build(
             }
         }
     }
+    // the numbers narrowed to half their width so that all read at the
+    // outlets' pitch, a radiator circuit's in its pipes' green (George
+    // 2026-11-30)
     for (id, at, n) in &outlets {
+        let radiator = rad_ids.contains(id);
         out.push(PlanItem::Annotation {
             id: *id,
             item: Box::new(Annotation {
@@ -1814,6 +1866,8 @@ fn build(
                 text: n.to_string(),
                 look: TextLook {
                     size: TEXT * 0.8,
+                    stretch: 0.5,
+                    rgb: radiator.then_some(RADIATOR),
                     ..Default::default()
                 },
                 mm,

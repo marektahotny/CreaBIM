@@ -1811,6 +1811,15 @@ pub fn model_maker(model: &Model) -> String {
 }
 
 /// Underfloor heating for every room of the model, from its heat loss.
+/// The heat loss options the project's heat loss calculation was last
+/// written with (its outside temperature, locality…), else the defaults:
+/// what the drawing, the bill and the legend design with, so that they
+/// agree with the window (George 2026-11-30: 13 loops drawn, 12 in the
+/// window).
+pub fn heat_opts(model: &Model) -> heatloss::Opts {
+    creabim_core::results::settings_of(model, "heatloss").unwrap_or_default()
+}
+
 pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
     let placed: Vec<(ElementId, ElementId, glam::DVec2)> = model
         .iter()
@@ -2691,8 +2700,7 @@ pub fn model_bill(model: &Model) -> Vec<BillLine> {
 
 fn model_bill_now(model: &Model) -> Vec<BillLine> {
     let s: Settings = creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
-    let o: heatloss::Opts =
-        creabim_core::results::settings_of(model, "heatloss").unwrap_or_default();
+    let o = heat_opts(model);
     if !model
         .iter()
         .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()))

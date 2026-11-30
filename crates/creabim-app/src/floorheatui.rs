@@ -1355,6 +1355,35 @@ fn manifold_ui(
                             t("The maker has no such cabinet for it"),
                         );
                     }
+                    // the side its supply and return come in on, as one
+                    // faces it (George 2026-11-30)
+                    let mut right = s.connect_right.contains(&m.level);
+                    egui::ComboBox::from_id_salt(("floor.heat.side", m.level))
+                        .selected_text(if right {
+                            t("Supply and return on the right")
+                        } else {
+                            t("Supply and return on the left")
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut right,
+                                false,
+                                t("Supply and return on the left"),
+                            );
+                            ui.selectable_value(
+                                &mut right,
+                                true,
+                                t("Supply and return on the right"),
+                            );
+                        })
+                        .response
+                        .on_hover_text(t("As one faces the manifold"));
+                    if right != s.connect_right.contains(&m.level) {
+                        s.connect_right.retain(|l| *l != m.level);
+                        if right {
+                            s.connect_right.push(m.level);
+                        }
+                    }
                     let label = if m.element.is_some() {
                         t("Place another")
                     } else {

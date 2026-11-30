@@ -19,7 +19,6 @@
 //! Kell, J. Chem. Eng. Data 20 (1975) 97–105), the norm giving none.
 
 use crate::floorheat;
-use crate::heatloss;
 use creabim_core::catalogue::heat::{self, HeatKind};
 use creabim_core::catalogue::radiators::Heater;
 use creabim_core::mep::SystemKind;
@@ -207,8 +206,7 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
     if ufh {
         let fs: floorheat::Settings =
             creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
-        let o: heatloss::Opts =
-            creabim_core::results::settings_of(model, "heatloss").unwrap_or_default();
+        let o = floorheat::heat_opts(model);
         let d = floorheat::design(model, &o, &fs);
         let b = floorheat::balance_of(model, &d, &fs);
         out.push(Part {

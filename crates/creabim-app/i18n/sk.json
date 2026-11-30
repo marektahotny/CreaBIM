@@ -9465,5 +9465,11 @@
  "Add pipe sizes": "Pridať popis potrubí",
  "Text level": "Text vodorovne",
  "The sizes written level on the line's bend; off, upright along it": "Dimenzie vodorovne na zalomení čiary; vypnuté, zvisle pozdĺž nej",
- "Pipe sizes text": "Text popisu potrubí"
+ "Pipe sizes text": "Text popisu potrubí",
+ "Supply and return on the left": "Prívod a spiatočka vľavo",
+ "Supply and return on the right": "Prívod a spiatočka vpravo",
+ "As one faces the manifold": "Pri pohľade spredu na rozdeľovač",
+ "supply and return": "prívod a spiatočka",
+ "on the right, as one faces it": "vpravo (pri pohľade spredu)",
+ "on the left, as one faces it": "vľavo (pri pohľade spredu)"
 }
