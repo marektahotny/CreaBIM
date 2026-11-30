@@ -685,12 +685,21 @@ mod tests {
         assert_eq!(r.rule(MarkClass::Window).unwrap().format(1, 1), "O-01");
         let mut lvl = MarkRules::level_based();
         lvl.rule_mut(MarkClass::Window).prefix = "W".into();
-        assert_eq!(lvl.migrated().rule(MarkClass::Window).unwrap().format(1, 1), "O-101");
+        assert_eq!(
+            lvl.migrated().rule(MarkClass::Window).unwrap().format(1, 1),
+            "O-101"
+        );
         // a prefix of the office's own stays
         let mut own = MarkRules::default();
         own.rule_mut(MarkClass::Window).prefix = "OK".into();
         assert_eq!(own.migrated().rule(MarkClass::Window).unwrap().prefix, "OK");
-        assert_eq!(MarkRules::default().rule(MarkClass::Door).unwrap().format(1, 1), "D01");
+        assert_eq!(
+            MarkRules::default()
+                .rule(MarkClass::Door)
+                .unwrap()
+                .format(1, 1),
+            "D01"
+        );
     }
 
     fn openings(m: &Model, kind: OpeningKind) -> Vec<ElementId> {
