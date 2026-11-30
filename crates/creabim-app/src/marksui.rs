@@ -163,14 +163,14 @@ impl CreaBimApp {
                 });
                 crate::props::flow(ui, |ui| {
                     if ui
-                        .button("D01, W01")
+                        .button("D01, O-01")
                         .on_hover_text(crate::i18n::t("Doors and windows counted through the building, lowest level first"))
                         .clicked()
                     {
                         rules = MarkRules::default();
                     }
                     if ui
-                        .button("D-101, W-101")
+                        .button("D-101, O-101")
                         .on_hover_text(crate::i18n::t("Level-based: the level's number, then the count on that level"))
                         .clicked()
                     {

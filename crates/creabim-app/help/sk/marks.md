@@ -1,6 +1,6 @@
 # Označenia a číslovanie
 
-**Označenie** je krátky kód, ktorý identifikuje dvere, okno alebo iný prvok vo výkresoch a výkazoch: D01, W-101, C3. Zobrazujú ho jeho [značky](tags) aj [výkazy](schedules), takže sa vždy zhodujú.
+**Označenie** je krátky kód, ktorý identifikuje dvere, okno alebo iný prvok vo výkresoch a výkazoch: D01, O-01, C3. Zobrazujú ho jeho [značky](tags) aj [výkazy](schedules), takže sa vždy zhodujú.
 
 ## Zadanie označenia {#typing-a-mark}
 
@@ -21,7 +21,7 @@ Ak už iný prvok má rovnaké označenie, *Vlastnosti* to uvedú pod poľom. **
 
 **Číslo prízemia** je číslo najnižšieho podlažia na úrovni ±0 alebo nad ňou. Podlažia nad ním sa číslujú nahor a podlažia pod ním nadol, takže úroveň terénu pod prízemím je podlažie 0.
 
-Tlačidlá **D01, W01** a **D-101, W-101** nastavia dve obvyklé schémy. Pravidlá patria projektu. **Uložiť pravidlá…** ich zapíše do súboru a **Načítať pravidlá…** ho načíta, takže kancelária môže používať rovnaké číslovanie v každom projekte.
+Tlačidlá **D01, O-01** a **D-101, O-101** nastavia dve obvyklé schémy. Pravidlá patria projektu. **Uložiť pravidlá…** ich zapíše do súboru a **Načítať pravidlá…** ho načíta, takže kancelária môže používať rovnaké číslovanie v každom projekte.
 
 ## Prečíslovanie {#renumbering}
 

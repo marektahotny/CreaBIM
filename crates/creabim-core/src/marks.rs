@@ -183,14 +183,17 @@ fn one_i() -> i32 {
 }
 
 impl Default for MarkRules {
-    /// Doors D01, D02… and windows W01… in model order, lowest level
-    /// first; the other kinds unnumbered: how marks always worked.
+    /// Doors D01, D02… and windows O-01, O-02… (Slovak "okno") in model
+    /// order, lowest level first; the other kinds unnumbered.
     fn default() -> Self {
         let rule = |c, p, auto| MarkRule::new(c, p, auto);
         Self {
             rules: vec![
                 rule(MarkClass::Door, "D", true),
-                rule(MarkClass::Window, "W", true),
+                MarkRule {
+                    separator: "-".into(),
+                    ..rule(MarkClass::Window, "O", true)
+                },
                 rule(MarkClass::Column, "C", false),
                 rule(MarkClass::Beam, "B", false),
                 rule(MarkClass::Stair, "ST", false),
@@ -219,7 +222,7 @@ impl MarkRules {
         self.rules.last_mut().expect("just pushed")
     }
 
-    /// Level-based numbering for doors and windows, D-101 and W-101.
+    /// Level-based numbering for doors and windows, D-101 and O-101.
     pub fn level_based() -> Self {
         let mut r = Self::default();
         for c in [MarkClass::Door, MarkClass::Window] {
@@ -228,6 +231,21 @@ impl MarkRules {
             rule.by_level = true;
         }
         r
+    }
+
+    /// Rules saved before windows were O-01: the window prefix that was
+    /// the default then ("W", giving W01 or W-101) becomes "O" with a dash,
+    /// so older projects number windows O-01 too. Other prefixes stay.
+    pub fn migrated(mut self) -> Self {
+        if let Some(r) = self.rules.iter_mut().find(|r| r.class == MarkClass::Window) {
+            if r.prefix == "W" {
+                r.prefix = "O".into();
+                if r.separator.is_empty() {
+                    r.separator = "-".into();
+                }
+            }
+        }
+        self
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -260,7 +278,7 @@ pub fn rules(model: &Model) -> MarkRules {
     model
         .iter()
         .find_map(|e| match &e.kind {
-            ElementKind::MarkRules(r) => Some(r.clone()),
+            ElementKind::MarkRules(r) => Some(r.clone().migrated()),
             _ => None,
         })
         .unwrap_or_default()
@@ -657,6 +675,33 @@ mod tests {
     use crate::sample::sample_house;
     use crate::Document;
 
+    #[test]
+    fn old_window_prefix_becomes_o() {
+        let mut old = MarkRules::default();
+        let w = old.rule_mut(MarkClass::Window);
+        w.prefix = "W".into();
+        w.separator = String::new();
+        let r = old.migrated();
+        assert_eq!(r.rule(MarkClass::Window).unwrap().format(1, 1), "O-01");
+        let mut lvl = MarkRules::level_based();
+        lvl.rule_mut(MarkClass::Window).prefix = "W".into();
+        assert_eq!(
+            lvl.migrated().rule(MarkClass::Window).unwrap().format(1, 1),
+            "O-101"
+        );
+        // a prefix of the office's own stays
+        let mut own = MarkRules::default();
+        own.rule_mut(MarkClass::Window).prefix = "OK".into();
+        assert_eq!(own.migrated().rule(MarkClass::Window).unwrap().prefix, "OK");
+        assert_eq!(
+            MarkRules::default()
+                .rule(MarkClass::Door)
+                .unwrap()
+                .format(1, 1),
+            "D01"
+        );
+    }
+
     fn openings(m: &Model, kind: OpeningKind) -> Vec<ElementId> {
         m.iter()
             .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.kind == kind))
@@ -671,7 +716,7 @@ mod tests {
         let doors = openings(&m, OpeningKind::Door);
         assert_eq!(marks[&doors[0]], "D01");
         assert_eq!(marks[&doors[1]], "D02");
-        assert_eq!(marks[&openings(&m, OpeningKind::Window)[0]], "W01");
+        assert_eq!(marks[&openings(&m, OpeningKind::Window)[0]], "O-01");
         // walls are not numbered unless a rule says so
         let wall = m
             .iter()
@@ -734,7 +779,7 @@ mod tests {
         doc.commit(tx).unwrap();
         assert_eq!(
             doc.model().get(windows[0]).unwrap().mark.as_deref(),
-            Some("W01")
+            Some("O-01")
         );
         assert!(duplicates(doc.model()).is_empty());
         // and it all undoes in one step each
