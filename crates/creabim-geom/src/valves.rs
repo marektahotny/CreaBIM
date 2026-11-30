@@ -243,11 +243,12 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
     out
 }
 
-/// Half the length of a valve's symbol on `pipe`, metres: 2.5 mm on a
-/// 1:50 drawing, more on a thick pipe.
+/// Half the length of a valve's symbol on `pipe`, metres: 1.5 mm on a
+/// 1:50 drawing, more on a thick pipe (George 2026-11-30: smaller, in
+/// every trade).
 pub fn symbol_half(pipe: &Pipe) -> f64 {
     let (w, _) = pipe.section_m();
-    (w * 1.2).max(0.125)
+    (w * 0.8).max(0.075)
 }
 
 /// The way `pipe` runs in plan; east for a riser.

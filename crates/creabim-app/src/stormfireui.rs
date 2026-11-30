@@ -256,7 +256,8 @@ impl CreaBimApp {
                     }
                     NetCalc::Heat(r, _) => {
                         if let Some(hs) = heat_settings.as_mut() {
-                            if heat_options(ui, hs) {
+                            let ufh = r.as_ref().and_then(|r| r.ufh_water);
+                            if heat_options(ui, hs, ufh) {
                                 again = true;
                             }
                         }
@@ -732,26 +733,37 @@ fn write_presets(model: &Model, presets: &[(ElementId, &'static str)]) -> Option
 }
 
 /// The heating calculation's temperatures: true when one changed.
-fn heat_options(ui: &mut egui::Ui, s: &mut heating::HeatSettings) -> bool {
+fn heat_options(ui: &mut egui::Ui, s: &mut heating::HeatSettings, ufh: Option<(f64, f64)>) -> bool {
     let t = crate::i18n::tr;
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        ui.label(t("Supply"));
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.supply_c)
-                    .range(25.0..=95.0)
-                    .suffix(" °C"),
-            )
-            .changed();
-        ui.label(t("Return"));
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.return_c)
-                    .range(20.0..=90.0)
-                    .suffix(" °C"),
-            )
-            .changed();
+        // only underfloor heating manifolds on the system: their water,
+        // from the underfloor heating's design (George 2026-11-30)
+        if let Some((a, b)) = ufh {
+            let n = |v: f64| format!("{v:.0}");
+            ui.label(t("Supply"));
+            ui.add_enabled(false, egui::Button::new(format!("{} °C", n(a))));
+            ui.label(t("Return"));
+            ui.add_enabled(false, egui::Button::new(format!("{} °C", n(b))));
+            ui.weak(t("(from the underfloor heating design)"));
+        } else {
+            ui.label(t("Supply"));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut s.supply_c)
+                        .range(25.0..=95.0)
+                        .suffix(" °C"),
+                )
+                .changed();
+            ui.label(t("Return"));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut s.return_c)
+                        .range(20.0..=90.0)
+                        .suffix(" °C"),
+                )
+                .changed();
+        }
         ui.label(t("Radiator and valve"));
         changed |= ui
             .add(

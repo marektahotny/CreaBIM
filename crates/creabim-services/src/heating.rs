@@ -161,6 +161,10 @@ pub struct HeatResult {
     /// (none past the curve's flows), and what the system asks of it,
     /// kPa: the critical circuit with the reserve.
     pub source_pump: Option<SourcePump>,
+    /// The water the system runs at when it feeds only underfloor
+    /// heating manifolds: theirs, supply and return, °C (George
+    /// 2026-11-30: the window shows these, not its own).
+    pub ufh_water: Option<(f64, f64)>,
 }
 
 /// An underfloor heating manifold fed by the system.
@@ -521,15 +525,18 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
     let ids: Vec<ElementId> = sup.terminals.iter().map(|t| t.id).collect();
     let manifolds = manifolds_of(model, &ids);
     let mut s = *s;
-    if !manifolds.is_empty() && manifolds.len() == ids.len() {
-        s.supply_c = manifolds[0].supply_c;
-        s.return_c = manifolds[0].return_c;
+    let ufh_water = (!manifolds.is_empty() && manifolds.len() == ids.len())
+        .then(|| (manifolds[0].supply_c, manifolds[0].return_c));
+    if let Some((a, b)) = ufh_water {
+        s.supply_c = a;
+        s.return_c = b;
     }
     let s = &s;
     let mean = Fluid::water((s.supply_c + s.return_c) / 2.0);
     let dt = s.dt();
     let mut out = HeatResult {
         no_return: ret.is_none(),
+        ufh_water,
         unreached: sup.unreached.len() + ret.as_ref().map_or(0, |r| r.unreached.len()),
         ..HeatResult::default()
     };
