@@ -461,7 +461,11 @@ pub(crate) fn unheated_f(
     let r = &rooms[j];
     let dt = ti - te;
     if r.known {
-        return Ok(if dt.abs() > 1e-9 { (ti - r.ti) / dt } else { 0.0 });
+        return Ok(if dt.abs() > 1e-9 {
+            (ti - r.ti) / dt
+        } else {
+            0.0
+        });
     }
     // its outside walls (no room beyond them) and their outside doors
     let mut walls: Vec<ElementId> = vec![];
@@ -469,14 +473,13 @@ pub(crate) fn unheated_f(
     let n = r.shape.outline.len();
     for i in 0..n {
         let (a, b) = (r.shape.outline[i], r.shape.outline[(i + 1) % n]);
-        let Some((we, wall)) = wall_of(model, r.shape.bounded_by.get(i).copied().flatten())
-        else {
+        let Some((we, wall)) = wall_of(model, r.shape.bounded_by.get(i).copied().flatten()) else {
             continue;
         };
         let p = beyond(a, b, wall.thickness);
-        let next = rooms
-            .iter()
-            .any(|x| x.level == r.level && x.e.id != r.e.id && polygon::contains(&x.shape.outline, p));
+        let next = rooms.iter().any(|x| {
+            x.level == r.level && x.e.id != r.e.id && polygon::contains(&x.shape.outline, p)
+        });
         if next {
             continue;
         }
@@ -719,7 +722,10 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                 Some(j) if j.unheated => {
                     // an unheated room next door (6.3.2.3 (3))
                     let jk = rooms.iter().position(|x| x.e.id == j.e.id).unwrap_or(0);
-                    match (unheated_f(model, &rooms, jk, ti, o.te), u_of(model, we, R_INNER)) {
+                    match (
+                        unheated_f(model, &rooms, jk, ti, o.te),
+                        u_of(model, we, R_INNER),
+                    ) {
                         (Ok(f), Some((uw, _))) if f > 0.0 => {
                             let label = format!("{} {} (nevykurovaná)", room_number(j.e), j.e.name);
                             add("To the room", label.trim(), gross, uw, round3(f), None)

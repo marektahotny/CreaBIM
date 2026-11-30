@@ -886,8 +886,12 @@ fn transit_and_spirals(
         // 2026-11-30)
         let holes = ufh_holes(model, x.id);
         let o = return_field(&outline(x.id), &holes);
-        let area = (x.area - holes.iter().map(|h| polygon::signed_area2(h).abs() / 2.0).sum::<f64>())
-            .max(0.0);
+        let area = (x.area
+            - holes
+                .iter()
+                .map(|h| polygon::signed_area2(h).abs() / 2.0)
+                .sum::<f64>())
+        .max(0.0);
         if area <= 1e-6 {
             continue;
         }
@@ -1390,8 +1394,7 @@ fn feeds(model: &Model, rooms: &[heatloss::RoomAt]) -> Vec<Feeds> {
                 .filter(|d| {
                     !d.rooms.iter().flatten().any(|id| {
                         rooms.iter().any(|r| {
-                            r.e.id == *id
-                                && matches!(&r.e.kind, ElementKind::Room(x) if x.unheated)
+                            r.e.id == *id && matches!(&r.e.kind, ElementKind::Room(x) if x.unheated)
                         })
                     })
                 })

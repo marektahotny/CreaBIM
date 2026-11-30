@@ -47,7 +47,10 @@ fn coils(model: &Model) -> Vec<Coil> {
                     None => format!("rúry v potere: {}", f.screed),
                 },
             ),
-            None => ("teplovodné podlahové vykurovanie".to_string(), String::new()),
+            None => (
+                "teplovodné podlahové vykurovanie".to_string(),
+                String::new(),
+            ),
         };
         let room = format!("{} {}", x.number, x.name).trim().to_string();
         if x.on {

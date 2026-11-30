@@ -368,7 +368,12 @@ fn one_pass(
         return None;
     }
     // the return beside it, on the room's side
-    let mid = |p: &[DVec2]| point_at(p, p.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / 2.0);
+    let mid = |p: &[DVec2]| {
+        point_at(
+            p,
+            p.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / 2.0,
+        )
+    };
     let inner = offset(&supply, t);
     let back = if creabim_core::polygon::contains(outline, mid(&inner)) {
         inner
@@ -378,7 +383,11 @@ fn one_pass(
     let mut ret = vec![*supply.last()?];
     ret.extend(back.iter().rev().copied());
     let ret = tidy(&ret);
-    let length = supply.windows(2).chain(ret.windows(2)).map(|w| w[0].distance(w[1])).sum();
+    let length = supply
+        .windows(2)
+        .chain(ret.windows(2))
+        .map(|w| w[0].distance(w[1]))
+        .sum();
     Some(Spiral {
         supply,
         ret,
@@ -1734,13 +1743,11 @@ fn build(
                 l,
                 sp.spacing,
             ),
-            None => creabim_core::underfloor::loops_from(
-                &shape.outline,
-                &u,
-                w.points.last().copied(),
-            )
-            .into_iter()
-            .next(),
+            None => {
+                creabim_core::underfloor::loops_from(&shape.outline, &u, w.points.last().copied())
+                    .into_iter()
+                    .next()
+            }
         };
         let Some(coil) = coil else {
             continue;
