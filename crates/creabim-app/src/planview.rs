@@ -8939,9 +8939,25 @@ fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(
                 let pad = DVec2::splat(mm * 4.0);
                 Some((*at - pad, *at + pad))
             }
+            // a stack's mark (V1, K1, D1), a VZT position's or a
+            // sheet-metal item's bubble: its circle (George 2026-11-30)
+            PlanItem::Tag { id, at, .. } if bubble_mark(model, *id) => {
+                let pad = DVec2::splat(mm * 3.0);
+                Some((*at - pad, *at + pad))
+            }
             _ => None,
         })
         .collect()
+}
+
+/// Is `id` what a bubble mark with a leader marks, whose bubble is
+/// dragged on its own and the leader stays on it: a riser's stack, a
+/// VZT device, a sheet-metal item?
+fn bubble_mark(model: &creabim_core::Model, id: ElementId) -> bool {
+    matches!(
+        model.get(id).map(|e| &e.kind),
+        Some(ElementKind::Pipe(_) | ElementKind::Valve(_) | ElementKind::Flashing(_))
+    )
 }
 
 /// Is `id` a column, or a lintel, whose texts in a plan are its position
@@ -8975,15 +8991,9 @@ fn on_mark(model: &creabim_core::Model, items: &[PlanItem], w: DVec2, mm: f64) -
             w.cmpge(lo - pad).all() && w.cmple(hi + pad).all()
         }
         PlanItem::Text { id, at, .. } if column_mark(model, *id) => at.distance(w) < 4.0 * mm,
-        // a sheet-metal item's mark bubble (K-2)
-        PlanItem::Tag { id, at, .. }
-            if matches!(
-                model.get(*id).map(|e| &e.kind),
-                Some(ElementKind::Flashing(_))
-            ) =>
-        {
-            at.distance(w) < 3.0 * mm
-        }
+        // a sheet-metal item's mark bubble (K-2), a stack's (V1, K1) and
+        // a VZT position's
+        PlanItem::Tag { id, at, .. } if bubble_mark(model, *id) => at.distance(w) < 3.0 * mm,
         _ => false,
     })
 }
@@ -9180,7 +9190,7 @@ fn drag_annotation(
                             } if *i == id => Some(*at - *anchor),
                             _ => None,
                         })
-                        .unwrap_or(p.mark.unwrap_or(DVec2::ZERO)),
+                        .unwrap_or(p.mark_in(Some(view)).unwrap_or(DVec2::ZERO)),
                     // a VZT device's position mark: the circle moves, its
                     // leader stays on the device (George 2026-11-25)
                     ElementKind::Valve(v) => drawing
@@ -9288,9 +9298,10 @@ fn drag_annotation(
                 }
             }
         }),
+        // a riser's mark is placed in each drawing on its own
         Some(ElementKind::Pipe(_)) => doc.edit_merged(id, "Move mark", |e| {
             if let ElementKind::Pipe(x) = &mut e.kind {
-                x.mark = Some(start + p - grab);
+                x.set_mark_in(view, start + p - grab);
             }
         }),
         Some(ElementKind::Valve(_)) => doc.edit_merged(id, "Move mark", |e| {

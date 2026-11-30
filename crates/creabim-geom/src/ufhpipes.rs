@@ -235,6 +235,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
                     insulation_mm: ins,
                     insulation_set: true,
                     mark: None,
+                    marks: Vec::new(),
                 };
                 if pipe.validate().is_err() {
                     continue;

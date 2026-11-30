@@ -656,6 +656,7 @@ mod tests {
             insulation_mm: 0.0,
             insulation_set: false,
             mark: None,
+            marks: Vec::new(),
         }
     }
 
@@ -802,6 +803,7 @@ impl PipeDraft {
             insulation_mm: 0.0,
             insulation_set: false,
             mark: None,
+            marks: Vec::new(),
         };
         if let Some(t) = self.pipe_type() {
             set_size(&mut p, t, self.nominal_mm);
