@@ -2412,16 +2412,19 @@ pub fn crossed_sizes(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec
 fn size_line(model: &Model, view: &View, id: ElementId, n: &Note) -> Vec<PlanItem> {
     let mm = view.scale / 1000.0;
     let (a, b) = (n.across[0], n.across[n.across.len() - 1]);
-    let mut out = vec![PlanItem::Line {
-        id,
-        pen: crate::plan::Pen::Fine,
-        a,
-        b,
-    }];
     let crossed = match view.kind {
         ViewKind::Plan { level, .. } => crossed_sizes(model, level, a, b),
         _ => vec![],
     };
+    // the line starts at the first pipe it crosses, not before it
+    // (George 2026-11-30: "na začiatku nech to nepresahuje")
+    let start = crossed.first().map_or(a, |(t, _)| a + (b - a) * *t);
+    let mut out = vec![PlanItem::Line {
+        id,
+        pen: crate::plan::Pen::Fine,
+        a: start,
+        b,
+    }];
     let u = (b - a).normalize_or(DVec2::X);
     // the slash at 45° to the line, 2 mm on paper each way
     let slash = (u + u.perp()).normalize() * 1.5 * mm;
@@ -2448,16 +2451,31 @@ fn size_line(model: &Model, view: &View, id: ElementId, n: &Note) -> Vec<PlanIte
     if let Some(size) = n.size.filter(|s| *s > 0.0) {
         look.size = size;
     }
-    // standing on the line's end: from `at` along its angle, the text's
-    // middle half its length on (George's sample: "17x2,0iz" upright at
-    // the end of a level line)
+    // the line bends at its end to `at` and runs on under the text, the
+    // text over it, level or upright (George 2026-11-30: "čiara nech sa
+    // pekne zalomí pod text")
     let dir = DVec2::from_angle(n.angle.to_radians());
-    let half = (look.width(&text) / 2.0 + 1.0) * mm;
+    let up = dir.perp();
+    let long = (look.width(&text) + 2.0) * mm;
+    if n.at.distance(b) > 1e-9 {
+        out.push(PlanItem::Line {
+            id,
+            pen: crate::plan::Pen::Fine,
+            a: b,
+            b: n.at,
+        });
+    }
+    out.push(PlanItem::Line {
+        id,
+        pen: crate::plan::Pen::Fine,
+        a: n.at,
+        b: n.at + dir * long,
+    });
     out.push(PlanItem::Annotation {
         id,
         item: Box::new(Annotation {
             shape: Shape::Along {
-                at: n.at + dir * half,
+                at: n.at + dir * (long / 2.0) + up * (look.size * 0.5 + 0.8) * mm,
                 angle: n.angle.to_radians(),
             },
             text,

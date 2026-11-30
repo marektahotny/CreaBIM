@@ -40,6 +40,10 @@ pub struct Settings {
     pub range: Option<Range>,
     pub cabinet: Cabinet,
     pub mixing: bool,
+    /// The storeys whose manifold's supply and return come in on the
+    /// right as one faces it; the others' on the left (George 2026-11-30).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connect_right: Vec<ElementId>,
     /// The radiators fed from the manifold of their storey, through the
     /// floor's insulation layer (George 2026-11-27).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -69,6 +73,7 @@ impl Default for Settings {
             range: None,
             cabinet: Cabinet::Flush,
             mixing: false,
+            connect_right: vec![],
             radiators: vec![],
             own_outlet: vec![],
             radiator_supply_c: crate::heating::HeatSettings::default().supply_c,
@@ -2102,6 +2107,7 @@ fn manifold_designs(
             extra: outlets,
             cabinet: s.cabinet,
             mixing: s.mixing,
+            right: s.connect_right.contains(&level),
         };
         let total = flow + rad_flow;
         let (circuits, dp_kpa) = balance(model, d, level, &radiators, config.range);
@@ -2921,6 +2927,7 @@ mod tests {
             extra: 1,
             cabinet: Default::default(),
             mixing: false,
+            right: false,
         });
         let (tx, _) =
             creabim_core::objects::place(doc.model(), &unit, level, DVec2::new(1.0, 1.0), 0.0);

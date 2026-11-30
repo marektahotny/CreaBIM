@@ -2221,6 +2221,19 @@ pub fn note_ui(
     {
         label = Some("Note markdown");
     }
+    // a size line's text level or upright (George 2026-11-30)
+    if !n.across.is_empty() {
+        let mut level = n.angle.abs() < 45.0;
+        if crate::props::switch(ui, &mut level, "Text level")
+            .on_hover_text(crate::i18n::t(
+                "The sizes written level on the line's bend; off, upright along it",
+            ))
+            .changed()
+        {
+            n.angle = if level { 0.0 } else { 90.0 };
+            label = Some("Pipe sizes text");
+        }
+    }
     if crate::props::switch(ui, &mut n.back, "Text background")
         .on_hover_text(crate::i18n::t("The text covers what is drawn under it"))
         .changed()

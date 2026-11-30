@@ -9462,5 +9462,8 @@
  "Pipe sizes": "Popis potrubí",
  "Click on the first pipe, then where the line ends: every pipe the line crosses gets a slash, and its end the sizes of those pipes, each different one once (17x2,0iz, 40x3,7). They follow the pipes when their sizes change.": "Klikněte na první potrubí, potom tam, kde čára končí: každé potrubí, které čára překříží, dostane šikmou čárku a na jejím konci se vypíší dimenze těchto potrubí, každá jiná jednou (17x2,0iz, 40x3,7). Při změně dimenze se popis sám změní.",
  "Now click where the line ends: the sizes of the pipes it crosses go there.": "Nyní klikněte tam, kde čára končí: tam se vypíší dimenze překřížených potrubí.",
- "Add pipe sizes": "Přidat popis potrubí"
+ "Add pipe sizes": "Přidat popis potrubí",
+ "Text level": "Text vodorovně",
+ "The sizes written level on the line's bend; off, upright along it": "Dimenze vodorovně na zalomení čáry; vypnuto, svisle podél ní",
+ "Pipe sizes text": "Text popisu potrubí"
 }
