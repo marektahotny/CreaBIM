@@ -743,7 +743,7 @@ impl SvgCanvas {
             Anchor::Middle => "middle",
             Anchor::End => "end",
         };
-        let stretch = self.setup.stretch;
+        let stretch = self.setup.stretch * look.stretch;
         if (stretch - 1.0).abs() > 1e-9 {
             // narrower or wider letters: squeezed along the text, about its
             // anchor
@@ -1225,7 +1225,7 @@ impl PdfPage<'_> {
         };
         // baseline sits a little below the middle of capital letters
         let (dir, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
-        let stretch = self.page.setup.stretch;
+        let stretch = self.page.setup.stretch * look.stretch;
         let Some(face) = self.page.setup.face(look.font).cloned() else {
             let o = at + dir * along - up * size * 0.35;
             let color = match look.rgb {

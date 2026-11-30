@@ -611,7 +611,13 @@ pub fn spiral_by(
             } else {
                 c1
             };
-            if c.distance(s) > 1e-6 && c.distance(end) > 1e-6 {
+            // a corner back along its last run: the run ends there, no
+            // dead end of pipe doubling back on itself (George
+            // 2026-11-30: "takto sa had nedá v realite urobiť")
+            if (c - s).dot(u) < -1e-6 && supply.len() >= 2 {
+                supply.pop();
+                supply.push(c);
+            } else if c.distance(s) > 1e-6 && c.distance(end) > 1e-6 {
                 supply.push(c);
             }
         }

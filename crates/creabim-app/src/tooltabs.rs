@@ -429,6 +429,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 icon: "flame",
                 hint: "The heat source: a hot water cylinder, a gas boiler or a heat pump sized and placed, and the split heat pump's refrigerant set between its outdoor and indoor unit",
             },
+            T(Tool::PipeSizes),
             act(
                 "heat:bill",
                 "Bill of materials",
@@ -705,6 +706,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "Tag every door, window, fixture and room in the view that has no tag yet (Shift+T)",
             ),
             T(Tool::Note),
+            T(Tool::PipeSizes),
             T(Tool::Text),
             Sep,
             T(Tool::Detail),

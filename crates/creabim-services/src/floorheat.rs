@@ -40,6 +40,10 @@ pub struct Settings {
     pub range: Option<Range>,
     pub cabinet: Cabinet,
     pub mixing: bool,
+    /// The storeys whose manifold's supply and return come in on the
+    /// right as one faces it; the others' on the left (George 2026-11-30).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connect_right: Vec<ElementId>,
     /// The radiators fed from the manifold of their storey, through the
     /// floor's insulation layer (George 2026-11-27).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -69,6 +73,7 @@ impl Default for Settings {
             range: None,
             cabinet: Cabinet::Flush,
             mixing: false,
+            connect_right: vec![],
             radiators: vec![],
             own_outlet: vec![],
             radiator_supply_c: crate::heating::HeatSettings::default().supply_c,
@@ -191,6 +196,8 @@ pub struct FloorBuild {
     /// The layers on the screed (the finish) and their RλB, m²K/W.
     pub finish: Vec<String>,
     pub finish_r: f64,
+    /// The floor's top layer: its material and thickness, m.
+    pub top: Option<(String, f64)>,
     /// The layers under the pipes, the board's first, and their R, m²K/W.
     pub under: Vec<String>,
     pub r_under: f64,
@@ -232,6 +239,10 @@ pub fn floor_build(model: &Model, level: ElementId, at: glam::DVec2) -> Option<F
     let mut out = FloorBuild {
         assembly: ae.name.clone(),
         lambda_e: LAMBDA_E_DEFAULT,
+        top: ls
+            .iter()
+            .find(|l| l.thickness > 0.0)
+            .and_then(|l| Some((material_of(model, l)?.0, l.thickness))),
         ..FloorBuild::default()
     };
     // the system board, from the top
@@ -1800,6 +1811,15 @@ pub fn model_maker(model: &Model) -> String {
 }
 
 /// Underfloor heating for every room of the model, from its heat loss.
+/// The heat loss options the project's heat loss calculation was last
+/// written with (its outside temperature, locality…), else the defaults:
+/// what the drawing, the bill and the legend design with, so that they
+/// agree with the window (George 2026-11-30: 13 loops drawn, 12 in the
+/// window).
+pub fn heat_opts(model: &Model) -> heatloss::Opts {
+    creabim_core::results::settings_of(model, "heatloss").unwrap_or_default()
+}
+
 pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
     let placed: Vec<(ElementId, ElementId, glam::DVec2)> = model
         .iter()
@@ -2096,6 +2116,7 @@ fn manifold_designs(
             extra: outlets,
             cabinet: s.cabinet,
             mixing: s.mixing,
+            right: s.connect_right.contains(&level),
         };
         let total = flow + rad_flow;
         let (circuits, dp_kpa) = balance(model, d, level, &radiators, config.range);
@@ -2679,8 +2700,7 @@ pub fn model_bill(model: &Model) -> Vec<BillLine> {
 
 fn model_bill_now(model: &Model) -> Vec<BillLine> {
     let s: Settings = creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
-    let o: heatloss::Opts =
-        creabim_core::results::settings_of(model, "heatloss").unwrap_or_default();
+    let o = heat_opts(model);
     if !model
         .iter()
         .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()))
@@ -2915,6 +2935,7 @@ mod tests {
             extra: 1,
             cabinet: Default::default(),
             mixing: false,
+            right: false,
         });
         let (tx, _) =
             creabim_core::objects::place(doc.model(), &unit, level, DVec2::new(1.0, 1.0), 0.0);

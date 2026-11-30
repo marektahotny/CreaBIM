@@ -380,6 +380,10 @@ pub struct ManifoldConfig {
     pub cabinet: Cabinet,
     /// With the maker's mixing set (a larger HERZ cabinet).
     pub mixing: bool,
+    /// Its heating supply and return come in on the right as one faces
+    /// it, else on the left (George 2026-11-30).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub right: bool,
 }
 
 impl Default for ManifoldConfig {
@@ -390,6 +394,7 @@ impl Default for ManifoldConfig {
             extra: 0,
             cabinet: Cabinet::Flush,
             mixing: false,
+            right: false,
         }
     }
 }
@@ -500,7 +505,8 @@ impl ManifoldConfig {
 pub const FAMILY: &str = "Rozdeľovač podlahového vykurovania";
 
 /// The manifold made to `c`: its bars with an outlet for every circuit,
-/// in its cabinet; its heating supply and return on the left, 1".
+/// in its cabinet; its heating supply and return on the left or the
+/// right as one faces it, 1".
 pub fn manifold(c: &ManifoldConfig) -> CatalogueObject {
     let r = c.range;
     let n = c.circuits().unwrap_or(r.circuits().1);
@@ -587,7 +593,9 @@ pub fn manifold(c: &ManifoldConfig) -> CatalogueObject {
             false,
         );
     }
-    // the heating supply and return in on the left, 1"
+    // the heating supply and return in on the left or the right as one
+    // faces it (from the room, −y: its left is −x), 1"
+    let x_in = if c.right { x0 + len + 0.03 } else { x0 - 0.03 };
     for (name, z) in [
         ("Connection UKP DN25", z_sup),
         ("Connection UKS DN25", z_ret),
@@ -595,7 +603,7 @@ pub fn manifold(c: &ManifoldConfig) -> CatalogueObject {
         b.add(
             name,
             brass.clone(),
-            cylinder(v2(x0 - 0.03, y_bar), 0.0165, z - 0.02, z),
+            cylinder(v2(x_in, y_bar), 0.0165, z - 0.02, z),
             false,
         );
     }
@@ -621,7 +629,7 @@ pub fn manifold(c: &ManifoldConfig) -> CatalogueObject {
             Cabinet::Wall => "-wall",
             Cabinet::None => "-bare",
         }
-    );
+    ) + if c.right { "-right" } else { "" };
     let mut desc = format!("{}, {n} okruhov", r.label());
     if c.extra > 0 {
         desc += &format!(" (z toho {} vývod. pre radiátory)", c.extra);
@@ -629,6 +637,11 @@ pub fn manifold(c: &ManifoldConfig) -> CatalogueObject {
     if let Some(s) = &cab {
         desc += &format!(", skriňa {} {:.0} mm", s.code, s.width);
     }
+    desc += if c.right {
+        ", prívod a spiatočka sprava"
+    } else {
+        ", prívod a spiatočka zľava"
+    };
     let mut o = b.finish(
         &key,
         &c.name(),

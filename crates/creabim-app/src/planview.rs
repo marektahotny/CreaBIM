@@ -114,13 +114,17 @@ pub enum Tool {
     /// An underfloor heating zone in a room: an edge zone, a place of
     /// reduced output or a hole, drawn as a polygon or a rectangle.
     UfhZone,
+    /// A size line drawn by hand across pipes in a plan: each pipe it
+    /// crosses slashed, their sizes written at its end (George
+    /// 2026-11-30).
+    PipeSizes,
     /// Measure on a sheet: two clicks, the paper distance 1:1 in mm, no
     /// dimension made (George 2026-11-29).
     Measure,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 56] = [
+    pub const ALL: [Tool; 57] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -177,6 +181,7 @@ impl Tool {
         Tool::Level,
         Tool::Align,
         Tool::UfhZone,
+        Tool::PipeSizes,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -243,6 +248,7 @@ impl Tool {
             Tool::Callout => "Callout",
             Tool::Detail => "Detail component",
             Tool::UfhZone => "Underfloor heating zone",
+            Tool::PipeSizes => "Pipe sizes",
         }
     }
 
@@ -304,6 +310,7 @@ impl Tool {
             Tool::Callout => "On a plan or section, click two corners of a box round what to detail: it becomes a detail view at the scale in the top bar, numbered in a bubble on this view.",
             Tool::Detail => "Pick what to draw in the top bar, then click its points; Enter, a double-click or a right-click finishes (the first point again closes a region). Esc keeps what is drawn. Detail components show in this view only.",
             Tool::UfhZone => "Draw an edge zone, a place of reduced output or a hole in a room with underfloor heating, as a polygon (1) or a rectangle (2). Pick which in the top bar; its spacing or how much less it gives in the Underfloor heating window.",
+            Tool::PipeSizes => "Click on the first pipe, then where the line ends: every pipe the line crosses gets a slash, and its end the sizes of those pipes, each different one once (17x2,0iz, 40x3,7). They follow the pipes when their sizes change.",
             Tool::Ceiling => "Click inside a room for a ceiling over it that follows its walls (3, Fill room), or draw its outline (1 Polygon, 2 Rectangle, 4 From sketch). Set its height and thickness in the top bar or Properties.",
         }
     }
@@ -4489,6 +4496,7 @@ fn plan_click(
         | Tool::Diameter
         | Tool::ArcLength
         | Tool::Note
+        | Tool::PipeSizes
         | Tool::Text
         | Tool::SpotLevel
         | Tool::Sketch
@@ -9048,6 +9056,29 @@ fn drag_annotation(
             }
             _ => None,
         });
+        // an underfloor heating table with no tag of its own yet (a
+        // loop's added later): given one now, so it moves as the others
+        // (George 2026-11-30)
+        let hit = match hit.and_then(|id| doc.model().get(id)).map(|e| &e.kind) {
+            Some(ElementKind::Room(r)) if r.ufh.is_some() => {
+                let level = r.level;
+                match creabim_geom::heatplan::untagged_table_at(doc.model(), level, view, mm, w) {
+                    Some((room, part)) => {
+                        let mut tag = Tag::new(view, room, DVec2::new(0.0, -9.0 * mm));
+                        tag.ufh = true;
+                        tag.ufh_loop = part.filter(|k| *k > 0).map(|k| k as u32);
+                        let e = Element::new("Underfloor heating table", ElementKind::Tag(tag));
+                        let id = e.id;
+                        match doc.commit(Transaction::new("Move tag").insert(e)) {
+                            Ok(_) => Some(id),
+                            Err(_) => hit,
+                        }
+                    }
+                    None => hit,
+                }
+            }
+            _ => hit,
+        };
         // a dimension's text under the pointer: that text is dragged, as
         // PilonDesigner's (ťahanie čísla kóty)
         let mut nth: std::collections::HashMap<ElementId, usize> = Default::default();

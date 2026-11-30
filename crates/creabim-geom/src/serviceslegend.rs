@@ -109,6 +109,22 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                     creabim_core::catalogue::heat::legend_params(&u)
                 })
                 .unwrap_or_default();
+            // a manifold: the side its supply and return come in on
+            // (George 2026-11-30)
+            let mut data = data;
+            if let Some(key) = objects::type_of_id(model, id)
+                .and_then(|t| t.catalogue.as_deref())
+                .filter(|k| k.contains("ufh-manifold-"))
+            {
+                data.push((
+                    creabim_core::words::tr("supply and return"),
+                    creabim_core::words::tr(if key.ends_with("-right") {
+                        "on the right, as one faces it"
+                    } else {
+                        "on the left, as one faces it"
+                    }),
+                ));
+            }
             std::iter::once((lead, name)).chain(
                 data.into_iter()
                     .map(|(k, v)| (String::new(), format!("– {k}: {v}"))),
@@ -1308,7 +1324,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         // a heating drawing's design outside temperature
         if heated {
             y -= 1.5;
-            let te = creabim_services::heatloss::Opts::default().te;
+            let te = creabim_services::floorheat::heat_opts(model).te;
             text(
                 &mut items,
                 DVec2::new(0.0, y - LINE / 2.0),

@@ -9458,5 +9458,18 @@
  "pini is under p0 + 0,3 bar (D.7): a larger vessel is needed.": "pini je nižší ako p0 + 0,3 bar (D.7): treba väčšiu nádobu.",
  "The precharge is under pst + pv + 0,2 bar (D.1 e).": "Predplnenie je nižšie ako pst + pv + 0,2 bar (D.1 e).",
  "Some water is not known from the makers' data: type it by hand.": "Časť objemu vody výrobca neuvádza: zadajte ju ručne.",
- "Water's density by Kell (1975). Pipe water from the pipes' inside diameters; radiators by KORADO's catalogue; the underfloor loops as last designed.": "Hustota vody podľa Kella (1975). Voda v potrubí podľa vnútorného priemeru rúrok; telesá podľa katalógu KORADO; okruhy podlahového vykurovania podľa posledného návrhu."
+ "Water's density by Kell (1975). Pipe water from the pipes' inside diameters; radiators by KORADO's catalogue; the underfloor loops as last designed.": "Hustota vody podľa Kella (1975). Voda v potrubí podľa vnútorného priemeru rúrok; telesá podľa katalógu KORADO; okruhy podlahového vykurovania podľa posledného návrhu.",
+ "Pipe sizes": "Popis potrubí",
+ "Click on the first pipe, then where the line ends: every pipe the line crosses gets a slash, and its end the sizes of those pipes, each different one once (17x2,0iz, 40x3,7). They follow the pipes when their sizes change.": "Kliknite na prvé potrubie, potom tam, kde čiara končí: každé potrubie, ktoré čiara prekríži, dostane šikmú čiarku a na jej konci sa vypíšu dimenzie týchto potrubí, každá iná raz (17x2,0iz, 40x3,7). Pri zmene dimenzie sa popis sám zmení.",
+ "Now click where the line ends: the sizes of the pipes it crosses go there.": "Teraz kliknite tam, kde čiara končí: tam sa vypíšu dimenzie prekrížených potrubí.",
+ "Add pipe sizes": "Pridať popis potrubí",
+ "Text level": "Text vodorovne",
+ "The sizes written level on the line's bend; off, upright along it": "Dimenzie vodorovne na zalomení čiary; vypnuté, zvisle pozdĺž nej",
+ "Pipe sizes text": "Text popisu potrubí",
+ "Supply and return on the left": "Prívod a spiatočka vľavo",
+ "Supply and return on the right": "Prívod a spiatočka vpravo",
+ "As one faces the manifold": "Pri pohľade spredu na rozdeľovač",
+ "supply and return": "prívod a spiatočka",
+ "on the right, as one faces it": "vpravo (pri pohľade spredu)",
+ "on the left, as one faces it": "vľavo (pri pohľade spredu)"
 }

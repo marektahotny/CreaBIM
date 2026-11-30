@@ -872,7 +872,7 @@ mod win {
             let color = look
                 .rgb
                 .map_or(0, |[r, g, b]| rgb(r as f64, g as f64, b as f64));
-            let s = setup.stretch as f32;
+            let s = (setup.stretch * look.stretch) as f32;
             let (sin, cos) = (angle.sin() as f32, angle.cos() as f32);
             // text's own x (letters `stretch` wide) along the angle, its y
             // down the page turned with it; y down on the device

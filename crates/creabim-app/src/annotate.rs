@@ -87,7 +87,7 @@ pub fn text(
         s.format.italics = look.italic;
     }
     let galley = painter.layout_job(job);
-    let stretch = creabim_geom::font::setup().stretch as f32;
+    let stretch = (creabim_geom::font::setup().stretch * look.stretch) as f32;
     let size = galley.size();
     let w = size.x * stretch;
     let shift = match anchor {
@@ -226,6 +226,7 @@ pub fn is_tool(t: Tool) -> bool {
             | Tool::Note
             | Tool::Text
             | Tool::SpotLevel
+            | Tool::PipeSizes
     )
 }
 
@@ -252,6 +253,10 @@ enum Ready {
     },
     Leader {
         target: Picked,
+    },
+    /// A size line across pipes from here.
+    Across {
+        a: DVec2,
     },
     /// The sloping line a slope dimension writes the slope of; the
     /// format (an index into `SLOPE_FORMATS`) and, in a plan, the slope
@@ -620,6 +625,7 @@ pub fn click(
         }
         let id = e.id;
         let label = match &e.kind {
+            ElementKind::Note(n) if !n.across.is_empty() => "Add pipe sizes",
             ElementKind::Note(_) => "Add note",
             _ => "Add dimension",
         };
@@ -636,6 +642,10 @@ pub fn click(
             selection.only(e.id);
             doc.commit(Transaction::new("Add text").insert(e))?;
             Ok(added(tool, d))
+        }
+        Tool::PipeSizes => {
+            d.ready = Some(Ready::Across { a: raw });
+            Ok("Now click where the line ends: the sizes of the pipes it crosses go there.".into())
         }
         Tool::Note if !d.leader => {
             let e = d.styled(Element::new(
@@ -1006,6 +1016,25 @@ fn place(
                 )),
             )
         }
+        Ready::Across { a } => {
+            let mut n = Note::new(view_id, at, "?");
+            n.across = vec![a, at];
+            // the text standing on the line's end, square to it, read
+            // from below or from the right
+            let u = (at - a).normalize_or(DVec2::X);
+            let mut side = u.perp();
+            if side.y < -1e-9 || (side.y.abs() <= 1e-9 && side.x < 0.0) {
+                side = -side;
+            }
+            let mut deg = side.y.atan2(side.x).to_degrees();
+            if deg > 90.0 {
+                deg -= 180.0;
+                side = -side;
+            }
+            let _ = side;
+            n.angle = deg;
+            Element::new("Pipe sizes", ElementKind::Note(n))
+        }
         Ready::Leader { target } => {
             let _ = tool;
             // a leader to what has a mark typed on it (a ceiling's PDH1)
@@ -1174,6 +1203,15 @@ fn shape_of(ready: Ready, at: DVec2) -> (Shape, String) {
                 b.1,
             ),
         ),
+        Ready::Across { a } => (
+            Shape::Note {
+                at,
+                leader: Some(a),
+                elbow: None,
+                angle: 0.0,
+            },
+            String::new(),
+        ),
         Ready::Leader { target } => (
             Shape::Note {
                 at,
@@ -1311,8 +1349,10 @@ pub fn drag(
                 if !item.hit(w, tol, mm) {
                     return None;
                 }
-                Some(match item.shape {
-                    Shape::Note { at, .. } => Grab::Note(*id, w, at),
+                Some(match (&item.shape, model.get(*id).map(|e| &e.kind)) {
+                    (Shape::Note { at, .. }, _) => Grab::Note(*id, w, *at),
+                    // a size line's text: the note's own point moves
+                    (_, Some(ElementKind::Note(n))) => Grab::Note(*id, w, n.at),
                     _ => Grab::Shape(*id),
                 })
             })
@@ -2180,6 +2220,19 @@ pub fn note_ui(
         .changed()
     {
         label = Some("Note markdown");
+    }
+    // a size line's text level or upright (George 2026-11-30)
+    if !n.across.is_empty() {
+        let mut level = n.angle.abs() < 45.0;
+        if crate::props::switch(ui, &mut level, "Text level")
+            .on_hover_text(crate::i18n::t(
+                "The sizes written level on the line's bend; off, upright along it",
+            ))
+            .changed()
+        {
+            n.angle = if level { 0.0 } else { 90.0 };
+            label = Some("Pipe sizes text");
+        }
     }
     if crate::props::switch(ui, &mut n.back, "Text background")
         .on_hover_text(crate::i18n::t("The text covers what is drawn under it"))

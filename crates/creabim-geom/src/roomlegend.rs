@@ -98,6 +98,24 @@ pub fn floor_marks(model: &Model) -> std::collections::HashMap<ElementId, String
     out
 }
 
+/// The mark of the floor build-up under `at` on `level` (P1, P2… as
+/// [`floor_marks`] gives them, or the one typed on its slab or build-up).
+pub fn floor_mark_at(
+    model: &Model,
+    marks: &std::collections::HashMap<ElementId, String>,
+    level: ElementId,
+    at: DVec2,
+) -> Option<String> {
+    let slab = slab_at(model, level, at)?;
+    if let Some(m) = creabim_core::marks::manual(slab) {
+        return Some(m.to_string());
+    }
+    let (a, _) = creabim_core::assembly_of(model, slab)?;
+    creabim_core::marks::manual(a)
+        .map(str::to_string)
+        .or_else(|| marks.get(&a.id).cloned())
+}
+
 /// The finishes of room `e`: its own words first, else the build-ups'.
 pub fn finishes(model: &Model, e: &Element, r: &Room) -> Finishes {
     let mut f = Finishes {

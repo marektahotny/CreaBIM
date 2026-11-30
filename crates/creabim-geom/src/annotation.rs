@@ -34,6 +34,9 @@ pub struct TextLook {
     pub align: creabim_core::TextAlign,
     /// Its texts cover what is drawn under them.
     pub back: bool,
+    /// Its letters this wide over the drawing's (George 2026-11-30: a
+    /// manifold's outlet numbers at half width, to read side by side).
+    pub stretch: f64,
 }
 
 /// Size of dimension ticks and arrows, paper mm.
@@ -60,6 +63,7 @@ impl From<TextStyle> for TextLook {
             breaks: s.break_at_tags,
             align: s.align,
             back: s.back,
+            stretch: 1.0,
         }
     }
 }
@@ -263,6 +267,7 @@ impl TextLook {
             // the drawings' own face if one is set, by its letters
             Font::Sans => text_width(text, self.size),
         };
+        let w = w * self.stretch;
         if self.bold {
             w * 1.08
         } else {

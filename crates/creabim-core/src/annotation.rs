@@ -617,6 +617,12 @@ pub struct Note {
     /// Its text covers what is drawn under it, over its style's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
+    /// A size line drawn across pipes in a plan, from its first point to
+    /// its last (George 2026-11-30): each pipe it crosses gets a short
+    /// slash and the text reads their sizes, every different one, as
+    /// they are now, in place of `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub across: Vec<DVec2>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -639,6 +645,7 @@ impl Note {
             angle: 0.0,
             size: None,
             back: false,
+            across: vec![],
         }
     }
 
