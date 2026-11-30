@@ -1076,9 +1076,12 @@ pub fn sheet_svg(model: &Model, sheet: ElementId, info: &SheetInfo) -> Option<St
     Some(svg.finish())
 }
 
-/// A sheet as DXF in paper millimetres: its frame and title block on a
-/// layer of their own, each drawing's lines on the layers of what they
-/// are.
+/// A sheet as DXF: a layout of its paper (in millimetres) with its frame,
+/// title block, view titles and notes, and on it a locked viewport for
+/// each drawing and table, at its scale, onto the model space, where each
+/// lies at its true size in millimetres (tables at 1:1), side by side.
+/// Each drawing's lines are on the layers of what they are. R12, which
+/// has no layouts, gets the sheet flat in paper millimetres.
 pub fn sheet_dxf(
     model: &Model,
     sheet: ElementId,
@@ -1089,6 +1092,52 @@ pub fn sheet_dxf(
     let views = placed_views(model, sheet, &mut |v| view_drawing(model, v));
     let mut c = crate::dxfout::DxfCanvas::new(version, 1.0);
     let title = model.get(sheet).map(|e| e.name.as_str()).unwrap_or("");
+    let name = if s.number.trim().is_empty() {
+        title.to_string()
+    } else {
+        format!("{} {}", s.number.trim(), title).trim().to_string()
+    };
+    if c.set_layout(&name, DVec2::new(s.width, s.height)) {
+        c.set_paper(true);
+        draw_frame(&mut c, model, s, title, &scale_text(model, &views), info);
+        // the drawings in the model, left to right, each where its
+        // lowest-left corner lands
+        let mut cursor = 0.0;
+        for v in &views {
+            draw_view_title(&mut c, v);
+            let (lo, hi) = v.bounds;
+            if hi.x - lo.x < 1e-6 || hi.y - lo.y < 1e-6 {
+                continue;
+            }
+            // paper mm to model mm: the scale; tables are paper already
+            let f = if v.map.scale == 1000.0 {
+                1.0
+            } else {
+                v.map.scale
+            };
+            let shift = DVec2::new(cursor / f, 0.0) - (lo - v.map.paper);
+            let map = PaperMap {
+                paper: shift,
+                ..v.map
+            };
+            c.set_paper(false);
+            c.set_factor(f);
+            crate::dxfout::draw_layered(&mut c, model, &v.drawing, &map, &v.looks);
+            c.set_factor(1.0);
+            c.set_paper(true);
+            // a little round the drawing, so no line lies on the frame
+            let pad = DVec2::splat(2.0);
+            let (plo, phi) = (lo - pad, hi + pad);
+            let mid = (plo + phi) / 2.0;
+            let target = (mid - v.map.paper + shift) * f;
+            for d in std::iter::once(DVec2::ZERO).chain(crate::coverpage::copies(s)) {
+                c.viewport(mid + d, phi - plo, target, (phi.y - plo.y) * f);
+            }
+            cursor += (hi.x - lo.x + 40.0) * f;
+        }
+        draw_sheet_notes(&mut c, model, sheet);
+        return Some(c.finish());
+    }
     draw_frame(&mut c, model, s, title, &scale_text(model, &views), info);
     for v in &views {
         crate::dxfout::draw_layered(&mut c, model, &v.drawing, &v.map, &v.looks);

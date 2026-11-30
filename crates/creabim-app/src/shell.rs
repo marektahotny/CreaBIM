@@ -1280,7 +1280,7 @@ impl CreaBimApp {
                     .collect(),
             )
             .icon("file")
-            .hint("A view at its true size in millimetres, a sheet in paper millimetres. Lines keep their colours, widths and dashes, on layers by what they are."),
+            .hint("A view at its true size in millimetres; a sheet as an AutoCAD layout whose locked viewports show its drawings and tables, lying in the model at their true size, at their scale. Lines keep their colours, widths and dashes, on layers by what they are; fills lie under the lines, see-through, and furniture has none."),
             Item::new("export.fragment", "Energy assessment for ISOVER Fragment (.json)")
                 .icon("thermometer")
                 .hint("The heated envelope for Fragment's Projektové hodnotenie: walls by orientation, floors (PV1/PVT), ceilings and roofs with their build-ups' U, windows and doors with Uw, heated areas and volumes. Open it there from a local file and choose the municipality."),
@@ -2852,7 +2852,11 @@ impl CreaBimApp {
                 .map(|s| s.number.clone())
                 .unwrap_or_default();
             let text = sheets::sheet_dxf(self.doc.model(), id, &self.sheet_info(), version);
-            (number, text, "in paper millimetres".to_string())
+            (
+                number,
+                text,
+                "as a layout with viewports at scale".to_string(),
+            )
         } else {
             let name = self
                 .doc
