@@ -75,9 +75,8 @@ impl ViewGroup {
 
     /// What the automatic order of the group is called.
     pub fn auto_label(self) -> &'static str {
-        match self {
-            _ => "Sort alphabetically",
-        }
+        let _ = self;
+        "Sort alphabetically"
     }
 }
 
@@ -89,7 +88,7 @@ pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
         // (manual place, name as listed, model order, id): those never
         // moved by name, alphabetically as Slovak orders words, numbers
         // by their value (George 2026-11-30)
-        let mut rows: Vec<(u32, Vec<(u8, u64, u32)>, usize, ElementId)> = model
+        let mut rows: Vec<(u32, CollationKey, usize, ElementId)> = model
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match &e.kind {
@@ -111,12 +110,15 @@ pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
     out
 }
 
+/// A name's place in Slovak alphabetical order: see [`collation_key`].
+pub type CollationKey = Vec<(u8, u64, u32)>;
+
 /// A name's key in Slovak alphabetical order (STN 01 0181): ä, č, ch,
 /// ô, š and ž letters of their own, the other accents only telling
 /// otherwise equal words apart; a run of digits by its value. Each part:
 /// (0 a number, 1 a letter, 2 anything else), its value or letter's
 /// place, and the accent's rank.
-pub fn collation_key(name: &str) -> Vec<(u8, u64, u32)> {
+pub fn collation_key(name: &str) -> CollationKey {
     const ORDER: &str = "aäbcčdefghijklmnoôpqrsštuvwxyzž";
     let base = |c: char| -> (char, u32) {
         match c {

@@ -1,4 +1,7 @@
 use crate::camera::OrbitCamera;
+/// The views Place view… offers, by kind: each with its name.
+type PlaceGroups = Vec<(crate::browser::ViewGroup, Vec<(ElementId, String)>)>;
+
 /// Place view… lists every part's views, not only the sheet's part's.
 pub(crate) static PLACE_ALL: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -7659,11 +7662,7 @@ impl CreaBimApp {
     pub(super) fn place_view_groups(
         &self,
         sheet: ElementId,
-    ) -> (
-        Vec<(crate::browser::ViewGroup, Vec<(ElementId, String)>)>,
-        Option<&'static str>,
-        bool,
-    ) {
+    ) -> (PlaceGroups, Option<&'static str>, bool) {
         let model = self.doc.model();
         let every = PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed);
         let part = match model.get(sheet).map(|e| &e.kind) {

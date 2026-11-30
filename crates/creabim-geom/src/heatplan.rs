@@ -187,6 +187,9 @@ fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
 /// The way without a short step back the way it came (where two offsets
 /// meet at a corner): the step before it and the one after it meet
 /// where their lines cross instead.
+/// A loop's supply and return leads.
+type Leads = (Vec<DVec2>, Vec<DVec2>);
+
 /// A lead that runs past its end and hooks back onto it (George
 /// 2026-11-30, 1.08: "preco to nejde do L") turned at its end's height
 /// instead: straight on, then square onto it.
@@ -1416,7 +1419,7 @@ fn build(
             // a single meander laid the other way along its rows too: the
             // one whose leads cross nothing (George 2026-11-30, 1.08)
             let alt = alts.get(&e.id).and_then(|l| l.get(j));
-            let mut chosen: Option<((Vec<DVec2>, Vec<DVec2>), usize, bool)> = None;
+            let mut chosen: Option<(Leads, usize, bool)> = None;
             for (ci, sp) in std::iter::once(sp0).chain(alt).enumerate() {
                 let (Some(a), Some(b)) = (sp.supply.first(), sp.ret.last()) else {
                     continue;
