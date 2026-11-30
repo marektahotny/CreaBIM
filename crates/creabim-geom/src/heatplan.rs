@@ -187,6 +187,37 @@ fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
 /// The way without a short step back the way it came (where two offsets
 /// meet at a corner): the step before it and the one after it meet
 /// where their lines cross instead.
+/// A loop's supply and return leads.
+type Leads = (Vec<DVec2>, Vec<DVec2>);
+
+/// A lead that runs past its end and hooks back onto it (George
+/// 2026-11-30, 1.08: "preco to nejde do L") turned at its end's height
+/// instead: straight on, then square onto it.
+fn no_hook(mut pts: Vec<DVec2>) -> Vec<DVec2> {
+    let n = pts.len();
+    if n < 4 {
+        return pts;
+    }
+    let (a, b, c, e) = (pts[n - 4], pts[n - 3], pts[n - 2], pts[n - 1]);
+    let (ab, ce) = (b - a, e - c);
+    if ab.length() < 1e-9 || ce.length() < 1e-9 {
+        return pts;
+    }
+    let u = ab.normalize();
+    if u.dot(ce.normalize()) > -0.9 {
+        return pts;
+    }
+    let along = (e - a).dot(u);
+    if along <= 1e-6 || along >= ab.length() - 1e-9 {
+        return pts;
+    }
+    let f = a + u * along;
+    pts.truncate(n - 3);
+    pts.push(f);
+    pts.push(e);
+    pts
+}
+
 fn unspike(mut pts: Vec<DVec2>) -> Vec<DVec2> {
     let mut i = 1;
     while i + 2 < pts.len() {
@@ -1234,8 +1265,27 @@ fn build(
         })
         .collect();
     // each room's coils laid once, for its feeds and its loops
-    let coils: std::collections::HashMap<ElementId, Vec<creabim_core::underfloor::Spiral>> = rooms
+    let mut coils: std::collections::HashMap<ElementId, Vec<creabim_core::underfloor::Spiral>> =
+        rooms
+            .iter()
+            .map(|(e, _, u, shape)| {
+                let from = design
+                    .rooms
+                    .iter()
+                    .find(|x| x.id == e.id)
+                    .and_then(|x| x.route.as_ref())
+                    .and_then(|w| w.points.last().copied());
+                let extra: Vec<Vec<DVec2>> = pass_bands.get(&e.id).cloned().into_iter().collect();
+                (
+                    e.id,
+                    creabim_core::underfloor::loops_banded(&shape.outline, u, from, &extra),
+                )
+            })
+            .collect();
+    // the single meanders laid the other way along their rows too
+    let alts: std::collections::HashMap<ElementId, Vec<creabim_core::underfloor::Spiral>> = rooms
         .iter()
+        .filter(|(_, _, u, _)| u.layout == creabim_core::underfloor::Layout::Meander)
         .map(|(e, _, u, shape)| {
             let from = design
                 .rooms
@@ -1246,10 +1296,11 @@ fn build(
             let extra: Vec<Vec<DVec2>> = pass_bands.get(&e.id).cloned().into_iter().collect();
             (
                 e.id,
-                creabim_core::underfloor::loops_banded(&shape.outline, u, from, &extra),
+                creabim_core::underfloor::loops_banded_flip(&shape.outline, u, from, &extra, true),
             )
         })
         .collect();
+    let mut flips: Vec<(ElementId, usize)> = vec![];
     // each loop's place in the bundle side by side along the way: those
     // peeling off to the left on the left, the first off outermost, those
     // to the right likewise on the right, those running on to its end in
@@ -1364,255 +1415,277 @@ fn build(
         let Some(loops) = coils.get(&e.id) else {
             continue;
         };
-        for (j, sp) in loops.iter().enumerate() {
-            let (Some(a), Some(b)) = (sp.supply.first(), sp.ret.last()) else {
-                continue;
-            };
-            let idx = slot_of(e.id, j) * 2;
-            // where the way peels off the main route
-            let ip = (0..w.points.len())
-                .min_by(|a, b| {
-                    w.points[*a]
-                        .distance(w.peel_at)
-                        .total_cmp(&w.points[*b].distance(w.peel_at))
-                })
-                .unwrap_or(0);
-            let off = ((slots as f64 - 1.0) / 2.0 - idx as f64 - 1.0) * PITCH;
-            // to the loop's ends, the last step straight onto them
-            // along the way side by side, the last steps square onto
-            // the loop's end
-            // along the way side by side; through a heated room on the
-            // way along its wall in its lane; into its own room and along
-            // its wall to the loop when it is farther in
-            let build = |end: DVec2,
-                         (d, dl): (f64, f64),
-                         lane: Option<&[DVec2]>,
-                         ins: Option<&CoilIn>,
-                         second: bool,
-                         mine_left: bool| {
-                let pts = &w.points;
-                let mut out: Vec<DVec2> = vec![];
-                // the stretch from `a` to `b` of the way at its offset: in
-                // the bundle up to where it peels off, then side by side
-                // with the room's own pipes only, so they keep to the way
-                // (through the doorway, not in the walls beside it)
-                let stretch = |out: &mut Vec<DVec2>, a: usize, b: usize| {
-                    let parts: Vec<Vec<DVec2>> = if ip > a && ip < b {
-                        vec![
-                            offset(&tidy(&pts[a..=ip]), d),
-                            offset(&tidy(&pts[ip..=b]), dl),
-                        ]
-                    } else if ip <= a {
-                        vec![offset(&tidy(&pts[a..=b]), dl)]
-                    } else {
-                        vec![offset(&tidy(&pts[a..=b]), d)]
-                    };
-                    for part in parts {
-                        if !meet(out, &part) {
-                            if out.is_empty() {
-                                *out = part;
-                            } else if !part.is_empty() {
-                                let mut p = square(out, part[0]);
-                                p.extend(part.into_iter().skip(1));
-                                *out = p;
+        for (j, sp0) in loops.iter().enumerate() {
+            // a single meander laid the other way along its rows too: the
+            // one whose leads cross nothing (George 2026-11-30, 1.08)
+            let alt = alts.get(&e.id).and_then(|l| l.get(j));
+            let mut chosen: Option<(Leads, usize, bool)> = None;
+            for (ci, sp) in std::iter::once(sp0).chain(alt).enumerate() {
+                let (Some(a), Some(b)) = (sp.supply.first(), sp.ret.last()) else {
+                    continue;
+                };
+                let idx = slot_of(e.id, j) * 2;
+                // where the way peels off the main route
+                let ip = (0..w.points.len())
+                    .min_by(|a, b| {
+                        w.points[*a]
+                            .distance(w.peel_at)
+                            .total_cmp(&w.points[*b].distance(w.peel_at))
+                    })
+                    .unwrap_or(0);
+                let off = ((slots as f64 - 1.0) / 2.0 - idx as f64 - 1.0) * PITCH;
+                // to the loop's ends, the last step straight onto them
+                // along the way side by side, the last steps square onto
+                // the loop's end
+                // along the way side by side; through a heated room on the
+                // way along its wall in its lane; into its own room and along
+                // its wall to the loop when it is farther in
+                let build = |end: DVec2,
+                             (d, dl): (f64, f64),
+                             lane: Option<&[DVec2]>,
+                             ins: Option<&CoilIn>,
+                             second: bool,
+                             mine_left: bool| {
+                    let pts = &w.points;
+                    let mut out: Vec<DVec2> = vec![];
+                    // the stretch from `a` to `b` of the way at its offset: in
+                    // the bundle up to where it peels off, then side by side
+                    // with the room's own pipes only, so they keep to the way
+                    // (through the doorway, not in the walls beside it)
+                    let stretch = |out: &mut Vec<DVec2>, a: usize, b: usize| {
+                        let parts: Vec<Vec<DVec2>> = if ip > a && ip < b {
+                            vec![
+                                offset(&tidy(&pts[a..=ip]), d),
+                                offset(&tidy(&pts[ip..=b]), dl),
+                            ]
+                        } else if ip <= a {
+                            vec![offset(&tidy(&pts[a..=b]), dl)]
+                        } else {
+                            vec![offset(&tidy(&pts[a..=b]), d)]
+                        };
+                        for part in parts {
+                            if !meet(out, &part) {
+                                if out.is_empty() {
+                                    *out = part;
+                                } else if !part.is_empty() {
+                                    let mut p = square(out, part[0]);
+                                    p.extend(part.into_iter().skip(1));
+                                    *out = p;
+                                }
                             }
                         }
+                    };
+                    let push = |out: &mut Vec<DVec2>, part: Vec<DVec2>| {
+                        if part.is_empty() {
+                            return;
+                        }
+                        if out.is_empty() {
+                            *out = part;
+                        } else {
+                            let mut p = square(out, part[0]);
+                            p.extend(part.into_iter().skip(1));
+                            *out = p;
+                        }
+                    };
+                    let mut hugs = w.hug.clone();
+                    hugs.sort_by_key(|h| h.1);
+                    let mut k = 0usize;
+                    for (r, i0, i1) in hugs {
+                        if i0 < k || i1 >= pts.len() {
+                            continue;
+                        }
+                        if i0 > k {
+                            stretch(&mut out, k, i0);
+                        }
+                        let m = passing
+                            .get(&r)
+                            .and_then(|v| v.iter().position(|o| *o == (e.id, j)))
+                            .unwrap_or(0);
+                        // the pair in the order it comes in: the pipe on the
+                        // wall's side of the bundle nearer the wall
+                        let wall_left = match (pts.get(i0), pts.get(i0 + 1), outlines.get(&r)) {
+                            (Some(p), Some(q), Some(o)) if p.distance(*q) > 1e-6 => {
+                                let u = (*q - *p).normalize_or_zero();
+                                !creabim_core::polygon::contains(
+                                    o,
+                                    (*p + *q) / 2.0 + u.perp() * 0.05,
+                                )
+                            }
+                            _ => true,
+                        };
+                        let outer = if wall_left { mine_left } else { !mine_left };
+                        let _ = second;
+                        let depth =
+                            gap + (2 * m + usize::from(!outer)) as f64 * PITCH + PITCH / 2.0;
+                        match outlines.get(&r) {
+                            Some(o) => push(&mut out, inward(&pts[i0..=i1], depth, o)),
+                            None => push(&mut out, pts[i0..=i1].to_vec()),
+                        }
+                        k = i1;
                     }
+                    if k + 1 < pts.len() {
+                        stretch(&mut out, k, pts.len() - 1);
+                    } else if out.is_empty() {
+                        push(&mut out, pts.to_vec());
+                    }
+                    if let Some(l) = lane {
+                        // on into the lane where its line meets the pipe's,
+                        // not back to its start (no pipe over another)
+                        if !meet(&mut out, l) {
+                            push(&mut out, l.to_vec());
+                        }
+                    }
+                    // in to the coil square through the gap its own rings leave
+                    if let Some(c) = ins {
+                        if enter(&mut out, c) {
+                            return unspike(tidy(&out));
+                        }
+                    }
+                    unspike(tidy(&square(&out, end)))
                 };
-                let push = |out: &mut Vec<DVec2>, part: Vec<DVec2>| {
-                    if part.is_empty() {
-                        return;
+                let along =
+                    |end: DVec2, d: (f64, f64), ins: Option<&CoilIn>, second: bool, ml: bool| {
+                        build(end, d, None, ins, second, ml)
+                    };
+                // the return outermost on the side it peels off to, so that a
+                // spiral off it crosses no other pipe
+                let right = w.peel.1 < 0.0;
+                // into its lanes: the pipe whose lane it meets first on the
+                // side the lanes turn to (no pair crossed over itself)
+                let lane_left = match (&sp.feed, w.points.len()) {
+                    (Some([la, lb]), n) if n >= 2 && la.len() >= 2 && lb.len() >= 2 => {
+                        let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
+                        let turn = u.perp_dot(la[1] - la[0]);
+                        let first_a = la[0].dot(u) < lb[0].dot(u);
+                        (turn.abs() > 1e-9).then_some((turn > 0.0) == first_a)
                     }
-                    if out.is_empty() {
-                        *out = part;
+                    _ => None,
+                };
+                // the coil's way in (George 2026-11-29: the pipes flow on into
+                // it): along the wall it leaves towards, in its margin, the
+                // supply nearer the wall onto its first ring's corner, the
+                // return beside it out of the gap the rings leave there
+                let edge_w = u
+                    .wall
+                    .filter(|x| *x > 0.0)
+                    .unwrap_or(creabim_core::underfloor::EDGE);
+                let ins = coil_in(sp, edge_w);
+                // a loop an unheated room's spiral is cut into keeps its
+                // return outermost on the side it peels off to
+                // (the side the unheated room's own way peels off to)
+                let host: Option<bool> = design.rooms.iter().find_map(|x| {
+                    let (Some(h), Some(xw)) = (x.spiral.as_ref(), x.route.as_ref()) else {
+                        return None;
+                    };
+                    if x.on || h.host != e.id {
+                        return None;
+                    }
+                    // the loop the spiral is cut into, as below
+                    let js = 0..loops.len();
+                    let pick = if xw.peel.1 < 0.0 {
+                        js.max_by_key(|k| slot_of(e.id, *k))
                     } else {
-                        let mut p = square(out, part[0]);
-                        p.extend(part.into_iter().skip(1));
-                        *out = p;
+                        js.min_by_key(|k| slot_of(e.id, *k))
+                    };
+                    if pick != Some(j) {
+                        return None;
+                    }
+                    // the side of this way its doorway lies on, else its peel
+                    let n = xw.points.len();
+                    let o = (n >= 2).then(|| xw.points[n - 2])?;
+                    let seg = w
+                        .points
+                        .windows(2)
+                        .filter(|s| s[0].distance(s[1]) > 1e-6)
+                        .min_by(|s, t| seg_dist(s[0], s[1], o).total_cmp(&seg_dist(t[0], t[1], o)));
+                    Some(match seg {
+                        Some(s) => (s[1] - s[0]).perp_dot(o - s[0]) < 0.0,
+                        None => xw.peel.1 < 0.0,
+                    })
+                });
+                let left_first = match (lane_left, &ins, w.points.len()) {
+                    (Some(v), _, _) => v,
+                    _ if host.is_some() => host.unwrap_or(right),
+                    (None, Some((c, _)), n) if n >= 2 => {
+                        let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
+                        u.perp_dot(-c.nw) > 0.0
+                    }
+                    _ => right,
+                };
+                // its place among the room's own pipes only
+                let off_l = {
+                    let mut mine: Vec<usize> = (0..loops.len()).collect();
+                    mine.sort_by_key(|k| slot_of(e.id, *k));
+                    let m = mine.iter().position(|k| *k == j).unwrap_or(0);
+                    ((2 * loops.len()) as f64 / 2.0 - 0.5 - (2 * m) as f64 - 1.0) * PITCH
+                };
+                // the pair laid each way it can be (which pipe on the left in
+                // the bundle, which lane each takes): the one crossing least,
+                // as worked out first when it is no worse (George 2026-11-29:
+                // no pipe may cross another)
+                let make = |lf: bool, swap: bool, fl: bool| {
+                    let ins: Option<(CoilIn, CoilIn)> = ins.map(|(mut x, mut y)| {
+                        if fl {
+                            x.ret = !x.ret;
+                            y.ret = !y.ret;
+                        }
+                        (x, y)
+                    });
+                    let (so, ro) = if lf {
+                        ((off + PITCH, off_l + PITCH), (off, off_l))
+                    } else {
+                        ((off, off_l), (off + PITCH, off_l + PITCH))
+                    };
+                    match &sp.feed {
+                        Some([la, lb]) if !la.is_empty() && !lb.is_empty() => {
+                            let (la, lb) = if swap { (lb, la) } else { (la, lb) };
+                            (
+                                build(*a, so, Some(la), ins.as_ref().map(|x| &x.0), right, lf),
+                                build(*b, ro, Some(lb), ins.as_ref().map(|x| &x.1), !right, !lf),
+                            )
+                        }
+                        _ => (
+                            along(*a, so, ins.as_ref().map(|x| &x.0), right, lf),
+                            along(*b, ro, ins.as_ref().map(|x| &x.1), !right, !lf),
+                        ),
                     }
                 };
-                let mut hugs = w.hug.clone();
-                hugs.sort_by_key(|h| h.1);
-                let mut k = 0usize;
-                for (r, i0, i1) in hugs {
-                    if i0 < k || i1 >= pts.len() {
+                let cost = |(p, q): &(Vec<DVec2>, Vec<DVec2>)| {
+                    let mut n = crossings(p, q);
+                    for (c, _) in sp.pieces() {
+                        n += crossings(p, c) + crossings(q, c);
+                    }
+                    n
+                };
+                let mut best = make(left_first, false, false);
+                let mut best_n = cost(&best);
+                let lanes = sp.feed.is_some();
+                for k in 1..8 {
+                    let (lf, sw, fl) = (left_first ^ (k & 1 == 1), k & 2 == 2, k & 4 == 4);
+                    if best_n == 0 || (host.is_some() && lf != left_first) || (sw && !lanes) {
                         continue;
                     }
-                    if i0 > k {
-                        stretch(&mut out, k, i0);
-                    }
-                    let m = passing
-                        .get(&r)
-                        .and_then(|v| v.iter().position(|o| *o == (e.id, j)))
-                        .unwrap_or(0);
-                    // the pair in the order it comes in: the pipe on the
-                    // wall's side of the bundle nearer the wall
-                    let wall_left = match (pts.get(i0), pts.get(i0 + 1), outlines.get(&r)) {
-                        (Some(p), Some(q), Some(o)) if p.distance(*q) > 1e-6 => {
-                            let u = (*q - *p).normalize_or_zero();
-                            !creabim_core::polygon::contains(o, (*p + *q) / 2.0 + u.perp() * 0.05)
-                        }
-                        _ => true,
-                    };
-                    let outer = if wall_left { mine_left } else { !mine_left };
-                    let _ = second;
-                    let depth = gap + (2 * m + usize::from(!outer)) as f64 * PITCH + PITCH / 2.0;
-                    match outlines.get(&r) {
-                        Some(o) => push(&mut out, inward(&pts[i0..=i1], depth, o)),
-                        None => push(&mut out, pts[i0..=i1].to_vec()),
-                    }
-                    k = i1;
-                }
-                if k + 1 < pts.len() {
-                    stretch(&mut out, k, pts.len() - 1);
-                } else if out.is_empty() {
-                    push(&mut out, pts.to_vec());
-                }
-                if let Some(l) = lane {
-                    // on into the lane where its line meets the pipe's,
-                    // not back to its start (no pipe over another)
-                    if !meet(&mut out, l) {
-                        push(&mut out, l.to_vec());
+                    let c = make(lf, sw, fl);
+                    let n = cost(&c);
+                    if n < best_n {
+                        best = c;
+                        best_n = n;
                     }
                 }
-                // in to the coil square through the gap its own rings leave
-                if let Some(c) = ins {
-                    if enter(&mut out, c) {
-                        return unspike(tidy(&out));
-                    }
+                if chosen.as_ref().is_none_or(|c| best_n < c.1) {
+                    chosen = Some((best, best_n, ci == 1));
                 }
-                unspike(tidy(&square(&out, end)))
-            };
-            let along =
-                |end: DVec2, d: (f64, f64), ins: Option<&CoilIn>, second: bool, ml: bool| {
-                    build(end, d, None, ins, second, ml)
-                };
-            // the return outermost on the side it peels off to, so that a
-            // spiral off it crosses no other pipe
-            let right = w.peel.1 < 0.0;
-            // into its lanes: the pipe whose lane it meets first on the
-            // side the lanes turn to (no pair crossed over itself)
-            let lane_left = match (&sp.feed, w.points.len()) {
-                (Some([la, lb]), n) if n >= 2 && la.len() >= 2 && lb.len() >= 2 => {
-                    let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
-                    let turn = u.perp_dot(la[1] - la[0]);
-                    let first_a = la[0].dot(u) < lb[0].dot(u);
-                    (turn.abs() > 1e-9).then_some((turn > 0.0) == first_a)
-                }
-                _ => None,
-            };
-            // the coil's way in (George 2026-11-29: the pipes flow on into
-            // it): along the wall it leaves towards, in its margin, the
-            // supply nearer the wall onto its first ring's corner, the
-            // return beside it out of the gap the rings leave there
-            let edge_w = u
-                .wall
-                .filter(|x| *x > 0.0)
-                .unwrap_or(creabim_core::underfloor::EDGE);
-            let ins = coil_in(sp, edge_w);
-            // a loop an unheated room's spiral is cut into keeps its
-            // return outermost on the side it peels off to
-            // (the side the unheated room's own way peels off to)
-            let host: Option<bool> = design.rooms.iter().find_map(|x| {
-                let (Some(h), Some(xw)) = (x.spiral.as_ref(), x.route.as_ref()) else {
-                    return None;
-                };
-                if x.on || h.host != e.id {
-                    return None;
-                }
-                // the loop the spiral is cut into, as below
-                let js = 0..loops.len();
-                let pick = if xw.peel.1 < 0.0 {
-                    js.max_by_key(|k| slot_of(e.id, *k))
-                } else {
-                    js.min_by_key(|k| slot_of(e.id, *k))
-                };
-                if pick != Some(j) {
-                    return None;
-                }
-                // the side of this way its doorway lies on, else its peel
-                let n = xw.points.len();
-                let o = (n >= 2).then(|| xw.points[n - 2])?;
-                let seg = w
-                    .points
-                    .windows(2)
-                    .filter(|s| s[0].distance(s[1]) > 1e-6)
-                    .min_by(|s, t| seg_dist(s[0], s[1], o).total_cmp(&seg_dist(t[0], t[1], o)));
-                Some(match seg {
-                    Some(s) => (s[1] - s[0]).perp_dot(o - s[0]) < 0.0,
-                    None => xw.peel.1 < 0.0,
-                })
-            });
-            let left_first = match (lane_left, &ins, w.points.len()) {
-                (Some(v), _, _) => v,
-                _ if host.is_some() => host.unwrap_or(right),
-                (None, Some((c, _)), n) if n >= 2 => {
-                    let u = (w.points[n - 1] - w.points[n - 2]).normalize_or_zero();
-                    u.perp_dot(-c.nw) > 0.0
-                }
-                _ => right,
-            };
-            // its place among the room's own pipes only
-            let off_l = {
-                let mut mine: Vec<usize> = (0..loops.len()).collect();
-                mine.sort_by_key(|k| slot_of(e.id, *k));
-                let m = mine.iter().position(|k| *k == j).unwrap_or(0);
-                ((2 * loops.len()) as f64 / 2.0 - 0.5 - (2 * m) as f64 - 1.0) * PITCH
-            };
-            // the pair laid each way it can be (which pipe on the left in
-            // the bundle, which lane each takes): the one crossing least,
-            // as worked out first when it is no worse (George 2026-11-29:
-            // no pipe may cross another)
-            let make = |lf: bool, swap: bool, fl: bool| {
-                let ins: Option<(CoilIn, CoilIn)> = ins.map(|(mut x, mut y)| {
-                    if fl {
-                        x.ret = !x.ret;
-                        y.ret = !y.ret;
-                    }
-                    (x, y)
-                });
-                let (so, ro) = if lf {
-                    ((off + PITCH, off_l + PITCH), (off, off_l))
-                } else {
-                    ((off, off_l), (off + PITCH, off_l + PITCH))
-                };
-                match &sp.feed {
-                    Some([la, lb]) if !la.is_empty() && !lb.is_empty() => {
-                        let (la, lb) = if swap { (lb, la) } else { (la, lb) };
-                        (
-                            build(*a, so, Some(la), ins.as_ref().map(|x| &x.0), right, lf),
-                            build(*b, ro, Some(lb), ins.as_ref().map(|x| &x.1), !right, !lf),
-                        )
-                    }
-                    _ => (
-                        along(*a, so, ins.as_ref().map(|x| &x.0), right, lf),
-                        along(*b, ro, ins.as_ref().map(|x| &x.1), !right, !lf),
-                    ),
-                }
-            };
-            let cost = |(p, q): &(Vec<DVec2>, Vec<DVec2>)| {
-                let mut n = crossings(p, q);
-                for (c, _) in sp.pieces() {
-                    n += crossings(p, c) + crossings(q, c);
-                }
-                n
-            };
-            let mut best = make(left_first, false, false);
-            let mut best_n = cost(&best);
-            let lanes = sp.feed.is_some();
-            for k in 1..8 {
-                let (lf, sw, fl) = (left_first ^ (k & 1 == 1), k & 2 == 2, k & 4 == 4);
-                if best_n == 0 || (host.is_some() && lf != left_first) || (sw && !lanes) {
-                    continue;
-                }
-                let c = make(lf, sw, fl);
-                let n = cost(&c);
-                if n < best_n {
-                    best = c;
-                    best_n = n;
+                if best_n == 0 {
+                    break;
                 }
             }
-            let (sup, ret) = best;
+            let Some((best, _, flipped)) = chosen else {
+                continue;
+            };
+            if flipped {
+                flips.push((e.id, j));
+            }
+            let (sup, ret) = (no_hook(best.0), no_hook(best.1));
             // into the manifold close together, at its outlets' pitch,
             // then spread out to the bundle's (George 2026-11-29)
             let (sup, ret) = (
@@ -1662,6 +1735,14 @@ fn build(
             laid(e.id, j, &sup, true, false);
             drawn.push((e.id, sup));
             rets.push((e.id, j, ret));
+        }
+    }
+    for (id, j) in flips {
+        let alt = alts.get(&id).and_then(|l| l.get(j)).cloned();
+        if let (Some(l), Some(x)) = (coils.get_mut(&id), alt) {
+            if let Some(slot) = l.get_mut(j) {
+                *slot = x;
+            }
         }
     }
     // the spirals off a loop's return into rooms with no loop of their

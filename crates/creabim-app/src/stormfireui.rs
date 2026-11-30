@@ -807,6 +807,35 @@ fn heat_body(
             num(r.pump_m, 2)
         ),
     );
+    // the heat source's own pump on its maker's curve (George
+    // 2026-11-30: HBT by the curve of the hydrobox HB-A100)
+    if let Some(p) = &r.source_pump {
+        let tr = crate::i18n::tr;
+        let v = match p.esp_kpa {
+            Some(esp) => format!(
+                "ESP {} kPa {} {} kPa – {} ({} {}, {})",
+                num(esp, 1),
+                if esp >= p.need_kpa { "≥" } else { "<" },
+                num(p.need_kpa, 1),
+                tr(if esp >= p.need_kpa {
+                    "sufficient"
+                } else {
+                    "insufficient: an extra pump or a hydraulic separator is needed"
+                }),
+                tr("curve"),
+                p.curve,
+                p.unit
+            ),
+            None => format!(
+                "{} ({} {}): {}",
+                p.unit,
+                tr("curve"),
+                p.curve,
+                tr("the flow is outside the maker's curve")
+            ),
+        };
+        row(ui, "Pump of the heat source", v);
+    }
     // the underfloor heating's manifolds: from its design (George
     // 2026-11-30)
     for m in &r.manifolds {

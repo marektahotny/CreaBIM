@@ -1498,3 +1498,85 @@ pub fn with_tank(size: u32, litres: u32) -> &'static WithTank {
             &WITH_TANK[1]
         })
 }
+
+/// The hydrobox's pump: available external static pressure, kPa, at the
+/// water flow, m³/h. Read off the curves "HB-A60(100)/CGN8-B2 hydronic
+/// performance" and "HB-A160/CGN8-B2 hydronic performance", Midea M
+/// thermal Arctic Split Engineering Data Book V13 (2026-01), p. 30, the
+/// points where the curve crosses or turns, to about 1 kPa.
+pub const ESP_A60_100: [(f64, f64); 10] = [
+    (0.38, 79.0),
+    (0.90, 83.5),
+    (1.01, 87.0),
+    (1.20, 85.0),
+    (1.39, 82.5),
+    (1.50, 78.5),
+    (1.80, 65.5),
+    (2.10, 52.5),
+    (2.40, 40.0),
+    (2.64, 29.5),
+];
+
+/// As [`ESP_A60_100`] for HB-A160.
+pub const ESP_A160: [(f64, f64); 9] = [
+    (0.50, 71.0),
+    (0.82, 75.5),
+    (0.98, 80.5),
+    (1.10, 79.5),
+    (1.50, 76.5),
+    (1.80, 73.0),
+    (1.90, 69.0),
+    (2.30, 56.5),
+    (2.88, 38.5),
+];
+
+/// The pump curve of an indoor unit of `kind` for the outdoor unit of
+/// `size` kW, and the hydrobox it is read for: the units with a tank by
+/// their hydrobox of the same output (George 2026-11-30: their pump is
+/// the same DC-inverter one of 9 m max. head, the data books give no
+/// curve of their own).
+pub fn esp_curve(
+    kind: super::heat::HeatKind,
+    size: u32,
+) -> Option<(&'static str, &'static [(f64, f64)])> {
+    use super::heat::HeatKind as K;
+    let big = arctic(size).size > 10;
+    match kind {
+        K::HpIndoorMidea | K::HpIndoorMideaTank190 | K::HpIndoorMideaTank240 => Some(if big {
+            ("HB-A160", &ESP_A160[..])
+        } else {
+            ("HB-A60/100", &ESP_A60_100[..])
+        }),
+        _ => None,
+    }
+}
+
+/// The available external static pressure at `q_m3h` on `curve`, kPa;
+/// none outside the flows the curve is drawn for.
+pub fn esp_at(curve: &[(f64, f64)], q_m3h: f64) -> Option<f64> {
+    curve.windows(2).find_map(|w| {
+        let ((q0, p0), (q1, p1)) = (w[0], w[1]);
+        (q_m3h >= q0 && q_m3h <= q1).then(|| p0 + (p1 - p0) * (q_m3h - q0) / (q1 - q0))
+    })
+}
+
+#[cfg(test)]
+mod esp_tests {
+    use super::*;
+
+    #[test]
+    fn the_pump_curve_reads_between_its_points_and_not_past_them() {
+        // the data book's curve at 1.2 m³/h, and HBT read on HB-A100's
+        let (name, c) =
+            esp_curve(crate::catalogue::heat::HeatKind::HpIndoorMideaTank190, 8).unwrap();
+        assert_eq!(name, "HB-A60/100");
+        assert!((esp_at(c, 1.2).unwrap() - 85.0).abs() < 1e-9);
+        assert!(esp_at(c, 3.0).is_none());
+        assert_eq!(
+            esp_curve(crate::catalogue::heat::HeatKind::HpIndoorMidea, 14)
+                .unwrap()
+                .0,
+            "HB-A160"
+        );
+    }
+}

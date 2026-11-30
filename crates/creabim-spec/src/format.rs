@@ -1000,6 +1000,7 @@ spec_enum! {
         TimberList = "timber_list",
         SteelList = "steel_list",
         KariList = "kari_list",
+        FloorBuildUps = "floor_build_ups",
     }
 }
 

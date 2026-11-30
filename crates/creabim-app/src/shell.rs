@@ -338,6 +338,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::TimberList => "timber-list",
         ScheduleCategory::SteelList => "steel-list",
         ScheduleCategory::KariList => "steel-list",
+        ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
         ScheduleCategory::BuildingFigures => "table-2",
@@ -875,17 +876,33 @@ impl CreaBimApp {
                         _ => None,
                     })
                     .collect();
-                self.views()
-                    .into_iter()
-                    .map(|(id, name, _)| {
+                // the sheet's part's views only, by kind, alphabetically
+                // (George 2026-11-30)
+                let (groups, part, others) = self.place_view_groups(sheet);
+                let mut items = vec![];
+                if part.is_some() {
+                    items.push(
+                        Item::new("placeview.all:", "Show every part's views")
+                            .checked(crate::app::PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed))
+                            .keep_open(),
+                    );
+                    items.push(Item::Separator);
+                }
+                for (g, rows) in groups {
+                    items.push(Item::Header(g.title().into()));
+                    for (id, name) in rows {
                         let label = if placed.contains(&id) {
                             format!("{name} (placed)")
                         } else {
                             name
                         };
-                        Item::new(format!("place:{}", id.0), label)
-                    })
-                    .collect()
+                        items.push(Item::new(format!("place:{}", id.0), label));
+                    }
+                }
+                if others {
+                    items.push(Item::Header("Views of other parts are hidden.".into()));
+                }
+                items
             }
             "context" => {
                 let n = self.selection.len();
@@ -2098,6 +2115,10 @@ impl CreaBimApp {
                 if let Some(v) = by_uuid(self) {
                     self.active_view = Some(v);
                 }
+            }
+            "placeview.all" => {
+                let on = crate::app::PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed);
+                crate::app::PLACE_ALL.store(!on, std::sync::atomic::Ordering::Relaxed);
             }
             "place" => {
                 if let (Some(view), Some(sheet)) = (
@@ -4647,7 +4668,7 @@ impl CreaBimApp {
                 },
             })
         };
-        // views by kind, plans in their levels' order; drag a row to move it
+        // views by kind, alphabetically; drag a row to move it
         let mut out: Vec<Value> = crate::browser::view_groups(model)
             .into_iter()
             .map(|(g, ids)| {
@@ -4670,16 +4691,13 @@ impl CreaBimApp {
                     acts.push(json!({
                         "id": format!("browser.sort:{}", g.key()),
                         "icon": "sort-by-level",
-                        "hint": match g {
-                            crate::browser::ViewGroup::Plans => "Sort by level: put the plans back in the order of their levels, lowest first".to_string(),
-                            _ => format!("{}: undo the order you dragged them into", g.auto_label()),
-                        },
+                        "hint": format!("{}: undo the order you dragged them into", g.auto_label()),
                     }));
                 }
                 json!({
                     "key": g.key(), "title": g.title(), "icon": icon, "open": true,
                     "rows": rows, "acts": acts, "sortable": true,
-                    "note": if manual { "Your order" } else if g == crate::browser::ViewGroup::Plans { "By level" } else { "" },
+                    "note": if manual { "Your order" } else { "" },
                 })
             })
             .collect();

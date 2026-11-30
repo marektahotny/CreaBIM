@@ -155,8 +155,9 @@ fn a_radiator_reads_its_kind_size_and_valves() {
     doc.commit(tx).unwrap();
     let (text, _) = tag_text(doc.model(), rid);
     // the office's sample (George 2026-11-29): the type code, then each
-    // valve's type/DN/presetting, wide open written without one
-    assert_eq!(text, "KLCM/122/50\nTS-90-V/10/1,0\nRL-5/10", "{text}");
+    // valve's type/DN/presetting, wide open written without one, the
+    // valves side by side (George 2026-11-30)
+    assert_eq!(text, "KLCM/122/50\nTS-90-V/10/1,0  RL-5/10", "{text}");
     // the legend explains them
     let legend = creabim_geom::serviceslegend::equipment(doc.model(), None);
     assert!(legend.iter().any(|r| r.0 == "KLCM/122/50"), "{legend:?}");

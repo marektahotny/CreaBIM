@@ -117,6 +117,77 @@ const PARTS: [(&str, &str); 12] = [
     ("E00_", "E Annexes"),
 ];
 
+/// The code of the part a sheet numbered `number` is in: "C", "ASR",
+/// "VYK"…
+pub fn part_code(number: &str) -> Option<&'static str> {
+    let (i, _) = part_order(number)?;
+    Some(PARTS[i].0.trim_matches('_').trim_end_matches("00"))
+}
+
+/// The part of the documentation a view belongs to (George 2026-11-30:
+/// placing views on a sheet of ASR lists only ASR's): the part of a sheet
+/// it is on already, else its trade's, its list's, and the architecture's
+/// for the rest; none for a coordination drawing of every trade.
+pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
+    use creabim_core::viewmodes::{DisplayMode, Trade};
+    use ScheduleCategory as S;
+    let on_sheet = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.view == view => {
+            match model.get(vp.sheet).map(|s| &s.kind) {
+                Some(ElementKind::Sheet(s)) => part_code(&s.number),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    if on_sheet.is_some() {
+        return on_sheet;
+    }
+    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+        return None;
+    };
+    // the site plan and its legend: the site drawings; the structural
+    // drawings: the structure
+    if v.graphics.range.is_site() || v.site_legend {
+        return Some("C");
+    }
+    if v.structural {
+        return Some("STA");
+    }
+    if let Some(t) = v.trade {
+        return Some(match t {
+            Trade::Plumbing => "ZTI",
+            Trade::Heating => "VYK",
+            Trade::Ventilation => "VZT",
+            Trade::MedGas => "MPL",
+            Trade::Electrical => "ELI",
+        });
+    }
+    if let ViewKind::Schedule { category, .. } = &v.kind {
+        return match category {
+            S::Structure
+            | S::LintelList
+            | S::LintelPositions
+            | S::RingBeamList
+            | S::TimberList
+            | S::SteelList
+            | S::KariList => Some("STA"),
+            S::DrainSections | S::WaterAxonometry => Some("ZTI"),
+            S::HeaterList | S::FloorBuildUps => Some("VYK"),
+            S::VentilationHrv => Some("VZT"),
+            S::ElectricalList | S::BoardDiagram => Some("ELI"),
+            S::Identification => Some("C"),
+            S::Documents => Some("A"),
+            S::ServicesLegend | S::PipeList => None,
+            _ => Some("ASR"),
+        };
+    }
+    match DisplayMode::of(v) {
+        DisplayMode::Services => None,
+        _ => Some("ASR"),
+    }
+}
+
 /// The file a sheet of the set numbered `number` is exported to, as annex
 /// 24 names it: `prefix` (the construction's ID, the stage, the building
 /// in its group and its code) before the sheet's number. None for a
@@ -870,6 +941,11 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 tr("Heaters and their fittings"),
                 &[d],
             );
+        }
+        // the floor build-ups under the underfloor heating, to go on its
+        // plan's sheet as the sample has them (George 2026-11-30)
+        if trade == Trade::Heating && !crate::floorbuildup::build_ups(&b.m).is_empty() {
+            schedule(&mut b, ScheduleCategory::FloorBuildUps, "Floor build-up");
         }
         // the ventilation with heat recovery: its priced take-off
         if trade == Trade::Ventilation
