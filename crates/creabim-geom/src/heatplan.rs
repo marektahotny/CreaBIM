@@ -187,6 +187,34 @@ fn seg_dist(a: DVec2, b: DVec2, p: DVec2) -> f64 {
 /// The way without a short step back the way it came (where two offsets
 /// meet at a corner): the step before it and the one after it meet
 /// where their lines cross instead.
+/// A lead that runs past its end and hooks back onto it (George
+/// 2026-11-30, 1.08: "preco to nejde do L") turned at its end's height
+/// instead: straight on, then square onto it.
+fn no_hook(mut pts: Vec<DVec2>) -> Vec<DVec2> {
+    let n = pts.len();
+    if n < 4 {
+        return pts;
+    }
+    let (a, b, c, e) = (pts[n - 4], pts[n - 3], pts[n - 2], pts[n - 1]);
+    let (ab, ce) = (b - a, e - c);
+    if ab.length() < 1e-9 || ce.length() < 1e-9 {
+        return pts;
+    }
+    let u = ab.normalize();
+    if u.dot(ce.normalize()) > -0.9 {
+        return pts;
+    }
+    let along = (e - a).dot(u);
+    if along <= 1e-6 || along >= ab.length() - 1e-9 {
+        return pts;
+    }
+    let f = a + u * along;
+    pts.truncate(n - 3);
+    pts.push(f);
+    pts.push(e);
+    pts
+}
+
 fn unspike(mut pts: Vec<DVec2>) -> Vec<DVec2> {
     let mut i = 1;
     while i + 2 < pts.len() {
@@ -1654,7 +1682,7 @@ fn build(
             if flipped {
                 flips.push((e.id, j));
             }
-            let (sup, ret) = best;
+            let (sup, ret) = (no_hook(best.0), no_hook(best.1));
             // into the manifold close together, at its outlets' pitch,
             // then spread out to the bundle's (George 2026-11-29)
             let (sup, ret) = (
