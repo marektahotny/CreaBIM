@@ -3326,6 +3326,31 @@ fn show_pane(
             }
         }
     }
+    // the Pipe tool over a riser: which of its points a click takes,
+    // before the click (George 2026-11-30)
+    if let (Tool::Pipe, PaneKind::Plan { level }, Some(b)) = (tool, kind, hover_world) {
+        if let Some(text) = crate::pipesui::hover_text(
+            doc.model(),
+            level,
+            b,
+            &state.members.pipe,
+            state.pending.is_some(),
+        ) {
+            let at = xf.to_screen(b);
+            let font = egui::FontId::proportional(12.0);
+            let galley = painter.layout_no_wrap(text, font, egui::Color32::BLACK);
+            let mut pos = at + Vec2::new(14.0, -22.0 - galley.size().y);
+            // kept inside the pane: left of the pointer by its right edge
+            let clip = painter.clip_rect();
+            if pos.x + galley.size().x + 4.0 > clip.right() {
+                pos.x = at.x - 14.0 - galley.size().x;
+            }
+            pos.y = pos.y.max(clip.top() + 4.0);
+            let back = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
+            painter.rect_filled(back, 3.0, egui::Color32::from_rgb(255, 244, 200));
+            painter.galley(pos, galley, egui::Color32::BLACK);
+        }
+    }
     // a sweep traced: its band (the profile's width either side of the
     // path) as a ghost, and its section at the pointer, so a wrong profile
     // shows at once (MU37)

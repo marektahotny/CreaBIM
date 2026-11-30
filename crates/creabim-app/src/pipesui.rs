@@ -680,6 +680,52 @@ mod tests {
     }
 }
 
+/// Which point of a vertical pipe (a riser, a drop) a click on it in
+/// plan takes, where both its ends fall on one point (George 2026-11-30).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RiserPick {
+    /// At the height the run is at (or the bar's, starting): a tee there
+    /// when it lies within the riser, else its nearer end.
+    #[default]
+    Auto,
+    /// Its bottom end: on into the floor from there.
+    Bottom,
+    /// Its top end.
+    Top,
+}
+
+impl RiserPick {
+    pub const ALL: [RiserPick; 3] = [RiserPick::Auto, RiserPick::Bottom, RiserPick::Top];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            RiserPick::Auto => "auto",
+            RiserPick::Bottom => "bottom",
+            RiserPick::Top => "top",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RiserPick::Auto => "At the run's height",
+            RiserPick::Bottom => "Bottom end",
+            RiserPick::Top => "Top end",
+        }
+    }
+
+    /// The point of a riser from `lo` to `hi` (heights) this takes for a
+    /// run at `z`, and whether it is in the riser's middle (a tee).
+    pub fn height(self, lo: f64, hi: f64, z: f64) -> (f64, bool) {
+        match self {
+            RiserPick::Bottom => (lo, false),
+            RiserPick::Top => (hi, false),
+            RiserPick::Auto if z > lo + 0.01 && z < hi - 0.01 => (z, true),
+            RiserPick::Auto if (z - lo).abs() <= (z - hi).abs() => (lo, false),
+            RiserPick::Auto => (hi, false),
+        }
+    }
+}
+
 /// What the Pipe tool draws next, set in its bar.
 #[derive(Clone, Debug)]
 pub struct PipeDraft {
@@ -704,6 +750,8 @@ pub struct PipeDraft {
     /// How much a drain falls along its run, per cent; nothing for the
     /// systems under pressure.
     pub slope_pct: f64,
+    /// Which point of a riser a click on it takes.
+    pub riser_pick: RiserPick,
 }
 
 impl Default for PipeDraft {
@@ -725,6 +773,7 @@ impl PipeDraft {
             terminal_start: true,
             terminal_at: None,
             slope_pct: s.slope_pct,
+            riser_pick: RiserPick::Auto,
         }
     }
 
@@ -896,6 +945,7 @@ pub struct PipeNode {
 /// reach first, else the nearest point of an axis. Of ends one over the
 /// other (a riser's) the one nearest the height `z`. Only pipes of
 /// `system`, where one is given.
+#[cfg(test)]
 pub fn pipe_node_at(
     model: &creabim_core::Model,
     level: ElementId,
@@ -903,6 +953,40 @@ pub fn pipe_node_at(
     z: f64,
     system: Option<&str>,
 ) -> Option<PipeNode> {
+    pipe_node_picking(model, level, p, z, system, RiserPick::Auto)
+}
+
+/// [`pipe_node_at`], a vertical pipe within reach taking the point `pick`
+/// says: in plan both its ends and every point between are one point,
+/// so the riser itself goes first there, at the height picked (a tee in
+/// its middle, its bottom to go on into the floor), before the ends of
+/// the pipes joined to it (George 2026-11-30).
+pub fn pipe_node_picking(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    z: f64,
+    system: Option<&str>,
+    pick: RiserPick,
+) -> Option<PipeNode> {
+    // the riser's stack, its pieces one over another taken as one
+    let riser = stack_at(model, level, p, system).map(|st| {
+        let (h, _) = pick.height(st.lo, st.hi, z);
+        let piece = st
+            .pieces
+            .iter()
+            .find(|q| h >= q.start.z.min(q.end.z) - 1e-6 && h <= q.start.z.max(q.end.z) + 1e-6)
+            .unwrap_or(&st.pieces[0]);
+        (
+            st.at.distance(p),
+            PipeNode {
+                at: st.at.extend(h),
+                system: piece.system.clone(),
+                pipe_type: piece.pipe_type.clone(),
+                nominal_mm: piece.nominal_mm,
+            },
+        )
+    });
     let mut best: Option<(bool, f64, PipeNode)> = None;
     for e in model.iter() {
         let ElementKind::Pipe(q) = &e.kind else {
@@ -917,6 +1001,10 @@ pub fn pipe_node_at(
             pipe_type: q.pipe_type.clone(),
             nominal_mm: q.nominal_mm,
         };
+        let (a, b) = (q.start.truncate(), q.end.truncate());
+        if a.distance(b) < 1e-6 {
+            continue;
+        }
         let mut offer = |end: bool, d: f64, at: DVec3| {
             if d > PIPE_REACH {
                 return;
@@ -930,20 +1018,141 @@ pub fn pipe_node_at(
         for at in [q.start, q.end] {
             offer(true, at.truncate().distance(p), at);
         }
-        let (a, b) = (q.start.truncate(), q.end.truncate());
         let run = b - a;
         let len2 = run.length_squared();
-        if len2 < 1e-9 {
-            // a riser: the height asked for, within it
-            let (lo, hi) = (q.start.z.min(q.end.z), q.start.z.max(q.end.z));
-            offer(false, a.distance(p), a.extend(z.clamp(lo, hi)));
-            continue;
-        }
         let t = ((p - a).dot(run) / len2).clamp(0.0, 1.0);
         let on = q.start + (q.end - q.start) * t;
         offer(false, on.truncate().distance(p), on);
     }
-    best.map(|b| b.2)
+    // the riser, unless another pipe's point is plainly nearer in plan
+    match (riser, best) {
+        (Some(r), Some(b)) if b.1 < r.0 - 0.01 => Some(b.2),
+        (Some(r), _) => Some(r.1),
+        (None, b) => b.map(|b| b.2),
+    }
+}
+
+/// The pipe a run started at `p` goes on from: one of the system set
+/// first, else one of another system of the same trade. Never another
+/// trade's: a water run begun by a heating pipe hidden in the plumbing
+/// plan turned into heating and vanished from that plan (George
+/// 2026-11-30).
+fn start_node(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> Option<PipeNode> {
+    let trade = |kind: SystemKind| creabim_core::viewmodes::Trade::of_system(kind);
+    pipe_node_picking(
+        model,
+        level,
+        p,
+        draft.height,
+        Some(&draft.system),
+        draft.riser_pick,
+    )
+    .or_else(|| {
+        pipe_node_picking(model, level, p, draft.height, None, draft.riser_pick).filter(|n| {
+            creabim_core::mep::system(&n.system)
+                .is_some_and(|s| trade(s.kind) == trade(draft.kind()))
+        })
+    })
+}
+
+/// Is a riser's end picked in the bar (not "at the run's height") and a
+/// riser under the click? Then the riser is taken, not a fixture's
+/// connection at its top.
+fn picked_riser(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> bool {
+    draft.riser_pick != RiserPick::Auto && stack_at(model, level, p, None).is_some()
+}
+
+/// The vertical pipes standing on one point in plan, one over another.
+pub struct Stack<'a> {
+    pub at: DVec2,
+    pub lo: f64,
+    pub hi: f64,
+    pub pieces: Vec<&'a Pipe>,
+}
+
+/// The vertical pipes of `level` nearest `p` in plan within reach (of
+/// `system`, where one is given), as one stack from its lowest end to
+/// its highest.
+pub fn stack_at<'a>(
+    model: &'a creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    system: Option<&str>,
+) -> Option<Stack<'a>> {
+    let upright: Vec<&Pipe> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(q)
+                if q.level == level
+                    && system.is_none_or(|s| s == q.system)
+                    && q.start.truncate().distance(q.end.truncate()) < 1e-6
+                    && q.start.truncate().distance(p) <= PIPE_REACH =>
+            {
+                Some(q)
+            }
+            _ => None,
+        })
+        .collect();
+    let at = upright
+        .iter()
+        .map(|q| q.start.truncate())
+        .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))?;
+    let pieces: Vec<&Pipe> = upright
+        .into_iter()
+        .filter(|q| q.start.truncate().distance(at) < 0.002)
+        .collect();
+    let lo = pieces
+        .iter()
+        .map(|q| q.start.z.min(q.end.z))
+        .fold(f64::MAX, f64::min);
+    let hi = pieces
+        .iter()
+        .map(|q| q.start.z.max(q.end.z))
+        .fold(f64::MIN, f64::max);
+    Some(Stack { at, lo, hi, pieces })
+}
+
+/// What the Pipe tool shows by the pointer over a riser: the riser's
+/// heights and the point a click takes on it, before the click
+/// (George 2026-11-30): "Stúpačka Z -0,250 … 1,900 → dole Z -0,250".
+pub fn hover_text(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+    drawing: bool,
+) -> Option<String> {
+    let system = drawing.then_some(draft.system.as_str());
+    let st = stack_at(model, level, p, system)?;
+    let (lo, hi) = (st.lo, st.hi);
+    let z = if drawing { draft.z_now() } else { draft.height };
+    let (h, tee) = draft.riser_pick.height(lo, hi, z);
+    let num = |v: f64| crate::i18n::num(v, 3);
+    let what = if tee {
+        crate::i18n::tr("tee at")
+    } else if (h - lo).abs() < 1e-6 {
+        crate::i18n::tr("bottom end")
+    } else {
+        crate::i18n::tr("top end")
+    };
+    Some(format!(
+        "{} Z {} … {}:  {} Z {}",
+        crate::i18n::tr("Riser"),
+        num(lo),
+        num(hi),
+        what,
+        num(h)
+    ))
 }
 
 /// Splits the pipe of `level` whose axis passes through `at` (not at its
@@ -1038,10 +1247,20 @@ pub fn click(
             draft.height_set = false;
             draft.terminal_at = None;
             let mut p = p;
+            // a connector only clicked on its fixture gives way to a pipe
+            // the click is on
+            // and to a riser's end picked in the bar
+            let conn = conn.filter(|c| {
+                (c.at.truncate().distance(p) <= CONNECTOR_REACH
+                    || start_node(doc.model(), level, p, draft).is_none())
+                    && !picked_riser(doc.model(), level, p, draft)
+            });
             if let Some(c) = conn {
                 if let Some(def) = creabim_core::mep::system(c.kind.code()) {
                     if draft.system != def.code {
+                        let pick = draft.riser_pick;
                         *draft = PipeDraft::for_system(def);
+                        draft.riser_pick = pick;
                     }
                 }
                 draft.last_z = Some(c.at.z);
@@ -1050,11 +1269,13 @@ pub fn click(
                     draft.nominal_mm = c.dn;
                 }
                 p = c.at.truncate();
-            } else if let Some(n) = pipe_node_at(doc.model(), level, p, draft.height, None) {
+            } else if let Some(n) = start_node(doc.model(), level, p, draft) {
                 // going on from a pipe: as it is, at its height
                 if draft.system != n.system {
                     if let Some(def) = creabim_core::mep::system(&n.system) {
+                        let pick = draft.riser_pick;
                         *draft = PipeDraft::for_system(def);
+                        draft.riser_pick = pick;
                     }
                 }
                 draft.pipe_type = n.pipe_type.clone();
@@ -1071,6 +1292,11 @@ pub fn click(
                 draft.last_z = Some(z);
                 draft.height_set = true;
                 draft.terminal_at = Some(p);
+            }
+            // started on nothing: at the height set, so a height changed
+            // now rises or drops right here first
+            if draft.last_z.is_none() {
+                draft.last_z = Some(draft.height);
             }
             state.pending = Some(p);
             state.status = Some(format!(
@@ -1120,14 +1346,29 @@ pub fn click(
                 state.status = Some(format!("Z {} m", crate::i18n::num(draft.z_now(), 3)));
                 return doc.commit(tx);
             }
-            let conn = conn.filter(|c| c.kind.code() == draft.system);
+            let node = pipe_node_picking(
+                doc.model(),
+                level,
+                p,
+                draft.z_now(),
+                Some(&draft.system),
+                draft.riser_pick,
+            )
+            .map(|n| n.at)
+            .filter(|at| at.truncate().distance(a) > 0.01);
+            // a connector only clicked on its fixture, not at it, gives way
+            // to a pipe the click is on: a drop under a basin joined to the
+            // pipe in the floor under it must not climb back to the basin
+            // (George 2026-11-30)
+            let conn = conn.filter(|c| {
+                c.kind.code() == draft.system
+                    && (c.at.truncate().distance(p) <= CONNECTOR_REACH || node.is_none())
+                    && c.at.truncate().distance(a) > 0.01
+                    && !picked_riser(doc.model(), level, p, draft)
+            });
             // what the run ends on: a connector, else a pipe of its system
             // (not the pipe it has just come from)
-            let join: Option<DVec3> = conn.map(|c| c.at).or_else(|| {
-                pipe_node_at(doc.model(), level, p, draft.z_now(), Some(&draft.system))
-                    .map(|n| n.at)
-                    .filter(|at| at.truncate().distance(a) > 0.01)
-            });
+            let join: Option<DVec3> = conn.map(|c| c.at).or(node);
             let b = join.map_or(p, |at| at.truncate());
             let pipe = draft.pipe(level, a, b);
             // started or ended on the middle of a pipe: that pipe is
@@ -1250,6 +1491,11 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "unit": "m", "step": 0.05, "min": -5.0, "max": 20.0,
             "hint": "Height of the pipe's axis above the floor (Z): where the run is now, also after it caught a connection's height. Changed while a run is drawn, the next click rises or drops to it where the run is; a click on the same point draws the riser alone",
         }),
+        json!({
+            "kind": "menu", "key": "pipe.riser", "label": "On a riser",
+            "value": crate::i18n::tr(draft.riser_pick.name()),
+            "hint": "Which point of a vertical pipe a click on it takes in plan, where its top and bottom are one point: at the run's height (a tee in its middle), its bottom end (to go on into the floor) or its top end. The height it takes is shown by the pointer",
+        }),
     ];
     if draft.is_air() {
         out.push(json!({
@@ -1305,6 +1551,16 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
                     .collect()
             })
             .unwrap_or_default(),
+        "pipe.riser" => RiserPick::ALL
+            .iter()
+            .map(|r| {
+                (
+                    format!("pipe.riser:{}", r.code()),
+                    crate::i18n::tr(r.name()),
+                    *r == draft.riser_pick,
+                )
+            })
+            .collect(),
         _ => return None,
     })
 }
@@ -1315,10 +1571,11 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
     match head {
         "pipe" | "pipe.system" => {
             if let Some(s) = creabim_core::mep::system(arg) {
-                let (height, slope) = (draft.height, draft.slope_pct);
+                let (height, slope, pick) = (draft.height, draft.slope_pct, draft.riser_pick);
                 let same = draft.system == s.code;
                 let keep_height = head == "pipe.system" && s.kind == draft.kind();
                 *draft = PipeDraft::for_system(s);
+                draft.riser_pick = pick;
                 if keep_height {
                     draft.height = height;
                 }
@@ -1344,6 +1601,13 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
             if let Ok(v) = arg.parse::<f64>() {
                 draft.nominal_mm = v;
             }
+        }
+        // the run being drawn goes on as it is
+        "pipe.riser" => {
+            if let Some(r) = RiserPick::ALL.iter().find(|r| r.code() == arg) {
+                draft.riser_pick = *r;
+            }
+            return true;
         }
         _ => return false,
     }
@@ -1620,5 +1884,70 @@ mod tool_tests {
             "{rise:?}"
         );
         assert!((rise.end - DVec3::new(2.03, 1.0, 2.5)).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_riser_takes_a_tee_at_the_runs_height_or_the_end_picked() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        assert!(action(&mut state.members.pipe, "pipe", "SV"));
+        // a riser from the floor's inside (-0,25) up to 1,9
+        state.members.pipe.height = -0.25;
+        click(&mut doc, level, DVec2::new(3.0, 2.0), &mut state, &mut sel).unwrap();
+        crate::memberstool::set_option(&mut state, "member.pipe_height", 1.9);
+        click(&mut doc, level, DVec2::new(3.0, 2.0), &mut state, &mut sel).unwrap();
+        state.cancel();
+        let risers = |doc: &Document| {
+            doc.model()
+                .iter()
+                .filter(|e| matches!(&e.kind, ElementKind::Pipe(p) if p.is_vertical()))
+                .count()
+        };
+        assert_eq!(risers(&doc), 1);
+
+        // a run at 1,2 ended on it: a tee there, the riser split in two
+        state.members.pipe.height = 1.2;
+        click(&mut doc, level, DVec2::new(1.0, 2.0), &mut state, &mut sel).unwrap();
+        click(
+            &mut doc,
+            level,
+            DVec2::new(3.02, 2.03),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_none(), "joined: the run ends");
+        assert_eq!(risers(&doc), 2, "split at the tee, no riser added");
+        let hz = doc.model().iter().find_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if !p.is_vertical() && p.start.x == 1.0 => Some(p.clone()),
+            _ => None,
+        });
+        assert!((hz.unwrap().end - DVec3::new(3.0, 2.0, 1.2)).length() < 1e-9);
+
+        // started on it with "bottom end": on from -0,25 into the floor
+        action(&mut state.members.pipe, "pipe.riser", "bottom");
+        state.members.pipe.height = 1.2;
+        let text = hover_text(
+            doc.model(),
+            level,
+            DVec2::new(3.0, 2.0),
+            &state.members.pipe,
+            false,
+        );
+        let text = text.unwrap();
+        assert!(
+            text.ends_with("-0,250") || text.ends_with("-0.250"),
+            "{text}"
+        );
+        click(&mut doc, level, DVec2::new(3.01, 2.0), &mut state, &mut sel).unwrap();
+        assert_eq!(state.members.pipe.z_now(), -0.25);
+        // and "top end": from 1,9
+        state.cancel();
+        action(&mut state.members.pipe, "pipe.riser", "top");
+        click(&mut doc, level, DVec2::new(3.01, 2.0), &mut state, &mut sel).unwrap();
+        assert_eq!(state.members.pipe.z_now(), 1.9);
     }
 }

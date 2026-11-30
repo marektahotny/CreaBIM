@@ -9494,5 +9494,13 @@
  "As one faces the manifold": "Při pohledu zepředu na rozdělovač",
  "supply and return": "přívod a zpátečka",
  "on the right, as one faces it": "vpravo (při pohledu zepředu)",
- "on the left, as one faces it": "vlevo (při pohledu zepředu)"
+ "on the left, as one faces it": "vlevo (při pohledu zepředu)",
+ "On a riser": "Na stoupačce",
+ "At the run's height": "Ve výšce trasy",
+ "Bottom end": "Spodní konec",
+ "Top end": "Horní konec",
+ "tee at": "odbočka v",
+ "bottom end": "spodní konec",
+ "top end": "horní konec",
+ "Which point of a vertical pipe a click on it takes in plan, where its top and bottom are one point: at the run's height (a tee in its middle), its bottom end (to go on into the floor) or its top end. The height it takes is shown by the pointer": "Který bod svislého potrubí se v půdorysu chytí kliknutím (horní a dolní konec jsou tam v jednom bodě): ve výšce trasy (odbočka v jeho středu), jeho spodní konec (pokračování do podlahy) nebo horní konec. Výška, která se chytí, je napsaná u kurzoru"
 }

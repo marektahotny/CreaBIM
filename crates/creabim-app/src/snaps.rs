@@ -1008,9 +1008,12 @@ impl Snapper {
         let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
             return;
         };
+        // only what the view shows: a plumbing plan catches no heating
+        // pipe it hides (George 2026-11-30)
+        let trade = v.trade.filter(|_| !v.coordination);
         for e in model.iter() {
             if let creabim_core::ElementKind::Pipe(p) = &e.kind {
-                if p.level != level {
+                if p.level != level || trade.is_some_and(|t| !t.shows(p.kind())) {
                     continue;
                 }
                 let (a, b) = (p.start.truncate().extend(0.0), p.end.truncate().extend(0.0));

@@ -260,7 +260,7 @@ impl CreaBimApp {
             self.plan.tool = crate::planview::Tool::Pipe;
             self.plan.cancel();
             self.open_trade_plan();
-        } else {
+        } else if head != "pipe.riser" {
             // a run goes on in what was picked from its next point
             self.plan.pending = None;
         }

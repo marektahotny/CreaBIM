@@ -91,6 +91,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
     for level in levels {
         // the manifold's supply and return bars, over the storey
         let mut bars: Option<(f64, f64)> = None;
+        let mut manifold = glam::DVec2::ZERO;
         for e in model.iter() {
             let ElementKind::Object(o) = &e.kind else {
                 continue;
@@ -102,6 +103,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
             let z = |code: &str| cs.iter().find(|c| c.kind.code() == code).map(|c| c.at.z);
             if let (Some(s), Some(r)) = (z("UKP"), z("UKS")) {
                 bars = Some((s, r));
+                manifold = o.position;
                 break;
             }
         }
@@ -122,7 +124,8 @@ fn lay_now(model: &Model) -> Vec<Element> {
         let rooms: HashMap<ElementId, &floorheat::RoomDesign> =
             design.rooms.iter().map(|r| (r.id, r)).collect();
         let mut counts: HashMap<(ElementId, usize, bool, bool), usize> = HashMap::new();
-        for run in heatplan::runs(model, level) {
+        let all = heatplan::runs(model, level);
+        for run in all.iter() {
             if run.pts.len() < 2 {
                 continue;
             }
@@ -187,7 +190,12 @@ fn lay_now(model: &Model) -> Vec<Element> {
                 top - above + r
             };
             let mut path: Vec<DVec3> = vec![];
-            if let Some((s, rr)) = bars {
+            // up to the manifold's bars only where the run leaves the
+            // manifold; one that starts at a doorway (a room heated off a
+            // return, a spur) begins in the floor: no riser there
+            // (George 2026-11-30: pipes stood up out of the floor)
+            let at_manifold = at.distance(manifold) < 1.0;
+            if let (Some((s, rr)), true) = (bars, at_manifold) {
                 let bz = if run.supply { s } else { rr };
                 path.push(at.extend(bz));
             }
