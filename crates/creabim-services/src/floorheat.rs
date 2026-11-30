@@ -729,10 +729,13 @@ pub struct Pass {
 }
 
 /// The ring `inset` in from the walls of the field `o`, closed, with
-/// `extra` m more of pipe folded in as narrow meanders `t` wide from its
-/// side farthest from `from` (where the pipes come in): each a U in and
-/// back out, `t` apart, no deeper than leaves `t` to the ring across.
-/// None when the ring isn't there or the meanders can't take `extra`.
+/// `extra` m more of pipe folded in as narrow meanders `t` wide from one
+/// of its sides, the farthest from `from` (where the pipes come in) that
+/// takes them: each a U in and back out, `t` apart, all as deep, kept `t`
+/// off every other side of the ring, so that in a room with a notch or a
+/// hole cut out of it no meander runs into or across the ring (George
+/// 2026-11-30: never a crossing). None when the ring isn't there or no
+/// side's meanders can take `extra`.
 pub fn meander_ring(
     o: &[glam::DVec2],
     inset: f64,
@@ -749,66 +752,124 @@ pub fn meander_ring(
     if extra <= 1e-6 {
         return Some(ring);
     }
-    // the side farthest from the way in, of those long enough
-    let k = (0..n)
+    let mid = |i: usize| (ring[i] + ring[(i + 1) % n]) / 2.0;
+    // the sides long enough, the farthest from the way in first
+    let mut sides: Vec<usize> = (0..n)
         .filter(|&i| ring[i].distance(ring[(i + 1) % n]) >= 3.0 * t)
-        .max_by(|&a, &b| {
-            let m = |i: usize| (ring[i] + ring[(i + 1) % n]) / 2.0;
-            m(a).distance(from).total_cmp(&m(b).distance(from))
-        })?;
-    let (a, b) = (ring[k], ring[(k + 1) % n]);
-    let len = a.distance(b);
-    let u = (b - a) / len;
-    let mid = (a + b) / 2.0;
-    let mut nrm = u.perp();
-    if !polygon::contains(&ring, mid + nrm * 0.01) {
-        nrm = -nrm;
-    }
-    // how deep: to the ring across, less a spacing
-    let mut reach = f64::MAX;
-    for j in 0..n {
-        if j == k {
-            continue;
+        .collect();
+    sides.sort_by(|&a, &b| mid(b).distance(from).total_cmp(&mid(a).distance(from)));
+    for k in sides {
+        let (a, b) = (ring[k], ring[(k + 1) % n]);
+        let len = a.distance(b);
+        let u = (b - a) / len;
+        let mut nrm = u.perp();
+        if !polygon::contains(&ring, mid(k) + nrm * 0.01) {
+            nrm = -nrm;
         }
-        let (c, d) = (ring[j], ring[(j + 1) % n]);
-        // the ray mid + s·nrm against the side c–d
-        let e = d - c;
-        let den = nrm.perp_dot(e);
-        if den.abs() < 1e-12 {
-            continue;
-        }
-        let s = (c - mid).perp_dot(e) / den;
-        let r = (c - mid).perp_dot(nrm) / den;
-        if s > 1e-6 && (-1e-9..=1.0 + 1e-9).contains(&r) {
-            reach = reach.min(s);
-        }
-    }
-    let deep = reach - t;
-    if !deep.is_finite() || deep <= t {
-        return None;
-    }
-    // as few meanders as take it, each a U t wide, t apart along the side
-    let fit = ((len - 2.0 * t + t) / (2.0 * t)).floor() as usize;
-    let count = (extra / (2.0 * deep)).ceil().max(1.0) as usize;
-    if count > fit {
-        return None;
-    }
-    let h = extra / (2.0 * count as f64);
-    let span = count as f64 * t + (count as f64 - 1.0) * t;
-    let start = len / 2.0 - span / 2.0;
-    let mut pts: Vec<DVec2> = vec![];
-    for (i, p) in ring.iter().enumerate() {
-        pts.push(*p);
-        if i == k {
-            for f in 0..count {
-                let s0 = start + f as f64 * 2.0 * t;
-                let p0 = a + u * s0;
-                let p1 = a + u * (s0 + t);
-                pts.extend([p0, p0 + nrm * h, p1 + nrm * h, p1]);
+        // a meander's U keeps a spacing off every side but its own
+        let clear = |pts: &[DVec2]| {
+            pts.windows(2).all(|w| {
+                (0..n).filter(|&j| j != k).all(|j| {
+                    let (c, d) = (ring[j], ring[(j + 1) % n]);
+                    !polygon::segments_cross(w[0], w[1], c, d)
+                        && seg_gap(w[0], w[1], c, d) >= t - 1e-6
+                })
+            })
+        };
+        // as few meanders as take it, each a U t wide, t apart along the
+        // side, nearest its middle where they fit
+        let fit = ((len - t) / (2.0 * t)).floor() as usize;
+        for count in 1..=fit {
+            let h = extra / (2.0 * count as f64);
+            if h <= t {
+                break;
+            }
+            let span = (2 * count - 1) as f64 * t;
+            let (lo, hi) = (t, len - t - span);
+            if hi < lo - 1e-9 {
+                break;
+            }
+            let hi = hi.max(lo);
+            let centre = len / 2.0 - span / 2.0;
+            let steps = ((hi - lo) / (t / 2.0)).floor() as usize;
+            let mut starts: Vec<f64> = (0..=steps)
+                .map(|i| lo + i as f64 * t / 2.0)
+                .chain([centre.clamp(lo, hi)])
+                .collect();
+            starts.sort_by(|x, y| (x - centre).abs().total_cmp(&(y - centre).abs()));
+            for start in starts {
+                let us: Vec<[DVec2; 4]> = (0..count)
+                    .map(|f| {
+                        let s0 = start + f as f64 * 2.0 * t;
+                        let p0 = a + u * s0;
+                        let p1 = a + u * (s0 + t);
+                        [p0, p0 + nrm * h, p1 + nrm * h, p1]
+                    })
+                    .collect();
+                if !us.iter().all(|f| clear(f)) {
+                    continue;
+                }
+                let mut pts: Vec<DVec2> = vec![];
+                for (i, p) in ring.iter().enumerate() {
+                    pts.push(*p);
+                    if i == k {
+                        for f in &us {
+                            pts.extend(f);
+                        }
+                    }
+                }
+                if simple_ring(&pts) {
+                    return Some(pts);
+                }
             }
         }
     }
-    Some(pts)
+    None
+}
+
+/// The least distance between the segments `a`–`b` and `c`–`d` that
+/// don't cross.
+fn seg_gap(a: glam::DVec2, b: glam::DVec2, c: glam::DVec2, d: glam::DVec2) -> f64 {
+    let to = |p: glam::DVec2, q: glam::DVec2, r: glam::DVec2| {
+        let e = r - q;
+        let l = e.length_squared();
+        let s = if l < 1e-18 {
+            0.0
+        } else {
+            ((p - q).dot(e) / l).clamp(0.0, 1.0)
+        };
+        p.distance(q + e * s)
+    };
+    to(a, c, d)
+        .min(to(b, c, d))
+        .min(to(c, a, b))
+        .min(to(d, a, b))
+}
+
+/// Does the closed polyline `pts` run without crossing or touching
+/// itself (but at its corners)?
+pub fn simple_ring(pts: &[glam::DVec2]) -> bool {
+    let n = pts.len();
+    if n < 3 {
+        return false;
+    }
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        if a.distance(b) < 1e-9 {
+            continue;
+        }
+        for j in i + 1..n {
+            // neighbours share a corner
+            if j == i + 1 || (i == 0 && j == n - 1) {
+                continue;
+            }
+            let (c, d) = (pts[j], pts[(j + 1) % n]);
+            if polygon::segments_cross(a, b, c, d) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// How far over its loss a room heated off a return may be heated by its
@@ -936,7 +997,36 @@ fn cut_ring(
     let mut out = clip(ring, &|p| depth - along(p));
     out = clip(&out, &|p| across(p) + l);
     out = clip(&out, &|p| r - across(p));
-    (out.len() >= 3).then_some(out)
+    // a ring with a notch clipped leaves spikes back along the cut where
+    // its pieces met: those go, and one still crossing itself is none
+    // (George 2026-11-30: never a crossing)
+    let out = unspiked(out);
+    (out.len() >= 3 && simple_ring(&out)).then_some(out)
+}
+
+/// The closed polyline `pts` without its repeated corners and spikes
+/// (a corner the line turns straight back at) nor straight-through
+/// corners.
+fn unspiked(mut pts: Vec<glam::DVec2>) -> Vec<glam::DVec2> {
+    loop {
+        let n = pts.len();
+        if n < 3 {
+            return pts;
+        }
+        let bad = (0..n).find(|&i| {
+            let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            let (u, v) = (p - a, b - p);
+            u.length() < 1e-6
+                || v.length() < 1e-6
+                || u.perp_dot(v).abs() <= 1e-9 * u.length().max(1.0) * v.length().max(1.0)
+        });
+        match bad {
+            Some(i) => {
+                pts.remove(i);
+            }
+            None => return pts,
+        }
+    }
 }
 
 /// The loop `pass` laid in the field `o`, closed, coming in at `from`;
@@ -3234,6 +3324,102 @@ pub fn balance_of(model: &Model, d: &Design, s: &Settings) -> Balance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loop off a return never crosses itself nor leaves its field, in
+    /// rooms of many shapes with holes cut out at their corners, along
+    /// their walls and inside, come in to from every side, short and
+    /// long (George 2026-11-30: a hole in 1.01 made the meanders cross
+    /// the ring).
+    #[test]
+    fn loops_off_a_return_never_cross_round_holes() {
+        use glam::DVec2;
+        let r = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                DVec2::new(x0, y0),
+                DVec2::new(x1, y0),
+                DVec2::new(x1, y1),
+                DVec2::new(x0, y1),
+            ]
+        };
+        let rooms: Vec<Vec<DVec2>> = vec![
+            r(0.0, 0.0, 3.0, 4.2),
+            r(0.0, 0.0, 5.5, 3.2),
+            r(0.0, 0.0, 1.8, 6.0),
+            // an L
+            vec![
+                DVec2::new(0.0, 0.0),
+                DVec2::new(5.0, 0.0),
+                DVec2::new(5.0, 2.0),
+                DVec2::new(2.2, 2.0),
+                DVec2::new(2.2, 4.5),
+                DVec2::new(0.0, 4.5),
+            ],
+        ];
+        let mut cases = 0;
+        let mut laid = 0;
+        for room in &rooms {
+            let (lo, hi) = room
+                .iter()
+                .fold((DVec2::MAX, DVec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let (w, d) = (hi.x - lo.x, hi.y - lo.y);
+            let holes: Vec<Vec<Vec<DVec2>>> = vec![
+                vec![],
+                // a corner each
+                vec![r(lo.x, hi.y - d * 0.45, lo.x + w * 0.3, hi.y)],
+                vec![r(hi.x - w * 0.35, hi.y - d * 0.3, hi.x, hi.y)],
+                vec![r(lo.x, lo.y, lo.x + w * 0.4, lo.y + d * 0.25)],
+                vec![r(hi.x - w * 0.3, lo.y, hi.x, lo.y + d * 0.5)],
+                // along a wall, in its middle
+                vec![r(lo.x + w * 0.35, hi.y - d * 0.3, lo.x + w * 0.65, hi.y)],
+                vec![r(lo.x, lo.y + d * 0.4, lo.x + w * 0.3, lo.y + d * 0.6)],
+                // two corners
+                vec![
+                    r(lo.x, hi.y - d * 0.3, lo.x + w * 0.3, hi.y),
+                    r(hi.x - w * 0.3, lo.y, hi.x, lo.y + d * 0.3),
+                ],
+                // inside, off the walls
+                vec![r(
+                    lo.x + w * 0.35,
+                    lo.y + d * 0.35,
+                    lo.x + w * 0.65,
+                    lo.y + d * 0.6,
+                )],
+            ];
+            for hs in &holes {
+                let o = return_field(room, hs);
+                let n = o.len();
+                // in by the middle of every side
+                for i in 0..n {
+                    let from = (o[i] + o[(i + 1) % n]) / 2.0;
+                    let round = perimeter_of(&o);
+                    for k in [0.3, 0.7, 1.0, 1.4, 2.0, 3.0] {
+                        for t in [0.1, 0.15, 0.2, 0.3] {
+                            cases += 1;
+                            let Some(pass) = ring_for(&o, from, round * k, PASS_OVER, t) else {
+                                continue;
+                            };
+                            let Some(pts) = pass_ring(&o, from, &pass, t) else {
+                                continue;
+                            };
+                            laid += 1;
+                            assert!(
+                                simple_ring(&pts),
+                                "crossing: room {room:?} holes {hs:?} from {from:?} k {k} t {t}: {pts:?}"
+                            );
+                            for p in &pts {
+                                assert!(
+                                    polygon::contains(&o, *p),
+                                    "out of its field: {p:?} room {room:?} holes {hs:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // most of them are laid
+        assert!(laid * 10 >= cases * 6, "{laid} of {cases}");
+    }
 
     #[test]
     fn every_system_board_names_its_bending_radius() {
