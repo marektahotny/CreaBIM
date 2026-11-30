@@ -191,6 +191,8 @@ pub struct FloorBuild {
     /// The layers on the screed (the finish) and their RλB, m²K/W.
     pub finish: Vec<String>,
     pub finish_r: f64,
+    /// The floor's top layer: its material and thickness, m.
+    pub top: Option<(String, f64)>,
     /// The layers under the pipes, the board's first, and their R, m²K/W.
     pub under: Vec<String>,
     pub r_under: f64,
@@ -232,6 +234,10 @@ pub fn floor_build(model: &Model, level: ElementId, at: glam::DVec2) -> Option<F
     let mut out = FloorBuild {
         assembly: ae.name.clone(),
         lambda_e: LAMBDA_E_DEFAULT,
+        top: ls
+            .iter()
+            .find(|l| l.thickness > 0.0)
+            .and_then(|l| Some((material_of(model, l)?.0, l.thickness))),
         ..FloorBuild::default()
     };
     // the system board, from the top

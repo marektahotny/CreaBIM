@@ -9048,6 +9048,29 @@ fn drag_annotation(
             }
             _ => None,
         });
+        // an underfloor heating table with no tag of its own yet (a
+        // loop's added later): given one now, so it moves as the others
+        // (George 2026-11-30)
+        let hit = match hit.and_then(|id| doc.model().get(id)).map(|e| &e.kind) {
+            Some(ElementKind::Room(r)) if r.ufh.is_some() => {
+                let level = r.level;
+                match creabim_geom::heatplan::untagged_table_at(doc.model(), level, view, mm, w) {
+                    Some((room, part)) => {
+                        let mut tag = Tag::new(view, room, DVec2::new(0.0, -9.0 * mm));
+                        tag.ufh = true;
+                        tag.ufh_loop = part.filter(|k| *k > 0).map(|k| k as u32);
+                        let e = Element::new("Underfloor heating table", ElementKind::Tag(tag));
+                        let id = e.id;
+                        match doc.commit(Transaction::new("Move tag").insert(e)) {
+                            Ok(_) => Some(id),
+                            Err(_) => hit,
+                        }
+                    }
+                    None => hit,
+                }
+            }
+            _ => hit,
+        };
         // a dimension's text under the pointer: that text is dragged, as
         // PilonDesigner's (ťahanie čísla kóty)
         let mut nth: std::collections::HashMap<ElementId, usize> = Default::default();

@@ -737,6 +737,72 @@ pub fn design_of(model: &Model) -> std::sync::Arc<floorheat::Design> {
 }
 
 pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) -> Vec<PlanItem> {
+    build(model, level, view, mm, &mut vec![])
+}
+
+/// A room's underfloor heating table in a plan: the room, its loop (of
+/// several), whether it has a tag of its own there, and its box.
+pub type TableBox = (ElementId, Option<usize>, bool, [DVec2; 4]);
+
+/// The table under `w` in the plan that has no tag of its own yet (a
+/// loop's added since the window last gave the tables theirs), to give
+/// it one as it is dragged (George 2026-11-30).
+pub fn untagged_table_at(
+    model: &Model,
+    level: ElementId,
+    view: ElementId,
+    mm: f64,
+    w: DVec2,
+) -> Option<(ElementId, Option<usize>)> {
+    let mut boxes = vec![];
+    build(model, level, Some(view), mm, &mut boxes);
+    boxes
+        .into_iter()
+        .filter(|b| !b.2)
+        .find(|b| {
+            let (lo, hi) = (b.3[0].min(b.3[2]), b.3[0].max(b.3[2]));
+            w.cmpge(lo).all() && w.cmple(hi).all()
+        })
+        .map(|b| (b.0, b.1))
+}
+
+/// A system board's name short enough for the table: its line before
+/// the dash ("Wavin SIMPLE WHITE 50"), else its maker and order code
+/// ("HERZ 3FS3113").
+fn board_short(name: &str) -> String {
+    let name = name.trim();
+    if let Some((line, _)) = name.split_once(" – ") {
+        return line.trim().to_string();
+    }
+    let code = name
+        .rsplit_once('(')
+        .and_then(|(_, c)| c.strip_suffix(')'))
+        .map(str::trim);
+    match (name.split_whitespace().next(), code) {
+        (Some(maker), Some(code)) => format!("{maker} {code}"),
+        _ => name.to_string(),
+    }
+}
+
+/// The floor's top layer with its build-up's mark, as "P1: Laminát 8 mm".
+fn top_layer(f: &floorheat::FloorBuild, mark: Option<String>) -> Option<String> {
+    let (name, t) = f.top.as_ref()?;
+    let mark = mark.unwrap_or_default();
+    let layer = format!("{} {} mm", name.trim(), num(t * 1000.0, 0));
+    Some(if mark.is_empty() {
+        layer
+    } else {
+        format!("{mark}: {layer}")
+    })
+}
+
+fn build(
+    model: &Model,
+    level: ElementId,
+    view: Option<ElementId>,
+    mm: f64,
+    boxes: &mut Vec<TableBox>,
+) -> Vec<PlanItem> {
     let mut rooms: Vec<_> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -1659,6 +1725,7 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
             mm,
         }),
     };
+    let floor_marks = crate::roomlegend::floor_marks(model);
     for (room_id, at, which, name, d, outline, edge, part) in tables {
         // the room's table tag in this view (of the loop, when it has
         // several): the table where it was moved to, picked and dragged
@@ -1679,12 +1746,33 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         // the loop's own share: its spacing, length, loss, flow and area
         let lp = part.and_then(|k| d.and_then(|d| d.parts.get(k)));
         let id = tag.map_or(room_id, |t| t.0);
-        // two columns, as the office's table of a circuit
-        let mut rows = vec![(
+        // two columns, as the office's table of a circuit (VYK.001,
+        // George 2026-11-30: the system board, the floor's top layer with
+        // its build-up's mark, the floor's surface temperature in the
+        // floor zone PZ and the edge zone OZ)
+        let mut left = vec![
             format!("RZ 1 - {storey} ({circuits}/{which})"),
             format!("tp = {} °C", num(settings.supply_c, 0)),
-        )];
+        ];
+        let mut right = vec![];
         if let Some(d) = d {
+            let build = d.floor.as_ref();
+            // the build-up's mark and its top layer, as "P1: Laminát 8 mm"
+            if let Some(top) = build.and_then(|f| {
+                top_layer(
+                    f,
+                    crate::roomlegend::floor_mark_at(model, &floor_marks, level, at),
+                )
+            }) {
+                right.push(top);
+            }
+            if let Some(b) = build.and_then(|f| f.board.as_ref()) {
+                left.push(format!(
+                    "{} {}",
+                    creabim_core::words::tr("System"),
+                    board_short(b)
+                ));
+            }
             // the edge zone's spacing beside the room's (VYK.001: Lpz/Loz)
             let spacing = match edge {
                 Some(oz) => format!(
@@ -1700,23 +1788,32 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
                 }
                 None => spacing,
             };
-            let (len, dp, flow, area, w) = match lp {
-                Some(p) => (p.length, p.dp_kpa, p.flow_ls, p.area, p.covered),
-                None => (d.loop_len, d.dp_kpa, d.flow_ls, d.area, d.phi),
+            let (len, dp, flow, area, w, tf) = match lp {
+                Some(p) => (p.length, p.dp_kpa, p.flow_ls, p.area, p.covered, p.theta_f),
+                None => (d.loop_len, d.dp_kpa, d.flow_ls, d.area, d.phi, d.theta_f),
             };
-            rows.extend([
-                (spacing, format!("L = {} m", num(len, 1))),
-                (name, format!("{} {pipe}", creabim_core::words::tr("Pipe"))),
-                (
-                    format!("Δp = {} kPa", num(dp, 1)),
-                    format!("{} l/min", num(flow * 60.0, 2)),
-                ),
-                (
-                    format!("S = {} m²", num(area, 1)),
-                    format!("{} °C, {} W", num(d.ti, 0), num(w, 0)),
-                ),
+            left.push(spacing);
+            let tf = if tf > 0.0 { tf } else { d.theta_f };
+            left.push(format!("PZ: {} °C", num(tf, 1)));
+            if edge.is_some() && d.theta_f_edge > 0.0 {
+                left.push(format!("[OZ: {} °C]", num(d.theta_f_edge, 1)));
+            }
+            left.push(format!("S = {} m²", num(area, 1)));
+            left.push(format!("Δp = {} kPa", num(dp, 1)));
+            right.extend([
+                format!("L = {} m", num(len, 1)),
+                name,
+                format!("{} {pipe}", creabim_core::words::tr("Pipe")),
+                format!("{} l/min", num(flow * 60.0, 2)),
+                format!("{} °C, {} W", num(d.ti, 0), num(w, 0)),
             ]);
+        } else {
+            right.push(name);
         }
+        let n = left.len().max(right.len());
+        left.resize(n, String::new());
+        right.resize(n, String::new());
+        let rows: Vec<(String, String)> = left.into_iter().zip(right).collect();
         let pad = 0.8;
         let row = TEXT * 1.5;
         let col = |pick: &dyn Fn(&(String, String)) -> &String| {
@@ -1730,6 +1827,7 @@ pub fn items(model: &Model, level: ElementId, view: Option<ElementId>, mm: f64) 
         let p = |x: f64, y: f64| top + DVec2::new(x, -y) * mm;
         // on a leader to the room's label point once out of the room
         let box_ = [p(0.0, 0.0), p(w0 + w1, 0.0), p(w0 + w1, h), p(0.0, h)];
+        boxes.push((room_id, part, tag.is_some(), box_));
         let middle = p((w0 + w1) / 2.0, h / 2.0);
         if !creabim_core::polygon::contains(&outline, middle) {
             let (lo, hi) = (box_[3], box_[1]);
