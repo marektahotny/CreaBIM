@@ -1,4 +1,9 @@
 {
+ "curve": "křivka",
+ "sufficient": "vyhovuje",
+ "insufficient: an extra pump or a hydraulic separator is needed": "nevyhovuje: je třeba další čerpadlo nebo hydraulický oddělovač",
+ "the flow is outside the maker's curve": "průtok je mimo křivku výrobce",
+ "Pump of the heat source": "Čerpadlo zdroje tepla",
  "Sort alphabetically": "Řadit abecedně",
  "Floor build-up": "Skladba podlahy",
  "No rooms with underfloor heating on a slab with a build-up yet.": "Zatím žádné místnosti s podlahovým vytápěním na desce se skladbou.",

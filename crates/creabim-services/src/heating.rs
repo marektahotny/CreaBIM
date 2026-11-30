@@ -128,6 +128,14 @@ pub struct PresetRow {
     pub note: PresetNote,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourcePump {
+    pub unit: String,
+    pub curve: &'static str,
+    pub esp_kpa: Option<f64>,
+    pub need_kpa: f64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeatResult {
     pub radiators: Vec<RadiatorResult>,
@@ -148,6 +156,11 @@ pub struct HeatResult {
     /// flow and index circuit taken from its design (George 2026-11-30),
     /// and the water it is designed for: supply and return, °C.
     pub manifolds: Vec<ManifoldOnSystem>,
+    /// The heat source's own pump: the unit, the hydrobox whose curve it
+    /// is read on, the available external pressure at the flow, kPa
+    /// (none past the curve's flows), and what the system asks of it,
+    /// kPa: the critical circuit with the reserve.
+    pub source_pump: Option<SourcePump>,
 }
 
 /// An underfloor heating manifold fed by the system.
@@ -480,6 +493,28 @@ impl Side {
     }
 }
 
+/// The pump in the model's heat source, where its maker draws one: a
+/// Midea indoor unit, on its hydrobox's curve (George 2026-11-30).
+fn source_pump(model: &Model, flow_ls: f64, need_kpa: f64) -> Option<SourcePump> {
+    use creabim_core::catalogue::{heat, midea};
+    model.iter().find_map(|e| {
+        if !matches!(e.kind, creabim_core::ElementKind::Object(_)) {
+            return None;
+        }
+        let key = creabim_core::objects::type_of(model, e)?
+            .catalogue
+            .as_deref()?;
+        let (kind, size) = heat::of_key(key)?;
+        let (curve, pts) = midea::esp_curve(kind, size)?;
+        Some(SourcePump {
+            unit: e.name.clone(),
+            curve,
+            esp_kpa: midea::esp_at(pts, flow_ls * 3.6),
+            need_kpa,
+        })
+    })
+}
+
 fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatResult {
     // a system feeding only underfloor heating manifolds runs at their
     // water (the heat pump to the manifold)
@@ -631,6 +666,11 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
     out.power_w = rads.iter().map(|r| r.2).sum();
     out.manifolds = manifolds.clone();
     out.flow_ls = rads.iter().map(|r| flow_of(r.0)).sum();
+    out.source_pump = source_pump(
+        model,
+        out.flow_ls,
+        top / 1000.0 * (1.0 + s.reserve_pct / 100.0),
+    );
     // the pipes
     let crit_id = crit.map(|k| rads[k].0);
     for (si, sd) in sides.iter().enumerate() {
