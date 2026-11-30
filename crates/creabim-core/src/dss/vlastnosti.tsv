@@ -479,3 +479,6 @@
 475	rozsah tlaku	t
 476	typ siete	t
 477	vystuženosť prvku	c	kg/m³
+# 478–479: vlastnosti triedy EPA001, ktoré stiahnutý výber nemal, zo snímky prehliadača DSS (George 2026-11-30, projektové súbory dss/epa001-topna-plocha.png)
+478	plocha slučiek a okruhov	c	m²
+479	rozteč	c	mm

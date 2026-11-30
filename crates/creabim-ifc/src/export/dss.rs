@@ -86,7 +86,13 @@ fn values_on(c: &mut Ctx, object: Ref, class: &dss::Class, props: &[Filled]) {
 
 /// The classes and values of every element written, of the pipe systems
 /// (`systems`, by code) and of the building.
-pub(super) fn write(c: &mut Ctx, model: &Model, building: Ref, systems: &HashMap<String, Ref>) {
+pub(super) fn write(
+    c: &mut Ctx,
+    model: &Model,
+    building: Ref,
+    systems: &HashMap<String, Ref>,
+    coils: &[(Ref, Vec<Filled>)],
+) {
     let cx = dss::Ctx::new(model);
     // by class code, the objects in it
     let mut members: BTreeMap<&'static str, Vec<Ref>> = BTreeMap::new();
@@ -101,6 +107,13 @@ pub(super) fn write(c: &mut Ctx, model: &Model, building: Ref, systems: &HashMap
         if let Some((class, props)) = dss::filled(model, &cx, e) {
             members.entry(class.code).or_default().push(r);
             values_on(c, r, class, &props);
+        }
+    }
+    // the underfloor heating's loops (no element of their own)
+    if let Some(class) = dss::class(super::ufh::CLASS) {
+        for (r, props) in coils {
+            members.entry(class.code).or_default().push(*r);
+            values_on(c, *r, class, props);
         }
     }
     let mut codes: Vec<&String> = systems.keys().collect();

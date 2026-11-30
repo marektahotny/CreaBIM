@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 /// A stable id from a key: the same pipe keeps its id from edit to edit
 /// (its valves stay on it, IFC exports keep its GlobalId).
-fn id_of(key: &str) -> ElementId {
+pub fn id_of(key: &str) -> ElementId {
     // FNV-1a, twice over, for 128 bits that stay the same between runs
     let mut h: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x8422_2325_cbf2_9ce4];
     for (k, seed) in h.iter_mut().enumerate() {

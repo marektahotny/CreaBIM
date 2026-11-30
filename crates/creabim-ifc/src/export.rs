@@ -6,6 +6,7 @@ use crate::step::{list, point2, point3, real, string, Ref, StepWriter};
 
 mod dss;
 mod results;
+mod ufh;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind};
 use glam::{DVec2, DVec3};
 use std::collections::HashMap;
@@ -1232,6 +1233,14 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             format!("{g},$,$,$,{building},{}", list(&storey_order)),
         );
     }
+    // the underfloor heating's loops, as heating surfaces (George
+    // 2026-11-30)
+    let coils = ufh::write(&mut c, model, &storeys);
+    for (level, r, _) in &coils {
+        contained.entry(Some(*level)).or_default().push(*r);
+    }
+    let coils: Vec<(Ref, Vec<creabim_core::dss::Filled>)> =
+        coils.into_iter().map(|(_, r, p)| (r, p)).collect();
     let mut keys: Vec<_> = contained.keys().copied().collect();
     keys.sort_by_key(|k| {
         k.map(|id| storeys.get(&id).map(|s| s.0 .0))
@@ -1255,7 +1264,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     // the walls', slabs' and roofs' U
     results::thermal(&mut c, model);
     // the classes of the data standard and their values
-    dss::write(&mut c, model, building, &systems);
+    dss::write(&mut c, model, building, &systems, &coils);
 
     let header = format!(
         "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');\n\
