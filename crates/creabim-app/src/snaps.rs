@@ -1008,9 +1008,12 @@ impl Snapper {
         let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
             return;
         };
+        // only what the view shows: a plumbing plan catches no heating
+        // pipe it hides (George 2026-11-30)
+        let trade = v.trade.filter(|_| !v.coordination);
         for e in model.iter() {
             if let creabim_core::ElementKind::Pipe(p) = &e.kind {
-                if p.level != level {
+                if p.level != level || trade.is_some_and(|t| !t.shows(p.kind())) {
                     continue;
                 }
                 let (a, b) = (p.start.truncate().extend(0.0), p.end.truncate().extend(0.0));
@@ -1019,6 +1022,39 @@ impl Snapper {
                 } else {
                     self.point(a, SnapKind::Endpoint, Source::Edge, Some(e.id));
                 }
+            }
+        }
+    }
+
+    /// The connections of the fixtures and devices on a plan's level (a
+    /// heat pump's supply and return, a basin's cold and hot water), as
+    /// points a pipe drawn catches exactly, so it joins them at their
+    /// height (George 2026-11-30); in a trade's plan only its own media.
+    pub fn add_connectors(&mut self, model: &creabim_core::Model, view: ElementId) {
+        let Some(creabim_core::ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+            return;
+        };
+        let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+            return;
+        };
+        let trade = v.trade.filter(|_| !v.coordination);
+        for e in model.iter() {
+            let creabim_core::ElementKind::Object(o) = &e.kind else {
+                continue;
+            };
+            if o.level != level {
+                continue;
+            }
+            for c in creabim_core::fixture::connectors(model, e) {
+                if trade.is_some_and(|t| !t.shows(c.kind.system())) {
+                    continue;
+                }
+                self.point(
+                    c.at.truncate().extend(0.0),
+                    SnapKind::Endpoint,
+                    Source::Edge,
+                    Some(e.id),
+                );
             }
         }
     }

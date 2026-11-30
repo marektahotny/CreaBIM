@@ -185,7 +185,11 @@ pub fn draw(
     };
     let typed = |i: usize| !t.fields[i].is_empty();
     let on = |i: usize| t.typing() && t.active == i;
-    job.append("Length ", 0.0, fmt(look.text, false));
+    job.append(
+        &format!("{} ", crate::i18n::tr("Length")),
+        0.0,
+        fmt(look.text, false),
+    );
     job.append(
         &len_text,
         0.0,
@@ -198,7 +202,11 @@ pub fn draw(
             on(0),
         ),
     );
-    job.append("   Angle ", 0.0, fmt(look.text, false));
+    job.append(
+        &format!("   {} ", crate::i18n::tr("Angle")),
+        0.0,
+        fmt(look.text, false),
+    );
     job.append(
         &ang_text,
         0.0,
@@ -212,7 +220,7 @@ pub fn draw(
         ),
     );
     job.append(
-        &format!("   Step {step}"),
+        &format!("   {} {}", crate::i18n::tr("Step"), crate::i18n::tr(step)),
         0.0,
         fmt(look.text.gamma_multiply(0.75), false),
     );

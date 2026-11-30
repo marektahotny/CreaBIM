@@ -146,9 +146,33 @@ pub fn section_view_jogged<S: std::borrow::Borrow<SceneItem> + Sync>(
     reveal: bool,
     stretches: &[(f64, f64, f64)],
 ) -> Drawing {
+    let revealed = reveal.then(|| revealable(model));
+    section_view_revealing(
+        model, scene, start, end, depth, cut, style, scale, revealed, None, reveal, stretches,
+    )
+}
+
+/// [`section_view_jogged`] drawing dashed the edges of the `revealed`
+/// elements hidden inside another, and of the `through` elements every
+/// edge whatever hides it (a trade's pipes in a wall, behind a wall),
+/// dashed where hidden; with `reveal` what the cut fills cover too.
+#[allow(clippy::too_many_arguments)]
+pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
+    model: &Model,
+    scene: &[S],
+    start: DVec2,
+    end: DVec2,
+    depth: f64,
+    cut: bool,
+    style: ViewStyle,
+    scale: f64,
+    revealed: Option<HashSet<ElementId>>,
+    through: Option<HashSet<ElementId>>,
+    reveal: bool,
+    stretches: &[(f64, f64, f64)],
+) -> Drawing {
     let frame = SectionFrame::new(start, end, depth);
     let mut items = Vec::new();
-    let revealed = reveal.then(|| revealable(model));
     // Cut fill, drawn over the projection; layered elements layer by layer.
     let mut layers = vec![];
     let mut fills = vec![];
@@ -166,6 +190,7 @@ pub fn section_view_jogged<S: std::borrow::Borrow<SceneItem> + Sync>(
             Some((from, to)),
             style,
             revealed.as_ref(),
+            through.as_ref(),
         );
         items.extend(image);
         items.extend(lines);
@@ -521,6 +546,7 @@ fn axo_drawing<S: std::borrow::Borrow<SceneItem> + Sync>(
         None,
         style,
         revealed.as_ref(),
+        None,
     );
     let voids = if crop.is_empty() {
         void_lines(model, &project, frame.radius * 2.0, None)
@@ -638,13 +664,14 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
     crop: Option<(f64, f64)>,
     style: ViewStyle,
     reveal: Option<&HashSet<ElementId>>,
+    through: Option<&HashSet<ElementId>>,
 ) -> (Vec<PlanItem>, Option<PlanItem>) {
     let shade = style == ViewStyle::Shaded;
     let wire = style == ViewStyle::Wireframe;
     let faces = project_faces(scene, project, depth);
     let (lo, hi) = extents(&faces, crop);
     let mut zbuf = DepthBuffer::render(&faces, lo, hi, shade);
-    if reveal.is_some() {
+    if reveal.is_some() || through.is_some() {
         zbuf.render_backs(&faces);
     }
     let image = zbuf.image();
@@ -666,7 +693,8 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
     let per_item = par_map(scene, |index, s| {
         let s: &SceneItem = s.borrow();
         let mut items = Vec::new();
-        let revealed = reveal.is_some_and(|r| r.contains(&s.id));
+        let seen_through = through.is_some_and(|r| r.contains(&s.id));
+        let revealed = seen_through || reveal.is_some_and(|r| r.contains(&s.id));
         // wholly behind what is drawn in front of it: no edge can show
         if !wire && !revealed {
             if let Some((lo, hi)) = s.mesh.bounds() {
@@ -719,7 +747,9 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                 });
             }
             if revealed {
-                for (p, q) in zbuf.runs(a, b, |p| !zbuf.visible(p) && zbuf.inside_other(p, index)) {
+                let hid =
+                    |p: DVec3| !zbuf.visible(p) && (seen_through || zbuf.inside_other(p, index));
+                for (p, q) in zbuf.runs(a, b, hid) {
                     items.push(PlanItem::Line {
                         id: s.id,
                         pen: Pen::Hidden,
@@ -1013,7 +1043,27 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                         && bearing(i)
                 })
                 .collect();
-            let mut d = section_view_jogged(
+            // a trade's or the coordination section: its pipes, ducts and
+            // valves whole, also where they run in a wall, a floor or a
+            // ceiling (dashed there), and over the cut fills (George
+            // 2026-11-30)
+            let services_view = creabim_core::viewmodes::DisplayMode::of(v)
+                == creabim_core::viewmodes::DisplayMode::Services;
+            let is_service = |id: ElementId| {
+                matches!(
+                    model.get(id).map(|e| &e.kind),
+                    Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
+                )
+            };
+            let revealed = reveal.then(|| revealable(model));
+            let through = services_view.then(|| {
+                model
+                    .iter()
+                    .filter(|e| is_service(e.id))
+                    .map(|e| e.id)
+                    .collect()
+            });
+            let mut d = section_view_revealing(
                 model,
                 &items,
                 *start,
@@ -1022,9 +1072,19 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 *cut,
                 style,
                 v.scale,
+                revealed,
+                through,
                 reveal,
                 &v.line.stretches(start.distance(*end)),
             );
+            if services_view {
+                // drawn last: over the walls' and slabs' cut fills
+                let (pipes, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
+                    .into_iter()
+                    .partition(|it| !matches!(it, PlanItem::Image { .. }) && is_service(it.id()));
+                d.items = rest;
+                d.items.extend(pipes);
+            }
             // an elevation: the ETICS fire barriers under the render, their
             // edges a thin dashed line (George 2026-11-20)
             if !*cut {

@@ -40,6 +40,7 @@ mod outline;
 mod paneface;
 mod partstool;
 mod pickup;
+mod pipeedit;
 mod pipesui;
 mod placement;
 mod planview;

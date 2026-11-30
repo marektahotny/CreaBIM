@@ -925,6 +925,7 @@ impl PlanState {
         self.chain.1.clear();
         self.rested.1.clear();
         self.align.clear();
+        self.members.pipe.edit_first = None;
         self.details.path.clear();
         self.temp = Default::default();
     }
@@ -932,6 +933,7 @@ impl PlanState {
     /// Is a tool part way through, with clicks to undo?
     pub fn has_input(&self) -> bool {
         self.pending.is_some()
+            || self.members.pipe.edit_first.is_some()
             || !self.dim.is_empty()
             || self.anno.has_input()
             || self.tag_host.is_some()
@@ -3324,6 +3326,53 @@ fn show_pane(
             if let Err(e) = crate::flashingui::finish_gutter(doc, level, state, selection) {
                 return Some(e.to_string());
             }
+        }
+    }
+    // the Pipe tool: Page Up / Page Down raise or lower the height by
+    // 5 cm, while a run is drawn the next click rising or dropping there
+    // first (George 2026-11-30)
+    if tool == Tool::Pipe && response.hovered() && !ui.ctx().egui_wants_keyboard_input() {
+        let step = ui.input(|i| {
+            if i.key_pressed(egui::Key::PageUp) {
+                0.05
+            } else if i.key_pressed(egui::Key::PageDown) {
+                -0.05
+            } else {
+                0.0
+            }
+        });
+        if step != 0.0 {
+            let d = &state.members.pipe;
+            let now = d.rise().map_or(d.z_now(), |r| r.1);
+            let to = ((now + step) * 1000.0).round() / 1000.0;
+            crate::memberstool::set_option(state, "member.pipe_height", to);
+            state.status = Some(format!("Z {} m", crate::i18n::num(to, 3)));
+        }
+    }
+    // the Pipe tool over a riser: which of its points a click takes,
+    // before the click (George 2026-11-30)
+    if let (Tool::Pipe, PaneKind::Plan { level }, Some(b)) = (tool, kind, hover_world) {
+        if let Some(text) = crate::pipesui::hover_text(
+            doc.model(),
+            level,
+            b,
+            &state.members.pipe,
+            state.pending.is_some(),
+        ) {
+            let at = xf.to_screen(b);
+            let font = egui::FontId::proportional(12.0);
+            let galley = painter.layout_no_wrap(text, font, egui::Color32::BLACK);
+            let mut pos = at + Vec2::new(14.0, -22.0 - galley.size().y);
+            // kept inside the pane: left of the pointer by its right edge
+            let clip = painter.clip_rect();
+            if pos.x + galley.size().x + 4.0 > clip.right() {
+                pos.x = at.x - 14.0 - galley.size().x;
+            }
+            pos.x = pos.x.max(clip.left() + 4.0);
+            pos.y = pos.y.max(clip.top() + 4.0);
+            let back = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
+            painter.rect_filled(back, 3.0, egui::Color32::from_rgb(255, 244, 200));
+            painter.galley(pos, galley, egui::Color32::BLACK);
         }
     }
     // a sweep traced: its band (the profile's width either side of the
@@ -5983,6 +6032,7 @@ fn refresh_snaps(
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
+        s.add_connectors(model, view);
         add_reference_snaps(&mut s, state, model, view);
         if let Some(under) = underlay_view(model, view) {
             add_reference_snaps(&mut s, state, model, under);
