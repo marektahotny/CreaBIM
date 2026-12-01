@@ -1430,7 +1430,7 @@ pub fn click(
             }
             let node = end_node(doc.model(), level, p, draft)
                 .map(|n| n.at)
-            .filter(|at| at.truncate().distance(a) > 0.01);
+                .filter(|at| at.truncate().distance(a) > 0.01);
             // a connector only clicked on its fixture, not at it, gives way
             // to a pipe the click is on: a drop under a basin joined to the
             // pipe in the floor under it must not climb back to the basin
