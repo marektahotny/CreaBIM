@@ -1848,6 +1848,7 @@ fn gp_duct(level: ElementId, system: &str, a: DVec2, b: DVec2, z: f64) -> Pipe {
         insulation_mm: 0.0,
         insulation_set: false,
         mark: None,
+        marks: Vec::new(),
     }
 }
 
@@ -1865,6 +1866,7 @@ fn spiro(level: ElementId, system: &str, a: DVec3, b: DVec3, insulation: f64, dn
         insulation_mm: insulation,
         insulation_set: true,
         mark: None,
+        marks: Vec::new(),
     }
 }
 

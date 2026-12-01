@@ -398,6 +398,11 @@ pub struct Pipe {
     /// where the drawing sets it by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<glam::DVec2>,
+    /// A riser's mark dragged in one drawing, from the riser, m, by the
+    /// drawing: a riser shows in every storey it passes, and its mark is
+    /// placed in each on its own (George 2026-11-30).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<(ElementId, glam::DVec2)>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -407,6 +412,32 @@ fn is_zero(v: &f64) -> bool {
 impl Pipe {
     pub fn length(&self) -> f64 {
         self.start.distance(self.end)
+    }
+
+    /// Is it upright, a riser: start and end one above the other?
+    pub fn is_riser(&self) -> bool {
+        self.start.truncate().distance(self.end.truncate()) < 1e-6
+    }
+
+    /// Where its mark was dragged in the drawing `view`: a riser's own
+    /// place in that drawing, else where it was dragged before marks
+    /// were kept by drawing.
+    pub fn mark_in(&self, view: Option<ElementId>) -> Option<glam::DVec2> {
+        view.and_then(|v| self.marks.iter().find(|(w, _)| *w == v).map(|m| m.1))
+            .or(self.mark)
+    }
+
+    /// Put its mark at `at` in the drawing `view`: a riser's by the
+    /// drawing, a run's label everywhere.
+    pub fn set_mark_in(&mut self, view: ElementId, at: glam::DVec2) {
+        if !self.is_riser() {
+            self.mark = Some(at);
+            return;
+        }
+        match self.marks.iter_mut().find(|(w, _)| *w == view) {
+            Some(m) => m.1 = at,
+            None => self.marks.push((view, at)),
+        }
     }
 
     /// The system it is in, if its code is known.
@@ -1245,6 +1276,7 @@ mod tests {
             insulation_mm: 0.0,
             insulation_set: false,
             mark: None,
+            marks: Vec::new(),
         }
     }
 

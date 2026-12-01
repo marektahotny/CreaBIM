@@ -23,6 +23,7 @@ fn pipe(level: creabim_core::ElementId, system: &str, height_mm: Option<f64>) ->
         insulation_mm: 9.0,
         insulation_set: false,
         mark: None,
+        marks: Vec::new(),
     }
 }
 

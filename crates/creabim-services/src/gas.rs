@@ -780,6 +780,7 @@ mod tests {
                     insulation_mm: 0.0,
                     insulation_set: false,
                     mark: None,
+                    marks: Vec::new(),
                 }),
             )
         };
@@ -881,6 +882,7 @@ mod tests {
                     insulation_mm: 0.0,
                     insulation_set: false,
                     mark: None,
+                    marks: Vec::new(),
                 }),
             ));
         }

@@ -1401,6 +1401,7 @@ pub fn propose(
                 insulation_mm: 30.0,
                 insulation_set: true,
                 mark: None,
+                marks: Vec::new(),
             };
             let el = Element::new(
                 format!("{tag} – potrubie Ø{:.0}", fan.dn),
@@ -1592,6 +1593,7 @@ pub fn propose_central(
             insulation_mm: 30.0,
             insulation_set: true,
             mark: None,
+            marks: Vec::new(),
         };
         let el = Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p));
         let id = el.id;
@@ -1759,6 +1761,7 @@ mod tests {
             insulation_mm: 0.0,
             insulation_set: false,
             mark: None,
+            marks: Vec::new(),
         }
     }
 

@@ -907,6 +907,7 @@ fn a_typed_dimension_to_a_pipe_moves_the_pipe() {
                 insulation_mm: 0.0,
                 insulation_set: false,
                 mark: None,
+                marks: Vec::new(),
             }),
         )
     };

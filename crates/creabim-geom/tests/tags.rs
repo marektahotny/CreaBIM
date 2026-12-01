@@ -138,6 +138,7 @@ fn a_radiator_reads_its_kind_size_and_valves() {
                 insulation_mm: 0.0,
                 insulation_set: false,
                 mark: None,
+                marks: Vec::new(),
             }),
         )
     };

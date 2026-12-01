@@ -30,6 +30,7 @@ fn fire_main(doc: &mut Document) {
                 insulation_mm: 0.0,
                 insulation_set: false,
                 mark: None,
+                marks: Vec::new(),
             }),
         )
     };

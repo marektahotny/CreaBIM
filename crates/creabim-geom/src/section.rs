@@ -1494,8 +1494,12 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         });
         d.items.extend(lines);
         // and writes their sizes at them
-        d.items
-            .extend(crate::mep::pipe_labels(model, &pipes, v.scale / 1000.0));
+        d.items.extend(crate::mep::pipe_labels(
+            model,
+            &pipes,
+            v.scale / 1000.0,
+            Some(view),
+        ));
         // and the sanitary fixtures' marks beside them, as its legend
         // lists them (WC, U, S...), unless a fixture is tagged already
         let mm = v.scale / 1000.0;

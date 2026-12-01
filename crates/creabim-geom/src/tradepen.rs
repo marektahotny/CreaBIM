@@ -1117,6 +1117,7 @@ mod tests {
                 insulation_mm: 30.0,
                 insulation_set: true,
                 mark: None,
+                marks: Vec::new(),
             }),
         )
     }
@@ -1152,6 +1153,7 @@ mod tests {
                 insulation_mm: 0.0,
                 insulation_set: true,
                 mark: None,
+                marks: Vec::new(),
             }),
         );
         creabim_core::Transaction::new("t")

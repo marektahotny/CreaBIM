@@ -775,8 +775,13 @@ pub const LABEL_GREEN: [f32; 3] = [0.0, 0.6, 0.32];
 /// set beside the bundle, with where they run (in the floor, in a wall)
 /// under them; a riser has its size beside its circle. The same label is
 /// not written again within four metres. `mm` is drawing units per paper
-/// mm.
-pub fn pipe_labels(model: &Model, pipes: &[&Element], mm: f64) -> Vec<PlanItem> {
+/// mm; `view` the drawing, whose own places of risers' marks are taken.
+pub fn pipe_labels(
+    model: &Model,
+    pipes: &[&Element],
+    mm: f64,
+    view: Option<creabim_core::ElementId>,
+) -> Vec<PlanItem> {
     use crate::annotation::{Annotation, Shape, TextLook};
     use creabim_core::ElementKind;
     let look = TextLook {
@@ -832,18 +837,20 @@ pub fn pipe_labels(model: &Model, pipes: &[&Element], mm: f64) -> Vec<PlanItem> 
                 let home = a + DVec2::X * (RISER_MARK + (look.width(&text) / 2.0 + 1.0) * mm);
                 // dragged away: the label alone, no leader (George
                 // 2026-11-25)
-                let at = home + p.mark.unwrap_or(DVec2::ZERO);
+                let at = home + p.mark_in(view).unwrap_or(DVec2::ZERO);
                 out.push(label(e.id, at, 0.0, text));
                 continue;
             };
             // risers of one stack share its mark, a line of sizes each
+            // and its circle where it was dragged in this drawing, the
+            // line kept on the riser (George 2026-11-30)
             match stacks.iter_mut().find(|s| s.0 == mark) {
                 Some(s) => {
                     if !s.3.contains(&text) {
                         s.3.push(text);
                     }
                 }
-                None => stacks.push((mark, e.id, a, vec![text], p.mark)),
+                None => stacks.push((mark, e.id, a, vec![text], p.mark_in(view))),
             }
             continue;
         }
@@ -1728,6 +1735,7 @@ mod tests {
             insulation_mm: 0.0,
             insulation_set: false,
             mark: None,
+            marks: Vec::new(),
         }
     }
 
@@ -1930,7 +1938,7 @@ mod tests {
                 .insert(e.clone())
                 .apply(&mut m)
                 .unwrap();
-            let labels = pipe_labels(&m, &[&e], 0.05);
+            let labels = pipe_labels(&m, &[&e], 0.05, None);
             assert!(!labels.iter().any(|l| matches!(l, PlanItem::Tag { .. })));
         }
         // through the ceiling into the storey above it is one
@@ -1960,7 +1968,7 @@ mod tests {
         doc.commit(tx).unwrap();
         let m = doc.model().clone();
         let refs: Vec<&Element> = es.iter().collect();
-        let labels = pipe_labels(&m, &refs, 0.05);
+        let labels = pipe_labels(&m, &refs, 0.05, None);
         let read = |i: &PlanItem| match i {
             PlanItem::Annotation { item, .. } => (item.text.clone(), item.shape.clone()),
             _ => unreachable!(),
@@ -1984,7 +1992,7 @@ mod tests {
         if let ElementKind::Pipe(p) = &mut moved.kind {
             p.mark = Some(DVec2::new(0.5, 1.0));
         }
-        let lone = pipe_labels(&m, &[&moved], 0.05);
+        let lone = pipe_labels(&m, &[&moved], 0.05, None);
         let (_, shape) = read(lone.last().unwrap());
         let Shape::Along { at: now, .. } = shape else {
             unreachable!()
@@ -1993,7 +2001,7 @@ mod tests {
         if let ElementKind::Pipe(p) = &mut home.kind {
             p.mark = None;
         }
-        let first = pipe_labels(&m, &[&home], 0.05);
+        let first = pipe_labels(&m, &[&home], 0.05, None);
         let (_, shape) = read(first.last().unwrap());
         let Shape::Along { at: was, .. } = shape else {
             unreachable!()
