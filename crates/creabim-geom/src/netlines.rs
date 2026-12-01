@@ -345,6 +345,75 @@ pub fn net_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
     items.extend(out);
 }
 
+/// The network a pipe laid in the ground is on the site plan: the water
+/// service pipe (PE 100 in the ground, cold water) as a proposed water
+/// line "V" with its size (George 2026-12-01: the pipe from the meter
+/// shaft to the house, drawn once in the foundations, did not show on
+/// the site plan).
+pub fn ground_net(model: &Model, id: ElementId) -> Option<UtilityLine> {
+    let ElementKind::Pipe(p) = &model.get(id)?.kind else {
+        return None;
+    };
+    let t = creabim_services::pipe_types::by_id(&p.pipe_type).filter(|t| t.in_ground)?;
+    let kind = match p.kind() {
+        creabim_core::mep::SystemKind::ColdWater => creabim_core::utility::NetKind::Water,
+        _ => return None,
+    };
+    Some(UtilityLine {
+        kind,
+        state: creabim_core::utility::NetState::Proposed,
+        note: match &t.short {
+            Some(short) => format!("{short} {}", t.size_label(p.nominal_mm, p.height_mm)),
+            None => t.size_label(p.nominal_mm, p.height_mm),
+        },
+    })
+}
+
+/// The pipes laid in the ground, of every level, as the site plan draws
+/// a network (at `mm` drawing units per paper mm): each run along the
+/// ground dashed with its symbols and code, in the network's colour and
+/// weight; the risers into the house and the shaft left out. Their own
+/// pipe items among `items` give way.
+pub fn ground_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        let Some(net) = ground_net(model, e.id) else {
+            continue;
+        };
+        let (a, b) = (p.start.truncate(), p.end.truncate());
+        if a.distance(b) < 1e-3 {
+            continue;
+        }
+        let rgb = net.kind.rgb();
+        let half = net.weight() * mm / 2.0;
+        for s in run(&net, a, b, mm, false) {
+            match s {
+                Stroke::Line(pts) => {
+                    for w in pts.windows(2) {
+                        let (p, q) = (w[0], w[1]);
+                        let d = (q - p).normalize_or(DVec2::X);
+                        let n = d.perp() * half;
+                        out.push(PlanItem::Shade {
+                            id: e.id,
+                            points: vec![p - n, q - n, q + n, p + n],
+                            rgb,
+                        });
+                    }
+                }
+                other => out.extend(plan_items(e.id, vec![other], rgb, mm)),
+            }
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    items.retain(|it| ground_net(model, it.id()).is_none());
+    items.extend(out);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +519,59 @@ mod tests {
             })
             .fold(0.0, f64::max);
         assert!((far - 0.2).abs() < 1e-6, "radius 1 mm at 1:200: {far}");
+    }
+
+    #[test]
+    fn a_water_service_pipe_in_the_ground_is_a_water_line_on_the_site_plan() {
+        let mut m = Model::new();
+        let lv = Element::new(
+            "Základy",
+            ElementKind::Level(creabim_core::Level {
+                elevation: -1.3,
+                height: 1.0,
+            }),
+        );
+        let l = lv.id;
+        let pipe = |a: [f64; 3], b: [f64; 3]| {
+            let p = creabim_core::mep::Pipe {
+                level: l,
+                system: "SV".into(),
+                start: glam::DVec3::from_array(a),
+                end: glam::DVec3::from_array(b),
+                pipe_type: "PE100V".into(),
+                nominal_mm: 25.0,
+                outer_mm: 25.0,
+                inner_mm: 20.4,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: true,
+                mark: None,
+                marks: Vec::new(),
+            };
+            Element::new("SV", ElementKind::Pipe(p))
+        };
+        let along = pipe([0.0, 0.0, 0.3], [30.0, 0.0, 0.3]);
+        let up = pipe([30.0, 0.0, 0.3], [30.0, 0.0, 1.8]);
+        let (ida, idu) = (along.id, up.id);
+        Transaction::new("t")
+            .insert(lv)
+            .insert(along)
+            .insert(up)
+            .apply(&mut m)
+            .unwrap();
+        // its own pipe item gives way
+        let mut items = vec![line(ida, DVec2::ZERO, DVec2::new(30.0, 0.0))];
+        ground_lines(&m, &mut items, 0.2);
+        assert!(items.iter().all(|it| it.id() == ida));
+        assert!(!items.iter().any(|it| matches!(it, PlanItem::Line { .. })));
+        assert!(items.iter().any(|it| matches!(it, PlanItem::Shade { .. })));
+        let text = items.iter().find_map(|it| match it {
+            PlanItem::Annotation { item, .. } => Some(item.text.clone()),
+            _ => None,
+        });
+        assert_eq!(text.as_deref(), Some("V PE 100 25x2,3"));
+        // the riser into the house is no line on the site plan
+        assert!(ground_net(&m, idu).is_some());
+        assert!(!items.iter().any(|it| it.id() == idu));
     }
 }
