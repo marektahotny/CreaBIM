@@ -64,6 +64,23 @@ fn ring(
 /// size is the drawing's; where it gives none (the steps' places, the
 /// layers' overhang), it is read off the drawing at its scale.
 pub fn water_meter_shaft() -> CatalogueObject {
+    meter_shaft(false)
+}
+
+/// The same shaft with two water meter assemblies (TP BVS 07/2025,
+/// Príloha č. 3 "… s umiestnením 2 meradiel", George 2026-12-01: one
+/// service connection from the public main, two site pipes to two
+/// buildings): inside 1200 × 900 at least 1500 high as for one meter
+/// (čl. VI.3v; the ZTI.006 shaft's 1800 kept), the service pipe split by
+/// a tee just inside the wall, one branch bent up 200 (Príloha č. 3)
+/// to the second assembly over the first; each assembly as the one
+/// meter's, each going out through the far wall as its own site pipe,
+/// its building to be marked on it in the shaft (čl. VI.3u).
+pub fn water_meter_shaft_two() -> CatalogueObject {
+    meter_shaft(true)
+}
+
+fn meter_shaft(two: bool) -> CatalogueObject {
     let mut b = Build::new();
     let concrete = look(
         "Concrete C30/37, watertight",
@@ -194,88 +211,142 @@ pub fn water_meter_shaft() -> CatalogueObject {
         false,
     );
     let x = |d: f64| -xi + d; // from the inner face of the wall it comes in by
-                              // the meter assembly of TP BVS 07/2025 (Príloha č. 10: uzáver, Y
-                              // filter, vodomer, uzáver; Príloha č. 1: the meter's console L = 256
-                              // between the slanted inlet valve and the slanted KFR outlet valve with
-                              // its drain, 455 over both valves): the service pipe 150 into the
-                              // shaft, the transitions as ZTI.006 draws them, the HERZ strainer 2662
-                              // DN 25 (L 90), the straight lengths 3 × DN before the meter and 1 × DN
-                              // after it (čl. VI.5b)
     let steel = metal("Steel, stainless", [150, 154, 158], 0.4);
-    for (name, l, a, len, r) in [
-        ("Transition PE D32 / G 1\"", &brass, 0.15, 0.1, 0.022),
-        (
-            "Slanted shut-off valve G 1\", inlet, sealable union nut",
-            &brass,
-            0.25,
-            0.0995,
-            0.026,
-        ),
-        (
-            "Strainer HERZ 2662 DN 25 (1 2662 03)",
-            &brass,
-            0.3495,
-            0.09,
-            0.024,
-        ),
-        ("Straight length 3 × DN", &brass, 0.4395, 0.06, 0.016),
-        ("Union nut", &brass, 0.4995, 0.0455, 0.02),
-        ("Water meter DN 20, 165 long", &brass, 0.545, 0.165, 0.04),
-        ("Union nut", &brass, 0.71, 0.0455, 0.02),
-        ("Straight length 1 × DN", &brass, 0.7555, 0.02, 0.016),
-        (
-            "Slanted shut-off valve KFR G 1\", outlet, test plug and drain",
-            &brass,
-            0.7755,
-            0.0995,
-            0.026,
-        ),
-        ("Transition G 1\" / PE D32", &brass, 0.875, 0.1, 0.022),
-    ] {
-        b.add(name, l.clone(), rod(at(x(a)), at(x(a + len)), r), false);
-    }
-    // the console under the meter, 256 long, as high as the valves'
-    // axis needs (100 to 135)
-    b.add(
-        "Meter console, adjustable, L = 256",
-        steel,
-        cuboid(
-            v3(x(0.4995), ya - 0.03, za - 0.12),
-            v3(x(0.7555), ya + 0.03, za - 0.1),
-        ),
-        false,
-    );
-    b.add(
-        "Water meter register",
-        plastic("Register, blue", [30, 80, 170]),
-        cylinder(v2(x(0.6275), ya), 0.045, za + 0.035, za + 0.08),
-        false,
-    );
-    // the slanted valves' bonnets and handwheels, up at 45°
-    for (hx, lean) in [(x(0.30), -1.0), (x(0.825), 1.0)] {
-        let top = v3(hx + lean * 0.07, ya, za + 0.07);
+    // one assembly, or two: the second 200 over the first (Príloha č. 3)
+    let rise = 0.2;
+    let levels: Vec<f64> = if two { vec![za, za + rise] } else { vec![za] };
+    if two {
+        let (tx, top) = (x(0.075), za + rise);
         b.add(
-            "Valve bonnet",
+            "Tee PE 100 D32",
+            plastic("PE 100, blue stripe", [24, 30, 38]),
+            rod(v3(tx - 0.035, ya, za), v3(tx + 0.035, ya, za), 0.021),
+            false,
+        );
+        b.add(
+            "Service pipe up to the second meter, PE D32",
+            plastic("PE 100, blue stripe", [24, 30, 38]),
+            rod(v3(tx, ya, za), v3(tx, ya, top), 0.016),
+            false,
+        );
+        b.add(
+            "Service pipe to the second meter, PE D32",
+            plastic("PE 100, blue stripe", [24, 30, 38]),
+            rod(v3(tx, ya, top), v3(x(0.15), ya, top), 0.016),
+            false,
+        );
+    }
+    for (k, &za) in levels.iter().enumerate() {
+        let at = |x: f64| v3(x, ya, za);
+        if k > 0 {
+            b.add(
+                "Site pipe out, PE D32",
+                plastic("PE 100, blue stripe", [24, 30, 38]),
+                rod(at(-xi + 0.975), at(out), 0.016),
+                false,
+            );
+        }
+        if two {
+            // the building its site pipe goes to, marked in the shaft
+            b.add(
+                if k == 0 {
+                    "Marking plate: site pipe 1 (building 1)"
+                } else {
+                    "Marking plate: site pipe 2 (building 2)"
+                },
+                plastic("Marking plate, white", [235, 235, 235]),
+                cuboid(
+                    v3(x(1.0), ya - 0.03, za + 0.03),
+                    v3(x(1.06), ya + 0.03, za + 0.035),
+                ),
+                false,
+            );
+        }
+        // the meter assembly of TP BVS 07/2025 (Príloha č. 10: uzáver, Y
+        // filter, vodomer, uzáver; Príloha č. 1: the meter's console L = 256
+        // between the slanted inlet valve and the slanted KFR outlet valve with
+        // its drain, 455 over both valves): the service pipe 150 into the
+        // shaft, the transitions as ZTI.006 draws them, the HERZ strainer 2662
+        // DN 25 (L 90), the straight lengths 3 × DN before the meter and 1 × DN
+        // after it (čl. VI.5b)
+        for (name, l, a, len, r) in [
+            ("Transition PE D32 / G 1\"", &brass, 0.15, 0.1, 0.022),
+            (
+                "Slanted shut-off valve G 1\", inlet, sealable union nut",
+                &brass,
+                0.25,
+                0.0995,
+                0.026,
+            ),
+            (
+                "Strainer HERZ 2662 DN 25 (1 2662 03)",
+                &brass,
+                0.3495,
+                0.09,
+                0.024,
+            ),
+            ("Straight length 3 × DN", &brass, 0.4395, 0.06, 0.016),
+            ("Union nut", &brass, 0.4995, 0.0455, 0.02),
+            ("Water meter DN 20, 165 long", &brass, 0.545, 0.165, 0.04),
+            ("Union nut", &brass, 0.71, 0.0455, 0.02),
+            ("Straight length 1 × DN", &brass, 0.7555, 0.02, 0.016),
+            (
+                "Slanted shut-off valve KFR G 1\", outlet, test plug and drain",
+                &brass,
+                0.7755,
+                0.0995,
+                0.026,
+            ),
+            ("Transition G 1\" / PE D32", &brass, 0.875, 0.1, 0.022),
+        ] {
+            b.add(name, l.clone(), rod(at(x(a)), at(x(a + len)), r), false);
+        }
+        // the console under the meter, 256 long, as high as the valves'
+        // axis needs (100 to 135)
+        b.add(
+            "Meter console, adjustable, L = 256",
+            steel.clone(),
+            cuboid(
+                v3(x(0.4995), ya - 0.03, za - 0.12),
+                v3(x(0.7555), ya + 0.03, za - 0.1),
+            ),
+            false,
+        );
+        b.add(
+            "Water meter register",
+            plastic("Register, blue", [30, 80, 170]),
+            cylinder(v2(x(0.6275), ya), 0.045, za + 0.035, za + 0.08),
+            false,
+        );
+        // the slanted valves' bonnets and handwheels, up at 45°
+        for (hx, lean) in [(x(0.30), -1.0), (x(0.825), 1.0)] {
+            let top = v3(hx + lean * 0.07, ya, za + 0.07);
+            b.add(
+                "Valve bonnet",
+                brass.clone(),
+                rod(at(hx), top, 0.012),
+                false,
+            );
+            b.add(
+                "Handwheel",
+                plastic("Handwheel, green", [40, 150, 70]),
+                cylinder(v2(top.x, ya), 0.03, top.z, top.z + 0.012),
+                false,
+            );
+        }
+        // the drain on the outlet valve
+        b.add(
+            "Drain valve",
             brass.clone(),
-            rod(at(hx), top, 0.012),
-            false,
-        );
-        b.add(
-            "Handwheel",
-            plastic("Handwheel, green", [40, 150, 70]),
-            cylinder(v2(top.x, ya), 0.03, top.z, top.z + 0.012),
+            rod(at(x(0.85)), v3(x(0.85), ya - 0.05, za), 0.008),
             false,
         );
     }
-    // the drain on the outlet valve
-    b.add(
-        "Drain valve",
-        brass.clone(),
-        rod(at(x(0.85)), v3(x(0.85), ya - 0.05, za), 0.008),
-        false,
-    );
     connection(&mut b, "SV", 32, v3(-out, ya, za + 0.016));
     connection(&mut b, "SV", 32, v3(out, ya, za + 0.016));
+    if two {
+        connection(&mut b, "SV", 32, v3(out, ya, za + rise + 0.016));
+    }
     // plan, as a site plan draws it: the walls dashed, the cover thin and
     // solid, in the water main's colour
     let rect =
@@ -286,6 +357,16 @@ pub fn water_meter_shaft() -> CatalogueObject {
     // the gravel's overhang behind it to y = 0
     b.shift(v3(0.0, -0.5, 0.0));
     b.at(-ground);
+    if two {
+        return b.finish(
+            "site-water-meter-shaft-2",
+            "Water meter shaft 1200 × 900 × 1800, two meters",
+            "Water meter shaft for one service connection and two site pipes to two buildings (TP BVS 07/2025, Príloha 3: two meters), watertight monolithic concrete, inside 1200 × 900 × 1800 (walls 100, floor 150, roof 120, its top 500 under the ground), concrete riser and cover 600 × 600 on the ground, five plastic-coated steps; on a 30 mm sand bed, 150 mm of lean concrete and 120 mm of gravel. The service pipe PE D32 in through its side wall 400 above its floor, a PE tee D32 inside the wall, one branch bent up 200 to the second assembly; two meter assemblies after TP BVS 07/2025 (Príloha 1, 3 and 10), 400 and 600 above its floor, each: transition PE D32 / G 1\", slanted shut-off valve G 1\" sealable, strainer HERZ 2662 DN 25, straight length 3 × DN, water meter DN 20 (165) on an adjustable console L = 256, straight length 1 × DN, slanted KFR valve G 1\" with test plug and drain, transition G 1\" / PE D32; two site pipes PE D32 out through the opposite wall, each marked with its building (čl. VI.3u)",
+            ObjectCategory::Site,
+            ("IfcDistributionChamberElement", "METERCHAMBER"),
+            Mount::Floor,
+        );
+    }
     b.finish(
         "site-water-meter-shaft",
         "Water meter shaft 1200 × 900 × 1800",
@@ -750,7 +831,9 @@ pub fn pumping_shaft() -> CatalogueObject {
 /// (`starter/<key>`), if it has one: what the symbol means.
 pub fn legend(catalogue: &str) -> Option<&'static str> {
     Some(match catalogue.trim_start_matches("starter/") {
-        "site-water-meter-shaft" => "Proposed water meter shaft with the water meter assembly",
+        "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
+            "Proposed water meter shaft with the water meter assembly"
+        }
         "site-tegra-425" => "6.200 Proposed sewer manhole Wavin Tegra 425",
         "site-tegra-600" => "6.200 Proposed sewer manhole Wavin Tegra 600",
         "site-pumping-shaft-laura-l" => {
@@ -775,7 +858,9 @@ pub fn legend(catalogue: &str) -> Option<&'static str> {
 /// type has one.
 pub fn legend_existing(catalogue: &str) -> Option<&'static str> {
     Some(match catalogue.trim_start_matches("starter/") {
-        "site-water-meter-shaft" => "Existing water meter shaft with the water meter assembly",
+        "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
+            "Existing water meter shaft with the water meter assembly"
+        }
         "site-tegra-425" => "Existing sewer manhole Wavin Tegra 425",
         "site-tegra-600" => "Existing sewer manhole Wavin Tegra 600",
         "site-pumping-shaft-laura-l" => {
@@ -795,7 +880,7 @@ pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
     use crate::utility::NetKind;
     let k = catalogue.trim_start_matches("starter/");
     Some(match k {
-        "site-water-meter-shaft" => NetKind::Water,
+        "site-water-meter-shaft" | "site-water-meter-shaft-2" => NetKind::Water,
         "site-tegra-425" | "site-tegra-600" | "site-pumping-shaft-laura-l" => NetKind::FoulSewer,
         "site-electricity-pillar" => NetKind::PowerLow,
         "site-gas-meter-box" => NetKind::GasLow,
@@ -809,6 +894,7 @@ pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
 pub fn starters() -> Vec<CatalogueObject> {
     vec![
         water_meter_shaft(),
+        water_meter_shaft_two(),
         tegra(0.425, 1.2),
         tegra(0.6, 1.5),
         electricity_pillar(),
@@ -830,6 +916,23 @@ mod tests {
         assert!(c.iter().all(|c| c.kind == ConnKind::SV));
         // its lid on the ground: placed its depth below
         assert!((shaft.object.offset + 2.87).abs() < 1e-9);
+        // two meters (TP BVS Príloha č. 3): one way in, two ways out, the
+        // second 200 over the first; two of each part of the assembly
+        let two = water_meter_shaft_two();
+        let c = part_connectors(&two.object);
+        assert_eq!(c.len(), 3);
+        let mut z: Vec<f64> = c.iter().map(|c| c.at.z).collect();
+        z.sort_by(f64::total_cmp);
+        assert!((z[0] - z[1]).abs() < 1e-9 && (z[2] - z[0] - 0.2).abs() < 1e-9);
+        let meters = two
+            .object
+            .parts
+            .iter()
+            .filter(|p| p.name.starts_with("Water meter DN 20"))
+            .count();
+        assert_eq!(meters, 2);
+        assert_eq!(two.object.offset, shaft.object.offset);
+        assert!(legend("starter/site-water-meter-shaft-2").is_some());
         let t = tegra(0.6, 1.5);
         assert!(t.name.contains("600"));
         assert!(part_connectors(&t.object)
