@@ -61,7 +61,8 @@ pub fn shafts(model: &Model) -> Vec<Vec<DVec2>> {
                 return None;
             };
             let t = type_of(model, e)?;
-            if t.catalogue.as_deref() != Some(SHAFT) {
+            // one meter or two (`…-shaft-2`)
+            if !t.catalogue.as_deref().is_some_and(|c| c.starts_with(SHAFT)) {
                 return None;
             }
             let (lo, hi) = t.bounds();
@@ -245,6 +246,37 @@ mod tests {
             .unwrap();
         let p = parts(&m);
         assert_eq!(p.len(), 3);
+        assert_eq!(p[&ids[0]], ServicePart::Connection);
+        assert_eq!(p[&ids[1]], ServicePart::Site);
+        assert_eq!(p[&ids[2]], ServicePart::Site);
+    }
+
+    #[test]
+    fn a_shaft_with_two_meters_feeds_two_site_pipes() {
+        let (mut m, level) = model();
+        let shaft = creabim_core::catalogue::site::water_meter_shaft_two();
+        let (tx, _) = creabim_core::objects::place(&m, &shaft, level, DVec2::new(5.0, 0.0), 0.0);
+        tx.apply(&mut m).unwrap();
+        let outline = shafts(&m);
+        assert_eq!(outline.len(), 1);
+        let inside = outline[0].iter().fold(DVec2::ZERO, |s, p| s + *p) / 4.0;
+        let (x0, x1, y) = (inside.x - 0.2, inside.x + 0.2, inside.y);
+        // the main to the shaft; out of it to two houses
+        let main = pipe(level, "PE100V", [0.0, y, -1.2], [x0, y, -1.2]);
+        let a = pipe(level, "PE100V", [x1, y, -1.2], [15.0, y, -1.2]);
+        let b = pipe(level, "PE100V", [x1, y, -1.0], [15.0, y + 8.0, -1.0]);
+        let ha = pipe(level, "HERZ", [15.0, y, -1.2], [16.0, y, -1.2]);
+        let hb = pipe(level, "HERZ", [15.0, y + 8.0, -1.0], [16.0, y + 8.0, -1.0]);
+        let ids = [main.id, a.id, b.id];
+        Transaction::new("pipes")
+            .insert(main)
+            .insert(a)
+            .insert(b)
+            .insert(ha)
+            .insert(hb)
+            .apply(&mut m)
+            .unwrap();
+        let p = parts(&m);
         assert_eq!(p[&ids[0]], ServicePart::Connection);
         assert_eq!(p[&ids[1]], ServicePart::Site);
         assert_eq!(p[&ids[2]], ServicePart::Site);
