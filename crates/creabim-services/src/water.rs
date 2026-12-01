@@ -59,6 +59,9 @@ pub enum Note {
     UnmatchedFixtures(Vec<String>),
     /// Equipment with no demand, counted with no flow.
     EquipmentWithoutDemand(Vec<NodeId>),
+    /// These tables of STN 73 6655 are not in the user's norm tables:
+    /// PilonHydraulika's values stood in for them.
+    NormTablesMissing(Vec<String>),
     /// The LU table has too few rows: DIN 1988-300 was used.
     LuTableMissing,
     /// The meter's loss was added at the root (it isn't in the model).
@@ -91,6 +94,13 @@ fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
                 n.sum_qa_stn_sq = f.qa_stn * f.qa_stn;
                 n.sum_qa_phi = f.qa_stn * f.phi;
                 n.max_qa_stn = f.qa_stn;
+                n.stn_kinds = vec![peak_flow::Kind {
+                    name: f.rule.clone(),
+                    qa: f.qa_stn,
+                    phi: f.phi,
+                    n: 1,
+                    wc_flusher: f.wc_flusher,
+                }];
                 n.min_nominal_mm = if use_connector_size {
                     f.connector_nominal_mm
                 } else {
@@ -105,6 +115,12 @@ fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
             .iter()
             .map(|c| net.nodes[*c].clone_sums())
             .collect();
+        let mut kinds = vec![];
+        for c in &n.children {
+            for k in &net.nodes[*c].stn_kinds {
+                peak_flow::add_kind(&mut kinds, k);
+            }
+        }
         let n = &mut net.nodes[i];
         let max = |f: fn(&Sum) -> f64| kids.iter().map(f).fold(f64::MIN, f64::max);
         n.sum_lu = kids.iter().map(|k| k.lu).sum();
@@ -116,6 +132,7 @@ fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
         n.max_qa_stn = max(|k| k.max_qa_stn);
         n.min_nominal_mm = max(|k| k.min_nominal);
         n.fixture_count = kids.iter().map(|k| k.count).sum();
+        n.stn_kinds = kinds;
     }
 }
 
@@ -167,6 +184,28 @@ fn zeta_for_fitting(s: &Settings, net: &Network, fitting: NodeId, child: NodeId)
         };
         let reduced = c.nominal_mm + 0.5 < f.nominal_mm;
         if let Some(z) = part.and_then(|p| zeta(&c.material, p, c.nominal_mm, reduced)) {
+            return z;
+        }
+    }
+    // STN 73 6655 table 8 by the pipe's size
+    {
+        use crate::waternorm::NormZeta;
+        let nz = &s.zeta.norm;
+        let c = &net.nodes[child];
+        let inner = if c.inner_diameter_m > 0.0 {
+            c.inner_diameter_m * 1000.0
+        } else {
+            f.nominal_mm
+        };
+        let row = match f.fitting {
+            FittingKind::Elbow if f.elbow_angle_deg < 60.0 => &nz.elbow45,
+            FittingKind::Elbow => &nz.elbow90,
+            FittingKind::Tee if c.is_branch => &nz.tee_branch,
+            FittingKind::Tee => &nz.tee_through,
+            FittingKind::Transition => &nz.reducer,
+            _ => &None,
+        };
+        if let Some(z) = NormZeta::at(row, inner) {
             return z;
         }
     }
@@ -338,6 +377,10 @@ pub fn run(
     if !idle.is_empty() {
         r.notes.push(Note::EquipmentWithoutDemand(idle));
     }
+    if !w.norm_missing.is_empty() {
+        r.notes
+            .push(Note::NormTablesMissing(w.norm_missing.clone()));
+    }
     if w.method == peak_flow::PeakFlowMethod::TabulkaLU && w.lu_table.len() < 2 {
         r.notes.push(Note::LuTableMissing);
     }
@@ -351,7 +394,11 @@ pub fn run(
             sum_qa_phi: n.sum_qa_phi,
             max_qa_stn: n.max_qa_stn,
         };
-        net.nodes[i].flow_ls = peak_flow::compute(w.method, w.building, sums, &w.lu_table);
+        net.nodes[i].flow_ls = if w.method == peak_flow::PeakFlowMethod::Stn736655 {
+            peak_flow::stn(w.building, &n.stn_kinds, w.flushers)
+        } else {
+            peak_flow::compute(w.method, w.building, sums, &w.lu_table)
+        };
     }
     r.root_flow_ls = net.root().flow_ls;
     if net.root().fixture_count == 0 && !all.iter().any(|&i| net.nodes[i].is_linked_equipment) {
@@ -594,9 +641,9 @@ mod tests {
         let s = Settings::default();
         let mut net = flat(&s);
         let r = run(&s, &mut net, SystemKind::ColdWater, true, None);
-        // ΣqA 0.1 + 0.4 = 0.5 l/s: DIN gives 1.48·0.5^0.19 − 0.94, never
-        // less than the largest fixture's 0.4 l/s
-        let q = (1.48 * 0.5f64.powf(0.19) - 0.94).max(0.4);
+        // STN 73 6655 (1) in a dwelling: √(0,2² + 0,3²) of the basin's and
+        // the bath's QA
+        let q = (0.2f64 * 0.2 + 0.3 * 0.3).sqrt();
         assert!((r.root_flow_ls - q).abs() < 1e-12);
         // the bath's branch is the critical one: higher and farther
         assert_eq!(net.nodes[r.critical_leaf.unwrap()].id, "6");

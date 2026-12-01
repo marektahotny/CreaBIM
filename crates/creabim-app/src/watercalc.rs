@@ -6,7 +6,7 @@
 use super::CreaBimApp;
 use creabim_core::{ElementId, ElementKind, Model, Transaction};
 use creabim_services::model::{self as net, ModelNetwork, PipeResult};
-use creabim_services::{Settings, SystemKind, WaterResult};
+use creabim_services::{SystemKind, WaterResult};
 use eframe::egui::{self, Vec2};
 
 /// One system's calculation.
@@ -19,7 +19,7 @@ pub struct SystemCalc {
 
 /// The cold and hot water systems drawn, calculated.
 pub fn calculate(model: &Model) -> Vec<SystemCalc> {
-    let s = Settings::default();
+    let s = creabim_services::waternorm::settings(model);
     [("SV", SystemKind::ColdWater), ("TV", SystemKind::HotWater)]
         .into_iter()
         .filter_map(|(code, kind)| {
@@ -227,8 +227,14 @@ impl CreaBimApp {
                             warn(ui, format!("{}: {}", t("Loops left out"), c.net.loops));
                         }
                         for n in &r.notes {
-                            if let creabim_services::water::Note::UnmatchedFixtures(v) = n {
-                                warn(ui, format!("{}: {}", t("Fixtures counted as unknown"), v.join(", ")));
+                            match n {
+                                creabim_services::water::Note::UnmatchedFixtures(v) => {
+                                    warn(ui, format!("{}: {}", t("Fixtures counted as unknown"), v.join(", ")));
+                                }
+                                creabim_services::water::Note::NormTablesMissing(v) => {
+                                    warn(ui, format!("{}: {}", t("STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used"), v.join(", ")));
+                                }
+                                _ => {}
                             }
                         }
                         ui.add_space(8.0);

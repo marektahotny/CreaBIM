@@ -68,6 +68,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
             "Thermal field of details (STN EN ISO 10211, STN 73 0540-2, -3, STN EN ISO 13788)",
             creabim_services::thermcheck::TABLES.to_vec(),
         ),
+        (
+            "Water supply (STN 73 6655)",
+            creabim_services::waternorm::TABLES.to_vec(),
+        ),
         ("Railings (STN 74 3305)", railcheck::TABLES.to_vec()),
         (
             "Stairs (STN 73 4130, STN 73 4301)",

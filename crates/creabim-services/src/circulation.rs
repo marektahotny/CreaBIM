@@ -33,6 +33,11 @@ pub struct CircSettings {
     pub reach_m: f64,
     pub reserve_pct: f64,
     pub local_share: f64,
+    /// c in Wh/(kg·K) and ρ in kg/l of STN 73 6655 5.5.2, over water's
+    /// own at the temperature.
+    pub heat_capacity: Option<(f64, f64)>,
+    /// The values come from the user's tables of STN 73 6655.
+    pub norm_tables: bool,
 }
 
 impl Default for CircSettings {
@@ -50,6 +55,8 @@ impl Default for CircSettings {
             reach_m: 1.0,
             reserve_pct: 10.0,
             local_share: 0.3,
+            heat_capacity: None,
+            norm_tables: false,
         }
     }
 }
@@ -95,6 +102,8 @@ pub struct CircResult {
     /// Circulation ends near no hot water pipe.
     pub loose_ends: usize,
     pub unreached: usize,
+    /// The values came from the user's tables of STN 73 6655.
+    pub norm_tables: bool,
 }
 
 /// The circulation (`C`) of the hot water (`TV`) in the model.
@@ -125,6 +134,7 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
     let fluid = Fluid::water(s.hot_c);
     let mut out = CircResult {
         unreached: ci.unreached.len(),
+        norm_tables: s.norm_tables,
         ..CircResult::default()
     };
     let ckids = ci.children();
@@ -184,7 +194,11 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
         .filter(|&i| circulated[i] && tv.stretches[i].parent.is_none())
         .collect();
     out.loss_w = roots.iter().map(|&i| sub[i]).sum();
-    let q_tot = fluid.flow_for_power(out.loss_w, s.dt);
+    // STN 73 6655 (7): Qc = Φ / (c·ρ·Δθ), l/h with c in Wh/(kg·K)
+    let q_tot = match s.heat_capacity {
+        Some((c, rho)) if s.dt > 0.0 => out.loss_w / (c * rho * s.dt) / 3600.0,
+        _ => fluid.flow_for_power(out.loss_w, s.dt),
+    };
     out.flow_ls = q_tot;
     // shared by the branches' losses
     let mut q = vec![0.0; n];

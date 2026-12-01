@@ -9526,5 +9526,8 @@
  "Joined, with a vertical pipe where their heights differ.": "Spojeno, se svislým potrubím tam, kde se jejich výšky liší.",
  "Joined.": "Spojeno.",
  "Extend to reference. Click more ends to extend or trim them to the same reference; Esc lets it go.": "Prodlouženo/oříznuto k referenci. Klikněte na další konce; Esc pustí referenci.",
- "Draw new pipes; or offset part of a pipe drawn to the Height set (click the point, then the part that moves), with a vertical piece; or join two pipes where their lines meet (a corner or a tee, a vertical piece where heights differ). Sloped pipes keep their slope": "Kreslit nové potrubí; nebo odskok části nakresleného potrubí na nastavenou Výšku (klik na místo, pak na část, která se přesune) se svislým kusem; nebo spojit dvě potrubí v průsečíku os (roh nebo odbočka, svislý kus při rozdílné výšce). Potrubí ve spádu si spád zachová"
+ "Draw new pipes; or offset part of a pipe drawn to the Height set (click the point, then the part that moves), with a vertical piece; or join two pipes where their lines meet (a corner or a tee, a vertical piece where heights differ). Sloped pipes keep their slope": "Kreslit nové potrubí; nebo odskok části nakresleného potrubí na nastavenou Výšku (klik na místo, pak na část, která se přesune) se svislým kusem; nebo spojit dvě potrubí v průsečíku os (roh nebo odbočka, svislý kus při rozdílné výšce). Potrubí ve spádu si spád zachová",
+ "STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used": "Tabulky STN 73 6655 nejsou načteny (Správa › Tabulky norem), použity hodnoty PilonHydraulika",
+ "Heat loss of the pipes 7 W/m in risers and 10 W/m along (PilonHydraulika): STN 73 6655 annex A needs hse of STN EN ISO 12241": "Tepelná ztráta potrubí 7 W/m ve stoupačkách a 10 W/m v ležatém (PilonHydraulika): příloha A STN 73 6655 potřebuje hse ze STN EN ISO 12241",
+ "Water supply (STN 73 6655)": "Vodovod (STN 73 6655)"
 }
