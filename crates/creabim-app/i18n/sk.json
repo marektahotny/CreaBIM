@@ -9540,5 +9540,6 @@
  "Add a table of fixtures": "Pridať tabuľku zariaďovacích predmetov",
  "Add a fixture": "Pridať predmet",
  "The connection carries all fixtures behind its meters, their loading units summed (STN EN 806-3); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.": "Prípojka nesie všetky predmety za vodomermi, ich výpočtové jednotky LU sa sčítajú (STN EN 806-3); po celej dĺžke jedna dimenzia (TP BVS čl. VI.2c); vodomer podľa TP BVS čl. VI.3v: DN vodomeru ≈ DN prípojky, Qn(Q3) ≈ Qh.",
- "A site pipe behind the meter ends open: enter the fixtures of the building it feeds.": "Areálový rozvod za vodomerom končí voľne: zadajte zariaďovacie predmety budovy, ktorú zásobuje."
+ "A site pipe behind the meter ends open: enter the fixtures of the building it feeds.": "Areálový rozvod za vodomerom končí voľne: zadajte zariaďovacie predmety budovy, ktorú zásobuje.",
+ "The connection carries all fixtures behind its meters, their design flow found for all of them together (STN 73 6655: qA, φ); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.": "Prípojka nesie všetky predmety za vodomermi, výpočtový prietok sa určí pre všetky spolu (STN 73 6655: qA, φ); po celej dĺžke jedna dimenzia (TP BVS čl. VI.2c); vodomer podľa TP BVS čl. VI.3v: DN vodomeru ≈ DN prípojky, Qn(Q3) ≈ Qh."
 }

@@ -255,7 +255,7 @@ impl CreaBimApp {
                             }
                         }
                         if let Some(sv) = &c.service {
-                            service_section(ui, sv);
+                            service_section(ui, sv, &settings);
                         }
                         if !c.open_site.is_empty() {
                             outside_section(ui, model, &settings, &c.open_site, &mut outside);
@@ -349,9 +349,10 @@ impl CreaBimApp {
 
 /// The water service connection: what it carries behind its meters and
 /// the size it is laid in, with the meters TP BVS allows for it.
-fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary) {
+fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary, s: &Settings) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
+    let stn = s.water.method == creabim_services::peak_flow::PeakFlowMethod::Stn736655;
     ui.add_space(8.0);
     ui.label(
         egui::RichText::new(t("Water service connection (TP BVS)"))
@@ -371,9 +372,11 @@ fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary) {
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        let cards = [
-            ("Fixtures", sv.fixtures.to_string()),
-            ("Σ LU", num(sv.sum_lu, 1)),
+        let mut cards = vec![("Fixtures", sv.fixtures.to_string())];
+        if !stn {
+            cards.push(("Σ LU", num(sv.sum_lu, 1)));
+        }
+        cards.extend([
             (
                 "Design flow",
                 format!(
@@ -388,7 +391,7 @@ fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary) {
             ),
             ("v", format!("{} m/s", num(sv.velocity_ms, 2))),
             ("Water meter", meter_text),
-        ];
+        ]);
         for (label, value) in cards {
             egui::Frame::group(ui.style())
                 .inner_margin(egui::Margin::symmetric(12, 8))
@@ -403,20 +406,26 @@ fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary) {
         }
     });
     for m in &sv.meters {
+        let lu = if stn {
+            String::new()
+        } else {
+            format!(", Σ LU {}", num(m.sum_lu, 1))
+        };
         ui.label(format!(
-            "{}: {} {}, Σ LU {}, {} {} l/s",
+            "{}: {} {}{lu}, {} {} l/s",
             m.name.replacen("water meter", &t("Water meter"), 1),
             t("fixtures"),
             m.fixtures,
-            num(m.sum_lu, 1),
             t("design flow"),
             num(m.flow_ls, 2)
         ));
     }
     ui.label(
-        egui::RichText::new(t(
-            "The connection carries all fixtures behind its meters, their loading units summed (STN EN 806-3); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.",
-        ))
+        egui::RichText::new(t(if stn {
+            "The connection carries all fixtures behind its meters, their design flow found for all of them together (STN 73 6655: qA, φ); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh."
+        } else {
+            "The connection carries all fixtures behind its meters, their loading units summed (STN EN 806-3); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh."
+        }))
         .weak(),
     );
 }
@@ -432,6 +441,15 @@ fn outside_section(
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
+    // the fixtures' own value the method takes: qA by STN 73 6655, l/s,
+    // or the loading units
+    let stn = s.water.method == creabim_services::peak_flow::PeakFlowMethod::Stn736655;
+    type Of = fn(&creabim_services::fixtures::FixtureRule) -> f64;
+    let (head, each, digits): (&str, Of, usize) = if stn {
+        ("qA [l/s]", |r| r.qa_stn, 2)
+    } else {
+        ("LU", |r| r.lu, 1)
+    };
     ui.add_space(8.0);
     ui.label(
         egui::RichText::new(t("Buildings not drawn"))
@@ -480,8 +498,8 @@ fn outside_section(
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(t("Fixture")).weak());
                     ui.label(egui::RichText::new(t("Count")).weak());
-                    ui.label(egui::RichText::new("LU").weak());
-                    ui.label(egui::RichText::new("Σ LU").weak());
+                    ui.label(egui::RichText::new(head).weak());
+                    ui.label(egui::RichText::new(format!("Σ {head}")).weak());
                     ui.end_row();
                     for (j, f) in b.fixtures.iter_mut().enumerate() {
                         egui::ComboBox::from_id_salt(("water.outside.rule", k, j))
@@ -497,9 +515,9 @@ fn outside_section(
                             .fixtures
                             .iter()
                             .find(|r| r.name == f.rule)
-                            .map_or(0.0, |r| r.lu);
-                        ui.label(num(lu, 1));
-                        ui.label(num(lu * f.count as f64, 1));
+                            .map_or(0.0, each);
+                        ui.label(num(lu, digits));
+                        ui.label(num(lu * f.count as f64, digits));
                         if ui.small_button("✖").clicked() {
                             drop = Some(j);
                         }
@@ -519,7 +537,8 @@ fn outside_section(
                         .map_or(String::new(), |r| r.name.clone());
                     b.fixtures.push(OutsideFixture { rule, count: 1 });
                 }
-                ui.label(format!("Σ LU = {}", num(b.sum_lu(s), 1)));
+                let total = if stn { b.sum_qa_stn(s) } else { b.sum_lu(s) };
+                ui.label(format!("Σ {head} = {}", num(total, digits)));
             });
         });
         if remove {

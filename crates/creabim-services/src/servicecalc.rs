@@ -1,8 +1,9 @@
 //! The water service connection calculated with what is behind its
 //! meters (TP BVS, a.s., 07/2025, čl. VI.3–VI.4): the connection carries
-//! the fixtures of every site pipe behind it, their loading units summed
-//! (STN EN 806-3), so a shaft with two meters sizes it for both
-//! buildings. A site pipe to a building not drawn takes that building's
+//! the fixtures of every site pipe behind it, their design flow found
+//! for all of them together by the method the settings give (STN 73 6655
+//! from qA and φ, or the loading units), so a shaft with two meters
+//! sizes it for both buildings. A site pipe to a building not drawn takes that building's
 //! fixtures from a table of how many of each there are.
 
 use crate::fixtures::FixtureData;
@@ -34,13 +35,22 @@ pub struct OutsideFixture {
 impl OutsideBuilding {
     /// Σ LU of its fixtures.
     pub fn sum_lu(&self, s: &Settings) -> f64 {
+        self.sum(s, |r| r.lu)
+    }
+
+    /// Σ qA of its fixtures by STN 73 6655, l/s.
+    pub fn sum_qa_stn(&self, s: &Settings) -> f64 {
+        self.sum(s, |r| r.qa_stn)
+    }
+
+    fn sum(&self, s: &Settings, v: impl Fn(&crate::fixtures::FixtureRule) -> f64) -> f64 {
         self.fixtures
             .iter()
             .filter_map(|f| {
                 s.fixtures
                     .iter()
                     .find(|r| r.name == f.rule)
-                    .map(|r| r.lu * f.count as f64)
+                    .map(|r| v(r) * f.count as f64)
             })
             .sum()
     }
@@ -341,6 +351,53 @@ mod tests {
         );
         let d = sum.proposed.unwrap().nominal_mm;
         assert!(!meter_dn(d).is_empty(), "D {d}");
+
+        // by STN 73 6655 in dwellings: √Σ(qA²·n) of both buildings
+        let stn = Settings {
+            water: crate::settings::WaterSettings {
+                method: crate::peak_flow::PeakFlowMethod::Stn736655,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut n = net::build(&m, "SV", &stn).unwrap();
+        attach(&mut n, &stn, &outside);
+        crate::water(&stn, &mut n.net, SystemKind::ColdWater, true, None);
+        let sum = summary(&m, &mut n).unwrap();
+        let sq: f64 = outside
+            .iter()
+            .flat_map(|b| &b.fixtures)
+            .map(|f| {
+                let q = stn
+                    .fixtures
+                    .iter()
+                    .find(|r| r.name == f.rule)
+                    .unwrap()
+                    .qa_stn;
+                q * q * f.count as f64
+            })
+            .sum();
+        assert!(
+            (sum.flow_ls - sq.sqrt()).abs() < 1e-9,
+            "{} vs {}",
+            sum.flow_ls,
+            sq.sqrt()
+        );
+    }
+
+    #[test]
+    fn by_stn_736655_the_connection_takes_all_the_fixtures_qa_together() {
+        let set = Settings {
+            water: crate::settings::WaterSettings {
+                method: crate::peak_flow::PeakFlowMethod::Stn736655,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let a = table(ElementId::new(), "A", &[("Umývadlo", 2), ("Sprcha", 1)]);
+        let qa = |r: &str| set.fixtures.iter().find(|x| x.name == r).unwrap().qa_stn;
+        let want = 2.0 * qa("Umývadlo") + qa("Sprcha");
+        assert!((a.sum_qa_stn(&set) - want).abs() < 1e-12);
     }
 
     #[test]
