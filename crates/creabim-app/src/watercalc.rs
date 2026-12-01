@@ -6,6 +6,7 @@
 use super::CreaBimApp;
 use creabim_core::{ElementId, ElementKind, Model, Transaction};
 use creabim_services::model::{self as net, ModelNetwork, PipeResult};
+use creabim_services::servicecalc::{self, OutsideBuilding, OutsideFixture, ServiceSummary};
 use creabim_services::{Settings, SystemKind, WaterResult};
 use eframe::egui::{self, Vec2};
 
@@ -15,22 +16,41 @@ pub struct SystemCalc {
     pub result: WaterResult,
     pub net: ModelNetwork,
     pub pipes: Vec<(ElementId, PipeResult)>,
+    /// The water service connection, where a meter shaft is drawn on it.
+    pub service: Option<ServiceSummary>,
+    /// Site pipes behind a meter that end open (a building not drawn).
+    pub open_site: Vec<ElementId>,
 }
 
-/// The cold and hot water systems drawn, calculated.
-pub fn calculate(model: &Model) -> Vec<SystemCalc> {
+/// The cold and hot water systems drawn, calculated; `outside`: the
+/// buildings not drawn at the open ends of site pipes.
+pub fn calculate(model: &Model, outside: &[OutsideBuilding]) -> Vec<SystemCalc> {
     let s = Settings::default();
     [("SV", SystemKind::ColdWater), ("TV", SystemKind::HotWater)]
         .into_iter()
         .filter_map(|(code, kind)| {
             let mut n = net::build(model, code, &s)?;
+            let open_site = if code == "SV" {
+                let open = servicecalc::open_site_pipes(model, &n);
+                servicecalc::attach(&mut n, &s, outside);
+                open
+            } else {
+                vec![]
+            };
             let result = creabim_services::water(&s, &mut n.net, kind, true, None);
+            let service = if code == "SV" {
+                servicecalc::summary(model, &mut n)
+            } else {
+                None
+            };
             let pipes = net::pipe_results(&n);
             Some(SystemCalc {
                 code,
                 result,
                 net: n,
                 pipes,
+                service,
+                open_site,
             })
         })
         .collect()
@@ -95,7 +115,8 @@ impl CreaBimApp {
         if head != "calc" || arg != "water" {
             return false;
         }
-        let calcs = calculate(self.doc.model());
+        self.water_outside = self.saved_settings("water").unwrap_or_default();
+        let calcs = calculate(self.doc.model(), &self.water_outside);
         self.status = if calcs.is_empty() {
             crate::i18n::tr("No cold or hot water pipes are drawn to calculate.")
         } else {
@@ -116,7 +137,9 @@ impl CreaBimApp {
         let mut apply = false;
         let mut again = false;
         let mut write_now = false;
-        let found = water_results(calcs);
+        let found = water_results(calcs).with_settings(&self.water_outside);
+        let mut outside = self.water_outside.clone();
+        let settings = Settings::default();
         let written = self.is_written(&found);
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -231,6 +254,12 @@ impl CreaBimApp {
                                 warn(ui, format!("{}: {}", t("Fixtures counted as unknown"), v.join(", ")));
                             }
                         }
+                        if let Some(sv) = &c.service {
+                            service_section(ui, sv);
+                        }
+                        if !c.open_site.is_empty() {
+                            outside_section(ui, model, &settings, &c.open_site, &mut outside);
+                        }
                         ui.add_space(8.0);
                         // the stretches: names left, numbers right, a
                         // size to change in the accent
@@ -290,6 +319,10 @@ impl CreaBimApp {
         if let Some(id) = select {
             self.selection.only(id);
         }
+        if outside != self.water_outside {
+            self.water_outside = outside;
+            again = true;
+        }
         if apply {
             if let Some(tx) =
                 apply_sizes(self.doc.model(), self.water_calc.as_deref().unwrap_or(&[]))
@@ -301,14 +334,196 @@ impl CreaBimApp {
             again = true;
         }
         if again {
-            self.water_calc = Some(calculate(self.doc.model()));
+            self.water_calc = Some(calculate(self.doc.model(), &self.water_outside));
         }
         if write_now {
-            let set = water_results(self.water_calc.as_deref().unwrap_or(&[]));
+            let set = water_results(self.water_calc.as_deref().unwrap_or(&[]))
+                .with_settings(&self.water_outside);
             self.write_results_said(set);
         }
         if !open {
             self.water_calc = None;
+        }
+    }
+}
+
+/// The water service connection: what it carries behind its meters and
+/// the size it is laid in, with the meters TP BVS allows for it.
+fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary) {
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(t("Water service connection (TP BVS)"))
+            .size(14.0)
+            .strong(),
+    );
+    let size = sv.proposed.map(|p| p.nominal_mm);
+    let meters = size.map_or(&[][..], servicecalc::meter_dn);
+    let meter_text = if meters.is_empty() {
+        t("by the water company (over D 63)")
+    } else {
+        meters
+            .iter()
+            .map(|d| format!("DN {d}"))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        let cards = [
+            ("Fixtures", sv.fixtures.to_string()),
+            ("Σ LU", num(sv.sum_lu, 1)),
+            (
+                "Design flow",
+                format!(
+                    "{} l/s = {} m³/h",
+                    num(sv.flow_ls, 2),
+                    num(sv.flow_ls * 3.6, 2)
+                ),
+            ),
+            (
+                "Proposed size",
+                size.map_or("–".into(), |d| format!("PE D {d:.0}")),
+            ),
+            ("v", format!("{} m/s", num(sv.velocity_ms, 2))),
+            ("Water meter", meter_text),
+        ];
+        for (label, value) in cards {
+            egui::Frame::group(ui.style())
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .corner_radius(6.0)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_width(90.0);
+                        ui.label(egui::RichText::new(t(label)).weak().size(11.0));
+                        ui.label(egui::RichText::new(value).size(15.0).strong());
+                    });
+                });
+        }
+    });
+    for m in &sv.meters {
+        ui.label(format!(
+            "{}: {} {}, Σ LU {}, {} {} l/s",
+            m.name.replacen("water meter", &t("Water meter"), 1),
+            t("fixtures"),
+            m.fixtures,
+            num(m.sum_lu, 1),
+            t("design flow"),
+            num(m.flow_ls, 2)
+        ));
+    }
+    ui.label(
+        egui::RichText::new(t(
+            "The connection carries all fixtures behind its meters, their loading units summed (STN EN 806-3); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.",
+        ))
+        .weak(),
+    );
+}
+
+/// The site pipes ending open behind a meter: the fixtures of the
+/// building each would feed, counted by kind.
+fn outside_section(
+    ui: &mut egui::Ui,
+    model: &Model,
+    s: &Settings,
+    open: &[ElementId],
+    outside: &mut Vec<OutsideBuilding>,
+) {
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(t("Buildings not drawn"))
+            .size(14.0)
+            .strong(),
+    );
+    ui.label(
+        egui::RichText::new(t(
+            "A site pipe behind the meter ends open: enter the fixtures of the building it feeds.",
+        ))
+        .weak(),
+    );
+    for (k, &pipe) in open.iter().enumerate() {
+        let pname = model
+            .get(pipe)
+            .map(|e| e.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| t("site water pipe behind the meter"));
+        ui.add_space(4.0);
+        let Some(i) = outside.iter().position(|b| b.pipe == Some(pipe)) else {
+            ui.horizontal(|ui| {
+                ui.label(format!("{} {}", t("Site pipe"), pname));
+                if ui.button(t("Add a table of fixtures")).clicked() {
+                    outside.push(OutsideBuilding {
+                        pipe: Some(pipe),
+                        name: format!("{} {}", t("Building"), k + 2),
+                        fixtures: vec![],
+                    });
+                }
+            });
+            continue;
+        };
+        let mut remove = false;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("{} {}:", t("Site pipe"), pname));
+                ui.add(egui::TextEdit::singleline(&mut outside[i].name).desired_width(160.0));
+                if ui.button(t("Remove")).clicked() {
+                    remove = true;
+                }
+            });
+            let b = &mut outside[i];
+            let mut drop = None;
+            egui::Grid::new(("water.outside", k))
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(t("Fixture")).weak());
+                    ui.label(egui::RichText::new(t("Count")).weak());
+                    ui.label(egui::RichText::new("LU").weak());
+                    ui.label(egui::RichText::new("Σ LU").weak());
+                    ui.end_row();
+                    for (j, f) in b.fixtures.iter_mut().enumerate() {
+                        egui::ComboBox::from_id_salt(("water.outside.rule", k, j))
+                            .selected_text(f.rule.clone())
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                for r in &s.fixtures {
+                                    ui.selectable_value(&mut f.rule, r.name.clone(), &r.name);
+                                }
+                            });
+                        ui.add(egui::DragValue::new(&mut f.count).range(0..=999));
+                        let lu = s
+                            .fixtures
+                            .iter()
+                            .find(|r| r.name == f.rule)
+                            .map_or(0.0, |r| r.lu);
+                        ui.label(num(lu, 1));
+                        ui.label(num(lu * f.count as f64, 1));
+                        if ui.small_button("✖").clicked() {
+                            drop = Some(j);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(j) = drop {
+                b.fixtures.remove(j);
+            }
+            ui.horizontal(|ui| {
+                if ui.button(t("Add a fixture")).clicked() {
+                    let rule = s
+                        .fixtures
+                        .iter()
+                        .find(|r| !b.fixtures.iter().any(|f| f.rule == r.name))
+                        .or(s.fixtures.first())
+                        .map_or(String::new(), |r| r.name.clone());
+                    b.fixtures.push(OutsideFixture { rule, count: 1 });
+                }
+                ui.label(format!("Σ LU = {}", num(b.sum_lu(s), 1)));
+            });
+        });
+        if remove {
+            outside.remove(i);
         }
     }
 }
@@ -320,7 +535,7 @@ mod tests {
     #[test]
     fn a_model_with_no_water_pipes_has_nothing_to_calculate() {
         let m = creabim_core::sample::sample_house();
-        assert!(calculate(&m).is_empty());
+        assert!(calculate(&m, &[]).is_empty());
         assert!(apply_sizes(&m, &[]).is_none());
     }
 }

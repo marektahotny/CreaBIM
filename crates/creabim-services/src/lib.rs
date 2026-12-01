@@ -50,6 +50,7 @@ pub mod radiators;
 pub mod recuperation;
 pub mod refrigerant;
 pub mod sanitary;
+pub mod servicecalc;
 pub mod servicecheck;
 pub mod servicepart;
 pub mod settings;
