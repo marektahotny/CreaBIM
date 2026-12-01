@@ -14,6 +14,19 @@ use crate::settings::Settings;
 use creabim_core::{ElementId, Model};
 use serde::{Deserialize, Serialize};
 
+/// What the water calculation's window takes besides the model: the
+/// buildings not drawn, and the people behind each meter for its demand
+/// Qh (vyhl. 684/2006).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServiceInputs {
+    pub outside: Vec<OutsideBuilding>,
+    pub commune: crate::waterdemand::Commune,
+    pub housing_estate: bool,
+    /// By meter, in the order of [`ServiceSummary::meters`].
+    pub dwellings: Vec<crate::waterdemand::Dwelling>,
+}
+
 /// A building the model doesn't draw, at the open end of a site pipe.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

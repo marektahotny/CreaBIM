@@ -9541,5 +9541,21 @@
  "Add a fixture": "Pridať predmet",
  "The connection carries all fixtures behind its meters, their loading units summed (STN EN 806-3); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.": "Prípojka nesie všetky predmety za vodomermi, ich výpočtové jednotky LU sa sčítajú (STN EN 806-3); po celej dĺžke jedna dimenzia (TP BVS čl. VI.2c); vodomer podľa TP BVS čl. VI.3v: DN vodomeru ≈ DN prípojky, Qn(Q3) ≈ Qh.",
  "A site pipe behind the meter ends open: enter the fixtures of the building it feeds.": "Areálový rozvod za vodomerom končí voľne: zadajte zariaďovacie predmety budovy, ktorú zásobuje.",
- "The connection carries all fixtures behind its meters, their design flow found for all of them together (STN 73 6655: qA, φ); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.": "Prípojka nesie všetky predmety za vodomermi, výpočtový prietok sa určí pre všetky spolu (STN 73 6655: qA, φ); po celej dĺžke jedna dimenzia (TP BVS čl. VI.2c); vodomer podľa TP BVS čl. VI.3v: DN vodomeru ≈ DN prípojky, Qn(Q3) ≈ Qh."
+ "The connection carries all fixtures behind its meters, their design flow found for all of them together (STN 73 6655: qA, φ); one size along it (TP BVS čl. VI.2c); the meter by TP BVS čl. VI.3v: DN meter ≈ DN connection, Qn(Q3) ≈ Qh.": "Prípojka nesie všetky predmety za vodomermi, výpočtový prietok sa určí pre všetky spolu (STN 73 6655: qA, φ); po celej dĺžke jedna dimenzia (TP BVS čl. VI.2c); vodomer podľa TP BVS čl. VI.3v: DN vodomeru ≈ DN prípojky, Qn(Q3) ≈ Qh.",
+ "Water service connection": "Vodovodná prípojka",
+ "Water demand Qh (vyhl. 684/2006)": "Potreba vody Qh (vyhl. 684/2006)",
+ "housing estate (kh 2,1)": "sídliskový charakter (kh 2,1)",
+ "family house / own meter −25 %": "RD / samostatné meranie −25 %",
+ "above standard, pool +15 %": "nadštandard, bazén +15 %",
+ "Qh over 10 m³/h: the shaft and meter sizes of TP BVS čl. VI.3v do not hold; the water company decides.": "Qh nad 10 m³/h: rozmery šachty a vodomeru podľa TP BVS čl. VI.3v neplatia, rozhodne BVS.",
+ "Qp = persons × specific demand (Príloha č. 1 A); Qm = Qp × kd; Qh = Qm × kh (Príloha č. 2). The meter's Qn(Q3) ≈ Qh (TP BVS čl. VI.4e); its type is chosen by the water company (čl. VI.4k).": "Qp = počet osôb × špecifická potreba (príloha č. 1 A); Qm = Qp × kd; Qh = Qm × kh (príloha č. 2). Qn(Q3) vodomeru ≈ Qh (TP BVS čl. VI.4e); typ vodomeru určí BVS (čl. VI.4k).",
+ "central heating and hot water, bath (145)": "ústredné vykurovanie a príprava TV, vaňa (145)",
+ "hot water heated locally, bath (135)": "lokálny ohrev TV, vaňa (135)",
+ "other, shower (100)": "ostatné, sprchovací kút (100)",
+ "commune up to 1 000 people": "obec do 1 000 obyvateľov",
+ "commune of 1 001 to 5 000 people": "obec 1 001 – 5 000 obyvateľov",
+ "commune of 5 001 to 20 000 people": "obec 5 001 – 20 000 obyvateľov",
+ "commune of 20 001 to 100 000 people": "obec 20 001 – 100 000 obyvateľov",
+ "commune over 100 000 people": "obec nad 100 000 obyvateľov",
+ "Equipment of the flat": "Vybavenie bytu"
 }

@@ -6,7 +6,10 @@
 use super::CreaBimApp;
 use creabim_core::{ElementId, ElementKind, Model, Transaction};
 use creabim_services::model::{self as net, ModelNetwork, PipeResult};
-use creabim_services::servicecalc::{self, OutsideBuilding, OutsideFixture, ServiceSummary};
+use creabim_services::servicecalc::{
+    self, OutsideBuilding, OutsideFixture, ServiceInputs, ServiceSummary,
+};
+use creabim_services::waterdemand::{self, Commune, Flat};
 use creabim_services::{Settings, SystemKind, WaterResult};
 use eframe::egui::{self, Vec2};
 
@@ -115,8 +118,8 @@ impl CreaBimApp {
         if head != "calc" || arg != "water" {
             return false;
         }
-        self.water_outside = self.saved_settings("water").unwrap_or_default();
-        let calcs = calculate(self.doc.model(), &self.water_outside);
+        self.water_inputs = self.saved_settings("water").unwrap_or_default();
+        let calcs = calculate(self.doc.model(), &self.water_inputs.outside);
         self.status = if calcs.is_empty() {
             crate::i18n::tr("No cold or hot water pipes are drawn to calculate.")
         } else {
@@ -137,8 +140,8 @@ impl CreaBimApp {
         let mut apply = false;
         let mut again = false;
         let mut write_now = false;
-        let found = water_results(calcs).with_settings(&self.water_outside);
-        let mut outside = self.water_outside.clone();
+        let found = water_results(calcs).with_settings(&self.water_inputs);
+        let mut inputs = self.water_inputs.clone();
         let settings = Settings::default();
         let written = self.is_written(&found);
         let mut select = None;
@@ -255,10 +258,10 @@ impl CreaBimApp {
                             }
                         }
                         if let Some(sv) = &c.service {
-                            service_section(ui, sv, &settings);
+                            service_section(ui, sv, &settings, &mut inputs);
                         }
                         if !c.open_site.is_empty() {
-                            outside_section(ui, model, &settings, &c.open_site, &mut outside);
+                            outside_section(ui, model, &settings, &c.open_site, &mut inputs.outside);
                         }
                         ui.add_space(8.0);
                         // the stretches: names left, numbers right, a
@@ -319,8 +322,8 @@ impl CreaBimApp {
         if let Some(id) = select {
             self.selection.only(id);
         }
-        if outside != self.water_outside {
-            self.water_outside = outside;
+        if inputs != self.water_inputs {
+            self.water_inputs = inputs;
             again = true;
         }
         if apply {
@@ -334,11 +337,11 @@ impl CreaBimApp {
             again = true;
         }
         if again {
-            self.water_calc = Some(calculate(self.doc.model(), &self.water_outside));
+            self.water_calc = Some(calculate(self.doc.model(), &self.water_inputs.outside));
         }
         if write_now {
             let set = water_results(self.water_calc.as_deref().unwrap_or(&[]))
-                .with_settings(&self.water_outside);
+                .with_settings(&self.water_inputs);
             self.write_results_said(set);
         }
         if !open {
@@ -349,7 +352,12 @@ impl CreaBimApp {
 
 /// The water service connection: what it carries behind its meters and
 /// the size it is laid in, with the meters TP BVS allows for it.
-fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary, s: &Settings) {
+fn service_section(
+    ui: &mut egui::Ui,
+    sv: &ServiceSummary,
+    s: &Settings,
+    inputs: &mut ServiceInputs,
+) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
     let stn = s.water.method == creabim_services::peak_flow::PeakFlowMethod::Stn736655;
@@ -428,6 +436,101 @@ fn service_section(ui: &mut egui::Ui, sv: &ServiceSummary, s: &Settings) {
         }))
         .weak(),
     );
+    demand_section(ui, sv, inputs);
+}
+
+/// The water demand behind each meter and of the connection
+/// (vyhl. 684/2006, Príloha č. 1 A and č. 2), Qh for the meter's Q3.
+fn demand_section(ui: &mut egui::Ui, sv: &ServiceSummary, inputs: &mut ServiceInputs) {
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(t("Water demand Qh (vyhl. 684/2006)")).strong());
+    inputs
+        .dwellings
+        .resize_with(sv.meters.len(), Default::default);
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("water.demand.commune")
+            .selected_text(format!(
+                "{} (kd {})",
+                t(inputs.commune.name()),
+                num(inputs.commune.kd(), 1)
+            ))
+            .width(300.0)
+            .show_ui(ui, |ui| {
+                for c in Commune::ALL {
+                    ui.selectable_value(
+                        &mut inputs.commune,
+                        c,
+                        format!("{} (kd {})", t(c.name()), num(c.kd(), 1)),
+                    );
+                }
+            });
+        ui.checkbox(&mut inputs.housing_estate, t("housing estate (kh 2,1)"));
+    });
+    let (commune, estate) = (inputs.commune, inputs.housing_estate);
+    let mut all_day = 0.0;
+    egui::Grid::new("water.demand")
+        .striped(true)
+        .show(ui, |ui| {
+            for h in [
+                "Water meter",
+                "Persons",
+                "Equipment of the flat",
+                "",
+                "",
+                "Qp [m³/d]",
+                "Qh [m³/h]",
+            ] {
+                ui.label(egui::RichText::new(t(h)).weak());
+            }
+            ui.end_row();
+            for (k, (m, d)) in sv
+                .meters
+                .iter()
+                .zip(inputs.dwellings.iter_mut())
+                .enumerate()
+            {
+                ui.label(m.name.replacen("water meter", &t("Water meter"), 1));
+                ui.add(egui::DragValue::new(&mut d.persons).range(0..=999));
+                egui::ComboBox::from_id_salt(("water.demand.flat", k))
+                    .selected_text(t(d.flat.name()))
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for f in Flat::ALL {
+                            ui.selectable_value(&mut d.flat, f, t(f.name()));
+                        }
+                    });
+                ui.checkbox(&mut d.lower_25, t("family house / own meter −25 %"));
+                ui.checkbox(&mut d.raise_15, t("above standard, pool +15 %"));
+                let q = waterdemand::demand(d.qp_day(), commune, estate);
+                all_day += d.qp_day();
+                ui.label(num(q.qp_m3_day, 3));
+                ui.label(egui::RichText::new(num(q.qh_m3_h, 3)).strong());
+                ui.end_row();
+            }
+        });
+    let q = waterdemand::demand(all_day, commune, estate);
+    ui.label(
+        egui::RichText::new(format!(
+            "{}: Qp = {} m³/d, Qm = {} m³/d, Qh = {} m³/h = {} l/s",
+            t("Water service connection"),
+            num(q.qp_m3_day, 3),
+            num(q.qm_m3_day, 3),
+            num(q.qh_m3_h, 3),
+            num(q.qh_ls, 3)
+        ))
+        .strong(),
+    );
+    if q.qh_m3_h > 10.0 {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("⚠  {}", t("Qh over 10 m³/h: the shaft and meter sizes of TP BVS čl. VI.3v do not hold; the water company decides.")),
+        );
+    }
+    ui.label(egui::RichText::new(t(
+        "Qp = persons × specific demand (Príloha č. 1 A); Qm = Qp × kd; Qh = Qm × kh (Príloha č. 2). The meter's Qn(Q3) ≈ Qh (TP BVS čl. VI.4e); its type is chosen by the water company (čl. VI.4k).",
+    )).weak());
 }
 
 /// The site pipes ending open behind a meter: the fixtures of the
