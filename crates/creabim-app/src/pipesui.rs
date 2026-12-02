@@ -1079,19 +1079,35 @@ pub fn joins_onto(system: &str) -> Option<&'static str> {
     }
 }
 
-/// The pipe a run ends on: one of its own system, else one it may join
-/// (the circulation the hot water).
+/// The pipe a run from `a` ends on: one of its own system, or one it may
+/// join (the circulation the hot water), the nearer to the click; never
+/// the point the run comes from (George 2026-12-02: a circulation run
+/// from its old end to the hot water 10 cm away took that end, not the
+/// hot water, and stayed open).
 fn end_node(
     model: &creabim_core::Model,
     level: ElementId,
     p: DVec2,
+    a: DVec2,
     draft: &PipeDraft,
 ) -> Option<PipeNode> {
     let z = draft.z_now();
-    pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick).or_else(|| {
-        joins_onto(&draft.system)
-            .and_then(|other| pipe_node_picking(model, level, p, z, Some(other), draft.riser_pick))
-    })
+    let away = |n: &PipeNode| n.at.truncate().distance(a) > 0.01;
+    let own =
+        pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick).filter(away);
+    let other = joins_onto(&draft.system)
+        .and_then(|o| pipe_node_picking(model, level, p, z, Some(o), draft.riser_pick))
+        .filter(away);
+    match (own, other) {
+        (Some(x), Some(y)) => {
+            if y.at.truncate().distance(p) <= x.at.truncate().distance(p) {
+                Some(y)
+            } else {
+                Some(x)
+            }
+        }
+        (x, y) => x.or(y),
+    }
 }
 
 /// Is a riser's end picked in the bar (not "at the run's height") and a
@@ -1428,9 +1444,7 @@ pub fn click(
                 state.status = Some(format!("Z {} m", crate::i18n::num(draft.z_now(), 3)));
                 return doc.commit(tx);
             }
-            let node = end_node(doc.model(), level, p, draft)
-                .map(|n| n.at)
-                .filter(|at| at.truncate().distance(a) > 0.01);
+            let node = end_node(doc.model(), level, p, a, draft).map(|n| n.at);
             // a connector only clicked on its fixture, not at it, gives way
             // to a pipe the click is on: a drop under a basin joined to the
             // pipe in the floor under it must not climb back to the basin
@@ -2033,6 +2047,83 @@ mod tool_tests {
         click(&mut doc, level, DVec2::new(4.0, 3.0), &mut state, &mut sel).unwrap();
         click(&mut doc, level, DVec2::new(4.0, 1.0), &mut state, &mut sel).unwrap();
         assert!(state.pending.is_some(), "not joined to another medium");
+    }
+
+    #[test]
+    fn a_circulation_run_from_its_old_end_joins_the_hot_water_beside_it() {
+        // George's drawing: the hot water drops by a riser at (2,09; 0,265)
+        // and runs on at -0,09; his circulation stops 10 cm from the riser
+        use creabim_core::{Document, Element, Transaction};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        let mut tx = Transaction::new("drawn");
+        for (sys, a, b) in [
+            ("TV", [2.09, 0.33, 0.5], [2.09, 0.265, 0.5]),
+            ("TV", [2.09, 0.265, 0.5], [2.09, 0.265, -0.09]),
+            ("TV", [2.09, 0.265, -0.09], [2.09, 0.41, -0.09]),
+            ("TV", [2.09, 0.41, -0.09], [4.198, 0.41, -0.09]),
+            ("C", [4.26, 0.367, -0.08], [2.09, 0.367, -0.08]),
+        ] {
+            let mut d = PipeDraft {
+                system: sys.into(),
+                ..PipeDraft::default()
+            };
+            d.system = sys.into();
+            let mut p = d.pipe(level, DVec2::new(a[0], a[1]), DVec2::new(b[0], b[1]));
+            p.start = DVec3::from(a);
+            p.end = DVec3::from(b);
+            tx = tx.insert(Element::new("p", ElementKind::Pipe(p)));
+        }
+        doc.commit(tx).unwrap();
+        assert!(action(&mut state.members.pipe, "pipe", "C"));
+        state.members.pipe.height = -0.08;
+        // on from the circulation's end to the riser 10 cm away
+        click(
+            &mut doc,
+            level,
+            DVec2::new(2.09, 0.367),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_some(), "started");
+        click(
+            &mut doc,
+            level,
+            DVec2::new(2.09, 0.27),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(
+            state.pending.is_none(),
+            "joined to the hot water: the run ends"
+        );
+        // its last piece ends on the hot water
+        let pipes: Vec<Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        let on_tv = |at: DVec3| {
+            pipes.iter().filter(|p| p.system == "TV").any(|p| {
+                let run = p.end - p.start;
+                let t = ((at - p.start).dot(run) / run.length_squared()).clamp(0.0, 1.0);
+                (p.start + run * t).distance(at) < 1e-6
+            })
+        };
+        assert!(
+            pipes
+                .iter()
+                .filter(|p| p.system == "C")
+                .any(|p| on_tv(p.start) || on_tv(p.end)),
+            "{pipes:?}"
+        );
     }
 
     #[test]
