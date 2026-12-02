@@ -9582,5 +9582,9 @@
  "How thick the wall is behind the niche": "Tloušťka stěny za nikou",
  "Move the niche into the wall's other face (Space).": "Přesunout niku do druhého líce stěny (mezerník).",
  "Flip niche": "Otočit niku",
- "Niche moved into the wall's other face.": "Nika přesunuta do druhého líce stěny."
+ "Niche moved into the wall's other face.": "Nika přesunuta do druhého líce stěny.",
+ "Classic guide lines": "Klasické pomocné čáry",
+ "Every guide line drawn faintly across the view, angled guides from every rested point, up to 8 of them. Off: only the guide line the snap follows, from its point to the pointer (as Revit).": "Všechny pomocné čáry slabě přes celý pohled, šikmé čáry z každého zachyceného bodu, až 8 bodů. Vypnuto: jen čára, po které se právě přichytává, od jejího bodu po kurzor (jako Revit).",
+ "Classic guide lines: every guide drawn faintly across the view.": "Klasické pomocné čáry: všechny čáry slabě přes celý pohled.",
+ "Calm guide lines: only the one the snap follows, from its point to the pointer.": "Klidné pomocné čáry: jen ta, po které se přichytává, od jejího bodu po kurzor."
 }

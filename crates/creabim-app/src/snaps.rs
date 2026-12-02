@@ -71,6 +71,35 @@ pub fn set_divisions(n: u8) {
     DIVISIONS.store(n, std::sync::atomic::Ordering::Relaxed);
 }
 
+static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The classic guide display (every temporary guide drawn faintly across
+/// the pane, angled guides through every reference, up to eight
+/// references) instead of the calm one, after Revit: only the guide a
+/// snap follows is drawn, from where it runs to the pointer, angled guides
+/// run only from the start point, and the last three references are kept.
+/// The snaps themselves are the same in both (the owner, 2026-12-02: too
+/// many helper lines with every snap on; on trial, classic kept to go back).
+pub fn classic() -> bool {
+    CLASSIC.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_classic(on: bool) {
+    CLASSIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Most references kept at once: older ones drop as new ones are picked.
+pub fn max_references() -> usize {
+    if classic() {
+        MAX_REFERENCES
+    } else {
+        CALM_REFERENCES
+    }
+}
+
+/// [`max_references`] in the calm display.
+pub const CALM_REFERENCES: usize = 3;
+
 impl SnapKind {
     pub fn label(self) -> &'static str {
         match self {
@@ -2345,7 +2374,8 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
                 let p = p.truncate();
                 line(&mut out, p, DVec2::X, GuideKind::Horizontal, p);
                 line(&mut out, p, DVec2::Y, GuideKind::Vertical, p);
-                for a in &angles {
+                // (calm: angles only from the start point, as Revit's)
+                for a in angles.iter().filter(|_| classic()) {
                     let d = DVec2::from_angle(a.to_radians());
                     line(&mut out, p, d, GuideKind::Angle(*a), p);
                 }
@@ -2435,9 +2465,23 @@ pub fn draw_references(
     project: &dyn Fn(DVec3) -> Option<Pos2>,
     refs: &[Reference],
 ) {
-    let band = Stroke::new(5.0, GUIDE.gamma_multiply(0.35));
+    let calm = !classic();
+    let band = if calm {
+        Stroke::new(2.0, GUIDE.gamma_multiply(0.3))
+    } else {
+        Stroke::new(5.0, GUIDE.gamma_multiply(0.35))
+    };
     for r in refs {
         match *r {
+            // calm: a small plus on a point picked up, as Revit's
+            Reference::Point { p, .. } if calm => {
+                if let Some(s) = project(p) {
+                    let k = 4.0;
+                    let st = Stroke::new(1.2, GUIDE.gamma_multiply(0.8));
+                    painter.line_segment([s + egui::vec2(-k, 0.0), s + egui::vec2(k, 0.0)], st);
+                    painter.line_segment([s + egui::vec2(0.0, -k), s + egui::vec2(0.0, k)], st);
+                }
+            }
             Reference::Point { p, .. } => {
                 if let Some(s) = project(p) {
                     painter.circle_stroke(s, 7.0, Stroke::new(1.5, GUIDE));
@@ -2517,6 +2561,11 @@ pub fn draw_guides(
     guides: &[TempGuide],
     active: &[usize],
 ) {
+    // calm: no guide but those a snap follows, and draw_guided draws them
+    // from where they run to the snap
+    if !classic() {
+        return;
+    }
     let clip = painter.clip_rect();
     let reach = clip.width().max(clip.height()) * 2.0;
     for (i, g) in guides.iter().enumerate() {
@@ -2574,6 +2623,51 @@ pub fn draw_guides(
     }
 }
 
+/// The calm display's guides a snap follows: a dashed line from the point
+/// each runs from to the snap, a little past it, with a small cross on
+/// that point; a circle whole.
+fn followed(
+    painter: &Painter,
+    project: &dyn Fn(DVec3) -> Option<Pos2>,
+    hit: &Guided,
+    guides: &[TempGuide],
+    at: Pos2,
+) {
+    let stroke = Stroke::new(1.3, GUIDE);
+    for g in hit.guides.iter().filter_map(|i| guides.get(*i)) {
+        let z = g.z.unwrap_or(0.0);
+        match g.shape {
+            GuideShape::Line { .. } => {
+                let Some(a) = project(g.at.extend(z)) else {
+                    continue;
+                };
+                let d = (at - a).normalized();
+                if !d.x.is_finite() || a.distance(at) < 1.0 {
+                    continue;
+                }
+                painter.add(egui::Shape::dashed_line(
+                    &[a, at + d * 14.0],
+                    stroke,
+                    6.0,
+                    5.0,
+                ));
+                let k = 3.5;
+                painter.line_segment([a + egui::vec2(-k, -k), a + egui::vec2(k, k)], stroke);
+                painter.line_segment([a + egui::vec2(-k, k), a + egui::vec2(k, -k)], stroke);
+            }
+            GuideShape::Circle { c, r } => {
+                let pts: Vec<Pos2> = (0..=96)
+                    .filter_map(|k| {
+                        let t = k as f64 / 96.0 * std::f64::consts::TAU;
+                        project((c + DVec2::from_angle(t) * r).extend(z))
+                    })
+                    .collect();
+                dashed_clipped(painter, &pts, stroke, 6.0, 5.0);
+            }
+        }
+    }
+}
+
 /// Draw a snap on temporary guides: the marker, and a label naming the
 /// guides it is on ("Extension · Perpendicular").
 pub fn draw_guided(
@@ -2589,12 +2683,15 @@ pub fn draw_guided(
     if hit.guides.is_empty() {
         return draw_tracked(painter, project, hit.snap, hit.align, at, from);
     }
+    if !classic() {
+        followed(painter, project, hit, guides, at);
+    }
     let c = marker(painter, hit.snap, at, None).unwrap_or(GUIDE);
     let mut parts: Vec<String> = hit
         .guides
         .iter()
         .filter_map(|i| guides.get(*i))
-        .map(|g| g.kind.label())
+        .map(|g| crate::i18n::t(&g.kind.label()).to_string())
         .collect();
     if let Some(a) = hit.align {
         parts.push(a.label().to_lowercase());
@@ -2675,6 +2772,31 @@ mod tests {
         // hidden while it is picked
         s.hide(&[b]);
         assert!(snap(&mut s, 510.03, 500.02).is_none_or(|p| p.host != Some(b)));
+    }
+
+    /// The calm guides (the default): angled guides run only from the start
+    /// point, not from every point rested on; level and plumb ones do.
+    #[test]
+    fn calm_guides_angle_only_from_the_start() {
+        assert!(!classic());
+        let refs = [Reference::Point {
+            p: DVec3::new(5.0, 5.0, 0.0),
+            kind: SnapKind::Endpoint,
+        }];
+        let g = temp_guides(&refs, Some(DVec3::ZERO), 45.0);
+        let angled: Vec<DVec2> = g
+            .iter()
+            .filter(|g| matches!(g.kind, GuideKind::Angle(_)))
+            .map(|g| g.at)
+            .collect();
+        assert!(!angled.is_empty());
+        assert!(angled.iter().all(|a| a.length() < 1e-9), "{angled:?}");
+        let level = |k: GuideKind| {
+            g.iter()
+                .any(|x| x.kind == k && x.at == DVec2::new(5.0, 5.0))
+        };
+        assert!(level(GuideKind::Horizontal) && level(GuideKind::Vertical));
+        assert_eq!(max_references(), CALM_REFERENCES);
     }
 
     #[test]
