@@ -559,8 +559,16 @@ pub struct Reduction {
     /// Outside diameters of the larger and of the smaller pipe, mm.
     pub d_big: f64,
     pub d_small: f64,
-    /// The smaller pipe's length, m.
+    /// The length of the pipe it is marked on, m.
     pub len: f64,
+    /// At a tee or a branch (three pipes or more): the mark goes after
+    /// it, a little way along the smaller pipe (George 2026-12-02).
+    pub tee: bool,
+    /// Unit vector from the node into the widest pipe there, and that
+    /// pipe's length, m: where a plan marks it when the smaller pipe
+    /// rises or drops there (seen end on).
+    pub big_dir: DVec3,
+    pub big_len: f64,
 }
 
 /// The reductions at a pipe's ends (start, end): the largest pipe of its
@@ -629,45 +637,22 @@ fn run_of(list: &[End]) -> (usize, usize, usize) {
     )
 }
 
-/// Where a run of pipe changes size: two pipes of one make and system of
-/// different sizes meeting, or the run through a tee going on smaller. A
-/// scheme draws each as a solid triangle on the line, its base on the
-/// larger pipe and its point into the smaller (STN EN ISO 6412); a
-/// branch off a larger run is a reducing tee and gets none.
+/// Where a pipe goes on smaller: at every node of water, gas or heating
+/// pipes, each pipe of its system narrower than the widest there — a
+/// reducer, the run through a tee going on smaller, a smaller branch off
+/// a tee, a larger pipe teed into a smaller run (George 2026-12-02: the
+/// branch to the washing machine and the 32 teed into the 26 must be
+/// marked too). A scheme draws each as a solid triangle on the line, its
+/// base on the larger pipe and its point into the smaller (STN EN ISO
+/// 6412).
 pub fn run_reductions(model: &Model) -> Vec<Reduction> {
-    let mut out = vec![];
-    for (pos, list) in nodes(model).into_values() {
-        let (i, j) = match list.len() {
-            2 => (0, 1),
-            3 => {
-                let (i, j, _) = run_of(&list);
-                (i, j)
-            }
-            _ => continue,
-        };
-        let (x, y) = (&list[i], &list[j]);
-        if x.pipe.pipe_type != y.pipe.pipe_type
-            || x.pipe.system != y.pipe.system
-            || !marks_reducers(x.pipe.kind())
-            || (x.pipe.outer_mm - y.pipe.outer_mm).abs() <= 0.1
-        {
-            continue;
-        }
-        let (big, small) = if x.pipe.outer_mm > y.pipe.outer_mm {
-            (x, y)
-        } else {
-            (y, x)
-        };
-        out.push(Reduction {
-            pos,
-            dir: small.dir,
-            pipe: small.id,
-            d_big: big.pipe.outer_mm,
-            d_small: small.pipe.outer_mm,
-            len: small.len,
-        });
-    }
-    out
+    reductions(model)
+        .into_iter()
+        .filter(|r| match model.get(r.pipe).map(|e| &e.kind) {
+            Some(ElementKind::Pipe(p)) => marks_reducers(p.kind()),
+            _ => false,
+        })
+        .collect()
 }
 
 /// The reductions of the whole model.
@@ -698,6 +683,9 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
                 d_big: big.pipe.outer_mm,
                 d_small: x.pipe.outer_mm,
                 len: x.len,
+                tee: list.len() > 2,
+                big_dir: big.dir,
+                big_len: big.len,
             });
         }
     }
@@ -750,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_going_on_smaller_is_marked_but_a_branch_is_not() {
+    fn every_pipe_going_on_smaller_is_marked_runs_and_branches() {
         // HERZ 32 on as 25: a reducer, its triangle pointing into the 25
         let m = model(&[
             ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
@@ -759,26 +747,34 @@ mod tests {
         let r = run_reductions(&m);
         assert_eq!(r.len(), 1);
         assert!((r[0].dir.x - 1.0).abs() < 1e-9 && r[0].d_small < r[0].d_big);
-        // a tee: 32 in, 25 on, 16 off to the side: the run's reducer is
-        // marked and counted, the branch (a reducing tee) is not marked
+        // a tee: 32 in, 25 on, 16 off to the side: both smaller pipes
+        // marked, the run's reducer counted
         let m = model(&[
             ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
             ("SV", "HERZ", 25.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
             ("SV", "HERZ", 16.0, [2.0, 0.0, 0.3], [2.0, 2.0, 0.3]),
         ]);
         let r = run_reductions(&m);
-        assert_eq!(r.len(), 1);
-        assert!((r[0].dir.x - 1.0).abs() < 1e-9);
+        assert_eq!(r.len(), 2);
+        assert!(r.iter().any(|r| (r.dir.x - 1.0).abs() < 1e-9));
+        assert!(r
+            .iter()
+            .any(|r| (r.dir.y - 1.0).abs() < 1e-9 && r.d_small < 17.0));
         let f = derive(&m);
         assert!(f.iter().any(|f| f.kind == FittingKind::Tee));
         assert!(f.iter().any(|f| f.kind == FittingKind::Reducer));
-        // the same run 32 on as 32 with a 16 branch: nothing to mark
+        // a 32 teed into the middle of a 25 running past (not split
+        // there), as in George's corridor: marked after the tee, on both
+        // ways of the 25 (George 2026-12-02)
         let m = model(&[
-            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
-            ("SV", "HERZ", 32.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
-            ("SV", "HERZ", 16.0, [2.0, 0.0, 0.3], [2.0, 2.0, 0.3]),
+            ("SV", "HERZ", 25.0, [2.0, -2.0, 0.3], [2.0, 2.0, 0.3]),
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [1.998, 0.0, 0.3]),
         ]);
-        assert!(run_reductions(&m).is_empty());
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert!(r
+            .iter()
+            .all(|r| r.tee && r.dir.x.abs() < 1e-6 && r.d_small < r.d_big));
         // drains are not marked
         let m = model(&[
             ("K", "PPHT", 110.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
