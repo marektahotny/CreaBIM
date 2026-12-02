@@ -168,6 +168,8 @@ pub fn settings(model: &Model) -> Settings {
 
 /// `c` with the values of STN 73 6655 from `tables`, where they are.
 pub fn apply_circ(c: &mut CircSettings, tables: &[ParamTable]) {
+    // annex A with α of vyhláška č. 14/2016 Z. z. (George 2026-12-02)
+    c.ql_annex_a = true;
     c.norm_tables = table(tables, FACTORS).is_some() && table(tables, VELOCITY).is_some();
     if let Some(t) = factor(tables, "hot_c") {
         c.hot_c = t;
