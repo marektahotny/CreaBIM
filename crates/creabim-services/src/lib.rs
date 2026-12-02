@@ -63,6 +63,7 @@ pub mod ufhnorm;
 pub mod ufhroute;
 pub mod water;
 pub mod waterdemand;
+pub mod waternorm;
 
 pub use fluid::Fluid;
 pub use network::{Network, Node, NodeId, NodeKind, PipeSize};

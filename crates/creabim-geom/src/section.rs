@@ -1300,6 +1300,12 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     // in place of its sketch
     if matches!(kind, creabim_core::ViewKind::Plan { .. }) && v.graphics.range.is_site() {
         crate::netlines::net_lines(model, &mut d.items, v.scale / 1000.0);
+        if !v
+            .hidden
+            .hides_category(creabim_core::visibility::Category::Pipes)
+        {
+            crate::netlines::ground_lines(model, &mut d.items, v.scale / 1000.0);
+        }
     } else {
         d.items
             .retain(|it| !crate::netlines::is_site_only(model, it.id()));

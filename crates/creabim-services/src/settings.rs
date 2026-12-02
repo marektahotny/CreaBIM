@@ -91,6 +91,12 @@ pub struct WaterSettings {
     /// No pipe smaller than the fixture's own connection.
     #[serde(rename = "DimenziaPodlaPripojkyPredmetu")]
     pub by_connector: bool,
+    /// STN 73 6655 table 2, from the user's norm tables.
+    #[serde(skip)]
+    pub flushers: Option<crate::peak_flow::Flushers>,
+    /// The tables of STN 73 6655 the user's norm tables lack.
+    #[serde(skip)]
+    pub norm_missing: Vec<String>,
 }
 
 impl Default for WaterSettings {
@@ -117,6 +123,8 @@ impl Default for WaterSettings {
             only_upsize: true,
             monotonic: true,
             by_connector: true,
+            flushers: None,
+            norm_missing: vec![],
         }
     }
 }
@@ -145,6 +153,10 @@ pub struct ZetaSettings {
     pub other: f64,
     #[serde(rename = "InaArmatura")]
     pub other_accessory: f64,
+    /// STN 73 6655 table 8 by DN, from the user's norm tables: over the
+    /// single values above where a row is there.
+    #[serde(skip)]
+    pub norm: crate::waternorm::NormZeta,
 }
 
 impl Default for ZetaSettings {
@@ -159,6 +171,7 @@ impl Default for ZetaSettings {
             coupling: 0.3,
             other: 0.5,
             other_accessory: 1.0,
+            norm: Default::default(),
         }
     }
 }

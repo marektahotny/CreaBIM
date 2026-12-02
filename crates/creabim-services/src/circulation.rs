@@ -33,6 +33,19 @@ pub struct CircSettings {
     pub reach_m: f64,
     pub reserve_pct: f64,
     pub local_share: f64,
+    /// c in Wh/(kg·K) and ρ in kg/l of STN 73 6655 5.5.2, over water's
+    /// own at the temperature.
+    pub heat_capacity: Option<(f64, f64)>,
+    /// The values come from the user's tables of STN 73 6655.
+    pub norm_tables: bool,
+    /// The heat loss of each pipe by STN 73 6655 annex A, (A.2), with
+    /// its own insulation (Armacell Tubolit DG Plus λ at the mean
+    /// temperature, the pipe's wall left out) and α on the surface of
+    /// vyhláška MH SR č. 14/2016 Z. z. (George 2026-12-02), instead of
+    /// `loss_riser` / `loss_along`.
+    pub ql_annex_a: bool,
+    /// The air round the pipes, °C.
+    pub air_c: f64,
 }
 
 impl Default for CircSettings {
@@ -50,6 +63,10 @@ impl Default for CircSettings {
             reach_m: 1.0,
             reserve_pct: 10.0,
             local_share: 0.3,
+            heat_capacity: None,
+            norm_tables: false,
+            ql_annex_a: false,
+            air_c: 20.0,
         }
     }
 }
@@ -95,6 +112,10 @@ pub struct CircResult {
     /// Circulation ends near no hot water pipe.
     pub loose_ends: usize,
     pub unreached: usize,
+    /// The values came from the user's tables of STN 73 6655.
+    pub norm_tables: bool,
+    /// The pipes' heat loss is by annex A ([`ql_annex_a`]).
+    pub ql_annex_a: bool,
 }
 
 /// The circulation (`C`) of the hot water (`TV`) in the model.
@@ -102,6 +123,31 @@ pub fn run(model: &Model, s: &CircSettings) -> Option<CircResult> {
     let tv = tree::build_objects(model, "TV", ConnKind::TV, true)?;
     let ci = tree::build_objects(model, "C", ConnKind::C, true)?;
     Some(calc(&tv, &ci, s))
+}
+
+/// The heat a pipe of hot water at `water_c` loses to air at `air_c`,
+/// W/m, by STN 73 6655 (A.2): q = π·(θi − θa) / (Σ ln(dz/dv)/(2λ) +
+/// 1/(hse·da)), the one layer its insulation (Tubolit DG Plus, λ at θav
+/// = (θi + θa)/2, (A.3)), hse = α2 of vyhláška č. 14/2016 Z. z.; the
+/// pipe's own wall is left out (on the safe side). Without insulation
+/// only the surface resists.
+pub fn ql_annex_a(pipe: &creabim_core::mep::Pipe, water_c: f64, air_c: f64) -> f64 {
+    use crate::pipeinsul::{Product, ALPHA_SURFACE};
+    let d = pipe.outer_mm / 1000.0;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    let s = pipe.insulation() / 1000.0;
+    let da = d + 2.0 * s;
+    let mut r = 1.0 / (ALPHA_SURFACE * da);
+    if s > 0.0 {
+        let lambda = Product::TubolitDgPlus.lambda(
+            (water_c + air_c) / 2.0,
+            pipe.insulation().round().max(0.0) as u32,
+        );
+        r += (da / d).ln() / (2.0 * lambda);
+    }
+    std::f64::consts::PI * (water_c - air_c) / r
 }
 
 /// The nearest point of `a`–`b` to `p`, and how far.
@@ -125,6 +171,8 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
     let fluid = Fluid::water(s.hot_c);
     let mut out = CircResult {
         unreached: ci.unreached.len(),
+        norm_tables: s.norm_tables,
+        ql_annex_a: s.ql_annex_a,
         ..CircResult::default()
     };
     let ckids = ci.children();
@@ -161,7 +209,9 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
             }
             let st = &tv.stretches[i];
             st.length()
-                * if st.is_vertical() {
+                * if s.ql_annex_a {
+                    ql_annex_a(&st.pipe, s.hot_c, s.air_c)
+                } else if st.is_vertical() {
                     s.loss_riser
                 } else {
                     s.loss_along
@@ -184,7 +234,11 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
         .filter(|&i| circulated[i] && tv.stretches[i].parent.is_none())
         .collect();
     out.loss_w = roots.iter().map(|&i| sub[i]).sum();
-    let q_tot = fluid.flow_for_power(out.loss_w, s.dt);
+    // STN 73 6655 (7): Qc = Φ / (c·ρ·Δθ), l/h with c in Wh/(kg·K)
+    let q_tot = match s.heat_capacity {
+        Some((c, rho)) if s.dt > 0.0 => out.loss_w / (c * rho * s.dt) / 3600.0,
+        _ => fluid.flow_for_power(out.loss_w, s.dt),
+    };
     out.flow_ls = q_tot;
     // shared by the branches' losses
     let mut q = vec![0.0; n];
@@ -450,5 +504,33 @@ mod tests {
         assert!((b.valve_kpa - s.valve_min_kpa).abs() < 1e-9 && a.valve_kpa > b.valve_kpa);
         assert!(r.pipes.iter().all(|p| !p.too_fast));
         assert!(r.pump_kpa > s.valve_min_kpa + s.heater_kpa);
+    }
+
+    #[test]
+    fn annex_a_gives_the_loss_of_an_insulated_pipe() {
+        let p = creabim_core::mep::Pipe {
+            level: creabim_core::ElementId::new(),
+            system: "TV".into(),
+            start: DVec3::ZERO,
+            end: DVec3::X,
+            pipe_type: "HERZ".into(),
+            nominal_mm: 20.0,
+            outer_mm: 20.0,
+            inner_mm: 16.0,
+            height_mm: None,
+            insulation_mm: 20.0,
+            insulation_set: true,
+            mark: None,
+            marks: vec![],
+        };
+        // λ at 40 °C = (32,8 + 5,2) / 1000; q = π·40 / (ln(60/20)/(2λ) + 1/(10·0,06))
+        let l = 0.038;
+        let want = std::f64::consts::PI * 40.0 / ((3f64).ln() / (2.0 * l) + 1.0 / 0.6);
+        assert!((ql_annex_a(&p, 60.0, 20.0) - want).abs() < 1e-9);
+        // bare: only the surface, π·d·α·Δθ
+        let mut bare = p.clone();
+        bare.insulation_mm = 0.0;
+        let want = std::f64::consts::PI * 0.02 * 10.0 * 40.0;
+        assert!((ql_annex_a(&bare, 60.0, 20.0) - want).abs() < 1e-9);
     }
 }

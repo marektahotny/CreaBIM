@@ -28,7 +28,7 @@ pub struct SystemCalc {
 /// The cold and hot water systems drawn, calculated; `outside`: the
 /// buildings not drawn at the open ends of site pipes.
 pub fn calculate(model: &Model, outside: &[OutsideBuilding]) -> Vec<SystemCalc> {
-    let s = Settings::default();
+    let s = creabim_services::waternorm::settings(model);
     [("SV", SystemKind::ColdWater), ("TV", SystemKind::HotWater)]
         .into_iter()
         .filter_map(|(code, kind)| {
@@ -142,7 +142,7 @@ impl CreaBimApp {
         let mut write_now = false;
         let found = water_results(calcs).with_settings(&self.water_inputs);
         let mut inputs = self.water_inputs.clone();
-        let settings = Settings::default();
+        let settings = creabim_services::waternorm::settings(model);
         let written = self.is_written(&found);
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -253,8 +253,14 @@ impl CreaBimApp {
                             warn(ui, format!("{}: {}", t("Loops left out"), c.net.loops));
                         }
                         for n in &r.notes {
-                            if let creabim_services::water::Note::UnmatchedFixtures(v) = n {
-                                warn(ui, format!("{}: {}", t("Fixtures counted as unknown"), v.join(", ")));
+                            match n {
+                                creabim_services::water::Note::UnmatchedFixtures(v) => {
+                                    warn(ui, format!("{}: {}", t("Fixtures counted as unknown"), v.join(", ")));
+                                }
+                                creabim_services::water::Note::NormTablesMissing(v) => {
+                                    warn(ui, format!("{}: {}", t("STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used"), v.join(", ")));
+                                }
+                                _ => {}
                             }
                         }
                         if let Some(sv) = &c.service {

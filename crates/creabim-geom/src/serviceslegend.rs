@@ -688,12 +688,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     if site {
         y = site_rows(model, view, &mut items, y, ind, tw);
     }
-    // the utility networks of the site, with the water and drains
-    let nets = if site || of(Trade::Plumbing) {
-        networks(model)
-    } else {
-        vec![]
-    };
+    // the utility networks of the site: drawn in the site plan alone, so
+    // in its legend alone, never in a storey's ZTI legend (George
+    // 2026-12-01)
+    let nets = if site { networks(model) } else { vec![] };
     if !nets.is_empty() {
         text(
             &mut items,
@@ -714,11 +712,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= 3.0;
     }
     // the site plan's own symbols placed: each drawn and named
-    let marks = if site || of(Trade::Plumbing) {
-        site_marks(model)
-    } else {
-        vec![]
-    };
+    let marks = if site { site_marks(model) } else { vec![] };
     if !marks.is_empty() {
         text(
             &mut items,
@@ -1990,7 +1984,17 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(texts.iter().any(|t| t == "UTILITY NETWORKS"), "{texts:?}");
+        // a storey's ZTI legend: the site plan's networks are not drawn
+        // there, so not listed either (George 2026-12-01)
+        assert!(!texts.iter().any(|t| t == "UTILITY NETWORKS"), "{texts:?}");
+        let mut zti = creabim_core::View::schedule(creabim_core::ScheduleCategory::ServicesLegend);
+        zti.trade = Some(Trade::Plumbing);
+        let ze = Element::new("Legenda ZTI", ElementKind::View(zti));
+        let zid = ze.id;
+        Transaction::new("z").insert(ze).apply(&mut m).unwrap();
+        let d = drawing(zid, "Legend", &m);
+        assert!(!d.items.iter().any(|i| matches!(i,
+            PlanItem::Text { text, .. } if text == "UTILITY NETWORKS" || text == "SITE SYMBOLS")));
         // the site plan's legend: the networks alone
         let mut v = creabim_core::View::schedule(creabim_core::ScheduleCategory::ServicesLegend);
         v.site_legend = true;
