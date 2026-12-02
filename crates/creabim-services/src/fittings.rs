@@ -589,6 +589,11 @@ pub struct Reduction {
     /// than all the others there, of one size: a reducer on it before
     /// the tee); else on the smaller, pointing away from the node.
     pub to_node: bool,
+    /// Unit vector from the node into the widest pipe there, and that
+    /// pipe's length, m: where a plan marks it when the smaller pipe
+    /// rises or drops there (seen end on).
+    pub big_dir: DVec3,
+    pub big_len: f64,
 }
 
 /// Of a node's pipe ends, the one wider than all the others when the
@@ -725,6 +730,8 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
                 d_small: small,
                 len: x.len,
                 to_node: true,
+                big_dir: x.dir,
+                big_len: x.len,
             });
             continue;
         }
@@ -747,6 +754,8 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
                 d_small: x.pipe.outer_mm,
                 len: x.len,
                 to_node: false,
+                big_dir: big.dir,
+                big_len: big.len,
             });
         }
     }

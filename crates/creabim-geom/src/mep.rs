@@ -601,13 +601,21 @@ pub fn reducer_marks(
     reds.iter()
         .filter(|r| r.pipe == id)
         .filter_map(|r| {
-            let d = r.dir.truncate();
-            // a riser seen from above: no way to point
-            let d = (d.length() > 0.5).then(|| d.normalize())?;
+            // the smaller pipe rising or dropping there, seen end on:
+            // marked on the wider pipe instead, its point at the node
+            // (George 2026-12-02: every change of size is marked)
+            let flat = |v: DVec3| {
+                let d = v.truncate();
+                (d.length() > 0.5).then(|| d.normalize())
+            };
+            let (d, len, to_node) = match flat(r.dir) {
+                Some(d) => (d, r.len, r.to_node),
+                None => (flat(r.big_dir)?, r.big_len, true),
+            };
             let node = r.pos.truncate();
-            let far = node + d * l.min(r.len / 2.0);
+            let far = node + d * l.min(len / 2.0);
             // on the wider pipe: its point at the node
-            let (base, tip) = if r.to_node { (far, node) } else { (node, far) };
+            let (base, tip) = if to_node { (far, node) } else { (node, far) };
             let n = d.perp() * w / 2.0;
             Some(PlanItem::Shade {
                 id,
