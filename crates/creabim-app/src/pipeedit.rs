@@ -74,7 +74,8 @@ pub fn pipe_under(
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
-        if q.level != level {
+        // the underfloor heating's pipes follow its design, not edits
+        if q.level != level || creabim_core::mep::is_ufh(e) {
             continue;
         }
         let same_trade =

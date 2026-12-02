@@ -337,6 +337,16 @@ fn sync(model: &Model, had: &[&Element], want: Vec<Element>, out: &mut Transacti
         .copied()
         .filter(|e| !want_ids.contains(&e.id))
         .collect();
+    // pieces cut off the design's pipes by an older version, which lost
+    // its mark and stayed when the pipe was laid anew (George 2026-12-02:
+    // the heating calc reported one as not joined to the network)
+    let strays = strays(model, &want);
+    for e in model.iter() {
+        if matches!(&e.kind, ElementKind::Valve(v) if strays.contains(&v.pipe)) {
+            gone.push(e);
+        }
+    }
+    gone.extend(strays.iter().filter_map(|id| model.get(*id)));
     gone.sort_by_key(|e| !matches!(e.kind, ElementKind::Valve(_)));
     for e in gone {
         out.ops.push(Op::Remove(e.clone()));
@@ -358,6 +368,46 @@ fn sync(model: &Model, had: &[&Element], want: Vec<Element>, out: &mut Transacti
             None => out.ops.push(Op::Insert(w)),
         }
     }
+}
+
+/// The pipes of `model` that are no design's yet lie wholly along one of
+/// the design's pipes `want`: of its system and level, on its axis.
+fn strays(model: &Model, want: &[Element]) -> Vec<ElementId> {
+    const ON: f64 = 0.003;
+    let laid: Vec<&Pipe> = want
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    let along = |q: &Pipe, x: DVec3| {
+        let run = q.end - q.start;
+        let len2 = run.length_squared();
+        if len2 < 1e-12 {
+            return q.start.distance(x) <= ON;
+        }
+        let t = (x - q.start).dot(run) / len2;
+        let len = len2.sqrt();
+        t * len >= -ON && (1.0 - t) * len >= -ON && (q.start + run * t).distance(x) <= ON
+    };
+    model
+        .iter()
+        .filter(|e| !is_ufh(e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p)
+                if laid.iter().any(|q| {
+                    q.system == p.system
+                        && q.level == p.level
+                        && along(q, p.start)
+                        && along(q, p.end)
+                }) =>
+            {
+                Some(e.id)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The ops that lay the design's pipes and valves in `model` as it is,
@@ -382,6 +432,55 @@ mod tests {
     fn a_key_gives_the_same_id_each_time_and_another_key_another() {
         assert_eq!(id_of("a/1"), id_of("a/1"));
         assert_ne!(id_of("a/1"), id_of("a/2"));
+    }
+
+    #[test]
+    fn a_piece_cut_off_a_design_pipe_is_a_stray_but_a_pipe_of_its_own_is_not() {
+        let m = creabim_core::starter::starter_house();
+        let level = m.levels().next().unwrap().0.id;
+        let pipe = |a: DVec3, b: DVec3| Pipe {
+            level,
+            system: "UKP".into(),
+            start: a,
+            end: b,
+            pipe_type: "HERZFH".into(),
+            nominal_mm: 16.0,
+            outer_mm: 16.0,
+            inner_mm: 12.0,
+            height_mm: None,
+            insulation_mm: 0.0,
+            insulation_set: true,
+            mark: None,
+            marks: vec![],
+        };
+        let laid = element(
+            "t/1",
+            "laid".into(),
+            ElementKind::Pipe(pipe(
+                DVec3::new(9.05, 8.68, -0.057),
+                DVec3::new(9.05, 9.785, -0.057),
+            )),
+        );
+        let cut = Element::new(
+            "cut",
+            ElementKind::Pipe(pipe(
+                DVec3::new(9.05, 8.929, -0.057),
+                DVec3::new(9.05, 9.785, -0.057),
+            )),
+        );
+        let own = Element::new(
+            "own",
+            ElementKind::Pipe(pipe(
+                DVec3::new(9.05, 9.0, -0.057),
+                DVec3::new(9.5, 9.0, -0.057),
+            )),
+        );
+        let (cut_id, own_id) = (cut.id, own.id);
+        let tx = Transaction::new("x").insert(cut).insert(own);
+        let mut doc = creabim_core::Document::from_model(m);
+        doc.commit(tx).unwrap();
+        let s = strays(doc.model(), &[laid]);
+        assert!(s.contains(&cut_id) && !s.contains(&own_id));
     }
 
     #[test]
