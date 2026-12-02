@@ -823,6 +823,126 @@ pub fn padlock(model: &Model, view: ElementId, d: &TempDim) -> Option<(Transacti
     ))
 }
 
+/// A wall's angle to a wall it meets, as written by it: `90°` when square
+/// (within 0,005°), else to two places with how far it is off square when
+/// it is near it: `89,47° (−0,53°)`.
+pub fn angle_text(deg: f64) -> String {
+    let c = |v: f64| format!("{v:.2}").replace('.', ",");
+    let off = deg - 90.0;
+    if off.abs() < 0.005 {
+        "90°".into()
+    } else if off.abs() < 10.0 {
+        let sign = if off < 0.0 { "−" } else { "+" };
+        format!("{}° ({sign}{}°)", c(deg), c(off.abs()))
+    } else {
+        format!("{}°", c(deg))
+    }
+}
+
+/// Is the angle square, as [`angle_text`] writes it?
+pub fn is_square(deg: f64) -> bool {
+    (deg - 90.0).abs() < 0.005
+}
+
+/// Draw the angles at which walls meet (George 2026-12-02): an arc between
+/// the two in the temporary dimensions' blue, a square mark when they are
+/// square, and the value in a chip, orange when not square.
+pub fn draw_angles(
+    painter: &Painter,
+    xf: &crate::planview::Xf,
+    angles: &[creabim_core::walls::WallAngle],
+    dark: bool,
+) {
+    let ink = blue(dark);
+    let stroke = Stroke::new(1.2, ink);
+    let k = 1.0 / xf.scale.max(1e-6) as f64;
+    let mut used: Vec<Rect> = vec![];
+    for a in angles {
+        let sq = is_square(a.degrees);
+        let r = 40.0 * k;
+        if sq {
+            let q = 11.0 * k;
+            let pts = [
+                a.at + a.mine * q,
+                a.at + (a.mine + a.theirs) * q,
+                a.at + a.theirs * q,
+            ];
+            painter.add(egui::Shape::line(
+                pts.iter().map(|p| xf.to_screen(*p)).collect(),
+                stroke,
+            ));
+        } else {
+            let sweep = a.degrees.to_radians() * a.mine.perp_dot(a.theirs).signum();
+            let n = 24;
+            let pts: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let t = sweep * i as f64 / n as f64;
+                    let d = a.mine * t.cos() + a.mine.perp() * t.sin();
+                    xf.to_screen(a.at + d * r)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        let bis = (a.mine + a.theirs).normalize_or(a.mine.perp());
+        let text = angle_text(a.degrees);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
+        let size = galley.size() + Vec2::new(10.0, 4.0);
+        // the chip just past the arc, on the line halving the angle
+        let c0 = xf.to_screen(a.at);
+        let out = (xf.to_screen(a.at + bis * k * 10.0) - c0).normalized();
+        let edge = (size.x / 2.0 / out.x.abs().max(1e-3)).min(size.y / 2.0 / out.y.abs().max(1e-3));
+        let mut c = c0 + out * (40.0 + 4.0 + edge);
+        // pushed further out past one already drawn at the same corner
+        for _ in 0..6 {
+            if !used
+                .iter()
+                .any(|u| u.intersects(Rect::from_center_size(c, size)))
+            {
+                break;
+            }
+            c += out * 14.0;
+        }
+        let rect = Rect::from_center_size(c, size);
+        used.push(rect);
+        let ground = if sq {
+            CHIP
+        } else {
+            Color32::from_rgb(215, 105, 15)
+        };
+        painter.rect(
+            rect,
+            5.0,
+            ground,
+            Stroke::new(1.0, Color32::WHITE),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley_with_override_text_color(
+            rect.min + Vec2::new(5.0, 2.0),
+            galley,
+            Color32::WHITE,
+        );
+    }
+}
+
+/// The selected wall's angles to the walls it meets, drawn in a plan.
+pub fn wall_angles(
+    painter: &Painter,
+    model: &Model,
+    level: ElementId,
+    id: ElementId,
+    xf: &crate::planview::Xf,
+    dark: bool,
+) {
+    let Some(ElementKind::Wall(w)) = model.get(id).map(|e| &e.kind) else {
+        return;
+    };
+    if w.level != level {
+        return;
+    }
+    let angles = walls::corner_angles(model, Some(id), w);
+    draw_angles(painter, xf, &angles, dark);
+}
+
 /// The blue of temporary dimensions, for the theme.
 fn blue(dark: bool) -> Color32 {
     if dark {
@@ -852,6 +972,14 @@ fn chips_read() {
         let (g, t) = chip(on);
         assert!((light(g) - light(t)).abs() > 150.0);
     }
+}
+
+#[test]
+fn angles_read() {
+    assert_eq!(angle_text(90.001), "90°");
+    assert_eq!(angle_text(89.47), "89,47° (−0,53°)");
+    assert_eq!(angle_text(90.5), "90,50° (+0,50°)");
+    assert_eq!(angle_text(135.0), "135,00°");
 }
 
 /// A length's number alone, in the project's units.
