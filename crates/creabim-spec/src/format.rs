@@ -474,6 +474,8 @@ spec_struct! {
         /// A door as joinery: the opening's `width` and `height` left
         /// out are what its leaf and frame need.
         door: Option<Door>,
+        /// A niche's depth into the wall. Left out: 0.15 m.
+        depth: Option<f64>,
     }
 }
 
@@ -505,6 +507,9 @@ spec_enum! {
         Door = "door",
         Window = "window",
         Hole = "hole",
+        /// A recess into one face of the wall (`depth` deep), the
+        /// interior's unless `flip_facing`.
+        Niche = "niche",
     }
 }
 

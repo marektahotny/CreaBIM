@@ -666,7 +666,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                         };
                         let mid = op.offset + op.width / 2.0;
                         if op.host != we.id
-                            || op.kind == OpeningKind::Hole
+                            || !op.is_joinery()
                             || seen.contains(&e.id)
                             || mid < s0 - 1e-3
                             || mid > s1 + 1e-3

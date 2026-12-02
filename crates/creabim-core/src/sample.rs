@@ -130,6 +130,7 @@ pub fn sample_house() -> Model {
                 let window = Element::new(
                     format!("{lname} Window {}.{}", i + 1, k + 1),
                     ElementKind::Opening(Opening {
+                        niche_depth: None,
                         host: id,
                         kind: OpeningKind::Window,
                         offset: off,
@@ -165,6 +166,7 @@ pub fn sample_house() -> Model {
     let front_door = Element::new(
         "Front Door",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host: ground_walls[0],
             kind: OpeningKind::Door,
             offset: 1.6,
@@ -221,6 +223,7 @@ pub fn sample_house() -> Model {
     let inner_door = Element::new(
         "GF Inner Door",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host: pid,
             kind: OpeningKind::Door,
             offset: 3.5,
@@ -678,6 +681,7 @@ pub fn typed_house() -> Model {
     let mut door = Element::new(
         "GF Garden Door",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host: back,
             kind: OpeningKind::Door,
             offset: 3.3,
@@ -706,6 +710,7 @@ pub fn typed_house() -> Model {
     let hole = Element::new(
         "GF Duct Opening",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host: named("GF Wall 2"),
             kind: OpeningKind::Hole,
             offset: 4.4,

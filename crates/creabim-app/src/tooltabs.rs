@@ -89,6 +89,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             T(Tool::Door),
             T(Tool::Window),
             T(Tool::Opening),
+            T(Tool::Niche),
             act(
                 "joinery:edit",
                 "Window and door editor",

@@ -451,6 +451,7 @@ impl SketchDraft {
             return Err("Draw a wall opening on a wall's face.".into());
         };
         let o = creabim_core::Opening {
+            niche_depth: None,
             host,
             kind: creabim_core::OpeningKind::Hole,
             offset: u0,

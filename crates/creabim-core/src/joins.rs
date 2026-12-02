@@ -754,7 +754,10 @@ fn joinables(model: &Model) -> Vec<Joinable<'_>> {
 
 /// Join every wall in the model with its neighbours on the same level.
 pub fn wall_joins(model: &Model) -> HashMap<ElementId, WallEnds> {
-    joins_among(&joinables(model), &rules(model))
+    let mut out = joins_among(&joinables(model), &rules(model));
+    // a wall butting into a niche runs on to the niche's back
+    crate::niche::run_into_niches(model, &mut out);
+    out
 }
 
 /// Join walls that are not in a model (all without layers), as walls of

@@ -129,6 +129,7 @@ impl Category {
                 OpeningKind::Door => Category::Doors,
                 OpeningKind::Window => Category::Windows,
                 OpeningKind::Hole => Category::Openings,
+                OpeningKind::Niche => Category::Walls,
             },
             ElementKind::Shaft(_) => Category::Openings,
             ElementKind::Part(p) if p.void => Category::Openings,

@@ -627,6 +627,10 @@
         "door": {
           "$ref": "#/$defs/Door",
           "description": "A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need."
+        },
+        "depth": {
+          "type": "number",
+          "description": "A niche's depth into the wall. Left out: 0.15 m."
         }
       },
       "required": ["id", "kind", "wall"],
@@ -635,7 +639,7 @@
     "OpeningKind": {
       "type": "string",
       "description": "What an opening is.",
-      "enum": ["door", "window", "hole"]
+      "enum": ["door", "window", "hole", "niche"]
     },
     "Door": {
       "type": "object",

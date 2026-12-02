@@ -39,6 +39,7 @@ pub fn shows(tool: Tool) -> bool {
         Tool::Door
             | Tool::Window
             | Tool::Opening
+            | Tool::Niche
             | Tool::Column
             | Tool::Footing
             | Tool::Stair

@@ -200,6 +200,7 @@ pub fn fit(
                 return Err("The shape is too short for an opening in its wall.".into());
             }
             Ok(ElementKind::Opening(Opening {
+                niche_depth: None,
                 host,
                 kind: if *kind == Assign::Door {
                     OpeningKind::Door

@@ -150,7 +150,7 @@ impl CreaBimApp {
         let picked = self.selection.all().into_iter().find(|id| {
             matches!(
                 self.doc.model().get(*id).map(|e| &e.kind),
-                Some(ElementKind::Opening(o)) if o.kind != OpeningKind::Hole
+                Some(ElementKind::Opening(o)) if o.is_joinery()
             )
         });
         match picked {

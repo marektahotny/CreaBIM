@@ -219,7 +219,7 @@ fn category(e: &creabim_core::Element) -> &'static str {
         ElementKind::Opening(o) => match o.kind {
             OpeningKind::Window => "Okná",
             OpeningKind::Door => "Dvere",
-            OpeningKind::Hole => "Otvory",
+            OpeningKind::Hole | OpeningKind::Niche => "Otvory",
         },
         ElementKind::Roof(_) => "Strechy",
         ElementKind::Column(_) => "Stĺpy",

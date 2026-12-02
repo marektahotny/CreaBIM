@@ -40,6 +40,7 @@ fn door_splits_wall_into_two_cut_pieces_with_a_swing() {
     let d = Element::new(
         "D",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host: w.id,
             kind: OpeningKind::Door,
             offset: 2.0,

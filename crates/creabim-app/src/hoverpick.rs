@@ -178,6 +178,7 @@ pub fn kind_of(model: &Model, id: ElementId) -> &'static str {
             creabim_core::OpeningKind::Door => "Door",
             creabim_core::OpeningKind::Window => "Window",
             creabim_core::OpeningKind::Hole => "Hole",
+            creabim_core::OpeningKind::Niche => "Niche",
         },
         ElementKind::FreeMesh(m) => match m.ifc_class.as_str() {
             "IfcBeam" => "Beam",

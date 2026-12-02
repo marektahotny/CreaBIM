@@ -267,7 +267,18 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     .dependents(e.id)
                     .into_iter()
                     .filter_map(|d| match &model.get(d)?.kind {
-                        ElementKind::Opening(o) => Some(o.width * o.height),
+                        ElementKind::Opening(o) if !o.is_niche() => Some(o.width * o.height),
+                        _ => None,
+                    })
+                    .sum();
+                // a niche takes its own volume out, the face left whole
+                let niches: f64 = model
+                    .dependents(e.id)
+                    .into_iter()
+                    .filter_map(|d| match &model.get(d)?.kind {
+                        ElementKind::Opening(o) if o.is_niche() => {
+                            Some(o.width * o.height * o.niche_depth_in(w))
+                        }
                         _ => None,
                     })
                     .sum();
@@ -284,7 +295,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     w.level,
                     Quantity {
                         area,
-                        volume: area * w.thickness,
+                        volume: (area * w.thickness - niches).max(0.0),
                         length: w.length(),
                         count: 1,
                     },
@@ -417,7 +428,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 )
             }
             // doors and windows: pieces, with their size as area (A7-13)
-            ElementKind::Opening(o) if o.kind != crate::OpeningKind::Hole => {
+            ElementKind::Opening(o) if o.is_joinery() => {
                 let Some(ElementKind::Wall(host)) = model.get(o.host).map(|h| &h.kind) else {
                     continue;
                 };

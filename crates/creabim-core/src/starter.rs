@@ -135,6 +135,7 @@ fn wall(level: ElementId, a: DVec2, b: DVec2, height: f64, top: Option<ElementId
 /// A door, window or hole in `host`, `offset` from its start.
 fn opening(host: ElementId, kind: OpeningKind, offset: f64, width: f64) -> Opening {
     Opening {
+        niche_depth: None,
         host,
         kind,
         offset,

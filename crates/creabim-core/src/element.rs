@@ -200,7 +200,7 @@ impl Element {
             ElementKind::Opening(o) => match o.kind {
                 OpeningKind::Door => "IfcDoor",
                 OpeningKind::Window => "IfcWindow",
-                OpeningKind::Hole => "IfcOpeningElement",
+                OpeningKind::Hole | OpeningKind::Niche => "IfcOpeningElement",
             },
             ElementKind::Shaft(_) => "IfcOpeningElement",
             ElementKind::Object(_) => "IfcFurniture",
@@ -1767,7 +1767,14 @@ pub enum OpeningKind {
     Window,
     /// A bare rectangular hole with nothing in it.
     Hole,
+    /// A niche (nika, výklenok): a recess cut into one face of the wall,
+    /// [`Opening::niche_depth`] deep, where the wall is thinner. Doors and
+    /// windows set into it stand in what is left of the wall.
+    Niche,
 }
+
+/// How deep a niche is cut into its wall when nothing is set, m.
+pub const NICHE_DEPTH: f64 = 0.15;
 
 /// A door or window cut into a host wall, or a bare hole.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1841,6 +1848,10 @@ pub struct Opening {
     /// a passage down to the floor, which stays a bare gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub penetration: Option<Penetration>,
+    /// A niche's depth into the wall from its face, m; left out,
+    /// [`NICHE_DEPTH`]. Only niches have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niche_depth: Option<f64>,
 }
 
 /// How a penetration (prestup) through a wall is drawn and marked.
@@ -2174,10 +2185,44 @@ impl Opening {
     pub fn faces_left(&self, wall: &Wall) -> bool {
         let interior_left = !wall.flip;
         let left = match self.kind {
-            OpeningKind::Door => interior_left,
+            OpeningKind::Door | OpeningKind::Niche => interior_left,
             OpeningKind::Window | OpeningKind::Hole => !interior_left,
         };
         left != self.flip_facing
+    }
+
+    /// A door or a window: joinery, not a bare hole or a niche.
+    pub fn is_joinery(&self) -> bool {
+        matches!(self.kind, OpeningKind::Door | OpeningKind::Window)
+    }
+
+    /// A niche.
+    pub fn is_niche(&self) -> bool {
+        self.kind == OpeningKind::Niche
+    }
+
+    /// A niche's depth into `wall`: as set (or [`NICHE_DEPTH`]), never
+    /// through it (at least 10 mm of the wall is left).
+    pub fn niche_depth_in(&self, wall: &Wall) -> f64 {
+        self.niche_depth
+            .unwrap_or(NICHE_DEPTH)
+            .clamp(0.005, (wall.thickness - 0.01).max(0.005))
+    }
+
+    /// What a niche cuts away across `wall`, from and to (the wall's left
+    /// positive): its depth in from the face it opens to, the interior's
+    /// unless flipped. None for anything but a niche.
+    pub fn niche_span(&self, wall: &Wall) -> Option<(f64, f64)> {
+        if !self.is_niche() {
+            return None;
+        }
+        let t = wall.thickness / 2.0;
+        let d = self.niche_depth_in(wall);
+        Some(if self.faces_left(wall) {
+            (t - d, t)
+        } else {
+            (-t, -t + d)
+        })
     }
 
     /// Where its frame, `depth` deep, stands across `wall`, built up as

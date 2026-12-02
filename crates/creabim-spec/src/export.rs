@@ -794,6 +794,7 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
         core::OpeningKind::Door => f::OpeningKind::Door,
         core::OpeningKind::Window => f::OpeningKind::Window,
         core::OpeningKind::Hole => f::OpeningKind::Hole,
+        core::OpeningKind::Niche => f::OpeningKind::Niche,
     };
     let typed = e.of_type.is_some();
     let default_sill = if o.kind == core::OpeningKind::Window {
@@ -835,6 +836,7 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
             self_closing: d.fire.as_ref().is_none_or(|x| x.self_closing),
             smoke_tight: d.fire.as_ref().is_some_and(|x| x.smoke_tight),
         }),
+        depth: o.niche_depth,
     }
 }
 

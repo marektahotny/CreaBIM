@@ -1974,7 +1974,7 @@ fn opening_between(
     let ElementKind::Opening(o) = &model.get(h)?.kind else {
         return None;
     };
-    if (len - o.width).abs() > 1e-3 || o.kind == OpeningKind::Hole {
+    if (len - o.width).abs() > 1e-3 || !o.is_joinery() {
         return None;
     }
     Some((
@@ -2000,7 +2000,7 @@ pub fn opening_of_span(
         let ElementKind::Opening(o) = &e.kind else {
             return None;
         };
-        if o.kind == OpeningKind::Hole {
+        if !o.is_joinery() {
             return None;
         }
         let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
@@ -2038,7 +2038,7 @@ pub fn opening_below(
     let ElementKind::Opening(o) = &model.get(h)?.kind else {
         return None;
     };
-    if (len - o.width).abs() > 1e-3 || o.kind == OpeningKind::Hole {
+    if (len - o.width).abs() > 1e-3 || !o.is_joinery() {
         return None;
     }
     Some((

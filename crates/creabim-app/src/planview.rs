@@ -33,6 +33,8 @@ pub enum Tool {
     Window,
     /// A bare opening in a wall: a hole with no door or window.
     Opening,
+    /// A niche (nika): a recess into a wall's face, the wall thinner there.
+    Niche,
     Slab,
     /// A vertical hole through the slabs and roofs between two levels.
     Shaft,
@@ -124,12 +126,13 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 57] = [
+    pub const ALL: [Tool; 58] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
         Tool::Window,
         Tool::Opening,
+        Tool::Niche,
         Tool::Slab,
         Tool::Shaft,
         Tool::Mass,
@@ -197,6 +200,7 @@ impl Tool {
             Tool::Door => "Door",
             Tool::Window => "Window",
             Tool::Opening => "Penetration",
+            Tool::Niche => "Niche",
             Tool::Slab => "Slab",
             Tool::Shaft => "Shaft",
             Tool::Mass => "Mass",
@@ -260,6 +264,7 @@ impl Tool {
             Tool::Door => "Click on a wall to place a door.",
             Tool::Window => "Click on a wall to place a window.",
             Tool::Opening => "Click on a wall for a penetration through it (outline, cross, label P 300×300 sp. 300), or on a floor or ceiling slab for one through the slab (outline, broken line from corner to corner, label P 300×300). Pick the host and the shape in the top bar, the size in Properties.",
+            Tool::Niche => "Click on a wall for a niche: a recess into its face, the wall thinner there. Width, height, depth, sill and the face (interior or exterior) in the top bar; doors and windows go into it as into the wall.",
             Tool::Shaft => "Draw the shaft's outline like a slab (1–4: Polygon, Rectangle, Fill room, From sketch). It runs from this level to the one above, cutting every slab and roof in between.",
             Tool::Slab => "Click the slab's corners, then the first again or Enter. A draws arcs, L lines; Esc or right-click takes back a point, right-click again leaves. 1–4: Polygon, Rectangle, Fill room, From sketch.",
             Tool::Mass => "Click to place a freeform mass you can then edit like a mesh.",
@@ -1065,6 +1070,7 @@ fn flip_arrows(
         return None;
     };
     let door = o.kind == creabim_core::OpeningKind::Door;
+    let niche = o.is_niche();
     let mid = o.offset + o.width / 2.0;
     let t = w.tangent_at(mid).normalize_or_zero();
     let n = t.perp();
@@ -1093,6 +1099,8 @@ fn flip_arrows(
             .interact(r, egui::Id::new(("flip_arrow", id, i)), egui::Sense::click())
             .on_hover_text(crate::i18n::t(if hand {
                 "Hinge it on the other jamb (Shift+Space)."
+            } else if niche {
+                "Move the niche into the wall's other face (Space)."
             } else if door {
                 "Open it to the other side of the wall (Space)."
             } else {
@@ -1117,6 +1125,7 @@ fn flip_arrows(
         }
         if resp.clicked() {
             let (label, done) = match (door, hand) {
+                _ if niche => ("Flip niche", "Niche moved into the wall's other face."),
                 (_, true) => ("Flip door hand", "Door hinged on its other jamb."),
                 (true, false) => ("Flip door swing", "Door opens to the other side."),
                 (false, false) => ("Flip window", "Window turned round in its wall."),
@@ -3239,7 +3248,7 @@ fn show_pane(
                     crate::ghost::draw(&painter, &|p| Some(xf.to_screen(p.truncate())), &g, accent);
                     state.ghost_now = Some((state.pane_now, g));
                 }
-                None if matches!(tool, Tool::Door | Tool::Window)
+                None if matches!(tool, Tool::Door | Tool::Window | Tool::Niche)
                     || (tool == Tool::Opening && state.members.hole_host == 1) =>
                 {
                     if let Some(at) = response.hover_pos() {
@@ -4535,7 +4544,7 @@ fn plan_click(
             }
             Some(_) => Ok(()),
         },
-        Tool::Door | Tool::Window | Tool::Opening => {
+        Tool::Door | Tool::Window | Tool::Opening | Tool::Niche => {
             place_opening(doc, level, p, tool, state, selection)
         }
         Tool::Dimension
@@ -5108,7 +5117,7 @@ fn section_tool(
                 doc.commit(Transaction::new("Draw wall in section").insert(e))
             }
         },
-        Tool::Door | Tool::Window | Tool::Opening => {
+        Tool::Door | Tool::Window | Tool::Opening | Tool::Niche => {
             // the wall under the cursor hosts the opening (or the wall of
             // the door or window under it)
             let Some(mut host) = picked else {
@@ -5133,6 +5142,7 @@ fn section_tool(
             let (kind, name) = match tool {
                 Tool::Door => (OpeningKind::Door, "Door"),
                 Tool::Opening => (OpeningKind::Hole, "Penetration"),
+                Tool::Niche => (OpeningKind::Niche, "Niche"),
                 _ => (OpeningKind::Window, "Window"),
             };
             let mut e = state.typed(
@@ -5140,6 +5150,7 @@ fn section_tool(
                 Element::new(
                     name,
                     ElementKind::Opening(Opening {
+                        niche_depth: None,
                         host,
                         kind,
                         offset: 0.0,
@@ -5149,6 +5160,7 @@ fn section_tool(
                             OpeningKind::Door => 2.1,
                             OpeningKind::Window => 1.3,
                             OpeningKind::Hole => 1.0,
+                            OpeningKind::Niche => state.members.niche[1],
                         },
                         material: None,
                         frame: Default::default(),
@@ -5175,6 +5187,16 @@ fn section_tool(
             let ElementKind::Opening(op) = &mut e.kind else {
                 return Ok(());
             };
+            if kind == OpeningKind::Niche {
+                // into the face seen, as wide and deep as the bar says
+                op.width = state.members.niche[0];
+                op.niche_depth = Some(state.members.niche_depth);
+                let n = DVec2::new(-d.y, d.x);
+                op.flip_facing = false;
+                if op.faces_left(&w) != (n.dot(look) < 0.0) {
+                    op.flip_facing = true;
+                }
+            }
             if op.width > w.length() {
                 return Ok(());
             }
@@ -8824,7 +8846,7 @@ pub fn framing_tags(model: &creabim_core::Model, ids: &[ElementId]) -> Vec<Eleme
 pub fn with_opening_tags(model: creabim_core::Model) -> creabim_core::Model {
     let ids: Vec<ElementId> = model
         .iter()
-        .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.kind != OpeningKind::Hole))
+        .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.is_joinery()))
         .map(|e| e.id)
         .collect();
     let tags = tags_on_placement(&model, &ids);
@@ -10003,6 +10025,7 @@ fn place_opening(
     let (kind, [mut width, mut height, sill], name) = match tool {
         Tool::Door => (OpeningKind::Door, m.door, "Door"),
         Tool::Opening => (OpeningKind::Hole, m.hole, "Penetration"),
+        Tool::Niche => (OpeningKind::Niche, m.niche, "Niche"),
         _ => (OpeningKind::Window, m.window, "Window"),
     };
     // a door's sizes in the bar are its leaf's: the opening follows
@@ -10022,6 +10045,7 @@ fn place_opening(
         Element::new(
             name,
             ElementKind::Opening(Opening {
+                niche_depth: None,
                 host,
                 kind,
                 offset: 0.0,
@@ -10063,6 +10087,11 @@ fn place_opening(
         if !typed {
             o.door = leaf;
         }
+        if kind == OpeningKind::Niche {
+            o.niche_depth = Some(state.members.niche_depth);
+            // into the interior face, or the exterior's
+            o.flip_facing = state.members.niche_outside;
+        }
         if o.width > len {
             return Ok(());
         }
@@ -10076,7 +10105,7 @@ fn place_opening(
     selection.only(e.id);
     let mut tx = Transaction::new(format!("Place {}", name.to_lowercase())).insert(e.clone());
     // tagged at once in the plans of its level (holes take none)
-    if state.tag_new && kind != OpeningKind::Hole {
+    if state.tag_new && !matches!(kind, OpeningKind::Hole | OpeningKind::Niche) {
         let mut m = doc.model().clone();
         if tx.apply(&mut m).is_ok() {
             for t in tags_on_placement(&m, &[e.id]) {
@@ -10520,7 +10549,7 @@ mod dimension_chain_tests {
         let m = creabim_core::starter::starter_house();
         let openings = m
             .iter()
-            .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.kind != OpeningKind::Hole))
+            .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.is_joinery()))
             .count();
         let tags = |m: &creabim_core::Model| {
             m.iter()
@@ -10536,7 +10565,7 @@ mod dimension_chain_tests {
         );
         // every door and window has a tag in a plan
         for e in tagged.iter() {
-            if matches!(&e.kind, ElementKind::Opening(o) if o.kind != OpeningKind::Hole) {
+            if matches!(&e.kind, ElementKind::Opening(o) if o.is_joinery()) {
                 assert!(
                     tagged
                         .iter()
@@ -11351,6 +11380,7 @@ mod tests {
             let e = creabim_core::Element::new(
                 "Penetration",
                 ElementKind::Opening(creabim_core::Opening {
+                    niche_depth: None,
                     host: wall,
                     kind: OpeningKind::Hole,
                     offset: off,

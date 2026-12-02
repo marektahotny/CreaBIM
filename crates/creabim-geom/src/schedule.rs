@@ -563,7 +563,8 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                     .dependents(e.id)
                     .into_iter()
                     .filter_map(|d| match &model.get(d)?.kind {
-                        ElementKind::Opening(o) => Some(o.width * o.height),
+                        // a niche leaves the wall's face whole
+                        ElementKind::Opening(o) if !o.is_niche() => Some(o.width * o.height),
                         _ => None,
                     })
                     .sum();
