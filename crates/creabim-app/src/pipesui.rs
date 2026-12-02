@@ -980,6 +980,16 @@ pub fn pipe_node_picking(
     // the riser's stack, its pieces one over another taken as one
     let riser = stack_at(model, level, p, system).map(|st| {
         let (h, _) = pick.height(st.lo, st.hi, z);
+        // within 2 cm of the stack's end: at the end (its bend takes the
+        // tee), not a sliver of riser below it (George 2026-12-02: his
+        // circulation at −0,08 by a hot water riser bent at −0,09)
+        let h = if (h - st.lo).abs() < 0.02 {
+            st.lo
+        } else if (st.hi - h).abs() < 0.02 {
+            st.hi
+        } else {
+            h
+        };
         let piece = st
             .pieces
             .iter()
@@ -1348,10 +1358,19 @@ pub fn click(
             // a connector only clicked on its fixture gives way to a pipe
             // the click is on
             // and to a riser's end picked in the bar
+            // and a connector of another system to a pipe of the run's own
+            // nearer the click (George 2026-12-02: his circulation's end
+            // lies 4 cm from a basin's hot water outlet; going on from it
+            // drew hot water)
+            let own = start_node(doc.model(), level, p, draft).filter(|n| n.system == draft.system);
             let conn = conn.filter(|c| {
                 (c.at.truncate().distance(p) <= CONNECTOR_REACH
                     || start_node(doc.model(), level, p, draft).is_none())
                     && !picked_riser(doc.model(), level, p, draft)
+                    && (c.kind.code() == draft.system
+                        || own.as_ref().is_none_or(|n| {
+                            n.at.truncate().distance(p) > c.at.truncate().distance(p)
+                        }))
             });
             if let Some(c) = conn {
                 if let Some(def) = creabim_core::mep::system(c.kind.code()) {
@@ -1477,7 +1496,9 @@ pub fn click(
             }
             draft.last_z = Some(end.z);
             if let Some(at) = join {
-                if (at.z - end.z).abs() > 0.01 {
+                // any step in height gets its vertical piece: a 1 cm one
+                // left out kept the circulation off the hot water's bend
+                if (at.z - end.z).abs() > 0.001 {
                     let (t, id) = insert(tx, draft.riser(level, b, end.z, at.z));
                     tx = t;
                     last = Some(id);
@@ -2122,6 +2143,15 @@ mod tool_tests {
                 .iter()
                 .filter(|p| p.system == "C")
                 .any(|p| on_tv(p.start) || on_tv(p.end)),
+            "{pipes:?}"
+        );
+        // at the riser's bend, where the elbow becomes a tee
+        let bend = DVec3::new(2.09, 0.265, -0.09);
+        assert!(
+            pipes
+                .iter()
+                .filter(|p| p.system == "C")
+                .any(|p| p.start.distance(bend) < 1e-6 || p.end.distance(bend) < 1e-6),
             "{pipes:?}"
         );
     }
