@@ -753,10 +753,151 @@ pub fn keep_openings(model: &Model, tx: &crate::Transaction) -> crate::Transacti
     out
 }
 
+/// Where a wall meets another straight wall of its level, and at what
+/// angle (George 2026-12-02: to see at once whether two walls are square).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallAngle {
+    /// The other wall.
+    pub other: ElementId,
+    /// Where the two centrelines cross.
+    pub at: DVec2,
+    /// Unit directions away from `at`: along this wall and along the other.
+    pub mine: DVec2,
+    pub theirs: DVec2,
+    /// The angle between `mine` and `theirs`, in degrees (0–180).
+    pub degrees: f64,
+}
+
+/// The angles at which the straight walls of `wall`'s level meet `wall`
+/// (straight, `id` left out): at a corner where both end, the angle
+/// between them; at a T, where one runs on past the other, the one not
+/// over 90°. Walls that cross, run parallel or don't reach are left out.
+/// A wall meets another when the centrelines cross within the thicker
+/// one's thickness of the ends, as [`crate::joins`] joins them.
+pub fn corner_angles(model: &Model, id: Option<ElementId>, wall: &Wall) -> Vec<WallAngle> {
+    let mut out = vec![];
+    if wall.is_arc() {
+        return out;
+    }
+    let len = wall.start.distance(wall.end);
+    if len < 1e-6 {
+        return out;
+    }
+    let d = wall.direction();
+    for e in model.iter() {
+        let ElementKind::Wall(o) = &e.kind else {
+            continue;
+        };
+        if Some(e.id) == id || o.level != wall.level || o.is_arc() {
+            continue;
+        }
+        let olen = o.start.distance(o.end);
+        if olen < 1e-6 {
+            continue;
+        }
+        let od = o.direction();
+        let cross = d.perp_dot(od);
+        // parallel within ~0,05°: no corner
+        if cross.abs() < 1e-3 {
+            continue;
+        }
+        // where the centrelines cross, along each from its start
+        let t = (o.start - wall.start).perp_dot(od) / cross;
+        let s = (o.start - wall.start).perp_dot(d) / cross;
+        let reach = wall.thickness.max(o.thickness);
+        if t < -reach || t > len + reach || s < -reach || s > olen + reach {
+            continue;
+        }
+        let at = wall.start + d * t;
+        // the ways each wall runs from the crossing: one at an end, two
+        // where it runs on through
+        let ways = |t: f64, len: f64, d: DVec2| -> Vec<DVec2> {
+            let (near_start, near_end) = (t <= reach, t >= len - reach);
+            match (near_start, near_end) {
+                (true, true) if t <= len / 2.0 => vec![d],
+                (true, true) => vec![-d],
+                (true, false) => vec![d],
+                (false, true) => vec![-d],
+                (false, false) => vec![d, -d],
+            }
+        };
+        let (mine, theirs) = (ways(t, len, d), ways(s, olen, od));
+        if mine.len() == 2 && theirs.len() == 2 {
+            continue; // they cross
+        }
+        let best = mine
+            .iter()
+            .flat_map(|m| theirs.iter().map(move |o| (*m, *o)))
+            .map(|(m, o)| (m, o, m.dot(o).clamp(-1.0, 1.0).acos().to_degrees()))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some((m, o, deg)) = best {
+            out.push(WallAngle {
+                other: e.id,
+                at,
+                mine: m,
+                theirs: o,
+                degrees: deg,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Document, Element, Level};
+
+    #[test]
+    fn corner_angles_read_corners_and_tees() {
+        let mut doc = Document::new();
+        let l0 = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = l0.id;
+        let mk = |a: DVec2, b: DVec2| Wall::new(level, a, b, 0.3, 3.0);
+        let me = mk(DVec2::ZERO, DVec2::new(5.0, 0.0));
+        // a corner at the start, half a degree off square
+        let tilt = 0.5f64.to_radians();
+        let up = DVec2::new(-tilt.sin(), tilt.cos()) * 4.0;
+        let corner = Element::new("A", ElementKind::Wall(mk(DVec2::ZERO, up)));
+        // a T into the middle, square, its end on the wall's face
+        let tee = Element::new(
+            "B",
+            ElementKind::Wall(mk(DVec2::new(2.0, 0.15), DVec2::new(2.0, 3.0))),
+        );
+        // one far off, and one crossing it
+        let far = Element::new(
+            "C",
+            ElementKind::Wall(mk(DVec2::new(20.0, 0.0), DVec2::new(20.0, 3.0))),
+        );
+        let through = Element::new(
+            "D",
+            ElementKind::Wall(mk(DVec2::new(4.0, -2.0), DVec2::new(4.0, 2.0))),
+        );
+        let (ca, tb) = (corner.id, tee.id);
+        doc.commit(
+            Transaction::new("setup")
+                .insert(l0)
+                .insert(corner)
+                .insert(tee)
+                .insert(far)
+                .insert(through),
+        )
+        .unwrap();
+        let mut got = corner_angles(doc.model(), None, &me);
+        got.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].other, ca);
+        assert!((got[0].degrees - 90.5).abs() < 1e-6, "{}", got[0].degrees);
+        assert_eq!(got[1].other, tb);
+        assert!((got[1].degrees - 90.0).abs() < 1e-6);
+        assert!(got[1].at.distance(DVec2::new(2.0, 0.0)) < 1e-9);
+    }
 
     fn setup() -> (Document, ElementId, ElementId, ElementId) {
         let mut doc = Document::new();

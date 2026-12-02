@@ -4881,14 +4881,71 @@ fn hold_lines(
         return Some((f, vec![g], "Along its own line"));
     }
     // level and plumb on screen: in plans X and Y, in sections along the
-    // section and up
+    // section and up; for a wall's end then square to the wall it is
+    // brought onto (George 2026-12-02)
     if input.view.is_none() || anchors.is_empty() {
         return None;
     }
+    level_plumb(input, &anchors, &foot).or_else(|| square_to_wall(model, orig, kind, now, &foot))
+}
+
+/// A wall's end held square to the wall it comes onto: the other wall
+/// nearest it whose centreline its end is within reach of (as walls join),
+/// and the line through the wall's other end across that wall.
+fn square_to_wall(
+    model: &Model,
+    orig: &Element,
+    kind: HandleKind,
+    now: DVec3,
+    foot: &dyn Fn(DVec3, DVec3) -> Option<(f32, DVec3)>,
+) -> Option<Held> {
+    const TOL: f32 = 8.0;
+    let (HandleKind::WallEnd { end }, ElementKind::Wall(w)) = (kind, &orig.kind) else {
+        return None;
+    };
+    if w.is_arc() {
+        return None;
+    }
+    let from = if end { w.start } else { w.end };
+    let here = now.truncate();
+    let mut best: Option<(f64, DVec2)> = None;
+    for e in model.iter() {
+        let ElementKind::Wall(o) = &e.kind else {
+            continue;
+        };
+        if e.id == orig.id || o.level != w.level || o.is_arc() || o.length() < 1e-6 {
+            continue;
+        }
+        let d = o.direction();
+        // not one it runs along
+        if d.perp_dot((here - from).normalize_or_zero()).abs() < 0.05 {
+            continue;
+        }
+        let t = (here - o.start).dot(d).clamp(0.0, o.length());
+        let off = (o.start + d * t).distance(here);
+        let reach = o.thickness / 2.0 + w.thickness.max(o.thickness);
+        if off <= reach && best.is_none_or(|b| off < b.0) {
+            best = Some((off, d.perp()));
+        }
+    }
+    let (_, n) = best?;
+    let (n, a) = (n.extend(0.0), from.extend(now.z));
+    let (dist, f) = foot(a, n)?;
+    (dist < TOL).then_some((f, vec![(a, a + n)], "Square to the wall"))
+}
+
+/// Level and plumb through the grip's neighbours (`anchors`), where two of
+/// those cross, that crossing.
+fn level_plumb(
+    input: &PaneInput,
+    anchors: &[DVec3],
+    foot: &dyn Fn(DVec3, DVec3) -> Option<(f32, DVec3)>,
+) -> Option<Held> {
+    const TOL: f32 = 8.0;
     let (h, v) = pane_level_plumb(input);
     let mut hs: Vec<(f32, DVec3, DVec3)> = vec![];
     let mut vs: Vec<(f32, DVec3, DVec3)> = vec![];
-    for a in &anchors {
+    for a in anchors {
         if let Some((dist, f)) = foot(*a, h) {
             if dist < TOL {
                 hs.push((dist, f, *a));

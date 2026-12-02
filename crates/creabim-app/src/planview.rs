@@ -2438,6 +2438,19 @@ fn show_pane(
             return r;
         }
     }
+    // the selected wall's angles to the walls it meets, kept while its
+    // end is dragged onto another (George 2026-12-02)
+    if let (PaneKind::Plan { level }, Tool::Select, false, Some(id), true, true) = (
+        kind,
+        tool,
+        state.temp_dims_off,
+        selection.active,
+        selection.others.is_empty(),
+        state.modal.is_none(),
+    ) {
+        let dark = crate::theme::Palette::of(ui.ctx()).dark;
+        crate::tempdims::wall_angles(&painter, doc.model(), level, id, &xf, dark);
+    }
     if let Some(space) = space {
         let to_model = |pos: Pos2, _axis: Option<creabim_core::Axis>, pivot: DVec3| {
             Some(pane_to_model(space, xf.to_world(pos), pivot.z))
@@ -3546,6 +3559,13 @@ fn show_pane(
                         for (p, q) in faces {
                             painter.line_segment([xf.to_screen(p), xf.to_screen(q)], thin);
                         }
+                    }
+                    // its angles to the walls it meets (George 2026-12-02)
+                    if let (PaneKind::Plan { level }, true) = (kind, a.distance(b) > 1e-3) {
+                        let w = new_wall(doc.model(), level, state, a, b);
+                        let angles = creabim_core::walls::corner_angles(doc.model(), None, &w);
+                        let dark = crate::theme::Palette::of(ui.ctx()).dark;
+                        crate::tempdims::draw_angles(&painter, &xf, &angles, dark);
                     }
                 }
                 let len = a.distance(b);
