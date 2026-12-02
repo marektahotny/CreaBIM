@@ -461,6 +461,9 @@ pub struct CreaBimApp {
     discipline: Option<creabim_core::norms::Discipline>,
     /// The water supply calculation's window, while it is open.
     water_calc: Option<Vec<watercalc::SystemCalc>>,
+    /// The buildings not drawn behind a water meter shaft, by their
+    /// fixtures' counts (saved with the water calculation).
+    water_inputs: creabim_services::servicecalc::ServiceInputs,
     /// The fittings schedule, while its window is open.
     fittings: Option<Vec<creabim_services::fittings::Fitting>>,
     /// The legend of sanitary fixtures is open.
@@ -749,6 +752,7 @@ impl CreaBimApp {
             project_open: false,
             discipline: None,
             water_calc: None,
+            water_inputs: Default::default(),
             fittings: None,
             fixture_legend: false,
             med_unit: None,

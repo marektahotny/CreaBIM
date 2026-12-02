@@ -29,6 +29,8 @@ pub const SHAFT: &str = "starter/site-water-meter-shaft";
 
 /// How near two pipes' ends are to be joined, m.
 const JOIN: f64 = 0.02;
+/// How near a pipe's end is to a shaft's connection, m.
+const REACH: f64 = 0.03;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServicePart {
@@ -78,6 +80,56 @@ pub fn shafts(model: &Model) -> Vec<Vec<DVec2>> {
                 .map(|p| o.position + DVec2::new(p.x * c - p.y * s, p.x * s + p.y * c))
                 .collect(),
             )
+        })
+        .collect()
+}
+
+/// A water meter shaft's way in (from the public main) and ways out (one
+/// per meter, to the site pipes), where pipes join it, m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meters {
+    pub shaft: ElementId,
+    /// Its name as English UI text: "water meter".
+    pub name: String,
+    pub inlet: DVec3,
+    pub outlets: Vec<DVec3>,
+}
+
+/// The meter shafts placed and their connections: the service pipe comes
+/// in through one side wall, the site pipes leave through the other
+/// (`creabim_core::catalogue::site`).
+pub fn meters(model: &Model) -> Vec<Meters> {
+    model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Object(o) = &e.kind else {
+                return None;
+            };
+            let t = type_of(model, e)?;
+            if !t.catalogue.as_deref().is_some_and(|c| c.starts_with(SHAFT)) {
+                return None;
+            }
+            let local = creabim_core::fixture::part_connectors(t);
+            let world = creabim_core::fixture::connectors(model, e);
+            let floor = elev(model, o.level);
+            let mut inlet = None;
+            let mut outlets = vec![];
+            for (l, w) in local.iter().zip(&world) {
+                let at = w.at + DVec3::Z * floor;
+                if l.at.x < 0.0 {
+                    inlet = Some(at);
+                } else {
+                    outlets.push(at);
+                }
+            }
+            // the lower way out first: the first meter's
+            outlets.sort_by(|a, b| a.z.total_cmp(&b.z));
+            Some(Meters {
+                shaft: e.id,
+                name: "water meter".into(),
+                inlet: inlet?,
+                outlets,
+            })
         })
         .collect()
 }
@@ -132,10 +184,19 @@ pub fn parts(model: &Model) -> HashMap<ElementId, ServicePart> {
         return out;
     }
     let shafts = shafts(model);
-    let in_shaft = |q: DVec3| {
-        shafts
+    let meters = meters(model);
+    let at_inlet = |q: DVec3| meters.iter().any(|m| m.inlet.distance(q) < REACH);
+    let at_outlet = |q: DVec3| {
+        meters
             .iter()
-            .any(|s| creabim_core::polygon::contains(s, q.truncate()))
+            .any(|m| m.outlets.iter().any(|o| o.distance(q) < REACH))
+    };
+    let in_shaft = |q: DVec3| {
+        at_inlet(q)
+            || at_outlet(q)
+            || shafts
+                .iter()
+                .any(|s| creabim_core::polygon::contains(s, q.truncate()))
     };
     // the runs joined end to end, not through a shaft: the meter
     // assembly in it stands between the two sides
@@ -155,20 +216,29 @@ pub fn parts(model: &Model) -> HashMap<ElementId, ServicePart> {
             }
         }
     }
-    // each run's ties: to a shaft, to the house
-    let mut ties: HashMap<usize, (bool, bool)> = HashMap::new();
+    // each run's ties: to a shaft, to the house, to a shaft's way in or
+    // out
+    let mut ties: HashMap<usize, [bool; 4]> = HashMap::new();
     for (i, (_, ends)) in ground.iter().enumerate() {
         let r = find(&mut parent, i);
         let t = ties.entry(r).or_default();
         for q in ends {
-            t.0 |= in_shaft(*q);
-            t.1 |= others.iter().any(|o| o.distance(*q) < JOIN)
+            t[0] |= in_shaft(*q);
+            t[1] |= others.iter().any(|o| o.distance(*q) < JOIN)
                 || under_slab(model, q.truncate(), q.z);
+            t[2] |= at_inlet(*q);
+            t[3] |= at_outlet(*q);
         }
     }
     for (i, (id, _)) in ground.iter().enumerate() {
-        let (shaft, house) = ties[&find(&mut parent, i)];
-        let part = if shafts.is_empty() || (shaft && !house) {
+        let [shaft, house, inlet, outlet] = ties[&find(&mut parent, i)];
+        // joined to the shaft's way in or out, that settles it (a site
+        // pipe to a building not drawn reaches no house)
+        let part = if inlet && !outlet {
+            ServicePart::Connection
+        } else if outlet && !inlet {
+            ServicePart::Site
+        } else if shafts.is_empty() || (shaft && !house) {
             ServicePart::Connection
         } else {
             ServicePart::Site

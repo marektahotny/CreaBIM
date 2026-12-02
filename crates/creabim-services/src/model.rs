@@ -41,6 +41,9 @@ struct Seg {
     a: DVec3,
     b: DVec3,
     pipe: Pipe,
+    /// Not a pipe: a water meter in its shaft, from the service
+    /// connection's end to a site pipe's (its name).
+    meter: Option<String>,
 }
 
 /// The ends of `p` in the model, m.
@@ -124,6 +127,7 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
                 a: at,
                 b: to,
                 pipe: p.clone(),
+                meter: None,
             });
             at = to;
         }
@@ -137,7 +141,43 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         points.push(p);
         points.len() - 1
     };
-    let edges: Vec<(usize, usize)> = segs.iter().map(|s| (point(s.a), point(s.b))).collect();
+    let mut edges: Vec<(usize, usize)> = segs.iter().map(|s| (point(s.a), point(s.b))).collect();
+    // cold water goes on through the meters in their shafts: the service
+    // connection's end to each site pipe's (TP BVS čl. VI.3)
+    if code == "SV" {
+        let near = |q: DVec3| {
+            (0..points.len())
+                .filter(|&i| points[i].distance(q) <= REACH)
+                .min_by(|&i, &j| points[i].distance(q).total_cmp(&points[j].distance(q)))
+        };
+        for m in crate::servicepart::meters(model) {
+            let Some(i) = near(m.inlet) else { continue };
+            for (k, &out) in m.outlets.iter().enumerate() {
+                let Some(j) = near(out) else { continue };
+                if i == j {
+                    continue;
+                }
+                let pipe = segs
+                    .iter()
+                    .zip(&edges)
+                    .find(|(_, e)| e.0 == i || e.1 == i)
+                    .map(|(sg, _)| sg.pipe.clone());
+                let Some(pipe) = pipe else { continue };
+                segs.push(Seg {
+                    id: m.shaft,
+                    a: points[i],
+                    b: points[j],
+                    pipe,
+                    meter: Some(if m.outlets.len() > 1 {
+                        format!("{} {}", m.name, k + 1)
+                    } else {
+                        m.name.clone()
+                    }),
+                });
+                edges.push((i, j));
+            }
+        }
+    }
     let mut adj: Vec<Vec<usize>> = vec![vec![]; points.len()];
     for (k, &(i, j)) in edges.iter().enumerate() {
         adj[i].push(k);
@@ -202,7 +242,23 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     } else {
         None
     };
+    // behind a meter shaft the public main's end of the service
+    // connection
+    let main: Vec<usize> = if segs.iter().any(|sg| sg.meter.is_some()) {
+        let parts = crate::servicepart::parts(model);
+        free.iter()
+            .copied()
+            .filter(|&i| {
+                adj[i].iter().any(|&k| {
+                    parts.get(&segs[k].id) == Some(&crate::servicepart::ServicePart::Connection)
+                })
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     let root = heater
+        .or_else(|| lowest(&main))
         .or_else(|| lowest(&free))
         .or_else(|| lowest(&all))
         .unwrap_or(0);
@@ -233,9 +289,17 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             continue;
         }
         seen[to] = true;
-        let mut node = pipe_node(&sg.pipe, a, b, out.net.nodes.len());
-        node.is_branch = branch;
-        let mut here = add(&mut out, parent, node, Some(sg.id), None);
+        let mut here = if let Some(name) = &sg.meter {
+            let mut n = point_node(NodeKind::Accessory, [b.x, b.y, b.z], out.net.nodes.len());
+            n.role = AccessoryRole::WaterMeter;
+            n.name = name.clone();
+            n.is_branch = branch;
+            add(&mut out, parent, n, None, None)
+        } else {
+            let mut node = pipe_node(&sg.pipe, a, b, out.net.nodes.len());
+            node.is_branch = branch;
+            add(&mut out, parent, node, Some(sg.id), None)
+        };
         let dir = (b - a).normalize_or_zero();
         let next: Vec<usize> = adj[to].iter().copied().filter(|&n| !used[n]).collect();
         let fx = at_point[to].clone();

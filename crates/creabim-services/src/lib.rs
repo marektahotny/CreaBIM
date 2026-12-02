@@ -50,6 +50,7 @@ pub mod radiators;
 pub mod recuperation;
 pub mod refrigerant;
 pub mod sanitary;
+pub mod servicecalc;
 pub mod servicecheck;
 pub mod servicepart;
 pub mod settings;
@@ -61,6 +62,7 @@ pub mod tree;
 pub mod ufhnorm;
 pub mod ufhroute;
 pub mod water;
+pub mod waterdemand;
 
 pub use fluid::Fluid;
 pub use network::{Network, Node, NodeId, NodeKind, PipeSize};
