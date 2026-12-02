@@ -348,6 +348,78 @@ pub fn schedule(model: &Model) -> Schedule {
             });
         }
     }
+    // decree 94/2004 § 40: the pipes through fire walls and ceilings,
+    // their seals to the construction's fire resistance (at most EI 90)
+    for f in crate::firepen::penetrations(model) {
+        let c = &f.crossing;
+        let pipe = model.get(c.pipe).map_or(String::new(), |e| match &e.kind {
+            ElementKind::Pipe(p) => creabim_services::pipe_types::by_id(&p.pipe_type)
+                .and_then(|t| t.short.clone())
+                .unwrap_or_else(|| p.pipe_type.clone()),
+            _ => String::new(),
+        });
+        let what = format!(
+            "{} {} {} {}{}",
+            tr("Fire penetration"),
+            f.mark,
+            c.code,
+            c.pipe_size,
+            if pipe.is_empty() {
+                String::new()
+            } else {
+                format!(" {pipe}")
+            }
+        );
+        let seal = if f.duct {
+            tr("fire damper (STN 73 0872)")
+        } else {
+            f.seal.as_ref().map_or_else(
+                || tr("NO SEAL CHOSEN"),
+                |s| {
+                    let mut t = format!("Hilti {} {} ({})", s.product, s.rating, s.eta);
+                    if !s.size.is_empty() {
+                        t.push_str(&format!(", {}", s.size));
+                    }
+                    if !s.article.is_empty() {
+                        t.push_str(&format!(", č. {}", s.article));
+                    }
+                    t
+                },
+            )
+        };
+        let mut need = match (f.minutes, f.construction) {
+            (Some(m), Some(k)) if m < k - 1e-6 => format!(
+                "EI {} ({} EI {}, {})",
+                m.round() as i64,
+                tr("construction"),
+                k.round() as i64,
+                tr("decree 94/2004 § 40 (3): at most EI 90")
+            ),
+            (Some(m), _) => format!("EI {}", m.round() as i64),
+            _ => String::new(),
+        };
+        if !f.config.is_empty() {
+            need.push_str(&format!(" {}", f.config));
+        }
+        if f.label {
+            need.push_str(&format!(", {}", tr("label (§ 40 (4))")));
+        }
+        if !f.missing.is_empty() {
+            need.push_str(&format!(" – {}: {}", tr("missing"), f.missing.join(", ")));
+        }
+        rows.push(Row {
+            id: c.host,
+            group: false,
+            cells: vec![
+                format!("{} / {}", f.zones[0], f.zones[1]),
+                level_name(f.level),
+                what,
+                String::new(),
+                seal,
+                need.trim().to_string(),
+            ],
+        });
+    }
     let listed = rows.len();
     Schedule {
         category: ScheduleCategory::FireZones,
@@ -390,12 +462,19 @@ pub struct FireHeight {
 pub const FIRST_STOREY_DROP: f64 = 1.5;
 
 pub fn fire_height(model: &Model) -> Option<FireHeight> {
+    // a storey is a level with rooms (a foundations level has walls but
+    // is no storey); a model with no rooms yet counts its walls' levels
+    let rooms = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Room(_)));
     let storeys: Vec<_> = creabim_core::levels::sorted(model)
         .into_iter()
         .filter(|(id, ..)| {
-            model
-                .iter()
-                .any(|e| matches!(&e.kind, ElementKind::Wall(w) if w.level == *id))
+            model.iter().any(|e| match &e.kind {
+                ElementKind::Room(r) => r.level == *id,
+                ElementKind::Wall(w) => !rooms && w.level == *id,
+                _ => false,
+            })
         })
         .collect();
     let ground = crate::summary::ground_at_building(model).map(|g| g.1);

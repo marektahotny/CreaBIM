@@ -1675,6 +1675,12 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     if v.fire_zones && matches!(kind, creabim_core::ViewKind::Plan { .. }) {
         d.items
             .extend(crate::firezones::distance_items(model, v.scale / 1000.0));
+        // and the pipes through its fire walls and ceilings, with the
+        // fire resistance their seals need (decree 94/2004 § 40)
+        if let creabim_core::ViewKind::Plan { level, .. } = kind {
+            d.items
+                .extend(crate::firepen::plan_items(full, *level, v.scale / 1000.0));
+        }
     }
     // the fire-dangerous space in front of each opening of the level
     if let (true, creabim_core::ViewKind::Plan { level, .. }) = (v.fire_distances, kind) {

@@ -48,6 +48,13 @@ fn title(t: &ParamTable) -> String {
         }
         "fire_grade_dwelling" => crate::i18n::t("Fire safety grade, dwellings").to_string(),
         "fire_roof" => crate::i18n::t("Fire resistance of the roof").to_string(),
+        "fire_wall" => crate::i18n::t("Fire walls and ceilings").to_string(),
+        "fire_seal" => crate::i18n::t("Fire penetration seal settings").to_string(),
+        "fire_seal_product" => crate::i18n::t("Fire seal products").to_string(),
+        "fire_seal_size" => crate::i18n::t("Fire seal sizes").to_string(),
+        "fire_seal_pipe" => crate::i18n::t("Fire seal pipe groups").to_string(),
+        "fire_seal_config" => crate::i18n::t("Fire seal pipe end configuration").to_string(),
+        "fire_seal_cover" => crate::i18n::t("Fire seal configuration cover").to_string(),
         fireparams::CLIMATE_SITES => crate::i18n::t("Localities").to_string(),
         fireparams::SUMMER_MAX => crate::i18n::t("Summer outdoor temperatures").to_string(),
         fireparams::RAIN_INTENSITY => crate::i18n::t("Rain intensity").to_string(),

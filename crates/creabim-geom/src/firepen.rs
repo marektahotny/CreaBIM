@@ -1,0 +1,570 @@
+//! Fire penetrations (požiarne prestupy): where a trade's pipe passes a
+//! fire-separating construction, the wall or the ceiling slab between
+//! two fire zones, and how its hole is to be sealed.
+//!
+//! - Decree 94/2004 Z. z. § 40 (3): a penetration through a
+//!   fire-separating construction is sealed to the construction's fire
+//!   resistance, at most EI 90; (4) and (5): the seal of a hole over
+//!   0,04 m² gets a label.
+//! - The construction's fire resistance: STN 92 0201-2 table 5 item 1
+//!   (fire walls and fire ceilings by the storey) and item 12 (fire
+//!   walls of a single-storey building), by the grade of the stricter
+//!   of the two zones (5.2.1).
+//! - The seal: the first row of the designer's product table (Hilti
+//!   Firestop catalogue CZ/SK) that takes the pipe's material, use,
+//!   outer diameter, insulation and the construction, whose rating
+//!   reaches the minutes and whose tested pipe end configuration covers
+//!   the one the pipe's use asks (STN EN 1366-3).
+//!
+//! Every value is read from the designer's parameter tables; with none,
+//! nothing is worked out and the penetration says what is missing.
+
+use creabim_core::fireparams::{self, ParamTable};
+use creabim_core::mep::SystemKind;
+use creabim_core::{ElementId, ElementKind, Model};
+
+use crate::tradepen::{Crossing, Through};
+
+/// Table 5 items 1, 6a3 and 12: grade, then the least fire resistance
+/// of a fire wall or ceiling, minutes ("/D1" kind D1): `under`, `above`,
+/// `last`, `between` (buildings), `single` (a single-storey building),
+/// `shaft` (an installation shaft's walls).
+pub const FIRE_WALL: &str = "fire_wall";
+/// Single values: `max_minutes` (§ 40 (3): at most EI 90), `label_area`
+/// (§ 40 (4): a label over 0,04 m²).
+pub const FIRE_SEAL: &str = "fire_seal";
+/// The seal products, in the order they are chosen.
+pub const FIRE_SEAL_PRODUCT: &str = "fire_seal_product";
+/// Product, outer diameter from, to, name, article number.
+pub const FIRE_SEAL_SIZE: &str = "fire_seal_size";
+/// Pipe type id, material group.
+pub const FIRE_SEAL_PIPE: &str = "fire_seal_pipe";
+/// Group, use, the pipe end configuration asked.
+pub const FIRE_SEAL_CONFIG: &str = "fire_seal_config";
+/// Tested configuration, the ones it covers.
+pub const FIRE_SEAL_COVER: &str = "fire_seal_cover";
+
+/// The tables, in the order the parameter window lists them.
+pub const TABLES: [&str; 7] = [
+    FIRE_WALL,
+    FIRE_SEAL,
+    FIRE_SEAL_PRODUCT,
+    FIRE_SEAL_SIZE,
+    FIRE_SEAL_PIPE,
+    FIRE_SEAL_CONFIG,
+    FIRE_SEAL_COVER,
+];
+
+/// The seal chosen for a penetration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seal {
+    pub product: String,
+    pub eta: String,
+    /// Its rating: "EI 120 U/U".
+    pub rating: String,
+    /// The size to order and its article number, where the table gives
+    /// one.
+    pub size: String,
+    pub article: String,
+    pub note: String,
+}
+
+/// A pipe through a fire-separating construction.
+#[derive(Clone, Debug)]
+pub struct FirePen {
+    /// Its mark: "PP1", "PP2"…, storey by storey from the lowest.
+    pub mark: String,
+    pub crossing: Crossing,
+    /// The zones on its two sides.
+    pub zones: [String; 2],
+    /// The level whose storey row of table 5 counts.
+    pub level: ElementId,
+    /// The stricter zone's grade.
+    pub grade: Option<u32>,
+    /// What table 5 asks of the construction, minutes, and of the seal
+    /// (at most the decree's EI 90).
+    pub construction: Option<f64>,
+    pub minutes: Option<f64>,
+    /// The hole's area, m², and whether its seal needs a label.
+    pub area: f64,
+    pub label: bool,
+    /// The pipe's material group and use, and the end configuration its
+    /// use asks.
+    pub group: String,
+    pub usage: &'static str,
+    pub config: String,
+    /// The seal, where a product fits.
+    pub seal: Option<Seal>,
+    /// A duct: through a fire-separating construction it takes a fire
+    /// damper, which no table here chooses.
+    pub duct: bool,
+    /// What could not be worked out.
+    pub missing: Vec<String>,
+}
+
+impl FirePen {
+    /// "EI 45" asked of the seal; empty where it is not known.
+    pub fn required(&self) -> String {
+        self.minutes
+            .map_or(String::new(), |m| format!("EI {}", m.round() as i64))
+    }
+}
+
+fn table<'a>(model: &'a Model, id: &str) -> Option<&'a ParamTable> {
+    crate::firerisk::table(model, id)
+}
+
+/// The use the product table names a pipe's system by.
+pub fn usage(kind: SystemKind) -> &'static str {
+    match kind {
+        SystemKind::Sanitary => "odpad",
+        SystemKind::Storm => "dazd",
+        SystemKind::ColdWater
+        | SystemKind::HotWater
+        | SystemKind::Circulation
+        | SystemKind::FireWater => "voda",
+        SystemKind::HeatingSupply | SystemKind::HeatingReturn => "kurenie",
+        SystemKind::CoolingSupply | SystemKind::CoolingReturn | SystemKind::Refrigerant => {
+            "chladenie"
+        }
+        SystemKind::Gas => "plyn",
+        SystemKind::MedGas => "medplyn",
+        SystemKind::Flue => "dym",
+        SystemKind::AirSupply | SystemKind::AirExhaust => "vzt",
+        SystemKind::Other => "",
+    }
+}
+
+/// Does a cell listing values ("odpad;dazd", "*") take `v`?
+fn takes(cell: &str, v: &str) -> bool {
+    let cell = cell.trim();
+    cell == "*" || cell.split(';').any(|c| c.trim() == v)
+}
+
+/// The construction a pipe passes, as the product table tells them
+/// apart, its thickness, mm, and the least density of its load-bearing
+/// layers, kg/m³ (0 where none is given).
+fn construction(model: &Model, c: &Crossing) -> (&'static str, f64, f64) {
+    let density = |id: Option<ElementId>| -> Option<(f64, bool)> {
+        let e = model.get(id?)?;
+        let ElementKind::Material(m) = &e.kind else {
+            return None;
+        };
+        let text = format!("{} {} {}", e.name, m.category, m.description).to_lowercase();
+        let flex = m.category.eq_ignore_ascii_case("gypsum")
+            || [
+                "sádrokart",
+                "sadrokart",
+                "sdk",
+                "plasterboard",
+                "drywall",
+                "stud",
+            ]
+            .iter()
+            .any(|k| text.contains(k));
+        Some((m.density.unwrap_or(0.0), flex))
+    };
+    match model.get(c.host).map(|e| &e.kind) {
+        Some(ElementKind::Wall(w)) => {
+            let mut layers: Vec<(f64, bool)> = vec![];
+            if let Some(ElementKind::Assembly(a)) =
+                w.assembly.and_then(|a| model.get(a)).map(|e| &e.kind)
+            {
+                for l in &a.layers {
+                    if l.function == creabim_core::assembly::LayerFunction::Structure {
+                        layers.extend(density(l.material));
+                    }
+                }
+            }
+            if layers.is_empty() {
+                layers.extend(density(w.material));
+            }
+            let flex = layers.iter().any(|l| l.1);
+            let rho = layers
+                .iter()
+                .map(|l| l.0)
+                .filter(|d| *d > 0.0)
+                .reduce(f64::min)
+                .unwrap_or(0.0);
+            (
+                if flex { "wall_flex" } else { "wall_rigid" },
+                w.thickness * 1000.0,
+                rho,
+            )
+        }
+        Some(ElementKind::Slab(s)) => (
+            "slab",
+            s.thickness * 1000.0,
+            density(s.material).map_or(0.0, |d| d.0),
+        ),
+        _ => ("", 0.0, 0.0),
+    }
+}
+
+/// The level right under `level`.
+fn level_below(model: &Model, level: ElementId) -> Option<ElementId> {
+    let sorted = creabim_core::levels::sorted(model);
+    let i = sorted.iter().position(|l| l.0 == level)?;
+    i.checked_sub(1).map(|j| sorted[j].0)
+}
+
+/// Table 5 item 1 (or 12) for a construction on `level`, wall or not.
+fn construction_need(
+    model: &Model,
+    level: ElementId,
+    grade: u32,
+    wall: bool,
+) -> Result<f64, String> {
+    let t = table(model, FIRE_WALL).ok_or_else(|| FIRE_WALL.to_string())?;
+    let fh = crate::firezones::fire_height(model).ok_or_else(|| "fire height".to_string())?;
+    let column = if fh.above <= 1 && fh.below == 0 {
+        if !wall {
+            // items 12 to 14 name no fire ceiling
+            return Err("fire ceiling of a single-storey building".into());
+        }
+        "single"
+    } else {
+        let elev = |id: ElementId| model.level(id).map(|l| l.elevation);
+        match (elev(level), elev(fh.first)) {
+            (Some(here), Some(first)) if here < first - 1e-6 => "under",
+            _ if level == fh.last => "last",
+            _ => "above",
+        }
+    };
+    let i = t
+        .column(column)
+        .ok_or_else(|| format!("{FIRE_WALL}: {column}"))?;
+    t.rows
+        .iter()
+        .find(|r| {
+            r.first()
+                .and_then(|s| fireparams::number(s))
+                .is_some_and(|g| g.round() as u32 == grade)
+        })
+        .and_then(|r| r.get(i))
+        .and_then(|c| fireparams::number(c.split('/').next()?))
+        .ok_or_else(|| format!("{FIRE_WALL}: {column}"))
+}
+
+/// Does a seal tested with `tested` cover the configuration `asked`?
+fn covers(model: &Model, tested: &str, asked: &str) -> bool {
+    let norm = |s: &str| s.replace(' ', "").to_uppercase();
+    let (tested, asked) = (norm(tested), norm(asked));
+    if asked.is_empty() || tested == asked {
+        return true;
+    }
+    table(model, FIRE_SEAL_COVER).is_some_and(|t| {
+        t.rows.iter().any(|r| {
+            r.first().is_some_and(|c| norm(c) == tested)
+                && r.get(1)
+                    .is_some_and(|c| c.split(';').any(|v| norm(v) == asked))
+        })
+    })
+}
+
+/// The size of `product` for a pipe of outer diameter `d`, mm, and its
+/// article number.
+fn size_of(model: &Model, product: &str, d: f64) -> (String, String) {
+    let Some(t) = table(model, FIRE_SEAL_SIZE) else {
+        return (String::new(), String::new());
+    };
+    let col = |r: &Vec<String>, c: &str| {
+        t.column(c)
+            .and_then(|i| r.get(i))
+            .map_or(String::new(), |v| v.trim().to_string())
+    };
+    t.rows
+        .iter()
+        .filter(|r| col(r, "product") == product)
+        .find(|r| {
+            let n = |c: &str| fireparams::number(&col(r, c));
+            n("d_from").is_some_and(|a| d >= a - 0.5) && n("d_to").is_some_and(|b| d <= b + 0.5)
+        })
+        .map_or((String::new(), String::new()), |r| {
+            (col(r, "name"), col(r, "article"))
+        })
+}
+
+/// The pipe's material group by its type.
+fn group_of(model: &Model, pipe_type: &str) -> String {
+    table(model, FIRE_SEAL_PIPE)
+        .and_then(|t| t.row(pipe_type))
+        .and_then(|r| r.get(1))
+        .map_or(String::new(), |g| g.trim().to_string())
+}
+
+/// The end configuration a pipe of `group` used for `usage` asks.
+fn config_of(model: &Model, group: &str, usage: &str) -> String {
+    table(model, FIRE_SEAL_CONFIG)
+        .and_then(|t| {
+            t.rows.iter().find(|r| {
+                r.first().is_some_and(|g| g.trim() == group)
+                    && r.get(1).is_some_and(|u| takes(u, usage))
+            })
+        })
+        .and_then(|r| r.get(2))
+        .map_or(String::new(), |c| c.trim().to_string())
+}
+
+/// The insulation the product table names: none, or combustible (the
+/// program keeps no insulation material; a pipe's insulation is taken
+/// as elastomer or PE foam).
+fn insulation_kind(ins_mm: f64) -> &'static str {
+    if ins_mm > 0.0 {
+        "comb"
+    } else {
+        "none"
+    }
+}
+
+struct Pick<'a> {
+    group: &'a str,
+    usage: &'a str,
+    d: f64,
+    ins: f64,
+    construction: &'a str,
+    thick: f64,
+    rho: f64,
+    minutes: f64,
+    config: &'a str,
+}
+
+/// The first product row that takes the pipe; with `strict` false the
+/// rating and the configuration are not checked (the nearest product,
+/// to say why it does not do).
+fn pick(model: &Model, p: &Pick, strict: bool) -> Option<Seal> {
+    let t = table(model, FIRE_SEAL_PRODUCT)?;
+    let col = |r: &Vec<String>, c: &str| {
+        t.column(c)
+            .and_then(|i| r.get(i))
+            .map_or(String::new(), |v| v.trim().to_string())
+    };
+    let num = |r: &Vec<String>, c: &str| fireparams::number(&col(r, c)).unwrap_or(0.0);
+    let kind = insulation_kind(p.ins);
+    let row = t.rows.iter().find(|r| {
+        let ins_ok = match col(r, "ins").as_str() {
+            "none" => kind == "none",
+            "comb" => {
+                kind == "comb"
+                    && p.ins >= num(r, "ins_from") - 1e-6
+                    && (num(r, "ins_to") <= 0.0 || p.ins <= num(r, "ins_to") + 1e-6)
+            }
+            "any" | "*" => true,
+            _ => false,
+        };
+        takes(&col(r, "group"), p.group)
+            && takes(&col(r, "use"), p.usage)
+            && p.d >= num(r, "d_from") - 0.5
+            && p.d <= num(r, "d_to") + 0.5
+            && ins_ok
+            && col(r, "construction") == p.construction
+            && p.thick >= num(r, "t_min") - 1e-6
+            && (num(r, "rho_min") <= 0.0 || p.rho <= 0.0 || p.rho >= num(r, "rho_min") - 1e-6)
+            && (!strict
+                || (num(r, "ei") >= p.minutes - 1e-6 && covers(model, &col(r, "config"), p.config)))
+    })?;
+    let product = col(row, "product");
+    let (size, article) = size_of(model, &product, p.d);
+    Some(Seal {
+        rating: format!("EI {} {}", col(row, "ei"), col(row, "config")),
+        eta: col(row, "eta"),
+        size,
+        article,
+        note: col(row, "note"),
+        product,
+    })
+}
+
+/// Every penetration of a pipe through a construction between two fire
+/// zones, whatever its size.
+pub fn penetrations(model: &Model) -> Vec<FirePen> {
+    let risks = crate::firerisk::zones(model);
+    let seal = table(model, FIRE_SEAL);
+    let single = |key: &str| seal.and_then(|t| fireparams::number(t.cell(key, "value")));
+    let mut out = vec![];
+    for c in crate::tradepen::all_crossings(model) {
+        let (zones, level, wall) = match (c.through, model.get(c.host).map(|e| &e.kind)) {
+            (Through::Wall, Some(ElementKind::Wall(w))) => {
+                let n = glam::DVec2::new(-c.dir.y, c.dir.x) * (w.thickness / 2.0 + 0.15);
+                let q = c.at.truncate();
+                (
+                    [
+                        crate::firezones::zone_at(model, w.level, q + n),
+                        crate::firezones::zone_at(model, w.level, q - n),
+                    ],
+                    w.level,
+                    true,
+                )
+            }
+            (Through::Slab, Some(ElementKind::Slab(s))) => {
+                let q = c.at.truncate();
+                let Some(below) = level_below(model, s.level) else {
+                    continue;
+                };
+                (
+                    [
+                        crate::firezones::zone_at(model, below, q),
+                        crate::firezones::zone_at(model, s.level, q),
+                    ],
+                    below,
+                    false,
+                )
+            }
+            _ => continue,
+        };
+        // a fire-separating construction: a zone on each side, two zones
+        if zones[0].is_empty() || zones[1].is_empty() || zones[0] == zones[1] {
+            continue;
+        }
+        let Some(ElementKind::Pipe(p)) = model.get(c.pipe).map(|e| &e.kind) else {
+            continue;
+        };
+        let mut missing: Vec<String> = vec![];
+        let grade = [&zones[0], &zones[1]]
+            .into_iter()
+            .map(|z| crate::fireexposure::zone_grade(model, &risks, z))
+            .collect::<Option<Vec<u32>>>()
+            .and_then(|g| g.into_iter().max());
+        if grade.is_none() {
+            missing.push("SPB".into());
+        }
+        let need = grade.map(|g| construction_need(model, level, g, wall));
+        let construction_min = match need {
+            Some(Ok(m)) => Some(m),
+            Some(Err(e)) => {
+                missing.push(e);
+                None
+            }
+            None => None,
+        };
+        let cap = single("max_minutes");
+        if cap.is_none() {
+            missing.push(format!("{FIRE_SEAL}: max_minutes"));
+        }
+        let minutes = construction_min.map(|m| cap.map_or(m, |c| m.min(c)));
+        let area = if c.round {
+            std::f64::consts::PI * c.size[0] * c.size[0] / 4.0
+        } else {
+            c.size[0] * c.size[1]
+        };
+        let label = single("label_area").is_some_and(|a| area > a + 1e-9);
+        let duct = p.kind().is_air();
+        let usage = usage(p.kind());
+        let group = group_of(model, &p.pipe_type);
+        let config = config_of(model, &group, usage);
+        let seal = if duct || group.is_empty() {
+            None
+        } else {
+            let (kind, thick, rho) = construction(model, &c);
+            let d = crate::tradepen::pipe_dimension_mm(p);
+            let pk = Pick {
+                group: &group,
+                usage,
+                d,
+                ins: p.insulation(),
+                construction: kind,
+                thick,
+                rho,
+                minutes: minutes.unwrap_or(0.0),
+                config: &config,
+            };
+            match pick(model, &pk, true) {
+                Some(s) => Some(s),
+                None => {
+                    if let Some(near) = pick(model, &pk, false) {
+                        missing.push(format!("{} {}", near.product, near.rating));
+                    } else {
+                        missing.push(FIRE_SEAL_PRODUCT.into());
+                    }
+                    None
+                }
+            }
+        };
+        if !duct && group.is_empty() {
+            missing.push(format!("{FIRE_SEAL_PIPE}: {}", p.pipe_type));
+        }
+        out.push(FirePen {
+            mark: String::new(),
+            crossing: c,
+            zones,
+            level,
+            grade,
+            construction: construction_min,
+            minutes,
+            area,
+            label,
+            group,
+            usage,
+            config,
+            seal,
+            duct,
+            missing,
+        });
+    }
+    let elev = |id: ElementId| model.level(id).map_or(0.0, |l| l.elevation);
+    out.sort_by(|a, b| {
+        elev(a.level)
+            .total_cmp(&elev(b.level))
+            .then(a.crossing.at.y.total_cmp(&b.crossing.at.y).reverse())
+            .then(a.crossing.at.x.total_cmp(&b.crossing.at.x))
+    });
+    for (i, f) in out.iter_mut().enumerate() {
+        f.mark = format!("PP{}", i + 1);
+    }
+    out
+}
+
+/// The fire penetrations in a fire drawing's plan of `level`, at the
+/// paper size of a drawing of `mm` metres per paper millimetre: a red
+/// ring round each hole and its mark with the seal's rating ("PP3 EI 30");
+/// one through the ceiling over the storey marked "(strop)".
+pub fn plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<crate::plan::PlanItem> {
+    use crate::plan::PlanItem;
+    let red = crate::firezones::DANGER;
+    let mut out = vec![];
+    // where labels already stand: one close by goes a line lower
+    let mut taken: Vec<glam::DVec2> = vec![];
+    for f in penetrations(model) {
+        if f.level != level {
+            continue;
+        }
+        let c = &f.crossing;
+        let at = c.at.truncate();
+        let r = (c.size[0].max(c.size[1]) / 2.0).max(1.5 * mm);
+        let ring: Vec<glam::DVec2> = (0..=24)
+            .map(|i| {
+                let a = i as f64 / 24.0 * std::f64::consts::TAU;
+                at + glam::DVec2::new(a.cos(), a.sin()) * r
+            })
+            .collect();
+        out.push(PlanItem::Curve {
+            id: c.host,
+            points: ring,
+            rgb: red,
+            dashed: c.through == Through::Slab,
+        });
+        let mut text = format!("{} {}", f.mark, f.required());
+        if c.through == Through::Slab {
+            text.push_str(" (strop)");
+        }
+        let mut place = at + glam::DVec2::new(r + 1.0 * mm, r + 1.0 * mm);
+        while taken
+            .iter()
+            .any(|t| (t.y - place.y).abs() < 2.8 * mm && (t.x - place.x).abs() < 25.0 * mm)
+        {
+            place.y -= 2.8 * mm;
+        }
+        taken.push(place);
+        out.push(PlanItem::Text {
+            id: c.host,
+            at: place,
+            text: text.trim().to_string(),
+            size: 2.0,
+            align: crate::paper::Anchor::Start,
+            mm,
+            rgb: Some(red),
+            bold: false,
+        });
+    }
+    out
+}
