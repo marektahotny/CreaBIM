@@ -2042,8 +2042,22 @@ fn show_pane(
         .as_ref()
         .filter(|m| m.pane == Some(view))
         .and_then(|m| m.snap_exclude(doc));
+    // an underlay's own points and lines snap while points are picked on
+    // it (Scale by two points, Align, Clip), though it is selected; where
+    // it goes (the stretch's end, Align's model line) is not on it
+    // (George, 2026-12-02)
+    let on_ref = state.calibrate.is_some()
+        || state.clip_ref.is_some()
+        || state.align_ref.as_ref().is_some_and(|(_, p)| p.len() < 2);
+    let onto_ref = match (&state.stretch, &state.align_ref) {
+        (Some(st), _) => Some(st.id),
+        (None, Some((id, p))) if p.len() >= 2 => Some(*id),
+        _ => None,
+    };
     let exclude = match (moving, tool) {
         (Some(ids), _) => ids,
+        _ if on_ref => vec![],
+        _ if onto_ref.is_some() => onto_ref.into_iter().collect(),
         (None, Tool::Select) => selection
             .active
             .map(|id| joined_with(doc, id))
