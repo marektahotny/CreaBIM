@@ -1425,6 +1425,13 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         // bodies
         let spatial = v.spatial;
         let half = 2.5 * v.scale / 1000.0;
+        // where the runs change size: a solid triangle 2 mm long, 1.2 mm
+        // wide on paper, in the pipe's colour (George 2026-12-02)
+        let reds = if spatial {
+            vec![]
+        } else {
+            creabim_services::fittings::run_reductions(model)
+        };
         d.items.retain(|it| {
             let Some(e) = model.get(it.id()) else {
                 return true;
@@ -1445,6 +1452,18 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                             ));
                         } else if !spatial {
                             lines.extend(crate::mep::pipe_line(model, e, p));
+                            let rgb = if v.coordination {
+                                creabim_core::viewmodes::Trade::of_system(p.kind()).colour()
+                            } else {
+                                crate::mep::color_in(model, e.id, p)
+                            };
+                            lines.extend(crate::mep::reducer_marks(
+                                e.id,
+                                &reds,
+                                2.0 * v.scale / 1000.0,
+                                1.2 * v.scale / 1000.0,
+                                rgb,
+                            ));
                         }
                         pipes.push(e);
                     }
