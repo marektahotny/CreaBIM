@@ -55,6 +55,9 @@ pub struct Document {
     /// An element whose parameters new elements of its kind take (Alt+click
     /// picks one up; see [`crate::pickup`]).
     pickup: Option<Element>,
+    /// The renovation state elements drawn now take (see
+    /// [`Document::set_new_reno`]); none leaves them new.
+    new_reno: Option<crate::reno::Reno>,
 }
 
 impl Document {
@@ -91,6 +94,7 @@ impl Document {
             undo: undo.into_iter().map(Step::new).collect(),
             redo: redo.into_iter().map(Step::new).collect(),
             pickup: None,
+            new_reno: None,
         })
     }
 
@@ -155,6 +159,18 @@ impl Document {
         self.pickup.as_ref()
     }
 
+    /// What drawing in a view of a renovation stage makes new elements: in
+    /// an existing-state or demolition view they are existing, so they
+    /// show there (a wall drawn in such a plan vanished as it was drawn,
+    /// George 2026-12-02); elsewhere they stay new.
+    pub fn set_new_reno(&mut self, view: Option<crate::reno::RenoView>) {
+        use crate::reno::{Reno, RenoView};
+        self.new_reno = match view {
+            Some(RenoView::Existing | RenoView::Demolition) => Some(Reno::Existing),
+            _ => None,
+        };
+    }
+
     pub fn commit(&mut self, tx: Transaction) -> Result<(), ModelError> {
         if tx.ops.is_empty() {
             return Ok(());
@@ -164,6 +180,15 @@ impl Document {
             for op in &mut tx.ops {
                 if let crate::Op::Insert(e) = op {
                     crate::pickup::adopt(&self.model, t, e);
+                }
+            }
+        }
+        if let Some(r) = self.new_reno {
+            for op in &mut tx.ops {
+                if let crate::Op::Insert(e) = op {
+                    if e.reno.is_none() && crate::reno::has_state(&e.kind) {
+                        e.reno = Some(r);
+                    }
                 }
             }
         }
@@ -406,5 +431,44 @@ impl Document {
             .expect("redoing an undone transaction cannot fail");
         self.undo.push(step);
         true
+    }
+}
+
+#[cfg(test)]
+mod new_reno {
+    use super::*;
+    use crate::reno::{Reno, RenoView};
+    use crate::{ElementKind, Wall};
+    use glam::DVec2;
+
+    /// George 2026-12-02: a wall drawn in an existing-state plan was new
+    /// and so vanished from that plan as it was drawn.
+    #[test]
+    fn what_is_drawn_in_an_existing_state_view_is_existing() {
+        let mut doc = Document::from_model(crate::sample::sample_house());
+        let lvl = doc.model().levels().next().unwrap().0.id;
+        let wall = |x: f64| {
+            Element::new(
+                "Wall",
+                ElementKind::Wall(Wall::new(
+                    lvl,
+                    DVec2::new(x, 0.0),
+                    DVec2::new(x, 3.0),
+                    0.3,
+                    3.0,
+                )),
+            )
+        };
+        let insert = |e: Element| Transaction::new("draw").insert(e);
+        doc.set_new_reno(Some(RenoView::Existing));
+        let a = wall(0.0);
+        let a_id = a.id;
+        doc.commit(insert(a)).unwrap();
+        assert_eq!(doc.model().get(a_id).unwrap().reno, Some(Reno::Existing));
+        doc.set_new_reno(Some(RenoView::New));
+        let b = wall(2.0);
+        let b_id = b.id;
+        doc.commit(insert(b)).unwrap();
+        assert_eq!(doc.model().get(b_id).unwrap().reno, None);
     }
 }

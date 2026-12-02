@@ -14507,6 +14507,13 @@ impl eframe::App for CreaBimApp {
         // windows open sized by the monitor the app runs on
         shell::note_monitor(&ctx);
         self.dev_shot(&ctx);
+        // what is drawn in an existing-state or demolition view is existing,
+        // so it shows where it was drawn (George 2026-12-02)
+        let stage = self
+            .active_view
+            .and_then(|id| self.view(id))
+            .and_then(|v| v.reno);
+        self.doc.set_new_reno(stage);
         // on the drawing area a bar's tooltip goes: the bar never hears the
         // pointer leave it. Back from a bar (or after a pause in the moves
         // here, in case leaving went unreported) the bars forget the
