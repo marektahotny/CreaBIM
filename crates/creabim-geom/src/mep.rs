@@ -589,7 +589,8 @@ pub fn pipe_line(model: &Model, e: &Element, p: &Pipe) -> Vec<PlanItem> {
 /// The solid triangles a scheme marks a pipe's reducers with (see
 /// [`creabim_services::fittings::run_reductions`]): the base square
 /// across the line at the node, `w` wide, the point `l` into the smaller
-/// pipe (at most half its length), filled in `rgb`; m in the plan.
+/// pipe (at most half its length), or on the wider pipe `l` off the node
+/// pointing to it ([`creabim_services::fittings::Reduction::to_node`]), filled in `rgb`; m in the plan.
 pub fn reducer_marks(
     id: ElementId,
     reds: &[creabim_services::fittings::Reduction],
@@ -604,11 +605,13 @@ pub fn reducer_marks(
             // a riser seen from above: no way to point
             let d = (d.length() > 0.5).then(|| d.normalize())?;
             let node = r.pos.truncate();
-            let tip = node + d * l.min(r.len / 2.0);
+            let far = node + d * l.min(r.len / 2.0);
+            // on the wider pipe: its point at the node
+            let (base, tip) = if r.to_node { (far, node) } else { (node, far) };
             let n = d.perp() * w / 2.0;
             Some(PlanItem::Shade {
                 id,
-                points: vec![node - n, tip, node + n],
+                points: vec![base - n, tip, base + n],
                 rgb,
             })
         })

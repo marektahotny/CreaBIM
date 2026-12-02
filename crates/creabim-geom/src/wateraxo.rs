@@ -357,11 +357,12 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         let Some(d) = (far - node).try_normalize() else {
             continue;
         };
-        let tip = node + d * 2.0_f64.min(node.distance(far) / 2.0);
+        let end = node + d * 2.0_f64.min(node.distance(far) / 2.0);
+        let (base, tip) = if r.to_node { (end, node) } else { (node, end) };
         let n = d.perp() * 0.6;
         items.push(PlanItem::Shade {
             id: r.pipe,
-            points: vec![node - n, tip, node + n],
+            points: vec![base - n, tip, base + n],
             rgb: pipe
                 .system_def()
                 .map_or([0.2, 0.2, 0.2], |s| rgb_of(s.color)),
