@@ -220,6 +220,10 @@ pub struct Settings {
     pub grips: crate::handles::GripStyle,
     /// Distance marks while dragging (the Grid snap menu).
     pub distance_marks: bool,
+    /// The classic snap guides (every guide drawn faintly, up to eight
+    /// references) instead of the calm, Revit-like ones; see
+    /// [`crate::snaps::classic`].
+    pub snap_classic: bool,
     /// The grid snap's and the distance marks' spacing, micrometres. Grid
     /// snap itself always starts off.
     pub snap_spacing_um: u32,
@@ -283,6 +287,7 @@ impl Default for Settings {
             workspaces: vec![],
             grips: Default::default(),
             distance_marks: false,
+            snap_classic: false,
             snap_spacing_um: 50_000,
             edit_bar: "top".into(),
             axis_lines: true,

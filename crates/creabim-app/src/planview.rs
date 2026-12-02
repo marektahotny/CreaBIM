@@ -10307,7 +10307,7 @@ fn rest_reference(
         return Some(format!("Dropped the {what}'s guide lines."));
     }
     refs.push(r);
-    if refs.len() > snaps::MAX_REFERENCES {
+    while refs.len() > snaps::max_references() {
         refs.remove(0);
     }
     state.refs_used.insert(view, now);

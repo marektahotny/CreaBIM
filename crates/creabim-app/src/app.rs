@@ -627,6 +627,7 @@ impl CreaBimApp {
         app.plan.temp_dims_off = settings.temp_dims_off;
         app.plan.temp_ref = settings.temp_ref;
         app.plan.snap.marks = settings.distance_marks;
+        crate::snaps::set_classic(settings.snap_classic);
         if settings.snap_spacing_um > 0 {
             app.plan.snap.step_um = settings.snap_spacing_um;
         }
@@ -14087,6 +14088,10 @@ impl CreaBimApp {
                     self.camera.pitch = pitch.to_radians();
                     self.camera.distance = *d;
                 }
+            }
+            // the classic snap guide lines (`CREABIM_SHOT_CLASSIC`)
+            if std::env::var("CREABIM_SHOT_CLASSIC").is_ok() {
+                crate::snaps::set_classic(true);
             }
             // the 3D view in X-ray
             if std::env::var("CREABIM_SHOT_XRAY").is_ok() {

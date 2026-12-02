@@ -1054,6 +1054,11 @@ impl CreaBimApp {
                         .keep_open()
                         .hint("Hold Alt while picking to suspend snaps for a moment"),
                     Item::Separator,
+                    Item::new("snap.classic", "Classic guide lines")
+                        .checked(crate::snaps::classic())
+                        .keep_open()
+                        .hint("Every guide line drawn faintly across the view, angled guides from every rested point, up to 8 of them. Off: only the guide line the snap follows, from its point to the pointer (as Revit)."),
+                    Item::Separator,
                     Item::new("snap.all", "Turn all on").keep_open(),
                     Item::new("snap.none", "Turn all off").keep_open(),
                     Item::Separator,
@@ -2186,6 +2191,17 @@ impl CreaBimApp {
                 }
             }
             "snap.on" => self.plan.snap.on = !self.plan.snap.on,
+            "snap.classic" => {
+                let on = !crate::snaps::classic();
+                crate::snaps::set_classic(on);
+                self.shell.settings.snap_classic = on;
+                self.shell.settings.store();
+                self.status = if on {
+                    "Classic guide lines: every guide drawn faintly across the view.".into()
+                } else {
+                    "Calm guide lines: only the one the snap follows, from its point to the pointer.".into()
+                };
+            }
             "step.off" => {
                 self.plan.snap.increment = false;
                 self.status =
