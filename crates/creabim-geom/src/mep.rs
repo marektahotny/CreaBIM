@@ -589,8 +589,8 @@ pub fn pipe_line(model: &Model, e: &Element, p: &Pipe) -> Vec<PlanItem> {
 /// The solid triangles a scheme marks a pipe's reducers with (see
 /// [`creabim_services::fittings::run_reductions`]): the base square
 /// across the line at the node, `w` wide, the point `l` into the smaller
-/// pipe (at most half its length), or on the wider pipe `l` off the node
-/// pointing to it ([`creabim_services::fittings::Reduction::to_node`]), filled in `rgb`; m in the plan.
+/// pipe (at most half its length), set a little off the node after a tee,
+/// filled in `rgb`; m in the plan.
 pub fn reducer_marks(
     id: ElementId,
     reds: &[creabim_services::fittings::Reduction],
@@ -601,21 +601,25 @@ pub fn reducer_marks(
     reds.iter()
         .filter(|r| r.pipe == id)
         .filter_map(|r| {
-            // the smaller pipe rising or dropping there, seen end on:
-            // marked on the wider pipe instead, its point at the node
-            // (George 2026-12-02: every change of size is marked)
+            // the smaller pipe rising or dropping there, seen end on: a
+            // plain reducer marked on the wider pipe, its point at the
+            // node (George 2026-12-02: every change of size is marked);
+            // after a tee there is no way to show it from above
             let flat = |v: DVec3| {
                 let d = v.truncate();
                 (d.length() > 0.5).then(|| d.normalize())
             };
             let (d, len, to_node) = match flat(r.dir) {
-                Some(d) => (d, r.len, r.to_node),
-                None => (flat(r.big_dir)?, r.big_len, true),
+                Some(d) => (d, r.len, false),
+                None if !r.tee => (flat(r.big_dir)?, r.big_len, true),
+                None => return None,
             };
             let node = r.pos.truncate();
-            let far = node + d * l.min(len / 2.0);
-            // on the wider pipe: its point at the node
-            let (base, tip) = if to_node { (far, node) } else { (node, far) };
+            // after a tee or a branch: a little way along the smaller pipe
+            let gap = if r.tee { (l * 0.4).min(len / 4.0) } else { 0.0 };
+            let near = node + d * gap;
+            let far = near + d * l.min(len / 2.0);
+            let (base, tip) = if to_node { (far, node) } else { (near, far) };
             let n = d.perp() * w / 2.0;
             Some(PlanItem::Shade {
                 id,

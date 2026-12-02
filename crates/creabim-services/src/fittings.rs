@@ -389,34 +389,10 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 // angle is to the nearer way of the run
                 let c = |i: usize, j: usize| list[i].dir.dot(list[j].dir);
                 let (ri, rj, bi) = run_of(&list);
-                // one pipe wider than the other two of one size: a
-                // reducer on it, then a tee of the smaller size (George
-                // 2026-12-02), as the drawing marks it
-                let one_wide = one_wide(&list);
-                if one_wide.is_some() {
-                    let (big, small) = (d[0], d[1]);
-                    let it = item(t, "Reducer", big, Some(small), None);
-                    let label = match it {
-                        Some(it) => format!("{} d{}/{}", it.name, sk(big), sk(small)),
-                        None => format!("Redukcia {material} {}/{}", sk(big), sk(small)),
-                    };
-                    push(
-                        FittingKind::Reducer,
-                        None,
-                        label,
-                        it.map(|i| i.code.as_str()),
-                    );
-                }
-                let d = if one_wide.is_some() {
-                    vec![d[1], d[1], d[2]]
-                } else {
-                    d.clone()
-                };
                 // the run going on smaller through the tee: a reducer
                 // behind it, as the drawing marks it
                 let (o1, o2) = (list[ri].pipe.outer_mm, list[rj].pipe.outer_mm);
-                if one_wide.is_none()
-                    && (o1 - o2).abs() > 0.1
+                if (o1 - o2).abs() > 0.1
                     && list[ri].pipe.pipe_type == list[rj].pipe.pipe_type
                     && list[ri].pipe.system == list[rj].pipe.system
                 {
@@ -585,45 +561,14 @@ pub struct Reduction {
     pub d_small: f64,
     /// The length of the pipe it is marked on, m.
     pub len: f64,
-    /// Marked on the wider pipe, pointing to the node (one pipe wider
-    /// than all the others there, of one size: a reducer on it before
-    /// the tee); else on the smaller, pointing away from the node.
-    pub to_node: bool,
+    /// At a tee or a branch (three pipes or more): the mark goes after
+    /// it, a little way along the smaller pipe (George 2026-12-02).
+    pub tee: bool,
     /// Unit vector from the node into the widest pipe there, and that
     /// pipe's length, m: where a plan marks it when the smaller pipe
     /// rises or drops there (seen end on).
     pub big_dir: DVec3,
     pub big_len: f64,
-}
-
-/// Of a node's pipe ends, the one wider than all the others when the
-/// others are all of one size, of its system and make: a reducer goes
-/// on it, before a tee of the smaller size.
-fn one_wide(list: &[End]) -> Option<usize> {
-    if list.len() < 3 {
-        return None;
-    }
-    let w = (0..list.len()).fold(0, |b, i| {
-        if list[i].pipe.outer_mm > list[b].pipe.outer_mm {
-            i
-        } else {
-            b
-        }
-    });
-    let big = list[w].pipe;
-    let others: Vec<&End> = list
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != w)
-        .map(|(_, x)| x)
-        .collect();
-    let small = others[0].pipe.outer_mm;
-    (others.iter().all(|x| {
-        (x.pipe.outer_mm - small).abs() <= 0.1
-            && x.pipe.system == big.system
-            && x.pipe.pipe_type == big.pipe_type
-    }) && big.outer_mm > small + 0.1)
-        .then_some(w)
 }
 
 /// The reductions at a pipe's ends (start, end): the largest pipe of its
@@ -720,21 +665,6 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
         if list.len() == 2 && list[0].pipe.pipe_type != list[1].pipe.pipe_type {
             continue;
         }
-        if let Some(w) = one_wide(&list) {
-            let (x, small) = (&list[w], list[(w + 1) % list.len()].pipe.outer_mm);
-            out.push(Reduction {
-                pos,
-                dir: x.dir,
-                pipe: x.id,
-                d_big: x.pipe.outer_mm,
-                d_small: small,
-                len: x.len,
-                to_node: true,
-                big_dir: x.dir,
-                big_len: x.len,
-            });
-            continue;
-        }
         let big = list.iter().fold(&list[0], |b, x| {
             if x.pipe.outer_mm > b.pipe.outer_mm {
                 x
@@ -753,7 +683,7 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
                 d_big: big.pipe.outer_mm,
                 d_small: x.pipe.outer_mm,
                 len: x.len,
-                to_node: false,
+                tee: list.len() > 2,
                 big_dir: big.dir,
                 big_len: big.len,
             });
@@ -834,21 +764,17 @@ mod tests {
         assert!(f.iter().any(|f| f.kind == FittingKind::Tee));
         assert!(f.iter().any(|f| f.kind == FittingKind::Reducer));
         // a 32 teed into the middle of a 25 running past (not split
-        // there), as in George's corridor: one reducer on the 32 before
-        // a tee 25, its point to the tee (George 2026-12-02)
+        // there), as in George's corridor: marked after the tee, on both
+        // ways of the 25 (George 2026-12-02)
         let m = model(&[
             ("SV", "HERZ", 25.0, [2.0, -2.0, 0.3], [2.0, 2.0, 0.3]),
             ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [1.998, 0.0, 0.3]),
         ]);
         let r = run_reductions(&m);
-        assert_eq!(r.len(), 1, "{r:?}");
-        assert!(r[0].to_node && (r[0].dir.x + 1.0).abs() < 1e-6 && r[0].d_big > 30.0);
-        let f = derive(&m);
-        assert_eq!(
-            f.iter().filter(|f| f.kind == FittingKind::Reducer).count(),
-            1,
-            "{f:?}"
-        );
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert!(r
+            .iter()
+            .all(|r| r.tee && r.dir.x.abs() < 1e-6 && r.d_small < r.d_big));
         // drains are not marked
         let m = model(&[
             ("K", "PPHT", 110.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
