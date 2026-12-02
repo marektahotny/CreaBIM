@@ -58,12 +58,17 @@ fn ground(model: &Model, p: DVec2) -> Option<f64> {
         .reduce(f64::max)
 }
 
-/// Whether a slab over height `z` covers `p`: under the house the pipe is
-/// out of the frost.
+/// Whether a slab's outline covers `p`, the pipe at height `z` under it
+/// or above its top: under the house it is out of the frost, and over
+/// the floor it is in the house, not in the ground (George 2026-12-01:
+/// his service pipe going on above the floor of the technical room to
+/// the meter was taken for one 0,66 m above the ground).
 fn under_slab(model: &Model, p: DVec2, z: f64) -> bool {
     model.iter().any(|e| match &e.kind {
         ElementKind::Slab(s) => {
-            s.top(elev(model, s.level)) > z && creabim_core::polygon::contains(&s.outline(), p)
+            let top = s.top(elev(model, s.level));
+            creabim_core::polygon::contains(&s.outline(), p)
+                && (top > z || z >= top - 1e-6 && ground(model, p).is_none_or(|g| z > g))
         }
         _ => false,
     })
@@ -85,6 +90,11 @@ pub fn check(model: &Model) -> Vec<Clash> {
         let run = a.truncate().distance(b.truncate());
         let rise = (b.z - a.z).abs();
         if run < 1e-3 || rise / run > STEEP {
+            continue;
+        }
+        // wholly in the house (under its floor or over it): not laid in
+        // the ground
+        if under_slab(model, a.truncate(), a.z) && under_slab(model, b.truncate(), b.z) {
             continue;
         }
         let connection = parts.get(&e.id).copied() != Some(crate::servicepart::ServicePart::Site);
@@ -210,5 +220,28 @@ mod tests {
             panic!("{c:?}")
         };
         assert!((depth - 0.634).abs() < 1e-9, "{depth}");
+    }
+
+    #[test]
+    fn a_service_pipe_over_the_house_floor_is_not_in_the_ground() {
+        // in the house: up through the floor, then on above it to the
+        // meter (George's technical room)
+        let mut m = model([2.0, 0.0, 0.5], [2.2, 0.0, 0.5]);
+        let l = m.levels().next().unwrap().0.id;
+        let floor = Element::new(
+            "floor",
+            ElementKind::Slab(creabim_core::Slab::new(
+                l,
+                vec![
+                    DVec2::new(1.0, -1.0),
+                    DVec2::new(5.0, -1.0),
+                    DVec2::new(5.0, 1.0),
+                    DVec2::new(1.0, 1.0),
+                ],
+                0.35,
+            )),
+        );
+        Transaction::new("t").insert(floor).apply(&mut m).unwrap();
+        assert!(check(&m).is_empty(), "{:?}", check(&m));
     }
 }

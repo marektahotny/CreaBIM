@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PeakFlowMethod {
     /// DIN 1988-300 from ΣqA, qA = LU · 0.1 l/s (STN EN 806-3).
-    #[default]
     #[serde(rename = "DIN1988_300")]
     Din1988_300,
-    /// STN 73 6655: √Σ(qA²·n) in dwellings, Σ(qA·φ·n) elsewhere.
+    /// STN 73 6655, 5.1.2: by the building's use (see [`stn`]). The
+    /// default: the Slovak norm comes first (George 2026-12-01).
+    #[default]
     #[serde(rename = "STN736655")]
     Stn736655,
     /// PN-92/B-01706.
@@ -58,6 +59,64 @@ pub struct Sums {
     /// Σ(qA·φ), STN 73 6655 outside dwellings.
     pub sum_qa_phi: f64,
     pub max_qa_stn: f64,
+}
+
+/// Fixtures of one kind under a pipe, for STN 73 6655: QA, φ, how many,
+/// and whether they are pressure flushers of WC pans (table 2).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kind {
+    pub name: String,
+    pub qa: f64,
+    pub phi: f64,
+    pub n: usize,
+    pub wc_flusher: bool,
+}
+
+/// Adds kind `k` to `kinds`, counting it with one already there.
+pub fn add_kind(kinds: &mut Vec<Kind>, k: &Kind) {
+    match kinds
+        .iter_mut()
+        .find(|x| x.name == k.name && x.qa == k.qa && x.phi == k.phi)
+    {
+        Some(x) => x.n += k.n,
+        None => kinds.push(k.clone()),
+    }
+}
+
+/// How the pressure flushers of WC pans are counted in formula (1),
+/// STN 73 6655 table 2: from `half_from` of them on, `share` of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flushers {
+    pub half_from: usize,
+    pub share: f64,
+}
+
+/// The design flow by STN 73 6655, 5.1.2, l/s: (1) QD = √Σ(QA²·n) in
+/// family and apartment houses and offices, (2) QD = Σ(QA·√n) where the
+/// water is drawn evenly (hotels, care homes, hospitals), (3) QD =
+/// Σ(φ·QA·n) where many draw at once (schools); a kind whose φ·QA·n is
+/// less than its QA counts with QA.
+pub fn stn(bt: BuildingType, kinds: &[Kind], flushers: Option<Flushers>) -> f64 {
+    match bt {
+        BuildingType::Bytovy | BuildingType::Administrativny => kinds
+            .iter()
+            .map(|k| {
+                let n = match flushers {
+                    Some(f) if k.wc_flusher && k.n >= f.half_from => k.n as f64 * f.share,
+                    _ => k.n as f64,
+                };
+                k.qa * k.qa * n
+            })
+            .sum::<f64>()
+            .sqrt(),
+        BuildingType::Hotel | BuildingType::DomovDochodcov | BuildingType::Nemocnica => {
+            kinds.iter().map(|k| k.qa * (k.n as f64).sqrt()).sum()
+        }
+        BuildingType::Skola => kinds
+            .iter()
+            .map(|k| (k.phi * k.qa * k.n as f64).max(k.qa))
+            .sum(),
+    }
 }
 
 /// The design flow, l/s.
@@ -173,6 +232,39 @@ mod tests {
         assert!((q - (0.08f64).sqrt()).abs() < 1e-12);
         let q = compute(PeakFlowMethod::Stn736655, BuildingType::Skola, s, &[]);
         assert!((q - 0.22).abs() < 1e-12);
+    }
+
+    fn kind(name: &str, qa: f64, phi: f64, n: usize) -> Kind {
+        Kind {
+            name: name.into(),
+            qa,
+            phi,
+            n,
+            wc_flusher: false,
+        }
+    }
+
+    #[test]
+    fn stn_736655_by_the_use_of_the_building() {
+        let k = [kind("basin", 0.2, 0.8, 2), kind("bath", 0.3, 0.5, 1)];
+        // (1) √(0,2²·2 + 0,3²) = √0,17
+        let q = stn(BuildingType::Bytovy, &k, None);
+        assert!((q - 0.17f64.sqrt()).abs() < 1e-12);
+        // (2) 0,2·√2 + 0,3
+        let q = stn(BuildingType::Hotel, &k, None);
+        assert!((q - (0.2 * 2f64.sqrt() + 0.3)).abs() < 1e-12);
+        // (3) 0,8·0,2·2 + max(0,5·0,3, 0,3)
+        let q = stn(BuildingType::Skola, &k, None);
+        assert!((q - (0.32 + 0.3)).abs() < 1e-12);
+        // table 2: four pressure flushers count as two
+        let mut f = kind("wc", 1.0, 0.1, 4);
+        f.wc_flusher = true;
+        let half = Flushers {
+            half_from: 4,
+            share: 0.5,
+        };
+        let q = stn(BuildingType::Bytovy, &[f], Some(half));
+        assert!((q - 2f64.sqrt()).abs() < 1e-12);
     }
 
     #[test]

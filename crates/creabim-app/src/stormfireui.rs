@@ -32,7 +32,7 @@ impl NetCalc {
     fn circ(model: &Model) -> Self {
         NetCalc::Circ(circulation::run(
             model,
-            &circulation::CircSettings::default(),
+            &creabim_services::waternorm::circ_settings(model),
         ))
     }
     fn drain(model: &Model, s: sanitary::DrainSettings) -> Self {
@@ -1232,6 +1232,17 @@ fn circ_body(
             num(r.pump_m, 2)
         ),
     );
+    if !r.norm_tables {
+        warn(
+            ui,
+            t("STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used"),
+        );
+    }
+    if r.ql_annex_a {
+        ui.label(t("Heat loss of the pipes by STN 73 6655 annex A (A.2): their insulation (Tubolit DG Plus λ), α = 10 W/(m²K) of vyhláška 14/2016, air 20 °C"));
+    } else {
+        warn(ui, t("Heat loss of the pipes 7 W/m in risers and 10 W/m along (PilonHydraulika): STN 73 6655 annex A needs hse of STN EN ISO 12241"));
+    }
     if r.loops.is_empty() {
         warn(ui, t("No circulation pipe ends by a hot water pipe: end each loop within 1 m of the hot water it keeps hot."));
     }

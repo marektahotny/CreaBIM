@@ -143,6 +143,8 @@ pub struct Node {
     pub sum_qa_stn_sq: f64,
     pub sum_qa_phi: f64,
     pub max_qa_stn: f64,
+    /// The fixtures under it by kind, for STN 73 6655.
+    pub stn_kinds: Vec<crate::peak_flow::Kind>,
     pub min_nominal_mm: f64,
     pub fixture_count: usize,
     pub flow_ls: f64,
