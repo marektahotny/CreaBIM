@@ -287,6 +287,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
     }
     // the pipes, each system its colour, and their sizes
+    let mut sizes: Vec<Pending> = vec![];
     for (id, pipe, a, b) in &list {
         let (pa, pb) = (at(*a), at(*b));
         let rgb = pipe
@@ -325,7 +326,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             SystemKind::HotWater => "TV",
             _ => "C",
         };
-        labels.write(
+        // written here, so its place in the order of the pipe's labels
+        // holds; moved off the other texts once all are written
+        let k = items.len();
+        let by = labels.write(
             &mut items,
             *id,
             mid + side,
@@ -334,6 +338,34 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             align,
             green,
         );
+        sizes.push(Pending {
+            k,
+            by,
+            a: pa,
+            b: pb,
+            side,
+        });
+    }
+    // where a run changes size: a solid triangle on the line, its point
+    // into the smaller pipe, 2 mm long and 1.2 mm wide (George 2026-12-02)
+    for r in creabim_services::fittings::run_reductions(model) {
+        let Some((_, pipe, _, _)) = list.iter().find(|l| l.0 == r.pipe) else {
+            continue;
+        };
+        let node = at(r.pos);
+        let far = at(r.pos + r.dir * r.len);
+        let Some(d) = (far - node).try_normalize() else {
+            continue;
+        };
+        let tip = node + d * 2.0_f64.min(node.distance(far) / 2.0);
+        let n = d.perp() * 0.6;
+        items.push(PlanItem::Shade {
+            id: r.pipe,
+            points: vec![node - n, tip, node + n],
+            rgb: pipe
+                .system_def()
+                .map_or([0.2, 0.2, 0.2], |s| rgb_of(s.color)),
+        });
     }
     // the risers' marks, once a stack
     let mut marked: Vec<String> = vec![];
@@ -445,7 +477,179 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         });
         let _ = pipe;
     }
+    unclutter(
+        &mut items,
+        &sizes,
+        &list.iter().map(|l| (at(l.2), at(l.3))).collect::<Vec<_>>(),
+    );
     PlanView { items }
+}
+
+/// A pipe's size label waiting for its place: its item, how far it was
+/// dragged, the pipe on paper and the side it is written on.
+struct Pending {
+    k: usize,
+    by: DVec2,
+    a: DVec2,
+    b: DVec2,
+    side: DVec2,
+}
+
+/// How far a size label may go from its pipe to find room, paper mm.
+const ROOM: f64 = 16.0;
+
+/// A text's box on paper, a little larger to keep texts apart.
+fn text_box(it: &PlanItem) -> Option<(DVec2, DVec2)> {
+    let pts = it.extent();
+    let first = *pts.first()?;
+    let (lo, hi) = pts
+        .iter()
+        .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    Some((lo - DVec2::splat(0.3), hi + DVec2::splat(0.3)))
+}
+
+fn overlap(a: (DVec2, DVec2), b: (DVec2, DVec2)) -> bool {
+    a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y
+}
+
+/// Does the segment `p`–`q` pass through the box?
+fn crosses(bx: (DVec2, DVec2), p: DVec2, q: DVec2) -> bool {
+    let d = q - p;
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (dp, dq) in [
+        (-d.x, p.x - bx.0.x),
+        (d.x, bx.1.x - p.x),
+        (-d.y, p.y - bx.0.y),
+        (d.y, bx.1.y - p.y),
+    ] {
+        if dp.abs() < 1e-12 {
+            if dq < 0.0 {
+                return false;
+            }
+        } else {
+            let r = dq / dp;
+            if dp < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    t0 < t1
+}
+
+/// The pipes' size labels moved where no text of the drawing covers them
+/// and as few other pipes cross them (George 2026-12-02: sizes and stack
+/// marks written over each other could not be read): first along their
+/// own pipe, either side, then further off with a thin leader back. A
+/// label keeps where it was dragged on top of where it lands.
+fn unclutter(items: &mut Vec<PlanItem>, sizes: &[Pending], pipes: &[(DVec2, DVec2)]) {
+    let pending: std::collections::HashSet<usize> = sizes.iter().map(|s| s.k).collect();
+    // the texts staying where they are: titles, marks, heights, and the
+    // circles of the stacks' marks
+    let mut taken: Vec<(DVec2, DVec2)> = items
+        .iter()
+        .enumerate()
+        .filter(|(k, it)| match it {
+            PlanItem::Text { .. } => !pending.contains(k),
+            PlanItem::Arc { .. } => true,
+            _ => false,
+        })
+        .filter_map(|(_, it)| text_box(it))
+        .collect();
+    let mut leaders = vec![];
+    for s in sizes {
+        let PlanItem::Text { at, .. } = &items[s.k] else {
+            continue;
+        };
+        let now = *at;
+        let Some(bx) = text_box(&items[s.k]) else {
+            continue;
+        };
+        let home = now - s.by;
+        // the box were the text written at `p` (its own place unmoved)
+        let shifted = |p: DVec2| (bx.0 - now + p, bx.1 - now + p);
+        let cost = |p: DVec2| -> f64 {
+            let b = shifted(p);
+            let texts = taken.iter().filter(|t| overlap(**t, b)).count() as f64;
+            let lines = pipes
+                .iter()
+                .filter(|(x, y)| (*x != s.a || *y != s.b) && crosses(b, *x, *y))
+                .count() as f64;
+            texts * 10.0 + lines
+        };
+        let len = s.a.distance(s.b);
+        let d = (s.b - s.a).normalize_or_zero();
+        let mut best = (cost(home), home);
+        if best.0 > 0.0 {
+            // along its own pipe, this side, then the other
+            'along: for t in [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9] {
+                for sd in [1.0, -1.0] {
+                    let mid = s.a + d * len * t;
+                    let p = if sd > 0.0 {
+                        mid + s.side
+                    } else {
+                        // the other side: the text's width over the line
+                        let w = bx.1.x - bx.0.x;
+                        let flip = if s.side.x < 0.0 && s.side.y.abs() < 1e-9 {
+                            DVec2::new(w + 1.2, 0.0)
+                        } else {
+                            -s.side * 2.0 - DVec2::new(0.0, bx.1.y - bx.0.y)
+                        };
+                        mid + s.side + flip
+                    };
+                    let c = cost(p);
+                    if c < best.0 {
+                        best = (c, p);
+                        if c == 0.0 {
+                            break 'along;
+                        }
+                    }
+                }
+            }
+        }
+        let on_pipe = best.0;
+        if best.0 > 0.0 {
+            // further off, round the middle of the pipe
+            let mid = home;
+            'off: for r in 1..=(ROOM / 1.5) as i32 {
+                let dist = r as f64 * 1.5;
+                let n = (8 * r).min(40);
+                for i in 0..n {
+                    let p =
+                        mid + DVec2::from_angle(i as f64 / n as f64 * std::f64::consts::TAU) * dist;
+                    // only worth a leader if it reads clearly
+                    let c = cost(p);
+                    if c == 0.0 && on_pipe > 0.0 {
+                        best = (c, p);
+                        break 'off;
+                    }
+                }
+            }
+        }
+        let p = best.1;
+        let b = shifted(p);
+        taken.push(b);
+        if let PlanItem::Text { at, id, .. } = &mut items[s.k] {
+            *at = p + s.by;
+            // far from its pipe: a thin leader to it
+            let c = (b.0 + b.1) / 2.0;
+            let t = ((c - s.a).dot(d) / len.max(1e-9)).clamp(0.0, 1.0);
+            let foot = s.a + (s.b - s.a) * t;
+            let gap = c.distance(foot) - (b.1.y - b.0.y);
+            if gap > 2.5 {
+                // from the box's edge nearest the pipe
+                let edge = DVec2::new(foot.x.clamp(b.0.x, b.1.x), foot.y.clamp(b.0.y, b.1.y));
+                leaders.push(PlanItem::Line {
+                    id: *id,
+                    pen: Pen::Fine,
+                    a: foot,
+                    b: edge + s.by,
+                });
+            }
+        }
+    }
+    items.extend(leaders);
 }
 
 /// The water pipes as a table, for the export to a spreadsheet: their

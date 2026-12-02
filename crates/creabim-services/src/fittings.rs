@@ -7,7 +7,7 @@
 //! pipe that is bent rather than fitted takes no elbow.
 
 use crate::pipe_types::{self, Fitting as CatalogueFitting, Medium, PipeType};
-use creabim_core::mep::Pipe;
+use creabim_core::mep::{Pipe, SystemKind};
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec3;
 use std::collections::BTreeMap;
@@ -388,12 +388,27 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 // the branch is the pipe off the straightest pair; its
                 // angle is to the nearer way of the run
                 let c = |i: usize, j: usize| list[i].dir.dot(list[j].dir);
-                let pairs = [(0, 1, 2), (0, 2, 1), (1, 2, 0)];
-                let (ri, rj, bi) =
-                    pairs.into_iter().fold(
-                        pairs[0],
-                        |b, x| if c(x.0, x.1) < c(b.0, b.1) { x } else { b },
+                let (ri, rj, bi) = run_of(&list);
+                // the run going on smaller through the tee: a reducer
+                // behind it, as the drawing marks it
+                let (o1, o2) = (list[ri].pipe.outer_mm, list[rj].pipe.outer_mm);
+                if (o1 - o2).abs() > 0.1
+                    && list[ri].pipe.pipe_type == list[rj].pipe.pipe_type
+                    && list[ri].pipe.system == list[rj].pipe.system
+                {
+                    let (big, small) = (o1.max(o2), o1.min(o2));
+                    let it = item(t, "Reducer", big, Some(small), None);
+                    let label = match it {
+                        Some(it) => format!("{} d{}/{}", it.name, sk(big), sk(small)),
+                        None => format!("Redukcia {material} {}/{}", sk(big), sk(small)),
+                    };
+                    push(
+                        FittingKind::Reducer,
+                        None,
+                        label,
+                        it.map(|i| i.code.as_str()),
                     );
+                }
                 let br = [ri, rj]
                     .into_iter()
                     .map(|r| c(bi, r).clamp(-1.0, 1.0).acos().to_degrees())
@@ -583,6 +598,78 @@ pub fn reductions_of(model: &Model, p: &Pipe) -> [Option<f64>; 2] {
     })
 }
 
+/// Does a drawing mark where this system's pipes change size with a
+/// solid triangle: water, gas and heating (George 2026-12-02), not
+/// drains, ducts, flues or refrigerant.
+pub fn marks_reducers(k: SystemKind) -> bool {
+    use SystemKind as K;
+    matches!(
+        k,
+        K::ColdWater
+            | K::HotWater
+            | K::Circulation
+            | K::FireWater
+            | K::Gas
+            | K::MedGas
+            | K::HeatingSupply
+            | K::HeatingReturn
+            | K::CoolingSupply
+            | K::CoolingReturn
+    )
+}
+
+/// Of a node's three pipe ends, the two running straightest on (the run)
+/// and the third (the branch).
+fn run_of(list: &[End]) -> (usize, usize, usize) {
+    let c = |i: usize, j: usize| list[i].dir.dot(list[j].dir);
+    let pairs = [(0, 1, 2), (0, 2, 1), (1, 2, 0)];
+    pairs.into_iter().fold(
+        pairs[0],
+        |b, x| if c(x.0, x.1) < c(b.0, b.1) { x } else { b },
+    )
+}
+
+/// Where a run of pipe changes size: two pipes of one make and system of
+/// different sizes meeting, or the run through a tee going on smaller. A
+/// scheme draws each as a solid triangle on the line, its base on the
+/// larger pipe and its point into the smaller (STN EN ISO 6412); a
+/// branch off a larger run is a reducing tee and gets none.
+pub fn run_reductions(model: &Model) -> Vec<Reduction> {
+    let mut out = vec![];
+    for (pos, list) in nodes(model).into_values() {
+        let (i, j) = match list.len() {
+            2 => (0, 1),
+            3 => {
+                let (i, j, _) = run_of(&list);
+                (i, j)
+            }
+            _ => continue,
+        };
+        let (x, y) = (&list[i], &list[j]);
+        if x.pipe.pipe_type != y.pipe.pipe_type
+            || x.pipe.system != y.pipe.system
+            || !marks_reducers(x.pipe.kind())
+            || (x.pipe.outer_mm - y.pipe.outer_mm).abs() <= 0.1
+        {
+            continue;
+        }
+        let (big, small) = if x.pipe.outer_mm > y.pipe.outer_mm {
+            (x, y)
+        } else {
+            (y, x)
+        };
+        out.push(Reduction {
+            pos,
+            dir: small.dir,
+            pipe: small.id,
+            d_big: big.pipe.outer_mm,
+            d_small: small.pipe.outer_mm,
+            len: small.len,
+        });
+    }
+    out
+}
+
 /// The reductions of the whole model.
 pub fn reductions(model: &Model) -> Vec<Reduction> {
     let mut out = vec![];
@@ -660,6 +747,44 @@ mod tests {
         }
         tx.apply(&mut m).unwrap();
         m
+    }
+
+    #[test]
+    fn a_run_going_on_smaller_is_marked_but_a_branch_is_not() {
+        // HERZ 32 on as 25: a reducer, its triangle pointing into the 25
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "HERZ", 25.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+        ]);
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 1);
+        assert!((r[0].dir.x - 1.0).abs() < 1e-9 && r[0].d_small < r[0].d_big);
+        // a tee: 32 in, 25 on, 16 off to the side: the run's reducer is
+        // marked and counted, the branch (a reducing tee) is not marked
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "HERZ", 25.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+            ("SV", "HERZ", 16.0, [2.0, 0.0, 0.3], [2.0, 2.0, 0.3]),
+        ]);
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 1);
+        assert!((r[0].dir.x - 1.0).abs() < 1e-9);
+        let f = derive(&m);
+        assert!(f.iter().any(|f| f.kind == FittingKind::Tee));
+        assert!(f.iter().any(|f| f.kind == FittingKind::Reducer));
+        // the same run 32 on as 32 with a 16 branch: nothing to mark
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "HERZ", 32.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+            ("SV", "HERZ", 16.0, [2.0, 0.0, 0.3], [2.0, 2.0, 0.3]),
+        ]);
+        assert!(run_reductions(&m).is_empty());
+        // drains are not marked
+        let m = model(&[
+            ("K", "PPHT", 110.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ("K", "PPHT", 75.0, [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        ]);
+        assert!(run_reductions(&m).is_empty());
     }
 
     #[test]

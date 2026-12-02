@@ -586,6 +586,35 @@ pub fn pipe_line(model: &Model, e: &Element, p: &Pipe) -> Vec<PlanItem> {
     items
 }
 
+/// The solid triangles a scheme marks a pipe's reducers with (see
+/// [`creabim_services::fittings::run_reductions`]): the base square
+/// across the line at the node, `w` wide, the point `l` into the smaller
+/// pipe (at most half its length), filled in `rgb`; m in the plan.
+pub fn reducer_marks(
+    id: ElementId,
+    reds: &[creabim_services::fittings::Reduction],
+    l: f64,
+    w: f64,
+    rgb: [f32; 3],
+) -> Vec<PlanItem> {
+    reds.iter()
+        .filter(|r| r.pipe == id)
+        .filter_map(|r| {
+            let d = r.dir.truncate();
+            // a riser seen from above: no way to point
+            let d = (d.length() > 0.5).then(|| d.normalize())?;
+            let node = r.pos.truncate();
+            let tip = node + d * l.min(r.len / 2.0);
+            let n = d.perp() * w / 2.0;
+            Some(PlanItem::Shade {
+                id,
+                points: vec![node - n, tip, node + n],
+                rgb,
+            })
+        })
+        .collect()
+}
+
 /// What a services drawing writes at a pipe, as the office's: a water
 /// pipe its system's code and outside diameter by wall (`SV 25x3.5`), a drain its
 /// `DN`, the rest their system's code and size.
