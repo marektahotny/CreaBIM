@@ -44,9 +44,11 @@ impl Flat {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Commune {
     /// Up to 1 000 people: kd = 2.0.
-    #[default]
     Upto1000,
     Upto5000,
+    /// 5 001 to 20 000 people: kd = 1.4; the middle of the table, the
+    /// default until the commune is chosen (George 2026-12-02).
+    #[default]
     Upto20000,
     Upto100000,
     Over100000,
@@ -172,6 +174,7 @@ mod tests {
         // 4 × 145 × 0.75 = 435 l/d; kd 2.0 → 870; kh 1.8 → 1566 l/d
         let d = Dwelling::default();
         assert!((d.qp_day() - 435.0).abs() < 1e-9);
+        assert_eq!(Commune::default().kd(), 1.4);
         let q = demand(d.qp_day(), Commune::Upto1000, false);
         assert!((q.qm_m3_day - 0.87).abs() < 1e-12);
         assert!((q.qh_m3_h - 1.566 / 24.0).abs() < 1e-12);
