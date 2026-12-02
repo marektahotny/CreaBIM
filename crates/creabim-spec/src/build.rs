@@ -902,6 +902,7 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         f::OpeningKind::Door => core::OpeningKind::Door,
         f::OpeningKind::Window => core::OpeningKind::Window,
         f::OpeningKind::Hole => core::OpeningKind::Hole,
+        f::OpeningKind::Niche => core::OpeningKind::Niche,
     };
     let division = match o.division.as_deref().map(core::joinery::FrameNode::parse) {
         Some(Ok(d)) => Some(d),
@@ -949,6 +950,7 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         })
     });
     let opening = core::Opening {
+        niche_depth: o.depth.map(|v| c.l(v)),
         host,
         kind,
         offset: 0.0,
@@ -979,9 +981,9 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
     let typed = match o.kind {
         f::OpeningKind::Door => stamp(c, &mut e, &o.r#type, f::TypeCategory::Door, at),
         f::OpeningKind::Window => stamp(c, &mut e, &o.r#type, f::TypeCategory::Window, at),
-        f::OpeningKind::Hole => {
+        f::OpeningKind::Hole | f::OpeningKind::Niche => {
             if o.r#type.is_some() {
-                c.err(&at.key("type"), "a hole has no type");
+                c.err(&at.key("type"), "a hole or a niche has no type");
                 false
             } else {
                 true

@@ -357,7 +357,7 @@ pub(super) fn seat_fields(
 ) -> &'static str {
     use creabim_core::joinery::{self, DoorFrame, DoorMaterial, DoorSpec, FireDoor};
     let mut label = "";
-    if o.kind == OpeningKind::Hole {
+    if matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche) {
         return label;
     }
     let Some(he) = model.get(o.host) else {
@@ -708,6 +708,42 @@ pub(super) fn opening_fields(ui: &mut egui::Ui, model: &Model, o: &mut Opening) 
             if o.is_round() && (o.height - o.width).abs() > 1e-9 {
                 o.height = o.width;
             }
+        }
+        OpeningKind::Niche => {
+            // how deep it goes in, and into which face
+            let mut d = o.niche_depth_in(&host);
+            if crate::props::row(ui, "Depth", |ui| {
+                crate::props::fill(
+                    ui,
+                    crate::units::drag(&mut d).range(0.01..=(host.thickness - 0.01).max(0.01)),
+                )
+                .on_hover_text(crate::i18n::t(
+                    "How deep the niche goes into the wall from its face; the wall is that much thinner there",
+                ))
+                .changed()
+            }) {
+                o.niche_depth = Some(d);
+                label = "Depth";
+            }
+            let interior_left = !host.flip;
+            let mut outside = o.faces_left(&host) != interior_left;
+            if crate::props::choice(
+                ui,
+                "Recessed into",
+                &mut outside,
+                &[
+                    (false, "Interior", "Into the wall's interior face"),
+                    (true, "Exterior", "Into the wall's exterior face"),
+                ],
+            ) {
+                o.flip_facing = outside;
+                label = "Recessed into";
+            }
+            let left = host.thickness - o.niche_depth_in(&host);
+            crate::props::row(ui, "Wall left", |ui| {
+                ui.label(format!("{:.0} mm", left * 1000.0))
+                    .on_hover_text(crate::i18n::t("How thick the wall is behind the niche"))
+            });
         }
     }
     label

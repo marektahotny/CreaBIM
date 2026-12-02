@@ -971,7 +971,10 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                     DVec3::Z,
                 ),
             ];
-            if matches!(o.kind, OpeningKind::Window | OpeningKind::Hole) {
+            if matches!(
+                o.kind,
+                OpeningKind::Window | OpeningKind::Hole | OpeningKind::Niche
+            ) {
                 out.push(line(HandleKind::OpeningSill, at(mid, o.sill), DVec3::Z));
             }
             // in the middle, to slide it along its wall

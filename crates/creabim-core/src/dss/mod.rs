@@ -640,7 +640,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
                     "QQA002"
                 })
             }
-            crate::OpeningKind::Hole => None,
+            crate::OpeningKind::Hole | crate::OpeningKind::Niche => None,
         },
         ElementKind::Shaft(_) => Some("XTB001"),
         ElementKind::Column(_) => Some("ULD001"),
@@ -969,7 +969,7 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                     Known::Len(o.sill_from_floor(model)),
                 );
             }
-            if o.kind != crate::OpeningKind::Hole {
+            if o.is_joinery() {
                 joinery_values(&mut out, o);
             }
         }
@@ -1588,7 +1588,7 @@ pub fn check(model: &Model) -> Check {
     let mut out = Check::default();
     for e in model.iter().filter(|e| is_classifiable(e)) {
         if let ElementKind::Opening(o) = &e.kind {
-            if o.kind == crate::OpeningKind::Hole {
+            if !o.is_joinery() {
                 continue;
             }
         }

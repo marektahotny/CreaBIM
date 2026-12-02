@@ -501,6 +501,7 @@ What an opening is.
 - `"door"`
 - `"window"`
 - `"hole"`
+- `"niche"`: A recess into one face of the wall (`depth` deep), the interior's unless `flip_facing`.
 
 ### Door
 
@@ -544,6 +545,7 @@ A door, window or bare hole in a wall, placed by its distance along the wall fro
 | `reveal` | number |  | How far the reveal's insulation laps over the frame. |
 | `division` | string |  | How it is divided into fields, seen from outside, and how each opens. A field is "FIX", "O-L", "O-P" (turning, hinges left or right), "S" (tilting), "OS-L", "OS-P" (tilt and turn), "V" (top hung), "P-L", "P-P" (sliding), "ZP-L", "ZP-P" (lift and slide), "D-L", "D-P" (a door's leaf), with `*` after it for a solid panel; a split is "v(1:OS-L,1:FIX)" side by side or "h(0.3:S,0.7:OS-L)" top to bottom, each part after its share. |
 | `door` | [Door](#door) |  | A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need. |
+| `depth` | number |  | A niche's depth into the wall. Left out: 0.15 m. |
 
 ### Slab
 

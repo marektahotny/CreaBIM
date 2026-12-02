@@ -47,6 +47,7 @@ pub mod mep;
 pub mod model;
 pub mod modgen;
 pub mod modifiers;
+pub mod niche;
 pub mod norms;
 pub mod objects;
 pub mod offset;

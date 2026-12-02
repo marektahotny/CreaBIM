@@ -213,6 +213,7 @@ window.ICONS = {
 "object": "<path d=\"M2 8.875h20v6.25H2z\"></path><path d=\"M4.5 15.125v3.75\"></path><path d=\"M19.5 15.125v3.75\"></path><path d=\"M4.5 8.875V5.125h15v3.75\"></path>",
 "window": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"15\" rx=\"2\"></rect><path d=\"M12 3v15\"></path><path d=\"M4 10.5h16\"></path><path d=\"M2 21h20\"></path>",
 "opening": "<path d=\"M3 4h18v16h-6v-6a3 3 0 0 0-6 0v6H3z\"></path>",
+"niche": "<path d=\"M2 7h6v5h8V7h6\" /> <path d=\"M2 17h20\" />",
 "gutter": "<path d=\"M2 6h20\"></path><path d=\"M4 10a8 5 0 0 0 16 0\"></path><path d=\"M4 10h16\"></path><path d=\"M17 15v6\"></path><path d=\"M21 15v6\"></path>",
 "downpipe": "<path d=\"M6 3h12\"></path><path d=\"M10 3v5l4 4v9\"></path><path d=\"M14 3v5l4 4v9\"></path><path d=\"M12 21h8\"></path>",
 "capping": "<path d=\"M3 9l2-3h14l2 3\"></path><path d=\"M5 6v3\"></path><path d=\"M19 6v3\"></path><path d=\"M7 9v12\"></path><path d=\"M17 9v12\"></path>",

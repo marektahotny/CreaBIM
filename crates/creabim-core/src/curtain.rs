@@ -368,6 +368,7 @@ fn arc_void(model: &Model, host_id: ElementId, host: &Wall, cw: &Wall) -> Option
         return None;
     }
     Some(Opening {
+        niche_depth: None,
         host: host_id,
         kind: OpeningKind::Hole,
         offset: u0,
@@ -423,6 +424,7 @@ pub fn void_of(model: &Model, host_id: ElementId, host: &Wall, cw: &Wall) -> Opt
         return None;
     }
     Some(Opening {
+        niche_depth: None,
         host: host_id,
         kind: OpeningKind::Hole,
         offset: u0,

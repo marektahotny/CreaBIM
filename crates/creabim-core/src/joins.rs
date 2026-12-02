@@ -754,7 +754,10 @@ fn joinables(model: &Model) -> Vec<Joinable<'_>> {
 
 /// Join every wall in the model with its neighbours on the same level.
 pub fn wall_joins(model: &Model) -> HashMap<ElementId, WallEnds> {
-    joins_among(&joinables(model), &rules(model))
+    let mut out = joins_among(&joinables(model), &rules(model));
+    // a wall butting into a niche runs on to the niche's back
+    crate::niche::run_into_niches(model, &mut out);
+    out
 }
 
 /// Join walls that are not in a model (all without layers), as walls of
@@ -1231,6 +1234,17 @@ fn tee(p: DVec2, d_in: DVec2, me: &Joinable, o: &Joinable) -> Option<((f64, f64,
     let n = d.perp();
     // the face on the side the joining wall comes from
     let side = if (-d_in).dot(n) > 0.0 { 1.0 } else { -1.0 };
+    // the wall must come from beyond that face: one starting on or in `o`
+    // and running away from it does not join it again at its far end (a
+    // short thick wall drawn off a wall's end was cut back to a triangle)
+    let other = if w.start.distance(p) <= w.end.distance(p) {
+        w.end
+    } else {
+        w.start
+    };
+    if (other - ow.start).dot(n) * side <= ow.thickness / 2.0 + TOL {
+        return None;
+    }
     let face = ow.start + n * (ow.thickness / 2.0 * side);
     let n_in = d_in.perp();
     let left = meet(p + n_in * t, d_in, face, d)?;
@@ -2111,5 +2125,28 @@ mod tests {
         )
         .unwrap()];
         assert!(follow(&m, &mut moved).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod short_thick_wall {
+    use super::*;
+    use crate::element::Wall;
+
+    /// George 2026-12-02 (KVL): a short thick wall drawn up off the end of
+    /// a wall mitres with it at its foot and is not cut back to that
+    /// wall's face at its head, which left only a triangle in the plan.
+    #[test]
+    fn a_short_thick_wall_off_a_wall_end_keeps_its_length() {
+        let lvl = ElementId::new();
+        let v = DVec2::new;
+        let hor = Wall::new(lvl, v(-3.0, 0.24), v(0.65, 0.24), 0.48, 2.8);
+        let up = Wall::new(lvl, v(0.325, 0.0), v(0.325, 1.085), 0.65, 2.8);
+        let (h, u) = (ElementId::new(), ElementId::new());
+        let j = plain_joins(&[(h, hor), (u, up)]);
+        // its head stays where it was drawn
+        assert_eq!(j[&u].end, [0.0, 0.0]);
+        // its foot mitres with the wall it stands on
+        assert!(j[&u].start[0].abs() > 0.4 || j[&u].start[1].abs() > 0.4);
     }
 }

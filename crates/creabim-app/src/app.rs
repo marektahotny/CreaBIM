@@ -5237,7 +5237,10 @@ impl CreaBimApp {
             .map_or(String::new(), |e| e.name.clone());
 
         // doors and windows go into the wall under the pointer
-        if matches!(tool, Tool::Door | Tool::Window | Tool::Opening) {
+        if matches!(
+            tool,
+            Tool::Door | Tool::Window | Tool::Opening | Tool::Niche
+        ) {
             let wall = hit.and_then(|h| match self.doc.model().get(h.id).map(|e| &e.kind) {
                 Some(ElementKind::Wall(w)) => Some((h, w.level)),
                 Some(ElementKind::Opening(op)) => {
@@ -14507,6 +14510,13 @@ impl eframe::App for CreaBimApp {
         // windows open sized by the monitor the app runs on
         shell::note_monitor(&ctx);
         self.dev_shot(&ctx);
+        // what is drawn in an existing-state or demolition view is existing,
+        // so it shows where it was drawn (George 2026-12-02)
+        let stage = self
+            .active_view
+            .and_then(|id| self.view(id))
+            .and_then(|v| v.reno);
+        self.doc.set_new_reno(stage);
         // on the drawing area a bar's tooltip goes: the bar never hears the
         // pointer leave it. Back from a bar (or after a pause in the moves
         // here, in case leaving went unreported) the bars forget the
@@ -15625,6 +15635,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
             creabim_core::OpeningKind::Door => "door",
             creabim_core::OpeningKind::Window => "window",
             creabim_core::OpeningKind::Hole => "wall opening",
+            creabim_core::OpeningKind::Niche => "niche",
         },
         ElementKind::FreeMesh(_) => "mass",
         ElementKind::Sketch(_) => "sketch",

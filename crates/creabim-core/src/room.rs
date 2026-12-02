@@ -1842,6 +1842,7 @@ mod tests {
         let window = Element::new(
             "Window",
             ElementKind::Opening(crate::Opening {
+                niche_depth: None,
                 host: walls[0],
                 kind: crate::OpeningKind::Window,
                 offset: 2.0,

@@ -185,6 +185,7 @@ pub fn holes(host: ElementId, w: &Wall, pattern: &ScreenPattern) -> Vec<Opening>
         .cuts(w.length(), w.height)
         .into_iter()
         .map(|[u0, v0, u1, v1]| Opening {
+            niche_depth: None,
             host,
             kind: OpeningKind::Hole,
             offset: u0,

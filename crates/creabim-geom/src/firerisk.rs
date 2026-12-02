@@ -382,7 +382,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                     let counted = match o.kind {
                         OpeningKind::Window => true,
                         OpeningKind::Door => o.door.as_ref().is_none_or(|d| d.fire.is_none()),
-                        OpeningKind::Hole => false,
+                        OpeningKind::Hole | OpeningKind::Niche => false,
                     };
                     if !counted {
                         continue;
