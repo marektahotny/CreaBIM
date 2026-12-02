@@ -46,11 +46,8 @@ fn row(id: ElementId, cells: [String; 5]) -> Row {
 pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Schedule {
     let mut rows = vec![];
     let mut total = 0.0;
-    let fittings = if trade == Some(creabim_core::viewmodes::Trade::Heating) {
-        creabim_services::fittings::derive(model)
-    } else {
-        vec![]
-    };
+    let heating = trade == Some(creabim_core::viewmodes::Trade::Heating);
+    let fittings = creabim_services::fittings::derive(model);
     // the water pipe in the ground: the service connection apart from
     // the site pipe behind the meter (TP BVS čl. I.3, I.9)
     let parts = creabim_services::servicepart::parts(model);
@@ -115,12 +112,15 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
         }
         // the fittings where its pipes meet (heating: George 2026-11-27);
         // a refrigerant set's soft copper is bent, not joined by elbows
-        if trade == Some(creabim_core::viewmodes::Trade::Heating)
-            && s.kind != creabim_core::mep::SystemKind::Refrigerant
+        // and in water and gas their reducers, as the drawings mark them
+        // (George 2026-12-02)
+        if (heating && s.kind != creabim_core::mep::SystemKind::Refrigerant)
+            || creabim_services::fittings::marks_reducers(s.kind)
         {
             let found: Vec<creabim_services::fittings::Fitting> = fittings
                 .iter()
                 .filter(|f| f.system == s.code)
+                .filter(|f| heating || f.kind == creabim_services::fittings::FittingKind::Reducer)
                 .cloned()
                 .collect();
             for l in creabim_services::fittings::summary(&found) {

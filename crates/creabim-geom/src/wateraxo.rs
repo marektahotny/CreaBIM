@@ -335,6 +335,27 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             green,
         );
     }
+    // where a run changes size: a solid triangle on the line, its point
+    // into the smaller pipe, 3 mm long and 2 mm wide (George 2026-12-02)
+    for r in creabim_services::fittings::run_reductions(model) {
+        let Some((_, pipe, _, _)) = list.iter().find(|l| l.0 == r.pipe) else {
+            continue;
+        };
+        let node = at(r.pos);
+        let far = at(r.pos + r.dir * r.len);
+        let Some(d) = (far - node).try_normalize() else {
+            continue;
+        };
+        let tip = node + d * 3.0_f64.min(node.distance(far) / 2.0);
+        let n = d.perp() * 1.0;
+        items.push(PlanItem::Shade {
+            id: r.pipe,
+            points: vec![node - n, tip, node + n],
+            rgb: pipe
+                .system_def()
+                .map_or([0.2, 0.2, 0.2], |s| rgb_of(s.color)),
+        });
+    }
     // the risers' marks, once a stack
     let mut marked: Vec<String> = vec![];
     for (rid, pipe, a, b) in &list {
