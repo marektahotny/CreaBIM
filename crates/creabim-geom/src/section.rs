@@ -1425,7 +1425,7 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         // bodies
         let spatial = v.spatial;
         let half = 2.5 * v.scale / 1000.0;
-        // where the runs change size: a solid triangle 3 mm long, 2 mm
+        // where the runs change size: a solid triangle 2 mm long, 1.2 mm
         // wide on paper, in the pipe's colour (George 2026-12-02)
         let reds = if spatial {
             vec![]
@@ -1460,8 +1460,8 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                             lines.extend(crate::mep::reducer_marks(
                                 e.id,
                                 &reds,
-                                3.0 * v.scale / 1000.0,
                                 2.0 * v.scale / 1000.0,
+                                1.2 * v.scale / 1000.0,
                                 rgb,
                             ));
                         }

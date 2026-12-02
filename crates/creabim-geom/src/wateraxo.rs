@@ -336,7 +336,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         );
     }
     // where a run changes size: a solid triangle on the line, its point
-    // into the smaller pipe, 3 mm long and 2 mm wide (George 2026-12-02)
+    // into the smaller pipe, 2 mm long and 1.2 mm wide (George 2026-12-02)
     for r in creabim_services::fittings::run_reductions(model) {
         let Some((_, pipe, _, _)) = list.iter().find(|l| l.0 == r.pipe) else {
             continue;
@@ -346,8 +346,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         let Some(d) = (far - node).try_normalize() else {
             continue;
         };
-        let tip = node + d * 3.0_f64.min(node.distance(far) / 2.0);
-        let n = d.perp() * 1.0;
+        let tip = node + d * 2.0_f64.min(node.distance(far) / 2.0);
+        let n = d.perp() * 0.6;
         items.push(PlanItem::Shade {
             id: r.pipe,
             points: vec![node - n, tip, node + n],
