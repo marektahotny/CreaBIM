@@ -5237,7 +5237,10 @@ impl CreaBimApp {
             .map_or(String::new(), |e| e.name.clone());
 
         // doors and windows go into the wall under the pointer
-        if matches!(tool, Tool::Door | Tool::Window | Tool::Opening) {
+        if matches!(
+            tool,
+            Tool::Door | Tool::Window | Tool::Opening | Tool::Niche
+        ) {
             let wall = hit.and_then(|h| match self.doc.model().get(h.id).map(|e| &e.kind) {
                 Some(ElementKind::Wall(w)) => Some((h, w.level)),
                 Some(ElementKind::Opening(op)) => {
@@ -15632,6 +15635,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
             creabim_core::OpeningKind::Door => "door",
             creabim_core::OpeningKind::Window => "window",
             creabim_core::OpeningKind::Hole => "wall opening",
+            creabim_core::OpeningKind::Niche => "niche",
         },
         ElementKind::FreeMesh(_) => "mass",
         ElementKind::Sketch(_) => "sketch",

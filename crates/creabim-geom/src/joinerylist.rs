@@ -1388,7 +1388,7 @@ mod tests {
                         o.height = 1.5;
                         o.division = Some(FrameNode::parse("v(1:OS-L,1:FIX)").unwrap());
                     }
-                    OpeningKind::Hole => {}
+                    OpeningKind::Hole | OpeningKind::Niche => {}
                 }
             }
             tx = tx.replace(before, after);

@@ -620,7 +620,7 @@ fn apertures(model: &Model, wall: ElementId, a: DVec2, b: DVec2) -> Vec<Aperture
         let ElementKind::Opening(op) = &o.kind else {
             continue;
         };
-        if op.host != wall || op.kind == OpeningKind::Hole {
+        if op.host != wall || !op.is_joinery() {
             continue;
         }
         let p0 = w.start + d * op.offset;

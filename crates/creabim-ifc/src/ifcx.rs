@@ -1199,6 +1199,7 @@ impl Builder {
                         id,
                         name,
                         kind: ElementKind::Opening(Opening {
+                            niche_depth: None,
                             host: wall.id,
                             kind,
                             offset: offset.max(0.0),

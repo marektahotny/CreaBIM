@@ -204,6 +204,7 @@ mod tests {
         let w = wall();
         let g = w.curtain.clone().unwrap();
         let door = Opening {
+            niche_depth: None,
             host: ElementId::new(),
             kind: OpeningKind::Door,
             offset: 1.03,

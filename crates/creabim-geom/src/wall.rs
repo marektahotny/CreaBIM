@@ -86,8 +86,31 @@ pub fn wall_layer_mesh_v(
     // a round penetration cuts its square a little wider, and the
     // corners between it and the circle are filled back (never thinner
     // than that, so a section through its middle stays whole)
+    // a niche cuts only its depth in from one face: where it takes all
+    // of this layer it is a hole in it, where part, the layer is split
+    // across at its back
+    let (lo, hi) = band;
+    let mut ws = vec![lo, hi];
+    let mut niches: Vec<(Cut, f64, f64)> = vec![];
+    let mut whole: Vec<Cut> = vec![];
+    for o in openings {
+        let (Some(c), Some((s0, s1))) = (Cut::of(o, wall), o.niche_span(wall)) else {
+            continue;
+        };
+        let (a, b) = (s0.max(lo), s1.min(hi));
+        if b <= a + 1e-9 {
+            continue;
+        }
+        if a <= lo + 1e-9 && b >= hi - 1e-9 {
+            whole.push(c);
+        } else {
+            ws.extend([a, b]);
+            niches.push((c, a, b));
+        }
+    }
     let cuts: Vec<Cut> = openings
         .iter()
+        .filter(|o| !o.is_niche())
         .filter_map(|o| {
             let c = Cut::of(o, wall)?;
             Some(if crate::opening::cuts_round(o, wall) {
@@ -102,13 +125,14 @@ pub fn wall_layer_mesh_v(
                 c
             })
         })
+        .chain(whole)
         .collect();
 
     let mut us = vec![0.0, len];
     // a curved wall bends at even steps round its arc (MU40)
     us.extend(wall.bends());
     let mut vs = vec![0.0, h];
-    for c in &cuts {
+    for c in cuts.iter().chain(niches.iter().map(|n| &n.0)) {
         us.extend([c.u0, c.u1]);
         vs.extend([c.v0, c.v1]);
     }
@@ -132,20 +156,25 @@ pub fn wall_layer_mesh_v(
     };
     sort(&mut us);
     sort(&mut vs);
+    sort(&mut ws);
 
-    let (ni, nj) = (us.len() - 1, vs.len() - 1);
-    let solid = |i: isize, j: isize| -> bool {
-        if i < 0 || j < 0 || i as usize >= ni || j as usize >= nj {
+    let (ni, nj, nk) = (us.len() - 1, vs.len() - 1, ws.len() - 1);
+    let solid = |i: isize, j: isize, k: isize| -> bool {
+        if i < 0 || j < 0 || k < 0 || i as usize >= ni || j as usize >= nj || k as usize >= nk {
             return false;
         }
-        let (i, j) = (i as usize, j as usize);
+        let (i, j, k) = (i as usize, j as usize, k as usize);
         let (u, v) = ((us[i] + us[i + 1]) / 2.0, (vs[j] + vs[j + 1]) / 2.0);
-        !ends.in_gap(u) && !cuts.iter().any(|c| c.contains(u, v))
+        let w = (ws[k] + ws[k + 1]) / 2.0;
+        !ends.in_gap(u)
+            && !cuts.iter().any(|c| c.contains(u, v))
+            && !niches
+                .iter()
+                .any(|(c, a, b)| c.contains(u, v) && w > *a && w < *b)
     };
 
     let d = wall.direction();
     let n2 = DVec2::new(-d.y, d.x);
-    let (lo, hi) = band;
     let z0 = base_z + wall.base_offset;
     // an attached top comes down no lower than the heads of openings
     let floor = vs[vs.len().saturating_sub(2)].max(0.0) + 0.01;
@@ -192,49 +221,56 @@ pub fn wall_layer_mesh_v(
     let mut m = TriMesh::default();
     for i in 0..ni as isize {
         for j in 0..nj as isize {
-            if !solid(i, j) {
-                continue;
-            }
-            let (ua, ub) = (us[i as usize], us[i as usize + 1]);
-            let (va, vb) = (vs[j as usize], vs[j as usize + 1]);
-            // on a curve, the faces turn with it
-            let (along, across) = if wall.is_arc() {
-                let t = wall.tangent_at((ua + ub) / 2.0);
-                (DVec3::new(t.x, t.y, 0.0), DVec3::new(-t.y, t.x, 0.0))
-            } else {
-                (along, across)
-            };
-            m.add_quad(
-                [p(ua, va, hi), p(ub, va, hi), p(ub, vb, hi), p(ua, vb, hi)],
-                across,
-            );
-            m.add_quad(
-                [p(ua, va, lo), p(ub, va, lo), p(ub, vb, lo), p(ua, vb, lo)],
-                -across,
-            );
-            if !solid(i - 1, j) {
-                m.add_quad(
-                    [p(ua, va, lo), p(ua, va, hi), p(ua, vb, hi), p(ua, vb, lo)],
-                    end_normal(p(ua, va, lo), p(ua, va, hi), -along),
-                );
-            }
-            if !solid(i + 1, j) {
-                m.add_quad(
-                    [p(ub, va, lo), p(ub, va, hi), p(ub, vb, hi), p(ub, vb, lo)],
-                    end_normal(p(ub, va, lo), p(ub, va, hi), along),
-                );
-            }
-            if !solid(i, j - 1) {
-                m.add_quad(
-                    [p(ua, va, lo), p(ub, va, lo), p(ub, va, hi), p(ua, va, hi)],
-                    -DVec3::Z,
-                );
-            }
-            if !solid(i, j + 1) {
-                let q = [p(ua, vb, lo), p(ub, vb, lo), p(ub, vb, hi), p(ua, vb, hi)];
-                // an attached top slopes: shade it as it lies
-                let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or(DVec3::Z);
-                m.add_quad(q, if n.z < 0.0 { -n } else { n });
+            for k in 0..nk as isize {
+                if !solid(i, j, k) {
+                    continue;
+                }
+                let (ua, ub) = (us[i as usize], us[i as usize + 1]);
+                let (va, vb) = (vs[j as usize], vs[j as usize + 1]);
+                let (lo, hi) = (ws[k as usize], ws[k as usize + 1]);
+                // on a curve, the faces turn with it
+                let (along, across) = if wall.is_arc() {
+                    let t = wall.tangent_at((ua + ub) / 2.0);
+                    (DVec3::new(t.x, t.y, 0.0), DVec3::new(-t.y, t.x, 0.0))
+                } else {
+                    (along, across)
+                };
+                if !solid(i, j, k + 1) {
+                    m.add_quad(
+                        [p(ua, va, hi), p(ub, va, hi), p(ub, vb, hi), p(ua, vb, hi)],
+                        across,
+                    );
+                }
+                if !solid(i, j, k - 1) {
+                    m.add_quad(
+                        [p(ua, va, lo), p(ub, va, lo), p(ub, vb, lo), p(ua, vb, lo)],
+                        -across,
+                    );
+                }
+                if !solid(i - 1, j, k) {
+                    m.add_quad(
+                        [p(ua, va, lo), p(ua, va, hi), p(ua, vb, hi), p(ua, vb, lo)],
+                        end_normal(p(ua, va, lo), p(ua, va, hi), -along),
+                    );
+                }
+                if !solid(i + 1, j, k) {
+                    m.add_quad(
+                        [p(ub, va, lo), p(ub, va, hi), p(ub, vb, hi), p(ub, vb, lo)],
+                        end_normal(p(ub, va, lo), p(ub, va, hi), along),
+                    );
+                }
+                if !solid(i, j - 1, k) {
+                    m.add_quad(
+                        [p(ua, va, lo), p(ub, va, lo), p(ub, va, hi), p(ua, va, hi)],
+                        -DVec3::Z,
+                    );
+                }
+                if !solid(i, j + 1, k) {
+                    let q = [p(ua, vb, lo), p(ub, vb, lo), p(ub, vb, hi), p(ua, vb, hi)];
+                    // an attached top slopes: shade it as it lies
+                    let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or(DVec3::Z);
+                    m.add_quad(q, if n.z < 0.0 { -n } else { n });
+                }
             }
         }
     }
@@ -272,6 +308,7 @@ mod tests {
 
     fn opening(offset: f64, sill: f64, w: f64, h: f64) -> Opening {
         Opening {
+            niche_depth: None,
             host: ElementId::new(),
             kind: OpeningKind::Window,
             offset,
@@ -400,6 +437,50 @@ mod tests {
         assert!((m.volume() - expected).abs() < 1e-4, "{}", m.volume());
         let (lo, hi) = m.bounds().unwrap();
         assert!((lo.z - 3.0).abs() < 1e-6 && (hi.z - 6.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_niche_takes_only_its_depth_and_a_window_in_it_goes_through() {
+        // the wall 0.2 thick: a niche 1.2 wide, 1.5 high, 0.08 deep
+        let mut n = opening(1.0, 0.5, 1.2, 1.5);
+        n.kind = OpeningKind::Niche;
+        n.niche_depth = Some(0.08);
+        let m = wall_mesh(&wall(), 0.0, &[&n], &WallEnds::default(), None);
+        let whole = 15.0 * 0.2;
+        assert!(
+            (m.volume() - (whole - 1.2 * 1.5 * 0.08)).abs() < 1e-5,
+            "{}",
+            m.volume()
+        );
+        // a window in it cuts the rest of the wall there
+        let win = opening(1.2, 0.9, 0.8, 0.9);
+        let m = wall_mesh(&wall(), 0.0, &[&n, &win], &WallEnds::default(), None);
+        let expected = whole - 1.2 * 1.5 * 0.08 - 0.8 * 0.9 * 0.12;
+        assert!((m.volume() - expected).abs() < 1e-5, "{}", m.volume());
+        // a layer the niche takes all of is cut as by a hole; one it
+        // misses is whole
+        let inner = wall_layer_mesh(
+            &wall(),
+            0.0,
+            &[&n],
+            &WallEnds::default(),
+            None,
+            (0.05, 0.1),
+            false,
+            [0.0; 2],
+        );
+        assert!((inner.volume() - (15.0 - 1.8) * 0.05).abs() < 1e-5);
+        let outer = wall_layer_mesh(
+            &wall(),
+            0.0,
+            &[&n],
+            &WallEnds::default(),
+            None,
+            (-0.1, 0.0),
+            false,
+            [0.0; 2],
+        );
+        assert!((outer.volume() - 15.0 * 0.1).abs() < 1e-5);
     }
 
     #[test]

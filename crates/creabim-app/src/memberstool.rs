@@ -208,6 +208,11 @@ pub struct MemberSettings {
     pub door: [f64; 3],
     pub window: [f64; 3],
     pub hole: [f64; 3],
+    /// New niches' width, height and sill, their depth into the wall,
+    /// and whether they open to its exterior face (else its interior's).
+    pub niche: [f64; 3],
+    pub niche_depth: f64,
+    pub niche_outside: bool,
     /// New penetrations are round (their width the diameter).
     pub hole_round: bool,
     /// Where a click puts a new penetration: 0 the wall or else the slab
@@ -274,6 +279,9 @@ impl Default for MemberSettings {
             door: [0.8, 1.97, 0.0],
             window: [1.2, 1.3, 0.9],
             hole: [0.3, 0.3, 0.3],
+            niche: [1.0, 2.0, 0.0],
+            niche_depth: creabim_core::element::NICHE_DEPTH,
+            niche_outside: false,
             hole_round: false,
             hole_host: 0,
             column_section: None,
@@ -1008,7 +1016,7 @@ pub fn fit_foundation_cut(model: &Model, view: ElementId) -> Option<Transaction>
 pub fn hosted(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Footing | Tool::Door | Tool::Window | Tool::Opening
+        Tool::Footing | Tool::Door | Tool::Window | Tool::Opening | Tool::Niche
     )
 }
 
@@ -1033,7 +1041,7 @@ pub fn hosts_at(
                 column_at(model, level, p).into_iter().collect()
             }
         },
-        Tool::Door | Tool::Window | Tool::Opening => walls_at(model, level, p),
+        Tool::Door | Tool::Window | Tool::Opening | Tool::Niche => walls_at(model, level, p),
         _ => vec![],
     }
 }
@@ -3208,6 +3216,34 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
             v.extend(opening("hole", m.hole, "penetration"));
             v
         }
+        Tool::Niche => {
+            let mut v = opening("niche", m.niche, "niche");
+            v.push(num(
+                "niche_depth",
+                "Depth",
+                m.niche_depth,
+                "m",
+                0.01,
+                0.01,
+                2.0,
+                "How deep new niches go into the wall from its face; at least 10 mm of the wall is left",
+            ));
+            v.push(toggle(
+                "niche.inside",
+                "Interior",
+                !m.niche_outside,
+                "house",
+                "Niches into the wall's interior face",
+            ));
+            v.push(toggle(
+                "niche.outside",
+                "Exterior",
+                m.niche_outside,
+                "sun",
+                "Niches into the wall's exterior face",
+            ));
+            v
+        }
         Tool::Column => vec![
             toggle(
                 "square",
@@ -3523,11 +3559,17 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         "footing_thickness" => m.footing_thickness = v.clamp(0.05, 5.0),
         "footing_offset" => m.footing_offset = v.clamp(-1.0, 2.0),
         "footing_base" => m.footing_base = v.clamp(-20.0, 20.0),
-        k if k.starts_with("door_") || k.starts_with("window_") || k.starts_with("hole_") => {
+        "niche_depth" => m.niche_depth = v.clamp(0.01, 2.0),
+        k if k.starts_with("door_")
+            || k.starts_with("window_")
+            || k.starts_with("hole_")
+            || k.starts_with("niche_") =>
+        {
             let (kind, what) = k.split_once('_').unwrap_or((k, ""));
             let s = match kind {
                 "door" => &mut m.door,
                 "window" => &mut m.window,
+                "niche" => &mut m.niche,
                 _ => &mut m.hole,
             };
             match what {
@@ -3554,6 +3596,8 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
     match what {
         "beam.onface" => m.beam_on_face = !m.beam_on_face,
         w if w.starts_with("flashing.") => crate::flashingui::toggle_option(&mut m.flashing, w),
+        "niche.inside" => m.niche_outside = false,
+        "niche.outside" => m.niche_outside = true,
         "hole.auto" => m.hole_host = 0,
         "hole.wall" => m.hole_host = 1,
         "hole.floor" => m.hole_host = 2,

@@ -140,6 +140,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Door => "door",
         Tool::Window => "window",
         Tool::Opening => "opening",
+        Tool::Niche => "niche",
         Tool::Slab => "slab",
         Tool::Shaft => "shaft",
         Tool::Mass => "box",
@@ -203,6 +204,7 @@ fn tool_group(t: Tool) -> u8 {
         | Tool::Door
         | Tool::Window
         | Tool::Opening
+        | Tool::Niche
         | Tool::Slab
         | Tool::Shaft
         | Tool::Mass

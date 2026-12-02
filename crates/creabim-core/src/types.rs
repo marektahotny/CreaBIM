@@ -153,7 +153,7 @@ impl TypeCategory {
             ElementKind::Opening(o) => match o.kind {
                 OpeningKind::Door => TypeCategory::Door,
                 OpeningKind::Window => TypeCategory::Window,
-                OpeningKind::Hole => return None,
+                OpeningKind::Hole | OpeningKind::Niche => return None,
             },
             ElementKind::Slab(_) => TypeCategory::Slab,
             ElementKind::Roof(_) => TypeCategory::Roof,
@@ -545,7 +545,7 @@ pub fn from_instance(e: &Element) -> Option<TypeParams> {
             match o.kind {
                 OpeningKind::Door => TypeParams::Door(t),
                 OpeningKind::Window => TypeParams::Window(t),
-                OpeningKind::Hole => return None,
+                OpeningKind::Hole | OpeningKind::Niche => return None,
             }
         }
         ElementKind::Slab(s) => TypeParams::Slab(SlabType {

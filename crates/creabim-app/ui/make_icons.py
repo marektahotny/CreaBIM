@@ -112,6 +112,8 @@ FINAL={
  "ceiling": '<path d="M3 5h18" /> <path d="M6 5v2M10 5v2M14 5v2M18 5v2" /> <path d="M3 19h18" />',
  "window": '<rect x="4" y="3" width="16" height="16" rx="1" /> <path d="M12 3v16M4 11h16" /> <path d="M2 21h20" />',
  "opening": '<path d="M4 21V3h16v18h-5v-7a3 3 0 0 0-6 0v7z" />',
+ # a niche: the wall in plan, thinner where it is recessed
+ "niche": '<path d="M2 7h6v5h8V7h6" /> <path d="M2 17h20" />',
  "railing": '<path d="M3 5h18M3 19h18" /> <path d="M5 5v14M9 5v14M12 5v14M15 5v14M19 5v14" />',
  "room-separator": '<rect x="3" y="3" width="18" height="18" rx="1" /> <path d="M12 3v18" stroke-dasharray="2.5 2.5" /> <path d="M6 7h3M15 17h3" />',
  "curtain-wall": '<rect x="3" y="3" width="18" height="18" rx="1" /> <path d="M12 3v18M3 12h18" /> <path d="m6 9 3-3M15 18l3-3" />',

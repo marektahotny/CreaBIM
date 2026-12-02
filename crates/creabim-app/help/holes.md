@@ -10,6 +10,18 @@ A **wall opening** is a rectangular hole in a wall with no door or window in it,
 2. Click on a wall.
 3. Set its width, height and sill in *Properties*.
 
+## Niches
+
+A **niche** is a recess into one face of a wall: the wall is thinner there, not cut through.
+
+1. Pick the **Niche** tool (*Architecture › Niche*).
+2. In the top bar set its width, height, sill (how high it starts above the floor), depth, and the face it goes into: *Interior* or *Exterior*.
+3. Click on a wall.
+
+In *Properties* you change its size, depth and face; *Wall left* shows how thick the wall is behind it. Space, or the arrow beside it in the plan, moves it into the wall's other face. A plan whose cut passes through the niche draws the wall thinner there; a niche wholly above the cut is drawn with a thin dash and two dots, one below it thin dashed. Sections, elevations and 3D show it as built.
+
+A door or window placed in a niche (its width within the niche, its height beside it) stands in what is left of the wall: its frame, sills and reveals are drawn there. The take-off deducts the niche's volume from the wall, not its face area; heat loss counts no niche as an opening. It is exported to IFC as an opening element of type RECESS.
+
 ## Holes in slabs and roofs
 
 1. Select a slab or a roof.

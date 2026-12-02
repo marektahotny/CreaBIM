@@ -62,7 +62,7 @@ impl MarkClass {
             ElementKind::Opening(o) => match o.kind {
                 OpeningKind::Door => MarkClass::Door,
                 OpeningKind::Window => MarkClass::Window,
-                OpeningKind::Hole => return None,
+                OpeningKind::Hole | OpeningKind::Niche => return None,
             },
             ElementKind::Column(_) => MarkClass::Column,
             ElementKind::Beam(_) => MarkClass::Beam,

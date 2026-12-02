@@ -92,11 +92,18 @@ fn layer_items(
             let openings: Vec<&Opening> = owned.iter().collect();
             let ends = joins.get(&e.id).cloned().unwrap_or_default();
             let top = creabim_core::walls::top_profile(model, w);
+            // a door or window set into a niche has no reveals of the
+            // wall's layers turned round it: it stands in the niche's back
+            let framed: Vec<&Opening> = openings
+                .iter()
+                .copied()
+                .filter(|o| creabim_core::niche::niches_round(model, o, w).is_empty())
+                .collect();
             linings = reveal_linings(
                 model,
                 e.id,
                 w,
-                &openings,
+                &framed,
                 &assembly::wall_bands(a, w),
                 level.elevation,
                 plain,
@@ -140,7 +147,7 @@ fn layer_items(
                 .collect();
             parts.extend(fillers);
             // each layer's reveals are part of its solid: one solid a layer
-            for (b, m) in reveal_wrap_parts(w, a, &openings, level.elevation) {
+            for (b, m) in reveal_wrap_parts(w, a, &framed, level.elevation) {
                 if let Some((_, mesh)) = parts.iter_mut().find(|(p, _)| p.index == b.index) {
                     mesh.append(&m);
                 }
@@ -476,7 +483,7 @@ fn reveal_linings(
     let at = |u: f64, v: f64, s: f64| (w.start + d * u + n * s).extend(z0 + v);
     let mut out = Vec::new();
     for o in openings {
-        if o.kind == creabim_core::OpeningKind::Hole {
+        if !o.is_joinery() {
             continue;
         }
         let Some(c) = crate::wall::Cut::of(o, w) else {
@@ -835,7 +842,11 @@ fn build_scene_unjoined(
                 out.extend(opening_items(model, e, o, w, level.elevation));
                 // a bare hole has nothing in it: a see-through box shows
                 // it in 3D and lets it be clicked (MU18)
-                if o.kind == creabim_core::OpeningKind::Hole {
+                // a niche too, as deep as it goes in
+                if matches!(
+                    o.kind,
+                    creabim_core::OpeningKind::Hole | creabim_core::OpeningKind::Niche
+                ) {
                     let shown = crate::opening::round_cutter(o, w, level.elevation)
                         .or_else(|| crate::opening::cut_box_mesh(o, w, level.elevation));
                     if let Some(mesh) = shown {
@@ -1467,6 +1478,12 @@ fn opening_items(
         .get(o.host)
         .and_then(|h| creabim_core::assembly_of(model, h))
         .map(|x| x.1);
+    // set into a niche: built in what is left of the wall
+    let inset = creabim_core::niche::host_in_niche(model, o, w, asm);
+    let (w, asm) = match &inset {
+        Some((w2, a2, _)) => (w2, a2.as_ref()),
+        None => (w, asm),
+    };
     crate::opening::opening_meshes(o, w, asm, level_z)
         .into_iter()
         .map(|(part, mesh)| {
@@ -1484,9 +1501,11 @@ fn opening_items(
                     PLAIN_SURFACE,
                 ),
                 (_, _, Some(m)) => m,
-                (Part::Frame, OpeningKind::Window | OpeningKind::Hole, None) => {
-                    ([0.93, 0.93, 0.91], PLAIN_SURFACE)
-                }
+                (
+                    Part::Frame,
+                    OpeningKind::Window | OpeningKind::Hole | OpeningKind::Niche,
+                    None,
+                ) => ([0.93, 0.93, 0.91], PLAIN_SURFACE),
                 (Part::Frame, OpeningKind::Door, None) => ([0.50, 0.35, 0.22], PLAIN_SURFACE),
                 (Part::Leaf | Part::LeafRail | Part::LeafOutline, _, None) => {
                     ([0.62, 0.45, 0.30], PLAIN_SURFACE)

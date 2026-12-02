@@ -899,7 +899,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         let loc = wall_axes.get(&o.host).copied().unwrap_or(0.0);
         let (pl, shape) = opening_body(&mut c, wall_pl, loc, wall, o);
         // a bare hole is the opening itself, under its own id
-        let hole = o.kind == OpeningKind::Hole;
+        // a niche too: an opening into the wall's face (RECESS)
+        let hole = matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche);
         let (guid, name) = if hole {
             (string(&e.id.ifc_guid()), e.name.clone())
         } else {
@@ -907,7 +908,15 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         };
         let opening = c.w.add(
             "IFCOPENINGELEMENT",
-            format!("{guid},$,{},$,$,{pl},{shape},$,.OPENING.", string(&name)),
+            format!(
+                "{guid},$,{},$,$,{pl},{shape},$,{}",
+                string(&name),
+                if o.is_niche() {
+                    ".RECESS."
+                } else {
+                    ".OPENING."
+                }
+            ),
         );
         let g = c.guid();
         c.w.add(
@@ -976,7 +985,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     real(o.width)
                 ),
             ),
-            OpeningKind::Hole => continue,
+            OpeningKind::Hole | OpeningKind::Niche => continue,
         };
         let fill = product(&mut c, class, e, fill_pl, fill_shape, &tail);
         of_type(e, fill);
@@ -1715,18 +1724,17 @@ fn opening_body(
 ) -> (Ref, Ref) {
     let eps = 0.05;
     let pl = c.local_placement(Some(wall_pl), DVec3::new(o.offset, -loc, o.sill), None);
+    // through the wall, or a niche's depth in from its face
+    let t = wall.thickness / 2.0;
+    let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
+    let top = if s1 >= t - 1e-9 { s1 + eps } else { s1 };
+    let bottom = if s0 <= -t + 1e-9 { s0 - eps } else { s0 };
     let pos = c.placement3d(
-        DVec3::new(o.width / 2.0, wall.thickness / 2.0 + eps, o.height / 2.0),
+        DVec3::new(o.width / 2.0, top, o.height / 2.0),
         Some(-DVec3::Y),
         Some(DVec3::X),
     );
-    let solid = c.rect_extrusion(
-        DVec2::ZERO,
-        o.width,
-        o.height,
-        pos,
-        wall.thickness + 2.0 * eps,
-    );
+    let solid = c.rect_extrusion(DVec2::ZERO, o.width, o.height, pos, top - bottom);
     (pl, c.shape("SweptSolid", &[solid]))
 }
 

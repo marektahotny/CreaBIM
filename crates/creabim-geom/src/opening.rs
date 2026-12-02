@@ -95,8 +95,8 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
     let Some(f) = Fitted::of(o, wall) else {
         return vec![];
     };
-    // a bare hole has nothing in it
-    if o.kind == OpeningKind::Hole {
+    // a bare hole or a niche has nothing in it
+    if matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche) {
         return vec![];
     }
     let (w, h) = (f.width(), f.height());
@@ -155,7 +155,7 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
     add(Part::Frame, b(0.0, -hd, 0.0), b(fw, hd, h));
     add(Part::Frame, b(w - fw, -hd, 0.0), b(w, hd, h));
     add(Part::Frame, b(fw, -hd, h - hh), b(w - fw, hd, h));
-    let divided = o.division.as_ref().filter(|_| o.kind != OpeningKind::Hole);
+    let divided = o.division.as_ref().filter(|_| o.is_joinery());
     if let Some(node) = divided {
         let door = o.kind == OpeningKind::Door;
         if !door {
@@ -288,7 +288,7 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
                 }
             }
         }
-        OpeningKind::Hole => {}
+        OpeningKind::Hole | OpeningKind::Niche => {}
     }
     // built opening to (facing out of) +y, a door hinged at x = 0: turn it
     // round as the opening is set
@@ -329,7 +329,7 @@ pub fn lift_slides(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<Lift
     let Some(f) = Fitted::of(o, wall) else {
         return vec![];
     };
-    let Some(node) = o.division.as_ref().filter(|_| o.kind != OpeningKind::Hole) else {
+    let Some(node) = o.division.as_ref().filter(|_| o.is_joinery()) else {
         return vec![];
     };
     let (w, h) = (f.width(), f.height());
@@ -686,13 +686,15 @@ pub(crate) fn add_box(m: &mut TriMesh, lo: DVec3, hi: DVec3, at: &dyn Fn(DVec3) 
 pub fn cut_box_mesh(o: &Opening, wall: &Wall, level_z: f64) -> Option<crate::TriMesh> {
     let c = crate::wall::Cut::of(o, wall)?;
     let t = wall.thickness / 2.0;
+    // a niche: only as deep as it goes in
+    let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
     // round the arc on a curved wall
     let n = if wall.is_arc() { 8 } else { 1 };
     let us: Vec<f64> = (0..=n)
         .map(|i| c.u0 + (c.u1 - c.u0) * i as f64 / n as f64)
         .collect();
-    let mut outline: Vec<glam::DVec2> = us.iter().map(|u| wall.place(*u, -t)).collect();
-    outline.extend(us.iter().rev().map(|u| wall.place(*u, t)));
+    let mut outline: Vec<glam::DVec2> = us.iter().map(|u| wall.place(*u, s0)).collect();
+    outline.extend(us.iter().rev().map(|u| wall.place(*u, s1)));
     let z0 = level_z + wall.base_offset;
     Some(crate::scene::slab_mesh(&outline, z0 + c.v1, c.v1 - c.v0))
 }
@@ -834,6 +836,7 @@ mod tests {
 
     fn opening(kind: OpeningKind, frame: OpeningFrame) -> Opening {
         Opening {
+            niche_depth: None,
             host: ElementId::new(),
             kind,
             offset: 1.0,

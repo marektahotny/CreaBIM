@@ -1809,6 +1809,7 @@ fn hole(model: &Model, wall: ElementId, p: DVec2, z: f64, size: f64) -> Option<E
     Some(Element::new(
         format!("{TAG} – prestup"),
         ElementKind::Opening(creabim_core::Opening {
+            niche_depth: None,
             host: wall,
             kind: OpeningKind::Hole,
             offset: t - size / 2.0,

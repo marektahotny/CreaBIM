@@ -17,6 +17,18 @@ Kruhový prestup sa v 3D aj v reze vyreže kruhovo.
 
 V pôdoryse sa prestup kreslí obrysom cez hrúbku steny, krížikom a popisom za lícom steny, napr. „P 300×200 sp. 900“ alebo „P Ø150 sp. 1 050“. Prestup, ktorý pretína rovina rezu, má plné tenké čiary; prestup nad rovinou rezu tenkú čiaru s čiarkou a dvoma bodkami, pod rovinou rezu tenkú čiarkovanú. Vo *Vlastnostiach* zvolíte *V pôdoryse: Otvor* (len obrys), označenie (predvolene P) a či popis ukáže označenie a rozmer. Otvor až po podlahu vysoký aspoň 1,8 m sa kreslí ako prechod, len medzerou v stene.
 
+## Niky {#niches}
+
+**Nika** (výklenok) je zapustenie do jedného líca steny: stena je v nej tenšia, nie prerazená.
+
+1. Zvoľte nástroj **Nika** (*Architektúra › Nika*).
+2. V hornej lište nastavte šírku, výšku, parapet (spodnú hranu nad podlahou), hĺbku a líce, do ktorého ide: *Interiér* alebo *Exteriér*.
+3. Kliknite na stenu.
+
+Vo *Vlastnostiach* zmeníte rozmer, hĺbku a líce; *Zvyšná stena* ukazuje hrúbku steny za nikou. Medzerník alebo šípka pri nike v pôdoryse ju presunie do druhého líca steny. V pôdoryse, ktorého rovina rezu prechádza nikou, je stena v mieste niky tenšia; nika celá nad rovinou rezu sa kreslí tenkou čiarou s čiarkou a dvoma bodkami, pod ňou tenkou čiarkovanou. Rezy, pohľady a 3D ju ukazujú tak, ako je postavená.
+
+Dvere alebo okno vložené do niky (svojou šírkou v nike, výškou v jej rozsahu) stoja vo zvyšku steny: rám, parapety a ostenia sa kreslia tam. Výkaz odpočíta zo steny objem niky, nie plochu líca; tepelné straty niku neberú ako otvor. Do IFC ide ako otvor typu RECESS.
+
 ## Otvory v doskách a strechách {#holes-in-slabs-and-roofs}
 
 1. Vyberte dosku alebo strechu.

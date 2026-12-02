@@ -27,6 +27,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
             creabim_core::OpeningKind::Door => Tool::Door,
             creabim_core::OpeningKind::Window => Tool::Window,
             creabim_core::OpeningKind::Hole => Tool::Opening,
+            creabim_core::OpeningKind::Niche => Tool::Niche,
         },
         ElementKind::Column(_) => Tool::Column,
         ElementKind::Beam(_) => Tool::Beam,
@@ -217,6 +218,12 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
                 creabim_core::OpeningKind::Door => s.members.door = size,
                 creabim_core::OpeningKind::Window => s.members.window = size,
                 creabim_core::OpeningKind::Hole => s.members.hole = size,
+                creabim_core::OpeningKind::Niche => {
+                    s.members.niche = size;
+                    s.members.niche_depth =
+                        o.niche_depth.unwrap_or(creabim_core::element::NICHE_DEPTH);
+                    s.members.niche_outside = o.flip_facing;
+                }
             }
         }
         ElementKind::Column(c) => {

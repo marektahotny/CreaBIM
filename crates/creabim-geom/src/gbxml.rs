@@ -530,10 +530,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
                             let ElementKind::Opening(op) = &o.kind else {
                                 continue;
                             };
-                            if op.host != *wid
-                                || op.kind == OpeningKind::Hole
-                                || placed.contains(&o.id)
-                            {
+                            if op.host != *wid || !op.is_joinery() || placed.contains(&o.id) {
                                 continue;
                             }
                             let p0 = w.start + wd * op.offset;

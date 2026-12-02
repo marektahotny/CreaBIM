@@ -706,6 +706,7 @@ impl<'a> Importer<'a> {
                     id: eid,
                     name: Self::name(o, "Opening"),
                     kind: ElementKind::Opening(Opening {
+                        niche_depth: None,
                         host: wall.id,
                         kind: OpeningKind::Hole,
                         offset: offset.max(0.0),
@@ -1758,6 +1759,7 @@ impl<'a> Importer<'a> {
                 self.opening_elems.push(Element::new(
                     format!("{name} opening {}", i + 1),
                     ElementKind::Opening(Opening {
+                        niche_depth: None,
                         host: wid,
                         kind: OpeningKind::Hole,
                         offset: v.u0.max(0.0),
@@ -1903,6 +1905,7 @@ impl<'a> Importer<'a> {
             id: eid,
             name: Self::name(e, fallback),
             kind: ElementKind::Opening(Opening {
+                niche_depth: None,
                 host: wall.id,
                 kind,
                 offset: offset.max(0.0),

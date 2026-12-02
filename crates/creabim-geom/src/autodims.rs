@@ -190,6 +190,10 @@ pub fn opening_chains(model: &Model, view_id: ElementId) -> Vec<Dimension> {
                 let Some(ElementKind::Wall(w)) = model.get(r.id).map(|h| &h.kind) else {
                     continue;
                 };
+                // a niche only where it is in the outside face
+                if o.is_niche() && o.faces_left(w) != w.flip {
+                    continue;
+                }
                 let d = w.direction();
                 for u in [o.offset, o.offset + o.width] {
                     let p = w.start + d * u;
@@ -709,6 +713,7 @@ mod tests {
         let win = Element::new(
             "O01",
             ElementKind::Opening(Opening {
+                niche_depth: None,
                 host: top_id,
                 kind: OpeningKind::Window,
                 offset: 2.0,

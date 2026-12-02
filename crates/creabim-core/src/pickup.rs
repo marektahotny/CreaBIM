@@ -328,6 +328,7 @@ mod tests {
         let (m, ..) = two_floors();
         let host = ElementId::new();
         let opening = |host, kind, offset, width, height, sill| crate::Opening {
+            niche_depth: None,
             host,
             kind,
             offset,

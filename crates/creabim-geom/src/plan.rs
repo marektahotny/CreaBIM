@@ -1948,6 +1948,9 @@ pub fn plan_view_with(
                     continue;
                 }
                 let mut gaps: Vec<(f64, f64)> = Vec::new();
+                // the niches the plane cuts: along it, and what each takes
+                // across it
+                let mut niches: Vec<(f64, f64, f64, f64)> = Vec::new();
                 // the windows cut: their edges and their frames' depths
                 let mut windows: Vec<(f64, f64, (f64, f64), f64)> = Vec::new();
                 for oid in model.dependents(e.id) {
@@ -1956,6 +1959,30 @@ pub fn plan_view_with(
                         continue;
                     };
                     let Some(c) = Cut::of(o, w) else { continue };
+                    if let Some((s0, s1)) = o.niche_span(w) {
+                        if cut_v > c.v0 && cut_v < c.v1 {
+                            // cut: the wall thinner there
+                            niches.push((c.u0, c.u1, s0, s1));
+                        } else {
+                            // above the cut a dash and two dots, below it
+                            // dashed: its back and its sides
+                            let pen = if c.v0 >= cut_v {
+                                Pen::Overhead
+                            } else {
+                                Pen::Hidden
+                            };
+                            let face = if s1 >= t - 1e-9 { s1 } else { s0 };
+                            let back = if s1 >= t - 1e-9 { s0 } else { s1 };
+                            for (a, b) in [
+                                (at(c.u0, face), at(c.u0, back)),
+                                (at(c.u0, back), at(c.u1, back)),
+                                (at(c.u1, back), at(c.u1, face)),
+                            ] {
+                                overhead.push(PlanItem::Line { id: oid, pen, a, b });
+                            }
+                        }
+                        continue;
+                    }
                     // a window or door is always drawn as cut, its sill
                     // over the cut plane or its head under it (George
                     // 2026-11-21): through its middle then
@@ -1971,7 +1998,9 @@ pub fn plan_view_with(
                         if o.kind == OpeningKind::Door {
                             doors.push(vec![at(c.u0, -t), at(c.u1, -t), at(c.u1, t), at(c.u0, t)]);
                         }
-                        if creabim_core::joinery::wraps_reveal(o) {
+                        // set into a niche: in what is left of the wall
+                        let inset = creabim_core::niche::host_in_niche(model, o, w, asm_of);
+                        if creabim_core::joinery::wraps_reveal(o) && inset.is_none() {
                             let frame = o.frame.fitted(c.u1 - c.u0, c.v1 - c.v0, w.thickness);
                             windows.push((
                                 c.u0,
@@ -1981,7 +2010,21 @@ pub fn plan_view_with(
                                     .unwrap_or(creabim_core::assembly::REVEAL_INSULATION),
                             ));
                         }
-                        items.extend(opening_symbol(oid, o, w, asm_of, &c, cut_v, &at));
+                        match &inset {
+                            Some((w2, a2, shift)) => {
+                                let at2 = |u: f64, s: f64| at(u, s + shift);
+                                items.extend(opening_symbol(
+                                    oid,
+                                    o,
+                                    w2,
+                                    a2.as_ref(),
+                                    &c,
+                                    cut_v,
+                                    &at2,
+                                ));
+                            }
+                            None => items.extend(opening_symbol(oid, o, w, asm_of, &c, cut_v, &at)),
+                        }
                     } else if c.v0 >= cut_v || o.kind == OpeningKind::Hole {
                         // wholly above the cut (a duct hole, a high
                         // window): its outline in the wall, a thin line of
@@ -2043,6 +2086,11 @@ pub fn plan_view_with(
                         pieces.push((u, hi));
                     }
                 }
+                // split again where niches start and end: each piece then
+                // as thick as what the niches over it leave
+                let pieces = split_at_niches(&pieces, &niches);
+                let left =
+                    |a: f64, b: f64, s0: f64, s1: f64| niche_left((a + b) / 2.0, s0, s1, &niches);
                 if let Some((_, asm)) = creabim_core::assembly_of(model, e) {
                     // each layer between its own ends: a core runs on at a T
                     for band in creabim_core::assembly::wall_bands(asm, w) {
@@ -2062,9 +2110,12 @@ pub fn plan_view_with(
                             }
                         };
                         for &(a, b) in &pieces {
+                            let Some((s0, s1)) = left(a, b, band.s0, band.s1) else {
+                                continue;
+                            };
                             layers.push(CutPiece {
                                 id: e.id,
-                                points: wall_band(w, &at, a, b, band.s0, band.s1),
+                                points: wall_band(w, &at, a, b, s0, s1),
                                 layer: Some(crate::scene::LayerPart::of(&band)),
                             });
                         }
@@ -2099,10 +2150,13 @@ pub fn plan_view_with(
                     continue;
                 }
                 for (a, b) in pieces {
+                    let Some((s0, s1)) = left(a, b, -t, t) else {
+                        continue;
+                    };
                     items.push(PlanItem::Polygon {
                         id: e.id,
                         pen: Pen::Cut,
-                        points: wall_band(w, &at, a, b, -t, t),
+                        points: wall_band(w, &at, a, b, s0, s1),
                     });
                 }
             }
@@ -2662,6 +2716,47 @@ fn mesh_shade(
 /// The band of wall `w` from `a` to `b` along it and `s0` to `s1` across,
 /// as an outline: four corners on a straight wall, bending round a
 /// curved one (MU40).
+/// Stretches along a wall split where the niches `(u0, u1, s0, s1)` start
+/// and end.
+fn split_at_niches(pieces: &[(f64, f64)], niches: &[(f64, f64, f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = vec![];
+    for &(a, b) in pieces {
+        let mut cuts: Vec<f64> = niches
+            .iter()
+            .flat_map(|n| [n.0, n.1])
+            .filter(|u| *u > a + 1e-9 && *u < b - 1e-9)
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+        let mut from = a;
+        for u in cuts {
+            out.push((from, u));
+            from = u;
+        }
+        out.push((from, b));
+    }
+    out
+}
+
+/// What is left of the band `s0..s1` across a wall at `u` along it once
+/// the niches there have taken their depth from its faces; none where
+/// they take it all.
+fn niche_left(u: f64, s0: f64, s1: f64, niches: &[(f64, f64, f64, f64)]) -> Option<(f64, f64)> {
+    let (mut a, mut b) = (s0, s1);
+    for &(u0, u1, n0, n1) in niches {
+        if u <= u0 || u >= u1 || n1 <= a + 1e-9 || n0 >= b - 1e-9 {
+            continue;
+        }
+        // a niche comes in from one face: off that side of the band
+        if (n0 + n1) / 2.0 > (a + b) / 2.0 {
+            b = b.min(n0);
+        } else {
+            a = a.max(n1);
+        }
+    }
+    (b > a + 1e-9).then_some((a, b))
+}
+
 fn wall_band(
     w: &creabim_core::Wall,
     at: &dyn Fn(f64, f64) -> DVec2,
@@ -3494,7 +3589,8 @@ fn opening_symbol(
                 line(&mut out, at(c.u0, s), at(c.u1, s));
             }
         }
-        OpeningKind::Door => {}
+        // a niche is drawn with its wall, the wall thinner there
+        OpeningKind::Door | OpeningKind::Niche => {}
     }
     if matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
         lift_slide_marks(&mut out, id, o, w, asm, c, at);
@@ -4576,6 +4672,7 @@ mod tests {
         let duct = Element::new(
             "Duct",
             ElementKind::Opening(Opening {
+                niche_depth: None,
                 host: wall,
                 kind: OpeningKind::Hole,
                 offset: 1.0,
@@ -4655,6 +4752,7 @@ mod tests {
             let win = Element::new(
                 "Win",
                 ElementKind::Opening(Opening {
+                    niche_depth: None,
                     host: w.id,
                     kind: OpeningKind::Window,
                     offset: 1.0,
@@ -4742,6 +4840,7 @@ mod tests {
         let win = Element::new(
             "Win",
             ElementKind::Opening(Opening {
+                niche_depth: None,
                 host: wall,
                 kind: OpeningKind::Window,
                 offset: 1.0,
