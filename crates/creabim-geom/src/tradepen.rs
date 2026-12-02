@@ -156,8 +156,26 @@ pub fn sleeved(p: Option<&creabim_core::mep::Pipe>) -> bool {
 }
 
 /// Every place a trade's pipe passes through a wall, a slab, a ceiling or
-/// a roof (where no penetration was drawn there by hand).
+/// a roof (where no penetration was drawn there by hand), from DN 80
+/// through walls and slabs (see [`all_crossings`] for every size).
 pub fn crossings(model: &Model) -> Vec<Crossing> {
+    let mut out = all_crossings(model);
+    // the bigger pipes and ducts only, whatever the trade: from DN 80
+    // through walls and slabs (George 2026-11-27); a suspended ceiling's
+    // hole and an outlet through the roof whatever their size
+    out.retain(|c| match c.through {
+        Through::Wall | Through::Slab => p_of(model, c.pipe)
+            .map(pipe_dimension_mm)
+            .is_some_and(|d| d >= MIN_DIMENSION_MM - 1e-6 || sleeved(p_of(model, c.pipe))),
+        Through::Ceiling | Through::Roof | Through::Footing => true,
+    });
+    out
+}
+
+/// Every place a trade's pipe passes through a wall, a slab, a ceiling or
+/// a roof, whatever its size (a fire penetration seals the small ones
+/// too).
+pub fn all_crossings(model: &Model) -> Vec<Crossing> {
     let rules = creabim_core::masonry::rules(model);
     let elev = |l: ElementId| model.level(l).map_or(0.0, |l| l.elevation);
     let mut out: Vec<Crossing> = vec![];
@@ -346,15 +364,6 @@ pub fn crossings(model: &Model) -> Vec<Crossing> {
             }
         }
     }
-    // the bigger pipes and ducts only, whatever the trade: from DN 80
-    // through walls and slabs (George 2026-11-27); a suspended ceiling's
-    // hole and an outlet through the roof whatever their size
-    out.retain(|c| match c.through {
-        Through::Wall | Through::Slab => p_of(model, c.pipe)
-            .map(pipe_dimension_mm)
-            .is_some_and(|d| d >= MIN_DIMENSION_MM - 1e-6 || sleeved(p_of(model, c.pipe))),
-        Through::Ceiling | Through::Roof | Through::Footing => true,
-    });
     // a pipe's two pieces meeting in a wall or a slab: once
     let mut kept: Vec<Crossing> = vec![];
     for c in out {

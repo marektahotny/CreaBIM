@@ -9586,5 +9586,18 @@
  "Classic guide lines": "Klasické pomocné čáry",
  "Every guide line drawn faintly across the view, angled guides from every rested point, up to 8 of them. Off: only the guide line the snap follows, from its point to the pointer (as Revit).": "Všechny pomocné čáry slabě přes celý pohled, šikmé čáry z každého zachyceného bodu, až 8 bodů. Vypnuto: jen čára, po které se právě přichytává, od jejího bodu po kurzor (jako Revit).",
  "Classic guide lines: every guide drawn faintly across the view.": "Klasické pomocné čáry: všechny čáry slabě přes celý pohled.",
- "Calm guide lines: only the one the snap follows, from its point to the pointer.": "Klidné pomocné čáry: jen ta, po které se přichytává, od jejího bodu po kurzor."
+ "Calm guide lines: only the one the snap follows, from its point to the pointer.": "Klidné pomocné čáry: jen ta, po které se přichytává, od jejího bodu po kurzor.",
+ "Fire penetration": "Požární prostup",
+ "fire damper (STN 73 0872)": "požární klapka (STN 73 0872)",
+ "NO SEAL CHOSEN": "UCPÁVKA NEVYBRÁNA",
+ "construction": "konstrukce",
+ "decree 94/2004 § 40 (3): at most EI 90": "vyhl. 94/2004 § 40 odst. 3: nejvýše EI 90",
+ "label (§ 40 (4))": "štítek (§ 40 odst. 4)",
+ "Fire walls and ceilings": "Požární stěny a stropy",
+ "Fire penetration seal settings": "Ucpávky prostupů, nastavení",
+ "Fire seal products": "Ucpávky prostupů, výrobky",
+ "Fire seal sizes": "Ucpávky prostupů, velikosti",
+ "Fire seal pipe groups": "Ucpávky prostupů, skupiny potrubí",
+ "Fire seal pipe end configuration": "Ucpávky prostupů, konfigurace konců",
+ "Fire seal configuration cover": "Ucpávky prostupů, pokrytí konfigurací"
 }
