@@ -1010,7 +1010,10 @@ pub fn pipe_node_picking(
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
-        if q.level != level || system.is_some_and(|s| s != q.system) {
+        // the underfloor heating's own pipes are laid by its design:
+        // nothing joins onto them
+        if q.level != level || system.is_some_and(|s| s != q.system) || creabim_core::mep::is_ufh(e)
+        {
             continue;
         }
         let node = |at: DVec3| PipeNode {
@@ -1151,6 +1154,7 @@ pub fn stack_at<'a>(
 ) -> Option<Stack<'a>> {
     let upright: Vec<&Pipe> = model
         .iter()
+        .filter(|e| !creabim_core::mep::is_ufh(e))
         .filter_map(|e| match &e.kind {
             ElementKind::Pipe(q)
                 if q.level == level
@@ -1246,7 +1250,11 @@ pub fn split_at(
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
-        if q.level != level {
+        // the underfloor heating's own pipes are its design's: never cut
+        // (George 2026-12-02: a cut piece lost its design mark, stayed
+        // when the design laid the pipe anew, and the heating calc
+        // reported it as not joined to the network)
+        if q.level != level || creabim_core::mep::is_ufh(e) {
             continue;
         }
         let run = q.end - q.start;
@@ -1287,6 +1295,8 @@ pub fn halves(
     };
     let mut first = e.clone();
     let mut second = Element::new(e.name.clone(), ElementKind::Pipe(q.clone()));
+    // the cut-off part is of where the pipe came from too
+    second.source = e.source.clone();
     if let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&mut first.kind, &mut second.kind) {
         a.end = at;
         b.start = at;
