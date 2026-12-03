@@ -1739,7 +1739,9 @@ mod tests {
         let ground = view
             .iter()
             .find_map(|i| match i {
-                Item::Sub { label, items, .. } if label == "Ground grid" => Some(items.clone()),
+                Item::Sub { label, items, .. } if label == "Ground grid spacing" => {
+                    Some(items.clone())
+                }
                 _ => None,
             })
             .unwrap();
