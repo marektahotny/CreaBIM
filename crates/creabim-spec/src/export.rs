@@ -954,6 +954,7 @@ fn site_element(e: &Element, id: &str, s: &site::Site, ids: &Ids) -> f::SiteElem
             top,
             thickness,
             pattern,
+            ..
         } => {
             out.kind = f::SiteKind::Area;
             out.outline = boundary.clone();

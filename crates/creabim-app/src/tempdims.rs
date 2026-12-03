@@ -133,8 +133,45 @@ fn level_of(model: &Model, id: ElementId) -> Option<ElementId> {
         ElementKind::Footing(f) => Some(f.level),
         ElementKind::Railing(r) => Some(r.level),
         ElementKind::Pipe(p) => Some(p.level),
+        // hard landscape and earthworks, measured from the house (George
+        // 2026-12-03)
+        ElementKind::Site(s) if site_measured(s) => Some(s.level),
         _ => None,
     }
+}
+
+/// A site element measured by temporary dimensions: an area or an
+/// earthwork, not the ground or a plant.
+fn site_measured(s: &creabim_core::Site) -> bool {
+    matches!(
+        s.form,
+        creabim_core::site::SiteForm::Area { .. } | creabim_core::site::SiteForm::Earthwork { .. }
+    )
+}
+
+/// How far out a site element is measured to the house, m.
+const SITE_REACH: f64 = 60.0;
+
+/// From a point being drawn outside the house straight out to the
+/// house's outline (the load-bearing faces, or the lines `wref` names) on
+/// each side: (from, to) pairs, for the outline tools drawing hard
+/// landscape or earthworks (George 2026-12-03: "docasne koty aspon od
+/// domu").
+pub fn from_house(model: &Model, level: ElementId, p: DVec2, wref: WallRef) -> Vec<(DVec2, DVec2)> {
+    let outline = outline_lines(model, level, ElementId::new(), wref);
+    let mut out = vec![];
+    for dir in [DVec2::X, -DVec2::X, DVec2::Y, -DVec2::Y] {
+        let hit = outline
+            .iter()
+            .filter(|(_, a, b)| (*b - *a).normalize_or_zero().dot(dir).abs() < 2e-3)
+            .filter_map(|(_, a, b)| ray_hit(p, dir, *a - (*b - *a) * 1e4, *b + (*b - *a) * 1e4))
+            .filter(|t| *t > 0.001 && *t <= SITE_REACH)
+            .min_by(|x, y| x.total_cmp(y));
+        if let Some(t) = hit {
+            out.push((p, p + dir * t));
+        }
+    }
+    out
 }
 
 /// The lines a selected element measures to, in a plan of `level`: grid
@@ -299,6 +336,7 @@ fn footprint(model: &Model, id: ElementId, foot: Option<(DVec2, DVec2)>) -> Opti
             ])
         }
         ElementKind::Slab(s) => bbox(&s.boundary),
+        ElementKind::Site(s) => bbox(s.boundary()?),
         _ => foot,
     }
 }
@@ -604,6 +642,12 @@ pub fn find(
             // house (George 2026-11-22: "od obvodu domu"): grid lines, and
             // the outer core face of each wall on the house's outline
             let outline = outline_lines(model, level, id, wref);
+            // a paved area or an earthwork lies further out
+            let reach_max = if matches!(e.kind, ElementKind::Site(_)) {
+                SITE_REACH
+            } else {
+                10.0
+            };
             let mut out = vec![];
             for (from, dir) in [
                 (DVec2::new(hi.x, c.y), DVec2::X),
@@ -639,7 +683,7 @@ pub fn find(
                             };
                             Some((t, *o, Some(end)))
                         })
-                        .filter(|(t, _, _)| *t > 0.001 && *t <= 10.0)
+                        .filter(|(t, _, _)| *t > 0.001 && *t <= reach_max)
                         .min_by(|x, y| x.0.total_cmp(&y.0))
                 });
                 let Some((t, oid, reach)) = hit else { continue };
@@ -847,6 +891,35 @@ pub fn is_square(deg: f64) -> bool {
 /// Draw the angles at which walls meet (George 2026-12-02): an arc between
 /// the two in the temporary dimensions' blue, a square mark when they are
 /// square, and the value in a chip, orange when not square.
+/// Draw [`from_house`]'s dimensions: each a thin blue line with its
+/// length on a chip at its middle.
+pub fn draw_from_house(
+    painter: &Painter,
+    xf: &crate::planview::Xf,
+    dims: &[(DVec2, DVec2)],
+    dark: bool,
+) {
+    let ink = blue(dark);
+    for (a, b) in dims {
+        let (p, q) = (xf.to_screen(*a), xf.to_screen(*b));
+        painter.extend(egui::Shape::dashed_line(
+            &[p, q],
+            Stroke::new(1.0, ink),
+            6.0,
+            3.0,
+        ));
+        for e in [p, q] {
+            painter.circle_filled(e, 2.0, ink);
+        }
+        let text = crate::units::len(a.distance(*b));
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
+        let size = galley.size() + Vec2::new(8.0, 4.0);
+        let r = Rect::from_center_size(p + (q - p) / 2.0, size);
+        painter.rect_filled(r, 3.0, ink);
+        painter.galley(r.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
+    }
+}
+
 pub fn draw_angles(
     painter: &Painter,
     xf: &crate::planview::Xf,
@@ -2081,6 +2154,55 @@ mod core_tests {
         assert!(left.reach.is_some());
         // no dimension stops on its own insulation
         assert!(dims.iter().all(|d| d.value > 0.2), "{dims:?}");
+    }
+
+    #[test]
+    fn a_paved_area_far_out_measures_to_the_house_and_moves_by_typing() {
+        // George 2026-12-03: a parking space 14 m in front of the house
+        let l = level();
+        let lid = l.id;
+        let front = wall(lid, (0.0, 0.0), (8.0, 0.0), 0.3);
+        let side = wall(lid, (0.0, 0.0), (0.0, 6.0), 0.3);
+        let fid = front.id;
+        let area = creabim_core::Site::area(
+            lid,
+            creabim_core::polygon::rectangle(DVec2::new(2.0, -19.0), DVec2::new(4.5, -14.0)),
+            0.52,
+            Default::default(),
+        );
+        let ae = Element::new("Parking", ElementKind::Site(area));
+        let aid = ae.id;
+        let mut doc = Document::new();
+        doc.commit(
+            Transaction::new("set up")
+                .insert(l)
+                .insert(front)
+                .insert(side)
+                .insert(ae),
+        )
+        .unwrap();
+        let dims = find(doc.model(), lid, aid, DVec2::ZERO, WallRef::CoreFace, None);
+        let up = dims
+            .iter()
+            .find(|d| d.other == Some(fid))
+            .expect("to the front wall");
+        let ElementKind::Wall(fw) = &doc.model().get(fid).unwrap().kind else {
+            unreachable!()
+        };
+        let face = fw.direction().perp().y * walls::core_span(doc.model(), fw).0;
+        assert!(
+            (up.value - (face + 14.0)).abs() < 1e-9,
+            "{} {face}",
+            up.value
+        );
+        let (tx, _) = set(doc.model(), up, 10.0).unwrap();
+        doc.commit(tx).unwrap();
+        let again = find(doc.model(), lid, aid, DVec2::ZERO, WallRef::CoreFace, None);
+        let up = again.iter().find(|d| d.other == Some(fid)).unwrap();
+        assert!((up.value - 10.0).abs() < 1e-9, "{}", up.value);
+        // while one is drawn: from the pointer to the house
+        let d = from_house(doc.model(), lid, DVec2::new(3.0, -5.0), WallRef::CoreFace);
+        assert!(d.iter().any(|(a, b)| (b.y - a.y) > 4.0));
     }
 
     #[test]

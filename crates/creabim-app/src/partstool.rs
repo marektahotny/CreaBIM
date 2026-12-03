@@ -92,6 +92,25 @@ pub struct AreaPreset {
     pub pattern: Pattern,
     pub thickness: f64,
     pub material: &'static str,
+    /// A maker's build-up its layers come from ([`creabim_core::paving`]).
+    pub buildup: Option<&'static str>,
+}
+
+const BLOCKS: Pattern = Pattern::Units {
+    size: DVec2::new(0.2, 0.1),
+    stagger: true,
+    angle: 90.0,
+};
+
+/// A preset of PREMAC's build-up `i`.
+const fn premac(label: &'static str, i: usize, thickness: f64) -> AreaPreset {
+    AreaPreset {
+        label,
+        pattern: BLOCKS,
+        thickness,
+        material: "Block paving",
+        buildup: Some(creabim_core::paving::BUILDUPS[i].name),
+    }
 }
 
 pub const AREAS: &[AreaPreset] = &[
@@ -104,6 +123,7 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.1,
         material: "Paving, concrete flags",
+        buildup: None,
     },
     AreaPreset {
         label: "Driveway",
@@ -114,12 +134,14 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.15,
         material: "Block paving",
+        buildup: None,
     },
     AreaPreset {
         label: "Gravel",
         pattern: Pattern::Stipple { spacing: 0.12 },
         thickness: 0.1,
         material: "Gravel",
+        buildup: None,
     },
     AreaPreset {
         label: "Decking",
@@ -129,13 +151,19 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.05,
         material: "Timber decking",
+        buildup: None,
     },
     AreaPreset {
         label: "Asphalt",
         pattern: Pattern::None,
         thickness: 0.1,
         material: "Asphalt",
+        buildup: None,
     },
+    premac("Footpath, PREMAC", 0, 0.30),
+    premac("Service road, PREMAC", 1, 0.47),
+    premac("Parking, cars up to 3,5 t, PREMAC", 2, 0.52),
+    premac("Road over 3,5 t, PREMAC", 3, 0.54),
 ];
 
 /// The IFC classes offered for an extrusion or a sweep.
@@ -366,6 +394,19 @@ pub fn from_outline(
             let p = AREAS.get(i).unwrap_or(&AREAS[0]);
             let mut s = Site::area(level, outline, p.thickness, p.pattern);
             s.material = material(p.material);
+            if let Some(b) = p.buildup.and_then(creabim_core::paving::buildup) {
+                if let creabim_core::site::SiteForm::Area {
+                    layers,
+                    buildup,
+                    thickness,
+                    ..
+                } = &mut s.form
+                {
+                    *layers = b.layers();
+                    *buildup = b.name.into();
+                    *thickness = b.thickness();
+                }
+            }
             (
                 Element::new(p.label, ElementKind::Site(s)),
                 "Draw hard landscape",
@@ -1220,12 +1261,85 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             top,
             thickness,
             pattern,
+            layers,
+            buildup,
             ..
         } => {
             if num(ui, "Top", top, -100.0, 1000.0) {
                 label = "Area top";
             }
-            if num(ui, "Depth", thickness, 0.005, 10.0) {
+            // a maker's build-up: its layers, each in the maker's range
+            // (George 2026-12-03)
+            {
+                use creabim_core::paving::{self, BUILDUPS};
+                let shown = if buildup.is_empty() {
+                    crate::i18n::tw("One layer")
+                } else {
+                    crate::i18n::tw(buildup.clone())
+                };
+                crate::props::Combo::new("Build-up")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(buildup.is_empty(), crate::i18n::tw("One layer"))
+                            .clicked()
+                            && !buildup.is_empty()
+                        {
+                            buildup.clear();
+                            layers.clear();
+                            label = "Area build-up";
+                        }
+                        for b in &BUILDUPS {
+                            let on = buildup == b.name;
+                            if ui.selectable_label(on, crate::i18n::tw(b.name)).clicked() && !on {
+                                *buildup = b.name.into();
+                                *layers = b.layers();
+                                *thickness = b.thickness();
+                                label = "Area build-up";
+                            }
+                        }
+                    });
+                let maker = paving::buildup(buildup);
+                for (i, l) in layers.iter_mut().enumerate() {
+                    let range = maker
+                        .and_then(|b| b.layers.get(i))
+                        .filter(|x| x.name == l.name)
+                        .map(|x| x.range);
+                    let (lo, hi) = range.unwrap_or((0.005, 2.0));
+                    let name = l.name.clone();
+                    let r = crate::props::row(ui, &name, |ui| {
+                        crate::props::fill(ui, crate::units::drag(&mut l.thickness)).changed()
+                    });
+                    if r {
+                        l.thickness = l.thickness.clamp(lo, hi);
+                        label = "Layer thickness";
+                    }
+                    if let Some((lo, hi)) = range.filter(|(lo, hi)| hi > lo) {
+                        weak(
+                            ui,
+                            format!(
+                                "{} {:.0}–{:.0} mm",
+                                crate::i18n::tr("The maker's range:"),
+                                lo * 1000.0,
+                                hi * 1000.0
+                            ),
+                        );
+                    }
+                }
+                if !layers.is_empty() {
+                    *thickness = layers.iter().map(|l| l.thickness).sum();
+                    weak(
+                        ui,
+                        format!(
+                            "{} {} · {}",
+                            crate::i18n::tr("In all"),
+                            crate::units::len(*thickness),
+                            crate::i18n::tr(paving::SOURCE)
+                        ),
+                    );
+                }
+            }
+            if layers.is_empty() && num(ui, "Depth", thickness, 0.005, 10.0) {
                 label = "Area depth";
             }
             {
@@ -1479,6 +1593,44 @@ mod tests {
             .filter(|e| e.name == "Block paving" && matches!(e.kind, ElementKind::Material(_)))
             .count();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_premac_area_has_premacs_layers_and_they_are_taken_off() {
+        let (mut doc, level, _, _) = setup();
+        // a parking space 2,5 × 5 m
+        let sq = creabim_core::polygon::rectangle(DVec2::new(30.0, 30.0), DVec2::new(32.5, 35.0));
+        let i = AREAS
+            .iter()
+            .position(|a| a.label == "Parking, cars up to 3,5 t, PREMAC")
+            .unwrap();
+        for a in AREAS {
+            if let Some(b) = a.buildup.and_then(creabim_core::paving::buildup) {
+                assert!((a.thickness - b.thickness()).abs() < 1e-9, "{}", a.label);
+            }
+        }
+        let (_, id) = finish_outline(&mut doc, level, sq, &Make::Area(i)).unwrap();
+        let e = doc.model().get(id.unwrap()).unwrap();
+        let ElementKind::Site(s) = &e.kind else {
+            panic!()
+        };
+        let SiteForm::Area {
+            layers, thickness, ..
+        } = &s.form
+        else {
+            panic!()
+        };
+        assert_eq!(layers.len(), 4);
+        assert!((thickness - 0.52).abs() < 1e-9);
+        let lines: Vec<_> = creabim_core::takeoff::paving_lines(doc.model())
+            .into_iter()
+            .filter(|l| l.element == e.id)
+            .collect();
+        // four layers, the joints' sand and the compacted ground
+        assert_eq!(lines.len(), 6);
+        assert!(lines.iter().all(|l| (l.quantity.area - 12.5).abs() < 1e-9));
+        assert!((lines[0].quantity.volume - 1.0).abs() < 1e-9);
+        assert!(lines[0].label.as_deref().unwrap().ends_with("80 mm"));
     }
 
     #[test]

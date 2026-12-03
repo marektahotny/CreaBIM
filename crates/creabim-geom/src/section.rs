@@ -1313,8 +1313,15 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             crate::netlines::ground_lines(model, &mut d.items, v.scale / 1000.0);
         }
     } else {
-        d.items
-            .retain(|it| !crate::netlines::is_site_only(model, it.id()));
+        // hard landscape too, in a plan (George 2026-12-03: "spevnene
+        // plochy chcem kreslit a vidiet iba v situacii")
+        let plan = matches!(kind, creabim_core::ViewKind::Plan { .. });
+        d.items.retain(|it| {
+            !crate::netlines::is_site_only(model, it.id())
+                && !(plan
+                    && matches!(model.get(it.id()).map(|e| &e.kind),
+                        Some(ElementKind::Site(s)) if matches!(s.form, creabim_core::site::SiteForm::Area { .. })))
+        });
     }
     // pipes, ducts and wiring are the trades' to draw: the architect's
     // plans, sections and elevations leave them out, whatever the view

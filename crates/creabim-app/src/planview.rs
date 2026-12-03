@@ -2327,6 +2327,13 @@ fn show_pane(
                 snaps::draw_guided(&painter, &project, t, &guides, from);
             }
             o.draw(&painter, &project, hover_world);
+            // hard landscape and earthworks: how far the pointer is from
+            // the house's load-bearing faces (George 2026-12-03)
+            if let (Tool::Paving | Tool::Terrain, Some(h)) = (tool, hover_world) {
+                let dims = crate::tempdims::from_house(doc.model(), level, h, state.temp_ref);
+                let dark = crate::theme::Palette::of(ui.ctx()).dark;
+                crate::tempdims::draw_from_house(&painter, &xf, &dims, dark);
+            }
             // keys go to the pane under the pointer, as another pane may
             // show the same outline
             let here = response.hovered();
@@ -3607,6 +3614,24 @@ fn show_pane(
                     accent,
                     egui::StrokeKind::Middle,
                 );
+                // its size as it is drawn (George 2026-12-03: a parking
+                // space could not be drawn to size)
+                painter.text(
+                    xf.to_screen((a + b) / 2.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!(
+                        "{} × {}",
+                        crate::units::len((b.x - a.x).abs()),
+                        crate::units::len((b.y - a.y).abs())
+                    ),
+                    egui::FontId::proportional(13.0),
+                    accent.color,
+                );
+                if let (Tool::Paving | Tool::Terrain, PaneKind::Plan { level }) = (t, kind) {
+                    let dims = crate::tempdims::from_house(doc.model(), level, b, state.temp_ref);
+                    let dark = crate::theme::Palette::of(ui.ctx()).dark;
+                    crate::tempdims::draw_from_house(&painter, &xf, &dims, dark);
+                }
             }
             Tool::Guide => {
                 let (through, dir, text) = match state.guide_edge {
@@ -4456,6 +4481,18 @@ fn plan_click(
     state: &mut PlanState,
     selection: &mut Selection,
 ) -> Result<(), creabim_core::ModelError> {
+    // hard landscape is drawn and shown on the site plan alone (George
+    // 2026-12-03)
+    if tool == Tool::Paving
+        && state.in_view.is_some_and(|v| {
+            matches!(doc.model().get(v).map(|e| &e.kind),
+                Some(ElementKind::View(w)) if matches!(w.kind, creabim_core::ViewKind::Plan { .. })
+                    && !w.graphics.range.is_site())
+        })
+    {
+        state.status = Some("Hard landscape is drawn on the site plan.".into());
+        return Ok(());
+    }
     match tool {
         Tool::Select | Tool::Align | Tool::Measure => Ok(()),
         Tool::Level => {

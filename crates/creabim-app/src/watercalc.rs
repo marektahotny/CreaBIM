@@ -384,7 +384,7 @@ fn velocity_cell(
     .replace("{rec}", &num(l.rec, 1))
     .replace("{max}", &num(l.max, 1));
     if let Some((rec, max)) = l.quiet {
-        tip.push_str("\n");
+        tip.push('\n');
         tip.push_str(
             &t("In rooms that need a low noise level: recommended {rec} m/s, at most {max} m/s.")
                 .replace("{rec}", &num(rec, 1))
@@ -392,7 +392,7 @@ fn velocity_cell(
         );
     }
     if !l.norm {
-        tip.push_str("\n");
+        tip.push('\n');
         tip.push_str(&t(
             "STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used",
         ));

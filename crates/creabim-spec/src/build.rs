@@ -1529,6 +1529,8 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                     top: c.l(s.top),
                     thickness,
                     pattern,
+                    layers: vec![],
+                    buildup: String::new(),
                 }
             }
         }
