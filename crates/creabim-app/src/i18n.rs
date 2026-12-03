@@ -446,12 +446,21 @@ const PAGE_TEXTS: &[&str] = &[
 /// The page's own texts in the interface's language, as a JSON object;
 /// empty in English.
 pub fn page_table() -> String {
+    // made once for each language: every pane's state carries it, every
+    // frame (George 2026-12-03: "rýchlosť")
+    static MADE: std::sync::Mutex<Vec<(Lang, String)>> = std::sync::Mutex::new(Vec::new());
     let l = lang();
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, t)) = made.iter().find(|(m, _)| *m == l) {
+        return t.clone();
+    }
     let map: serde_json::Map<String, serde_json::Value> = PAGE_TEXTS
         .iter()
         .filter_map(|k| lookup(l, k).map(|v| (k.to_string(), v.into())))
         .collect();
-    serde_json::Value::Object(map).to_string()
+    let t = serde_json::Value::Object(map).to_string();
+    made.push((l, t.clone()));
+    t
 }
 
 /// The keys of a pane's state whose text is read by people.
