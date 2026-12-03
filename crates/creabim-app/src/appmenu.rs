@@ -1296,6 +1296,7 @@ impl CreaBimApp {
         let mut north_line = false;
         let mut fire_params = false;
         let mut fire_doors = false;
+        let mut fire_dampers = false;
         // the plot's data asked of the cadastre
         let mut cadastre = false;
         let screen = crate::app::shell::window_room(ctx);
@@ -1638,6 +1639,15 @@ impl CreaBimApp {
                 {
                     fire_doors = true;
                 }
+                if ui
+                    .button(crate::i18n::t("Propose fire dampers"))
+                    .on_hover_text(crate::i18n::t(
+                        "Puts a fire damper into each duct where it passes a wall or a ceiling between fire zones and has none (STN 73 0872 5.2.4 a); its fire resistance by STN 92 0201-2 table 5 item 4",
+                    ))
+                    .clicked()
+                {
+                    fire_dampers = true;
+                }
                 crate::props::row_wrapped(ui, "Structural system for fire", |ui| {
                     const SYSTEMS: [(&str, &str); 5] = [
                         ("N", "Non-combustible"),
@@ -1841,6 +1851,9 @@ impl CreaBimApp {
         }
         if fire_doors {
             self.propose_fire_doors();
+        }
+        if fire_dampers {
+            self.propose_fire_dampers();
         }
         if north_line {
             self.plan.north_pick = true;

@@ -370,7 +370,19 @@ pub fn schedule(model: &Model) -> Schedule {
                 format!(" {pipe}")
             }
         );
-        let seal = if f.duct {
+        let seal = if let Some(d) = &f.damper {
+            if d.exempt {
+                tr("no fire damper: duct of at most 0,04 m² (STN 92 0201-2 5.1.2)")
+            } else if d.placed.is_some() {
+                format!("{} {}", tr("fire damper (STN 73 0872)"), d.rating())
+            } else {
+                format!(
+                    "{} {}",
+                    tr("NO FIRE DAMPER (STN 73 0872 5.2.4)"),
+                    d.rating()
+                )
+            }
+        } else if f.duct {
             tr("fire damper (STN 73 0872)")
         } else {
             f.seal.as_ref().map_or_else(
@@ -388,6 +400,7 @@ pub fn schedule(model: &Model) -> Schedule {
             )
         };
         let mut need = match (f.minutes, f.construction) {
+            _ if f.damper.is_some() => f.required(),
             (Some(m), Some(k)) if m < k - 1e-6 => format!(
                 "EI {} ({} EI {}, {})",
                 m.round() as i64,

@@ -55,6 +55,7 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
                 creabim_geom::firepen::FIRE_SEAL_PIPE,
                 creabim_geom::firepen::FIRE_SEAL_CONFIG,
                 creabim_geom::firepen::FIRE_SEAL_COVER,
+                creabim_geom::firepen::FIRE_DAMPER,
                 fireparams::ROOM_TYPE_USES,
             ],
         ),

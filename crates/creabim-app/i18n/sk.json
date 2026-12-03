@@ -9599,5 +9599,12 @@
  "Fire seal sizes": "Upchávky prestupov, veľkosti",
  "Fire seal pipe groups": "Upchávky prestupov, skupiny potrubí",
  "Fire seal pipe end configuration": "Upchávky prestupov, konfigurácia koncov",
- "Fire seal configuration cover": "Upchávky prestupov, pokrytie konfigurácií"
+ "Fire seal configuration cover": "Upchávky prestupov, pokrytie konfigurácií",
+ "Propose fire dampers": "Navrhnúť požiarne klapky",
+ "Puts a fire damper into each duct where it passes a wall or a ceiling between fire zones and has none (STN 73 0872 5.2.4 a); its fire resistance by STN 92 0201-2 table 5 item 4": "Vloží požiarnu klapku do každého VZT potrubia, ktoré prechádza stenou alebo stropom medzi požiarnymi úsekmi a klapku nemá (STN 73 0872 čl. 5.2.4 a); jej požiarna odolnosť podľa STN 92 0201-2 tab. 5 pol. 4",
+ "Every duct through a fire-separating construction already has its fire damper.": "Každé potrubie cez požiarne deliacu konštrukciu už má požiarnu klapku.",
+ "Fire dampers put in:": "Vložené požiarne klapky:",
+ "Fire dampers of ducts": "Požiarne klapky VZT potrubí",
+ "no fire damper: duct of at most 0,04 m² (STN 92 0201-2 5.1.2)": "bez požiarnej klapky: potrubie do 0,04 m² (STN 92 0201-2 čl. 5.1.2)",
+ "NO FIRE DAMPER (STN 73 0872 5.2.4)": "CHÝBA POŽIARNA KLAPKA (STN 73 0872 čl. 5.2.4)"
 }

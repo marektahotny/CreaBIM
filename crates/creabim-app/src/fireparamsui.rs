@@ -55,6 +55,7 @@ fn title(t: &ParamTable) -> String {
         "fire_seal_pipe" => crate::i18n::t("Fire seal pipe groups").to_string(),
         "fire_seal_config" => crate::i18n::t("Fire seal pipe end configuration").to_string(),
         "fire_seal_cover" => crate::i18n::t("Fire seal configuration cover").to_string(),
+        "fire_damper" => crate::i18n::t("Fire dampers of ducts").to_string(),
         fireparams::CLIMATE_SITES => crate::i18n::t("Localities").to_string(),
         fireparams::SUMMER_MAX => crate::i18n::t("Summer outdoor temperatures").to_string(),
         fireparams::RAIN_INTENSITY => crate::i18n::t("Rain intensity").to_string(),
@@ -83,6 +84,7 @@ impl CreaBimApp {
         match (head, arg) {
             ("fire", "params") => self.open_fire_params(),
             ("fire", "doors") => self.propose_fire_doors(),
+            ("fire", "dampers") => self.propose_fire_dampers(),
             _ => return false,
         }
         true
@@ -126,6 +128,40 @@ impl CreaBimApp {
                 "{} {n}",
                 crate::i18n::tr("Fire ratings proposed for doors:")
             ),
+        );
+    }
+
+    /// `fire:dampers`: put a fire damper into each duct where it passes
+    /// a fire-separating construction without one (STN 73 0872 5.2.4 a)).
+    pub(super) fn propose_fire_dampers(&mut self) {
+        let model = self.doc.model();
+        let mut tx = creabim_core::Transaction::new("Propose fire dampers");
+        let mut n = 0;
+        for f in creabim_geom::firepen::penetrations(model) {
+            let Some(d) = f.damper.as_ref().filter(|d| d.wanted()) else {
+                continue;
+            };
+            let v = creabim_core::mep::Valve::new(
+                f.crossing.pipe,
+                d.t,
+                creabim_geom::firepen::DAMPER_KIND,
+            );
+            tx = tx.insert(creabim_core::Element::new(
+                "PK",
+                creabim_core::ElementKind::Valve(v),
+            ));
+            n += 1;
+        }
+        if n == 0 {
+            self.status = crate::i18n::tr(
+                "Every duct through a fire-separating construction already has its fire damper.",
+            );
+            return;
+        }
+        let r = self.doc.commit(tx);
+        self.report(
+            r,
+            format!("{} {n}", crate::i18n::tr("Fire dampers put in:")),
         );
     }
 

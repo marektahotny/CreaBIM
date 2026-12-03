@@ -16,6 +16,14 @@
 //!   reaches the minutes and whose tested pipe end configuration covers
 //!   the one the pipe's use asks (STN EN 1366-3).
 //!
+//! - A duct: STN 73 0872:2025 5.2.4 a), a fire damper in the
+//!   penetration; its fire resistance by STN 92 0201-2 (73 0872 4.3.6),
+//!   a fire closure of an opening, table 5 item 4 (item 13 in a
+//!   single-storey building), "EI tt (ve|ho i↔o) S" (STN EN 13501-3).
+//!   STN 92 0201-2 5.1.2 lets a duct of at most 0,04 m² pass without a
+//!   closure, such ducts 0,5 m apart: used only where the designer's
+//!   table `fire_damper` gives `small_area`.
+//!
 //! Every value is read from the designer's parameter tables; with none,
 //! nothing is worked out and the penetration says what is missing.
 
@@ -44,8 +52,19 @@ pub const FIRE_SEAL_CONFIG: &str = "fire_seal_config";
 /// Tested configuration, the ones it covers.
 pub const FIRE_SEAL_COVER: &str = "fire_seal_cover";
 
+/// Single values for ducts: `small_area` (STN 92 0201-2 5.1.2: a duct
+/// of at most this cross-section, m², passes without a fire closure; 0
+/// = not used, every duct takes a damper as STN 73 0872 5.2.4 a) asks),
+/// `small_spacing` (5.1.2: such ducts this far apart at least, m),
+/// `reach` (how far from the construction's face a damper on the duct
+/// still counts as in its penetration, m: the program's tolerance).
+pub const FIRE_DAMPER: &str = "fire_damper";
+
+/// The valve kind of a fire damper.
+pub const DAMPER_KIND: &str = "klapkaPoz";
+
 /// The tables, in the order the parameter window lists them.
-pub const TABLES: [&str; 7] = [
+pub const TABLES: [&str; 8] = [
     FIRE_WALL,
     FIRE_SEAL,
     FIRE_SEAL_PRODUCT,
@@ -53,7 +72,44 @@ pub const TABLES: [&str; 7] = [
     FIRE_SEAL_PIPE,
     FIRE_SEAL_CONFIG,
     FIRE_SEAL_COVER,
+    FIRE_DAMPER,
 ];
+
+/// What a duct's penetration asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Damper {
+    /// STN 92 0201-2 table 5 item 4 (13), minutes, and kind D1.
+    pub minutes: Option<f64>,
+    pub d1: bool,
+    /// In a wall ("ve") or a ceiling ("ho").
+    pub wall: bool,
+    /// A small duct that needs none (5.1.2).
+    pub exempt: bool,
+    /// The fire damper on the duct at the penetration.
+    pub placed: Option<ElementId>,
+    /// Where along the duct the penetration is (0 its start, 1 its end).
+    pub t: f64,
+}
+
+impl Damper {
+    /// "EI 45 (ve i↔o) S" (STN EN 13501-3), "/D1" where table 5 asks
+    /// kind D1; empty where the minutes are not known.
+    pub fn rating(&self) -> String {
+        self.minutes.map_or(String::new(), |m| {
+            format!(
+                "EI {} ({} i↔o) S{}",
+                m.round() as i64,
+                if self.wall { "ve" } else { "ho" },
+                if self.d1 { " – D1" } else { "" }
+            )
+        })
+    }
+
+    /// Whether a damper must still be put in.
+    pub fn wanted(&self) -> bool {
+        !self.exempt && self.placed.is_none()
+    }
+}
 
 /// The seal chosen for a penetration.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,15 +152,21 @@ pub struct FirePen {
     /// The seal, where a product fits.
     pub seal: Option<Seal>,
     /// A duct: through a fire-separating construction it takes a fire
-    /// damper, which no table here chooses.
+    /// damper (STN 73 0872), which no table here chooses.
     pub duct: bool,
+    /// The duct's damper.
+    pub damper: Option<Damper>,
     /// What could not be worked out.
     pub missing: Vec<String>,
 }
 
 impl FirePen {
-    /// "EI 45" asked of the seal; empty where it is not known.
+    /// "EI 45" asked of the seal, a duct's damper rating; empty where
+    /// it is not known.
     pub fn required(&self) -> String {
+        if let Some(d) = &self.damper {
+            return d.rating();
+        }
         self.minutes
             .map_or(String::new(), |m| format!("EI {}", m.round() as i64))
     }
@@ -375,6 +437,111 @@ fn pick(model: &Model, p: &Pick, strict: bool) -> Option<Seal> {
     })
 }
 
+/// A duct's cross-section, m² (its own, not its hole's).
+fn duct_area(p: &creabim_core::mep::Pipe) -> f64 {
+    let w = p.nominal_mm / 1000.0;
+    match p.height_mm {
+        Some(h) => w * h / 1000.0,
+        None => std::f64::consts::PI * w * w / 4.0,
+    }
+}
+
+/// What the penetration of duct `p` asks: a damper by table 5 item 4
+/// (13), or none for a small duct; and whether one is on the duct there.
+#[allow(clippy::too_many_arguments)]
+fn damper_of(
+    model: &Model,
+    p: &creabim_core::mep::Pipe,
+    c: &Crossing,
+    level: ElementId,
+    wall: bool,
+    grade: Option<u32>,
+    thick: f64,
+    missing: &mut Vec<String>,
+) -> Damper {
+    let single = |key: &str| {
+        table(model, FIRE_DAMPER).and_then(|t| fireparams::number(t.cell(key, "value")))
+    };
+    let z0 = model.level(p.level).map_or(0.0, |l| l.elevation);
+    let a = p.start + glam::DVec3::Z * z0;
+    let ab = p.end - p.start;
+    let len = ab.length();
+    let t = if len > 1e-9 {
+        ((c.at - a).dot(ab) / (len * len)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let reach = thick / 2.0 + single("reach").unwrap_or(0.0);
+    let placed = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Valve(v)
+            if v.pipe == c.pipe
+                && v.kind == DAMPER_KIND
+                && (v.t - t).abs() * len <= reach + 1e-6 =>
+        {
+            Some(e.id)
+        }
+        _ => None,
+    });
+    let exempt = single("small_area").is_some_and(|s| s > 0.0 && duct_area(p) <= s + 1e-9);
+    let single_storey =
+        crate::firezones::fire_height(model).is_some_and(|f| f.above <= 1 && f.below == 0);
+    let need = if !wall && single_storey {
+        // items 12 to 14 name no fire ceiling
+        missing.push("fire ceiling of a single-storey building".into());
+        None
+    } else {
+        let n = crate::fireexposure::border_need(model, level, [grade, None]);
+        if n.is_none() && grade.is_some() {
+            missing.push(crate::fireexposure::FIRE_CLOSURE.into());
+        }
+        n
+    };
+    if !exempt && placed.is_none() {
+        missing.insert(0, "fire damper".into());
+    }
+    Damper {
+        minutes: need.as_ref().map(|n| n.minutes),
+        d1: need.is_some_and(|n| n.d1),
+        wall,
+        exempt,
+        placed,
+        t,
+    }
+}
+
+/// STN 92 0201-2 5.1.2: small ducts passing without a closure stand
+/// `small_spacing` apart at least; closer ones are told.
+fn small_spacing(model: &Model, pens: &mut [FirePen]) {
+    let Some(gap) = table(model, FIRE_DAMPER)
+        .and_then(|t| fireparams::number(t.cell("small_spacing", "value")))
+        .filter(|g| *g > 0.0)
+    else {
+        return;
+    };
+    let small: Vec<(usize, ElementId, glam::DVec3, f64)> = pens
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.damper.as_ref().is_some_and(|d| d.exempt))
+        .map(|(i, f)| {
+            let c = &f.crossing;
+            (i, c.host, c.at, c.size[0].max(c.size[1]) / 2.0)
+        })
+        .collect();
+    for (k, a) in small.iter().enumerate() {
+        for b in &small[k + 1..] {
+            // edge to edge
+            if a.1 == b.1 && (a.2 - b.2).length() - a.3 - b.3 < gap - 1e-6 {
+                for i in [a.0, b.0] {
+                    let m = format!("5.1.2: < {} m", gap);
+                    if !pens[i].missing.contains(&m) {
+                        pens[i].missing.push(m);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Every penetration of a pipe through a construction between two fire
 /// zones, whatever its size.
 pub fn penetrations(model: &Model) -> Vec<FirePen> {
@@ -474,7 +641,7 @@ pub fn penetrations(model: &Model) -> Vec<FirePen> {
                     if let Some(near) = pick(model, &pk, false) {
                         missing.push(format!("{} {}", near.product, near.rating));
                     } else {
-                        missing.push(FIRE_SEAL_PRODUCT.into());
+                        missing.push(format!("{FIRE_SEAL_PRODUCT}: {group}"));
                     }
                     None
                 }
@@ -483,6 +650,19 @@ pub fn penetrations(model: &Model) -> Vec<FirePen> {
         if !duct && group.is_empty() {
             missing.push(format!("{FIRE_SEAL_PIPE}: {}", p.pipe_type));
         }
+        let damper = duct.then(|| {
+            let (_, thick, _) = construction(model, &c);
+            damper_of(
+                model,
+                p,
+                &c,
+                level,
+                wall,
+                grade,
+                thick / 1000.0,
+                &mut missing,
+            )
+        });
         out.push(FirePen {
             mark: String::new(),
             crossing: c,
@@ -498,9 +678,11 @@ pub fn penetrations(model: &Model) -> Vec<FirePen> {
             config,
             seal,
             duct,
+            damper,
             missing,
         });
     }
+    small_spacing(model, &mut out);
     let elev = |id: ElementId| model.level(id).map_or(0.0, |l| l.elevation);
     out.sort_by(|a, b| {
         elev(a.level)
@@ -547,6 +729,20 @@ pub fn plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<crate::plan::
         if c.through == Through::Slab {
             text.push_str(" (strop)");
         }
+        // a duct: its fire damper (PK) or, for a small one, none
+        match &f.damper {
+            Some(d) if d.exempt => text.push_str(" bez PK (5.1.2)"),
+            Some(d) if d.placed.is_none() => text.push_str(" – chýba PK"),
+            Some(_) => {
+                text = format!("{} PK {}", f.mark, f.required())
+                    + if c.through == Through::Slab {
+                        " (strop)"
+                    } else {
+                        ""
+                    }
+            }
+            None => {}
+        }
         let mut place = at + glam::DVec2::new(r + 1.0 * mm, r + 1.0 * mm);
         while taken
             .iter()
@@ -567,4 +763,51 @@ pub fn plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<crate::plan::
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damper_rating_and_duct_area() {
+        let d = Damper {
+            minutes: Some(45.0),
+            d1: true,
+            wall: true,
+            exempt: false,
+            placed: None,
+            t: 0.5,
+        };
+        assert_eq!(d.rating(), "EI 45 (ve i↔o) S – D1");
+        assert!(d.wanted());
+        let slab = Damper {
+            wall: false,
+            d1: false,
+            ..d.clone()
+        };
+        assert_eq!(slab.rating(), "EI 45 (ho i↔o) S");
+        let none = Damper { minutes: None, ..d };
+        assert_eq!(none.rating(), "");
+        let mut p = creabim_core::mep::Pipe {
+            level: ElementId::new(),
+            system: "VZP".into(),
+            start: glam::DVec3::ZERO,
+            end: glam::DVec3::X,
+            pipe_type: "VZK".into(),
+            nominal_mm: 400.0,
+            outer_mm: 400.0,
+            inner_mm: 400.0,
+            height_mm: Some(200.0),
+            insulation_mm: 0.0,
+            insulation_set: true,
+            mark: None,
+            marks: vec![],
+        };
+        assert!((duct_area(&p) - 0.08).abs() < 1e-9);
+        p.height_mm = None;
+        p.nominal_mm = 200.0;
+        // Ø200: 0,0314 m², within STN 92 0201-2 5.1.2's 0,04 m²
+        assert!((duct_area(&p) - 0.031_415_926).abs() < 1e-6);
+    }
 }

@@ -200,11 +200,20 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
             ]);
             out.circles.push((c, w * 0.25));
         }
+        // STN 73 0872:2025 annex A: a square, its diagonal and a dot
         "klapkaPoz" => {
             boxed(&mut out, 1.35);
             out.segs
                 .push([p(-h * 1.35, -w * 1.35), p(h * 1.35, w * 1.35)]);
-            out.text = Some("PK");
+            let r = w * 0.4;
+            out.fills.push(
+                (0..12)
+                    .map(|i| {
+                        let a = i as f64 / 12.0 * std::f64::consts::TAU;
+                        p(r * a.cos(), r * a.sin())
+                    })
+                    .collect(),
+            );
         }
         "tlmic" => {
             boxed(&mut out, 1.6);
