@@ -116,7 +116,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             act(
                 "fire:check",
                 "Fire safety check",
-                "problem",
+                "flame",
                 "One list of what the model fails in fire safety, what data it lacks and which norm is missing: the fire equipment the decree asks of the kind of building (EPS, fixed extinguishing, voice alarm), fire zones, outer walls, doors and penetrations",
             ),
             Sep,
