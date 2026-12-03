@@ -76,6 +76,8 @@ mod editui;
 mod expvesselui;
 #[path = "extractui.rs"]
 mod extractui;
+#[path = "firecheckui.rs"]
+mod firecheckui;
 #[path = "fireparamsui.rs"]
 mod fireparamsui;
 #[path = "fittingsui.rs"]
@@ -488,6 +490,7 @@ pub struct CreaBimApp {
     auto_valves: Option<creabim_core::autovalves::FillOpts>,
     route_check: Option<routecheckui::RouteCheck>,
     rail_check: Option<railcheckui::RailCheck>,
+    fire_check: Option<firecheckui::FireCheck>,
     norm_tables: Option<normtablesui::NormTables>,
     /// The storm water or fire main calculation shown.
     net_calc: Option<stormfireui::NetCalc>,
@@ -797,6 +800,7 @@ impl CreaBimApp {
             auto_valves: None,
             route_check: None,
             rail_check: None,
+            fire_check: None,
             norm_tables: None,
             sun_open: false,
             gpu: None,
@@ -15039,6 +15043,7 @@ impl eframe::App for CreaBimApp {
         self.auto_valves_window(&ctx);
         self.route_check_window(&ctx);
         self.rail_check_window(&ctx);
+        self.fire_check_window(&ctx);
         self.norm_tables_window(&ctx);
         self.sun_window(&ctx);
         self.earthworks_window(&ctx);

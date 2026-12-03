@@ -2402,15 +2402,31 @@ pub fn note_item(
 
 /// The sizes of the pipes the line from `a` to `b` crosses in the plan
 /// of `level`, in order along it: the pipes drawn in the model (water,
-/// heating, gas…) and the underfloor heating's.
-pub fn crossed_sizes(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec<(f64, String)> {
-    let mut out = crate::heatplan::pipe_crossings(model, level, a, b);
+/// heating, gas…) and the underfloor heating's; with `trade` only that
+/// trade's pipes (George 2026-12-03: "pri podlahovke mi okotovalo aj
+/// vodu", what one trade draws belongs to its drawings alone).
+pub fn crossed_sizes(
+    model: &Model,
+    level: ElementId,
+    a: DVec2,
+    b: DVec2,
+    trade: Option<creabim_core::viewmodes::Trade>,
+) -> Vec<(f64, String)> {
+    use creabim_core::viewmodes::Trade;
+    let mut out = if trade.is_none_or(|t| t == Trade::Heating) {
+        crate::heatplan::pipe_crossings(model, level, a, b)
+    } else {
+        vec![]
+    };
     for e in model.iter() {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
         };
         // the underfloor heating's own pipes are written from its plan
         if p.level != level || p.is_vertical() || creabim_core::mep::is_ufh(e) {
+            continue;
+        }
+        if trade.is_some_and(|t| Trade::of_system(p.kind()) != t) {
             continue;
         }
         if let Some((t, _)) =
@@ -2423,6 +2439,18 @@ pub fn crossed_sizes(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec
     out
 }
 
+/// Whose pipes a size line in `view` writes: one trade's drawing only
+/// its own trade's; the coordination and the other drawings all.
+pub fn label_trade(view: &View) -> Option<creabim_core::viewmodes::Trade> {
+    let services = creabim_core::viewmodes::DisplayMode::of(view)
+        == creabim_core::viewmodes::DisplayMode::Services;
+    if services && !view.coordination {
+        view.trade
+    } else {
+        None
+    }
+}
+
 /// A size line drawn by hand across pipes (George 2026-11-30): the line,
 /// a short slash on each pipe it crosses, and the sizes of those pipes,
 /// each different one once, as they are now.
@@ -2430,7 +2458,7 @@ fn size_line(model: &Model, view: &View, id: ElementId, n: &Note) -> Vec<PlanIte
     let mm = view.scale / 1000.0;
     let (a, b) = (n.across[0], n.across[n.across.len() - 1]);
     let crossed = match view.kind {
-        ViewKind::Plan { level, .. } => crossed_sizes(model, level, a, b),
+        ViewKind::Plan { level, .. } => crossed_sizes(model, level, a, b, label_trade(view)),
         _ => vec![],
     };
     // the line starts at the first pipe it crosses, not before it
@@ -3724,5 +3752,48 @@ mod tests {
         look.shape = TagShape::Auto;
         let round = tag_geometry(anchor, DVec2::ZERO, None, "D01", true, &look, 0.01);
         assert_eq!(round.outline.len(), 24, "openings stay round");
+    }
+
+    #[test]
+    fn a_size_line_in_one_trades_plan_writes_its_pipes_alone() {
+        // George 2026-12-03: "pri podlahovke mi okotovalo aj vodu"
+        use creabim_core::viewmodes::Trade;
+        use creabim_core::{mep::Pipe, Element, Transaction};
+        let mut m = sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let run = |system: &str, x: f64, outer: f64, inner: f64| {
+            Element::new(
+                "Pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: system.into(),
+                    start: DVec3::new(x, 0.0, 0.3),
+                    end: DVec3::new(x, 3.0, 0.3),
+                    pipe_type: "HERZ".into(),
+                    nominal_mm: outer,
+                    outer_mm: outer,
+                    inner_mm: inner,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                }),
+            )
+        };
+        let mut t = Transaction::new("t");
+        for e in [
+            run("UKP", 1.0, 16.0, 12.0),
+            run("SV", 1.2, 26.0, 20.0),
+            run("TV", 1.4, 20.0, 14.0),
+        ] {
+            t = t.insert(e);
+        }
+        t.apply(&mut m).unwrap();
+        let (a, b) = (DVec2::new(0.5, 1.5), DVec2::new(2.0, 1.5));
+        let n = |tr| crossed_sizes(&m, level, a, b, tr).len();
+        assert_eq!(n(None), 3, "the coordination writes every pipe");
+        assert_eq!(n(Some(Trade::Heating)), 1, "the heating plan its own");
+        assert_eq!(n(Some(Trade::Plumbing)), 2, "the plumbing plan water");
     }
 }

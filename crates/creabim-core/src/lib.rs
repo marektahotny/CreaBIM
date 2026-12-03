@@ -23,6 +23,7 @@ pub mod editmesh;
 pub mod electrical;
 pub mod element;
 pub mod fireparams;
+pub mod firesetup;
 pub mod fixture;
 pub mod flashing;
 pub mod floorfinish;
