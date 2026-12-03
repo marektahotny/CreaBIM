@@ -366,6 +366,7 @@ mod tag_tests {
             .model()
             .iter()
             .filter(|e| matches!(&e.kind, ElementKind::Tag(t) if t.host == id))
+            .cloned()
             .collect();
         assert_eq!(tags.len(), 1);
         let ElementKind::Tag(t) = &tags[0].kind else {
@@ -379,6 +380,24 @@ mod tag_tests {
             .items
             .iter()
             .any(|i| matches!(i, PlanItem::Tag { text, .. } if text == "R.Š.1")));
+        // moved off, still no line back to the shaft
+        let mut moved = tags[0].clone();
+        if let ElementKind::Tag(t) = &mut moved.kind {
+            t.offset = glam::DVec2::new(5.0, 3.0);
+        }
+        doc.commit(creabim_core::Transaction::new("m").replace(tags[0].clone(), moved))
+            .unwrap();
+        let d = crate::section::view_drawing(doc.model(), site_id).unwrap();
+        assert!(d.items.iter().any(|i| matches!(i,
+            PlanItem::Tag { text, anchor, at, elbow, .. }
+                if text == "R.Š.1" && anchor == at && elbow.is_none())));
+        // the legend writes it ahead of what it is
+        let rows = crate::serviceslegend::site_objects(doc.model());
+        assert!(
+            rows.iter().any(|r| r.line.starts_with("R.Š. – ")),
+            "{:?}",
+            rows.iter().map(|r| &r.line).collect::<Vec<_>>()
+        );
         // taken off, it stays off
         let tag = tags[0].clone();
         doc.commit(creabim_core::Transaction::new("off").remove_cascade(doc.model(), tag.id))

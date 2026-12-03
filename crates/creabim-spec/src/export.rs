@@ -997,6 +997,7 @@ fn site_element(e: &Element, id: &str, s: &site::Site, ids: &Ids) -> f::SiteElem
             slope,
             pit,
             topsoil,
+            ..
         } => {
             out.kind = if *pit {
                 f::SiteKind::Pit

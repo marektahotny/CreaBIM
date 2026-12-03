@@ -9653,5 +9653,13 @@
  "Sub-base: crushed aggregate 0/32 mm": "Podkladová vrstva: štrkodrva 0/32 mm",
  "Base: crushed aggregate 0/63 mm": "Nosná vrstva: štrkodrva 0/63 mm",
  "Joint fill: sand 0/2 mm": "Škárovací materiál: piesok 0/2 mm",
- "Subgrade: natural soil, compacted": "Základná prírodná pôda: zhutnená zem"
+ "Subgrade: natural soil, compacted": "Základná prírodná pôda: zhutnená zem",
+ "up to the ground": "po terén",
+ "Back-fill under the floor": "Zásyp pod podlahou",
+ "Back-fill outside the house": "Zásyp mimo domu",
+ "Backfill": "Zásypy",
+ "Remove this layer": "Odstrániť túto vrstvu",
+ "A new layer on top; the top layer runs up to the ground": "Nová vrstva navrch; vrchná vrstva siaha po terén",
+ "No back-fill drawn: add a layer.": "Zásyp sa nekreslí: pridajte vrstvu.",
+ "Back-fill layers": "Vrstvy zásypu"
 }

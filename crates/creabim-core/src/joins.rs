@@ -716,24 +716,84 @@ fn continues_past(walls: &[Joinable], me: &Joinable, o: &Joinable, p: DVec2, d_i
     let dir = o.wall.direction();
     let n = d_in.perp();
     let reach = me.wall.thickness.max(o.wall.thickness) * 1.5;
-    let o_side = {
-        let q = if o.wall.start.distance(p) <= o.wall.end.distance(p) {
-            o.wall.start
+    // the side of this wall's line `o` lies on: by its far end, as its
+    // near end may lie on the line itself (a zero's sign is no side)
+    let far = |w: &Wall| {
+        if w.start.distance(p) <= w.end.distance(p) {
+            (w.start, w.end)
         } else {
-            o.wall.end
-        };
-        (q - p).dot(n).signum()
+            (w.end, w.start)
+        }
     };
+    let o_side = (far(o.wall).1 - p).dot(n).signum();
     walls.iter().any(|o2| {
         if o2.id == me.id || o2.id == o.id || o2.wall.level != me.wall.level {
             return false;
         }
+        // on the same line, or a thinner or thicker wall flush with it on
+        // one side (a thin wall carrying on a thick one)
+        let off = (o2.wall.start - o.wall.start).dot(dir.perp()).abs();
         let in_line = dir.perp_dot(o2.wall.direction()).abs() < 0.02
-            && (o2.wall.start - o.wall.start).dot(dir.perp()).abs() < 0.05;
-        in_line
-            && [o2.wall.start, o2.wall.end]
-                .iter()
-                .any(|q2| q2.distance(p) < reach && (*q2 - p).dot(n).signum() != o_side)
+            && (off < 0.05 || flush(off, o.wall.thickness, o2.wall.thickness));
+        let (q2, f2) = far(o2.wall);
+        in_line && q2.distance(p) < reach && (f2 - p).dot(n).signum() != o_side
+    })
+}
+
+/// Are two parallel walls `t1` and `t2` thick, their centrelines `off`
+/// apart, flush on one side: one face of each on one line?
+fn flush(off: f64, t1: f64, t2: f64) -> bool {
+    (off - (t1 - t2).abs() / 2.0).abs() < 0.005
+}
+
+/// A wall parallel to `me` that carries its run on from its end `p`
+/// (arriving along `d_in`), stepped across off its line by less than
+/// their widths, while `o` meets the two at the step: Some(true) when
+/// `me` is the thicker (it runs through `o`), Some(false) when the other
+/// is (`me` stops at `o`'s face). As thick: the one drawn first runs
+/// through.
+fn steps_on(
+    walls: &[Joinable],
+    me: &Joinable,
+    o: &Joinable,
+    p: DVec2,
+    d_in: DVec2,
+) -> Option<bool> {
+    let n = d_in.perp();
+    // `o` crosses the run, it doesn't carry it on
+    if d_in.perp_dot(o.wall.direction()).abs() < 0.3 {
+        return None;
+    }
+    let t = me.wall.thickness;
+    let mine = walls.iter().position(|w| w.id == me.id)?;
+    walls.iter().enumerate().find_map(|(j, o2)| {
+        if o2.id == me.id || o2.id == o.id || o2.wall.level != me.wall.level {
+            return None;
+        }
+        let d2 = o2.wall.direction();
+        if d_in.perp_dot(d2).abs() > 0.02 {
+            return None;
+        }
+        let t2 = o2.wall.thickness;
+        // its end near this one's, leading on the way this one went
+        let (q2, other) = if o2.wall.start.distance(p) <= o2.wall.end.distance(p) {
+            (o2.wall.start, o2.wall.end)
+        } else {
+            (o2.wall.end, o2.wall.start)
+        };
+        let across = (q2 - p).dot(n).abs();
+        let along = (q2 - p).dot(d_in);
+        let reach = t.max(t2).max(o.wall.thickness);
+        let leads_on = (other - q2).dot(d_in) > 0.0;
+        let stepped = across > 0.05 && flush(across, t, t2);
+        if !(leads_on && stepped && along.abs() <= reach) {
+            return None;
+        }
+        Some(if (t - t2).abs() > 1e-9 {
+            t > t2
+        } else {
+            mine < j
+        })
     })
 }
 
@@ -927,8 +987,21 @@ fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, 
                     // at a T, so it stops at their face rather than mitre
                     // against one of them (MU23: a slanted end, artifacts)
                     let tee_run = rule.is_none() && continues_past(walls, me, o, p, d_in);
-                    if tee_run {
-                        let ext = butt(p, d_in, t, q, *d_out, t_o, false).map(|(l, r)| (l, r, 0.0));
+                    // this wall carrying on as a thinner or thicker one
+                    // stepped off its line (George 2026-12-03: a thin wall
+                    // on a thick one, flush one side, a wall meeting at the
+                    // step): the thicker runs through the one met, the
+                    // thinner stops at its face, so no mitre slants across
+                    // the step
+                    let stepped = if rule.is_none() && !tee_run {
+                        steps_on(walls, me, o, p, d_in)
+                    } else {
+                        None
+                    };
+                    if tee_run || stepped.is_some() {
+                        let through = stepped.unwrap_or(false);
+                        let ext =
+                            butt(p, d_in, t, q, *d_out, t_o, through).map(|(l, r)| (l, r, 0.0));
                         if let Some((left, right, core)) = ext {
                             let (l, r) = if local_left > 0.0 {
                                 (left, right)
@@ -2148,5 +2221,78 @@ mod short_thick_wall {
         assert_eq!(j[&u].end, [0.0, 0.0]);
         // its foot mitres with the wall it stands on
         assert!(j[&u].start[0].abs() > 0.4 || j[&u].start[1].abs() > 0.4);
+    }
+}
+#[cfg(test)]
+mod stepped {
+    use super::*;
+    use crate::{Element, Level, Transaction};
+
+    /// Each wall's footprint, its corners rounded to a millimetre.
+    fn footprints(walls: &[(DVec2, DVec2, f64)]) -> Vec<Vec<(i64, i64)>> {
+        let mut doc = crate::Document::new();
+        let level = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut tx = Transaction::new("s").insert(level);
+        let mut ids = vec![];
+        for (a, b, t) in walls {
+            let e = Element::new("W", ElementKind::Wall(Wall::new(lid, *a, *b, *t, 3.0)));
+            ids.push(e.id);
+            tx = tx.insert(e);
+        }
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let j = wall_joins(m);
+        ids.iter()
+            .map(|id| {
+                let ElementKind::Wall(w) = &m.get(*id).unwrap().kind else {
+                    unreachable!()
+                };
+                let mut f: Vec<(i64, i64)> = j[id]
+                    .footprint(w)
+                    .iter()
+                    .map(|p| ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64))
+                    .collect();
+                f.sort();
+                f
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_thin_wall_on_a_thick_one_meets_the_wall_at_the_step_square() {
+        // George 2026-12-03: a 500 wall, a 150 wall carrying it on flush
+        // on its left, a 450 wall meeting both at the step: the thick one
+        // runs through to the far face, the thin one starts there, the
+        // third butts the thick one; nothing slants
+        let v = DVec2::new;
+        for thin_from in [v(0.075, 0.0), v(0.075, 0.225)] {
+            let f = footprints(&[
+                (v(0.25, -3.0), v(0.25, 0.0), 0.5),
+                (v(0.25, 0.0), v(3.0, 0.0), 0.45),
+                (thin_from, v(0.075, 3.0), 0.15),
+            ]);
+            assert_eq!(
+                f[0],
+                vec![(0, -3000), (0, 225), (500, -3000), (500, 225)],
+                "{f:?}"
+            );
+            assert_eq!(
+                f[1],
+                vec![(500, -225), (500, 225), (3000, -225), (3000, 225)],
+                "{f:?}"
+            );
+            assert_eq!(
+                f[2],
+                vec![(0, 225), (0, 3000), (150, 225), (150, 3000)],
+                "{f:?}"
+            );
+        }
     }
 }

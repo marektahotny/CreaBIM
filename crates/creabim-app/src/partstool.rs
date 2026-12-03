@@ -1171,6 +1171,100 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
     label
 }
 
+/// A pit's back-fill layers, from the bottom up: each its material from
+/// the project's library and its thickness, the last up to the ground
+/// (George 2026-12-03). True when changed.
+fn fill_rows(
+    ui: &mut egui::Ui,
+    model: &Model,
+    title: &str,
+    salt: &str,
+    layers: &mut Vec<creabim_core::site::FillLayer>,
+) -> bool {
+    let materials: Vec<(ElementId, String)> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+        .map(|e| (e.id, crate::i18n::tr(&e.name)))
+        .collect();
+    let mut changed = false;
+    crate::props::section(ui, title);
+    let mut remove = None;
+    let n = layers.len();
+    for (i, l) in layers.iter_mut().enumerate() {
+        let last = i + 1 == n;
+        crate::props::row(ui, &format!("{}.", i + 1), |ui| {
+            crate::props::flow(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let shown = l
+                    .material
+                    .and_then(|c| materials.iter().find(|m| m.0 == c))
+                    .map_or_else(|| crate::i18n::tr("Back-fill"), |m| m.1.clone());
+                egui::ComboBox::from_id_salt((salt, i))
+                    .icon(crate::props::combo_icon)
+                    .selected_text(shown)
+                    .width((ui.available_width() - 96.0).max(60.0))
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        changed |= ui
+                            .selectable_value(&mut l.material, None, crate::i18n::tr("Back-fill"))
+                            .changed();
+                        for (id, n) in &materials {
+                            changed |= ui
+                                .selectable_value(&mut l.material, Some(*id), n.as_str())
+                                .changed();
+                        }
+                    });
+                if last {
+                    ui.label(crate::i18n::tr("up to the ground"));
+                } else if ui
+                    .add_sized(
+                        [64.0, ui.spacing().interact_size.y],
+                        crate::units::drag(&mut l.thickness),
+                    )
+                    .on_hover_text(crate::i18n::t("Thickness"))
+                    .changed()
+                {
+                    l.thickness = l.thickness.clamp(0.01, 20.0);
+                    changed = true;
+                }
+                if crate::props::icon_button(ui, "x", "Remove this layer").clicked() {
+                    remove = Some(i);
+                }
+            })
+        });
+    }
+    if let Some(i) = remove {
+        layers.remove(i);
+        changed = true;
+    }
+    if crate::props::action(
+        ui,
+        "Back-fill layers",
+        "Add",
+        "A new layer on top; the top layer runs up to the ground",
+        true,
+    )
+    .clicked()
+    {
+        // the one below the new top keeps a thickness
+        if let Some(l) = layers.last_mut() {
+            if l.thickness <= 0.0 {
+                l.thickness = 0.3;
+            }
+        }
+        let material = layers.last().and_then(|l| l.material);
+        layers.push(creabim_core::site::FillLayer {
+            material,
+            thickness: 0.0,
+        });
+        changed = true;
+    }
+    if layers.is_empty() {
+        weak(ui, crate::i18n::tr("No back-fill drawn: add a layer."));
+    }
+    changed
+}
+
 fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
     let mut label = "";
     let base = creabim_core::members::elevation(model, s.level);
@@ -1417,6 +1511,8 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             slope,
             pit,
             topsoil,
+            fill,
+            fill_under,
             ..
         } => {
             crate::props::row(ui, "Kind", |ui| {
@@ -1467,6 +1563,20 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                     "The ground levelled at its height, sloping to the ground round it: cut where it was higher, filled where lower. The terrain follows it."
                 }),
             );
+            if *pit {
+                if fill_rows(ui, model, "Back-fill outside the house", "fill_out", fill) {
+                    label = "Back-fill";
+                }
+                if fill_rows(
+                    ui,
+                    model,
+                    "Back-fill under the floor",
+                    "fill_under",
+                    fill_under,
+                ) {
+                    label = "Back-fill";
+                }
+            }
         }
         SiteForm::Plant {
             position,
