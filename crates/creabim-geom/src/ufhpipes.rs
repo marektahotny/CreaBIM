@@ -124,6 +124,11 @@ fn lay_now(model: &Model) -> Vec<Element> {
         let rooms: HashMap<ElementId, &floorheat::RoomDesign> =
             design.rooms.iter().map(|r| (r.id, r)).collect();
         let mut counts: HashMap<(ElementId, usize, bool, bool), usize> = HashMap::new();
+        // the radiators' pipes laid so far on this storey, by supply: the
+        // radiators on one outlet share their way from the manifold, laid
+        // once, the next one's going on from where it turns off (a tee;
+        // George 2026-12-03: two pipes lay one on the other)
+        let mut shared: Vec<(bool, DVec3, DVec3)> = vec![];
         let all = heatplan::runs(model, level);
         for run in all.iter() {
             if run.pts.len() < 2 {
@@ -221,8 +226,32 @@ fn lay_now(model: &Model) -> Vec<Element> {
             *n += 1;
             let what = if run.supply { "prívod" } else { "spiatočka" };
             let system = if run.supply { "UKP" } else { "UKS" };
+            // its pieces, what another radiator's pipe lies on already
+            // left out; the last (up to the radiator, its valve on it) flagged
             let segs = path.len() - 1;
-            for (k, w) in path.windows(2).enumerate() {
+            let mut pieces: Vec<([DVec3; 2], bool)> = vec![];
+            for (j, w) in path.windows(2).enumerate() {
+                let last = j + 1 == segs;
+                if !run.radiator {
+                    pieces.push(([w[0], w[1]], last));
+                    continue;
+                }
+                let on: Vec<(DVec3, DVec3)> = shared
+                    .iter()
+                    .filter(|(s, _, _)| *s == run.supply)
+                    .map(|(_, a, b)| (*a, *b))
+                    .collect();
+                for (a, b) in uncovered(w[0], w[1], &on) {
+                    pieces.push(([a, b], last));
+                }
+            }
+            if run.radiator {
+                for w in path.windows(2) {
+                    shared.push((run.supply, w[0], w[1]));
+                }
+            }
+            for (k, (w, last)) in pieces.iter().enumerate() {
+                let last = *last;
                 let key = format!(
                     "{UFH_SOURCE}/{}/{}/{}/{}/{piece}/{k}",
                     run.owner.0,
@@ -252,7 +281,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
                 let pe = element(&key, name, ElementKind::Pipe(pipe));
                 // at a radiator: its thermostatic valve on the supply and
                 // the lockshield on the return, on the riser up to it
-                if run.radiator && k + 1 == segs && path.len() >= 3 {
+                if run.radiator && last && path.len() >= 3 {
                     let kind = if run.supply {
                         "termostaticky"
                     } else {
@@ -279,6 +308,42 @@ fn lay_now(model: &Model) -> Vec<Element> {
                 out.push(pe);
             }
         }
+    }
+    out
+}
+
+/// What of the pipe from `a` to `b` none of `laid` lies along: the
+/// pieces left, in order from `a`, none shorter than a millimetre.
+fn uncovered(a: DVec3, b: DVec3, laid: &[(DVec3, DVec3)]) -> Vec<(DVec3, DVec3)> {
+    const ON: f64 = 1e-3;
+    let run = b - a;
+    let len = run.length();
+    if len < ON {
+        return vec![];
+    }
+    let dir = run / len;
+    let off = |p: DVec3| (p - a - dir * (p - a).dot(dir)).length();
+    // the stretches of the pipe the laid ones cover, along it in metres
+    let mut cover: Vec<(f64, f64)> = laid
+        .iter()
+        .filter(|(p, q)| off(*p) <= ON && off(*q) <= ON)
+        .map(|(p, q)| {
+            let (s, t) = ((*p - a).dot(dir), (*q - a).dot(dir));
+            (s.min(t).max(0.0), s.max(t).min(len))
+        })
+        .filter(|(s, t)| t - s > ON)
+        .collect();
+    cover.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out = vec![];
+    let mut from = 0.0;
+    for (s, t) in cover {
+        if s - from > ON {
+            out.push((a + dir * from, a + dir * s));
+        }
+        from = f64::max(from, t);
+    }
+    if len - from > ON {
+        out.push((if from == 0.0 { a } else { a + dir * from }, b));
     }
     out
 }
@@ -481,6 +546,28 @@ mod tests {
         doc.commit(tx).unwrap();
         let s = strays(doc.model(), &[laid]);
         assert!(s.contains(&cut_id) && !s.contains(&own_id));
+    }
+
+    #[test]
+    fn a_pipe_lying_on_another_keeps_only_what_goes_on_from_it() {
+        let v = |x: f64, y: f64| DVec3::new(x, y, -0.1);
+        // the first radiator's way along y 8,784 to x 9,682
+        let laid = [
+            (v(6.005, 8.784), v(9.682, 8.784)),
+            (v(6.005, 6.935), v(6.005, 8.784)),
+        ];
+        // the second's along the same way, then on to x 8,95 only: wholly on it
+        assert!(uncovered(v(6.005, 6.935), v(6.005, 8.784), &laid).is_empty());
+        assert!(uncovered(v(6.005, 8.784), v(8.95, 8.784), &laid).is_empty());
+        // a way that goes on past the laid one keeps the rest
+        let rest = uncovered(v(6.005, 8.784), v(10.5, 8.784), &laid);
+        assert_eq!(rest.len(), 1);
+        assert!(
+            rest[0].0.distance(v(9.682, 8.784)) < 1e-9 && rest[0].1.distance(v(10.5, 8.784)) < 1e-9
+        );
+        // one beside it (the return, 25 mm off) is not on it
+        let ret = uncovered(v(5.98, 6.935), v(5.98, 8.834), &laid);
+        assert_eq!(ret.len(), 1);
     }
 
     #[test]

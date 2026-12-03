@@ -643,7 +643,7 @@ pub fn pipe_text(p: &Pipe) -> String {
         }
     };
     // an insulated pipe with an `i` after its size (George 2026-11-26)
-    let i = if p.insulation_mm > 0.0 { "i" } else { "" };
+    let i = if p.insulation() > 0.0 { "i" } else { "" };
     let size = format!(
         "{}x{}{i}",
         n(p.outer_mm),
@@ -671,11 +671,11 @@ pub fn pipe_text(p: &Pipe) -> String {
                     None => format!("OS {z:.0} NP"),
                 });
             }
-            if p.insulation_mm > 0.0 {
+            if p.insulation() > 0.0 {
                 lines.push(format!(
                     "{} {} mm",
                     creabim_core::words::tr("insulation"),
-                    n(p.insulation_mm)
+                    n(p.insulation())
                 ));
             }
             lines.join("\n")
@@ -699,7 +699,7 @@ pub fn pipe_text(p: &Pipe) -> String {
         // plans write it: "16x2,0", "17x2,0iz" (George 2026-11-29)
         K::HeatingSupply | K::HeatingReturn => {
             let c = |v: f64| n(v).replace('.', ",");
-            let iz = if p.insulation_mm > 0.0 { "iz" } else { "" };
+            let iz = if p.insulation() > 0.0 { "iz" } else { "" };
             format!(
                 "{}x{:.1}{iz}",
                 c(p.outer_mm),
@@ -1967,6 +1967,8 @@ mod tests {
             p.start = DVec3::new(1.0, y, 0.0);
             p.end = DVec3::new(4.0, y, 0.0);
             (p.outer_mm, p.inner_mm, p.nominal_mm) = (outer, inner, outer);
+            // bare: none picked
+            p.insulation_set = true;
             Element::new("Pipe", ElementKind::Pipe(p))
         };
         let mut riser = pipe(level, None);
@@ -1997,11 +1999,19 @@ mod tests {
             unreachable!()
         };
         assert_eq!(pipe_text(p), "C 20x2.8");
+        // insulation by its system writes the `i` too (George 2026-12-03:
+        // SV with "podľa systému" was labelled bare)
+        let mut auto = p.clone();
+        (auto.insulation_mm, auto.insulation_set) = (0.0, false);
+        assert_eq!(pipe_text(&auto), "C 20x2.8i");
         // heating: its size, "iz" when insulated (George 2026-11-29)
         let mut h = p.clone();
         h.system = "UKP".into();
         (h.outer_mm, h.inner_mm, h.insulation_mm) = (16.0, 12.0, 0.0);
         assert_eq!(pipe_text(&h), "16x2,0");
+        h.insulation_set = false;
+        assert_eq!(pipe_text(&h), "16x2,0iz");
+        h.insulation_set = true;
         (h.outer_mm, h.inner_mm, h.insulation_mm) = (17.0, 13.0, 9.0);
         assert_eq!(pipe_text(&h), "17x2,0iz");
         let mut doc = creabim_core::Document::from_model(m);

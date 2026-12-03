@@ -163,17 +163,25 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
         heating_rows(model, &mut rows);
     }
     let listed = rows.len();
-    Schedule {
-        category: ScheduleCategory::PipeList,
-        columns: columns("System"),
-        rows,
-        totals: vec![
+    // the heating's list mixes the drawn pipes with the underfloor
+    // heating's, insulation and pieces: a sum of the drawn pipes alone
+    // read as one of the insulation (George 2026-12-03)
+    let totals = if heating {
+        vec![]
+    } else {
+        vec![
             tr("Total"),
             String::new(),
             String::new(),
             metres(total),
             "m".into(),
-        ],
+        ]
+    };
+    Schedule {
+        category: ScheduleCategory::PipeList,
+        columns: columns("System"),
+        rows,
+        totals,
         listed,
         above_totals: vec![],
     }
@@ -264,9 +272,35 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
         } else {
             format!("{} ({})", t.name, t.code)
         };
+        // the thickest made still under what the vyhláška asks: both
+        // written (George 2026-12-03: 42 × 25 where 30 mm is asked)
+        let size = if t.enough {
+            format!("{} mm", t.wall_mm)
+        } else {
+            format!("{} mm < {:.0} mm", t.wall_mm, t.least_mm)
+        };
         match tubes.iter_mut().find(|x| x.0 == label) {
             Some(x) => x.2 += p.length(),
-            None => tubes.push((label, format!("{} mm", t.wall_mm), p.length(), e.id)),
+            None => tubes.push((label, size, p.length(), e.id)),
+        }
+    }
+    // the underfloor heating's bill: its insulation tubes (on the pipes
+    // to the radiators, transit pipes) go with the others under
+    // Insulation (George 2026-12-03), the rest under its own heading
+    let bill = floorheat::model_bill(model);
+    let is_tube = |item: &str| {
+        let up = item.to_uppercase();
+        up.starts_with("TUBOLIT") || up.starts_with("ARMACELL") || up.starts_with("MIRELON")
+    };
+    for l in bill.iter().filter(|l| is_tube(&l.item) && l.unit != "pcs") {
+        let label = if l.code.is_empty() {
+            l.item.clone()
+        } else {
+            format!("{} ({})", l.item, l.code)
+        };
+        match tubes.iter_mut().find(|x| x.0 == label) {
+            Some(x) => x.2 += l.quantity,
+            None => tubes.push((label, l.size.clone(), l.quantity, l.id)),
         }
     }
     for (name, size, len, id) in tubes {
@@ -290,6 +324,11 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
         {
             continue;
         }
+        // a manifold is in the underfloor heating's bill with its cabinet
+        // (George 2026-12-03: it was listed twice)
+        if !bill.is_empty() && family.is_some_and(fixture::is_manifold) {
+            continue;
+        }
         let name = tr(&e.name);
         match objects.iter_mut().find(|x| x.0 == name) {
             Some(x) => x.1 += 1,
@@ -311,7 +350,10 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
     }
     // the underfloor heating as designed
     let ufh = tr("Underfloor heating");
-    for l in floorheat::model_bill(model) {
+    for l in bill
+        .into_iter()
+        .filter(|l| !(is_tube(&l.item) && l.unit != "pcs"))
+    {
         let name = if l.code.is_empty() {
             l.item
         } else {
