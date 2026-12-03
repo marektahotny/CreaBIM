@@ -1524,7 +1524,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             .filter(|(p, _)| polygon::contains(&outline, *p))
             .map(|m| m.1)
             .sum();
-        row.members = (members / row.area).max(0.0);
+        row.members = (members / row.area).max(0.0) + 0.0; // never -0,00
         let per_m2 = Load {
             g: row.gk + row.members + row.roofing,
             q: Some(0.0),
