@@ -545,11 +545,16 @@ pub fn networks(model: &Model) -> Vec<creabim_core::utility::UtilityLine> {
     use creabim_core::utility::{NetKind, NetState};
     let mut out: Vec<creabim_core::utility::UtilityLine> = vec![];
     for e in model.iter() {
-        if let ElementKind::Sketch(sk) = &e.kind {
-            if let Some(n) = &sk.net {
-                if !out.contains(n) {
-                    out.push(n.clone());
-                }
+        // a network sketched, or the pipes laid in the ground the site
+        // plan draws as one (the proposed water service pipe)
+        let n = match &e.kind {
+            ElementKind::Sketch(sk) => sk.net.clone(),
+            ElementKind::Pipe(_) => crate::netlines::ground_net(model, e.id),
+            _ => None,
+        };
+        if let Some(n) = n {
+            if !out.contains(&n) {
+                out.push(n);
             }
         }
     }
@@ -625,6 +630,11 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     let of = |t: Trade| !site && trade.is_none_or(|x| x == t);
     let mut systems = systems(model);
     systems.retain(|(s, _)| trade.is_none_or(|t| t.shows(s.kind)));
+    // the site plan draws no pipes of the house, only the networks
+    // (George 2026-12-03)
+    if site {
+        systems.clear();
+    }
     if !systems.is_empty() {
         text(
             &mut items,
@@ -2046,6 +2056,63 @@ mod tests {
             .items
             .iter()
             .any(|i| matches!(i, PlanItem::Shade { rgb, .. } if *rgb == sewer)));
+    }
+
+    #[test]
+    fn the_site_legend_lists_the_pipes_in_the_ground_not_the_houses() {
+        use creabim_core::utility::{NetKind, NetState};
+        let mut m = Model::new();
+        let le = Element::new(
+            "L",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = le.id;
+        let mut tx = Transaction::new("p").insert(le);
+        for (system, ty) in [("TV", "HERZ"), ("SV", "PE100V")] {
+            tx = tx.insert(Element::new(
+                "Pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: system.into(),
+                    start: DVec3::ZERO,
+                    end: DVec3::new(20.0, 0.0, 0.0),
+                    pipe_type: ty.into(),
+                    nominal_mm: 25.0,
+                    outer_mm: 25.0,
+                    inner_mm: 20.4,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                }),
+            ));
+        }
+        let mut v = creabim_core::View::schedule(creabim_core::ScheduleCategory::ServicesLegend);
+        v.site_legend = true;
+        let ve = Element::new("Site legend", ElementKind::View(v));
+        let vid = ve.id;
+        tx.insert(ve).apply(&mut m).unwrap();
+        let nets = networks(&m);
+        assert_eq!(nets.len(), 1, "{nets:?}");
+        assert_eq!(
+            (nets[0].kind, nets[0].state),
+            (NetKind::Water, NetState::Proposed)
+        );
+        let d = drawing(vid, "Legend", &m);
+        let texts: Vec<String> = d
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                PlanItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(!texts.iter().any(|t| t == "PIPES"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "UTILITY NETWORKS"), "{texts:?}");
     }
 
     #[test]

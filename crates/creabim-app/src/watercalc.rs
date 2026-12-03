@@ -31,15 +31,15 @@ pub fn calculate(model: &Model, outside: &[OutsideBuilding]) -> Vec<SystemCalc> 
     let s = creabim_services::waternorm::settings(model);
     // hot water first: the cold water before the heater carries what it
     // draws, at the pressure it needs there
-    let mut hot = net::build(model, "TV", &s).map(|mut n| {
+    let hot = net::build(model, "TV", &s).map(|mut n| {
         let result = creabim_services::water(&s, &mut n.net, SystemKind::HotWater, true, None);
         (n, result)
     });
     let cold = net::build(model, "SV", &s).map(|mut n| {
         let open_site = servicecalc::open_site_pipes(model, &n);
         servicecalc::attach(&mut n, &s, outside);
-        if let Some((h, r)) = &mut hot {
-            net::link_heaters(&mut n, h, r.required_pa, s.water.by_connector);
+        if let Some((_, r)) = &hot {
+            net::link_heaters(&mut n, r.root_flow_ls, r.required_pa);
         }
         let result = creabim_services::water(&s, &mut n.net, SystemKind::ColdWater, true, None);
         let service = servicecalc::summary(model, &mut n);
@@ -393,7 +393,9 @@ fn velocity_cell(
     }
     if !l.norm {
         tip.push_str("\n");
-        tip.push_str(&t("STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used"));
+        tip.push_str(&t(
+            "STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used",
+        ));
     }
     row.cell(|ui| {
         let colour = if over_max {

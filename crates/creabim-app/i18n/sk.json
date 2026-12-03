@@ -9620,5 +9620,15 @@
  "The electrical bill of materials to price it: devices by kind and type, cables by cross-section with their length, breakers and RCDs": "Výkaz materiálu ELI na rozpočet: prístroje podľa druhu a typu, káble podľa prierezu s dĺžkou, ističe a prúdové chrániče",
  "{v} m/s is over the highest velocity {max} m/s (STN 73 6655, table 4, pipes in other rooms). Choose a bigger size.": "{v} m/s je nad najvyššou rýchlosťou {max} m/s (STN 73 6655, tab. 4, potrubie v ostatných priestoroch). Zväčšite dimenziu.",
  "{v} m/s is over the recommended velocity {rec} m/s (STN 73 6655, table 4, pipes in other rooms; at most {max} m/s). It may be heard: a bigger size is quieter.": "{v} m/s je nad odporúčanou rýchlosťou {rec} m/s (STN 73 6655, tab. 4, potrubie v ostatných priestoroch; najviac {max} m/s). Prúdenie môže byť počuť, väčšia dimenzia je tichšia.",
- "In rooms that need a low noise level: recommended {rec} m/s, at most {max} m/s.": "V priestoroch so zvýšenými požiadavkami na hladinu hluku: odporúčaná {rec} m/s, najviac {max} m/s."
+ "In rooms that need a low noise level: recommended {rec} m/s, at most {max} m/s.": "V priestoroch so zvýšenými požiadavkami na hladinu hluku: odporúčaná {rec} m/s, najviac {max} m/s.",
+ "Concrete pole of a low voltage line 9/6": "Betónový stĺp NN vedenia 9/6",
+ "Prestressed concrete pole 9/6 of a low voltage overhead line (SSE standard 2.19.01-04.2015, table 1): 9.0 m long, 1.6 m in the ground, 7.4 m above it, Ø 220 mm at the top and Ø 349 mm at the foot, conical with a ring section, PE cap": "Predpätý betónový stĺp 9/6 vonkajšieho vedenia NN (technická štandardizácia SSE 2.19.01-04.2015, tab. 1): dĺžka 9,0 m, v zemi 1,6 m, nad terénom 7,4 m, Ø 220 mm na vrchole a Ø 349 mm na päte, kónický medzikruhový prierez, PE čiapočka",
+ "Concrete pole of a low voltage line 10,5/6": "Betónový stĺp NN vedenia 10,5/6",
+ "Prestressed concrete pole 10,5/6 of a low voltage overhead line (SSE standard 2.19.01-04.2015, table 1): 10.5 m long, 1.8 m in the ground, 8.7 m above it, Ø 220 mm at the top and Ø 370 mm at the foot, conical with a ring section, PE cap": "Predpätý betónový stĺp 10,5/6 vonkajšieho vedenia NN (technická štandardizácia SSE 2.19.01-04.2015, tab. 1): dĺžka 10,5 m, v zemi 1,8 m, nad terénom 8,7 m, Ø 220 mm na vrchole a Ø 370 mm na päte, kónický medzikruhový prierez, PE čiapočka",
+ "Proposed concrete pole of the low voltage line": "Navrhovaný betónový stĺp vedenia NN",
+ "Existing concrete pole of the low voltage line": "Jestvujúci betónový stĺp vedenia NN",
+ "Own text size": "Vlastná veľkosť textu",
+ "Its letters this high on paper; off, its text style's": "Výška písma na výkrese; vypnuté = podľa štýlu textu",
+ "Tag text size": "Veľkosť textu označenia",
+ "Site object abbreviations": "Skratky objektov na pozemku"
 }

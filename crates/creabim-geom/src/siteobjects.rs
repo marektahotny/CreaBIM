@@ -116,6 +116,107 @@ pub fn drawings_of(model: &Model, e: &Element) -> Vec<ElementId> {
         .collect()
 }
 
+/// The abbreviation the site plans write by the site object `e` (VŠ,
+/// RŠ), if its type has one.
+pub fn abbreviation(model: &Model, e: &Element) -> Option<&'static str> {
+    if !is_site_object(model, e) {
+        return None;
+    }
+    creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .and_then(creabim_core::catalogue::site::abbreviation)
+}
+
+/// What the site plans write by the site object `e`: its abbreviation,
+/// numbered among its kind where they are (R.Š.1, R.Š.2 in the order
+/// they were placed).
+pub fn abbreviation_text(model: &Model, e: &Element) -> Option<String> {
+    let a = abbreviation(model, e)?;
+    if !creabim_core::catalogue::site::numbered(a) {
+        return Some(a.to_string());
+    }
+    let n = model
+        .iter()
+        .filter(|x| abbreviation(model, x) == Some(a))
+        .position(|x| x.id == e.id)
+        .map_or(1, |i| i + 1);
+    Some(format!("{a}{n}"))
+}
+
+/// The tags writing each site object's abbreviation in the site plans it
+/// is drawn in, for those not tagged yet (George 2026-12-03: "keď sú
+/// osadzané do situácie, treba aby bola písomná skratka"): beside it, on
+/// an opaque background, moved, sized and its background switched off
+/// as any tag. Each object is tagged once; a tag taken off stays off.
+pub fn tag_abbreviations(model: &Model) -> creabim_core::Transaction {
+    let mut tx = creabim_core::Transaction::new("Site object abbreviations");
+    let sites: Vec<ElementId> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::View(v)
+                if matches!(v.kind, ViewKind::Plan { .. }) && v.graphics.range.is_site() =>
+            {
+                Some(e.id)
+            }
+            _ => None,
+        })
+        .collect();
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        if o.site_tagged || abbreviation(model, e).is_none() {
+            continue;
+        }
+        let views: Vec<ElementId> = sites
+            .iter()
+            .copied()
+            .filter(|v| shown(model, e, *v))
+            .collect();
+        if views.is_empty() {
+            continue;
+        }
+        // beside its plan symbol, to the right
+        let half = creabim_core::objects::type_of(model, e)
+            .map(|t| {
+                let (lo, hi) = t.bounds();
+                (hi.x - lo.x).max(hi.y - lo.y) / 2.0
+            })
+            .unwrap_or(0.5);
+        for v in views {
+            let tagged = model
+                .iter()
+                .any(|t| matches!(&t.kind, ElementKind::Tag(t) if t.view == v && t.host == e.id));
+            if tagged {
+                continue;
+            }
+            let mut t = creabim_core::Tag::new(v, e.id, glam::DVec2::new(half + 0.6, 0.0));
+            t.back = true;
+            tx = tx.insert(Element::new("Tag", ElementKind::Tag(t)));
+        }
+        let mut after = e.clone();
+        if let ElementKind::Object(o) = &mut after.kind {
+            o.site_tagged = true;
+        }
+        tx = tx.replace(e.clone(), after);
+    }
+    tx
+}
+
+/// What an edit adds: the abbreviations of the site objects it placed.
+pub fn settle(model: &Model, tx: &creabim_core::Transaction) -> creabim_core::Transaction {
+    use creabim_core::Op;
+    let placed = tx.ops.iter().any(|op| match op {
+        Op::Insert(e) => matches!(e.kind, ElementKind::Object(_)),
+        Op::Replace { after, .. } => matches!(after.kind, ElementKind::Object(_)),
+        Op::Remove(_) => false,
+    });
+    if !placed {
+        return creabim_core::Transaction::new("Site object abbreviations");
+    }
+    tag_abbreviations(model)
+}
+
 /// The plan drawn as `view`: what its own level's plan or its view from
 /// above made of the site objects taken out, and each one chosen for it
 /// drawn by its plan symbol, over the map and the terrain (a shaft lies
@@ -226,5 +327,62 @@ mod tests {
         assert_eq!(d.len(), 4);
         assert!((d[0][1].x - 2.0).abs() < 1e-9);
         assert!((d[1][0].x - 3.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+    use creabim_core::Document;
+
+    #[test]
+    fn a_site_object_placed_in_a_site_plan_gets_its_abbreviation_once() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        // a site plan: from above, the footprint
+        let mut v = creabim_core::View::plan(level);
+        v.graphics.range.from_above = true;
+        v.graphics.range.footprint = true;
+        // as George's site plan: no furniture, doors or windows
+        v.hidden
+            .categories
+            .push(creabim_core::visibility::Category::Objects);
+        let site = Element::new("Situácia", ElementKind::View(v));
+        let site_id = site.id;
+        doc.commit(creabim_core::Transaction::new("site").insert(site))
+            .unwrap();
+        let shaft = creabim_core::catalogue::starter("starter/site-tegra-425").unwrap();
+        let (tx, id) = creabim_core::objects::place(
+            doc.model(),
+            &shaft,
+            level,
+            glam::DVec2::new(20.0, 2.0),
+            0.0,
+        );
+        doc.commit(tx).unwrap();
+        let tx = tag_abbreviations(doc.model());
+        doc.commit(tx).unwrap();
+        let tags: Vec<_> = doc
+            .model()
+            .iter()
+            .filter(|e| matches!(&e.kind, ElementKind::Tag(t) if t.host == id))
+            .collect();
+        assert_eq!(tags.len(), 1);
+        let ElementKind::Tag(t) = &tags[0].kind else {
+            unreachable!()
+        };
+        assert!(t.view == site_id && t.back);
+        assert_eq!(crate::annotate::tag_text(doc.model(), id).0, "R.Š.1");
+        // drawn in the site plan, though it hides the objects
+        let d = crate::section::view_drawing(doc.model(), site_id).unwrap();
+        assert!(d
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Tag { text, .. } if text == "R.Š.1")));
+        // taken off, it stays off
+        let tag = tags[0].clone();
+        doc.commit(creabim_core::Transaction::new("off").remove_cascade(doc.model(), tag.id))
+            .unwrap();
+        assert!(tag_abbreviations(doc.model()).ops.is_empty());
     }
 }

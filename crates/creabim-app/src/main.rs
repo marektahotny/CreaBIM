@@ -77,11 +77,26 @@ fn app_icon() -> std::sync::Arc<eframe::egui::IconData> {
     std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
 }
 
+/// What every edit adds last: the underfloor heating's pipes in step,
+/// the abbreviations of the site objects it placed.
+fn settle(
+    model: &creabim_core::Model,
+    tx: &creabim_core::Transaction,
+) -> creabim_core::Transaction {
+    let mut out = creabim_geom::ufhpipes::settle(model, tx);
+    // the heating's pipes are no site objects: the tags see the model
+    // as the edit left it
+    let site = creabim_geom::siteobjects::settle(model, tx);
+    out.ops.extend(site.ops);
+    out
+}
+
 fn main() -> eframe::Result {
     // the window's thread answers first on a busy machine
     creabim_geom::prio::ui();
     // every edit keeps the underfloor heating's own pipes in step
-    creabim_core::document::set_settler(creabim_geom::ufhpipes::settle);
+    // and tags a site object's abbreviation in the site plans
+    creabim_core::document::set_settler(settle);
     // a crash says why in the activity log, with where it happened (MU39:
     // one closed the app with nothing to go on)
     let before = std::panic::take_hook();

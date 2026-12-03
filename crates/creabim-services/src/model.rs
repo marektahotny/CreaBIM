@@ -420,28 +420,16 @@ fn heater_inlets(model: &Model) -> Vec<DVec3> {
     out
 }
 
-/// Hands each water heater's inlet in cold water network `cold` what
-/// hot water network `hot` draws: its outlets (STN 73 6655, 5.1.2 with
-/// table 1 note b: Q_A counts for the cold and the hot design flow, so
-/// a pipe before the heater carries both) and `hot_required_pa`, the
-/// pressure the hot water needs at the heater's outlet.
-pub fn link_heaters(cold: &mut ModelNetwork, hot: &mut ModelNetwork, hot_required_pa: f64, by_connector: bool) {
-    if cold.heater_inlets.is_empty() || hot.net.nodes.is_empty() {
-        return;
-    }
-    crate::water::accumulate_fixtures(&mut hot.net, by_connector);
-    let r = hot.net.root().clone();
+/// Hands each water heater's inlet in cold water network `cold` the
+/// hot water's design flow `hot_flow_ls` and `hot_required_pa`, the
+/// pressure the hot water needs at the heater's outlet. STN 73 6655,
+/// 5.1.3: the design flow is found for cold and hot water apart; before
+/// the cold water's branch to the heater they are not added, the pipe
+/// takes the larger of the two.
+pub fn link_heaters(cold: &mut ModelNetwork, hot_flow_ls: f64, hot_required_pa: f64) {
     for &i in &cold.heater_inlets {
         let n = &mut cold.net.nodes[i];
-        n.sum_lu = r.sum_lu;
-        n.max_lu = r.max_lu;
-        n.sum_qa = r.sum_qa;
-        n.max_qa = r.max_qa;
-        n.sum_qa_stn_sq = r.sum_qa_stn_sq;
-        n.sum_qa_phi = r.sum_qa_phi;
-        n.max_qa_stn = r.max_qa_stn;
-        n.stn_kinds = r.stn_kinds.clone();
-        n.fixture_count = r.fixture_count;
+        n.linked_flow_ls = hot_flow_ls;
         n.leaf_required_pa = hot_required_pa;
     }
 }
@@ -755,12 +743,25 @@ mod tests {
         let hr = crate::water(&s, &mut h.net, crate::SystemKind::HotWater, true, None);
         assert!(hr.root_flow_ls > 0.0);
         let mut m = m;
-        link_heaters(&mut m, &mut h, hr.required_pa, s.water.by_connector);
+        let alone = {
+            let mut c = m.clone();
+            crate::water(&s, &mut c.net, crate::SystemKind::ColdWater, true, None).root_flow_ls
+        };
+        link_heaters(&mut m, hr.root_flow_ls, hr.required_pa);
         let cr = crate::water(&s, &mut m.net, crate::SystemKind::ColdWater, true, None);
         let inlet = m.net.nodes[m.heater_inlets[0]].parent.unwrap();
         let q = m.net.nodes[inlet].flow_ls;
-        assert!((q - hr.root_flow_ls).abs() < 1e-9, "{q} {}", hr.root_flow_ls);
-        assert!(cr.root_flow_ls >= q);
+        assert!(
+            (q - hr.root_flow_ls).abs() < 1e-9,
+            "{q} {}",
+            hr.root_flow_ls
+        );
+        // before the branch to the heater the larger, not the sum
+        assert!(
+            (cr.root_flow_ls - alone.max(q)).abs() < 1e-9,
+            "{} {alone} {q}",
+            cr.root_flow_ls
+        );
         assert!(cr.required_pa > hr.required_pa);
     }
 

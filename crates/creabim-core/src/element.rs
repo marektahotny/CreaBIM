@@ -1111,6 +1111,10 @@ pub struct Tag {
     /// Its texts cover what is drawn under them (George 2026-11-28).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
+    /// Its letters' height on paper, mm, over its style's (George
+    /// 2026-12-03: a site object's abbreviation sized on its own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
 }
 
 impl Tag {
@@ -1131,6 +1135,7 @@ impl Tag {
             ufh: false,
             ufh_loop: None,
             back: false,
+            size: None,
         }
     }
 }

@@ -81,7 +81,7 @@ pub enum Note {
 }
 
 /// Sum each node's fixtures up the tree.
-pub(crate) fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
+fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
     for i in net.post_order() {
         let n = &net.nodes[i];
         if n.children.is_empty() {
@@ -115,6 +115,11 @@ pub(crate) fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
             .iter()
             .map(|c| net.nodes[*c].clone_sums())
             .collect();
+        let linked = n
+            .children
+            .iter()
+            .map(|&c| net.nodes[c].linked_flow_ls)
+            .fold(0.0, f64::max);
         let mut kinds = vec![];
         for c in &n.children {
             for k in &net.nodes[*c].stn_kinds {
@@ -133,6 +138,7 @@ pub(crate) fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
         n.min_nominal_mm = max(|k| k.min_nominal);
         n.fixture_count = kids.iter().map(|k| k.count).sum();
         n.stn_kinds = kinds;
+        n.linked_flow_ls = linked;
     }
 }
 
@@ -398,7 +404,8 @@ pub fn run(
             peak_flow::stn(w.building, &n.stn_kinds, w.flushers)
         } else {
             peak_flow::compute(w.method, w.building, sums, &w.lu_table)
-        };
+        }
+        .max(n.linked_flow_ls);
     }
     r.root_flow_ls = net.root().flow_ls;
     if net.root().fixture_count == 0 && !all.iter().any(|&i| net.nodes[i].is_linked_equipment) {
