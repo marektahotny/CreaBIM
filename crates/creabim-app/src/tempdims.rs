@@ -32,6 +32,10 @@ pub enum How {
     /// A wall's own length (A4-7): typing it moves its `end` (else its
     /// start), the end nearer the middle of the view.
     Length { end: bool },
+    /// A site area's or earthwork's own size across `n` (+X or +Y): typing
+    /// it moves its side furthest along `n` (George 2026-12-03: "a
+    /// vnutorne rozmery").
+    Extent { n: DVec2 },
 }
 
 /// One temporary dimension, in the plan's drawing.
@@ -699,6 +703,32 @@ pub fn find(
                     reach,
                 });
             }
+            // a paved area or an earthwork: its own width and length
+            if matches!(e.kind, ElementKind::Site(_)) {
+                const OFF: f64 = 0.6;
+                out.push(TempDim {
+                    owner: id,
+                    other: None,
+                    a: DVec2::new(lo.x, hi.y + OFF),
+                    b: DVec2::new(hi.x, hi.y + OFF),
+                    value: hi.x - lo.x,
+                    how: How::Extent { n: DVec2::X },
+                    held: None,
+                    to: "its width".into(),
+                    reach: None,
+                });
+                out.push(TempDim {
+                    owner: id,
+                    other: None,
+                    a: DVec2::new(lo.x - OFF, lo.y),
+                    b: DVec2::new(lo.x - OFF, hi.y),
+                    value: hi.y - lo.y,
+                    how: How::Extent { n: DVec2::Y },
+                    held: None,
+                    to: "its length".into(),
+                    reach: None,
+                });
+            }
             out
         }
     }
@@ -708,7 +738,7 @@ pub fn find(
 /// status bar's message; else why it can't.
 pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, String), String> {
     // 0 sets it flush against what it measures to; a length must be more
-    if value < 0.0 || (value == 0.0 && matches!(d.how, How::Length { .. })) {
+    if value < 0.0 || (value == 0.0 && matches!(d.how, How::Length { .. } | How::Extent { .. })) {
         return Err(if value < 0.0 {
             "Type a distance of zero or more.".into()
         } else {
@@ -762,6 +792,34 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
             for (o, now) in orig.into_iter().zip(out) {
                 tx = tx.replace(o, now);
             }
+        }
+        How::Extent { n } => {
+            // the points on its far side along `n` move out
+            let ElementKind::Site(site) = &e.kind else {
+                return Err("It is not a site area.".into());
+            };
+            let far = site
+                .boundary()
+                .ok_or("It has no outline.")?
+                .iter()
+                .map(|p| p.dot(n))
+                .fold(f64::MIN, f64::max);
+            let mut now = e.clone();
+            if let ElementKind::Site(s) = &mut now.kind {
+                use creabim_core::site::SiteForm;
+                let pts: Option<&mut Vec<DVec2>> = match &mut s.form {
+                    SiteForm::Area { boundary, .. } | SiteForm::Earthwork { boundary, .. } => {
+                        Some(boundary)
+                    }
+                    _ => None,
+                };
+                for p in pts.into_iter().flatten() {
+                    if (p.dot(n) - far).abs() < 1e-6 {
+                        *p += n * delta;
+                    }
+                }
+            }
+            tx = tx.replace(e.clone(), now);
         }
         How::Along { start_side } => {
             let ElementKind::Opening(o) = &e.kind else {
@@ -2200,6 +2258,25 @@ mod core_tests {
         let again = find(doc.model(), lid, aid, DVec2::ZERO, WallRef::CoreFace, None);
         let up = again.iter().find(|d| d.other == Some(fid)).unwrap();
         assert!((up.value - 10.0).abs() < 1e-9, "{}", up.value);
+        // its own width and length, typed
+        let w = again
+            .iter()
+            .find(|d| matches!(d.how, How::Extent { n } if n.x > 0.5))
+            .unwrap();
+        assert!((w.value - 2.5).abs() < 1e-9);
+        let (tx, _) = set(doc.model(), w, 3.0).unwrap();
+        doc.commit(tx).unwrap();
+        let now = find(doc.model(), lid, aid, DVec2::ZERO, WallRef::CoreFace, None);
+        let w = now
+            .iter()
+            .find(|d| matches!(d.how, How::Extent { n } if n.x > 0.5))
+            .unwrap();
+        assert!((w.value - 3.0).abs() < 1e-9);
+        let l = now
+            .iter()
+            .find(|d| matches!(d.how, How::Extent { n } if n.y > 0.5))
+            .unwrap();
+        assert!((l.value - 5.0).abs() < 1e-9);
         // while one is drawn: from the pointer to the house
         let d = from_house(doc.model(), lid, DVec2::new(3.0, -5.0), WallRef::CoreFace);
         assert!(d.iter().any(|(a, b)| (b.y - a.y) > 4.0));
