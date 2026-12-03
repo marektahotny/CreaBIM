@@ -112,7 +112,7 @@ impl CreaBimApp {
                         };
                         sheet::show(ui, "earthworks.taken", &cols, taken.len(), 300.0, |row, i| {
                             let Taken { id, area, cut, fill, backfill, .. } = &taken[i];
-                            let name = model.get(*id).map_or(String::new(), |e| e.name.clone());
+                            let name = model.get(*id).map_or(String::new(), |e| crate::i18n::tr(&e.name));
                             row.cell(|ui| {
                                 if ui.link(name).clicked() {
                                     select = Some(*id);

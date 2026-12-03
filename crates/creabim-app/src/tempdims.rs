@@ -709,8 +709,10 @@ pub fn find(
                 out.push(TempDim {
                     owner: id,
                     other: None,
-                    a: DVec2::new(lo.x, hi.y + OFF),
-                    b: DVec2::new(hi.x, hi.y + OFF),
+                    // under it: the house's dimension often runs up from
+                    // its top side's middle
+                    a: DVec2::new(lo.x, lo.y - OFF),
+                    b: DVec2::new(hi.x, lo.y - OFF),
                     value: hi.x - lo.x,
                     how: How::Extent { n: DVec2::X },
                     held: None,

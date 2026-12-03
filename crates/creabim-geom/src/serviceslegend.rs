@@ -299,9 +299,15 @@ pub fn site_objects(model: &Model) -> Vec<SiteRow> {
             continue;
         }
         seen.push((key, o.existing));
+        // its abbreviation in the plan ahead of what it is (George
+        // 2026-12-03: "tie oznacenia ako V.Š. chcem aj v legende")
+        let line = match crate::siteobjects::abbreviation(model, e) {
+            Some(a) => format!("{a} – {}", tr(line)),
+            None => tr(line),
+        };
         out.push(SiteRow {
             symbol: t.plan_symbol(),
-            line: tr(line),
+            line,
             rgb: crate::siteobjects::network(model, e).map(|k| k.rgb()),
             weight: crate::siteobjects::weight(e),
         });
