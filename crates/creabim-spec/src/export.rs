@@ -1127,6 +1127,7 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::SteelList => f::ScheduleCategory::SteelList,
                 core::ScheduleCategory::KariList => f::ScheduleCategory::KariList,
                 core::ScheduleCategory::FloorBuildUps => f::ScheduleCategory::FloorBuildUps,
+                core::ScheduleCategory::LoadList => f::ScheduleCategory::LoadList,
             });
         }
     }

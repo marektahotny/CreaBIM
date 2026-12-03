@@ -897,6 +897,7 @@ What a schedule lists.
 - `"steel_list"`
 - `"kari_list"`
 - `"floor_build_ups"`
+- `"load_list"`
 
 ### Callout
 

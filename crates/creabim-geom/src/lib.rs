@@ -75,6 +75,7 @@ pub mod sitetables;
 pub mod slice;
 pub mod stairmarks;
 pub mod stairsteps;
+pub mod statics;
 pub mod structural;
 pub mod summary;
 pub mod takeoff;

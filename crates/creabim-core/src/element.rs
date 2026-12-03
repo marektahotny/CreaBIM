@@ -2542,6 +2542,10 @@ pub struct View {
     /// opening of the outer walls and its separation distance.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fire_distances: bool,
+    /// A statics plan showing the load areas of the slabs and the roof:
+    /// which part of each goes to which wall or beam (George 2026-12-03).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub load_areas: bool,
     /// A plan seen looking up from the cut (a reflected ceiling plan): the
     /// ceilings over the level and what hangs from them, with walls cut but
     /// without the furniture and floors below.
@@ -2976,10 +2980,14 @@ pub enum ScheduleCategory {
     /// heating (skladba podlahy), drawn as sections with their layers
     /// numbered, for the heating drawing.
     FloorBuildUps,
+    /// The list of loads of the statics (výkaz zaťažení): each wall,
+    /// beam, lintel and footing with its characteristic loads by case and
+    /// the design value once the norm's factors are in.
+    LoadList,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 37] = [
+    pub const ALL: [ScheduleCategory; 38] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3017,6 +3025,7 @@ impl ScheduleCategory {
         ScheduleCategory::SteelList,
         ScheduleCategory::KariList,
         ScheduleCategory::FloorBuildUps,
+        ScheduleCategory::LoadList,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -3059,6 +3068,7 @@ impl ScheduleCategory {
             ScheduleCategory::SteelList => return "Steel list".into(),
             ScheduleCategory::KariList => return "KARI mesh list".into(),
             ScheduleCategory::FloorBuildUps => return "Floor build-up".into(),
+            ScheduleCategory::LoadList => return "List of loads".into(),
         };
         format!("{one} Schedule")
     }
@@ -3110,6 +3120,7 @@ impl ScheduleCategory {
             ScheduleCategory::SteelList => "Steel list",
             ScheduleCategory::KariList => "KARI mesh list",
             ScheduleCategory::FloorBuildUps => "Floor build-up",
+            ScheduleCategory::LoadList => "List of loads",
         }
     }
 
@@ -3185,6 +3196,7 @@ impl View {
             room_colours: false,
             fire_zones: false,
             fire_distances: false,
+            load_areas: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3235,6 +3247,7 @@ impl View {
             room_colours: false,
             fire_zones: false,
             fire_distances: false,
+            load_areas: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3282,6 +3295,7 @@ impl View {
             room_colours: false,
             fire_zones: false,
             fire_distances: false,
+            load_areas: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3330,6 +3344,7 @@ impl View {
             room_colours: false,
             fire_zones: false,
             fire_distances: false,
+            load_areas: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3383,6 +3398,7 @@ impl View {
             room_colours: false,
             fire_zones: false,
             fire_distances: false,
+            load_areas: false,
             ceiling_plan: parent.ceiling_plan,
             graphics: parent.graphics.clone(),
             callout: Some(Callout::new(parent_id, a, b)),

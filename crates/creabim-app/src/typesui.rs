@@ -782,6 +782,7 @@ impl CreaBimApp {
                     || self.floor_heat_action(head, arg)
                     || self.radiators_action(head, arg)
                     || self.exp_vessel_action(head, arg)
+                    || self.statics_action(head, arg)
                     || self.cooling_action(head, arg)
                     || self.air_balance_action(head, arg)
                     || self.ducts_action(head, arg)

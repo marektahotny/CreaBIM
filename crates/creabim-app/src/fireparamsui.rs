@@ -56,6 +56,33 @@ fn title(t: &ParamTable) -> String {
         "fire_seal_config" => crate::i18n::t("Fire seal pipe end configuration").to_string(),
         "fire_seal_cover" => crate::i18n::t("Fire seal configuration cover").to_string(),
         "fire_damper" => crate::i18n::t("Fire dampers of ducts").to_string(),
+        "stat_combination" => {
+            crate::i18n::t("Statics: partial factors γ and the combination").to_string()
+        }
+        "stat_psi" => crate::i18n::t("Statics: combination factors ψ").to_string(),
+        "stat_imposed" => crate::i18n::t("Statics: imposed loads by category").to_string(),
+        "stat_partitions" => crate::i18n::t("Statics: movable partitions").to_string(),
+        "stat_snow_shape" => crate::i18n::t("Statics: snow shape coefficient μ1").to_string(),
+        "stat_snow_exposure" => {
+            crate::i18n::t("Statics: snow exposure Ce and thermal Ct").to_string()
+        }
+        "stat_wind_terrain" => crate::i18n::t("Statics: terrain categories (wind)").to_string(),
+        "stat_wind_basic" => crate::i18n::t("Statics: wind factors").to_string(),
+        "stat_timber" => crate::i18n::t("Statics: strength classes of timber").to_string(),
+        "stat_timber_kmod" => crate::i18n::t("Statics: kmod of timber").to_string(),
+        "stat_timber_gamma" => crate::i18n::t("Statics: γM of timber").to_string(),
+        "stat_timber_kdef" => crate::i18n::t("Statics: kdef of timber").to_string(),
+        "stat_timber_deflection" => {
+            crate::i18n::t("Statics: deflection limits of timber").to_string()
+        }
+        "stat_timber_duration" => crate::i18n::t("Statics: load-duration classes").to_string(),
+        "stat_concrete" => crate::i18n::t("Statics: concrete classes").to_string(),
+        "stat_concrete_gamma" => crate::i18n::t("Statics: γc, γs, αcc, αct").to_string(),
+        "stat_rebar" => crate::i18n::t("Statics: reinforcing steel").to_string(),
+        "stat_concrete_cover" => crate::i18n::t("Statics: concrete cover").to_string(),
+        "snow_zones" => crate::i18n::t("Snow zones (CSS 01/2026)").to_string(),
+        "wind_zones" => crate::i18n::t("Wind zones (CSS 01/2026)").to_string(),
+        "roof_loads" => crate::i18n::t("Roof loads and weights (CSS 01/2026)").to_string(),
         fireparams::CLIMATE_SITES => crate::i18n::t("Localities").to_string(),
         fireparams::SUMMER_MAX => crate::i18n::t("Summer outdoor temperatures").to_string(),
         fireparams::RAIN_INTENSITY => crate::i18n::t("Rain intensity").to_string(),

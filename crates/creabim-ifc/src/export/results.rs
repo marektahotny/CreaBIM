@@ -91,6 +91,9 @@ fn measure(v: &CalcValue) -> Option<Prop> {
         Unit::V => "IFCELECTRICVOLTAGEMEASURE",
         Unit::Pct => "IFCRATIOMEASURE",
         Unit::Wm2 => "IFCHEATFLUXDENSITYMEASURE",
+        Unit::KN => "IFCFORCEMEASURE",
+        Unit::KNm => "IFCLINEARFORCEMEASURE",
+        Unit::KNm2 => "IFCPLANARFORCEMEASURE",
         Unit::DbA => "IFCSOUNDPRESSURELEVELMEASURE",
         Unit::None | Unit::PaM | Unit::PerH => "IFCREAL",
     };

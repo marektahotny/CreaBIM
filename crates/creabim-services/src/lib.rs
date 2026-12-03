@@ -55,6 +55,7 @@ pub mod servicecheck;
 pub mod servicepart;
 pub mod settings;
 mod sizing;
+pub mod statics;
 pub mod storm;
 pub mod thermcheck;
 pub mod thermfield;

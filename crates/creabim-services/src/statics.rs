@@ -1,0 +1,2252 @@
+//! Statics prepared ahead of the Eurocodes (George 2026-12-03: "zatiaľ
+//! nemám kúpené normy, takže nejakú prípravu by som potreboval na
+//! jednotlivé nástroje spraviť, ktoré sa potom doplnia presnými výpočtami
+//! z noriem").
+//!
+//! What is here needs no norm: the self-weight of each build-up from its
+//! layers' densities, the snow on the ground from the roofers' rules (CSS
+//! Pokrývačské pravidlá 01/2026, taken by George 2026-11-27), and the way
+//! the loads run down the building: each point of a floor slab or a roof
+//! to its nearest support (the 45° envelope of the textbooks for a
+//! rectangle), each wall's load onto the wall or footing under it, the
+//! load over each opening onto its lintel. The values are characteristic,
+//! by load case.
+//!
+//! What the norms give is read from the project's norm tables
+//! ([`TABLES`]), whose values George types from the standards when he has
+//! them: γ and ψ (STN EN 1990), the imposed loads by category (STN EN
+//! 1991-1-1), μ, Ce and Ct for snow on a roof (STN EN 1991-1-3), the
+//! materials' strengths (STN EN 338, STN EN 1992-1-1)… An empty cell is
+//! "doplní sa z normy": whatever needs it is left out and says so, never
+//! guessed.
+
+use creabim_core::assembly;
+use creabim_core::fireparams::{self, ParamTable};
+use creabim_core::framing;
+use creabim_core::masonry;
+use creabim_core::members::RoofShape;
+use creabim_core::polygon;
+use creabim_core::results::{CalcValue as V, ResultSet, Unit};
+use creabim_core::{ElementId, ElementKind, Model};
+use glam::DVec2;
+use serde::{Deserialize, Serialize};
+
+/// Standard gravity, m/s²: kg/m³ to N/m³.
+pub const GRAVITY: f64 = 9.81;
+
+// ----------------------------------------------------------- norm tables
+
+/// STN EN 1990 (NA) partial factors and the combination expression.
+pub const T_COMBINATION: &str = "stat_combination";
+/// STN EN 1990 tab. A1.1 (NA): ψ0, ψ1, ψ2 by action.
+pub const T_PSI: &str = "stat_psi";
+/// STN EN 1991-1-1 tab. 6.1/6.2 (NA): imposed loads by category.
+pub const T_IMPOSED: &str = "stat_imposed";
+/// STN EN 1991-1-1 6.3.1.2(8): movable partitions as an imposed load.
+pub const T_PARTITIONS: &str = "stat_partitions";
+/// STN EN 1991-1-3 tab. 5.2: μ1 by the roof's pitch.
+pub const T_SNOW_SHAPE: &str = "stat_snow_shape";
+/// STN EN 1991-1-3 tab. 5.1, 5.2(8): Ce and Ct.
+pub const T_SNOW_EXPOSURE: &str = "stat_snow_exposure";
+/// STN EN 1991-1-4 tab. 4.1 (NA): terrain categories.
+pub const T_WIND_TERRAIN: &str = "stat_wind_terrain";
+/// STN EN 1991-1-4 4.2 (NA): cdir, cseason, air density.
+pub const T_WIND_BASIC: &str = "stat_wind_basic";
+/// STN EN 338 tab. 1: softwood strength classes.
+pub const T_TIMBER: &str = "stat_timber";
+/// STN EN 1995-1-1 tab. 3.1: kmod.
+pub const T_TIMBER_KMOD: &str = "stat_timber_kmod";
+/// STN EN 1995-1-1 tab. 2.3 (NA): γM.
+pub const T_TIMBER_GAMMA: &str = "stat_timber_gamma";
+/// STN EN 1995-1-1 tab. 3.2: kdef.
+pub const T_TIMBER_KDEF: &str = "stat_timber_kdef";
+/// STN EN 1995-1-1 tab. 7.2 (NA): deflection limits as span divisors.
+pub const T_TIMBER_DEFLECTION: &str = "stat_timber_deflection";
+/// STN EN 1995-1-1 tab. 2.2 (NA): load-duration class of each action.
+pub const T_TIMBER_DURATION: &str = "stat_timber_duration";
+/// STN EN 1992-1-1 tab. 3.1: concrete classes.
+pub const T_CONCRETE: &str = "stat_concrete";
+/// STN EN 1992-1-1 2.4.2.4, 3.1.6 (NA): γc, γs, αcc, αct.
+pub const T_CONCRETE_GAMMA: &str = "stat_concrete_gamma";
+/// STN EN 1992-1-1 3.2, annex C: reinforcing steel.
+pub const T_REBAR: &str = "stat_rebar";
+/// STN EN 1992-1-1 4.4.1 (NA): concrete cover by exposure class.
+pub const T_CONCRETE_COVER: &str = "stat_concrete_cover";
+
+/// The roofers' rules George took for snow and wind (CSS 01/2026).
+pub const T_SNOW_ZONES: &str = "snow_zones";
+pub const T_WIND_ZONES: &str = "wind_zones";
+pub const T_ROOF_LOADS: &str = "roof_loads";
+
+/// Every table the statics reads.
+pub const TABLES: [&str; 21] = [
+    T_COMBINATION,
+    T_PSI,
+    T_IMPOSED,
+    T_PARTITIONS,
+    T_SNOW_SHAPE,
+    T_SNOW_EXPOSURE,
+    T_WIND_TERRAIN,
+    T_WIND_BASIC,
+    T_TIMBER,
+    T_TIMBER_KMOD,
+    T_TIMBER_GAMMA,
+    T_TIMBER_KDEF,
+    T_TIMBER_DEFLECTION,
+    T_TIMBER_DURATION,
+    T_CONCRETE,
+    T_CONCRETE_GAMMA,
+    T_REBAR,
+    T_CONCRETE_COVER,
+    T_SNOW_ZONES,
+    T_WIND_ZONES,
+    T_ROOF_LOADS,
+];
+
+/// The tables to fill from the norms, with their rows' keys and every
+/// value empty: the file George fills in (pbs/statika-parametre.tsv).
+/// The keys name the norm's symbols and categories; nothing here is a
+/// value of a norm.
+pub fn template() -> Vec<ParamTable> {
+    fn t(id: &str, norm: &str, columns: &[&str], keys: &[(&str, &str)]) -> ParamTable {
+        let rows = keys
+            .iter()
+            .map(|(k, text)| {
+                let mut r = vec![String::new(); columns.len()];
+                r[0] = k.to_string();
+                if let Some(i) = columns.iter().position(|c| *c == "text") {
+                    r[i] = text.to_string();
+                }
+                r
+            })
+            .collect();
+        ParamTable {
+            id: id.into(),
+            norm: norm.into(),
+            edition: String::new(),
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+            rows,
+            changed: vec![],
+        }
+    }
+    let classes: Vec<(&str, &str)> = [
+        "C14", "C16", "C18", "C20", "C22", "C24", "C27", "C30", "C35", "C40", "C45", "C50",
+    ]
+    .iter()
+    .map(|c| (*c, ""))
+    .collect();
+    let concrete: Vec<(&str, &str)> = [
+        "C12/15", "C16/20", "C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60",
+    ]
+    .iter()
+    .map(|c| (*c, ""))
+    .collect();
+    vec![
+        t(
+            T_COMBINATION,
+            "STN EN 1990 + NA, tab. A1.2(B)",
+            &["key", "value", "text"],
+            &[
+                ("gamma_G_sup", "γG,sup stále zaťaženie nepriaznivé"),
+                ("gamma_G_inf", "γG,inf stále zaťaženie priaznivé"),
+                ("gamma_Q", "γQ premenné zaťaženie"),
+                ("xi", "ξ redukčný súčiniteľ pre 6.10b"),
+                ("expression", "výraz kombinácie: 6.10 alebo 6.10ab"),
+            ],
+        ),
+        t(
+            T_PSI,
+            "STN EN 1990 + NA, tab. A1.1",
+            &["key", "psi0", "psi1", "psi2", "text"],
+            &[
+                ("A", "kategória A obytné plochy"),
+                ("B", "kategória B kancelárske plochy"),
+                ("C", "kategória C zhromažďovacie plochy"),
+                ("D", "kategória D obchodné plochy"),
+                ("E", "kategória E skladovacie plochy"),
+                ("F", "kategória F dopravné plochy, vozidlo ≤ 30 kN"),
+                ("G", "kategória G dopravné plochy, 30–160 kN"),
+                ("H", "kategória H strechy"),
+                ("snow_up_to_1000", "sneh, nadmorská výška ≤ 1000 m"),
+                ("snow_above_1000", "sneh, nadmorská výška > 1000 m"),
+                ("wind", "vietor"),
+                ("temperature", "teplota (nie pri požiari)"),
+            ],
+        ),
+        t(
+            T_IMPOSED,
+            "STN EN 1991-1-1 + NA, tab. 6.1, 6.2",
+            &["key", "qk", "Qk", "psi", "text"],
+            &[
+                ("A_floor", "A stropy obytných budov"),
+                ("A_stairs", "A schodiská"),
+                ("A_balcony", "A balkóny"),
+                ("B", "B kancelárske plochy"),
+                ("C1", "C1 plochy so stolmi"),
+                ("C2", "C2 plochy s pevnými sedadlami"),
+                ("C3", "C3 plochy bez prekážok pohybu osôb"),
+                ("C4", "C4 plochy pre telesné cvičenie"),
+                ("C5", "C5 plochy pre veľké zhromaždenia"),
+                ("D1", "D1 maloobchod"),
+                ("D2", "D2 obchodné domy"),
+                ("E1", "E1 sklady"),
+            ],
+        ),
+        t(
+            T_PARTITIONS,
+            "STN EN 1991-1-1 + NA, 6.3.1.2(8)",
+            &["key", "up_to", "qk", "text"],
+            &[
+                ("1", "do vlastnej tiaže priečky [kN/m] → qk [kN/m²]"),
+                ("2", ""),
+                ("3", ""),
+            ],
+        ),
+        t(
+            T_SNOW_SHAPE,
+            "STN EN 1991-1-3 + NA, tab. 5.2",
+            &[
+                "key",
+                "alpha_from",
+                "alpha_to",
+                "mu1_from",
+                "mu1_to",
+                "text",
+            ],
+            &[
+                (
+                    "1",
+                    "sklon od – do [°], μ1 na začiatku a na konci intervalu",
+                ),
+                ("2", ""),
+                ("3", ""),
+            ],
+        ),
+        t(
+            T_SNOW_EXPOSURE,
+            "STN EN 1991-1-3 + NA, tab. 5.1, 5.2(8)",
+            &["key", "value", "text"],
+            &[
+                ("Ce_normal", "Ce normálna krajina"),
+                ("Ce_windswept", "Ce krajina vystavená vetru"),
+                ("Ce_sheltered", "Ce chránená krajina"),
+                ("Ct", "Ct tepelný súčiniteľ"),
+            ],
+        ),
+        t(
+            T_WIND_TERRAIN,
+            "STN EN 1991-1-4 + NA, tab. 4.1",
+            &["key", "z0", "zmin", "text"],
+            &[
+                ("0", "kategória terénu 0"),
+                ("I", "kategória terénu I"),
+                ("II", "kategória terénu II"),
+                ("III", "kategória terénu III"),
+                ("IV", "kategória terénu IV"),
+            ],
+        ),
+        t(
+            T_WIND_BASIC,
+            "STN EN 1991-1-4 + NA, 4.2, 4.5",
+            &["key", "value", "text"],
+            &[
+                ("cdir", "súčiniteľ smeru vetra"),
+                ("cseason", "súčiniteľ ročného obdobia"),
+                ("rho_air", "hustota vzduchu [kg/m³]"),
+                ("co", "súčiniteľ orografie"),
+            ],
+        ),
+        t(
+            T_TIMBER,
+            "STN EN 338, tab. 1",
+            &[
+                "key", "fm_k", "ft0_k", "ft90_k", "fc0_k", "fc90_k", "fv_k", "E0_mean", "E0_05",
+                "E90_mean", "G_mean", "rho_k", "rho_mean",
+            ],
+            &classes,
+        ),
+        t(
+            T_TIMBER_KMOD,
+            "STN EN 1995-1-1, tab. 3.1",
+            &[
+                "key",
+                "permanent",
+                "long",
+                "medium",
+                "short",
+                "instantaneous",
+                "text",
+            ],
+            &[
+                ("solid_1", "rastlé drevo, trieda prostredia 1"),
+                ("solid_2", "rastlé drevo, trieda prostredia 2"),
+                ("solid_3", "rastlé drevo, trieda prostredia 3"),
+                ("glulam_1", "lepené lamelové drevo, trieda prostredia 1"),
+                ("glulam_2", "lepené lamelové drevo, trieda prostredia 2"),
+                ("glulam_3", "lepené lamelové drevo, trieda prostredia 3"),
+            ],
+        ),
+        t(
+            T_TIMBER_GAMMA,
+            "STN EN 1995-1-1 + NA, tab. 2.3",
+            &["key", "value", "text"],
+            &[
+                ("solid", "γM rastlé drevo"),
+                ("glulam", "γM lepené lamelové drevo"),
+                ("connections", "γM spoje"),
+            ],
+        ),
+        t(
+            T_TIMBER_KDEF,
+            "STN EN 1995-1-1, tab. 3.2",
+            &["key", "value", "text"],
+            &[
+                ("solid_1", "kdef rastlé drevo, trieda prostredia 1"),
+                ("solid_2", "kdef rastlé drevo, trieda prostredia 2"),
+                ("solid_3", "kdef rastlé drevo, trieda prostredia 3"),
+            ],
+        ),
+        t(
+            T_TIMBER_DEFLECTION,
+            "STN EN 1995-1-1 + NA, tab. 7.2",
+            &["key", "w_inst", "w_net_fin", "w_fin", "text"],
+            &[
+                ("beam", "nosník na dvoch podperách: l / hodnota"),
+                ("cantilever", "konzola: l / hodnota"),
+            ],
+        ),
+        t(
+            T_TIMBER_DURATION,
+            "STN EN 1995-1-1 + NA, tab. 2.2",
+            &["key", "class", "text"],
+            &[
+                (
+                    "G",
+                    "stále zaťaženie: permanent / long / medium / short / instantaneous",
+                ),
+                ("Q", "úžitkové zaťaženie"),
+                ("S", "sneh"),
+                ("W", "vietor"),
+            ],
+        ),
+        t(
+            T_CONCRETE,
+            "STN EN 1992-1-1, tab. 3.1",
+            &["key", "fck", "fck_cube", "fcm", "fctm", "Ecm", "text"],
+            &concrete,
+        ),
+        t(
+            T_CONCRETE_GAMMA,
+            "STN EN 1992-1-1 + NA, 2.4.2.4, 3.1.6",
+            &["key", "value", "text"],
+            &[
+                ("gamma_c", "γc betón"),
+                ("gamma_s", "γs betonárska výstuž"),
+                ("alpha_cc", "αcc"),
+                ("alpha_ct", "αct"),
+            ],
+        ),
+        t(
+            T_REBAR,
+            "STN EN 1992-1-1, 3.2, príloha C",
+            &["key", "fyk", "Es", "text"],
+            &[("B500B", "")],
+        ),
+        t(
+            T_CONCRETE_COVER,
+            "STN EN 1992-1-1 + NA, tab. 4.4N",
+            &["key", "cmin_dur", "delta_c_dev", "text"],
+            &[("XC1", ""), ("XC2", ""), ("XC3", ""), ("XC4", "")],
+        ),
+    ]
+}
+
+/// A number of table `id`, row `key`, column `col`; none while the cell
+/// is empty (doplní sa z normy).
+pub fn value(tables: &[ParamTable], id: &str, key: &str, col: &str) -> Option<f64> {
+    let t = tables.iter().find(|t| t.id == id)?;
+    fireparams::number(t.cell(key, col))
+}
+
+/// The rows of table `id` as (key, text) for a choice.
+pub fn keys(tables: &[ParamTable], id: &str) -> Vec<(String, String)> {
+    let Some(t) = tables.iter().find(|t| t.id == id) else {
+        return vec![];
+    };
+    let text = t.column("text");
+    t.rows
+        .iter()
+        .map(|r| {
+            (
+                r[0].clone(),
+                text.and_then(|i| r.get(i)).cloned().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// Which of the statics' norm tables still have an empty value, by the
+/// table's norm: what the window lists as "doplní sa z normy".
+pub fn missing(tables: &[ParamTable]) -> Vec<(String, String, usize)> {
+    let mut out = vec![];
+    for id in TABLES {
+        let Some(t) = tables.iter().find(|t| t.id == id) else {
+            if id.starts_with("stat_") {
+                out.push((id.to_string(), String::new(), usize::MAX));
+            }
+            continue;
+        };
+        let text = t.column("text");
+        let empty = t
+            .rows
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .enumerate()
+                    .skip(1)
+                    .filter(|(i, c)| Some(*i) != text && c.trim().is_empty())
+                    .count()
+            })
+            .sum::<usize>();
+        if empty > 0 {
+            out.push((t.id.clone(), t.norm.clone(), empty));
+        }
+    }
+    out
+}
+
+// -------------------------------------------------------------- settings
+
+/// What the designer sets for the statics of the project, kept with its
+/// written results.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The snow zone (snehová oblasť) from the map, a key of
+    /// [`T_SNOW_ZONES`]; empty none.
+    pub snow_zone: String,
+    /// The wind zone, a key of [`T_WIND_ZONES`]; empty none.
+    pub wind_zone: String,
+    /// Height above sea level of the site, m; none takes the project's.
+    pub altitude: Option<f64>,
+    /// The site for Ce: a key of [`T_SNOW_EXPOSURE`].
+    pub exposure: String,
+    /// The terrain category, a key of [`T_WIND_TERRAIN`].
+    pub terrain: String,
+    /// The roofing when the roof's build-up has no layer of it: a key of
+    /// [`T_ROOF_LOADS`] (kN/m² of the slope); empty none.
+    pub roofing: String,
+    /// The imposed load of rooms with none set, a key of [`T_IMPOSED`].
+    pub default_use: String,
+    /// The service class of timber (trieda prostredia) 1–3.
+    pub service_class: u8,
+    /// The exposure class of concrete (XC1…), for its cover.
+    pub concrete_exposure: String,
+    /// Concrete class of RC lintels and footings, a key of [`T_CONCRETE`].
+    pub concrete: String,
+    /// The ground's design bearing resistance from the geological survey,
+    /// kPa (kN/m²); none until the survey gives it.
+    pub ground_rd: Option<f64>,
+    /// Grid step the slabs are sampled at, m.
+    pub step: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            snow_zone: String::new(),
+            wind_zone: String::new(),
+            altitude: None,
+            exposure: "Ce_normal".into(),
+            terrain: String::new(),
+            roofing: String::new(),
+            default_use: "A_floor".into(),
+            service_class: 1,
+            concrete_exposure: "XC1".into(),
+            concrete: "C20/25".into(),
+            ground_rd: None,
+            step: 0.1,
+        }
+    }
+}
+
+// ----------------------------------------------------------------- loads
+
+/// Characteristic loads by case. None is a value a norm table has not
+/// given yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Load {
+    /// Permanent (stále): self-weight of everything built.
+    pub g: f64,
+    /// Imposed (úžitkové), with movable partitions.
+    pub q: Option<f64>,
+    /// Snow.
+    pub s: Option<f64>,
+}
+
+impl Load {
+    pub const ZERO: Load = Load {
+        g: 0.0,
+        q: Some(0.0),
+        s: Some(0.0),
+    };
+
+    pub fn scaled(self, k: f64) -> Load {
+        Load {
+            g: self.g * k,
+            q: self.q.map(|v| v * k),
+            s: self.s.map(|v| v * k),
+        }
+    }
+
+    pub fn plus(self, o: Load) -> Load {
+        Load {
+            g: self.g + o.g,
+            q: self.q.zip(o.q).map(|(a, b)| a + b),
+            s: self.s.zip(o.s).map(|(a, b)| a + b),
+        }
+    }
+
+    /// The design value (ULT) by STN EN 1990 with γ and ψ from the
+    /// tables: none while any is empty. `cat` is the imposed load's
+    /// category for its ψ0 ("A"), `snow` the snow's ψ row.
+    pub fn design(&self, tables: &[ParamTable], cat: &str, snow: &str) -> Option<f64> {
+        let c = |k: &str| value(tables, T_COMBINATION, k, "value");
+        let t = tables.iter().find(|t| t.id == T_COMBINATION)?;
+        let expr = t.cell("expression", "value").trim().to_string();
+        let (gg, gq) = (c("gamma_G_sup")?, c("gamma_Q")?);
+        let (q, s) = (self.q?, self.s?);
+        let p0q = value(tables, T_PSI, cat, "psi0")?;
+        let p0s = value(tables, T_PSI, snow, "psi0")?;
+        // each variable leading in turn, the larger governs
+        let lead_q = gq * q + gq * p0s * s;
+        let lead_s = gq * s + gq * p0q * q;
+        match expr.as_str() {
+            "6.10" => Some(gg * self.g + lead_q.max(lead_s)),
+            "6.10ab" => {
+                let xi = c("xi")?;
+                let a = gg * self.g + gq * p0q * q + gq * p0s * s;
+                let b = xi * gg * self.g + lead_q.max(lead_s);
+                Some(a.max(b))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// One layer's or member's share of a self-weight, kN/m² (or kN/m).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// m (layers), or m² of section (members).
+    pub size: f64,
+    /// kN/m³.
+    pub unit_weight: Option<f64>,
+    pub load: f64,
+}
+
+/// The self-weight of an element's build-up per m² of its face: its
+/// layers (or its one material) by their densities. Layers whose
+/// material has no density are listed with none and count 0.
+pub fn build_up(model: &Model, id: ElementId) -> (f64, Vec<Part>) {
+    let Some(e) = model.get(id) else {
+        return (0.0, vec![]);
+    };
+    let unit = |m: Option<ElementId>| -> (String, Option<f64>) {
+        match m.and_then(|m| model.get(m)) {
+            Some(me) => match &me.kind {
+                ElementKind::Material(mat) => {
+                    (me.name.clone(), mat.density.map(|d| d * GRAVITY / 1000.0))
+                }
+                _ => (me.name.clone(), None),
+            },
+            None => ("—".into(), None),
+        }
+    };
+    let own = match &e.kind {
+        ElementKind::Wall(w) => (w.material, w.thickness),
+        ElementKind::Slab(s) => (s.material, s.thickness),
+        ElementKind::Roof(r) => (r.material, r.thickness),
+        ElementKind::Footing(f) => (f.material, f.thickness),
+        ElementKind::Beam(b) => (b.material, b.depth),
+        _ => (None, 0.0),
+    };
+    let mut parts = vec![];
+    match assembly::assembly_of(model, e) {
+        Some((_, asm)) => {
+            for l in &asm.layers {
+                if l.thickness <= 1e-9 {
+                    continue;
+                }
+                let (name, w) = unit(l.material.or(own.0));
+                if l.material.is_none() && own.0.is_none() {
+                    // an air gap
+                    continue;
+                }
+                parts.push(Part {
+                    name,
+                    size: l.thickness,
+                    unit_weight: w,
+                    load: w.unwrap_or(0.0) * l.thickness,
+                });
+            }
+        }
+        None => {
+            let (name, w) = unit(own.0);
+            parts.push(Part {
+                name,
+                size: own.1,
+                unit_weight: w,
+                load: w.unwrap_or(0.0) * own.1,
+            });
+        }
+    }
+    (parts.iter().map(|p| p.load).sum(), parts)
+}
+
+// ------------------------------------------------------------ take-down
+
+/// What an area (a slab or a roof) carries per m² of plan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaRow {
+    pub id: ElementId,
+    pub name: String,
+    pub storey: String,
+    pub roof: bool,
+    /// Plan area, m².
+    pub area: f64,
+    /// Pitch, °.
+    pub pitch: f64,
+    /// Self-weight of the build-up per m² plan, kN/m²; and its layers.
+    pub gk: f64,
+    pub parts: Vec<Part>,
+    /// The timber or steel of the roof spread over it, kN/m².
+    pub members: f64,
+    /// Roofing from the roofers' table, kN/m² plan.
+    pub roofing: f64,
+    /// Imposed load, kN/m², area-weighted over the rooms on it; with the
+    /// partitions.
+    pub qk: Option<f64>,
+    /// Movable partitions as imposed load, kN/m², when the table gives it.
+    pub partitions: Option<f64>,
+    /// Snow on the ground and on the roof, kN/m².
+    pub sk: Option<f64>,
+    pub s: Option<f64>,
+    /// Each support's share: the element and its m².
+    pub supports: Vec<(ElementId, f64)>,
+    /// Area no support was found for, m².
+    pub unsupported: f64,
+    /// The middle of each support's share, as `supports`.
+    pub centres: Vec<DVec2>,
+    /// Where the shares meet: lines in plan.
+    pub bounds: Vec<Vec<DVec2>>,
+}
+
+/// What a wall, beam, lintel or footing carries, per m of its length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineRow {
+    pub id: ElementId,
+    pub kind: LineKind,
+    pub name: String,
+    pub storey: String,
+    /// m.
+    pub length: f64,
+    /// On its top: from slabs, roofs and what stands on it, kN/m.
+    pub top: Load,
+    /// Its own weight per m, kN/m.
+    pub own: f64,
+    /// At its base (walls, beams) or under it (footings), kN/m.
+    pub base: Load,
+    /// A footing's width, m: its pressure on the ground is base / width.
+    pub width: f64,
+    /// Where its load goes: the elements under it.
+    pub onto: Vec<ElementId>,
+    /// The ring beam on it, if any.
+    pub ring: Option<ElementId>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Wall,
+    Beam,
+    Lintel,
+    Footing,
+}
+
+impl LineKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            LineKind::Wall => "Nosná stena",
+            LineKind::Beam => "Prievlak",
+            LineKind::Lintel => "Preklad",
+            LineKind::Footing => "Základový pás",
+        }
+    }
+}
+
+/// The building's loads as they run down.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakeDown {
+    pub areas: Vec<AreaRow>,
+    pub walls: Vec<LineRow>,
+    pub lintels: Vec<LineRow>,
+    pub beams: Vec<LineRow>,
+    pub footings: Vec<LineRow>,
+    /// Snow on the ground, kN/m², when the zone is set.
+    pub sk: Option<f64>,
+    pub altitude: f64,
+    pub warnings: Vec<String>,
+}
+
+impl TakeDown {
+    pub fn rows(&self) -> impl Iterator<Item = &LineRow> {
+        self.walls
+            .iter()
+            .chain(&self.beams)
+            .chain(&self.lintels)
+            .chain(&self.footings)
+    }
+}
+
+/// A support in plan: a segment at a height.
+#[derive(Clone, Debug)]
+struct Support {
+    id: ElementId,
+    a: DVec2,
+    b: DVec2,
+    top: f64,
+    base: f64,
+    thick: f64,
+}
+
+fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+    let d = b - a;
+    let l2 = d.length_squared();
+    if l2 < 1e-12 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(d) / l2).clamp(0.0, 1.0);
+    p.distance(a + d * t)
+}
+
+fn level_name(model: &Model, id: ElementId) -> String {
+    model.get(id).map(|e| e.name.clone()).unwrap_or_default()
+}
+
+fn elevation(model: &Model, id: ElementId) -> f64 {
+    model.level(id).map_or(0.0, |l| l.elevation)
+}
+
+/// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
+pub fn ground_snow(tables: &[ParamTable], zone: &str, altitude: f64) -> Option<f64> {
+    if zone.trim().is_empty() {
+        return None;
+    }
+    let a = value(tables, T_SNOW_ZONES, zone, "a")?;
+    let b = value(tables, T_SNOW_ZONES, zone, "b")?;
+    (b > 0.0).then(|| a + altitude / b)
+}
+
+/// μ1 for a pitch from the table's intervals, linear inside each.
+pub fn mu1(tables: &[ParamTable], pitch: f64) -> Option<f64> {
+    let t = tables.iter().find(|t| t.id == T_SNOW_SHAPE)?;
+    for r in &t.rows {
+        let get = |c: &str| {
+            t.column(c)
+                .and_then(|i| r.get(i))
+                .and_then(|v| fireparams::number(v))
+        };
+        let (Some(a0), Some(m0)) = (get("alpha_from"), get("mu1_from")) else {
+            continue;
+        };
+        let a1 = get("alpha_to").unwrap_or(f64::INFINITY);
+        let m1 = get("mu1_to").unwrap_or(m0);
+        if pitch >= a0 - 1e-9 && pitch <= a1 + 1e-9 {
+            if !a1.is_finite() || (a1 - a0).abs() < 1e-9 {
+                return Some(m0);
+            }
+            return Some(m0 + (m1 - m0) * (pitch - a0) / (a1 - a0));
+        }
+    }
+    None
+}
+
+/// The bearing walls and beams of the model as supports.
+fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
+    let rules = model
+        .project_info()
+        .map(|(_, p)| (*p.masonry).clone())
+        .unwrap_or_default();
+    let mut walls = vec![];
+    let mut beams = vec![];
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Wall(w) if w.curtain.is_none() => {
+                if !masonry::is_bearing(model, w, &rules) || w.start.distance(w.end) < 0.05 {
+                    continue;
+                }
+                let base = creabim_core::walls::base_z(model, w);
+                walls.push(Support {
+                    id: e.id,
+                    a: w.start,
+                    b: w.end,
+                    top: base + w.height,
+                    base,
+                    thick: w.thickness,
+                });
+            }
+            ElementKind::Beam(b) => {
+                // the timber and steel of a roof are not under slabs;
+                // lintels and ring beams go with their wall
+                if b.framing.is_some()
+                    || b.lintel.is_some()
+                    || b.piece.is_some()
+                    || creabim_core::structural::is_ring_beam(e)
+                    || b.start.distance(b.end) < 0.05
+                {
+                    continue;
+                }
+                // its top hangs top_offset under the storey's top
+                let z = elevation(model, b.level)
+                    + creabim_core::members::storey_height(model, b.level)
+                    - b.top_offset;
+                beams.push(Support {
+                    id: e.id,
+                    a: b.start,
+                    b: b.end,
+                    top: z.max(z + b.rise[0].max(b.rise[1])),
+                    base: z - b.depth,
+                    thick: b.width,
+                });
+            }
+            _ => {}
+        }
+    }
+    // a beam inside a wall's thickness, along it, is part of the wall
+    // (a lintel drawn as a beam): its load is its opening's lintel row
+    let in_wall = |b: &Support| {
+        walls.iter().any(|w| {
+            let d = (w.b - w.a).normalize_or_zero();
+            let bd = (b.b - b.a).normalize_or_zero();
+            d.perp_dot(bd).abs() < 0.05
+                && seg_dist(b.a, w.a, w.b) <= w.thick / 2.0 + 0.01
+                && seg_dist(b.b, w.a, w.b) <= w.thick / 2.0 + 0.01
+                && b.base >= w.base - 0.01
+                && b.top <= w.top + 0.01
+        })
+    };
+    let beams = beams.into_iter().filter(|b| !in_wall(b)).collect();
+    (walls, beams)
+}
+
+/// The beams (lintels drawn as beams, RC lintels) lying in a wall over
+/// an opening: by the opening, the beam.
+fn beams_over(
+    model: &Model,
+    wall: ElementId,
+    w: &Support,
+    from: f64,
+    to: f64,
+) -> Option<ElementId> {
+    let len = w.a.distance(w.b);
+    if len < 1e-6 {
+        return None;
+    }
+    let d = (w.b - w.a) / len;
+    model.iter().find_map(|e| {
+        let ElementKind::Beam(b) = &e.kind else {
+            return None;
+        };
+        if b.framing.is_some() || b.piece.is_some() || creabim_core::structural::is_ring_beam(e) {
+            return None;
+        }
+        if let Some(l) = &b.lintel {
+            if let Some(o) = l.opening {
+                return model.get(o).and_then(|oe| match &oe.kind {
+                    ElementKind::Opening(op) if op.host == wall => {
+                        let a = op.offset;
+                        (a < to - 1e-3 && a + op.width > from + 1e-3).then_some(e.id)
+                    }
+                    _ => None,
+                });
+            }
+        }
+        if seg_dist(b.start, w.a, w.b) > w.thick / 2.0 + 0.01
+            || seg_dist(b.end, w.a, w.b) > w.thick / 2.0 + 0.01
+        {
+            return None;
+        }
+        let t0 = (b.start - w.a).dot(d);
+        let t1 = (b.end - w.a).dot(d);
+        (t0.min(t1) <= from + 0.01 && t0.max(t1) >= to - 0.01).then_some(e.id)
+    })
+}
+
+/// The boundary edges of a roof that carry it: the eaves (and the high
+/// edge of a mono-pitch roof); every edge of a hip or flat roof.
+fn bearing_edges(shape: RoofShape, edge: usize, n: usize) -> Vec<usize> {
+    match shape {
+        RoofShape::Hip | RoofShape::Flat => (0..n).collect(),
+        RoofShape::Shed => vec![edge % n, (edge + n / 2) % n],
+        RoofShape::Gable => vec![edge % n, (edge + n / 2) % n],
+    }
+}
+
+/// Which edge of a roof each support carries, for picking a support: a
+/// point goes to the nearest bearing edge (its roof face), then to the
+/// nearest support along that edge. A slab has none: the nearest support.
+#[derive(Clone, Debug, Default)]
+struct Groups {
+    edges: Vec<(DVec2, DVec2)>,
+    /// The edges each support runs along; none for a slab.
+    of: Vec<Vec<usize>>,
+}
+
+impl Groups {
+    /// The support for distances `d` to the supports and `ed` to the edges.
+    fn pick(&self, d: &[f64], ed: &[f64]) -> Option<usize> {
+        let carried = |e: usize| self.of.iter().any(|o| o.contains(&e));
+        let edge = ed
+            .iter()
+            .enumerate()
+            .filter(|(e, _)| carried(*e))
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map(|x| x.0);
+        d.iter()
+            .enumerate()
+            .filter(|(k, _)| match edge {
+                None => true,
+                Some(e) => self.of.get(*k).is_some_and(|o| o.contains(&e)),
+            })
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map(|x| x.0)
+    }
+
+    /// Negative nearer `a`, positive nearer `b`.
+    fn between(&self, a: usize, b: usize, d: &[f64], ed: &[f64]) -> f64 {
+        let (Some(oa), Some(ob)) = (self.of.get(a), self.of.get(b)) else {
+            return d[a] - d[b];
+        };
+        if oa.is_empty() || ob.is_empty() || oa.iter().any(|e| ob.contains(e)) {
+            return d[a] - d[b];
+        }
+        let near = |o: &Vec<usize>| o.iter().map(|&e| ed[e]).fold(f64::MAX, f64::min);
+        near(oa) - near(ob)
+    }
+}
+
+/// A grid point's area `da` at `p` to support `id`.
+fn share(row: &mut AreaRow, id: ElementId, p: DVec2, da: f64) {
+    match row.supports.iter().position(|x| x.0 == id) {
+        Some(i) => {
+            row.supports[i].1 += da;
+            row.centres[i] += p * da;
+        }
+        None => {
+            row.supports.push((id, da));
+            row.centres.push(p * da);
+        }
+    }
+}
+
+/// The centres summed by area turned into points.
+fn finish(row: &mut AreaRow) {
+    for (c, s) in row.centres.iter_mut().zip(&row.supports) {
+        *c /= s.1.max(1e-9);
+    }
+}
+
+/// Where the supports' shares of an area meet: the lines equally near
+/// two supports, by marching squares over the grid (exact for straight
+/// bisectors), inside the outline, joined into polylines.
+fn bisectors(
+    outline: &[DVec2],
+    holes: &[Vec<DVec2>],
+    cands: &[&Support],
+    groups: &Groups,
+    min: DVec2,
+    max: DVec2,
+    step: f64,
+) -> Vec<Vec<DVec2>> {
+    if cands.len() < 2 {
+        return vec![];
+    }
+    let nx = ((max.x - min.x) / step).ceil() as usize + 1;
+    let ny = ((max.y - min.y) / step).ceil() as usize + 1;
+    if nx * ny > 400_000 {
+        return vec![];
+    }
+    let at = |i: usize, j: usize| min + DVec2::new(i as f64 * step, j as f64 * step);
+    let dist: Vec<Vec<f64>> = (0..nx * ny)
+        .map(|k| {
+            let p = at(k % nx, k / nx);
+            cands.iter().map(|c| seg_dist(p, c.a, c.b)).collect()
+        })
+        .collect();
+    let edist: Vec<Vec<f64>> = (0..nx * ny)
+        .map(|k| {
+            let p = at(k % nx, k / nx);
+            groups.edges.iter().map(|e| seg_dist(p, e.0, e.1)).collect()
+        })
+        .collect();
+    let inside: Vec<bool> = (0..nx * ny)
+        .map(|k| {
+            let p = at(k % nx, k / nx);
+            polygon::contains(outline, p) && !holes.iter().any(|h| polygon::contains(h, p))
+        })
+        .collect();
+    let nearest = |k: usize| groups.pick(&dist[k], &edist[k]).unwrap_or(0);
+    let mut segs: Vec<(DVec2, DVec2)> = vec![];
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let c = [
+                i + j * nx,
+                i + 1 + j * nx,
+                i + 1 + (j + 1) * nx,
+                i + (j + 1) * nx,
+            ];
+            if !c.iter().all(|&k| inside[k]) {
+                continue;
+            }
+            let mut labels: Vec<usize> = c.iter().map(|&k| nearest(k)).collect();
+            labels.sort();
+            labels.dedup();
+            if labels.len() < 2 {
+                continue;
+            }
+            let p = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            for x in 0..labels.len() {
+                for y in x + 1..labels.len() {
+                    let (a, b) = (labels[x], labels[y]);
+                    let f: Vec<f64> = c
+                        .iter()
+                        .map(|&k| groups.between(a, b, &dist[k], &edist[k]))
+                        .collect();
+                    let mut cross = vec![];
+                    for e in 0..4 {
+                        let (f0, f1) = (f[e], f[(e + 1) % 4]);
+                        if (f0 < 0.0) != (f1 < 0.0) {
+                            let t = f0 / (f0 - f1);
+                            cross.push(p[e] + (p[(e + 1) % 4] - p[e]) * t);
+                        }
+                    }
+                    // only where a and b are the nearest two
+                    let keep = |q: DVec2| {
+                        let d: Vec<f64> = cands.iter().map(|c| seg_dist(q, c.a, c.b)).collect();
+                        let ed: Vec<f64> =
+                            groups.edges.iter().map(|e| seg_dist(q, e.0, e.1)).collect();
+                        // nudged a little to each side, a and b
+                        let n = groups.pick(&d, &ed);
+                        n == Some(a) || n == Some(b)
+                    };
+                    for pair in cross.chunks(2) {
+                        if pair.len() == 2 && keep((pair[0] + pair[1]) / 2.0) {
+                            segs.push((pair[0], pair[1]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // join into polylines
+    let key = |p: DVec2| ((p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64);
+    let mut used = vec![false; segs.len()];
+    let mut lines = vec![];
+    for s in 0..segs.len() {
+        if used[s] {
+            continue;
+        }
+        used[s] = true;
+        let mut line = std::collections::VecDeque::from(vec![segs[s].0, segs[s].1]);
+        loop {
+            let mut grew = false;
+            for (t, seg) in segs.iter().enumerate() {
+                if used[t] {
+                    continue;
+                }
+                let (back, front) = (*line.back().unwrap(), *line.front().unwrap());
+                if key(seg.0) == key(back) {
+                    line.push_back(seg.1);
+                } else if key(seg.1) == key(back) {
+                    line.push_back(seg.0);
+                } else if key(seg.0) == key(front) {
+                    line.push_front(seg.1);
+                } else if key(seg.1) == key(front) {
+                    line.push_front(seg.0);
+                } else {
+                    continue;
+                }
+                used[t] = true;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+        }
+        // drop the points on a straight run
+        let pts: Vec<DVec2> = line.into_iter().collect();
+        let mut out = vec![pts[0]];
+        for k in 1..pts.len() {
+            if k + 1 < pts.len() {
+                let (a, b, c) = (*out.last().unwrap(), pts[k], pts[k + 1]);
+                if (b - a).perp_dot(c - a).abs() < 1e-6 * (c - a).length().max(1e-9) * 10.0 {
+                    continue;
+                }
+            }
+            out.push(pts[k]);
+        }
+        lines.push(out);
+    }
+    lines
+}
+
+/// The loads of the model, run down from the roof to the footings.
+pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
+    let mut out = TakeDown::default();
+    let altitude = s.altitude.unwrap_or_else(|| {
+        model
+            .project_info()
+            .map(|(_, p)| p.elevation)
+            .unwrap_or(0.0)
+    });
+    out.altitude = altitude;
+    out.sk = ground_snow(tables, &s.snow_zone, altitude);
+    let (walls, beams) = supports(model);
+    // the walls named for the lists: their mark, else "Stena 01" in
+    // order by storey, then from the top left of the plan
+    let mut named: Vec<&Support> = walls.iter().collect();
+    named.sort_by(|a, b| {
+        let (ma, mb) = ((a.a + a.b) / 2.0, (b.a + b.b) / 2.0);
+        a.base
+            .total_cmp(&b.base)
+            .then(mb.y.total_cmp(&ma.y))
+            .then(ma.x.total_cmp(&mb.x))
+    });
+    let labels: Vec<(ElementId, String)> = named
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let e = model.get(w.id);
+            let label = match e.and_then(|e| e.mark.clone()) {
+                Some(m) if !m.trim().is_empty() => m,
+                _ => format!("Stena {:02}", i + 1),
+            };
+            (w.id, label)
+        })
+        .collect();
+    let label_of = |id: ElementId| {
+        labels
+            .iter()
+            .find(|l| l.0 == id)
+            .map(|l| l.1.clone())
+            .unwrap_or_default()
+    };
+    let all: Vec<Support> = walls.iter().chain(&beams).cloned().collect();
+    let step = s.step.clamp(0.05, 0.5);
+    let da = step * step;
+
+    // rooms by level for the imposed load
+    let rooms: Vec<(f64, Vec<DVec2>, String)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) => {
+                let o = creabim_core::room::outline(model, e.id)
+                    .or_else(|| (!r.boundary.is_empty()).then(|| r.boundary.clone()))?;
+                let u = if r.load_use.trim().is_empty() {
+                    s.default_use.clone()
+                } else {
+                    r.load_use.trim().to_string()
+                };
+                Some((elevation(model, r.level), o, u))
+            }
+            _ => None,
+        })
+        .collect();
+    let qk_of = |u: &str| value(tables, T_IMPOSED, u, "qk");
+
+    // the partitions (non-bearing walls) on each slab: their weight per m
+    let rules = model
+        .project_info()
+        .map(|(_, p)| (*p.masonry).clone())
+        .unwrap_or_default();
+    let partitions: Vec<(f64, DVec2, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Wall(w)
+                if w.curtain.is_none() && !masonry::is_bearing(model, w, &rules) =>
+            {
+                let (g, _) = build_up(model, e.id);
+                Some((
+                    creabim_core::walls::base_z(model, w),
+                    (w.start + w.end) / 2.0,
+                    g * w.height,
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    let partition_q = |kn_m: f64| -> Option<f64> {
+        let t = tables.iter().find(|t| t.id == T_PARTITIONS)?;
+        let mut rows: Vec<(f64, f64)> = t
+            .rows
+            .iter()
+            .filter_map(|r| {
+                let up = fireparams::number(r.get(t.column("up_to")?)?)?;
+                let q = fireparams::number(r.get(t.column("qk")?)?)?;
+                Some((up, q))
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.iter().find(|(up, _)| kn_m <= *up + 1e-9).map(|r| r.1)
+    };
+
+    // the roof's members (krov) by roof: their weight
+    let mut member_weight: Vec<(DVec2, f64)> = vec![];
+    let c24 = value(tables, T_ROOF_LOADS, "timber_c24", "value");
+    for p in framing::positions(model, true)
+        .into_iter()
+        .chain(framing::positions(model, false))
+    {
+        let w = match p.mass() {
+            Some(kg) => kg * GRAVITY / 1000.0,
+            None => match c24 {
+                Some(g) => p.volume() * g,
+                None => {
+                    out.warnings.push(format!(
+                        "Tiaž prvkov krovu {}: chýba objemová tiaž dreva (tabuľka roof_loads, timber_c24).",
+                        p.mark
+                    ));
+                    0.0
+                }
+            },
+        };
+        let n = p.members.len().max(1) as f64;
+        for id in &p.members {
+            if let Some(e) = model.get(*id) {
+                if let Some((a, b)) = framing::axis(model, e) {
+                    member_weight.push((((a + b) / 2.0).truncate(), w / n));
+                }
+            }
+        }
+    }
+
+    // loads arriving at the top of each support, kN in all
+    let mut arriving: Vec<(ElementId, Load)> = vec![];
+    fn add_to(arriving: &mut Vec<(ElementId, Load)>, id: ElementId, l: Load) {
+        match arriving.iter_mut().find(|x| x.0 == id) {
+            Some(x) => x.1 = x.1.plus(l),
+            None => arriving.push((id, l)),
+        }
+    }
+
+    // slabs
+    for e in model.iter() {
+        let ElementKind::Slab(sl) = &e.kind else {
+            continue;
+        };
+        if matches!(
+            sl.kind,
+            Some(creabim_core::SlabKind::Foundation | creabim_core::SlabKind::Base)
+        ) || matches!(
+            creabim_core::slab::kind_of(model, sl),
+            creabim_core::SlabKind::Foundation | creabim_core::SlabKind::Base
+        ) {
+            continue;
+        }
+        let top = sl.top(elevation(model, sl.level));
+        let bottom = top - sl.thickness;
+        let outline = sl.outline();
+        if outline.len() < 3 {
+            continue;
+        }
+        let holes = creabim_core::slab::holes_of(model, e);
+        let grown = creabim_core::walls::grown(&outline, 0.5);
+        let cands: Vec<&Support> = all
+            .iter()
+            .filter(|w| {
+                w.top <= top + 0.01
+                    && w.top >= bottom - 0.6
+                    && w.base < bottom - 0.3
+                    && (polygon::contains(&grown, w.a)
+                        || polygon::contains(&grown, w.b)
+                        || polygon::contains(&grown, (w.a + w.b) / 2.0))
+            })
+            .collect();
+        let (gk, parts) = build_up(model, e.id);
+        // partitions standing on it
+        let heaviest = partitions
+            .iter()
+            .filter(|(z, p, _)| (z - top).abs() < 0.3 && polygon::contains(&outline, *p))
+            .map(|p| p.2)
+            .fold(0.0, f64::max);
+        let part_q = if heaviest > 0.0 {
+            let q = partition_q(heaviest);
+            if q.is_none() {
+                out.warnings.push(format!(
+                    "{}: priečky {:.2} kN/m – náhradné rovnomerné zaťaženie doplní sa z normy (STN EN 1991-1-1, 6.3.1.2(8)).",
+                    e.name, heaviest
+                ));
+            }
+            q
+        } else {
+            Some(0.0)
+        };
+        let room_on = |p: DVec2| -> Option<&String> {
+            rooms
+                .iter()
+                .filter(|(z, o, _)| (z - top).abs() < 0.3 && polygon::contains(o, p))
+                .map(|r| &r.2)
+                .next()
+        };
+        let (min, max) = outline.iter().fold(
+            (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+            |(a, b), p| (a.min(*p), b.max(*p)),
+        );
+        let mut row = AreaRow {
+            id: e.id,
+            name: e.name.clone(),
+            storey: level_name(model, sl.level),
+            roof: false,
+            area: 0.0,
+            pitch: 0.0,
+            gk,
+            parts,
+            members: 0.0,
+            roofing: 0.0,
+            qk: Some(0.0),
+            partitions: part_q,
+            sk: None,
+            s: None,
+            supports: vec![],
+            unsupported: 0.0,
+            centres: vec![],
+            bounds: vec![],
+        };
+        let mut q_sum = Some(0.0);
+        let mut x = min.x + step / 2.0;
+        while x < max.x {
+            let mut y = min.y + step / 2.0;
+            while y < max.y {
+                let p = DVec2::new(x, y);
+                y += step;
+                if !polygon::contains(&outline, p) || holes.iter().any(|h| polygon::contains(h, p))
+                {
+                    continue;
+                }
+                row.area += da;
+                let q = match room_on(p) {
+                    Some(u) => qk_of(u),
+                    None => qk_of(&s.default_use),
+                };
+                let q = q.zip(part_q).map(|(a, b)| a + b);
+                q_sum = q_sum.zip(q).map(|(a, b)| a + b * da);
+                let l = Load {
+                    g: gk * da,
+                    q: q.map(|v| v * da),
+                    s: Some(0.0),
+                };
+                match cands
+                    .iter()
+                    .min_by(|a, b| seg_dist(p, a.a, a.b).total_cmp(&seg_dist(p, b.a, b.b)))
+                {
+                    Some(w) => {
+                        add_to(&mut arriving, w.id, l);
+                        share(&mut row, w.id, p, da);
+                    }
+                    None => row.unsupported += da,
+                }
+            }
+            x += step;
+        }
+        row.qk = q_sum.map(|v| v / row.area.max(1e-9));
+        finish(&mut row);
+        row.bounds = bisectors(&outline, &holes, &cands, &Groups::default(), min, max, step);
+        if row.unsupported > 0.01 {
+            out.warnings.push(format!(
+                "{}: {:.2} m² bez podpory (žiadna nosná stena ani prievlak pod ňou).",
+                e.name, row.unsupported
+            ));
+        }
+        if row.area > 0.0 {
+            out.areas.push(row);
+        }
+    }
+
+    // roofs
+    for e in model.iter() {
+        let ElementKind::Roof(r) = &e.kind else {
+            continue;
+        };
+        let n = r.boundary.len();
+        if n < 3 {
+            continue;
+        }
+        let base = elevation(model, r.level) + r.base_offset;
+        let pitch = if r.shape == RoofShape::Flat {
+            0.0
+        } else {
+            r.pitch
+        };
+        let cos = pitch.to_radians().cos().max(0.05);
+        let (g_slope, parts) = build_up(model, e.id);
+        let roofing = if s.roofing.trim().is_empty() {
+            0.0
+        } else {
+            value(tables, T_ROOF_LOADS, s.roofing.trim(), "value").unwrap_or(0.0) / cos
+        };
+        let outline = creabim_core::walls::grown(&r.boundary, r.overhang);
+        let edges = bearing_edges(r.shape, r.edge, n);
+        // the walls and beams along a bearing edge, under the roof's base
+        let cands: Vec<&Support> = all
+            .iter()
+            .filter(|w| {
+                if w.top > base + 0.3 || w.top < base - 1.5 {
+                    return false;
+                }
+                let d = (w.b - w.a).normalize_or_zero();
+                edges.iter().any(|&i| {
+                    let (p, q) = (r.boundary[i], r.boundary[(i + 1) % n]);
+                    let el = p.distance(q);
+                    if el < 1e-6 {
+                        return false;
+                    }
+                    let ed = (q - p) / el;
+                    // parallel, near the edge's line, and alongside it
+                    let off = (w.a - p)
+                        .perp_dot(ed)
+                        .abs()
+                        .min((w.b - p).perp_dot(ed).abs());
+                    let (t0, t1) = ((w.a - p).dot(ed), (w.b - p).dot(ed));
+                    let overlap = t0.max(t1).min(el) - t0.min(t1).max(0.0);
+                    d.perp_dot(ed).abs() < 0.17 && off < w.thick / 2.0 + 0.6 && overlap > 0.1
+                })
+            })
+            .collect();
+        // each support's edge: the bearing edge it runs along, nearest
+        let edge_lines: Vec<(DVec2, DVec2)> = (0..n)
+            .map(|i| (r.boundary[i], r.boundary[(i + 1) % n]))
+            .collect();
+        let groups = Groups {
+            of: cands
+                .iter()
+                .map(|w| {
+                    let d = (w.b - w.a).normalize_or_zero();
+                    edges
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let (p, q) = edge_lines[i];
+                            let el = p.distance(q);
+                            if el < 1e-6 {
+                                return false;
+                            }
+                            let ed = (q - p) / el;
+                            let off = (w.a - p)
+                                .perp_dot(ed)
+                                .abs()
+                                .min((w.b - p).perp_dot(ed).abs());
+                            let (t0, t1) = ((w.a - p).dot(ed), (w.b - p).dot(ed));
+                            let overlap = t0.max(t1).min(el) - t0.min(t1).max(0.0);
+                            d.perp_dot(ed).abs() < 0.17
+                                && off < w.thick / 2.0 + 0.6
+                                && overlap > 0.1
+                        })
+                        .collect()
+                })
+                .collect(),
+            edges: edge_lines
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    if edges.contains(&i) {
+                        *e
+                    } else {
+                        (DVec2::splat(1e9), DVec2::splat(1e9))
+                    }
+                })
+                .collect(),
+        };
+        let mu = mu1(tables, pitch);
+        let ce = value(tables, T_SNOW_EXPOSURE, &s.exposure, "value");
+        let ct = value(tables, T_SNOW_EXPOSURE, "Ct", "value");
+        let roof_s = out
+            .sk
+            .zip(mu)
+            .zip(ce.zip(ct))
+            .map(|((sk, m), (ce, ct))| m * ce * ct * sk);
+        let (min, max) = outline.iter().fold(
+            (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+            |(a, b), p| (a.min(*p), b.max(*p)),
+        );
+        let mut row = AreaRow {
+            id: e.id,
+            name: e.name.clone(),
+            storey: level_name(model, r.level),
+            roof: true,
+            area: 0.0,
+            pitch,
+            gk: g_slope / cos,
+            parts,
+            members: 0.0,
+            roofing,
+            qk: None,
+            partitions: None,
+            sk: out.sk,
+            s: roof_s,
+            supports: vec![],
+            unsupported: 0.0,
+            centres: vec![],
+            bounds: vec![],
+        };
+        let mut pts = vec![];
+        let mut x = min.x + step / 2.0;
+        while x < max.x {
+            let mut y = min.y + step / 2.0;
+            while y < max.y {
+                let p = DVec2::new(x, y);
+                y += step;
+                if polygon::contains(&outline, p)
+                    && !r.holes.iter().any(|h| polygon::contains(h, p))
+                {
+                    pts.push(p);
+                }
+            }
+            x += step;
+        }
+        row.area = pts.len() as f64 * da;
+        row.bounds = bisectors(&outline, &r.holes, &cands, &groups, min, max, step);
+        if row.area <= 0.0 {
+            continue;
+        }
+        let members: f64 = member_weight
+            .iter()
+            .filter(|(p, _)| polygon::contains(&outline, *p))
+            .map(|m| m.1)
+            .sum();
+        row.members = (members / row.area).max(0.0);
+        let per_m2 = Load {
+            g: row.gk + row.members + row.roofing,
+            q: Some(0.0),
+            s: roof_s,
+        };
+        if roof_s.is_none() {
+            out.warnings.push(format!(
+                "{}: sneh na streche s = μ1·Ce·Ct·sk – {} doplní sa z normy (STN EN 1991-1-3).",
+                e.name,
+                if out.sk.is_none() {
+                    "snehová oblasť nie je zadaná; μ1, Ce, Ct"
+                } else {
+                    "μ1, Ce, Ct"
+                }
+            ));
+        }
+        for p in pts {
+            let d: Vec<f64> = cands.iter().map(|c| seg_dist(p, c.a, c.b)).collect();
+            let ed: Vec<f64> = groups.edges.iter().map(|e| seg_dist(p, e.0, e.1)).collect();
+            match groups.pick(&d, &ed).map(|k| cands[k]) {
+                Some(w) => {
+                    add_to(&mut arriving, w.id, per_m2.scaled(da));
+                    share(&mut row, w.id, p, da);
+                }
+                None => row.unsupported += da,
+            }
+        }
+        finish(&mut row);
+        if row.unsupported > 0.01 {
+            out.warnings.push(format!(
+                "{}: {:.2} m² bez podpory (pod odkvapom nie je nosná stena).",
+                e.name, row.unsupported
+            ));
+        }
+        out.areas.push(row);
+    }
+
+    // the columns' heads: where beams may rest
+    let columns: Vec<(ElementId, DVec2, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Column(c) if c.framing.is_none() => {
+                let base = elevation(model, c.level) + c.base_offset;
+                let h = match c.top {
+                    creabim_core::WallTop::UpToLevel { level, offset } => {
+                        elevation(model, level) + offset - base
+                    }
+                    _ => c
+                        .height
+                        .unwrap_or_else(|| model.level(c.level).map_or(0.0, |l| l.height)),
+                };
+                Some((e.id, c.position, base + h))
+            }
+            _ => None,
+        })
+        .collect();
+    // beams: line load, half to each end's wall
+    for b in &beams {
+        let len = b.a.distance(b.b);
+        let got = arriving
+            .iter()
+            .find(|x| x.0 == b.id)
+            .map(|x| x.1)
+            .unwrap_or(Load::ZERO);
+        let (own_g, _) = build_up(model, b.id);
+        let own = own_g * b.thick;
+        let total = got.plus(Load {
+            g: own * len,
+            q: Some(0.0),
+            s: Some(0.0),
+        });
+        let mut row = LineRow {
+            id: b.id,
+            kind: LineKind::Beam,
+            name: match model.get(b.id).and_then(|e| e.mark.clone()) {
+                Some(m) if !m.trim().is_empty() => m,
+                _ => format!("Prievlak {:02}", out.beams.len() + 1),
+            },
+            storey: String::new(),
+            length: len,
+            top: got.scaled(1.0 / len),
+            own,
+            base: total.scaled(1.0 / len),
+            width: b.thick,
+            onto: vec![],
+            ring: None,
+            notes: vec![],
+        };
+        for end in [b.a, b.b] {
+            if let Some(c) = columns
+                .iter()
+                .find(|c| c.1.distance(end) < 0.3 && (c.2 - b.base).abs() < 0.6)
+            {
+                row.notes.push(format!(
+                    "reakcia {:.2} kN (G {:.2}) do stĺpa",
+                    total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
+                    total.g / 2.0
+                ));
+                row.onto.push(c.0);
+                continue;
+            }
+            let under = walls
+                .iter()
+                .filter(|w| (w.top - b.base).abs() < 0.6 || (w.top - b.top).abs() < 0.6)
+                .min_by(|x, y| seg_dist(end, x.a, x.b).total_cmp(&seg_dist(end, y.a, y.b)))
+                .filter(|w| seg_dist(end, w.a, w.b) < w.thick / 2.0 + 0.3);
+            match under {
+                Some(w) => {
+                    add_to(&mut arriving, w.id, total.scaled(0.5));
+                    row.onto.push(w.id);
+                    row.notes.push(format!(
+                        "reakcia {:.2} kN (G {:.2}) do steny",
+                        total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
+                        total.g / 2.0
+                    ));
+                }
+                None => row.notes.push("koniec bez podpory".into()),
+            }
+        }
+        if let Some(e) = model.get(b.id) {
+            if let ElementKind::Beam(bm) = &e.kind {
+                row.storey = level_name(model, bm.level);
+            }
+        }
+        out.beams.push(row);
+    }
+
+    // walls from the top down: each one's load onto what is under it
+    let mut order: Vec<&Support> = walls.iter().collect();
+    order.sort_by(|a, b| b.base.total_cmp(&a.base));
+    let footings: Vec<(ElementId, DVec2, DVec2, f64, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Footing(f)
+                if f.kind == creabim_core::FootingKind::Strip && f.start.distance(f.end) > 0.05 =>
+            {
+                let (a, b) = match f.host.and_then(|h| model.get(h)).map(|h| &h.kind) {
+                    Some(ElementKind::Wall(w)) => (w.start, w.end),
+                    _ => (f.start, f.end),
+                };
+                Some((e.id, a, b, f.width, f.thickness))
+            }
+            _ => None,
+        })
+        .collect();
+    let openings: Vec<(ElementId, ElementId, f64, f64, f64, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Opening(o) => Some((e.id, o.host, o.offset, o.width, o.sill, o.height)),
+            _ => None,
+        })
+        .collect();
+    let rings: Vec<(ElementId, DVec2, DVec2, f64)> = model
+        .iter()
+        .filter(|e| creabim_core::structural::is_ring_beam(e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Beam(b) => Some((
+                e.id,
+                b.start,
+                b.end,
+                elevation(model, b.level) + creabim_core::members::storey_height(model, b.level)
+                    - b.top_offset,
+            )),
+            _ => None,
+        })
+        .collect();
+    let lintels: Vec<(ElementId, ElementId)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Beam(b) => Some((e.id, b.lintel.as_ref()?.opening?)),
+            _ => None,
+        })
+        .collect();
+    let marks = creabim_core::marks::marks(model);
+    let mut on_footing: Vec<(ElementId, Load, Vec<ElementId>)> = vec![];
+    for w in order {
+        let Some(we) = model.get(w.id) else { continue };
+        let ElementKind::Wall(wall) = &we.kind else {
+            continue;
+        };
+        let len = w.a.distance(w.b);
+        let got = arriving
+            .iter()
+            .find(|x| x.0 == w.id)
+            .map(|x| x.1)
+            .unwrap_or(Load::ZERO);
+        let (g_m2, _) = build_up(model, w.id);
+        let holes: f64 = openings
+            .iter()
+            .filter(|o| o.1 == w.id)
+            .map(|o| o.3 * o.5)
+            .sum();
+        let own_total = g_m2 * (len * wall.height - holes).max(0.0);
+        let own = own_total / len;
+        let top = got.scaled(1.0 / len);
+        let base = top.plus(Load {
+            g: own,
+            q: Some(0.0),
+            s: Some(0.0),
+        });
+        let mut row = LineRow {
+            id: w.id,
+            kind: LineKind::Wall,
+            name: label_of(w.id),
+            storey: level_name(model, wall.level),
+            length: len,
+            top,
+            own,
+            base,
+            width: w.thick,
+            onto: vec![],
+            ring: None,
+            notes: vec![],
+        };
+        let dir = (w.b - w.a) / len;
+        row.ring = rings
+            .iter()
+            .find(|(_, a, b, top)| {
+                seg_dist(*a, w.a, w.b) < w.thick / 2.0 + 0.05
+                    && seg_dist(*b, w.a, w.b) < w.thick / 2.0 + 0.05
+                    && (top - w.top).abs() < 0.6
+            })
+            .map(|r| r.0);
+        // lintels over its openings: what reaches the top, and the wall over
+        for o in openings.iter().filter(|o| o.1 == w.id) {
+            let over = (wall.height - (o.4 + o.5)).max(0.0);
+            let l = top.plus(Load {
+                g: g_m2 * over,
+                q: Some(0.0),
+                s: Some(0.0),
+            });
+            let lintel = lintels
+                .iter()
+                .find(|x| x.1 == o.0)
+                .map(|x| x.0)
+                .or_else(|| beams_over(model, w.id, w, o.2, o.2 + o.3));
+            let name = marks
+                .get(&o.0)
+                .cloned()
+                .unwrap_or_else(|| model.get(o.0).map(|e| e.name.clone()).unwrap_or_default());
+            out.lintels.push(LineRow {
+                id: lintel.unwrap_or(o.0),
+                kind: LineKind::Lintel,
+                name: format!("{} – {name}", label_of(w.id)),
+                storey: row.storey.clone(),
+                length: o.3,
+                top,
+                own: g_m2 * over,
+                base: l,
+                width: w.thick,
+                onto: vec![w.id],
+                ring: None,
+                notes: if lintel.is_none() {
+                    vec!["preklad nie je v modeli".into()]
+                } else {
+                    vec![]
+                },
+            });
+        }
+        // what stands under it: walls on its line, else a strip footing
+        let mut covered = 0.0;
+        for u in walls
+            .iter()
+            .filter(|u| u.id != w.id && (u.top - w.base).abs() < 0.6 && u.base < w.base - 0.3)
+        {
+            let ud = (u.b - u.a).normalize_or_zero();
+            if dir.perp_dot(ud).abs() > 0.05 {
+                continue;
+            }
+            if seg_dist(u.a, w.a - dir * 1e3, w.b + dir * 1e3) > (w.thick + u.thick) / 2.0 {
+                continue;
+            }
+            let t0 = (u.a - w.a).dot(dir);
+            let t1 = (u.b - w.a).dot(dir);
+            let o = (t0.max(t1).min(len) - t0.min(t1).max(0.0)).max(0.0);
+            if o < 0.05 {
+                continue;
+            }
+            covered += o;
+            add_to(&mut arriving, u.id, base.scaled(o));
+            row.onto.push(u.id);
+        }
+        if covered < len * 0.5 {
+            for f in &footings {
+                let fd = (f.2 - f.1).normalize_or_zero();
+                if dir.perp_dot(fd).abs() > 0.05
+                    || seg_dist(f.1, w.a - dir * 1e3, w.b + dir * 1e3) > f.3 / 2.0 + 0.05
+                {
+                    continue;
+                }
+                let t0 = (f.1 - w.a).dot(dir);
+                let t1 = (f.2 - w.a).dot(dir);
+                let o = (t0.max(t1).min(len) - t0.min(t1).max(0.0)).max(0.0);
+                if o < 0.05 {
+                    continue;
+                }
+                covered += o;
+                row.onto.push(f.0);
+                match on_footing.iter_mut().find(|x| x.0 == f.0) {
+                    Some(x) => {
+                        x.1 = x.1.plus(base.scaled(o));
+                        x.2.push(w.id);
+                    }
+                    None => on_footing.push((f.0, base.scaled(o), vec![w.id])),
+                }
+            }
+        }
+        if covered < len - (w.thick + 0.1).max(0.5) {
+            let msg = format!(
+                "nepodopretá dĺžka {:.2} m z {:.2} m (pod ňou nie je nosná stena ani základový pás)",
+                (len - covered).max(0.0),
+                len
+            );
+            out.warnings.push(format!("{}: {msg}.", label_of(w.id)));
+            row.notes.push(msg);
+        }
+        out.walls.push(row);
+    }
+    out.walls.sort_by(|a, b| {
+        let i = |r: &LineRow| {
+            labels
+                .iter()
+                .position(|l| l.0 == r.id)
+                .unwrap_or(usize::MAX)
+        };
+        i(a).cmp(&i(b))
+    });
+    out.lintels.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for f in &footings {
+        let len = f.1.distance(f.2);
+        let got = on_footing
+            .iter()
+            .find(|x| x.0 == f.0)
+            .map(|x| (x.1, x.2.clone()))
+            .unwrap_or((Load::ZERO, vec![]));
+        let (g_m2, _) = build_up(model, f.0);
+        // a strip's build-up is its section: weight per m² of plan × width
+        let own = g_m2 * f.3;
+        let top = got.0.scaled(1.0 / len);
+        let e = model.get(f.0);
+        let mut row = LineRow {
+            id: f.0,
+            kind: LineKind::Footing,
+            name: e.map(|e| e.name.clone()).unwrap_or_default(),
+            storey: match e.map(|e| &e.kind) {
+                Some(ElementKind::Footing(ft)) => level_name(model, ft.level),
+                _ => String::new(),
+            },
+            length: len,
+            top,
+            own,
+            base: top.plus(Load {
+                g: own,
+                q: Some(0.0),
+                s: Some(0.0),
+            }),
+            width: f.3,
+            onto: vec![],
+            ring: None,
+            notes: vec![],
+        };
+        if own <= 0.0 {
+            row.notes
+                .push("chýba objemová hmotnosť materiálu pásu".into());
+        }
+        out.footings.push(row);
+    }
+
+    // densities missing anywhere
+    let mut no_density: Vec<String> = out
+        .areas
+        .iter()
+        .flat_map(|a| a.parts.iter())
+        .filter(|p| p.unit_weight.is_none())
+        .map(|p| p.name.clone())
+        .collect();
+    no_density.sort();
+    no_density.dedup();
+    if !no_density.is_empty() {
+        out.warnings.push(format!(
+            "Materiály bez objemovej hmotnosti (počítané 0): {}.",
+            no_density.join(", ")
+        ));
+    }
+    out
+}
+
+/// The take-down as results, on each element: what it carries.
+pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
+    let mut set = ResultSet::new(
+        "statics",
+        "Roznos zaťaženia",
+        "STN EN 1990, STN EN 1991 (hodnoty z noriem doplní projektant)",
+    );
+    let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
+    let snow = if t.altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    };
+    for a in &t.areas {
+        let mut v = vec![
+            V::num("area", "Plocha (pôdorys)", a.area, Unit::M2),
+            V::num("gk", "Stále gk", a.gk + a.members + a.roofing, Unit::KNm2),
+        ];
+        if let Some(q) = a.qk {
+            v.push(V::num("qk", "Úžitkové qk", q, Unit::KNm2));
+        }
+        if let Some(sn) = a.s {
+            v.push(V::num("s", "Sneh s", sn, Unit::KNm2));
+        }
+        set.put(a.id, v);
+    }
+    for r in t.rows() {
+        let mut v = vec![
+            V::num("length", "Dĺžka / rozpätie", r.length, Unit::M),
+            V::num("gk", "Stále gk", r.base.g, Unit::KNm),
+        ];
+        if let Some(q) = r.base.q {
+            v.push(V::num("qk", "Úžitkové qk", q, Unit::KNm));
+        }
+        if let Some(sn) = r.base.s {
+            v.push(V::num("sk", "Sneh sk", sn, Unit::KNm));
+        }
+        match r.base.design(tables, &cat, snow) {
+            Some(d) => v.push(V::num("ed", "Návrhové Ed", d, Unit::KNm)),
+            None => v.push(V::text("ed", "Návrhové Ed", "doplní sa z normy")),
+        }
+        if r.kind == LineKind::Footing && r.width > 0.0 {
+            v.push(V::num(
+                "sigma",
+                "Kontaktné napätie (charakt.)",
+                (r.base.g + r.base.q.unwrap_or(0.0) + r.base.s.unwrap_or(0.0)) / r.width,
+                Unit::KNm2,
+            ));
+        }
+        set.put(r.id, v);
+    }
+    set
+}
+
+// ---------------------------------------------------------------- checks
+
+/// One check the norms will finish: what the model gives it now and
+/// what it still waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckPrep {
+    pub title: String,
+    pub norm: String,
+    /// Each element checked, with its inputs as (label, value) pairs.
+    pub items: Vec<(String, Vec<(String, String)>)>,
+    /// The tables whose values are still empty.
+    pub waiting: Vec<String>,
+    /// The result columns that come once the norm is in.
+    pub results: Vec<String>,
+}
+
+fn table_waits(tables: &[ParamTable], ids: &[&str]) -> Vec<String> {
+    let miss = missing(tables);
+    ids.iter()
+        .filter_map(|id| {
+            miss.iter().find(|m| m.0 == *id).map(|m| {
+                if m.2 == usize::MAX {
+                    format!("{id}: tabuľka chýba v projekte")
+                } else {
+                    format!("{id} ({}): {} prázdnych hodnôt", m.1, m.2)
+                }
+            })
+        })
+        .collect()
+}
+
+fn f2(v: f64) -> String {
+    format!("{v:.2}").replace('.', ",")
+}
+
+fn load_text(l: &Load) -> String {
+    let o = |v: Option<f64>| v.map_or("—".to_string(), f2);
+    format!("g {} | q {} | s {} kN/m", f2(l.g), o(l.q), o(l.s))
+}
+
+/// The checks prepared: timber roof (STN EN 1995-1-1), RC lintels (STN EN
+/// 1992-1-1), strip footings (the survey's Rd; STN EN 1997-1).
+pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) -> Vec<CheckPrep> {
+    let mut out = vec![];
+    // timber
+    let mut items = vec![];
+    for p in framing::positions(model, true) {
+        let strength = value(tables, T_TIMBER, p.grade.trim(), "fm_k");
+        items.push((
+            format!("{} {}", p.mark, p.role.label()),
+            vec![
+                ("Prierez".into(), framing::section_label(&p.section)),
+                ("Trieda".into(), p.grade.clone()),
+                ("Dĺžka".into(), format!("{} m", f2(p.length))),
+                ("Kusov".into(), p.count().to_string()),
+                ("A".into(), format!("{} cm²", f2(p.section.area * 1e4))),
+                ("Iy".into(), format!("{} cm⁴", f2(p.section.iy * 1e8))),
+                ("Wy".into(), format!("{} cm³", f2(p.section.wy * 1e6))),
+                (
+                    "fm,k".into(),
+                    strength.map_or("doplní sa z normy".into(), |v| format!("{} MPa", f2(v))),
+                ),
+            ],
+        ));
+    }
+    let roofs: Vec<&AreaRow> = t.areas.iter().filter(|a| a.roof).collect();
+    for r in &roofs {
+        items.push((
+            format!("Zaťaženie strechy {}", r.name),
+            vec![
+                ("Sklon".into(), format!("{}°", f2(r.pitch))),
+                (
+                    "Stále (pôdorys)".into(),
+                    format!("{} kN/m²", f2(r.gk + r.members + r.roofing)),
+                ),
+                (
+                    "Sneh s".into(),
+                    r.s.map_or("doplní sa z normy".into(), |v| format!("{} kN/m²", f2(v))),
+                ),
+                ("Trieda prostredia".into(), s.service_class.to_string()),
+            ],
+        ));
+    }
+    out.push(CheckPrep {
+        title: "Posudok dreveného krovu".into(),
+        norm: "STN EN 1995-1-1 + NA, STN EN 338".into(),
+        items,
+        waiting: table_waits(
+            tables,
+            &[
+                T_TIMBER,
+                T_TIMBER_KMOD,
+                T_TIMBER_GAMMA,
+                T_TIMBER_KDEF,
+                T_TIMBER_DEFLECTION,
+                T_TIMBER_DURATION,
+                T_COMBINATION,
+                T_PSI,
+                T_SNOW_SHAPE,
+                T_SNOW_EXPOSURE,
+                T_WIND_TERRAIN,
+                T_WIND_BASIC,
+            ],
+        ),
+        results: vec![
+            "σm,d / fm,d (ohyb)".into(),
+            "σc,0,d / fc,0,d (tlak, vzper kc)".into(),
+            "τd / fv,d (šmyk)".into(),
+            "σc,90,d (otlačenie v osedlaní)".into(),
+            "w_inst, w_fin ≤ l / limit (priehyb)".into(),
+            "reakcie na pomúrnice, väznice a vence".into(),
+        ],
+    });
+    // RC lintels
+    let mut items = vec![];
+    for l in &t.lintels {
+        let cast = model.get(l.id).and_then(|e| match &e.kind {
+            ElementKind::Beam(b) => b
+                .lintel
+                .as_ref()
+                .map(|x| (b.width, b.depth, x.product.clone(), x.cast.is_some())),
+            _ => None,
+        });
+        let Some((bw, h, product, cast)) = cast else {
+            items.push((
+                l.name.clone(),
+                vec![
+                    ("Rozpätie".into(), format!("{} m", f2(l.length))),
+                    ("Zaťaženie".into(), load_text(&l.base)),
+                    ("Preklad".into(), "nie je v modeli".into()),
+                ],
+            ));
+            continue;
+        };
+        let mut v = vec![
+            ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
+            ("Zaťaženie".into(), load_text(&l.base)),
+            (
+                "b × h".into(),
+                format!("{:.0} × {:.0} mm", bw * 1000.0, h * 1000.0),
+            ),
+        ];
+        if cast {
+            v.push(("Betón".into(), s.concrete.clone()));
+            v.push((
+                "fck".into(),
+                value(tables, T_CONCRETE, &s.concrete, "fck")
+                    .map_or("doplní sa z normy".into(), |x| format!("{} MPa", f2(x))),
+            ));
+            v.push(("Prostredie".into(), s.concrete_exposure.clone()));
+        } else {
+            v.push((
+                "Systémový preklad".into(),
+                format!("{product}: únosnosť podľa tabuliek výrobcu"),
+            ));
+        }
+        items.push((l.name.clone(), v));
+    }
+    out.push(CheckPrep {
+        title: "Posudok prekladov a vencov".into(),
+        norm: "STN EN 1992-1-1 + NA (ŽB), tabuľky výrobcov (systémové)".into(),
+        items,
+        waiting: table_waits(
+            tables,
+            &[
+                T_CONCRETE,
+                T_CONCRETE_GAMMA,
+                T_REBAR,
+                T_CONCRETE_COVER,
+                T_COMBINATION,
+                T_PSI,
+            ],
+        ),
+        results: vec![
+            "MEd, VEd".into(),
+            "As,req → navrhnutá výstuž".into(),
+            "VRd,c / VEd (šmyk)".into(),
+            "l/d (priehyb)".into(),
+        ],
+    });
+    // footings
+    let mut items = vec![];
+    for f in &t.footings {
+        let sum = f.base.g + f.base.q.unwrap_or(0.0) + f.base.s.unwrap_or(0.0);
+        let sigma = if f.width > 0.0 { sum / f.width } else { 0.0 };
+        items.push((
+            f.name.clone(),
+            vec![
+                ("Šírka".into(), format!("{} m", f2(f.width))),
+                ("Zaťaženie v základovej škáre".into(), load_text(&f.base)),
+                (
+                    "Kontaktné napätie (charakt.)".into(),
+                    format!("{} kPa", f2(sigma)),
+                ),
+                (
+                    "Rd zo zemín".into(),
+                    s.ground_rd
+                        .map_or("z inžinierskogeologického prieskumu".into(), |r| {
+                            format!("{} kPa", f2(r))
+                        }),
+                ),
+            ],
+        ));
+    }
+    let mut waiting = table_waits(tables, &[T_COMBINATION, T_PSI]);
+    if s.ground_rd.is_none() {
+        waiting.push("Rd: zadá sa z inžinierskogeologického prieskumu".into());
+    }
+    waiting.push("STN EN 1997-1 (návrhový prístup) – norma nie je zakúpená".into());
+    out.push(CheckPrep {
+        title: "Posudok základových pásov".into(),
+        norm: "STN EN 1997-1 + NA".into(),
+        items,
+        waiting,
+        results: vec!["σd / Rd".into(), "šírka pásu potrebná".into()],
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_template_has_no_values() {
+        for t in template() {
+            let text = t.column("text");
+            for r in &t.rows {
+                for (i, c) in r.iter().enumerate().skip(1) {
+                    if Some(i) != text {
+                        assert!(c.is_empty(), "{} {}: {c}", t.id, r[0]);
+                    }
+                }
+            }
+        }
+        // the file round-trips
+        let back = fireparams::parse(&fireparams::write(&template()));
+        assert_eq!(back.len(), template().len());
+    }
+
+    #[test]
+    fn design_values_wait_for_the_norm() {
+        let l = Load {
+            g: 10.0,
+            q: Some(2.0),
+            s: Some(1.0),
+        };
+        assert_eq!(l.design(&template(), "A", "snow_up_to_1000"), None);
+        // filled by hand (test numbers, not the norm's)
+        let mut t = template();
+        let set = |t: &mut Vec<ParamTable>, id: &str, key: &str, col: &str, v: &str| {
+            let tb = t.iter_mut().find(|x| x.id == id).unwrap();
+            let c = tb.column(col).unwrap();
+            let r = tb.rows.iter().position(|r| r[0] == key).unwrap();
+            tb.rows[r][c] = v.into();
+        };
+        set(&mut t, T_COMBINATION, "gamma_G_sup", "value", "2");
+        set(&mut t, T_COMBINATION, "gamma_Q", "value", "3");
+        set(&mut t, T_COMBINATION, "expression", "value", "6.10");
+        set(&mut t, T_PSI, "A", "psi0", "0,5");
+        set(&mut t, T_PSI, "snow_up_to_1000", "psi0", "0,5");
+        // 2·10 + max(3·2 + 3·0,5·1, 3·1 + 3·0,5·2) = 20 + 7,5
+        assert_eq!(l.design(&t, "A", "snow_up_to_1000"), Some(27.5));
+    }
+
+    #[test]
+    fn ground_snow_follows_the_roofers_rule() {
+        let t = fireparams::parse("#table snow_zones\n#columns zone\ta\tb\n1\t0,454\t970\n");
+        let s = ground_snow(&t, "1", 150.0).unwrap();
+        assert!((s - 0.6086).abs() < 1e-3);
+        assert_eq!(ground_snow(&t, "", 150.0), None);
+    }
+
+    #[test]
+    fn mu1_reads_the_intervals() {
+        let t = fireparams::parse(
+            "#table stat_snow_shape\n#columns key\talpha_from\talpha_to\tmu1_from\tmu1_to\ttext\n1\t0\t10\t1\t1\t\n2\t10\t20\t1\t0\t\n",
+        );
+        assert_eq!(mu1(&t, 5.0), Some(1.0));
+        assert_eq!(mu1(&t, 15.0), Some(0.5));
+        assert_eq!(mu1(&t, 25.0), None);
+    }
+}

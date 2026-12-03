@@ -340,6 +340,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::TimberList => "timber-list",
         ScheduleCategory::SteelList => "steel-list",
         ScheduleCategory::KariList => "steel-list",
+        ScheduleCategory::LoadList => "statics-loads",
         ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
@@ -769,6 +770,22 @@ impl CreaBimApp {
                 Item::Separator,
                 Item::new("masonry:check", "Check wall lengths").icon("problem"),
                 Item::new("masonry:fill", "RC columns into the long walls").icon("columns-3"),
+            ],
+            "tab:statics" => vec![
+                Item::new("statics:loads", "Loads and take-down…")
+                    .icon("statics-loads")
+                    .hint("Snow, the imposed load of the rooms, the self-weight of the build-ups, and the loads on each wall, lintel, beam and footing"),
+                Item::new("statics:checks", "Checks of the members…")
+                    .icon("problem")
+                    .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
+                Item::Separator,
+                Item::new("statics:params", "Norm values of the statics…")
+                    .icon("book-open")
+                    .hint("STN EN 1990, 1991, 338, 1995, 1992: the tables the statics reads, empty until filled in from the standards"),
+                Item::new("statics:areas", "Load areas in the plan")
+                    .icon("layout-grid")
+                    .hint("Draw in the open plan which part of each slab and roof goes to which wall or beam (or hide it)"),
+                Item::new("new.schedule:37", "List of loads").icon("table-2"),
             ],
             "tab:timber" | "tab:steel" => {
                 use creabim_core::framing::Role;

@@ -22,6 +22,8 @@ names+="""circle-help book-open keyboard rocket x arrow-right info""".split()
 names+="""chevrons-down-up chevrons-up-down""".split()
 # snap markers, drawn like the markers in the views (not from Lucide)
 CUSTOM={
+ # the statics' loads and take-down (George 2026-12-03)
+ "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
  "snap-endpoint": '<rect x="6" y="6" width="12" height="12" />',
  "snap-midpoint": '<path d="M12 5.5 19.5 18.5h-15z" />',
  "snap-intersection": '<path d="m6 6 12 12M18 6 6 18" />',

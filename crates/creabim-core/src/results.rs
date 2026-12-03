@@ -56,6 +56,12 @@ pub enum Unit {
     DbA,
     /// Heat flux, W/m².
     Wm2,
+    /// Force, kN.
+    KN,
+    /// Line load, kN/m.
+    KNm,
+    /// Area load or pressure, kN/m².
+    KNm2,
 }
 
 impl Unit {
@@ -84,6 +90,9 @@ impl Unit {
             Unit::Pct => "%",
             Unit::DbA => "dB(A)",
             Unit::Wm2 => "W/m²",
+            Unit::KN => "kN",
+            Unit::KNm => "kN/m",
+            Unit::KNm2 => "kN/m²",
         }
     }
 
@@ -107,7 +116,7 @@ impl Unit {
             Unit::Lmin => v / 60_000.0,
             Unit::M3h => v / 3600.0,
             Unit::Kgh => v / 3600.0,
-            Unit::KPa => v * 1000.0,
+            Unit::KPa | Unit::KN | Unit::KNm | Unit::KNm2 => v * 1000.0,
             Unit::Mm => v / 1000.0,
             Unit::Pct => v / 100.0,
             _ => v,

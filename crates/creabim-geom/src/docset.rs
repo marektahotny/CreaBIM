@@ -171,7 +171,8 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::RingBeamList
             | S::TimberList
             | S::SteelList
-            | S::KariList => Some("STA"),
+            | S::KariList
+            | S::LoadList => Some("STA"),
             S::DrainSections | S::WaterAxonometry | S::GasList => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps => Some("VYK"),
             S::VentilationHrv => Some("VZT"),

@@ -714,6 +714,15 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 icon: "footing",
                 hint: "Foundations: a strip footing under walls, a pad footing or a bored pile under columns (on their axis) or on its own",
             },
+            Sep,
+            // the loads and checks, prepared ahead of the Eurocodes
+            // (George 2026-12-03)
+            Entry::Menu {
+                key: "tab:statics",
+                label: "Loads and checks",
+                icon: "statics-loads",
+                hint: "Loads of the slabs and roofs and how they run down to the walls, lintels, beams and footings; the checks of the timber roof, the lintels and the footings, prepared for the norms' values",
+            },
         ],
         ANNOTATE => vec![
             T(Tool::Line),
