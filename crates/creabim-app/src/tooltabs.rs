@@ -113,6 +113,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "problem",
                 "Railings and window sills against STN 74 3305: where a railing is needed, how high, the gaps in its infill, the windows whose sill is too low over a fall",
             ),
+            act(
+                "fire:check",
+                "Fire safety check",
+                "problem",
+                "One list of what the model fails in fire safety, what data it lacks and which norm is missing: the fire equipment the decree asks of the kind of building (EPS, fixed extinguishing, voice alarm), fire zones, outer walls, doors and penetrations",
+            ),
             Sep,
             T(Tool::Column),
             T(Tool::Beam),

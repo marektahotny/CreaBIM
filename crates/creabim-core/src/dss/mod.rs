@@ -1924,3 +1924,61 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage {
+    use super::*;
+
+    /// Every classifiable element of the sample houses gets a DSS class,
+    /// but those the standard has none for (George 2026-12-03: every new
+    /// kind of element must be classified).
+    #[test]
+    fn every_classifiable_element_of_the_samples_has_a_class() {
+        for m in [
+            crate::sample::sample_house(),
+            crate::sample::layered_house(),
+            crate::sample::typed_house(),
+            crate::sample::furnished_house(),
+        ] {
+            let c = check(&m);
+            let left: Vec<String> = c
+                .unclassified
+                .iter()
+                .filter_map(|id| m.get(*id))
+                .filter(|e| !matches!(e.kind, ElementKind::Site(_)))
+                // a modelled roof shape (IfcRoof mesh): flat or pitched
+                // roofing is picked by hand in the DSS panel
+                .filter(
+                    |e| !matches!(&e.kind, ElementKind::FreeMesh(f) if f.ifc_class == "IfcRoof"),
+                )
+                // a curtain wall: the standard has no class for it
+                .filter(|e| !matches!(&e.kind, ElementKind::Wall(w) if w.curtain.is_some()))
+                .filter(|e| match &e.kind {
+                    // kitchen appliances and the curtain wall: no DSS class
+                    ElementKind::Object(_) => !no_class_object(&e.name),
+                    _ => true,
+                })
+                .map(|e| format!("{} ({:?})", e.name, std::mem::discriminant(&e.kind)))
+                .collect();
+            assert!(left.is_empty(), "no DSS class: {left:?}");
+            assert!(c.classified > 0);
+        }
+    }
+
+    fn no_class_object(name: &str) -> bool {
+        let n = name.to_lowercase();
+        [
+            "washing",
+            "fridge",
+            "refrigerator",
+            "dishwasher",
+            "oven",
+            "hob",
+            "cooker",
+            "microwave",
+            "dryer",
+        ]
+        .iter()
+        .any(|k| n.contains(k))
+    }
+}

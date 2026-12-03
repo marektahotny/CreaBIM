@@ -24,6 +24,7 @@ pub mod drainsections;
 pub mod dxfout;
 pub mod elplan;
 pub mod etics;
+pub mod firecheck;
 pub mod firedistance;
 pub mod fireexposure;
 pub mod firegrade;
