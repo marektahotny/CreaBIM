@@ -131,6 +131,11 @@ pub struct Node {
     pub fixture: Option<FixtureData>,
     /// Equipment with its own demand, linked in (not a fixture).
     pub is_linked_equipment: bool,
+    /// A water heater's inlet: the hot water's design flow; up the tree
+    /// the largest one below (STN 73 6655, 5.1.3: before the branch to
+    /// the heater the pipe takes the larger of the cold and the hot flow,
+    /// not their sum).
+    pub linked_flow_ls: f64,
     pub leaf_required_pa: f64,
     pub setpoint_kpa: Option<f64>,
     pub manual_size: Option<PipeSize>,

@@ -34,6 +34,9 @@ pub struct ModelNetwork {
     /// Where pipes close a loop: the calculation takes a tree, so one
     /// pipe of each loop is left out.
     pub loops: usize,
+    /// Cold water: the water heaters' inlets the pipes reach (equipment
+    /// nodes), which take what the hot water draws ([`link_heaters`]).
+    pub heater_inlets: Vec<NodeId>,
 }
 
 struct Seg {
@@ -226,6 +229,12 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     } else {
         vec![]
     };
+    // a water heater: plant with both a cold inlet and a hot outlet
+    let heaters: Vec<DVec3> = if code == "SV" {
+        heater_inlets(model)
+    } else {
+        vec![]
+    };
     // the root: hot water sets out of its heater; else the lowest free
     // end with no fixture and no plant, else the lowest end
     let free: Vec<usize> = (0..points.len())
@@ -318,8 +327,15 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             here = add(&mut out, Some(here), n, None, None);
         }
         if outs == 0 {
-            // a water heater's inlet is no end left open
-            if to != root && !plant.contains(&to) {
+            // a water heater's inlet is no end left open: it takes the
+            // hot water's flow
+            if to != root && code == "SV" && heaters.iter().any(|h| h.distance(b) <= REACH) {
+                let mut n = point_node(NodeKind::Equipment, p, out.net.nodes.len());
+                n.is_linked_equipment = true;
+                n.name = "TV".into();
+                let i = add(&mut out, Some(here), n, None, None);
+                out.heater_inlets.push(i);
+            } else if to != root && !plant.contains(&to) {
                 out.open_ends.push(b);
                 let n = point_node(NodeKind::OpenEnd, p, out.net.nodes.len());
                 add(&mut out, Some(here), n, None, None);
@@ -377,6 +393,45 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         .filter(|id| reached.binary_search(id).is_err())
         .collect();
     Some(out)
+}
+
+/// The cold inlets of the water heaters in the model (objects that are
+/// no fixture with a cold and a hot water connector), m.
+fn heater_inlets(model: &Model) -> Vec<DVec3> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        if fixture::family_of(model, e).is_some() {
+            continue;
+        }
+        let c = fixture::connectors(model, e);
+        if !c.iter().any(|c| c.kind == ConnKind::TV) {
+            continue;
+        }
+        let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+        out.extend(
+            c.iter()
+                .filter(|c| c.kind == ConnKind::SV)
+                .map(|c| c.at + DVec3::Z * floor),
+        );
+    }
+    out
+}
+
+/// Hands each water heater's inlet in cold water network `cold` the
+/// hot water's design flow `hot_flow_ls` and `hot_required_pa`, the
+/// pressure the hot water needs at the heater's outlet. STN 73 6655,
+/// 5.1.3: the design flow is found for cold and hot water apart; before
+/// the cold water's branch to the heater they are not added, the pipe
+/// takes the larger of the two.
+pub fn link_heaters(cold: &mut ModelNetwork, hot_flow_ls: f64, hot_required_pa: f64) {
+    for &i in &cold.heater_inlets {
+        let n = &mut cold.net.nodes[i];
+        n.linked_flow_ls = hot_flow_ls;
+        n.leaf_required_pa = hot_required_pa;
+    }
 }
 
 /// What a valve is to the calculation: the role whose ζ the settings
@@ -642,6 +697,22 @@ mod tests {
         ] {
             tx = tx.insert(pipe(level, code, a, b));
         }
+        // and on to the first basin's hot connector
+        let hot = doc
+            .model()
+            .iter()
+            .flat_map(|e| fixture::connectors(doc.model(), e))
+            .filter(|c| c.kind == ConnKind::TV && (c.at - sv).length() > 1.0)
+            .min_by(|a, b| a.at.x.total_cmp(&b.at.x))
+            .unwrap()
+            .at;
+        for (a, b) in [
+            ([9.0, 8.0, 0.3], [hot.x, 8.0, 0.3]),
+            ([hot.x, 8.0, 0.3], [hot.x, hot.y, 0.3]),
+            ([hot.x, hot.y, 0.3], [hot.x, hot.y, hot.z]),
+        ] {
+            tx = tx.insert(pipe(level, "TV", a, b));
+        }
         doc.commit(tx).unwrap();
         let s = Settings::default();
         // lift the connection over the inlet: the root stays the connection
@@ -664,9 +735,34 @@ mod tests {
         let m = build(doc2.model(), "SV", &s).unwrap();
         assert_eq!(m.net.root().p1, [0.0, 2.5, 0.25]);
         assert!(m.open_ends.is_empty() && m.unreached.is_empty());
-        let h = build(doc2.model(), "TV", &s).unwrap();
+        let mut h = build(doc2.model(), "TV", &s).unwrap();
         let r = h.net.root().p1;
         assert!((DVec3::from(r) - tv).length() < 1e-9, "{r:?} {tv}");
+        // the cold water into the heater carries what the hot draws
+        assert_eq!(m.heater_inlets.len(), 1);
+        let hr = crate::water(&s, &mut h.net, crate::SystemKind::HotWater, true, None);
+        assert!(hr.root_flow_ls > 0.0);
+        let mut m = m;
+        let alone = {
+            let mut c = m.clone();
+            crate::water(&s, &mut c.net, crate::SystemKind::ColdWater, true, None).root_flow_ls
+        };
+        link_heaters(&mut m, hr.root_flow_ls, hr.required_pa);
+        let cr = crate::water(&s, &mut m.net, crate::SystemKind::ColdWater, true, None);
+        let inlet = m.net.nodes[m.heater_inlets[0]].parent.unwrap();
+        let q = m.net.nodes[inlet].flow_ls;
+        assert!(
+            (q - hr.root_flow_ls).abs() < 1e-9,
+            "{q} {}",
+            hr.root_flow_ls
+        );
+        // before the branch to the heater the larger, not the sum
+        assert!(
+            (cr.root_flow_ls - alone.max(q)).abs() < 1e-9,
+            "{} {alone} {q}",
+            cr.root_flow_ls
+        );
+        assert!(cr.required_pa > hr.required_pa);
     }
 
     #[test]

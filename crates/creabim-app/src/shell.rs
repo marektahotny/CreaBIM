@@ -351,7 +351,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::Documents => "sheet-template",
         ScheduleCategory::MaterialLegend => "brick-wall",
         ScheduleCategory::PipeList => "table-2",
-        ScheduleCategory::ElectricalList => "table-2",
+        ScheduleCategory::ElectricalList | ScheduleCategory::GasList => "table-2",
         ScheduleCategory::RoomLegend => "room",
         ScheduleCategory::FireZones => "room",
         ScheduleCategory::FireFacades => "brick-wall",

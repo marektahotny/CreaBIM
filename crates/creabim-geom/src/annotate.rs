@@ -795,6 +795,11 @@ pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
             format!("{} {:.0}°", with_material(r.thickness), r.pitch),
             false,
         ),
+        // a site object: its abbreviation (George 2026-12-03)
+        ElementKind::Object(_) if crate::siteobjects::abbreviation(model, e).is_some() => (
+            crate::siteobjects::abbreviation_text(model, e).unwrap_or_default(),
+            false,
+        ),
         // furniture and fixtures: their type's mark, in a circle like doors
         ElementKind::Object(_) => match creabim_core::marks::object_mark(model, e) {
             Some(m) => (m, true),
@@ -2637,6 +2642,24 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 };
                 let mut look = look_of(model, t.style, t.color);
                 look.leader_end = t.leader_end.or(look.leader_end);
+                look.back |= t.back;
+                if let Some(size) = t.size {
+                    look.size = size;
+                }
+                // a site object's abbreviation (VŠ, RŠ): its letters
+                // alone, moved freely (George 2026-12-03)
+                // in its network's colour, as the samples write them
+                if let Some(h) = model
+                    .get(t.host)
+                    .filter(|h| !t.material && crate::siteobjects::abbreviation(model, h).is_some())
+                {
+                    look.shape = TagShape::TextOnly;
+                    if t.color.is_none() {
+                        if let Some(k) = crate::siteobjects::network(model, h) {
+                            look.rgb = Some(k.rgb());
+                        }
+                    }
+                }
                 // a radiator's label is its text alone on an opaque
                 // background, moved freely with no line back to the
                 // radiator (George 2026-11-28)

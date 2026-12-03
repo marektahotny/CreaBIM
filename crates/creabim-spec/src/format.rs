@@ -986,6 +986,7 @@ spec_enum! {
         MaterialLegend = "material_legend",
         PipeList = "pipe_list",
         ElectricalList = "electrical_list",
+        GasList = "gas_list",
         RoomLegend = "room_legend",
         FireZones = "fire_zones",
         FireFacades = "fire_facades",

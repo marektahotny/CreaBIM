@@ -172,7 +172,7 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::TimberList
             | S::SteelList
             | S::KariList => Some("STA"),
-            S::DrainSections | S::WaterAxonometry => Some("ZTI"),
+            S::DrainSections | S::WaterAxonometry | S::GasList => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps => Some("VYK"),
             S::VentilationHrv => Some("VZT"),
             S::ElectricalList | S::BoardDiagram => Some("ELI"),
@@ -884,17 +884,19 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                         .unwrap_or_else(|| {
                             let mut v = View::schedule(ScheduleCategory::PipeList);
                             v.trade = Some(trade);
-                            // heating: its whole bill, not the pipes only
-                            let title = if trade == creabim_core::viewmodes::Trade::Heating {
-                                tr("Bill of materials")
-                            } else {
-                                tr("Pipe list")
-                            };
-                            b.view(format!("{title} {code}"), v)
+                            // each trade's whole bill, not its pipes only
+                            // (George 2026-12-03)
+                            b.view(format!("{} {code}", tr("Bill of materials")), v)
                         }),
                     )
                 })
                 .flatten();
+            // the gas's bill apart, beside the plumber's
+            let gas = (n == 0
+                && trade == Trade::Plumbing
+                && !crate::tradelists::gas(&b.m).rows.is_empty())
+            .then(|| schedule(&mut b, ScheduleCategory::GasList, "Gas list"));
+            let list: Vec<ElementId> = list.into_iter().chain(gas).collect();
             b.sheet(
                 number(&part, storey, &mut n),
                 format!("{} {name}", tr("Floor plan")),

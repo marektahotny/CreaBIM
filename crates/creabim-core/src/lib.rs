@@ -54,6 +54,7 @@ pub mod offset;
 pub mod ops;
 pub mod papermark;
 pub mod parts;
+pub mod paving;
 pub mod pickup;
 pub mod plinth;
 pub mod polygon;

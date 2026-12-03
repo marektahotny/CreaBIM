@@ -630,6 +630,67 @@ pub fn reducer_marks(
         .collect()
 }
 
+/// The marks where a pipe goes over to another material (a transition,
+/// e.g. PE 100 into HERZ PipeFix): the symbol "Spoj šroubením" of
+/// tzb-info's "Grafické značky armatur a uložení potrubí" (George
+/// 2026-12-03 chose it): a bracket square across the line, open along
+/// it, `h` tall with its ends a quarter of that long, and a shorter bar
+/// just past them; on the first pipe of each transition, the bracket
+/// towards it, in `rgb`; m in the plan.
+pub fn transition_marks(
+    model: &Model,
+    id: ElementId,
+    fits: &[creabim_services::fittings::Fitting],
+    h: f64,
+    rgb: [f32; 3],
+) -> Vec<PlanItem> {
+    let Some(creabim_core::ElementKind::Pipe(p)) = model.get(id).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for f in fits {
+        if f.kind != creabim_services::fittings::FittingKind::Transition
+            || f.pipes.first() != Some(&id)
+        {
+            continue;
+        }
+        // along the pipe, away from the node
+        let node = f.pos.truncate();
+        let (a, b) = (p.start.truncate(), p.end.truncate());
+        let far = if a.distance(node) < b.distance(node) {
+            b
+        } else {
+            a
+        };
+        let Some(d) = (far - node).try_normalize() else {
+            continue;
+        };
+        let n = d.perp();
+        let tick = h * 0.29;
+        let bracket = node + d * tick * 0.5;
+        let back = -d;
+        out.push(PlanItem::Curve {
+            id,
+            points: vec![
+                bracket + n * h / 2.0 + back * tick,
+                bracket + n * h / 2.0,
+                bracket - n * h / 2.0,
+                bracket - n * h / 2.0 + back * tick,
+            ],
+            rgb,
+            dashed: false,
+        });
+        let bar = bracket + back * tick;
+        out.push(PlanItem::Curve {
+            id,
+            points: vec![bar + n * h * 0.27, bar - n * h * 0.27],
+            rgb,
+            dashed: false,
+        });
+    }
+    out
+}
+
 /// What a services drawing writes at a pipe, as the office's: a water
 /// pipe its system's code and outside diameter by wall (`SV 25x3.5`), a drain its
 /// `DN`, the rest their system's code and size.
@@ -643,7 +704,7 @@ pub fn pipe_text(p: &Pipe) -> String {
         }
     };
     // an insulated pipe with an `i` after its size (George 2026-11-26)
-    let i = if p.insulation_mm > 0.0 { "i" } else { "" };
+    let i = if p.insulation() > 0.0 { "i" } else { "" };
     let size = format!(
         "{}x{}{i}",
         n(p.outer_mm),
@@ -671,11 +732,11 @@ pub fn pipe_text(p: &Pipe) -> String {
                     None => format!("OS {z:.0} NP"),
                 });
             }
-            if p.insulation_mm > 0.0 {
+            if p.insulation() > 0.0 {
                 lines.push(format!(
                     "{} {} mm",
                     creabim_core::words::tr("insulation"),
-                    n(p.insulation_mm)
+                    n(p.insulation())
                 ));
             }
             lines.join("\n")
@@ -699,7 +760,7 @@ pub fn pipe_text(p: &Pipe) -> String {
         // plans write it: "16x2,0", "17x2,0iz" (George 2026-11-29)
         K::HeatingSupply | K::HeatingReturn => {
             let c = |v: f64| n(v).replace('.', ",");
-            let iz = if p.insulation_mm > 0.0 { "iz" } else { "" };
+            let iz = if p.insulation() > 0.0 { "iz" } else { "" };
             format!(
                 "{}x{:.1}{iz}",
                 c(p.outer_mm),
@@ -1765,6 +1826,49 @@ mod tests {
         (m, e)
     }
 
+    #[test]
+    fn a_transition_is_marked_as_a_threaded_joint_on_its_first_pipe() {
+        let mut m = Model::new();
+        let l = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let (a, b) = (
+            Element::new("Pipe", ElementKind::Pipe(pipe(l.id, None))),
+            Element::new("Pipe", ElementKind::Pipe(pipe(l.id, None))),
+        );
+        let f = creabim_services::fittings::Fitting {
+            kind: creabim_services::fittings::FittingKind::Transition,
+            pos: DVec3::new(0.0, 0.0, 0.3),
+            level: l.id,
+            system: "SV".into(),
+            pipe_type: "HERZ".into(),
+            d: vec![20.0, 20.0],
+            angle: None,
+            pipes: vec![a.id, b.id],
+            label: String::new(),
+            code: String::new(),
+        };
+        Transaction::new("pipes")
+            .insert(l)
+            .insert(a.clone())
+            .insert(b.clone())
+            .apply(&mut m)
+            .unwrap();
+        let marks = transition_marks(&m, a.id, std::slice::from_ref(&f), 0.24, [0.0; 3]);
+        assert_eq!(marks.len(), 2);
+        // the bracket square across the pipe, on its side of the node
+        let PlanItem::Curve { points, .. } = &marks[0] else {
+            panic!()
+        };
+        assert_eq!(points.len(), 4);
+        assert!((points[1].y - 0.12).abs() < 1e-9 && points[1].x > 0.0);
+        assert!(transition_marks(&m, b.id, &[f], 0.24, [0.0; 3]).is_empty());
+    }
+
     fn pipe(level: creabim_core::ElementId, height_mm: Option<f64>) -> Pipe {
         Pipe {
             level,
@@ -1967,6 +2071,8 @@ mod tests {
             p.start = DVec3::new(1.0, y, 0.0);
             p.end = DVec3::new(4.0, y, 0.0);
             (p.outer_mm, p.inner_mm, p.nominal_mm) = (outer, inner, outer);
+            // bare: none picked
+            p.insulation_set = true;
             Element::new("Pipe", ElementKind::Pipe(p))
         };
         let mut riser = pipe(level, None);
@@ -1997,11 +2103,19 @@ mod tests {
             unreachable!()
         };
         assert_eq!(pipe_text(p), "C 20x2.8");
+        // insulation by its system writes the `i` too (George 2026-12-03:
+        // SV with "podľa systému" was labelled bare)
+        let mut auto = p.clone();
+        (auto.insulation_mm, auto.insulation_set) = (0.0, false);
+        assert_eq!(pipe_text(&auto), "C 20x2.8i");
         // heating: its size, "iz" when insulated (George 2026-11-29)
         let mut h = p.clone();
         h.system = "UKP".into();
         (h.outer_mm, h.inner_mm, h.insulation_mm) = (16.0, 12.0, 0.0);
         assert_eq!(pipe_text(&h), "16x2,0");
+        h.insulation_set = false;
+        assert_eq!(pipe_text(&h), "16x2,0iz");
+        h.insulation_set = true;
         (h.outer_mm, h.inner_mm, h.insulation_mm) = (17.0, 13.0, 9.0);
         assert_eq!(pipe_text(&h), "17x2,0iz");
         let mut doc = creabim_core::Document::from_model(m);

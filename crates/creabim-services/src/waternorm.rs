@@ -191,6 +191,53 @@ pub fn apply_circ(c: &mut CircSettings, tables: &[ParamTable]) {
     }
 }
 
+/// The velocities of table 4 a water pipe is held to: the recommended
+/// one and the most, in rooms with no demand on noise (`ostatne`) and,
+/// where the table gives it, in rooms that ask for a low noise level
+/// (`hluk`). Without the table PilonHydraulika's 1,5 and 2,0 m/s stand
+/// in (`norm` false).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VelocityLimits {
+    pub rec: f64,
+    pub max: f64,
+    pub quiet: Option<(f64, f64)>,
+    pub norm: bool,
+}
+
+impl VelocityLimits {
+    /// How velocity `v` (m/s) stands: `None` within the recommended one,
+    /// `Some(false)` over it but within the most, `Some(true)` over the
+    /// most.
+    pub fn over(&self, v: f64) -> Option<bool> {
+        // as shown, to two places
+        let v = (v * 100.0).round() / 100.0;
+        if v > self.max + 1e-9 {
+            Some(true)
+        } else if v > self.rec + 1e-9 {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+/// The velocity limits of table 4 for model `model`.
+pub fn velocity_limits(model: &Model) -> VelocityLimits {
+    limits_of(&tables_of(model))
+}
+
+fn limits_of(tables: &[ParamTable]) -> VelocityLimits {
+    let rec = value(tables, VELOCITY, "ostatne", "rec");
+    let max = value(tables, VELOCITY, "ostatne", "max");
+    let quiet = value(tables, VELOCITY, "hluk", "rec").zip(value(tables, VELOCITY, "hluk", "max"));
+    VelocityLimits {
+        rec: rec.unwrap_or(1.5),
+        max: max.unwrap_or(2.0),
+        quiet,
+        norm: rec.is_some() && max.is_some(),
+    }
+}
+
 /// The circulation settings of model `model`.
 pub fn circ_settings(model: &Model) -> CircSettings {
     let mut c = CircSettings::default();
@@ -259,5 +306,18 @@ mod tests {
         apply(&mut s, &[]);
         assert_eq!(s.water.norm_missing.len(), TABLES.len());
         assert_eq!(s.water.hot_c, Settings::default().water.hot_c);
+    }
+
+    #[test]
+    fn a_velocity_over_the_recommended_one_is_flagged() {
+        let l = limits_of(&tables());
+        assert_eq!((l.rec, l.max, l.quiet, l.norm), (1.4, 1.9, None, true));
+        assert_eq!(l.over(1.4), None);
+        // 1,404 shows as 1,40
+        assert_eq!(l.over(1.404), None);
+        assert_eq!(l.over(1.45), Some(false));
+        assert_eq!(l.over(1.95), Some(true));
+        let bare = limits_of(&[]);
+        assert_eq!((bare.rec, bare.max, bare.norm), (1.5, 2.0, false));
     }
 }

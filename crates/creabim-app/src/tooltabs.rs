@@ -374,6 +374,18 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "calc-gas",
                 "Size the gas pipes from the appliances on them: reduced flow, 100 Pa to the farthest appliance, the meter and the cabinet (TPP 704 01)",
             ),
+            act(
+                "bill:ZTI",
+                "Bill of materials ZTI",
+                "sheet",
+                "The plumber's bill of materials to price it: water and drain pipes by type and size, all their fittings, valves, insulation and the sanitary ware; gas apart",
+            ),
+            act(
+                "bill:PLY",
+                "Bill of materials gas",
+                "sheet-template",
+                "The gas's bill of materials to price it: gas pipes by type and size, their fittings, valves and the gas appliances (a gas boiler is the heating's)",
+            ),
             Sep,
             act(
                 "viewmode:services",
@@ -526,6 +538,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "sun",
                 "The cooling load of every room in summer (STN 73 0548): sun through the windows by where they face, walls, roof, people and appliances, and the fan-coil that covers it",
             ),
+            act(
+                "bill:VZT",
+                "Bill of materials VZT",
+                "sheet",
+                "The ventilation's bill of materials to price it: ducts by size, their fittings, insulation, diffusers, grilles, fans and units",
+            ),
             Sep,
             act(
                 "viewmode:services",
@@ -558,6 +576,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "Calculate medical gases",
                 "gauge",
                 "Size the O2, AIR and VAC pipelines from their outlets by the kind of room they are in (Q1 + (n − 1)·Δ), at most 20 kPa to the worst outlet (STN EN ISO 7396-1)",
+            ),
+            act(
+                "bill:MPL",
+                "Bill of materials medical gases",
+                "sheet",
+                "The medical gases' bill of materials to price it: pipes by gas and size, their fittings, valves and outlets",
             ),
             act(
                 "routes:check",
@@ -628,6 +652,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "Circuit check",
                 "calc",
                 "A circuit's design current, voltage drop, protection IB ≤ In ≤ Iz and fault loop, with the smallest breaker and cable that pass (STN 33 2000-5-52)",
+            ),
+            act(
+                "bill:ELI",
+                "Bill of materials ELI",
+                "sheet",
+                "The electrical bill of materials to price it: devices by kind and type, cables by cross-section with their length, breakers and RCDs",
             ),
         ],
         STRUCTURAL => vec![

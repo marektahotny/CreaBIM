@@ -21,6 +21,10 @@ impl CreaBimApp {
             self.open_heating_bill();
             return true;
         }
+        // each trade's bill of materials (George 2026-12-03)
+        if head == "bill" {
+            return self.open_bill(arg);
+        }
         if head == "ufh" {
             let kind = match arg {
                 "edge" => UfhZone::Edge,
@@ -38,6 +42,56 @@ impl CreaBimApp {
             // reopened: as it was last written (George 2026-11-27)
             self.floor_heat = Some(self.saved_settings("floorheat").unwrap_or_default());
         }
+        true
+    }
+
+    /// A trade's bill of materials by its code (ZTI, PLY, VYK, VZT, MPL,
+    /// ELI): its schedule, made when the project has none, opened.
+    pub(super) fn open_bill(&mut self, code: &str) -> bool {
+        use creabim_core::viewmodes::Trade;
+        use creabim_core::{Element, ScheduleCategory, View, ViewKind};
+        let (category, trade) = match code {
+            "ZTI" => (ScheduleCategory::PipeList, Some(Trade::Plumbing)),
+            "PLY" => (ScheduleCategory::GasList, None),
+            "VYK" => {
+                self.open_heating_bill();
+                return true;
+            }
+            "VZT" => (ScheduleCategory::PipeList, Some(Trade::Ventilation)),
+            "MPL" => (ScheduleCategory::PipeList, Some(Trade::MedGas)),
+            "ELI" => (ScheduleCategory::ElectricalList, None),
+            _ => return false,
+        };
+        let found = self.doc.model().iter().find_map(|e| match &e.kind {
+            ElementKind::View(v)
+                if matches!(v.kind, ViewKind::Schedule { category: c, .. } if c == category)
+                    && v.trade == trade =>
+            {
+                Some(e.id)
+            }
+            _ => None,
+        });
+        let id = match found {
+            Some(id) => id,
+            None => {
+                let mut v = View::schedule(category);
+                v.trade = trade;
+                let e = Element::new(
+                    format!("{} {code}", crate::i18n::tr("Bill of materials")),
+                    ElementKind::View(v),
+                );
+                let id = e.id;
+                if let Err(e) = self
+                    .doc
+                    .commit(Transaction::new("Bill of materials").insert(e))
+                {
+                    self.status = format!("Couldn't do that: {e}");
+                    return true;
+                }
+                id
+            }
+        };
+        self.active_view = Some(id);
         true
     }
 

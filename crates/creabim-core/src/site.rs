@@ -56,6 +56,13 @@ pub enum SiteForm {
         thickness: f64,
         #[serde(default)]
         pattern: Pattern,
+        /// Its layers from the top down, a maker's build-up
+        /// ([`crate::paving`]); none is one layer `thickness` deep.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<crate::paving::AreaLayer>,
+        /// The build-up its layers came from ("PREMAC – footpaths").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        buildup: String,
     },
     /// Earthworks (PilonDesigner's terrain edits): a building pit dug to
     /// `bottom` (above the level) with sides sloping 1:`slope` up to the
@@ -208,6 +215,8 @@ impl Site {
                 top: 0.0,
                 thickness,
                 pattern,
+                layers: vec![],
+                buildup: String::new(),
             },
             material: None,
         }
@@ -331,8 +340,16 @@ impl Site {
                 top,
                 thickness,
                 pattern,
+                layers,
+                ..
             } => {
                 outline(boundary)?;
+                if layers
+                    .iter()
+                    .any(|l| !(l.thickness.is_finite() && l.thickness > 0.0))
+                {
+                    return Err("an area's layers must be thicker than nothing".into());
+                }
                 holes.iter().try_for_each(|h| outline(h))?;
                 positive(*thickness, "area thickness")?;
                 if !top.is_finite() {

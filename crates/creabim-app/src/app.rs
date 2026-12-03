@@ -1001,6 +1001,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // the site objects' abbreviations (VŠ, RŠ) in the site
+                // plans of a file saved before they were (George 2026-12-03)
+                let tx = creabim_geom::siteobjects::tag_abbreviations(self.doc.model());
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: site object abbreviations tagged ({n} ops) in {path}"
+                        ));
+                    }
+                }
                 // copies a Duplicate left on their originals (MU24)
                 let stacked = creabim_core::checks::stacked_copies(self.doc.model()).len();
                 if stacked > 0 {
@@ -12304,6 +12315,32 @@ crate::props::row(ui, "File names", |ui| {
                         .changed()
                     {
                         label = "Tag text background";
+                    }
+                    // its letters' own height over its style's
+                    let mut own = t.size.is_some();
+                    if crate::props::switch(ui, &mut own, "Own text size")
+                        .on_hover_text(crate::i18n::t(
+                            "Its letters this high on paper; off, its text style's",
+                        ))
+                        .changed()
+                    {
+                        let style = creabim_core::text_style(self.doc.model(), t.style, t.color);
+                        t.size = own.then_some(style.size);
+                        label = "Tag text size";
+                    }
+                    if let Some(size) = &mut t.size {
+                        if crate::props::row(ui, "Text size", |ui| {
+                            crate::props::fill(
+                                ui,
+                                egui::DragValue::new(size)
+                                    .range(0.5..=50.0)
+                                    .speed(0.05)
+                                    .suffix(" mm"),
+                            )
+                            .changed()
+                        }) {
+                            label = "Tag text size";
+                        }
                     }
                     if crate::props::switch(ui, &mut t.material, "Reads the material")
                         .on_hover_text(crate::i18n::t("A material tag: its material, or its layers one line each, outside to inside"))

@@ -10,7 +10,7 @@
 //! the ground at ±0.
 
 use super::valvebox::rod;
-use super::{cuboid, cylinder, look, metal, prism, squircle, v2, v3, Build, Look};
+use super::{cuboid, cylinder, look, metal, prism, squircle, stack, v2, v3, Build, Look};
 use crate::objects::{CatalogueObject, Mount, ObjectCategory};
 use crate::Hatch;
 use glam::{DVec2, DVec3};
@@ -509,6 +509,73 @@ pub fn electricity_pillar() -> CatalogueObject {
     )
 }
 
+/// A prestressed concrete pole of a low voltage overhead line, of
+/// table 1 of the SSE standard "Predpäté betónové stožiare" (č.
+/// 2.19.01-04.2015, STN EN 12843): type `name` ("9/6": length 9,0 m,
+/// 6 kN at its top), `len` m long, `e` m of it in the ground, `d` mm
+/// across its top and `d1` mm across its foot; conical with a ring
+/// section, smooth, its top closed by a PE cap; the colour band of its
+/// force (6 kN green) above the ground.
+pub fn nn_pole(name: &str, len: f64, e: f64, d: f64, d1: f64) -> CatalogueObject {
+    let mut b = Build::new();
+    let (r, r1) = (d / 2000.0, d1 / 2000.0);
+    let c = v2(0.0, -r1);
+    let n = 32;
+    // its radius `z` over its foot
+    let at = |z: f64| r1 + (r - r1) * z / len;
+    let circle = |rr: f64| squircle(c, rr, rr, 2.0, n);
+    let concrete = look(
+        "Concrete, pole",
+        "concrete",
+        Hatch::Concrete,
+        [170, 170, 164],
+        0.8,
+    );
+    b.add(
+        "Pole, in the ground",
+        concrete.clone(),
+        stack(&[(circle(r1), 0.0), (circle(at(e)), e)]),
+        false,
+    );
+    b.add(
+        "Pole",
+        concrete,
+        stack(&[(circle(at(e)), e), (circle(r), len)]),
+        false,
+    );
+    b.add(
+        "Top cap, PE",
+        plastic("PE, cap, black", [36, 36, 38]),
+        cylinder(c, r, len, len + 0.02),
+        false,
+    );
+    b.add(
+        "Colour band, 6 kN green",
+        plastic("Paint, green", [60, 150, 70]),
+        stack(&[
+            (circle(at(e + 1.0) + 0.002), e + 1.0),
+            (circle(at(e + 1.1) + 0.002), e + 1.1),
+        ]),
+        false,
+    );
+    // in a site plan: its section where it leaves the ground, in the
+    // low voltage's colour
+    b.net(circle(at(e)), "E", false);
+    b.at(-e);
+    let key = format!("site-nn-pole-{}", name.replace([',', '/'], "-"));
+    let above = len - e;
+    b.finish(
+        &key,
+        &format!("Concrete pole of a low voltage line {name}"),
+        &format!(
+            "Prestressed concrete pole {name} of a low voltage overhead line (SSE standard 2.19.01-04.2015, table 1): {len:.1} m long, {e:.1} m in the ground, {above:.1} m above it, Ø {d:.0} mm at the top and Ø {d1:.0} mm at the foot, conical with a ring section, PE cap"
+        ),
+        ObjectCategory::Site,
+        ("IfcColumn", "COLUMN"),
+        Mount::Floor,
+    )
+}
+
 /// The gas meter box on its pillar: the main valve (HUP), the pressure
 /// regulator and the meter G4 inside; the service pipe in from below, the
 /// pipe to the house out at the side.
@@ -840,6 +907,7 @@ pub fn legend(catalogue: &str) -> Option<&'static str> {
             "Proposed domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
         }
         "site-electricity-pillar" => "Proposed electricity meter pillar",
+        k if k.starts_with("site-nn-pole-") => "Proposed concrete pole of the low voltage line",
         "site-gas-meter-box" => "Proposed gas meter box with the main shut-off valve (HUP)",
         k if k.starts_with("site-soakaway-") => "Proposed rainwater soakaway EKODREN DRENBLOK",
         k if k.starts_with("site-retention-") => {
@@ -847,6 +915,29 @@ pub fn legend(catalogue: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// The abbreviation a site plan writes by a site object of the catalogue
+/// (`starter/<key>`), if it has one: as George's sample site plans
+/// write them (2026-12-03): V.Š. the water meter shaft, R.Š. a sewer
+/// manhole (numbered R.Š.1, R.Š.2 …), RE the electricity metering in the
+/// fence, MP the gas metering with its regulator and main valve, VZ the
+/// soakaway, B.S.NN a concrete pole of the low voltage line.
+pub fn abbreviation(catalogue: &str) -> Option<&'static str> {
+    Some(match catalogue.trim_start_matches("starter/") {
+        "site-water-meter-shaft" | "site-water-meter-shaft-2" => "V.Š.",
+        "site-tegra-425" | "site-tegra-600" => "R.Š.",
+        "site-electricity-pillar" => "RE",
+        "site-gas-meter-box" => "MP",
+        k if k.starts_with("site-soakaway-") => "VZ",
+        k if k.starts_with("site-nn-pole-") => "B.S.NN",
+        _ => return None,
+    })
+}
+
+/// Are the site objects of abbreviation `a` numbered (R.Š.1, R.Š.2)?
+pub fn numbered(a: &str) -> bool {
+    a == "R.Š."
 }
 
 /// The network a site object of the catalogue (`starter/<key>`) is on,
@@ -867,6 +958,7 @@ pub fn legend_existing(catalogue: &str) -> Option<&'static str> {
             "Existing domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
         }
         "site-electricity-pillar" => "Existing electricity meter pillar",
+        k if k.starts_with("site-nn-pole-") => "Existing concrete pole of the low voltage line",
         "site-gas-meter-box" => "Existing gas meter box with the main shut-off valve (HUP)",
         k if k.starts_with("site-soakaway-") => "Existing rainwater soakaway EKODREN DRENBLOK",
         k if k.starts_with("site-retention-") => {
@@ -883,6 +975,7 @@ pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
         "site-water-meter-shaft" | "site-water-meter-shaft-2" => NetKind::Water,
         "site-tegra-425" | "site-tegra-600" | "site-pumping-shaft-laura-l" => NetKind::FoulSewer,
         "site-electricity-pillar" => NetKind::PowerLow,
+        k if k.starts_with("site-nn-pole-") => NetKind::PowerLow,
         "site-gas-meter-box" => NetKind::GasLow,
         k if k.starts_with("site-soakaway-") || k.starts_with("site-retention-") => {
             NetKind::StormSewer
@@ -898,6 +991,9 @@ pub fn starters() -> Vec<CatalogueObject> {
         tegra(0.425, 1.2),
         tegra(0.6, 1.5),
         electricity_pillar(),
+        // SSE 2.19.01-04.2015 table 1: Lc, E, D, D1
+        nn_pole("9/6", 9.0, 1.6, 220.0, 349.0),
+        nn_pole("10,5/6", 10.5, 1.8, 220.0, 370.0),
         gas_meter_box(),
         pumping_shaft(),
     ]
@@ -952,6 +1048,14 @@ mod tests {
         let wm =
             crate::dss::object_class("IfcDistributionChamberElement", "METERCHAMBER", &shaft.key);
         assert_eq!(wm, Some("XMC001"));
+        let pole = nn_pole("9/6", 9.0, 1.6, 220.0, 349.0);
+        assert_eq!(pole.key, "starter/site-nn-pole-9-6");
+        assert!((pole.object.offset + 1.6).abs() < 1e-9);
+        assert_eq!(
+            network("starter/site-nn-pole-9-6"),
+            Some(crate::utility::NetKind::PowerLow)
+        );
+        assert!(legend("starter/site-nn-pole-10-5-6").is_some());
         let gas = gas_meter_box();
         assert!(part_connectors(&gas.object)
             .iter()

@@ -549,7 +549,9 @@ pub fn default_insulation_mm(
     outer_mm: f64,
     inner_mm: f64,
 ) -> f64 {
-    if pipe_type == "HERZFH" || pipe_type == "PEX" {
+    // a loop's pipe; the water service pipe laid in the ground (its type
+    // in the ground, George 2026-12-03: 55 m of PE 100 got insulation)
+    if pipe_type == "HERZFH" || pipe_type == "PEX" || pipe_type == "PE100V" {
         return 0.0;
     }
     match kind {

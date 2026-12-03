@@ -349,24 +349,62 @@ pub fn net_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
 /// service pipe (PE 100 in the ground, cold water) as a proposed water
 /// line "V" with its size (George 2026-12-01: the pipe from the meter
 /// shaft to the house, drawn once in the foundations, did not show on
-/// the site plan).
+/// the site plan); the same for the gas pipe (PE 100, laid in the ground
+/// only) and the sewer's KG pipes outside the house (George 2026-12-03:
+/// the proposed site pipes of every network drawn and in the legend).
 pub fn ground_net(model: &Model, id: ElementId) -> Option<UtilityLine> {
+    use creabim_core::mep::SystemKind as K;
+    use creabim_core::utility::NetKind;
     let ElementKind::Pipe(p) = &model.get(id)?.kind else {
         return None;
     };
-    let t = creabim_services::pipe_types::by_id(&p.pipe_type).filter(|t| t.in_ground)?;
-    let kind = match p.kind() {
-        creabim_core::mep::SystemKind::ColdWater => creabim_core::utility::NetKind::Water,
+    let t = creabim_services::pipe_types::by_id(&p.pipe_type)?;
+    let kind = match (p.kind(), t.id.as_str()) {
+        (K::ColdWater, _) if t.in_ground => NetKind::Water,
+        (K::Gas, "PE100") => NetKind::GasLow,
+        (K::Sanitary, "KG") => NetKind::FoulSewer,
+        (K::Storm, "KG") => NetKind::StormSewer,
         _ => return None,
     };
+    // a sewer under the house is the plumbing's, not the site plan's
+    if t.id == "KG" {
+        let inside = |q: DVec2| {
+            building_boxes(model)
+                .iter()
+                .any(|(lo, hi)| q.x > lo.x && q.y > lo.y && q.x < hi.x && q.y < hi.y)
+        };
+        if inside(p.start.truncate()) && inside(p.end.truncate()) {
+            return None;
+        }
+    }
+    let size = t.size_label(p.nominal_mm, p.height_mm);
     Some(UtilityLine {
         kind,
         state: creabim_core::utility::NetState::Proposed,
         note: match &t.short {
-            Some(short) => format!("{short} {}", t.size_label(p.nominal_mm, p.height_mm)),
-            None => t.size_label(p.nominal_mm, p.height_mm),
+            Some(short) => format!("{short} {size}"),
+            None => size,
         },
     })
+}
+
+/// The box round each storey's outer walls, m.
+fn building_boxes(model: &Model) -> Vec<(DVec2, DVec2)> {
+    let mut out = vec![];
+    for (l, _) in model.levels() {
+        let walls = crate::sitefoot::outer_walls(model, l.id);
+        let mut pts = walls
+            .iter()
+            .filter_map(|id| match &model.get(*id)?.kind {
+                ElementKind::Wall(w) => Some([w.start, w.end]),
+                _ => None,
+            })
+            .flatten();
+        let Some(first) = pts.next() else { continue };
+        let (lo, hi) = pts.fold((first, first), |(lo, hi), q| (lo.min(q), hi.max(q)));
+        out.push((lo, hi));
+    }
+    out
 }
 
 /// The pipes laid in the ground, of every level, as the site plan draws
@@ -376,6 +414,7 @@ pub fn ground_net(model: &Model, id: ElementId) -> Option<UtilityLine> {
 /// pipe items among `items` give way.
 pub fn ground_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
     let mut out = vec![];
+    let mut drawn = std::collections::HashSet::new();
     for e in model.iter() {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
@@ -383,6 +422,7 @@ pub fn ground_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
         let Some(net) = ground_net(model, e.id) else {
             continue;
         };
+        drawn.insert(e.id);
         let (a, b) = (p.start.truncate(), p.end.truncate());
         if a.distance(b) < 1e-3 {
             continue;
@@ -410,7 +450,7 @@ pub fn ground_lines(model: &Model, items: &mut Vec<PlanItem>, mm: f64) {
     if out.is_empty() {
         return;
     }
-    items.retain(|it| ground_net(model, it.id()).is_none());
+    items.retain(|it| !drawn.contains(&it.id()));
     items.extend(out);
 }
 

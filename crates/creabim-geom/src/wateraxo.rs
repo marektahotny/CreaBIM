@@ -82,7 +82,7 @@ pub fn size_text(p: &Pipe) -> String {
         "{}x{}{}",
         n(p.outer_mm),
         n((p.outer_mm - p.inner_mm).max(0.0) / 2.0),
-        if p.insulation_mm > 0.0 { "i" } else { "" }
+        if p.insulation() > 0.0 { "i" } else { "" }
     )
 }
 
@@ -743,7 +743,7 @@ mod tests {
                     inner_mm: 14.4,
                     height_mm: None,
                     insulation_mm: 0.0,
-                    insulation_set: false,
+                    insulation_set: true,
                     mark: None,
                     marks: Vec::new(),
                 }),

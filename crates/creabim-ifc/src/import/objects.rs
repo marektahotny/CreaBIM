@@ -42,8 +42,11 @@ impl Importer<'_> {
             .entities
             .iter()
             .filter_map(|(id, e)| {
+                // a column is a column (the importer's own), even though a
+                // catalogue object (a site pole) may be one too
                 let class = objects::IFC_CLASSES
                     .iter()
+                    .filter(|c| c.0 != "IfcColumn")
                     .find(|c| c.1.eq_ignore_ascii_case(&e.class))?;
                 Some((*id, class.0))
             })

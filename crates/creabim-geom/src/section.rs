@@ -888,12 +888,18 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     // the view hides (a site plan hiding the furniture); hidden by itself,
     // it goes
     if matches!(v.kind, creabim_core::ViewKind::Plan { .. }) {
+        let shown_site = |id: ElementId| {
+            model.get(id).is_some_and(|x| {
+                crate::siteobjects::is_site_object(model, x)
+                    && crate::siteobjects::shown(model, x, view)
+            })
+        };
         hidden.retain(|id| {
             v.hidden.elements.contains(id)
-                || !model.get(*id).is_some_and(|x| {
-                    crate::siteobjects::is_site_object(model, x)
-                        && crate::siteobjects::shown(model, x, view)
-                })
+                || !(shown_site(*id)
+                    // and its abbreviation's tag with it (George 2026-12-03)
+                    || matches!(model.get(*id).map(|e| &e.kind),
+                        Some(ElementKind::Tag(t)) if t.view == view && shown_site(t.host)))
         });
     }
     // a renovation stage: drawn from the model as it stands then, without
@@ -1307,8 +1313,15 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             crate::netlines::ground_lines(model, &mut d.items, v.scale / 1000.0);
         }
     } else {
-        d.items
-            .retain(|it| !crate::netlines::is_site_only(model, it.id()));
+        // hard landscape too, in a plan (George 2026-12-03: "spevnene
+        // plochy chcem kreslit a vidiet iba v situacii")
+        let plan = matches!(kind, creabim_core::ViewKind::Plan { .. });
+        d.items.retain(|it| {
+            !crate::netlines::is_site_only(model, it.id())
+                && !(plan
+                    && matches!(model.get(it.id()).map(|e| &e.kind),
+                        Some(ElementKind::Site(s)) if matches!(s.form, creabim_core::site::SiteForm::Area { .. })))
+        });
     }
     // pipes, ducts and wiring are the trades' to draw: the architect's
     // plans, sections and elevations leave them out, whatever the view
@@ -1432,6 +1445,16 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         } else {
             creabim_services::fittings::run_reductions(model)
         };
+        // where a pipe goes over to another material: "Spoj šroubením",
+        // 2.4 mm tall on paper (George 2026-12-03)
+        let transitions: Vec<creabim_services::fittings::Fitting> = if spatial {
+            vec![]
+        } else {
+            creabim_services::fittings::derive(model)
+                .into_iter()
+                .filter(|f| f.kind == creabim_services::fittings::FittingKind::Transition)
+                .collect()
+        };
         d.items.retain(|it| {
             let Some(e) = model.get(it.id()) else {
                 return true;
@@ -1462,6 +1485,13 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                                 &reds,
                                 2.0 * v.scale / 1000.0,
                                 1.2 * v.scale / 1000.0,
+                                rgb,
+                            ));
+                            lines.extend(crate::mep::transition_marks(
+                                model,
+                                e.id,
+                                &transitions,
+                                2.4 * v.scale / 1000.0,
                                 rgb,
                             ));
                         }

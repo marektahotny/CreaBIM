@@ -310,6 +310,11 @@ pub const IFC_CLASSES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "IfcColumn",
+        "IfcColumnType",
+        &["COLUMN", "PILASTER", "USERDEFINED", "NOTDEFINED"],
+    ),
+    (
         "IfcFlowMeter",
         "IfcFlowMeterType",
         &[
@@ -874,6 +879,10 @@ pub struct Object {
     /// (George 2026-11-29).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub existing: bool,
+    /// A site object whose abbreviation (VŠ, RŠ) was tagged in the site
+    /// plans once; a tag taken off stays off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_tagged: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -893,6 +902,7 @@ impl Object {
             drawings: None,
             net: None,
             existing: false,
+            site_tagged: false,
         }
     }
 

@@ -135,7 +135,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 23] = [
+pub const CATEGORY_ORDER: [&str; 24] = [
     "Footings",
     "Foundation slabs",
     "Reinforcement",
@@ -159,6 +159,7 @@ pub const CATEGORY_ORDER: [&str; 23] = [
     "Tiling",
     "Objects",
     "Masses",
+    "Paved areas",
 ];
 
 /// Measured amounts, in metres, square metres and cubic metres.
@@ -739,6 +740,68 @@ pub fn lines(model: &Model) -> Vec<Line> {
     }
     out.extend(kari_lines(model));
     out.extend(velox_lines(model));
+    out.extend(paving_lines(model));
+    out
+}
+
+/// The hard landscape areas (George 2026-12-03): an area of a maker's
+/// build-up a line for each layer (its area and volume), the sand in its
+/// joints and the compacted ground under it by the area; any other area
+/// one line of its material.
+pub fn paving_lines(model: &Model) -> Vec<Line> {
+    use crate::site::SiteForm;
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Site(s) = &e.kind else {
+            continue;
+        };
+        let SiteForm::Area {
+            boundary,
+            holes,
+            thickness,
+            layers,
+            ..
+        } = &s.form
+        else {
+            continue;
+        };
+        let a = |p: &[glam::DVec2]| crate::polygon::signed_area2(p).abs() / 2.0;
+        let area = (a(boundary) - holes.iter().map(|h| a(h)).sum::<f64>()).max(0.0);
+        let line = |layer: Option<(usize, LayerFunction)>, t: f64, label: Option<String>| Line {
+            element: e.id,
+            category: "Paved areas",
+            level: Some(s.level),
+            material: if layers.is_empty() { s.material } else { None },
+            layer,
+            thickness: t,
+            quantity: Quantity {
+                area,
+                volume: area * t,
+                ..Default::default()
+            },
+            perimeter: 0.0,
+            label,
+        };
+        if layers.is_empty() {
+            out.push(line(None, *thickness, None));
+            continue;
+        }
+        let mm = |t: f64| format!("{:.0} mm", t * 1000.0);
+        for (i, l) in layers.iter().enumerate() {
+            let f = if i == 0 {
+                LayerFunction::Finish
+            } else {
+                LayerFunction::Substrate
+            };
+            let label = format!("{} – {}", crate::words::tr(&l.name), mm(l.thickness));
+            out.push(line(Some((i, f)), l.thickness, Some(label)));
+        }
+        for what in [crate::paving::JOINTS, crate::paving::SUBGRADE] {
+            let mut x = line(None, 0.0, Some(crate::words::tr(what)));
+            x.quantity.volume = 0.0;
+            out.push(x);
+        }
+    }
     out
 }
 

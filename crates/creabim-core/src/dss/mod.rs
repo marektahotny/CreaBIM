@@ -525,6 +525,8 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         (_, _) if crate::fixture::is_cooling(&key) => "EPD000",
         (_, _) if crate::fixture::is_manifold(&key) => "XZA001",
         ("IfcElectricDistributionBoard", _) => "XDC010",
+        // a pole of an overhead line on the plot
+        ("IfcColumn", _) => "ULD001",
         ("IfcOutlet", _) => "XDB001",
         ("IfcSensor", "SMOKESENSOR") => "BQF002",
         ("IfcLightFixture", "SECURITYLIGHTING") => "EAA002",

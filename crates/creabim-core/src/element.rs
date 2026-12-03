@@ -1111,6 +1111,10 @@ pub struct Tag {
     /// Its texts cover what is drawn under them (George 2026-11-28).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
+    /// Its letters' height on paper, mm, over its style's (George
+    /// 2026-12-03: a site object's abbreviation sized on its own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
 }
 
 impl Tag {
@@ -1131,6 +1135,7 @@ impl Tag {
             ufh: false,
             ufh_loop: None,
             back: false,
+            size: None,
         }
     }
 }
@@ -2904,6 +2909,9 @@ pub enum ScheduleCategory {
     /// The electrical devices by kind and type, the cables by their
     /// cross-section and the breakers of the circuits.
     ElectricalList,
+    /// The gas's bill of materials apart from the plumber's (George
+    /// 2026-12-03: each trade's bill on its own, to price it).
+    GasList,
     /// The legend of rooms beside an architectural plan: the rooms of a
     /// storey with their areas and the finishes of floor, walls and
     /// ceiling, read from the build-ups where a room does not say.
@@ -2971,7 +2979,7 @@ pub enum ScheduleCategory {
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 36] = [
+    pub const ALL: [ScheduleCategory; 37] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -2988,6 +2996,7 @@ impl ScheduleCategory {
         ScheduleCategory::MaterialLegend,
         ScheduleCategory::PipeList,
         ScheduleCategory::ElectricalList,
+        ScheduleCategory::GasList,
         ScheduleCategory::RoomLegend,
         ScheduleCategory::FireZones,
         ScheduleCategory::FireFacades,
@@ -3029,6 +3038,7 @@ impl ScheduleCategory {
             ScheduleCategory::MaterialLegend => return "Legend of materials".into(),
             ScheduleCategory::PipeList => return "Pipe list".into(),
             ScheduleCategory::ElectricalList => return "Electrical list".into(),
+            ScheduleCategory::GasList => return "Gas list".into(),
             ScheduleCategory::RoomLegend => return "Legend of rooms".into(),
             ScheduleCategory::FireZones => return "Fire zones".into(),
             ScheduleCategory::FireFacades => return "Fire-open areas of the facades".into(),
@@ -3079,6 +3089,7 @@ impl ScheduleCategory {
             ScheduleCategory::MaterialLegend => "Legend of materials",
             ScheduleCategory::PipeList => "Pipe list",
             ScheduleCategory::ElectricalList => "Electrical list",
+            ScheduleCategory::GasList => "Gas list",
             ScheduleCategory::RoomLegend => "Legend of rooms",
             ScheduleCategory::FireZones => "Fire zones",
             ScheduleCategory::FireFacades => "Fire-open areas of the facades",

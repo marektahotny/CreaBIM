@@ -568,32 +568,32 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
         } else {
             mm(p.insulation_mm)
         };
-        crate::props::row(ui, "Insulation", |ui| {
-            crate::app::helpui::combo(ui, "pipe.insulation")
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(
-                            p.insulation_is_auto(),
-                            format!("{} ({})", crate::i18n::tr("by its system"), mm(auto)),
-                        )
-                        .on_hover_text(crate::i18n::tr("Hot water, circulation and heating: heat insulation; cold water and cooling: against condensation; drainage, gas and underfloor heating: none. Counted in the fittings schedule."))
-                        .clicked()
-                    {
-                        p.insulation_mm = 0.0;
-                        p.insulation_set = false;
+        // one row, its label at the left (George 2026-12-03 saw the
+        // combo's key "pipe.insulation" written beside it)
+        crate::app::helpui::combo(ui, "Insulation")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(
+                        p.insulation_is_auto(),
+                        format!("{} ({})", crate::i18n::tr("by its system"), mm(auto)),
+                    )
+                    .on_hover_text(crate::i18n::tr("Hot water, circulation and heating: heat insulation; cold water and cooling: against condensation; drainage, gas and underfloor heating: none. Counted in the fittings schedule."))
+                    .clicked()
+                {
+                    p.insulation_mm = 0.0;
+                    p.insulation_set = false;
+                    label = "Pipe insulation";
+                }
+                for v in creabim_core::mep::INSULATION_CHOICES {
+                    let on = !p.insulation_is_auto() && p.insulation_mm == v;
+                    if ui.selectable_label(on, mm(v)).clicked() {
+                        p.insulation_mm = v;
+                        p.insulation_set = true;
                         label = "Pipe insulation";
                     }
-                    for v in creabim_core::mep::INSULATION_CHOICES {
-                        let on = !p.insulation_is_auto() && p.insulation_mm == v;
-                        if ui.selectable_label(on, mm(v)).clicked() {
-                            p.insulation_mm = v;
-                            p.insulation_set = true;
-                            label = "Pipe insulation";
-                        }
-                    }
-                });
-        });
+                }
+            });
     } else {
         let mut ins = p.insulation_mm / 1000.0;
         if num(ui, "Insulation", &mut ins, 0.0, 0.2) {
