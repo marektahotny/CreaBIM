@@ -61,6 +61,13 @@ pub struct ProjectInfo {
     /// combustible; empty is non-combustible.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fire_system: String,
+    /// What the fire safety check goes by: new building or change, the
+    /// kind of building, its fire equipment.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::firesetup::FireSetup::is_default"
+    )]
+    pub fire_setup: crate::firesetup::FireSetup,
     /// The fire barriers of mineral wool in an outer insulation that
     /// burns (ETICS of EPS): made automatically unless turned off.
     #[serde(default, skip_serializing_if = "EticsBarriers::is_default")]

@@ -379,5 +379,6 @@ window.ICONS = {
 "ifc": "<path d=\"M12 2 3 7v10l9 5 9-5V7z\" /><path d=\"M3 7l9 5 9-5M12 12v10\" /><path d=\"M16.5 4.5 7.5 9.5\" />",
 "orbit-selection": "<rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" stroke-dasharray=\"2 1.4\" /><path d=\"M20.5 9A9 4.5 0 1 1 15 5\" /><path d=\"m14 2.5 2 2.5-2.5 2\" />",
 "axonometric": "<path d=\"M12 3 4 7v10l8 4 8-4V7z\" /><path d=\"M4 7l8 4 8-4M12 11v10\" /><path d=\"M2 21h4M18 21h4\" stroke-dasharray=\"1.5 1.2\" />",
+"fire-check": "<path d=\"M7.5 1.5c1 3 4.5 4.5 4.5 8.5a4.5 4.5 0 0 1-9 0c0-2 1-3 2-4 .3 1.5 1 2.3 2 2.5C6.5 6 6.5 4 7.5 1.5z\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "lock-open": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 9.9-1\" />"
 };
