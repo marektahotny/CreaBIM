@@ -1297,6 +1297,7 @@ impl CreaBimApp {
         let mut fire_params = false;
         let mut fire_doors = false;
         let mut fire_dampers = false;
+        let mut fire_check = false;
         // the plot's data asked of the cadastre
         let mut cadastre = false;
         let screen = crate::app::shell::window_room(ctx);
@@ -1648,6 +1649,68 @@ impl CreaBimApp {
                 {
                     fire_dampers = true;
                 }
+                if ui
+                    .button(crate::i18n::t("Fire safety check…"))
+                    .on_hover_text(crate::i18n::t(
+                        "One list of what the model fails in fire safety, what data it lacks and which norm is missing",
+                    ))
+                    .clicked()
+                {
+                    fire_check = true;
+                }
+                {
+                    use creabim_core::firesetup::{Kind, Work};
+                    let fs = &mut draft.fire_setup;
+                    crate::props::row_wrapped(ui, "Building work", |ui| {
+                        egui::ComboBox::from_id_salt("project.fire_work")
+                            .selected_text(crate::i18n::t(match fs.work {
+                                Work::New => "New building",
+                                Work::Change => "Change of a building",
+                            }))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut fs.work, Work::New, crate::i18n::t("New building"));
+                                ui.selectable_value(&mut fs.work, Work::Change, crate::i18n::t("Change of a building"));
+                            });
+                    });
+                    if fs.work == Work::Change {
+                        crate::props::switch(ui, &mut fs.pbs_by_2000, "Fire safety designed and built by 30. 9. 2000")
+                            .on_hover_text(crate::i18n::t(
+                                "Decree 94/2004 Z. z. § 98 (2): the change may then be designed by the technical norm; otherwise by the decree as a new building",
+                            ));
+                        if fs.pbs_by_2000 {
+                            crate::props::switch(ui, &mut fs.pd_by_1981, "Design documentation finished by 31. 12. 1981")
+                                .on_hover_text(crate::i18n::t(
+                                    "Then STN 73 0834; documented later, STN 73 0802 (its article 1)",
+                                ));
+                        }
+                    }
+                    ui.weak(crate::i18n::t(fs.regime().label()));
+                    crate::props::row_wrapped(ui, "Kind of building", |ui| {
+                        egui::ComboBox::from_id_salt("project.fire_kind")
+                            .selected_text(crate::i18n::t(fs.kind.label()))
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for k in Kind::ALL {
+                                    ui.selectable_value(&mut fs.kind, k, crate::i18n::t(k.label()));
+                                }
+                            })
+                            .response
+                            .on_hover_text(crate::i18n::t(
+                                "As decree 94/2004 Z. z. tells buildings apart (§ 87, § 88, § 94 to § 97): it decides the fire equipment the check asks",
+                            ));
+                    });
+                    if fs.kind == Kind::Garage {
+                        crate::props::row_wrapped(ui, "Places for vehicles", |ui| {
+                            let mut v = fs.garage_places.unwrap_or(0);
+                            if ui.add(egui::DragValue::new(&mut v).range(0..=100000)).changed() {
+                                fs.garage_places = Some(v);
+                            }
+                        });
+                    }
+                    crate::props::switch(ui, &mut fs.eps, "Electric fire alarm (EPS)");
+                    crate::props::switch(ui, &mut fs.shz, "Fixed extinguishing (SHZ)");
+                    crate::props::switch(ui, &mut fs.voice, "Voice fire alarm");
+                }
                 crate::props::row_wrapped(ui, "Structural system for fire", |ui| {
                     const SYSTEMS: [(&str, &str); 5] = [
                         ("N", "Non-combustible"),
@@ -1854,6 +1917,9 @@ impl CreaBimApp {
         }
         if fire_dampers {
             self.propose_fire_dampers();
+        }
+        if fire_check {
+            self.open_fire_check();
         }
         if north_line {
             self.plan.north_pick = true;
