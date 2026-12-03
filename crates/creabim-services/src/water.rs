@@ -81,7 +81,7 @@ pub enum Note {
 }
 
 /// Sum each node's fixtures up the tree.
-fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
+pub(crate) fn accumulate_fixtures(net: &mut Network, use_connector_size: bool) {
     for i in net.post_order() {
         let n = &net.nodes[i];
         if n.children.is_empty() {

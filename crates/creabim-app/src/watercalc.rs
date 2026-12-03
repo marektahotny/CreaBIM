@@ -29,34 +29,39 @@ pub struct SystemCalc {
 /// buildings not drawn at the open ends of site pipes.
 pub fn calculate(model: &Model, outside: &[OutsideBuilding]) -> Vec<SystemCalc> {
     let s = creabim_services::waternorm::settings(model);
-    [("SV", SystemKind::ColdWater), ("TV", SystemKind::HotWater)]
-        .into_iter()
-        .filter_map(|(code, kind)| {
-            let mut n = net::build(model, code, &s)?;
-            let open_site = if code == "SV" {
-                let open = servicecalc::open_site_pipes(model, &n);
-                servicecalc::attach(&mut n, &s, outside);
-                open
-            } else {
-                vec![]
-            };
-            let result = creabim_services::water(&s, &mut n.net, kind, true, None);
-            let service = if code == "SV" {
-                servicecalc::summary(model, &mut n)
-            } else {
-                None
-            };
-            let pipes = net::pipe_results(&n);
-            Some(SystemCalc {
-                code,
-                result,
-                net: n,
-                pipes,
-                service,
-                open_site,
-            })
-        })
-        .collect()
+    // hot water first: the cold water before the heater carries what it
+    // draws, at the pressure it needs there
+    let mut hot = net::build(model, "TV", &s).map(|mut n| {
+        let result = creabim_services::water(&s, &mut n.net, SystemKind::HotWater, true, None);
+        (n, result)
+    });
+    let cold = net::build(model, "SV", &s).map(|mut n| {
+        let open_site = servicecalc::open_site_pipes(model, &n);
+        servicecalc::attach(&mut n, &s, outside);
+        if let Some((h, r)) = &mut hot {
+            net::link_heaters(&mut n, h, r.required_pa, s.water.by_connector);
+        }
+        let result = creabim_services::water(&s, &mut n.net, SystemKind::ColdWater, true, None);
+        let service = servicecalc::summary(model, &mut n);
+        let pipes = net::pipe_results(&n);
+        SystemCalc {
+            code: "SV",
+            result,
+            net: n,
+            pipes,
+            service,
+            open_site,
+        }
+    });
+    let hot = hot.map(|(n, result)| SystemCalc {
+        code: "TV",
+        result,
+        pipes: net::pipe_results(&n),
+        net: n,
+        service: None,
+        open_site: vec![],
+    });
+    cold.into_iter().chain(hot).collect()
 }
 
 /// What the calculation found, for the model.
@@ -143,6 +148,7 @@ impl CreaBimApp {
         let found = water_results(calcs).with_settings(&self.water_inputs);
         let mut inputs = self.water_inputs.clone();
         let settings = creabim_services::waternorm::settings(model);
+        let limits = creabim_services::waternorm::velocity_limits(model);
         let written = self.is_written(&found);
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -310,7 +316,7 @@ impl CreaBimApp {
                                 row.weak(proposed);
                             }
                             row.text(crate::i18n::num(p.flow_ls, 3));
-                            row.text(crate::i18n::num(p.velocity_ms, 2));
+                            velocity_cell(row, p.velocity_ms, &limits);
                             row.text(crate::i18n::num(p.r_pa_per_m, 0));
                         }, None);
                         ui.add_space(10.0);
@@ -354,6 +360,54 @@ impl CreaBimApp {
             self.water_calc = None;
         }
     }
+}
+
+/// The velocity cell: the number, with a "!" in the warning colour when
+/// it is over the recommended velocity of STN 73 6655 tab. 4 (in the
+/// error colour over the most), the limits told on hover.
+fn velocity_cell(
+    row: &mut crate::sheet::Row,
+    v: f64,
+    l: &creabim_services::waternorm::VelocityLimits,
+) {
+    use crate::i18n::{num, tr as t};
+    let Some(over_max) = l.over(v) else {
+        row.text(num(v, 2));
+        return;
+    };
+    let mut tip = if over_max {
+        t("{v} m/s is over the highest velocity {max} m/s (STN 73 6655, table 4, pipes in other rooms). Choose a bigger size.")
+    } else {
+        t("{v} m/s is over the recommended velocity {rec} m/s (STN 73 6655, table 4, pipes in other rooms; at most {max} m/s). It may be heard: a bigger size is quieter.")
+    }
+    .replace("{v}", &num(v, 2))
+    .replace("{rec}", &num(l.rec, 1))
+    .replace("{max}", &num(l.max, 1));
+    if let Some((rec, max)) = l.quiet {
+        tip.push_str("\n");
+        tip.push_str(
+            &t("In rooms that need a low noise level: recommended {rec} m/s, at most {max} m/s.")
+                .replace("{rec}", &num(rec, 1))
+                .replace("{max}", &num(max, 1)),
+        );
+    }
+    if !l.norm {
+        tip.push_str("\n");
+        tip.push_str(&t("STN 73 6655 tables not loaded (Manage › Norm tables), PilonHydraulika values used"));
+    }
+    row.cell(|ui| {
+        let colour = if over_max {
+            ui.visuals().error_fg_color
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        // laid right to left in a column of numbers
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(egui::RichText::new("!").color(colour).strong())
+            .on_hover_text(&tip);
+        ui.label(egui::RichText::new(num(v, 2)).color(colour))
+            .on_hover_text(&tip);
+    });
 }
 
 /// The water service connection: what it carries behind its meters and
