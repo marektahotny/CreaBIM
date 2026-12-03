@@ -1041,6 +1041,15 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                     }
                 }
             }
+            // the round pipe's template asks an air flow of every pipe:
+            // a water, heating or gas pipe carries no air
+            if !p.kind().is_air() {
+                put(
+                    &mut out,
+                    "prietok vzduchu",
+                    Known::NotApplicable("rúra nevedie vzduch"),
+                );
+            }
             let ins = p.insulation();
             put(&mut out, "tepelná izolácia", Known::Bool(ins > 0.0));
             if ins > 0.0 {
