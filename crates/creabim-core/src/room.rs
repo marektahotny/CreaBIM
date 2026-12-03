@@ -70,6 +70,11 @@ pub struct Room {
     /// beds, seats or parking places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design_count: Option<f64>,
+    /// Its category of imposed load for the statics (a key of the
+    /// project's table of imposed loads, STN EN 1991-1-1 tab. 6.1/6.2:
+    /// "A_floor"); empty takes the statics' default.
+    #[serde(default, skip_serializing_if = "is_blank")]
+    pub load_use: String,
     /// What it is for its fire load: an item of the project's fire load
     /// table ("1.1"); empty takes it as a corridor's remaining area.
     #[serde(default, skip_serializing_if = "is_blank")]

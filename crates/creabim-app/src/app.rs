@@ -154,6 +154,8 @@ pub(crate) mod shell;
 mod sitesymbolsui;
 #[path = "soakawayui.rs"]
 mod soakawayui;
+#[path = "staticsui.rs"]
+mod staticsui;
 #[path = "stormfireui.rs"]
 mod stormfireui;
 #[path = "stylesui.rs"]
@@ -523,6 +525,7 @@ pub struct CreaBimApp {
     radiators: Option<creabim_services::radiators::Settings>,
     /// The expansion vessel window, while it is open.
     exp_vessel: Option<creabim_services::expvessel::Settings>,
+    statics: Option<staticsui::StaticsState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -783,6 +786,7 @@ impl CreaBimApp {
             parked: None,
             radiators: None,
             exp_vessel: None,
+            statics: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -11239,6 +11243,15 @@ crate::props::row(ui, "File names", |ui| {
                         label = "Separation distances (PNP)"
                     }
                     if matches!(v.kind, ViewKind::Plan { .. })
+                        && crate::props::switch(ui, &mut v.load_areas, "Load areas (statics)")
+                            .on_hover_text(crate::i18n::t(
+                                "Draw which part of each slab and roof goes to which load-bearing wall or beam, with its area",
+                            ))
+                            .changed()
+                    {
+                        label = "Load areas (statics)"
+                    }
+                    if matches!(v.kind, ViewKind::Plan { .. })
                         && crate::props::switch(ui, &mut v.ceiling_plan, "Reflected ceiling plan")
                             .on_hover_text(crate::i18n::t("Draw the ceilings and what hangs from them, not the floor and furniture"))
                             .changed()
@@ -15063,6 +15076,7 @@ impl eframe::App for CreaBimApp {
         self.ufh_edge_window(&ctx);
         self.radiators_window(&ctx);
         self.exp_vessel_window(&ctx);
+        self.statics_window(&ctx);
         self.cooling_window(&ctx);
         self.air_balance_window(&ctx);
         self.ducts_window(&ctx);

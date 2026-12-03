@@ -82,6 +82,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
         ),
         ("Railings (STN 74 3305)", railcheck::TABLES.to_vec()),
         (
+            "Statics (STN EN 1990, 1991, 338, 1995, 1992; CSS 01/2026)",
+            creabim_services::statics::TABLES.to_vec(),
+        ),
+        (
             "Stairs (STN 73 4130, STN 73 4301)",
             staircheck::TABLES.to_vec(),
         ),

@@ -1398,7 +1398,8 @@
         "timber_list",
         "steel_list",
         "kari_list",
-        "floor_build_ups"
+        "floor_build_ups",
+        "load_list"
       ]
     },
     "Callout": {

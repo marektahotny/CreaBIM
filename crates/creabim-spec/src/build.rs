@@ -1701,6 +1701,7 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         fire_zone: String::new(),
         fire_use: String::new(),
         design_count: None,
+        load_use: String::new(),
         fire_load: String::new(),
         fire_ps: None,
         fire_pvm: None,
@@ -1804,6 +1805,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::SteelList => core::ScheduleCategory::SteelList,
                 f::ScheduleCategory::KariList => core::ScheduleCategory::KariList,
                 f::ScheduleCategory::FloorBuildUps => core::ScheduleCategory::FloorBuildUps,
+                f::ScheduleCategory::LoadList => core::ScheduleCategory::LoadList,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {

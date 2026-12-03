@@ -1007,6 +1007,7 @@ spec_enum! {
         SteelList = "steel_list",
         KariList = "kari_list",
         FloorBuildUps = "floor_build_ups",
+        LoadList = "load_list",
     }
 }
 
