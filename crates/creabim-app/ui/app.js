@@ -178,6 +178,32 @@
 
   // ---- top pane ----
 
+  // A tool button's name and what it does, shown at once in the strip
+  // under the tools while the pointer is over it (George 2026-12-03:
+  // "aby som nemusel rozmýšľať, ktorý nástroj idem vybrať"): no waiting
+  // for a tip, and the whole sentence, not a cut one.
+  let peek = null;
+  function peekHtml() {
+    const t = peek && (S.tools || []).find((x) => (x.id || x.key) === peek);
+    if (!t) return "";
+    return `<div class="peek">${icon(t.icon)}<b>${esc(t.label)}</b>${t.kind === "menu" ? `<span class="peek-k">${T("menu")}</span>` : ""}<span class="peek-h">${esc(t.hint || "")}</span></div>`;
+  }
+  function setPeek(k) {
+    if (k === peek) return;
+    peek = k;
+    const bar = document.querySelector(".bar3:not(.measure)");
+    if (!bar) return;
+    const old = bar.querySelector(".peek");
+    if (old) old.remove();
+    if (peek) bar.insertAdjacentHTML("afterbegin", peekHtml());
+  }
+  document.addEventListener("mouseover", (e) => {
+    if (pane !== "top") return;
+    const b = e.target.closest && e.target.closest(".bar2 .tool[data-peek]");
+    setPeek(b ? b.getAttribute("data-peek") : null);
+  });
+  document.addEventListener("mouseleave", () => setPeek(null));
+
   function drawTop() {
     const menus = S.menus.map((m) => `<button class="menubtn ${S.popup === m.key ? "open" : ""}" data-popup="${esc(m.key)}" data-menubar="1">${esc(m.name)}</button>`).join("");
     const quick = S.quick.map((q) => q === null ? `<span class="qsep"></span>` :
@@ -187,8 +213,8 @@
     const tabs = (S.tabs || []).map((t) => `<button class="ttab ${t.on ? "on" : ""}" data-act="${esc(t.id)}">${esc(t.label)}</button>`).join("");
     const tools = S.tools.map((t) =>
       t.kind === "sep" ? `<span class="vsep"></span>` :
-      t.kind === "menu" ? `<button class="tool ${t.open ? "on" : ""}" data-popup="${esc(t.key)}" title="${esc(t.label + ": " + t.hint)}">${icon(t.icon)}${icon("chevron-down", "tchev")}</button>` :
-      `<button class="tool ${t.active ? "on" : ""} ${t.off ? "off" : ""}" data-act="${esc(t.id)}" title="${esc(t.label + ": " + t.hint)}">${icon(t.icon)}</button>`).join("");
+      t.kind === "menu" ? `<button class="tool ${t.open ? "on" : ""}" data-popup="${esc(t.key)}" data-peek="${esc(t.key)}">${icon(t.icon)}${icon("chevron-down", "tchev")}</button>` :
+      `<button class="tool ${t.active ? "on" : ""} ${t.off ? "off" : ""}" data-act="${esc(t.id)}" data-peek="${esc(t.id)}">${icon(t.icon)}</button>`).join("");
     const html =
       `<div class="bar1"><button class="brand menubtn ${S.popup === S.app.key ? "open" : ""}" data-popup="${esc(S.app.key)}" data-menubar="1" title="${T("About, updates, settings and exit")}"><span class="logo">${mark(true)}</span><span class="name">${esc(S.app.label)}</span>${icon("chevron-down", "chev")}</button>${menus}<span class="vsep"></span>` +
       `<div class="quick">${quick}</div><span class="spacer"></span><div class="doc" title="${esc(S.doc.path)}${S.doc.unsaved === false ? "" : " · unsaved changes"}">${S.doc.unsaved === false ? "" : `<span class="dot"></span>`}${esc(S.doc.name)}</div>${S.right.map(control).join("")}</div>` +
@@ -197,7 +223,7 @@
       // then the active view's own settings at the right. What doesn't fit
       // goes in a More menu at the end (the app picks what, from the
       // widths measured below).
-      `<div class="bar3"><div class="toolname">${S.tool.icon ? icon(S.tool.icon) : ""}<b>${esc(S.tool.label)}</b>` +
+      `<div class="bar3">${peekHtml()}<div class="toolname">${S.tool.icon ? icon(S.tool.icon) : ""}<b>${esc(S.tool.label)}</b>` +
       (S.tool.help ? `<button class="qhelp ${S.popup === "toolhelp" ? "open" : ""}" data-popup="toolhelp" title="How to use the ${esc(S.tool.label)} tool (F1 opens its page)">${icon("circle-help")}</button>` : "") + `</div>` +
       (S.tool_options.length ? `<div class="options tool-opts">${shown(S.tool_options).map((c) => control(c)).join("")}</div>` +
         // Select keeps its hint after its tools: what is selected (MU39)

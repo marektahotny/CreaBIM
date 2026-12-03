@@ -433,6 +433,7 @@ const PAGE_TEXTS: &[&str] = &[
     "Your changes are still open. Nothing was lost.",
     "back",
     "for",
+    "menu",
     "opens the page about the tool you are using.",
     "page",
     "pages",

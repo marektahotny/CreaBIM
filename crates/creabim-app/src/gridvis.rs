@@ -1814,15 +1814,8 @@ mod tests {
                 );
             }
         }
-        // the Create menu's schedules too
-        let create = app.menu_items("menu:Create");
-        let schedule = create
-            .iter()
-            .find_map(|i| match i {
-                Item::Sub { label, items, .. } if label == "Schedule" => Some(items.clone()),
-                _ => None,
-            })
-            .unwrap();
+        // the View tab's schedules too
+        let schedule = app.menu_items("tab:schedules");
         assert!(schedule
             .iter()
             .all(|i| matches!(i, Item::Action { icon, .. } if !icon.is_empty())));

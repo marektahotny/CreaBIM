@@ -269,6 +269,24 @@ impl OrbitCamera {
         self.target = pivot + (self.target - pivot) * (self.distance / before);
     }
 
+    /// Put the target at the depth of `p`, the eye and the way it looks
+    /// left as they are, so a perspective view shows the same picture but
+    /// zooms and orbits by how far `p` is. Orthographic views size the
+    /// picture by the distance, so they stay as they are.
+    pub fn rest_on(&mut self, p: Vec3) {
+        if self.ortho {
+            return;
+        }
+        let eye = self.eye();
+        let fwd = (self.target - eye).normalize_or_zero();
+        let depth = (p - eye).dot(fwd);
+        if fwd == Vec3::ZERO || !depth.is_finite() || depth < MIN_DISTANCE {
+            return;
+        }
+        self.target = eye + fwd * depth;
+        self.distance = depth;
+    }
+
     /// Fit a bounding box in view, for a viewport of the given aspect ratio.
     pub fn frame(&mut self, lo: Vec3, hi: Vec3, aspect: f32) {
         self.target = (lo + hi) / 2.0;
@@ -414,5 +432,32 @@ mod tests {
         let d = c.distance;
         c.zoom(-1.0);
         assert!(c.distance > d);
+    }
+
+    #[test]
+    fn resting_on_a_point_keeps_the_picture() {
+        let mut cam = OrbitCamera::default();
+        let before = cam.view_proj(1.5);
+        let p = cam.eye() + (cam.target - cam.eye()).normalize() * 7.0 + Vec3::new(0.5, -0.3, 0.2);
+        cam.rest_on(p);
+        let after = cam.view_proj(1.5);
+        // the same eye looking the same way: points land where they did
+        for q in [Vec3::new(1.0, 2.0, 0.0), Vec3::new(-3.0, 4.0, 2.5), p] {
+            let (a, b) = (before.project_point3(q), after.project_point3(q));
+            assert!((a.truncate() - b.truncate()).length() < 1e-3, "{a} {b}");
+        }
+        assert!(
+            (cam.distance - (p - cam.eye()).dot((cam.target - cam.eye()).normalize())).abs() < 1e-3
+        );
+    }
+
+    #[test]
+    fn orbiting_round_a_surface_point_keeps_it_on_screen() {
+        let mut cam = OrbitCamera::default();
+        let p = Vec3::new(2.0, 1.0, 0.5);
+        let at = |c: &OrbitCamera| c.view_proj(1.5).project_point3(p).truncate();
+        let was = at(&cam);
+        cam.orbit_around(p, Vec2::new(40.0, 15.0));
+        assert!((at(&cam) - was).length() < 1e-3);
     }
 }
