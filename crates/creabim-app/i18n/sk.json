@@ -8875,7 +8875,6 @@
  "Water vapour in a build-up by the Glaser method: the condensation zone and the annual balance Mc, Mev by STN 73 0540-2 annex B, checked by čl. 6.1 and 6.2": "Vodná para v skladbe Glaserovou metódou: kondenzačná zóna a ročná bilancia Mc, Mev podľa STN 73 0540-2 príl. B, posúdenie podľa čl. 6.1 a 6.2",
  "Zone A–B": "Zóna A–B",
  "inside": "interiér",
- "outside": "exteriér",
  "θe of the locality is not set: enter it, or choose the project's locality (Project › Project information).": "θe lokality nie je nastavená: zadaj ju alebo vyber lokalitu projektu (Projekt › Údaje o stavbe).",
  "R": "R",
  "d": "d",
@@ -8928,7 +8927,6 @@
  "m / ks": "m / ks",
  "m³/h · Pa": "m³/h · Pa",
  "Bends": "Kolená",
- "insulation": "izolácia",
  "duct insulation (thickness at the duct's size)": "izolácia potrubia (hrúbka v popise potrubia)",
  "VENTILATION DEVICES": "VZDUCHOTECHNICKÉ ZARIADENIA",
  "Not entered: the condensation takes": "Nezadané: kondenzácia berie",
@@ -9246,7 +9244,6 @@
   "by the flowmeter": "prietokomerom",
   "The maker gives no kv of its valves: every circuit is balanced by setting its flow on the flowmeter (l/min); the manifold's own loss is not counted.": "Výrobca neuvádza kv ventilov: každý okruh sa vyváži nastavením jeho prietoku na prietokomere (l/min); vlastná strata rozdeľovača nie je započítaná.",
   "The index circuit (the worst) has its valve wide open; every other valve is preset to take what its pipe does not (kv = Q / √(Δp / 100), the maker's table). Set the flow of every circuit on its flowmeter as well.": "Index okruh (najnepriaznivejší) má ventil úplne otvorený; ostatné ventily sú prednastavené tak, aby škrtili rozdiel (kv = Q / √(Δp / 100), tabuľka výrobcu). Na prietokomere nastavte aj prietok každého okruhu.",
-  "Placing": "Osadzuje sa",
   "Back to the window": "Späť do okna",
   "Ends placing (Esc)": "Ukončí osadzovanie (Esc)",
   "Underfloor heating (STN EN 1264-2, STN EN 1264-4)": "Podlahové vykurovanie (STN EN 1264-2, STN EN 1264-4)",
@@ -9751,5 +9748,13 @@
  "Places for vehicles": "Počet státí",
  "Asked:": "Požiadavka:",
  "In the model:": "V modeli:",
- "Building work": "Stavba"
+ "Building work": "Stavba",
+ "up to the ground": "po terén",
+ "Back-fill under the floor": "Zásyp pod podlahou",
+ "Back-fill outside the house": "Zásyp mimo domu",
+ "Backfill": "Zásypy",
+ "Remove this layer": "Odstrániť túto vrstvu",
+ "A new layer on top; the top layer runs up to the ground": "Nová vrstva navrch; vrchná vrstva siaha po terén",
+ "No back-fill drawn: add a layer.": "Zásyp sa nekreslí: pridajte vrstvu.",
+ "Back-fill layers": "Vrstvy zásypu"
 }

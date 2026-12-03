@@ -143,6 +143,7 @@ impl Work {
             slope,
             pit,
             topsoil,
+            ..
         } = &s.form
         else {
             return None;

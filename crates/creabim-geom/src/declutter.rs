@@ -422,7 +422,14 @@ fn shift(
                 });
             }
         }
-        PlanItem::Tag { at, .. } => *at += d,
+        // a tag with no leader (a site object's abbreviation, a
+        // radiator's label) moves whole: none grows back to where it was
+        PlanItem::Tag { at, anchor, .. } => {
+            if anchor.distance(*at) < 1e-9 {
+                *anchor += d;
+            }
+            *at += d;
+        }
         PlanItem::Annotation { item, .. } => {
             if let Shape::Note { at, leader, .. } = &mut item.shape {
                 *at += d;

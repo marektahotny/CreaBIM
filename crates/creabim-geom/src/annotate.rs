@@ -2649,10 +2649,10 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 // a site object's abbreviation (VŠ, RŠ): its letters
                 // alone, moved freely (George 2026-12-03)
                 // in its network's colour, as the samples write them
-                if let Some(h) = model
-                    .get(t.host)
-                    .filter(|h| !t.material && crate::siteobjects::abbreviation(model, h).is_some())
-                {
+                let abbreviation = model.get(t.host).filter(|h| {
+                    !t.material && crate::siteobjects::abbreviation(model, h).is_some()
+                });
+                if let Some(h) = abbreviation {
                     look.shape = TagShape::TextOnly;
                     if t.color.is_none() {
                         if let Some(k) = crate::siteobjects::network(model, h) {
@@ -2753,12 +2753,15 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                     }
                 }
                 let at = centre + offset;
+                // no line back to a radiator or a site object (George
+                // 2026-12-03: "nechcem tam tie odkazky")
+                let free = radiator || abbreviation.is_some();
                 let anchor = match square {
-                    _ if radiator => at,
+                    _ if free => at,
                     Some(_) => centre,
                     None => centre + t.end.unwrap_or(DVec2::ZERO),
                 };
-                let elbow = if radiator { None } else { elbow };
+                let elbow = if free { None } else { elbow };
                 let radius = |text: &str| {
                     let o = tag_geometry(at, at, None, text, true, &look, mm).outline;
                     let (lo, hi) = o.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {

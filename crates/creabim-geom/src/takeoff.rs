@@ -117,6 +117,8 @@ pub fn measure(model: &Model, scene: &[crate::scene::SceneItem]) -> Vec<Line> {
     // the penetrations, the trades' among them (George: all there is to
     // price)
     lines.extend(crate::tradepen::takeoff_lines(model));
+    // a pit's back-fill, a line for each layer (George 2026-12-03)
+    lines.extend(crate::backfill::takeoff_lines(model, scene));
     split_waterproofing(model, &mut lines);
     label_footings(model, &mut lines);
     lines

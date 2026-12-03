@@ -1548,6 +1548,8 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                 slope,
                 pit: s.kind == f::SiteKind::Pit,
                 topsoil: c.l(s.topsoil),
+                fill: vec![],
+                fill_under: vec![],
             }
         }
         f::SiteKind::Plant => {
