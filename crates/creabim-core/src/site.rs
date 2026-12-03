@@ -77,6 +77,14 @@ pub enum SiteForm {
         pit: bool,
         #[serde(default, skip_serializing_if = "is_zero")]
         topsoil: f64,
+        /// A pit's back-fill outside the house, from the bottom up: each
+        /// layer its material and thickness, the last up to the ground
+        /// (George 2026-12-03: "zasyp ... kombinovat v hrubkach").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill: Vec<FillLayer>,
+        /// The same under the house's floor, between its footings.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill_under: Vec<FillLayer>,
     },
     /// A tree or shrub standing at `position`, its base `base` above the
     /// level: `canopy` across its crown, `height` to its top.
@@ -148,6 +156,17 @@ impl Pattern {
             Err("a surface pattern's sizes must be positive".into())
         }
     }
+}
+
+/// One layer of a pit's back-fill: its material from the library and how
+/// thick it is; the top layer runs up to the ground whatever its
+/// thickness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillLayer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    /// Metres.
+    pub thickness: f64,
 }
 
 /// The shape a plant is drawn as.
@@ -240,6 +259,8 @@ impl Site {
                 slope,
                 pit,
                 topsoil: 0.0,
+                fill: vec![],
+                fill_under: vec![],
             },
             material: None,
         }

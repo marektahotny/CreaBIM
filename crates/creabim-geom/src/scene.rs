@@ -682,6 +682,10 @@ pub fn build_scene_of(
 ) -> Vec<SceneItem> {
     let mut out = build_scene_unjoined(model, only);
     apply_joins(model, &mut out);
+    // a pit filled again round the house (needs the house's solids)
+    if only.is_none() {
+        crate::backfill::add(model, &mut out);
+    }
     out
 }
 
