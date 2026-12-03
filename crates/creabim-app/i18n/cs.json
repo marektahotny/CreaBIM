@@ -9660,5 +9660,6 @@
  "Backfill": "Zásypy",
  "Remove this layer": "Odstranit tuto vrstvu",
  "A new layer on top; the top layer runs up to the ground": "Nová vrstva navrch; horní vrstva sahá po terén",
- "No back-fill drawn: add a layer.": "Zásyp se nekreslí: přidejte vrstvu."
+ "No back-fill drawn: add a layer.": "Zásyp se nekreslí: přidejte vrstvu.",
+ "Back-fill layers": "Vrstvy zásypu"
 }

@@ -1239,7 +1239,7 @@ fn fill_rows(
     }
     if crate::props::action(
         ui,
-        "Layers",
+        "Back-fill layers",
         "Add",
         "A new layer on top; the top layer runs up to the ground",
         true,

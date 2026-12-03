@@ -163,14 +163,307 @@ fn floors(model: &Model, items: &[SceneItem]) -> Vec<(Vec<DVec2>, f64)> {
         .collect()
 }
 
+/// `pts` moved in by `d` (a simple inward offset of its corners).
+fn shrunk(pts: &[DVec2], d: f64) -> Vec<DVec2> {
+    let mut p = pts.to_vec();
+    if creabim_core::polygon::signed_area2(&p) < 0.0 {
+        p.reverse();
+    }
+    let n = p.len();
+    (0..n)
+        .map(|i| {
+            let (a, c, b) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
+            let n1 = (c - a).normalize_or_zero().perp();
+            let n2 = (b - c).normalize_or_zero().perp();
+            let k = 1.0 + n1.dot(n2);
+            let m = if k > 1e-3 { (n1 + n2) / k } else { n1 };
+            c + m * d
+        })
+        .collect()
+}
+
+/// The house's solids round a pit (`pb` its box), as simple as they come
+/// for the booleans: a wall as the prism of its joined footprint, a slab
+/// as the prism of its outline, a footing, column or beam as its own
+/// solid (whatever its layers, each element once).
+fn house_solids(model: &Model, items: &[SceneItem], pb: (DVec3, DVec3)) -> Vec<TriMesh> {
+    let joins = creabim_core::wall_joins(model);
+    let mut ids: Vec<ElementId> = vec![];
+    for it in items.iter().filter(|i| !i.ghost && of_house(model, i.id)) {
+        if !ids.contains(&it.id) && mesh_box(&it.mesh).is_some_and(|b| overlap(b, pb)) {
+            ids.push(it.id);
+        }
+    }
+    let mut out = vec![];
+    for id in ids {
+        let parts: Vec<&SceneItem> = items.iter().filter(|i| i.id == id && !i.ghost).collect();
+        let (z0, z1) = parts
+            .iter()
+            .filter_map(|i| mesh_box(&i.mesh))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), (lo, hi)| {
+                (a.min(lo.z), b.max(hi.z))
+            });
+        if z1 <= z0 {
+            continue;
+        }
+        let outline = match model.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Wall(w)) if !w.is_arc() => Some(
+                joins
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .footprint(w)
+                    .to_vec(),
+            ),
+            Some(ElementKind::Slab(s)) => Some(s.boundary.clone()),
+            _ => None,
+        };
+        match outline {
+            Some(o) if o.len() > 2 && creabim_core::polygon::signed_area2(&o).abs() > 1e-6 => {
+                out.push(prism(&o, z0, z1));
+            }
+            _ => {
+                for i in parts {
+                    out.push(i.mesh.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A cut can't reach out of what it cuts (the box `b`): one that does is
+/// the boolean failing on a rough solid, and is left out.
+fn within(c: &TriMesh, b: (DVec3, DVec3)) -> bool {
+    mesh_box(c).is_none_or(|(lo, hi)| {
+        lo.cmpge(b.0 - DVec3::splat(0.01)).all() && hi.cmple(b.1 + DVec3::splat(0.01)).all()
+    })
+}
+
+/// A mesh's separate solids: its triangles grouped by the corners they
+/// share.
+fn components(m: &TriMesh) -> Vec<TriMesh> {
+    let key = |i: u32| {
+        let p = m.positions[i as usize];
+        p.map(|v| (v * 2000.0).round() as i64)
+    };
+    let mut ids: std::collections::HashMap<[i64; 3], usize> = Default::default();
+    let mut parent: Vec<usize> = vec![];
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let tris: Vec<[usize; 3]> = m
+        .indices
+        .chunks_exact(3)
+        .map(|t| {
+            [0, 1, 2].map(|k| {
+                let n = ids.len();
+                *ids.entry(key(t[k])).or_insert_with(|| {
+                    parent.push(n);
+                    n
+                })
+            })
+        })
+        .collect();
+    for t in &tris {
+        let a = root(&mut parent, t[0]);
+        for &v in &t[1..] {
+            let b = root(&mut parent, v);
+            parent[b] = a;
+        }
+    }
+    let mut groups: std::collections::HashMap<usize, TriMesh> = Default::default();
+    for (k, t) in m.indices.chunks_exact(3).enumerate() {
+        let r = root(&mut parent, tris[k][0]);
+        let g = groups.entry(r).or_default();
+        let base = g.positions.len() as u32;
+        for &i in t {
+            g.positions.push(m.positions[i as usize]);
+            g.normals.push(m.normals[i as usize]);
+        }
+        g.indices.extend([base, base + 1, base + 2]);
+    }
+    groups.into_values().collect()
+}
+
+/// Does the solid lie under the house's floors (most of its corners
+/// inside their outlines)?
+fn under_floors(m: &TriMesh, floors: &[(Vec<DVec2>, f64)]) -> bool {
+    let n = m.positions.len().max(1);
+    let inside = m
+        .positions
+        .iter()
+        .filter(|p| {
+            let q = DVec2::new(p[0] as f64, p[1] as f64);
+            floors
+                .iter()
+                .any(|(f, _)| creabim_core::polygon::contains(f, q))
+        })
+        .count();
+    inside * 10 > n * 9
+}
+
+/// The ground's solid under its surface over `lo`–`hi` in plan, down to
+/// `z0`: a height field on a half-metre grid through the terrains'
+/// surfaces (as platforms leave them). Built here rather than taken from
+/// the terrain's own mesh, whose rough, many-sided solid the boolean
+/// can't cut cleanly (George 2026-12-03: no fill outside the house).
+fn below_ground(model: &Model, lo: DVec2, hi: DVec2, z0: f64) -> Option<TriMesh> {
+    use creabim_core::earthworks::Ground;
+    let grounds: Vec<(Ground, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Site(s) => match &s.form {
+                SiteForm::Terrain { top, .. } => {
+                    let mut t = s.clone();
+                    if let Some(pts) = creabim_core::earthworks::edited_points(model, s) {
+                        if let SiteForm::Terrain { points, .. } = &mut t.form {
+                            *points = pts;
+                        }
+                    }
+                    let flat = members::elevation(model, s.level) + top;
+                    Ground::of(model, &t).map(|g| (g, flat))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    if grounds.is_empty() {
+        return None;
+    }
+    const STEP: f64 = 0.5;
+    let nx = (((hi.x - lo.x) / STEP).ceil() as usize).max(1);
+    let ny = (((hi.y - lo.y) / STEP).ceil() as usize).max(1);
+    let (sx, sy) = ((hi.x - lo.x) / nx as f64, (hi.y - lo.y) / ny as f64);
+    let at = |i: usize, j: usize| DVec2::new(lo.x + sx * i as f64, lo.y + sy * j as f64);
+    let mut h = vec![f64::NAN; (nx + 1) * (ny + 1)];
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let p = at(i, j);
+            h[j * (nx + 1) + i] = grounds
+                .iter()
+                .filter_map(|(g, _)| g.at(p))
+                .fold(f64::NAN, f64::max);
+        }
+    }
+    // off every terrain: its flat top
+    let flat = grounds
+        .iter()
+        .map(|g| g.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    for v in h.iter_mut().filter(|v| v.is_nan()) {
+        *v = flat;
+    }
+    let z = |i: usize, j: usize| h[j * (nx + 1) + i].max(z0 + 0.01);
+    let v3 = |i: usize, j: usize| at(i, j).extend(z(i, j));
+    let mut m = TriMesh::default();
+    for j in 0..ny {
+        for i in 0..nx {
+            let (a, b, c, d) = (v3(i, j), v3(i + 1, j), v3(i + 1, j + 1), v3(i, j + 1));
+            for t in [[a, b, c], [a, c, d]] {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                m.add_polygon(&t, &[[0, 1, 2]], n);
+            }
+        }
+    }
+    let r = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+    let bottom: Vec<DVec3> = r.iter().map(|p| p.extend(z0)).collect();
+    m.add_polygon(&bottom, &[[0, 2, 1], [0, 3, 2]], -DVec3::Z);
+    // the four sides, a quad under each grid edge round the rim
+    let mut rim = vec![];
+    rim.extend((0..nx).map(|i| ((i, 0), (i + 1, 0), -DVec3::Y)));
+    rim.extend((0..ny).map(|j| ((nx, j), (nx, j + 1), DVec3::X)));
+    rim.extend((0..nx).map(|i| ((i + 1, ny), (i, ny), DVec3::Y)));
+    rim.extend((0..ny).map(|j| ((0, j + 1), (0, j), -DVec3::X)));
+    for ((i0, j0), (i1, j1), n) in rim {
+        let (a, b) = (at(i0, j0), at(i1, j1));
+        let q = [a.extend(z0), b.extend(z0), v3(i1, j1), v3(i0, j0)];
+        m.add_polygon(&q, &[[0, 1, 2], [0, 2, 3]], n);
+    }
+    Some(m)
+}
+
+/// A fingerprint of what a pit's fill is built from: the pits, the
+/// ground's and the house's solids near them. Rebuilding the fill takes
+/// seconds of booleans; an edit elsewhere keeps the last one.
+fn fingerprint(model: &Model, items: &[SceneItem]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Site(s)
+                if matches!(
+                    s.form,
+                    SiteForm::Earthwork { .. } | SiteForm::Terrain { .. }
+                ) =>
+            {
+                e.id.hash(&mut h);
+                serde_json::to_string(s).unwrap_or_default().hash(&mut h);
+                members::elevation(model, s.level).to_bits().hash(&mut h);
+            }
+            ElementKind::Material(m) => {
+                e.id.hash(&mut h);
+                m.color.map(f32::to_bits).hash(&mut h);
+            }
+            _ => {}
+        }
+    }
+    for it in items.iter().filter(|i| !i.ghost && of_house(model, i.id)) {
+        it.id.hash(&mut h);
+        for p in &it.mesh.positions {
+            p.map(f32::to_bits).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+type Cached = (u64, Vec<SceneItem>, Vec<(usize, TriMesh)>);
+static CACHE: std::sync::Mutex<Vec<Cached>> = std::sync::Mutex::new(Vec::new());
+
 /// The back-fill's scene items, and the ground dug out where the pits
 /// are: added to `items`, the scene built so far (the house's solids in
 /// it, the fill going round them).
 pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
-    let pits = pits(model);
-    if pits.is_empty() {
+    if pits(model).is_empty() {
         return;
     }
+    let key = fingerprint(model, items);
+    let hit = CACHE
+        .lock()
+        .ok()
+        .and_then(|c| c.iter().find(|c| c.0 == key).cloned());
+    let (more, cuts) = match hit {
+        Some((_, more, cuts)) => (more, cuts),
+        None => {
+            let (more, cuts) = build(model, items);
+            if let Ok(mut c) = CACHE.lock() {
+                c.retain(|c| c.0 != key);
+                c.push((key, more.clone(), cuts.clone()));
+                if c.len() > 3 {
+                    c.remove(0);
+                }
+            }
+            (more, cuts)
+        }
+    };
+    for (i, m) in cuts {
+        if let Some(it) = items.get_mut(i) {
+            it.mesh = m;
+        }
+    }
+    items.extend(more);
+}
+
+/// The fill's items, and the ground's items cut by the pits (by index in
+/// `items`).
+fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, TriMesh)>) {
+    let pits = pits(model);
+    let mut cuts: Vec<(usize, TriMesh)> = vec![];
     let floors = floors(model, items);
     let mut more = vec![];
     for (id, outline, z, slope, fill, under) in pits {
@@ -196,8 +489,8 @@ pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
         let Some(pb) = mesh_box(&pit) else { continue };
         // the ground: the pit dug out of it, the ground kept for the
         // fill's top
-        let mut ground = vec![];
-        for it in items.iter_mut() {
+        let mut dug = false;
+        for (k, it) in items.iter().enumerate() {
             if !is_terrain(it.id) || it.mesh.is_empty() {
                 continue;
             }
@@ -207,25 +500,32 @@ pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
             if !overlap(tb, pb) {
                 continue;
             }
-            ground.push(it.mesh.clone());
-            it.mesh = boolean_mesh(&it.mesh, &pit, BoolOp::Difference);
+            dug = true;
+            match cuts.iter_mut().find(|c| c.0 == k) {
+                Some(c) => c.1 = boolean_mesh(&c.1, &pit, BoolOp::Difference),
+                None => cuts.push((k, boolean_mesh(&it.mesh, &pit, BoolOp::Difference))),
+            }
         }
-        if ground.is_empty() {
+        if !dug {
             continue;
         }
-        let house: Vec<&TriMesh> = items
-            .iter()
-            .filter(|i| !i.ghost && of_house(model, i.id))
-            .filter(|i| mesh_box(&i.mesh).is_some_and(|b| overlap(b, pb)))
-            .map(|i| &i.mesh)
-            .collect();
+        let ground: Option<TriMesh> = below_ground(
+            model,
+            pb.0.truncate() - DVec2::ONE,
+            pb.1.truncate() + DVec2::ONE,
+            z - 2.0,
+        );
+        let house = house_solids(model, items, pb);
+        let house: Vec<&TriMesh> = house.iter().collect();
         // the floors' prisms, each less those before it: floors touching
         // or overlapping counted once. Under the floor up to its
         // underside; the tall one is what is not outside the house
         let mut tall: Vec<TriMesh> = vec![];
         let mut under_floor: Vec<TriMesh> = vec![];
         for (f, bottom) in &floors {
-            let p = prism(f, z - 1.0, pb.1.z + 1.0);
+            // a millimetre in, so floors side by side leave no faces on
+            // one plane for the boolean to trip on
+            let p = prism(&shrunk(f, 0.001), z - 1.0, pb.1.z + 1.0);
             if !mesh_box(&p).is_some_and(|b| overlap(b, pb)) {
                 continue;
             }
@@ -261,58 +561,60 @@ pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
                 let last = i + 1 == layers.len() || l.thickness <= 0.0;
                 let z1 = if last { pb.1.z + 1.0 } else { zl + l.thickness };
                 let slice = boolean_mesh(&pit, &block(lo2, hi2, z0, z1), BoolOp::Intersection);
-                // each a closed solid of its own, so every boolean below
-                // takes a clean one
+                // closed, simple solids first (the pit's slice, the
+                // ground's height field, the floors' prisms), the house's
+                // solids last: what the booleans cut cleanly before what
+                // they may not
                 let pieces: Vec<TriMesh> = if inside {
                     under_floor
                         .iter()
                         .map(|p| boolean_mesh(&slice, p, BoolOp::Intersection))
                         .collect()
                 } else {
-                    vec![tall.iter().fold(slice, |m, p| {
-                        if mesh_box(&m)
-                            .zip(mesh_box(p))
-                            .is_some_and(|(a, b)| overlap(a, b))
-                        {
-                            boolean_mesh(&m, p, BoolOp::Difference)
-                        } else {
-                            m
+                    let Some(g) = ground.as_ref() else { break };
+                    // under the ground, less the house; what is left round
+                    // the house is the fill outside, what is left inside it
+                    // (under its floors) is not
+                    let mut below = boolean_mesh(&slice, g, BoolOp::Intersection);
+                    if let Some(b) = mesh_box(&below) {
+                        for p in &tall {
+                            if mesh_box(p).is_some_and(|a| overlap(a, b)) {
+                                let c = boolean_mesh(&below, p, BoolOp::Difference);
+                                if within(&c, b) {
+                                    below = c;
+                                }
+                            }
                         }
-                    })]
+                        for h in &house {
+                            if mesh_box(h).is_some_and(|a| overlap(a, b)) {
+                                let c = boolean_mesh(&below, h, BoolOp::Difference);
+                                if within(&c, b) {
+                                    below = c;
+                                }
+                            }
+                        }
+                    }
+                    vec![components(&below)
+                        .into_iter()
+                        .filter(|c| closed_volume(c) > 0.005 && !under_floors(c, &floors))
+                        .fold(TriMesh::default(), |mut m, c| {
+                            m.append(&c);
+                            m
+                        })]
                 };
                 let mut cut = TriMesh::default();
                 for mut piece in pieces {
-                    for h in &house {
-                        if mesh_box(h)
-                            .zip(mesh_box(&piece))
-                            .is_some_and(|(a, b)| overlap(a, b))
-                        {
-                            piece = boolean_mesh(&piece, h, BoolOp::Difference);
-                        }
-                    }
                     let Some(b) = mesh_box(&piece) else { continue };
-                    if closed_volume(&piece) < 1e-4 {
-                        continue;
+                    for h in house.iter().filter(|_| inside) {
+                        if mesh_box(h).is_some_and(|a| overlap(a, b)) {
+                            let c = boolean_mesh(&piece, h, BoolOp::Difference);
+                            if within(&c, b) {
+                                piece = c;
+                            }
+                        }
                     }
-                    // under the floor: up to its underside, whatever the
-                    // ground did there
-                    if inside {
+                    if closed_volume(&piece) > 1e-4 {
                         cut.append(&piece);
-                        continue;
-                    }
-                    for g in &ground {
-                        if !mesh_box(g).is_some_and(|a| overlap(a, b)) {
-                            continue;
-                        }
-                        let c = boolean_mesh(&piece, g, BoolOp::Intersection);
-                        // a cut can't reach out of its piece: one that does
-                        // is the boolean failing on a rough ground
-                        if mesh_box(&c).is_some_and(|(lo, hi)| {
-                            lo.cmpge(b.0 - DVec3::splat(0.01)).all()
-                                && hi.cmple(b.1 + DVec3::splat(0.01)).all()
-                        }) {
-                            cut.append(&c);
-                        }
                     }
                 }
                 if !cut.is_empty() {
@@ -347,7 +649,7 @@ pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
             }
         }
     }
-    items.extend(more);
+    (more, cuts)
 }
 
 /// A back-fill layer's take-off: (pit, under the floor, layer, material,
