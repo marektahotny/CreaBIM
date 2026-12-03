@@ -876,6 +876,7 @@ What a schedule lists.
 - `"material_legend"`
 - `"pipe_list"`
 - `"electrical_list"`
+- `"gas_list"`
 - `"room_legend"`
 - `"fire_zones"`
 - `"fire_facades"`

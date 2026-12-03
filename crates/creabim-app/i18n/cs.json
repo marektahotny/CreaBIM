@@ -9606,5 +9606,16 @@
  "Fire dampers put in:": "Vložené požární klapky:",
  "Fire dampers of ducts": "Požární klapky VZT potrubí",
  "no fire damper: duct of at most 0,04 m² (STN 92 0201-2 5.1.2)": "bez požární klapky: potrubí do 0,04 m² (STN 92 0201-2 čl. 5.1.2)",
- "NO FIRE DAMPER (STN 73 0872 5.2.4)": "CHYBÍ POŽÁRNÍ KLAPKA (STN 73 0872 čl. 5.2.4)"
+ "NO FIRE DAMPER (STN 73 0872 5.2.4)": "CHYBÍ POŽÁRNÍ KLAPKA (STN 73 0872 čl. 5.2.4)",
+ "Gas list": "Výkaz materiálu plyn",
+ "Bill of materials ZTI": "Výkaz materiálu ZTI",
+ "Bill of materials gas": "Výkaz materiálu plyn",
+ "Bill of materials VZT": "Výkaz materiálu VZT",
+ "Bill of materials medical gases": "Výkaz materiálu medicinální plyny",
+ "Bill of materials ELI": "Výkaz materiálu ELI",
+ "The plumber's bill of materials to price it: water and drain pipes by type and size, all their fittings, valves, insulation and the sanitary ware; gas apart": "Výkaz materiálu ZTI pro rozpočet: trubky vody a kanalizace podle typu a rozměru, všechny tvarovky, armatury, izolace a zařizovací předměty; plyn zvlášť",
+ "The gas's bill of materials to price it: gas pipes by type and size, their fittings, valves and the gas appliances (a gas boiler is the heating's)": "Výkaz materiálu plynu pro rozpočet: plynové trubky podle typu a rozměru, tvarovky, armatury a plynové spotřebiče (plynový kotel patří do ÚT)",
+ "The ventilation's bill of materials to price it: ducts by size, their fittings, insulation, diffusers, grilles, fans and units": "Výkaz materiálu VZT pro rozpočet: potrubí podle rozměru, tvarovky, izolace, vyústky, mřížky, ventilátory a jednotky",
+ "The medical gases' bill of materials to price it: pipes by gas and size, their fittings, valves and outlets": "Výkaz materiálu medicinálních plynů pro rozpočet: trubky podle plynu a rozměru, tvarovky, armatury a odběrná místa",
+ "The electrical bill of materials to price it: devices by kind and type, cables by cross-section with their length, breakers and RCDs": "Výkaz materiálu ELI pro rozpočet: přístroje podle druhu a typu, kabely podle průřezu s délkou, jističe a proudové chrániče"
 }

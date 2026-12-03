@@ -1779,6 +1779,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::MaterialLegend => core::ScheduleCategory::MaterialLegend,
                 f::ScheduleCategory::PipeList => core::ScheduleCategory::PipeList,
                 f::ScheduleCategory::ElectricalList => core::ScheduleCategory::ElectricalList,
+                f::ScheduleCategory::GasList => core::ScheduleCategory::GasList,
                 f::ScheduleCategory::RoomLegend => core::ScheduleCategory::RoomLegend,
                 f::ScheduleCategory::FireZones => core::ScheduleCategory::FireZones,
                 f::ScheduleCategory::FireFacades => core::ScheduleCategory::FireFacades,

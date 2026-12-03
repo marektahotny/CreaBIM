@@ -40,10 +40,95 @@ fn row(id: ElementId, cells: [String; 5]) -> Row {
     }
 }
 
-/// The pipes and ducts: a row for each system, type and size with the
-/// length laid, in the systems' order, the smallest size first; under a
-/// system's pipes its valves by kind, counted.
+/// What one take-off covers (George 2026-12-03: a bill for each trade
+/// to price it, each item in its trade's): a trade's systems, gas apart
+/// from the plumber's water and drains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Trade(creabim_core::viewmodes::Trade),
+    Gas,
+}
+
+impl Part {
+    /// The parts in the order the whole list goes through them.
+    pub const ALL: [Part; 5] = [
+        Part::Trade(creabim_core::viewmodes::Trade::Plumbing),
+        Part::Gas,
+        Part::Trade(creabim_core::viewmodes::Trade::Heating),
+        Part::Trade(creabim_core::viewmodes::Trade::Ventilation),
+        Part::Trade(creabim_core::viewmodes::Trade::MedGas),
+    ];
+
+    /// Its code, as the drawings' numbers write the trades.
+    pub fn code(self) -> &'static str {
+        use creabim_core::viewmodes::Trade as T;
+        match self {
+            Part::Trade(T::Plumbing) => "ZTI",
+            Part::Gas => "PLY",
+            Part::Trade(T::Heating) => "VYK",
+            Part::Trade(T::Ventilation) => "VZT",
+            Part::Trade(T::MedGas) => "MPL",
+            Part::Trade(T::Electrical) => "ELI",
+        }
+    }
+
+    /// Does it take pipes of the system `kind`?
+    pub fn takes(self, kind: creabim_core::mep::SystemKind) -> bool {
+        use creabim_core::mep::SystemKind as K;
+        match self {
+            Part::Gas => kind == K::Gas,
+            Part::Trade(t) => kind != K::Other && kind != K::Gas && t.shows(kind),
+        }
+    }
+}
+
+/// The pipes and ducts, all the trades' (`None`, each trade's items
+/// together, its code before its systems) or one trade's bill.
 pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Schedule {
+    match trade {
+        Some(t) => bill(model, Part::Trade(t)),
+        None => whole(model),
+    }
+}
+
+/// The gas's bill of materials (PLY).
+pub fn gas(model: &Model) -> Schedule {
+    let mut s = bill(model, Part::Gas);
+    s.category = ScheduleCategory::GasList;
+    s
+}
+
+/// Every trade's bill one after the other, never mixed: each row's
+/// system with its trade's code before it ("ZTI · SV - Studená voda").
+fn whole(model: &Model) -> Schedule {
+    let mut rows = vec![];
+    for part in Part::ALL {
+        for mut r in bill(model, part).rows {
+            r.cells[0] = format!("{} · {}", part.code(), r.cells[0]);
+            rows.push(r);
+        }
+    }
+    let listed = rows.len();
+    Schedule {
+        category: ScheduleCategory::PipeList,
+        columns: columns("System"),
+        rows,
+        totals: vec![],
+        listed,
+        above_totals: vec![],
+    }
+}
+
+/// One trade's bill: a row for each system, type and size with the
+/// length laid, in the systems' order, the smallest size first; under a
+/// system's pipes its fittings and valves, counted; then the pipes'
+/// insulation by tube, the trade's devices by type and (heating) the
+/// underfloor heating as designed.
+fn bill(model: &Model, part: Part) -> Schedule {
+    let trade = match part {
+        Part::Trade(t) => Some(t),
+        Part::Gas => None,
+    };
     let mut rows = vec![];
     let mut total = 0.0;
     let heating = trade == Some(creabim_core::viewmodes::Trade::Heating);
@@ -52,8 +137,7 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
     // the site pipe behind the meter (TP BVS čl. I.3, I.9)
     let parts = creabim_services::servicepart::parts(model);
     for s in SYSTEMS {
-        if trade.is_some_and(|t| !t.shows(s.kind) || s.kind == creabim_core::mep::SystemKind::Other)
-        {
+        if !part.takes(s.kind) {
             continue;
         }
         // (type's name, size's label, nominal, length, first pipe)
@@ -114,13 +198,12 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
         // a refrigerant set's soft copper is bent, not joined by elbows
         // and in water and gas their reducers, as the drawings mark them
         // (George 2026-12-02)
-        if (heating && s.kind != creabim_core::mep::SystemKind::Refrigerant)
-            || creabim_services::fittings::marks_reducers(s.kind)
-        {
+        // every trade's, to price it exactly (George 2026-12-03: the
+        // water's list had its reducers only)
+        if s.kind != creabim_core::mep::SystemKind::Refrigerant {
             let found: Vec<creabim_services::fittings::Fitting> = fittings
                 .iter()
                 .filter(|f| f.system == s.code)
-                .filter(|f| heating || f.kind == creabim_services::fittings::FittingKind::Reducer)
                 .cloned()
                 .collect();
             for l in creabim_services::fittings::summary(&found) {
@@ -159,8 +242,11 @@ pub fn pipes(model: &Model, trade: Option<creabim_core::viewmodes::Trade>) -> Sc
             ));
         }
     }
-    if trade == Some(creabim_core::viewmodes::Trade::Heating) {
+    if heating {
         heating_rows(model, &mut rows);
+    } else {
+        insulation_rows(model, part, &mut rows);
+        device_rows(model, part, &mut rows);
     }
     let listed = rows.len();
     // the heating's list mixes the drawn pipes with the underfloor
@@ -227,6 +313,116 @@ fn refrigerant_rows(model: &Model, code: &str, system: &str, rows: &mut Vec<Row>
         rows.push(row(
             id,
             [system.to_string(), item, size, metres(length), "m".into()],
+        ));
+    }
+}
+
+/// The insulation of a trade's drawn pipes by the maker's tube (the
+/// thickness typed, else its system's: George 2026-12-03, the water's
+/// list had none), a duct's or a pipe no tube fits by thickness on size.
+fn insulation_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
+    use creabim_core::mep::SystemKind as K;
+    let s: creabim_services::floorheat::Settings =
+        creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
+    let insulation = tr("Insulation");
+    // (item, size, length, first pipe)
+    let mut lines: Vec<(String, String, f64, ElementId)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        if creabim_core::mep::is_ufh(e) || !part.takes(p.kind()) {
+            continue;
+        }
+        let mm = p.insulation();
+        if mm <= 0.0 || p.kind() == K::Refrigerant {
+            continue;
+        }
+        // the water's temperature, for the tube's λ
+        let medium = match p.kind() {
+            K::ColdWater | K::FireWater | K::CoolingSupply | K::CoolingReturn => 10.0,
+            K::HotWater | K::Circulation => 55.0,
+            _ => 20.0,
+        };
+        let tube = if p.height_mm.is_none() && !p.kind().is_air() {
+            s.insulation.tube(p.outer_mm, mm, medium)
+        } else {
+            None
+        };
+        let (item, size) = match tube {
+            Some(t) => (
+                if t.code.is_empty() {
+                    t.name.clone()
+                } else {
+                    format!("{} ({})", t.name, t.code)
+                },
+                // the thickest made under what is asked: both written
+                if t.enough {
+                    format!("{} mm", t.wall_mm)
+                } else {
+                    format!("{} mm < {:.0} mm", t.wall_mm, t.least_mm)
+                },
+            ),
+            None => (
+                format!("{} {:.0} mm", insulation, mm),
+                match p.height_mm {
+                    Some(h) => format!("{:.0}/{:.0}", p.nominal_mm, h),
+                    None => format!("Ø{:.0}", p.outer_mm),
+                },
+            ),
+        };
+        match lines.iter_mut().find(|x| x.0 == item && x.1 == size) {
+            Some(x) => x.2 += p.length(),
+            None => lines.push((item, size, p.length(), e.id)),
+        }
+    }
+    for (item, size, len, id) in lines {
+        rows.push(row(
+            id,
+            [insulation.clone(), item, size, metres(len), "m".into()],
+        ));
+    }
+}
+
+/// A trade's devices standing in the model, by type, counted: the
+/// sanitary ware, the air terminals and units, the medical gas outlets;
+/// a gas appliance on the gas's (George 2026-12-03).
+fn device_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
+    use creabim_core::fixture::{self, ConnKind};
+    let devices = tr("Devices");
+    let mut objects: Vec<(String, usize, ElementId)> = vec![];
+    for e in model.iter() {
+        if !matches!(e.kind, ElementKind::Object(_)) {
+            continue;
+        }
+        let on_gas = fixture::connectors(model, e)
+            .iter()
+            .any(|c| c.kind == ConnKind::P);
+        let ours = match part {
+            // a gas boiler is the heating's
+            Part::Gas => on_gas && !creabim_core::viewmodes::Trade::Heating.owns(model, e),
+            Part::Trade(t) => t.owns(model, e) && !on_gas,
+        };
+        if !ours {
+            continue;
+        }
+        let name = tr(&e.name);
+        match objects.iter_mut().find(|x| x.0 == name) {
+            Some(x) => x.1 += 1,
+            None => objects.push((name, 1, e.id)),
+        }
+    }
+    objects.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, n, id) in objects {
+        rows.push(row(
+            id,
+            [
+                devices.clone(),
+                name,
+                String::new(),
+                n.to_string(),
+                tr("pcs"),
+            ],
         ));
     }
 }
@@ -580,19 +776,32 @@ mod tests {
         }
         doc.commit(tx).unwrap();
         let s = pipes(doc.model(), None);
-        assert_eq!(s.rows.len(), 2);
-        // cold water first, its two pipes together
-        assert!(s.rows[0].cells[0].starts_with("SV"));
-        assert_eq!(s.rows[0].cells[3], "4,0");
-        assert_eq!(s.rows[1].cells[3], "2,0");
-        assert_eq!(s.totals[3], "6,0");
+        let pipe_rows: Vec<&Row> = s
+            .rows
+            .iter()
+            .filter(|r| r.cells[1].contains("PipeFix (") && r.cells[4] == "m")
+            .collect();
+        assert_eq!(pipe_rows.len(), 2);
+        // cold water first, its two pipes together, the trade's code before
+        assert!(pipe_rows[0].cells[0].starts_with("ZTI · SV"));
+        assert_eq!(pipe_rows[0].cells[3], "4,0");
+        assert_eq!(pipe_rows[1].cells[3], "2,0");
+        // where three meet a fitting, and their insulation by its system
+        // (George 2026-12-03: the water's list had neither)
+        assert!(s.rows.iter().any(|r| r.cells[4] == tr("pcs")));
+        assert!(s
+            .rows
+            .iter()
+            .any(|r| r.cells[0].ends_with(&tr("Insulation"))));
         // one trade's list leaves the others' pipes out
         use creabim_core::viewmodes::Trade;
-        assert_eq!(pipes(doc.model(), Some(Trade::Plumbing)).rows.len(), 2);
+        let zti = pipes(doc.model(), Some(Trade::Plumbing));
+        assert_eq!(zti.rows.len(), s.rows.len());
         assert!(pipes(doc.model(), Some(Trade::Heating)).rows.is_empty());
+        assert!(gas(doc.model()).rows.is_empty());
         // through the schedules' door too
         let by = crate::schedule::schedule(doc.model(), ScheduleCategory::PipeList);
-        assert_eq!(by.rows.len(), 2);
+        assert_eq!(by.rows.len(), s.rows.len());
     }
 
     #[test]
