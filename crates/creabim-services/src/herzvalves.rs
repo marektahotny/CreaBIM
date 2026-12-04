@@ -370,6 +370,76 @@ pub const HERZ_VALVES: &[HerzValve] = &[
             },
         ],
     },
+    // HERZ 4011 circulation temperature controller (herz-armaturen.at
+    // catalogue and Normblatt 4011, 2007): closes above its setpoint,
+    // opens again at 70 °C for thermal disinfection; Rp ½ / ¾, kvs 0,45
+    // both sizes, 10 bar, 80 °C; about 0,65 l/min passes closed at 10 kPa
+    HerzValve {
+        id: "HZ-4011-52",
+        kind: "vyvazovaci",
+        name: "HERZ 4011 termostatický regulátor cirkulácie 52/70 °C",
+        cat: "4011",
+        media: &["voda"],
+        presets: &[],
+        sizes: &[
+            HerzSize {
+                dn: 15,
+                code: "2 4011 01",
+                kvs: 0.45,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 20,
+                code: "2 4011 02",
+                kvs: 0.45,
+                presets: &[],
+            },
+        ],
+    },
+    HerzValve {
+        id: "HZ-4011-55",
+        kind: "vyvazovaci",
+        name: "HERZ 4011 termostatický regulátor cirkulácie 55/70 °C",
+        cat: "4011",
+        media: &["voda"],
+        presets: &[],
+        sizes: &[
+            HerzSize {
+                dn: 15,
+                code: "2 4011 11",
+                kvs: 0.45,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 20,
+                code: "2 4011 12",
+                kvs: 0.45,
+                presets: &[],
+            },
+        ],
+    },
+    HerzValve {
+        id: "HZ-4011-58",
+        kind: "vyvazovaci",
+        name: "HERZ 4011 termostatický regulátor cirkulácie 58/70 °C",
+        cat: "4011",
+        media: &["voda"],
+        presets: &[],
+        sizes: &[
+            HerzSize {
+                dn: 15,
+                code: "2 4011 17",
+                kvs: 0.45,
+                presets: &[],
+            },
+            HerzSize {
+                dn: 20,
+                code: "2 4011 18",
+                kvs: 0.45,
+                presets: &[],
+            },
+        ],
+    },
     // kv of presettings 1-9 at 2 K P-deviation, HERZ data sheet TS-90-V
     // 7723-7759, issue 0711, p. 4 nomogram table (George 2026-12-04)
     HerzValve {
@@ -749,6 +819,16 @@ pub fn default_for(kind: &str, medium: &str, dn: u32) -> Option<&'static HerzVal
             .iter()
             .find(|h| h.kind == kind && h.media.contains(&medium))
     })
+}
+
+/// The HERZ 4011 circulation controller for water coming back at
+/// `return_c`: the lowest setpoint (52, 55, 58 °C) not below it, else 58.
+pub fn circulation_valve(return_c: f64) -> &'static HerzValve {
+    let id = ["HZ-4011-52", "HZ-4011-55", "HZ-4011-58"]
+        .into_iter()
+        .find(|id| id[8..].parse::<f64>().is_ok_and(|t| t + 1e-9 >= return_c))
+        .unwrap_or("HZ-4011-58");
+    by_id(id).expect("HERZ 4011 listed")
 }
 
 /// The DN of a valve on a pipe: the nominal size nearest the pipe's

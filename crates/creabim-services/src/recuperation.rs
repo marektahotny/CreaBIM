@@ -782,18 +782,72 @@ const GP_LOSS: [(f64, f64); 11] = [
     (50.0, 5.17),
 ];
 
+/// ATREA PKS (the ceiling / wall box of a plate valve): pressure loss
+/// against flow, read from the graph "PMI, KMI, PKS" of the ATREA
+/// element catalogue 26/06, p. 52 (m³/h, Pa).
+const PKS_LOSS: [(f64, f64); 12] = [
+    (0.0, 0.0),
+    (25.0, 1.7),
+    (50.0, 3.8),
+    (73.0, 6.6),
+    (100.0, 14.5),
+    (140.0, 24.6),
+    (150.0, 26.0),
+    (175.0, 29.5),
+    (200.0, 34.1),
+    (250.0, 41.5),
+    (300.0, 50.6),
+    (350.0, 56.3),
+];
+
+/// ATREA PZ (the rain louvre): pressure loss against flow, intake and
+/// exhaust, read from the graph "SMD, PZ" of the ATREA element
+/// catalogue 26/06, p. 53 (m³/h, Pa).
+const PZ_INTAKE: [(f64, f64); 10] = [
+    (0.0, 0.0),
+    (100.0, 0.55),
+    (150.0, 1.15),
+    (200.0, 2.0),
+    (230.0, 2.55),
+    (300.0, 3.35),
+    (350.0, 3.85),
+    (400.0, 4.4),
+    (450.0, 4.85),
+    (500.0, 5.05),
+];
+const PZ_EXHAUST: [(f64, f64); 12] = [
+    (0.0, 0.0),
+    (50.0, 0.6),
+    (100.0, 1.4),
+    (130.0, 1.85),
+    (150.0, 2.4),
+    (175.0, 2.8),
+    (200.0, 3.2),
+    (250.0, 4.25),
+    (300.0, 5.4),
+    (350.0, 6.6),
+    (400.0, 7.4),
+    (500.0, 8.45),
+];
+
+/// A maker's curve at `q`: linear between its points, the last step
+/// going on beyond them.
+fn curve(points: &[(f64, f64)], q: f64) -> f64 {
+    let k = points
+        .windows(2)
+        .position(|w| q <= w[1].0)
+        .unwrap_or(points.len() - 2);
+    let (p, n) = (points[k], points[k + 1]);
+    p.1 + (n.1 - p.1) * (q - p.0) / (n.0 - p.0)
+}
+
 /// Velocity and pressure loss per metre of an ATREA GP duct at `q` m³/h,
 /// from the maker's graph (linear between its points; beyond 50 m³/h,
 /// which ATREA does not allow, the last step goes on).
-fn gp_friction(q: f64) -> (f64, f64) {
+pub(crate) fn gp_friction(q: f64) -> (f64, f64) {
     let a = std::f64::consts::PI * 0.075 * 0.075 / 4.0;
     let v = q / 3600.0 / a;
-    let k = GP_LOSS
-        .windows(2)
-        .position(|w| q <= w[1].0)
-        .unwrap_or(GP_LOSS.len() - 2);
-    let (p, n) = (GP_LOSS[k], GP_LOSS[k + 1]);
-    (v, p.1 + (n.1 - p.1) * (q - p.0) / (n.0 - p.0))
+    (v, curve(&GP_LOSS, q))
 }
 
 /// Pressure lost per metre in a round duct, Pa/m.
@@ -1517,7 +1571,8 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let (v, rpm) = gp_friction(flow);
             let bends = pts.len().saturating_sub(2) as u32 + 2;
             let dyn_p = 1.2 * v * v / 2.0;
-            let dp = rpm * length + o.zeta_bend * bends as f64 * dyn_p;
+            // the plate valve's box PKS carries the terminal's whole air
+            let dp = rpm * length + o.zeta_bend * bends as f64 * dyn_p + curve(&PKS_LOSS, t.flow);
             d.branches.push(Branch {
                 room: ri,
                 terminal: ti,
@@ -1587,8 +1642,15 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 }
                 None => 3.0,
             };
-            // ζ: two bends on the way to the box, one through the wall
-            let main = rpm * main_len + o.zeta_bend * 3.0 * 1.2 * vm * vm / 2.0;
+            // ζ: two bends on the way to the box, one through the wall:
+            // Spiro bends of the spigot, as REMAK's calculator gives them
+            let zeta_main =
+                crate::ductlosses::bend(crate::ductlosses::BendKind::Spiro, dm * 1000.0, 1.0, 90.0);
+            let mut main = rpm * main_len + zeta_main * 3.0 * 1.2 * vm * vm / 2.0;
+            // through the wall: the rain louvre PZ, intake or exhaust
+            if d.through_roof.is_none() {
+                main += curve(if supply { &PZ_INTAKE } else { &PZ_EXHAUST }, main_q);
+            }
             d.main_velocity = vm;
             d.main_length[if supply { 0 } else { 1 }] = main_len;
             if supply {
@@ -1601,7 +1663,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let worst = d.dp_supply.max(d.dp_extract);
             if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA {
                 d.warnings.push(format!(
-                    "Jednotka {} dáva {:.0} m³/h pri {:.0} Pa (katalóg): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek, tlmičov a žalúzií.",
+                    "Jednotka {} dáva {:.0} m³/h pri {:.0} Pa (katalóg): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
                     u.name, u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
                 ));
             } else {
@@ -1612,12 +1674,13 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             }
         }
         d.warnings.push(
-            format!("Tlakové straty: potrubie GP podľa grafu ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s). Straty tanierových ventilov, odbočiek, tlmičov a žalúzie katalóg ATREA neudáva: doplniť od výrobcu.",
+            format!("Tlakové straty: potrubie GP podľa grafu ATREA (katalóg prvkov 26/06 str. 53, dĺžku graf neuvádza, berie sa na 1 m), prechodová komora PKS (str. 52) a protidažďová žalúzia PZ (str. 53) podľa grafov ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi Spiro R = D, ζ {} podľa kalkulačky REMAK. Straty tanierových ventilov KI/KO, odbočiek a tlmičov katalóg ATREA neudáva: doplniť od výrobcu.",
                 comma(o.zeta_bend),
                 d.unit.map_or(160.0, |i| cat.units[i].spigot),
                 comma(d.main_length[0]),
                 comma(d.main_length[1]),
-                comma(d.main_velocity)),
+                comma(d.main_velocity),
+                format!("{:.3}", crate::ductlosses::bend(crate::ductlosses::BendKind::Spiro, d.unit.map_or(160.0, |i| cat.units[i].spigot), 1.0, 90.0)).replace('.', ",")),
         );
     }
 
@@ -2512,6 +2575,11 @@ mod tests {
         assert!((v - 1.57).abs() < 0.01 && (r - 1.42).abs() < 1e-9);
         assert!((gp_friction(50.0).1 - 5.17).abs() < 1e-9);
         assert!((gp_friction(27.5).1 - 1.72).abs() < 1e-9);
+        // the plate valve's box PKS and the rain louvre PZ, p. 52-53
+        assert!((curve(&PKS_LOSS, 50.0) - 3.8).abs() < 1e-9);
+        assert!((curve(&PKS_LOSS, 37.5) - 2.75).abs() < 1e-9);
+        assert!((curve(&PZ_INTAKE, 200.0) - 2.0).abs() < 1e-9);
+        assert!((curve(&PZ_EXHAUST, 200.0) - 3.2).abs() < 1e-9);
     }
 
     #[test]

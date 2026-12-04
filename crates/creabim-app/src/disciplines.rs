@@ -103,6 +103,45 @@ impl CreaBimApp {
                 return;
             }
         }
+        // a services scheme's valve symbols: how long on paper, and with
+        // or without the patch under them (George 2026-12-04)
+        if matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+            && creabim_core::viewmodes::DisplayMode::of(v)
+                == creabim_core::viewmodes::DisplayMode::Services
+            && !v.spatial
+        {
+            let mut mm = v.valve_mm.unwrap_or(creabim_core::VALVE_MM);
+            let was_mm = mm;
+            crate::props::row(ui, "Valve symbols", |ui| {
+                crate::props::fill(
+                    ui,
+                    egui::DragValue::new(&mut mm)
+                        .speed(0.1)
+                        .range(1.0..=10.0)
+                        .max_decimals(1)
+                        .suffix(" mm"),
+                )
+            })
+            .on_hover_text(crate::i18n::t(
+                "How long a valve's symbol is on paper, at every scale; 0.7 as wide",
+            ));
+            let mut ground = !v.valve_bare;
+            let bg = crate::props::check(ui, "", &mut ground, "Opaque background")
+                .on_hover_text(crate::i18n::t(
+                    "Off: the pipes' lines are seen through the valves' symbols",
+                ))
+                .changed();
+            if (mm - was_mm).abs() > 1e-9 || bg {
+                let r = self.doc.edit(view, "Valve symbols", |e| {
+                    if let creabim_core::ElementKind::View(x) = &mut e.kind {
+                        x.valve_mm = ((mm - creabim_core::VALVE_MM).abs() > 1e-9).then_some(mm);
+                        x.valve_bare = !ground;
+                    }
+                });
+                self.report(r, crate::i18n::tr("Valve symbols"));
+                return;
+            }
+        }
         if now != was {
             let r = self.doc.edit(view, "Drawing for", |e| {
                 if let creabim_core::ElementKind::View(x) = &mut e.kind {

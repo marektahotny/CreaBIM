@@ -496,10 +496,10 @@ pub fn valve_fields(
         }
         const CATS: [&str; 5] = [
             "by its name",
-            "K1 cooking, instantaneous water heater",
-            "K2 local heater, storage water heater",
-            "K3 boiler",
-            "K4 industrial",
+            "Cooking (k1)",
+            "Water heater, local heater (whole)",
+            "Heating boiler (k3)",
+            "Industrial (whole)",
         ];
         let now = v.gas_cat.unwrap_or(0).min(4) as usize;
         crate::app::helpui::combo(ui, "Diversity category")
