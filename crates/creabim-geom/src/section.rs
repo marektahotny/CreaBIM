@@ -1783,7 +1783,7 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         // the devices on the ducts, numbered as the legend lists them
         let positions = crate::mep::air_positions(model);
         let flows = crate::mep::air_flows(model);
-        // a scheme: a line a pipe, a symbol a valve, 3 mm long on paper
+        // a scheme: a line a pipe, a symbol a valve, 2 mm long on paper
         // at every scale unless the view says otherwise (George
         // 2026-12-04: smaller); in space: the pipes' true widths, the
         // valves' bodies

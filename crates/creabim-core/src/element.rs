@@ -2682,8 +2682,9 @@ pub struct View {
 
 /// How long a valve's symbol is on paper in a services scheme, mm, unless
 /// its view says otherwise: the bow tie of the office's sheet
-/// znaceni_armatur.pdf, 0.7 as wide as long, 3 mm long.
-pub const VALVE_MM: f64 = 3.0;
+/// znaceni_armatur.pdf, 0.7 as wide as long, 2 mm long (George
+/// 2026-12-04: smaller still, 3 mm was too big).
+pub const VALVE_MM: f64 = 2.0;
 
 /// The heights a section or elevation is cut off at, see
 /// [`View::heights`]; none draws everything.
