@@ -604,6 +604,8 @@ impl CreaBimApp {
         crate::files::load_app_tables();
         // drawings write their own words (a window list's headings) in it too
         creabim_core::words::set_translator(crate::i18n::tr);
+        // the data standard reads the pipes' pressures from their types
+        creabim_services::pipe_types::register_dss();
         // sheets show the maps and plot plans their views are drawn over
         creabim_geom::refs::set_provider(crate::trace::sheet_items);
         crate::handles::set_grip_style(settings.grips);
