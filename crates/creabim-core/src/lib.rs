@@ -22,6 +22,7 @@ pub mod earthworks;
 pub mod editmesh;
 pub mod electrical;
 pub mod element;
+pub mod firecode;
 pub mod fireparams;
 pub mod firesetup;
 pub mod fixture;

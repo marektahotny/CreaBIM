@@ -10223,5 +10223,15 @@
   "The heat source's own pump is enough: no pump of its own is needed (it may still be put in).": "Vlastní čerpadlo zdroje tepla postačuje: samostatné čerpadlo není třeba (lze jej však osadit).",
   "The heat source's own pump is too weak: put in a pump behind a hydraulic separator, as its maker connects it.": "Vlastní čerpadlo zdroje tepla nestačí: osaďte čerpadlo za hydraulický oddělovač podle schématu výrobce.",
   "Mixing set pump": "Čerpadlo směšovací sestavy",
-  "No heating supply (UKP) reaches the manifold: draw it from the heat source first.": "K rozdělovači nevede přívod vytápění (UKP): nejprve jej nakreslete od zdroje tepla."
+  "No heating supply (UKP) reaches the manifold: draw it from the heat source first.": "K rozdělovači nevede přívod vytápění (UKP): nejprve jej nakreslete od zdroje tepla.",
+ "a code like N01.01-II: N above or P under ground, storey, dot, number, dash, grade": "kód ve tvaru N01.01-II: N nadzemní / P podzemní podlaží, tečka, číslo úseku, pomlčka, SPB",
+ "storeys of its rooms": "podlaží jeho místností",
+ "in the code": "v kódu",
+ "its fire safety grade in the code": "stupeň PB v kódu",
+ "no grade": "bez stupně PB",
+ "fire safety grade": "stupeň PB",
+ "one number for one zone": "jedno číslo pro jeden úsek",
+ "Fire zone code like N01.01-II": "Kód požárního úseku ve tvaru N01.01-II",
+ "Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)": "Není to kód požárního úseku: pište jej ve tvaru N01.01-II (N nadzemní nebo P podzemní podlaží s číslem, tečka, číslo úseku, pomlčka a stupeň PB římskou číslicí)",
+ "Add the zone's fire safety grade after a dash: N01.01-II": "Doplňte za pomlčku stupeň PB úseku: N01.01-II"
 }

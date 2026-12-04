@@ -504,7 +504,9 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
         }
     }
     let _ = unzoned;
-    for z in crate::firerisk::zones(model) {
+    let risks = crate::firerisk::zones(model);
+    codes(model, &risks, out);
+    for z in risks {
         for m in &z.missing {
             out.push(
                 Finding::new(
@@ -549,6 +551,122 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                 ))
                 .have(z.storeys.to_string())
                 .article("STN 92 0201-1"),
+            );
+        }
+    }
+}
+
+/// Where the zone codes' form comes from (George 2026-12-04: the
+/// marking of ČSN 01 3495 as tzb-info.cz describes it).
+const CODE_FORM: &str = "ČSN 01 3495 (tzb-info.cz, Požární úseky 6.3)";
+/// Where the drawings are asked for the zone's marking with its grade.
+const CODE_GRADE: &str = "vyhl. 251/2025 príl. 2 časť II písm. b) bod 1";
+
+/// The zones' codes: read as `N01.01-II`, the grade in the code the one
+/// worked out, the storeys in the code those its rooms stand on, and no
+/// number given to two zones.
+fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Finding>) {
+    use creabim_core::firecode::{self, roman, Storey};
+    use std::collections::BTreeMap;
+    let ranks: std::collections::HashMap<ElementId, i64> =
+        crate::firezones::storey_ranks(model).into_iter().collect();
+    // each code: its first room and the storeys of its rooms
+    let mut zones: BTreeMap<String, (ElementId, Vec<i64>)> = BTreeMap::new();
+    for e in model.iter() {
+        if let ElementKind::Room(r) = &e.kind {
+            let code = r.fire_zone.trim();
+            if code.is_empty() || code == "-" {
+                continue;
+            }
+            let z = zones.entry(code.to_string()).or_insert((e.id, vec![]));
+            if let Some(&k) = ranks.get(&r.level) {
+                z.1.push(k);
+            }
+        }
+    }
+    let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (code, (first, storeys)) in &zones {
+        let what = format!("{} {code}", tr("Fire zone"));
+        let Some(c) = firecode::parse(code) else {
+            out.push(
+                Finding::new(Step::Zones, Verdict::Fails, what)
+                    .at(*first)
+                    .need(tr("a code like N01.01-II: N above or P under ground, storey, dot, number, dash, grade"))
+                    .have(code.clone())
+                    .article(CODE_FORM),
+            );
+            continue;
+        };
+        places.entry(c.place()).or_default().push(code.clone());
+        // the storeys its rooms stand on
+        if let (Some(lo), Some(hi)) = (storeys.iter().min(), storeys.iter().max()) {
+            let (a, b) = c.span();
+            if (a.rank(), b.rank()) != (*lo, *hi) {
+                let span = |a: Storey, b: Storey| {
+                    if a == b {
+                        a.to_string()
+                    } else {
+                        format!("{a}/{b}")
+                    }
+                };
+                out.push(
+                    Finding::new(Step::Zones, Verdict::Fails, what.clone())
+                        .at(*first)
+                        .need(format!(
+                            "{} {}",
+                            tr("storeys of its rooms"),
+                            span(Storey::of_rank(*lo), Storey::of_rank(*hi))
+                        ))
+                        .have(format!("{} {}", tr("in the code"), span(a, b)))
+                        .article(CODE_FORM),
+                );
+            }
+        }
+        // its grade
+        let worked = crate::fireexposure::zone_grade(model, risks, code);
+        match (c.grade, worked) {
+            (None, w) => out.push(
+                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+                    .at(*first)
+                    .need(match w {
+                        Some(g) => format!(
+                            "{} {}: {}",
+                            tr("its fire safety grade in the code"),
+                            roman(g),
+                            {
+                                let mut c = c.clone();
+                                c.grade = Some(g);
+                                c
+                            }
+                        ),
+                        None => tr("its fire safety grade in the code"),
+                    })
+                    .have(tr("no grade"))
+                    .article(CODE_GRADE),
+            ),
+            (Some(g), Some(w)) if g != w => out.push(
+                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+                    .at(*first)
+                    .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                    .have(format!("{} {}", tr("in the code"), roman(g)))
+                    .article("STN 92 0201-1"),
+            ),
+            _ => {}
+        }
+    }
+    // one number on a storey for one zone
+    for (place, codes) in places {
+        if codes.len() > 1 {
+            out.push(
+                Finding::new(
+                    Step::Zones,
+                    Verdict::Fails,
+                    format!("{} {place}", tr("Fire zone")),
+                )
+                .at(zones[&codes[0]].0)
+                .need(tr("one number for one zone"))
+                .have(codes.join(", "))
+                .article(CODE_FORM),
             );
         }
     }
@@ -797,5 +915,73 @@ mod tests {
             .iter()
             .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0834"));
         assert!(r.iter().any(|f| f.article == "vyhl. 94/2004 § 98 ods. 1"));
+    }
+
+    /// The sample house with its rooms in zones: `code(i)` for the i-th.
+    fn zoned(code: impl Fn(usize) -> &'static str) -> Model {
+        let mut m = creabim_core::starter::starter_house();
+        let rooms: Vec<_> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Room(_)))
+            .cloned()
+            .collect();
+        let mut tx = creabim_core::Transaction::new("z");
+        for (i, old) in rooms.into_iter().enumerate() {
+            let mut e = old.clone();
+            if let ElementKind::Room(r) = &mut e.kind {
+                r.fire_zone = code(i).into();
+            }
+            tx = tx.replace(old, e);
+        }
+        tx.apply(&mut m).unwrap();
+        m
+    }
+
+    fn code_rows(m: &Model) -> Vec<Finding> {
+        rows(m, Step::Zones)
+            .into_iter()
+            .filter(|f| f.article == CODE_FORM || f.article == CODE_GRADE || f.need.contains("N01"))
+            .collect()
+    }
+
+    #[test]
+    fn a_zone_code_not_in_the_form_fails() {
+        let r = code_rows(&zoned(|_| "Z1"));
+        assert!(
+            r.iter()
+                .any(|f| f.verdict == Verdict::Fails && f.article == CODE_FORM && f.have == "Z1"),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn a_zone_code_with_no_grade_asks_for_it() {
+        // the starter house's rooms stand on two storeys: N01 and N02
+        let r = code_rows(&zoned(|_| "N 1.01/N2"));
+        assert!(r.iter().any(|f| f.article == CODE_GRADE), "{r:#?}");
+        assert!(
+            !r.iter().any(|f| f.have.starts_with(&tr("in the code"))),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn a_zone_code_on_the_wrong_storey_fails() {
+        let r = code_rows(&zoned(|_| "N02.01-II"));
+        assert!(
+            r.iter()
+                .any(|f| f.need.ends_with("N01/N02") && f.have.ends_with("N02")),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn one_number_for_two_zones_fails() {
+        let r = code_rows(&zoned(|i| if i == 0 { "N01.01-II" } else { "N01.01-III" }));
+        assert!(
+            r.iter()
+                .any(|f| f.what.ends_with("N01.01") && f.have.contains(", ")),
+            "{r:#?}"
+        );
     }
 }
