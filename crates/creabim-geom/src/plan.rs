@@ -2277,8 +2277,8 @@ pub fn plan_view_with(
             ElementKind::Column(c)
                 if on_level
                     && foundation
-                    && c.span(model).0 >= model.level(level).map_or(0.0, |l| l.elevation)
-                        + cut_height => {}
+                    && c.span(model).0
+                        >= model.level(level).map_or(0.0, |l| l.elevation) + cut_height => {}
             k if on_level && creabim_core::members::is_member(k) => {
                 let drawn = match k {
                     // a pipe of another level's drawing cut at this plan's
