@@ -2562,7 +2562,10 @@ impl CreaBimApp {
             if add && empty {
                 self.add_menu = Some(String::new());
             }
-            if prev || next {
+            // not with the Pipe tool: there they raise or lower the run by
+            // 5 cm, and the run went on in another storey's plan (George
+            // 2026-12-04, drawing a sewer stack)
+            if (prev || next) && self.plan.tool != Tool::Pipe {
                 self.step_view(if next { 1 } else { -1 });
             }
         }
