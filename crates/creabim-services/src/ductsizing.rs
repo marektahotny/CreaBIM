@@ -2,39 +2,184 @@
 //! every stretch carries the air of the terminals beyond it
 //! ([`crate::airbalance::terminal_flow`]); a round duct takes the
 //! smallest diameter of the series (STN EN 1506) that keeps the air at
-//! or under the velocity allowed (the designer's: the main run and the
-//! branches to the terminals), a rectangular one is checked as it is.
+//! or under the velocity recommended, a rectangular one is checked as it
+//! is. The velocities are table "Doporučené rychlosti proudění ve
+//! vzduchovodech" (Chyský, Hemzal: Technický průvodce Větrání a
+//! klimatizace, after the ASHRAE Guide; George 2026-12-04, also on
+//! hazmuka.com), from the user's table `duct_velocities` when loaded:
+//! by the kind of building, mean and most; the main run as "hlavní
+//! stoupačky", the branches to the terminals as "odbočky rozvodu v
+//! podlaží", an exhaust's main run as "odvod vzduchu" (its branches as
+//! the supply's, at most its main run's). A mean given as a range is
+//! taken at its top. The designer may change them.
 //! The friction loss of each stretch is Darcy's with Colebrook's λ for
 //! galvanised sheet (k = 0.15 mm) and air of 1.2 kg/m³.
 
-use crate::{airbalance, heatloss, tree};
+use crate::{airbalance, ductlosses, heatloss, tree};
+use creabim_core::fireparams::{number, ParamTable};
 use creabim_core::{ElementId, Model};
 
 /// The diameters round ducts are made in, mm (STN EN 1506).
-pub const ROUND_MM: [f64; 12] = [
-    63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0,
+pub const ROUND_MM: [f64; 14] = [
+    63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0,
+    1250.0,
 ];
 const RHO: f64 = 1.2;
 const NU: f64 = 15.0e-6;
 const ROUGH: f64 = 0.15e-3;
 
-/// The velocities allowed, m/s.
+/// The user's table of the velocities (Chyský, Hemzal).
+pub const DUCT_VELOCITIES: &str = "duct_velocities";
+
+/// The kind of building (and system) of the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Building {
+    #[default]
+    Residential,
+    Public,
+    Industrial,
+    /// High pressure air conditioning.
+    HighPressure,
+}
+
+/// One part of a duct system: the velocity recommended (the top of the
+/// table's mean range) and the most, m/s.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Velocity {
+    pub mean: f64,
+    pub max: f64,
+}
+
+impl Building {
+    pub const ALL: [Building; 4] = [
+        Building::Residential,
+        Building::Public,
+        Building::Industrial,
+        Building::HighPressure,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Building::Residential => "Residential",
+            Building::Public => "Public",
+            Building::Industrial => "Industrial",
+            Building::HighPressure => "High pressure air conditioning",
+        }
+    }
+    /// Its column in the table.
+    pub fn key(self) -> &'static str {
+        match self {
+            Building::Residential => "obytna",
+            Building::Public => "verejna",
+            Building::Industrial => "priemyselna",
+            Building::HighPressure => "vysokotlaka",
+        }
+    }
+    /// Main risers, floor branches, exhaust: the user's table, else the
+    /// book's as hazmuka.com prints it.
+    pub fn velocities(self, tables: &[ParamTable]) -> [Velocity; 3] {
+        let own = |part: &str| {
+            let t = tables.iter().find(|t| t.id == DUCT_VELOCITIES)?;
+            let (p, b, m, x) = (
+                t.column("part")?,
+                t.column("building")?,
+                t.column("mean")?,
+                t.column("max")?,
+            );
+            let r = t.rows.iter().find(|r| {
+                r.get(p).is_some_and(|v| v.trim() == part)
+                    && r.get(b).is_some_and(|v| v.trim() == self.key())
+            })?;
+            Some(Velocity {
+                mean: top_of(r.get(m)?)?,
+                max: top_of(r.get(x)?)?,
+            })
+        };
+        let v = |mean, max| Velocity { mean, max };
+        let book = match self {
+            Building::Residential => [v(4.5, 6.0), v(3.0, 5.0), v(3.5, 4.5)],
+            Building::Public => [v(6.5, 8.0), v(4.5, 6.5), v(4.0, 5.5)],
+            Building::Industrial => [v(9.0, 11.0), v(5.0, 9.0), v(5.0, 9.0)],
+            Building::HighPressure => [v(12.0, 25.0), v(10.0, 18.0), v(8.0, 17.0)],
+        };
+        let parts = ["hlavne_stupacky", "odbocky_v_podlazi", "odvod_vzduchu"];
+        [0, 1, 2].map(|i| own(parts[i]).unwrap_or(book[i]))
+    }
+}
+
+/// A table's value, "3,5" or a range "3,5-4,5" at its top.
+fn top_of(text: &str) -> Option<f64> {
+    text.split(['-', '–'])
+        .filter_map(number)
+        .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))))
+}
+
+/// The velocities sizing keeps to, m/s: the table's for the building,
+/// as the designer may have changed them, and the most the table allows
+/// on the main run, the branches and the exhaust.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Limits {
-    /// In the run from the unit to the last branching.
-    pub main: f64,
-    /// In a branch that ends at a terminal.
-    pub branch: f64,
+    pub building: Building,
+    /// Supply: the run from the unit to the last branching, and a branch
+    /// that ends at a terminal.
+    pub supply_main: f64,
+    pub supply_branch: f64,
+    /// Exhaust: the same.
+    pub exhaust_main: f64,
+    pub exhaust_branch: f64,
+    pub most: [f64; 3],
+    /// The values came from the user's table.
+    pub own_table: bool,
+    /// How the round bends are made, and their radius in diameters
+    /// (REMAK's ζ, [`ductlosses::bend`]).
+    pub bends: ductlosses::BendKind,
+    pub r_d: f64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
+        Self::of(Building::Residential, &[])
+    }
+}
+
+impl Limits {
+    /// The table's velocities for `b`.
+    pub fn of(b: Building, tables: &[ParamTable]) -> Self {
+        let [main, branch, exhaust] = b.velocities(tables);
         Self {
-            main: 4.0,
-            branch: 2.5,
+            building: b,
+            supply_main: main.mean,
+            supply_branch: branch.mean,
+            exhaust_main: exhaust.mean,
+            exhaust_branch: branch.mean.min(exhaust.mean),
+            most: [main.max, branch.max, exhaust.max],
+            own_table: tables.iter().any(|t| t.id == DUCT_VELOCITIES),
+            bends: ductlosses::BendKind::Spiro,
+            r_d: 1.0,
         }
     }
+    /// The most the table allows: main run and branch, of system `code`.
+    pub fn most(&self, code: &str) -> (f64, f64) {
+        let [main, branch, exhaust] = self.most;
+        if is_exhaust(code) {
+            (exhaust, branch.min(exhaust))
+        } else {
+            (main, branch)
+        }
+    }
+    /// The velocities sizing keeps to: main run and branch, of `code`.
+    pub fn of_system(&self, code: &str) -> (f64, f64) {
+        if is_exhaust(code) {
+            (self.exhaust_main, self.exhaust_branch)
+        } else {
+            (self.supply_main, self.supply_branch)
+        }
+    }
+}
+
+/// An exhaust air system (VZO).
+fn is_exhaust(code: &str) -> bool {
+    code == "VZO"
 }
 
 /// One duct (a pipe element) sized.
@@ -48,6 +193,9 @@ pub struct Row {
     pub branch: bool,
     /// A rectangular duct: checked as drawn.
     pub rect: Option<(f64, f64)>,
+    /// An ATREA GP flexible duct (Ø75 of its system): kept as drawn,
+    /// its friction from the maker's graph.
+    pub gp: bool,
     /// The diameter drawn (a rectangular duct's equivalent), mm, and
     /// the air's velocity in it, m/s.
     pub drawn_mm: f64,
@@ -57,13 +205,19 @@ pub struct Row {
     pub proposed_mm: Option<f64>,
     pub v: f64,
     pub r_pa_m: f64,
+    /// The velocity sized for, and the most the table allows, m/s.
     pub limit: f64,
+    pub max: f64,
 }
 
 impl Row {
-    /// The duct as drawn keeps the air under the velocity allowed.
+    /// The duct as drawn keeps the air under the velocity sized for.
     pub fn ok(&self) -> bool {
         self.v_drawn <= self.limit + 1e-9
+    }
+    /// The duct as drawn is over even the most the table allows.
+    pub fn over_max(&self) -> bool {
+        self.v_drawn > self.max + 1e-9
     }
 }
 
@@ -90,6 +244,16 @@ pub fn friction(flow_m3h: f64, d_mm: f64) -> f64 {
         l = 1.0 / (-2.0 * (ROUGH / (3.7 * d) + 2.51 / (re * l.sqrt())).log10()).powi(2);
     }
     l / d * RHO * v * v / 2.0
+}
+
+/// Friction loss of a duct, Pa/m: an ATREA GP one by the maker's graph
+/// (catalogue 26/06 p. 53), else Darcy-Colebrook.
+fn duct_friction(gp: bool, flow_m3h: f64, d_mm: f64) -> f64 {
+    if gp {
+        crate::recuperation::gp_friction(flow_m3h).1
+    } else {
+        friction(flow_m3h, d_mm)
+    }
 }
 
 /// The smallest diameter of the series that keeps `flow_m3h` at or under
@@ -124,7 +288,13 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             .last()
             .is_some_and(|&i| kids[i].len() <= 1 && below[i].len() <= 1);
         let pipe = &t.stretches[stretches[0]].pipe;
-        let limit = if branch { limits.branch } else { limits.main };
+        let (main, br) = limits.of_system(code);
+        let (main_max, br_max) = limits.most(code);
+        let (limit, max) = if branch {
+            (br, br_max)
+        } else {
+            (main, main_max)
+        };
         let rect = pipe.height_mm.map(|h| (pipe.nominal_mm, h));
         let (drawn_mm, v_drawn) = match rect {
             Some((w, h)) => {
@@ -134,7 +304,8 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             }
             None => (pipe.nominal_mm, velocity(flow, pipe.nominal_mm.max(1.0))),
         };
-        let proposed_mm = rect.is_none().then(|| round_for(flow, limit));
+        let gp = pipe.pipe_type == "GP";
+        let proposed_mm = (rect.is_none() && !gp).then(|| round_for(flow, limit));
         let d = proposed_mm.unwrap_or(drawn_mm);
         rows.push(Row {
             id,
@@ -142,6 +313,7 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             length,
             branch,
             rect,
+            gp,
             drawn_mm,
             v_drawn,
             proposed_mm,
@@ -150,11 +322,176 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             } else {
                 velocity(flow, d)
             },
-            r_pa_m: friction(flow, d),
+            r_pa_m: duct_friction(gp, flow, d),
             limit,
+            max,
         });
     }
     Some(rows)
+}
+
+/// The way from the unit to one terminal, its pressure lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub terminal: ElementId,
+    pub name: String,
+    pub length: f64,
+    /// By friction, Pa.
+    pub friction: f64,
+    /// The bends on it and what they lose, Pa.
+    pub bends: usize,
+    pub bends_pa: f64,
+    /// The dampers and parts REMAK gives a ζ for, and what they lose, Pa.
+    pub parts_pa: f64,
+    /// Parts on it without a ζ (silencers, filters...), by name.
+    pub unknown: Vec<String>,
+    /// Tees and changes of size passed: no ζ for them yet.
+    pub tees: usize,
+    pub reducers: usize,
+}
+
+impl Route {
+    pub fn total(&self) -> f64 {
+        self.friction + self.bends_pa + self.parts_pa
+    }
+}
+
+/// The angle between two directions, degrees.
+fn turn(a: glam::DVec3, b: glam::DVec3) -> f64 {
+    let (a, b) = (a.normalize_or_zero(), b.normalize_or_zero());
+    a.dot(b).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The pressure lost on the way to each terminal of system `code`, with
+/// the ducts as `rows` size them (a proposed diameter where there is
+/// one): friction, the bends where a duct turns without branching
+/// (REMAK's ζ by `limits.bends`), and dampers on it.
+pub fn routes(
+    model: &Model,
+    code: &str,
+    o: &heatloss::Opts,
+    limits: Limits,
+    rows: &[Row],
+) -> Vec<Route> {
+    let Some(t) = tree::build(model, code) else {
+        return vec![];
+    };
+    let below = t.terminals_below();
+    let kids = t.children();
+    let flow_of: Vec<f64> = t
+        .terminals
+        .iter()
+        .map(|x| airbalance::terminal_flow(model, o, x.id))
+        .collect();
+    // each stretch: its diameter (equivalent), flow, velocity
+    let sized: Vec<(f64, f64, f64)> = t
+        .stretches
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
+            let row = rows.iter().find(|r| r.id == s.id);
+            let d = row.map_or(s.pipe.nominal_mm, |r| r.proposed_mm.unwrap_or(r.drawn_mm));
+            let v = match row.and_then(|r| r.rect) {
+                Some((w, h)) => flow / 3600.0 / (w * h / 1.0e6),
+                _ => velocity(flow, d.max(1.0)),
+            };
+            (d, flow, v)
+        })
+        .collect();
+    // the parts on the ducts: by the stretch they sit on
+    let mut parts: Vec<Vec<(String, String)>> = vec![vec![]; t.stretches.len()];
+    for e in model.iter() {
+        let creabim_core::ElementKind::Valve(v) = &e.kind else {
+            continue;
+        };
+        if v.kind_def().is_none_or(|k| k.terminal || k.nocalc) {
+            continue;
+        }
+        let Some(pipe) = v.host(model) else {
+            continue;
+        };
+        let floor = model.level(pipe.level).map_or(0.0, |l| l.elevation);
+        let at = v.at(pipe) + glam::DVec3::Z * floor;
+        let near = t
+            .stretches
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.id == v.pipe)
+            .map(|(i, s)| {
+                let ab = s.b - s.a;
+                let k = ((at - s.a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                (i, (s.a + ab * k).distance(at))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near {
+            let name = v.kind_def().map_or(v.kind.clone(), |k| k.name.to_string());
+            parts[i].push((v.kind.clone(), name));
+        }
+    }
+    let mut out = vec![];
+    for (k, term) in t.terminals.iter().enumerate() {
+        let Some(last) = t.stretches.iter().position(|s| s.terminals.contains(&k)) else {
+            continue;
+        };
+        let mut r = Route {
+            terminal: term.id,
+            name: term.name.clone(),
+            length: 0.0,
+            friction: 0.0,
+            bends: 0,
+            bends_pa: 0.0,
+            parts_pa: 0.0,
+            unknown: vec![],
+            tees: 0,
+            reducers: 0,
+        };
+        let mut i = Some(last);
+        while let Some(s) = i {
+            let st = &t.stretches[s];
+            let (d, flow, v) = sized[s];
+            let gp = st.pipe.pipe_type == "GP";
+            r.length += st.length();
+            r.friction += duct_friction(gp, flow, d.max(1.0)) * st.length();
+            for (code, name) in &parts[s] {
+                match ductlosses::part(code, d) {
+                    Some(z) => r.parts_pa += z * ductlosses::dynamic(v),
+                    None => {
+                        if !r.unknown.contains(name) {
+                            r.unknown.push(name.clone());
+                        }
+                    }
+                }
+            }
+            if let Some(p) = st.parent {
+                let ps = &t.stretches[p];
+                if kids[p].len() > 1 {
+                    r.tees += 1;
+                } else {
+                    let angle = turn(ps.b - ps.a, st.b - st.a);
+                    if angle > 3.0 {
+                        r.bends += 1;
+                        // a GP duct's bend: ATREA gives no ζ, the
+                        // ventilation design's assumption
+                        let z = if gp {
+                            crate::recuperation::Opts::default().zeta_bend
+                                * ductlosses::bend(ductlosses::BendKind::Elbow, d, 1.0, angle)
+                                / ductlosses::bend(ductlosses::BendKind::Elbow, d, 1.0, 90.0)
+                        } else {
+                            ductlosses::bend(limits.bends, d, limits.r_d, angle)
+                        };
+                        r.bends_pa += z * ductlosses::dynamic(v);
+                    }
+                    if (sized[p].0 - d).abs() > 0.5 {
+                        r.reducers += 1;
+                    }
+                }
+            }
+            i = st.parent;
+        }
+        out.push(r);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -172,10 +509,112 @@ mod tests {
     }
 
     #[test]
+    fn the_velocities_are_hazmukas_by_the_building() {
+        let l = Limits::default();
+        assert_eq!(l.of_system("VZP"), (4.5, 3.0));
+        assert_eq!(l.of_system("VZO"), (3.5, 3.0));
+        assert_eq!(l.most("VZP"), (6.0, 5.0));
+        assert_eq!(l.most("VZO"), (4.5, 4.5));
+        let p = Limits::of(Building::Public, &[]);
+        assert_eq!(p.of_system("VZP"), (6.5, 4.5));
+        assert_eq!(p.of_system("VZO"), (4.0, 4.0));
+        // a house's 150 m³/h branch at 3 m/s: Ø160 (2,07 m/s), not Ø125
+        assert_eq!(round_for(150.0, l.supply_branch), 160.0);
+        // the user's table over the book's, a range at its top
+        let t = creabim_core::fireparams::parse(
+            "#table duct_velocities\n#columns part\tbuilding\tmean\tmax\nhlavne_stupacky\tobytna\t3,5-4\t5,5\n",
+        );
+        let own = Limits::of(Building::Residential, &t);
+        assert!(own.own_table && !l.own_table);
+        assert_eq!(own.of_system("VZP"), (4.0, 3.0));
+        assert_eq!(own.most("VZP"), (5.5, 5.0));
+        assert_eq!(top_of("3,5-4,5"), Some(4.5));
+    }
+
+    #[test]
     fn friction_is_about_what_the_charts_give() {
         // 300 m³/h in a 200 mm spiral duct: 2.65 m/s, about 0.45 Pa/m
         let r = friction(300.0, 200.0);
         assert!(r > 0.35 && r < 0.6, "{r}");
         assert_eq!(friction(0.0, 200.0), 0.0);
+    }
+
+    #[test]
+    fn a_route_loses_by_friction_bends_and_dampers() {
+        use creabim_core::mep::{Pipe, Valve};
+        use creabim_core::{Document, Element, ElementKind, Room, Transaction};
+        use glam::{DVec2, DVec3};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        doc.commit(Transaction::new("room").insert(Element::new(
+            "Obývacia izba",
+            ElementKind::Room(Room::new(level, DVec2::new(8.0, 3.0))),
+        )))
+        .unwrap();
+        let duct = |a: DVec3, b: DVec3| Pipe {
+            level,
+            system: "VZP".into(),
+            start: a,
+            end: b,
+            pipe_type: "VZK".into(),
+            nominal_mm: 160.0,
+            outer_mm: 160.0,
+            inner_mm: 159.0,
+            height_mm: None,
+            insulation_mm: 0.0,
+            insulation_set: false,
+            mark: None,
+            marks: Vec::new(),
+        };
+        // an L: 2 m, a 90° bend, 1 m to a diffuser of 100 m³/h; a fire
+        // damper on the first leg
+        let first = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(DVec3::new(8.0, 1.0, 2.7), DVec3::new(8.0, 3.0, 2.7))),
+        );
+        let second = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(DVec3::new(8.0, 3.0, 2.7), DVec3::new(9.0, 3.0, 2.7))),
+        );
+        let (a, b) = (first.id, second.id);
+        let mut v = Valve::new(b, 1.0, "vyustP");
+        v.flow_m3h = Some(100.0);
+        doc.commit(
+            Transaction::new("ducts")
+                .insert(first)
+                .insert(second)
+                .insert(Element::new("Diffuser", ElementKind::Valve(v)))
+                .insert(Element::new(
+                    "Damper",
+                    ElementKind::Valve(Valve::new(a, 0.5, "klapkaPoz")),
+                ))
+                .insert(Element::new(
+                    "Silencer",
+                    ElementKind::Valve(Valve::new(a, 0.3, "tlmic")),
+                )),
+        )
+        .unwrap();
+        let o = heatloss::Opts::default();
+        let limits = Limits::default();
+        let rows = size(doc.model(), "VZP", &o, limits).unwrap();
+        // 100 m³/h at 3 m/s: Ø125 proposed; take the drawn Ø160
+        let drawn: Vec<Row> = rows
+            .into_iter()
+            .map(|mut r| {
+                r.proposed_mm = Some(160.0);
+                r
+            })
+            .collect();
+        let r = routes(doc.model(), "VZP", &o, limits, &drawn);
+        assert_eq!(r.len(), 1);
+        let r = &r[0];
+        let pd = ductlosses::dynamic(velocity(100.0, 160.0));
+        assert!((r.length - 3.0).abs() < 1e-9);
+        assert!((r.friction - 3.0 * friction(100.0, 160.0)).abs() < 1e-9);
+        assert_eq!((r.bends, r.tees, r.reducers), (1, 0, 0));
+        assert!((r.bends_pa - 0.205 * pd).abs() < 1e-6);
+        assert!((r.parts_pa - 1.55 * pd).abs() < 1e-6);
+        assert_eq!(r.unknown, vec!["Tlmič hluku".to_string()]);
+        assert!((r.total() - r.friction - 1.755 * pd).abs() < 1e-6);
     }
 }

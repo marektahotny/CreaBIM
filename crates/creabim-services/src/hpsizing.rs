@@ -122,6 +122,13 @@ pub struct HpInput {
     /// 60 °C, and its length t_DP, h (annex E).
     pub q_dp: f64,
     pub t_dp: f64,
+    /// A second reference period (annex E gives two a profile; the more
+    /// demanding one counts, 4.4.3.1); none at t_DP 0.
+    pub q_dp2: f64,
+    pub t_dp2: f64,
+    /// The annex E profile the periods were taken from (2, 3 or 4 for
+    /// table E.2 to E.4); 0 when typed.
+    pub profile: u8,
     /// The cylinder's heat loss Q_l,s, kWh/24 h.
     pub loss_kwh: f64,
     /// Hours a day the supply is blocked.
@@ -146,6 +153,9 @@ impl Default for HpInput {
             semi: false,
             q_dp: 0.0,
             t_dp: 1.0,
+            q_dp2: 0.0,
+            t_dp2: 0.0,
+            profile: 0,
             loss_kwh: 0.0,
             block_h: 2.0,
             t_biv: -7.0,
@@ -153,11 +163,81 @@ impl Default for HpInput {
     }
 }
 
+/// STN EN 15450 annex E, tables E.2 to E.4: the private table of the
+/// draw-off profiles' reference periods for semi-storage (`profile`,
+/// `name`, `daily_l`, `q1`, `t1`, `q2`, `t2`).
+pub const DHW_PROFILES: &str = "dhw_profiles";
+
+/// An annex E profile: its table number, name, day's water at 60 °C, l,
+/// and its two reference periods (Q_DP kWh, t_DP h).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DhwProfile {
+    pub table: u8,
+    pub name: String,
+    pub daily_l: f64,
+    pub periods: [(f64, f64); 2],
+}
+
+/// The profiles from the private table; none without it.
+pub fn dhw_profiles(tables: &[ParamTable]) -> Vec<DhwProfile> {
+    let Some(t) = tables.iter().find(|t| t.id == DHW_PROFILES) else {
+        return vec![];
+    };
+    let col = |n: &str| t.column(n);
+    let (Some(p), Some(n), Some(d), Some(q1), Some(t1), Some(q2), Some(t2)) = (
+        col("profile"),
+        col("name"),
+        col("daily_l"),
+        col("q1"),
+        col("t1"),
+        col("q2"),
+        col("t2"),
+    ) else {
+        return vec![];
+    };
+    let f = |r: &Vec<String>, c: usize| r.get(c).and_then(|x| number(x));
+    t.rows
+        .iter()
+        .filter_map(|r| {
+            Some(DhwProfile {
+                table: r
+                    .get(p)?
+                    .trim()
+                    .trim_start_matches(['E', 'e'])
+                    .parse()
+                    .ok()?,
+                name: r.get(n)?.trim().to_string(),
+                daily_l: f(r, d)?,
+                periods: [(f(r, q1)?, f(r, t1)?), (f(r, q2)?, f(r, t2)?)],
+            })
+        })
+        .collect()
+}
+
+/// Takes `p`'s periods into `i`.
+pub fn take_profile(i: &mut HpInput, p: &DhwProfile) {
+    i.profile = p.table;
+    (i.q_dp, i.t_dp) = p.periods[0];
+    (i.q_dp2, i.t_dp2) = p.periods[1];
+}
+
+/// The semi-storage periods set: (Q_DP, t_DP) with t_DP over 0.
+fn periods(i: &HpInput) -> impl Iterator<Item = (f64, f64)> {
+    [(i.q_dp, i.t_dp), (i.q_dp2, i.t_dp2)]
+        .into_iter()
+        .filter(|p| p.1 > 0.0)
+}
+
+/// The cylinder's loss over `hours`, kWh.
+fn loss_in(i: &HpInput, hours: f64) -> f64 {
+    i.loss_kwh * hours.clamp(0.0, 24.0) / 24.0
+}
+
 /// The cylinder's loss over the period it is reckoned for, kWh: the day
-/// for storage, t_DP for semi-storage.
+/// for storage, the longest t_DP for semi-storage.
 fn loss_over(i: &HpInput) -> f64 {
     if i.semi {
-        i.loss_kwh * i.t_dp.clamp(0.0, 24.0) / 24.0
+        loss_in(i, periods(i).map(|p| p.1).fold(0.0, f64::max))
     } else {
         i.loss_kwh
     }
@@ -183,34 +263,46 @@ pub fn cylinder(i: &HpInput) -> f64 {
     i.cyl_l.unwrap_or_else(|| cylinder_needed(i))
 }
 
+/// The energy the cylinder holds with a loss `loss` added, kWh (eq. 3,
+/// the loss as in example E.2).
+fn stored_with(i: &HpInput, loss: f64) -> f64 {
+    KWH_PER_L_K * (i.t_set - i.t_cw).max(0.0) * cylinder(i) + loss
+}
+
 /// The energy the cylinder holds, Q_S, kWh (eq. 3, with the loss added
 /// as in example E.2).
 pub fn stored_kwh(i: &HpInput) -> f64 {
-    KWH_PER_L_K * (i.t_set - i.t_cw).max(0.0) * cylinder(i) + loss_over(i)
+    stored_with(i, loss_over(i))
 }
 
-/// Of it what can be drawn above 40 °C, Q_s,eff, kWh (eq. 4).
-pub fn stored_eff_kwh(i: &HpInput) -> f64 {
+fn eff(i: &HpInput, q_s: f64) -> f64 {
     let dset = i.t_set - i.t_cw;
     if dset <= 0.0 {
         return 0.0;
     }
-    stored_kwh(i) * (i.t_set - 40.0).max(0.0) / dset
+    q_s * (i.t_set - 40.0).max(0.0) / dset
+}
+
+/// Of it what can be drawn above 40 °C, Q_s,eff, kWh (eq. 4).
+pub fn stored_eff_kwh(i: &HpInput) -> f64 {
+    eff(i, stored_kwh(i))
 }
 
 /// The output that heats the hot water, Φ_DHW, kW: storage heats the
-/// cylinder in its hours (eq. 6), semi-storage covers the critical
-/// period beyond what the cylinder holds over 40 °C, with its loss
-/// (eq. 9).
+/// cylinder in its hours (eq. 6), semi-storage covers each reference
+/// period beyond what the cylinder holds over 40 °C, with its loss over
+/// it (eq. 9), the more demanding period counting (4.4.3.1).
 pub fn dhw_kw(i: &HpInput) -> f64 {
     if i.persons <= 0.0 {
         return 0.0;
     }
     if i.semi {
-        if i.t_dp <= 0.0 {
-            return 0.0;
-        }
-        ((i.q_dp - stored_eff_kwh(i)).max(0.0) + loss_over(i)) / i.t_dp
+        periods(i)
+            .map(|(q, t)| {
+                let loss = loss_in(i, t);
+                ((q - eff(i, stored_with(i, loss))).max(0.0) + loss) / t
+            })
+            .fold(0.0, f64::max)
     } else if i.heat_h <= 0.0 {
         0.0
     } else {
@@ -367,6 +459,24 @@ mod tests {
         assert!((stored_kwh(&i) - 5.868).abs() < 1e-9);
         assert!((stored_eff_kwh(&i) - 1.467).abs() < 1e-9);
         assert!((dhw_kw(&i) - 3.25).abs() < 0.05, "{}", dhw_kw(&i));
+        // table E.4's other period, 11,445 kWh over 13:55, asks less
+        i.q_dp2 = 11.445;
+        i.t_dp2 = 13.0 + 55.0 / 60.0;
+        assert!((dhw_kw(&i) - 3.25).abs() < 0.05, "{}", dhw_kw(&i));
+    }
+
+    #[test]
+    fn the_profiles_come_from_the_private_table() {
+        let t = creabim_core::fireparams::parse(
+            "#table dhw_profiles\n#norm STN EN 15450\n#edition 2008\n#columns profile\tname\tdaily_l\tq1\tt1\tq2\tt2\n\
+             E4\ttrojčlenná rodina\t199,8\t11,445\t13,9167\t4,445\t1\n",
+        );
+        let p = dhw_profiles(&t);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].table, p[0].periods[1]), (4, (4.445, 1.0)));
+        let mut i = HpInput::default();
+        take_profile(&mut i, &p[0]);
+        assert_eq!((i.profile, i.q_dp, i.t_dp2), (4, 11.445, 1.0));
     }
 
     #[test]

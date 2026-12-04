@@ -17,6 +17,7 @@ pub mod circuits;
 pub mod circulation;
 pub mod coolingload;
 pub mod coolnorm;
+pub mod ductlosses;
 pub mod ductsizing;
 pub mod electrical;
 pub mod evacuation;
