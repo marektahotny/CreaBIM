@@ -512,10 +512,10 @@ impl CreaBimApp {
                         });
                         if d.make == Make::Copies {
                             ui.label(
-                                egui::RichText::new(match &item_name {
+                                egui::RichText::new(crate::i18n::tr(&match &item_name {
                                     Some(n) => format!("Copies {n} into each part."),
-                                    None => "Shift+click what goes in each part.".into(),
-                                })
+                                    None => "Shift+click what goes in each part.".to_string(),
+                                }))
                                 .small()
                                 .weak(),
                             );

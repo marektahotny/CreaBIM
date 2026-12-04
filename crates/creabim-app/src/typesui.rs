@@ -910,7 +910,7 @@ impl CreaBimApp {
             let ink = ui.visuals().strong_text_color();
             let link = |ui: &mut egui::Ui, text: &str| {
                 let r = ui.add(
-                    egui::Button::new(egui::RichText::new(text).color(ink))
+                    egui::Button::new(egui::RichText::new(crate::i18n::tr(text)).color(ink))
                         .frame(false)
                         .small(),
                 );
@@ -974,7 +974,10 @@ impl CreaBimApp {
                 })
             });
             if !overrides.is_empty() {
-                let list: Vec<&str> = overrides.iter().map(|p| p.label()).collect();
+                let list: Vec<&str> = overrides
+                    .iter()
+                    .map(|p| crate::i18n::t(p.label()))
+                    .collect();
                 crate::props::row(ui, "Overrides", |ui| {
                     crate::props::flow(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;

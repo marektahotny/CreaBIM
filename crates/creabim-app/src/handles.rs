@@ -3180,7 +3180,7 @@ fn edge_palette(
                 ui.horizontal(|ui| {
                     let mut item = |ui: &mut egui::Ui, on: bool, text: &str, tip: &str, r| {
                         let b = ui
-                            .add_enabled(on, egui::Button::new(text).small())
+                            .add_enabled(on, egui::Button::new(crate::i18n::tr(text)).small())
                             .on_hover_text(crate::i18n::tr(tip))
                             .on_disabled_hover_text(crate::i18n::tr(tip));
                         if b.clicked() {

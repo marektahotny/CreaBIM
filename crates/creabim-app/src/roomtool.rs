@@ -603,11 +603,11 @@ pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -
                 crate::units::len(s.perimeter())
             )));
             ui.label(
-                egui::RichText::new(if r.is_drawn() {
+                egui::RichText::new(crate::i18n::t(if r.is_drawn() {
                     "Its outline is drawn; it doesn't follow the walls."
                 } else {
                     "Measured to the walls' inner faces; it follows them as they move."
-                })
+                }))
                 .weak(),
             );
         }

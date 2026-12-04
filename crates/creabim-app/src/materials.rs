@@ -308,7 +308,7 @@ pub(super) fn material_fields(
                         .suffix(" W/(m·K)"),
                 )
                 .on_hover_text(
-                    "Design value λ by STN 73 0540-3 or the product's data sheet; 0 is unknown",
+                    crate::i18n::t("Design value λ by STN 73 0540-3 or the product's data sheet; 0 is unknown"),
                 )
                 .changed()
             {
@@ -419,7 +419,7 @@ pub(super) fn material_fields(
             ui.label(crate::i18n::tr("Reaction to fire"));
             if ui
                 .add(egui::TextEdit::singleline(&mut m.fire).desired_width(90.0))
-                .on_hover_text("Class by STN EN 13501-1: A1, A2-s1,d0, B-s1,d0 … F")
+                .on_hover_text(crate::i18n::t("Class by STN EN 13501-1: A1, A2-s1,d0, B-s1,d0 … F"))
                 .changed()
             {
                 label = "Material reaction to fire";

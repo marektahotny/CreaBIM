@@ -161,6 +161,21 @@ fn translated(l: Lang, english: &str) -> Option<String> {
     if let Some(s) = with_pattern(l, english) {
         return Some(s);
     }
+    // a list made at run time, such as the objects a check found: each
+    // item on its own
+    if english.contains("; ") {
+        let parts: Vec<Option<String>> = english.split("; ").map(|p| translated(l, p)).collect();
+        if parts.iter().any(Option::is_some) {
+            return Some(
+                english
+                    .split("; ")
+                    .zip(parts)
+                    .map(|(p, t)| t.unwrap_or_else(|| p.to_string()))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            );
+        }
+    }
     if let Some((head, rest)) = english.split_once(": ") {
         let h = lookup(l, head);
         let r = translated(l, rest);
@@ -330,7 +345,9 @@ fn pattern_lookup(l: Lang, english: &str) -> Option<String> {
     let letters = english.chars().filter(|c| c.is_alphabetic()).count();
     let p = patterns(l)
         .iter()
-        .filter(|p| p.weight * 3 >= letters)
+        // a key with many words of its own is specific enough whatever
+        // fills its places: a status listing several objects by name
+        .filter(|p| p.weight * 3 >= letters || p.weight >= 20)
         .find_map(|p| fill(p, english).map(|g| (p, g)))?;
     let (p, got) = p;
     let got: Vec<String> = got
@@ -543,6 +560,23 @@ mod tests {
         assert_eq!(lookup(Lang::Sk, "Wall"), Some("Stena"));
         assert_eq!(lookup(Lang::Cs, "Wall"), Some("Stěna"));
         assert_eq!(lookup(Lang::Sk, "No such text, surely"), None);
+    }
+
+    #[test]
+    fn a_status_listing_objects_is_translated_item_by_item() {
+        let msg = "4 objects are in the way (selected): Sink unit 1000 (1. NP) stands in window O-04; \
+                   Single bed 900 (1. NP) stands in window O-06; Desk 1400 (1. NP) stands in window O-06; \
+                   Desk 1400 (1. NP) is in door D01's swing.";
+        assert_eq!(
+            tr_in(Lang::Sk, msg),
+            "Prekážajúce objekty (4, vybrané): Drezová skrinka 1000 (1. NP) stojí v okne O-04; \
+             Jednolôžko 900 (1. NP) stojí v okne O-06; Písací stôl 1400 (1. NP) stojí v okne O-06; \
+             Písací stôl 1400 (1. NP) zasahuje do otvárania dverí D01."
+        );
+    }
+
+    fn tr_in(l: Lang, english: &str) -> String {
+        translated(l, english).unwrap_or_else(|| english.to_string())
     }
 
     #[test]

@@ -12183,10 +12183,10 @@ crate::props::row(ui, "File names", |ui| {
                             .clicked();
                     }
                     ui.label(
-                        egui::RichText::new(match attached {
+                        egui::RichText::new(crate::i18n::tr(&match attached {
                             0 => "Not attached: it stays where it was drawn.".to_string(),
                             n => format!("Attached at {n} end(s): it follows what it measures."),
-                        })
+                        }))
                         .weak(),
                     );
                     if d.kind == creabim_core::DimensionKind::Slope {
@@ -13326,7 +13326,7 @@ crate::props::row(ui, "File names", |ui| {
             })
         });
         if let Some(m) = multi.take() {
-            ui.add(egui::Label::new(egui::RichText::new(m).weak().small()).truncate())
+            ui.add(egui::Label::new(egui::RichText::new(crate::i18n::tr(&m)).weak().small()).truncate())
                 .on_hover_text(crate::i18n::t("G, R, S, Shift+D, Delete, Ctrl+C and H act on all of them. Below is the last one picked; Shift+click picks another."));
         }
         if marksui::markable(&e.kind) {
@@ -14236,7 +14236,12 @@ impl CreaBimApp {
             // actions run as from the tool tabs ("viewmode:services;calc:recuperation")
             if let Ok(a) = std::env::var("CREABIM_SHOT_ACTION") {
                 for one in a.split(';') {
-                    self.run_action(ctx, one);
+                    // the selection's action bar too ("bar.edit")
+                    if one.starts_with("bar.") {
+                        self.run_bar_action(ctx, one);
+                    } else {
+                        self.run_action(ctx, one);
+                    }
                 }
             }
             // a sheet by its number, once the actions above made it
@@ -14812,7 +14817,7 @@ impl eframe::App for CreaBimApp {
             });
             egui::Panel::bottom("status").show(ui, |ui| {
                 crate::props::flow(ui, |ui| {
-                    ui.label(&self.status);
+                    ui.label(crate::i18n::tr(&self.status));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(crate::i18n::tr(&format!(
                             "{} elements",
@@ -15899,14 +15904,16 @@ fn footings_note(ui: &mut egui::Ui) -> bool {
     let mut show = false;
     crate::props::flow(ui, |ui| {
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(crate::i18n::t(
                 "Footings are hidden in this view, so the view depth can't show them.",
-            )
+            ))
             .weak(),
         );
         show = ui
-            .small_button("Show footings")
-            .on_hover_text("Footings under the floor draw dashed, as the slab hides them.")
+            .small_button(crate::i18n::t("Show footings"))
+            .on_hover_text(crate::i18n::t(
+                "Footings under the floor draw dashed, as the slab hides them.",
+            ))
             .clicked();
     });
     show
@@ -15971,11 +15978,13 @@ fn plan_graphics_ui(
             })
             .response
             .on_hover_text(
-                "The fill behind the hatch of cut walls and slabs. Renovation stages keep their own colours.",
+                crate::i18n::t("The fill behind the hatch of cut walls and slabs. Renovation stages keep their own colours."),
             );
     });
     if crate::props::check(ui, "Below the cut", &mut g.below_fill, "Tinted")
-        .on_hover_text("Furniture, fittings and imported meshes under the cut get a light fill.")
+        .on_hover_text(crate::i18n::t(
+            "Furniture, fittings and imported meshes under the cut get a light fill.",
+        ))
         .changed()
     {
         label = Some("Below-cut fill");
@@ -15991,7 +16000,7 @@ fn plan_graphics_ui(
             }
         });
         if crate::props::check(ui, "", &mut g.below_grey, "In grey")
-            .on_hover_text("Grey, not the materials' colours")
+            .on_hover_text(crate::i18n::t("Grey, not the materials' colours"))
             .changed()
         {
             label = Some("Below-cut fill");
@@ -16000,7 +16009,7 @@ fn plan_graphics_ui(
     let mut to_level = g.range.view_depth.is_none();
     if crate::props::check(ui, "View depth", &mut to_level, "To the level below")
         .on_hover_text(
-            "How far below its floor the plan looks, through holes in the floor such as a stair well.",
+            crate::i18n::t("How far below its floor the plan looks, through holes in the floor such as a stair well."),
         )
         .changed()
     {
@@ -16016,7 +16025,7 @@ fn plan_graphics_ui(
     }
     let mut auto = g.weights.is_none();
     if crate::props::check(ui, "Line weights", &mut auto, "From the style pack")
-        .on_hover_text("The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen.")
+        .on_hover_text(crate::i18n::t("The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen."))
         .changed()
     {
         g.weights = if auto {
@@ -16030,12 +16039,15 @@ fn plan_graphics_ui(
     // still draws, and can be cleared
     if g.category_pens != creabim_core::graphics::default_category_pens() {
         crate::props::flow(ui, |ui| {
-            ui.label(egui::RichText::new("This view has pens by category of its own.").weak());
+            ui.label(
+                egui::RichText::new(crate::i18n::t("This view has pens by category of its own."))
+                    .weak(),
+            );
             if ui
-                .small_button("Use the style pack's")
-                .on_hover_text(
+                .small_button(crate::i18n::t("Use the style pack's"))
+                .on_hover_text(crate::i18n::t(
                     "Object styles in File, Graphic styles set each category's pens for every view",
-                )
+                ))
                 .clicked()
             {
                 g.category_pens = creabim_core::graphics::default_category_pens();
@@ -16115,7 +16127,9 @@ impl CreaBimApp {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("What points and drags round to: 25 mm, 1/4\", 2 cm.");
+                ui.label(crate::i18n::t(
+                    "What points and drags round to: 25 mm, 1/4\", 2 cm.",
+                ));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .vertical_align(egui::Align::Center)
@@ -16123,7 +16137,9 @@ impl CreaBimApp {
                 );
                 r.request_focus();
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (enter || ui.button("Use it").clicked()) && !text.trim().is_empty() {
+                if (enter || ui.button(crate::i18n::t("Use it")).clicked())
+                    && !text.trim().is_empty()
+                {
                     match crate::units::parse(&text) {
                         Some(m) if m > 0.0 && m < 100.0 => {
                             self.plan.snap.increment = true;
