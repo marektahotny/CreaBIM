@@ -10295,5 +10295,11 @@
  "Pick the building's mass (STN EN 15450 tab. 4): until then f_HL = 1,00.": "Vyberte hmotnosť budovy (STN EN 15450 tab. 4): dovtedy f_HL = 1,00.",
  "Table 4 of STN EN 15450 is not loaded (parameter tables): f_HL = 1,00.": "Tabuľka 4 z STN EN 15450 nie je načítaná (tabuľky parametrov): f_HL = 1,00.",
  "Enter the cylinder's heat loss (maker's data or STN EN 15450 tab. 5).": "Zadajte tepelnú stratu zásobníka (údaj výrobcu alebo STN EN 15450 tab. 5).",
- "The cylinder is smaller than the storage volume STN EN 15450 4.4.3.2 asks.": "Zásobník je menší ako akumulačný objem podľa STN EN 15450 4.4.3.2."
+ "Hot water preparation": "Príprava TV",
+ "storage (STN EN 15450, solution 1)": "akumulácia (STN EN 15450, riešenie 1)",
+ "semi-storage (STN EN 15450, solution 2)": "poloakumulácia (STN EN 15450, riešenie 2)",
+ "Critical period's hot water Q_DP (at 60 °C)": "Potreba TV v kritickom období Q_DP (pri 60 °C)",
+ "Critical period t_DP": "Kritické obdobie t_DP",
+ "Enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E).": "Zadajte potrebu TV v kritickom období Q_DP a jeho dĺžku t_DP (STN EN 15450 príloha E).",
+ "The cylinder is smaller than the volume STN EN 15450 4.4.3.2 asks.": "Zásobník je menší ako objem podľa STN EN 15450 4.4.3.2."
 }
