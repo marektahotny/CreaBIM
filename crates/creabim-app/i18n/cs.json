@@ -10440,5 +10440,9 @@
  "Δpmax / Δpadm Pa": "Δpmax / Δpadm Pa",
  "Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet.": "Δpmax podle Dobromyslova, Δpadm = 1,1·ρ·g·(h − h0) zápachové uzávěrky (Sokol, Peráčková 2023). Odpadní potrubí s přímým větráním to musí splnit od výšky 70 m (červeně), nižší s velkým průtokem by mělo (žlutě); nad 100 m se připočítává i Δpop přisávaného vzduchu: zatím ne.",
  "88.5° branches without a swept entry for branches of DN 90 and more (a WC) draw the trap seals (Sokol, Peráčková, STU): use 88.5° with a swept entry.": "Odbočky 88,5° bez obloukové úpravy u připojovacího potrubí DN 90 a většího (WC) odsávají zápachové uzávěrky (Sokol, Peráčková, STU): použít 88,5° s obloukovou úpravou.",
- "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: připojovací potrubí se může zaplnit a odsát své zápachové uzávěrky (Sokol, Peráčková 2023): na odpadní potrubí se nedoporučují."
+ "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: připojovací potrubí se může zaplnit a odsát své zápachové uzávěrky (Sokol, Peráčková 2023): na odpadní potrubí se nedoporučují.",
+ "Domestic waste water": "Množství splaškových vod",
+ "Waste water = the water demand without the animals' water and the watering (Príloha č. 3 III): common practice, vyhl. 684/2006 has no rule for it (§ 3 ods. 17: the inflow to a treatment plant is measured). The sewer pipes are sized by STN EN 12056-2.": "Množství splaškových vod = potřeba vody bez napájení zvířat a zálivky/kropení (příloha č. 3 část III): zavedená praxe, vyhl. 684/2006 to neupravuje (§ 3 odst. 17: přítok do ČOV se určí měřením). Potrubí kanalizace se navrhuje podle STN EN 12056-2.",
+ "Domestic waste water (equal to the water demand without watering and animals)": "Množství splaškových vod (rovné potřebě vody bez zálivky a napájení zvířat)",
+ "Waste water": "Splaškové vody"
 }
