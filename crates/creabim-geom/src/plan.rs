@@ -1809,6 +1809,7 @@ pub fn plan_view_with(
     // dashed over the cut fills: openings above the cut
     let mut overhead: Vec<PlanItem> = Vec::new();
     let joins = creabim_core::wall_joins(model);
+    let foundation = is_foundation_plan(model, level, cut_height);
     // the top of the range: what starts above it is not drawn
     let range_top = {
         let own_z = model.level(own).map_or(0.0, |l| l.elevation);
@@ -2269,6 +2270,15 @@ pub fn plan_view_with(
             // 2026-11-21: the plan's "Horná hrana rezu" decides)
             ElementKind::Roof(r)
                 if on_level && crate::members::roof_low(model, r) >= range_top - 1e-3 => {}
+            // a foundation plan: a column of its own level standing over
+            // the cut is drawn by `other_level_columns`, only its
+            // load-bearing core, as the ASR foundation plan has it (George
+            // 2026-12-04: no insulation and render round it)
+            ElementKind::Column(c)
+                if on_level
+                    && foundation
+                    && c.span(model).0 >= model.level(level).map_or(0.0, |l| l.elevation)
+                        + cut_height => {}
             k if on_level && creabim_core::members::is_member(k) => {
                 let drawn = match k {
                     // a pipe of another level's drawing cut at this plan's
@@ -4201,6 +4211,49 @@ mod tests {
         assert_eq!(lines, 4);
         assert!(!items.iter().any(|it| matches!(it,
             PlanItem::Polygon { pen: Pen::Cut, id, .. } if *id == cid)));
+    }
+
+    #[test]
+    fn a_foundation_plan_draws_its_own_columns_over_the_cut_by_their_core() {
+        // George 2026-12-04: a column standing on the foundation level,
+        // its foot on a pad above the cut, wrapped in insulation and
+        // render: only its load-bearing outline, once, as the ASR has it
+        let mut m = creabim_core::starter::starter_house();
+        let found = m
+            .iter()
+            .find(|e| e.name == "Foundation" && matches!(e.kind, ElementKind::Level(_)))
+            .unwrap()
+            .id;
+        let rect = creabim_core::Profile::Rectangle {
+            width: 0.25,
+            depth: 0.25,
+        };
+        let mut c = creabim_core::Column::new(found, DVec2::new(-3.0, -3.0), rect.clone());
+        c.base_offset = 0.6;
+        let core = creabim_core::Element::new("C", ElementKind::Column(c.clone()));
+        let cid = core.id;
+        let mut b = c.clone();
+        b.profile = creabim_core::Profile::Rectangle {
+            width: 0.35,
+            depth: 0.1,
+        };
+        b.position = DVec2::new(-3.0, -2.8);
+        b.piece = Some(creabim_core::wrap::WrapPiece {
+            host: cid,
+            side: 0,
+            plaster: false,
+        });
+        let board = creabim_core::Element::new("Zateplenie", ElementKind::Column(b));
+        let bid = board.id;
+        creabim_core::Transaction::new("c")
+            .insert(core)
+            .insert(board)
+            .apply(&mut m)
+            .unwrap();
+        let items = plan_view(&m, found, 0.25).items;
+        let of = |id: ElementId| items.iter().filter(|it| it.id() == id).count();
+        assert_eq!(of(bid), 0);
+        assert_eq!(of(cid), 4);
     }
 
     #[test]
