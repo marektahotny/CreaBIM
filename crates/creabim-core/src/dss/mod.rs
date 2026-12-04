@@ -843,8 +843,7 @@ fn volume_in(prop: &Prop, m3: f64) -> f64 {
 /// A pipe type's permissible operating pressure, bar, and its stage as
 /// the maker states it: the pipe types are the services' data, which
 /// register this once.
-pub type PipePressure =
-    fn(&str, f64, crate::mep::SystemKind) -> Option<(f64, Option<String>)>;
+pub type PipePressure = fn(&str, f64, crate::mep::SystemKind) -> Option<(f64, Option<String>)>;
 
 static PIPE_PRESSURE: OnceLock<PipePressure> = OnceLock::new();
 

@@ -191,7 +191,10 @@ pub fn pressure(
     match class5 {
         Some(b) if heating && b < bar => Some((
             b,
-            Some(format!("pD {} bar (EN ISO 21003, trieda použitia 5)", sk(b))),
+            Some(format!(
+                "pD {} bar (EN ISO 21003, trieda použitia 5)",
+                sk(b)
+            )),
         )),
         _ => Some((bar, t.pressure_stage.clone())),
     }
@@ -411,14 +414,28 @@ mod pressure_tests {
         let (bar, stage) = pressure("HERZ", 16.0, SystemKind::ColdWater).unwrap();
         assert_eq!(bar, 10.0);
         assert!(stage.unwrap().starts_with("pD 10 bar"));
-        assert_eq!(pressure("HERZ", 40.0, SystemKind::HotWater).unwrap().0, 10.0);
+        assert_eq!(
+            pressure("HERZ", 40.0, SystemKind::HotWater).unwrap().0,
+            10.0
+        );
         let (bar, stage) = pressure("HERZT", 40.0, SystemKind::HeatingSupply).unwrap();
         assert_eq!(bar, 8.0);
         assert_eq!(stage.unwrap(), "pD 8 bar (EN ISO 21003, trieda použitia 5)");
-        assert_eq!(pressure("HERZ", 32.0, SystemKind::HeatingReturn).unwrap().0, 10.0);
-        assert_eq!(pressure("HERZFH", 16.0, SystemKind::HeatingSupply).unwrap().0, 10.0);
         assert_eq!(
-            pressure("PE100V", 32.0, SystemKind::ColdWater).unwrap().1.as_deref(),
+            pressure("HERZ", 32.0, SystemKind::HeatingReturn).unwrap().0,
+            10.0
+        );
+        assert_eq!(
+            pressure("HERZFH", 16.0, SystemKind::HeatingSupply)
+                .unwrap()
+                .0,
+            10.0
+        );
+        assert_eq!(
+            pressure("PE100V", 32.0, SystemKind::ColdWater)
+                .unwrap()
+                .1
+                .as_deref(),
             Some("PN 16")
         );
         // no maker's pressure, none given
