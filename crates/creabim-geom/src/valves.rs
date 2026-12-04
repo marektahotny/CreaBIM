@@ -386,6 +386,7 @@ pub fn valve_plan_sized(
 /// `h`: its lines (coloured by the view's looks of `id`), its solid parts
 /// and letters in `rgb` (none black, the view's ink), over an opaque
 /// patch its size when `ground`.
+#[allow(clippy::too_many_arguments)]
 pub fn symbol_items(
     id: creabim_core::ElementId,
     kind: &str,

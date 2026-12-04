@@ -159,7 +159,7 @@ impl CreaBimApp {
                         }
                     });
                     if !f.valves.is_empty() {
-                        ui.weak(report(&f));
+                        ui.weak(report(f));
                     }
                     // valves already cast into the floor: away with them,
                     // to propose them again where they can be reached
