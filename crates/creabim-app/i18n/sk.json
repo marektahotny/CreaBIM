@@ -10329,8 +10329,10 @@
  "Residential": "Obytná",
  "Public": "Verejná",
  "Industrial": "Priemyselná",
- "velocities of hazmuka.com (Doporučená rychlost, ventilation or low pressure)": "rýchlosti podľa hazmuka.com (Doporučená rychlost, vetranie alebo nízkotlaká klimatizácia)",
  "Over the most the table allows:": "Nad najvyššou rýchlosťou tabuľky:",
  "Over the recommended velocity; the most the table allows:": "Nad odporúčanou rýchlosťou; najvyššia podľa tabuľky:",
- "Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (hazmuka.com: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings.": "Kruhové potrubie dostane najmenší priemer radu (STN EN 1506), pri ktorom rýchlosť neprekročí odporúčanú (hazmuka.com: hlavná trasa ako hlavné stúpačky, vetvy ako odbočky rozvodu v podlaží, odvod ako odvod vzduchu); štvorhranné sa kontroluje, ako je nakreslené. Trenie pre pozinkovaný plech, bez tvaroviek."
+ "Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings.": "Kruhové potrubie dostane najmenší priemer radu (STN EN 1506), pri ktorom rýchlosť neprekročí odporúčanú (Chyský, Hemzal: hlavná trasa ako hlavné stúpačky, vetvy ako odbočky rozvodu v podlaží, odvod ako odvod vzduchu); štvorhranné sa kontroluje, ako je nakreslené. Trenie pre pozinkovaný plech, bez tvaroviek.",
+ "High pressure air conditioning": "Vysokotlaká klimatizácia",
+ "velocities of Chyský, Hemzal: Technický průvodce Větrání a klimatizace (after ASHRAE)": "rýchlosti podľa Chyský, Hemzal: Technický průvodce Větrání a klimatizace (podľa ASHRAE)",
+ "Table duct_velocities not loaded (Manage › Norm tables): the book's values as hazmuka.com prints them": "Tabuľka duct_velocities nie je načítaná (Správa › Tabuľky noriem): hodnoty knihy tak, ako ich uvádza hazmuka.com"
 }

@@ -11,6 +11,18 @@ use eframe::egui::{self, Vec2};
 /// The air systems it sizes.
 const SYSTEMS: [(&str, &str); 2] = [("VZP", "Supply air"), ("VZO", "Exhaust air")];
 
+/// The user's table of duct velocities, when loaded.
+fn velocity_tables(model: &creabim_core::Model) -> Vec<creabim_core::fireparams::ParamTable> {
+    let own = model
+        .project_info()
+        .map(|(_, p)| p.fire_params.as_slice())
+        .unwrap_or(&[]);
+    creabim_core::fireparams::find(own, ductsizing::DUCT_VELOCITIES)
+        .cloned()
+        .into_iter()
+        .collect()
+}
+
 impl CreaBimApp {
     /// `calc:ducts` from the Ventilation tab: open the window.
     pub(super) fn ducts_action(&mut self, head: &str, arg: &str) -> bool {
@@ -19,7 +31,10 @@ impl CreaBimApp {
         }
         if self.ducts.is_none() {
             // reopened: as it was last written (George 2026-11-27)
-            self.ducts = Some(self.saved_settings("ducts").unwrap_or_default());
+            let tables = velocity_tables(self.doc.model());
+            self.ducts = Some(self.saved_settings("ducts").unwrap_or_else(|| {
+                ductsizing::Limits::of(ductsizing::Building::Residential, &tables)
+            }));
         }
         true
     }
@@ -66,12 +81,21 @@ impl CreaBimApp {
                                     .selectable_label(limits.building == b, t(b.name()))
                                     .clicked()
                                 {
-                                    limits = ductsizing::Limits::of(b);
+                                    limits = ductsizing::Limits::of(
+                                        b,
+                                        &velocity_tables(self.doc.model()),
+                                    );
                                 }
                             }
                         });
-                    ui.weak(t("velocities of hazmuka.com (Doporučená rychlost, ventilation or low pressure)"));
+                    ui.weak(t("velocities of Chyský, Hemzal: Technický průvodce Větrání a klimatizace (after ASHRAE)"));
                 });
+                if !limits.own_table {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        t("Table duct_velocities not loaded (Manage › Norm tables): the book's values as hazmuka.com prints them"),
+                    );
+                }
                 let drag = |ui: &mut egui::Ui, v: &mut f64| {
                     ui.add(
                         egui::DragValue::new(v)
@@ -194,7 +218,7 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (hazmuka.com: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));
                 });
             });
         if let Some(id) = select {
