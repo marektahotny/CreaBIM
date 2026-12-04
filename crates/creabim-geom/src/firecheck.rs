@@ -584,6 +584,35 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                 .article("STN 92 0201-1, 4.2.3"),
             );
         }
+        for (room, parts) in &z.ps_assumed {
+            let name = match model.get(*room).map(|e| (&e.kind, &e.name)) {
+                Some((ElementKind::Room(r), n)) => room_name(r, n),
+                _ => String::new(),
+            };
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|p| match *p {
+                    "windows" => tr("windows"),
+                    "doors" => tr("doors"),
+                    _ => tr("floor"),
+                })
+                .collect();
+            out.push(
+                Finding::new(
+                    Step::Zones,
+                    Verdict::NeedsInput,
+                    format!("{} {}: {}", tr("Room"), name, tr("fixed fire load ps")),
+                )
+                .at(*room)
+                .need(format!(
+                    "{}: {}",
+                    tr("the reaction to fire class of the material of its"),
+                    parts.join(", ")
+                ))
+                .have(tr("none: taken as combustible, table 1 counted"))
+                .article("STN 92 0201-1, 4.3.1, tab. 1"),
+            );
+        }
         for m in &z.missing {
             out.push(
                 Finding::new(

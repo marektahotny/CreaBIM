@@ -10247,5 +10247,9 @@
  "table 2 (non-production buildings)": "tab. 2 (nevýrobní stavby)",
  "How the fire safety grades are found": "Jak se určuje stupeň PB",
  "The rule for the fire safety grades does not fit the kind of building": "Pravidlo určení stupně PB neodpovídá druhu stavby",
- "set fire_grade rule in Fire calculation parameters": "nastavte fire_grade rule v Parametrech výpočtu PBS"
+ "set fire_grade rule in Fire calculation parameters": "nastavte fire_grade rule v Parametrech výpočtu PBS",
+ "floor": "podlaha",
+ "fixed fire load ps": "stálé požární zatížení ps",
+ "the reaction to fire class of the material of its": "třída reakce na oheň materiálu jejích",
+ "none: taken as combustible, table 1 counted": "žádná: bere se jako hořlavé, tab. 1 započtena"
 }
