@@ -3,7 +3,8 @@
 //! conditions): the appliances' flows from their heat input, reduced for
 //! diversity Vr = Σ Kᵢ·Vᵢ (K1 = n^-0,5, K2 = n^-0,15, K3 = n^-0,1,
 //! K4 = 1); Darcy-Weisbach losses at the gas's density at its pressure,
-//! with half again for fittings and valves; the gas's lift or weight in
+//! and each fitting's ξ (the maker's where it gives them, else the
+//! general ones of [`general_zeta`]); the gas's lift or weight in
 //! risers; a low pressure installation may lose 100 Pa from the meter
 //! to the farthest appliance, and gas may run at 10 m/s (20 m/s at
 //! medium pressure). The pipes on the worst appliance's way are enlarged
@@ -141,8 +142,13 @@ pub struct GasSettings {
     pub min_inner_mm: f64,
     /// The most a house regulator set passes, m³/h.
     pub max_house_set_m3h: f64,
-    /// Local losses as a share of friction (TPP 704 01: 50 %).
+    /// Local losses as a share of friction, for the first guess of the
+    /// sizes only: the losses themselves take each fitting's ξ.
     pub local_share: f64,
+    /// 90° elbows are sharp (ξ 1,4), not pressed (0,8).
+    pub elbow_sharp: bool,
+    /// Reducers are sudden (ξ 0,8), not gradual (0,3).
+    pub reducer_sudden: bool,
 }
 
 impl Default for GasSettings {
@@ -169,6 +175,8 @@ impl Default for GasSettings {
             min_inner_mm: 10.0,
             max_house_set_m3h: 25.0,
             local_share: 0.5,
+            elbow_sharp: false,
+            reducer_sudden: false,
         }
     }
 }
@@ -423,6 +431,41 @@ pub struct GasResult {
 }
 
 /// The gas installation `code` of the model, calculated.
+/// The general ξ of a gas pipe's fitting where its maker gives none, as
+/// George's gas program (ČSN EN 1775, TPG 704 01, 2026-12-04): elbow 90°
+/// sharp 1,4 / pressed 0,8, elbow 45° pressed 0,4, reducer gradual 0,3 /
+/// sudden 0,8, tee through 0,8, tee branch 1,8; a straight coupling none.
+/// `turn_cos` is the cosine of the way's turn at the fitting.
+pub fn general_zeta(
+    joint: Option<crate::makerzeta::Part>,
+    reduced: bool,
+    turn_cos: f64,
+    s: &GasSettings,
+) -> f64 {
+    use crate::makerzeta::Part;
+    let reducer = if s.reducer_sudden { 0.8 } else { 0.3 };
+    match joint {
+        Some(Part::TeeThrough) => 0.8,
+        Some(Part::TeeBranch) => 1.8,
+        Some(Part::Elbow) => {
+            if s.elbow_sharp {
+                1.4
+            } else {
+                0.8
+            }
+        }
+        _ => {
+            // a turn of about 45° (30° to 60°) is a 45° elbow
+            let bend = if turn_cos < 30f64.to_radians().cos() {
+                0.4
+            } else {
+                0.0
+            };
+            bend + if reduced { reducer } else { 0.0 }
+        }
+    }
+}
+
 pub fn run(model: &Model, code: &str, s: &GasSettings) -> Option<GasResult> {
     let t = tree::build_objects(model, code, creabim_core::fixture::ConnKind::P, false)?;
     Some(calc(&t, s))
@@ -589,10 +632,19 @@ fn calc(t: &Tree, s: &GasSettings) -> GasResult {
                     nominal(i),
                     st.parent.map(nominal),
                 );
-                let z = match local {
-                    Some(z) => r * st.length() + z * fluid.rho * v * v / 2.0,
-                    None => r * st.length() * (1.0 + s.local_share),
-                };
+                let z = local.unwrap_or_else(|| {
+                    let turn = st.parent.map_or(1.0, |p| {
+                        let q = &t.stretches[p];
+                        (st.b - st.a)
+                            .normalize_or_zero()
+                            .dot((q.b - q.a).normalize_or_zero())
+                    });
+                    let reduced = st
+                        .parent
+                        .is_some_and(|p| (nominal(p) - nominal(i)).abs() > 0.5);
+                    general_zeta(joints[i], reduced, turn, s)
+                });
+                let z = r * st.length() + z * fluid.rho * v * v / 2.0;
                 (r, v, z)
             })
             .collect()
@@ -733,6 +785,23 @@ mod tests {
     use creabim_core::mep::{Pipe, Valve};
     use creabim_core::{Document, Element, ElementKind, Transaction};
     use glam::DVec3;
+
+    /// George's gas program, 2026-12-04: the general ξ of fittings.
+    #[test]
+    fn fittings_take_the_general_zeta() {
+        use crate::makerzeta::Part;
+        let mut s = GasSettings::default();
+        assert_eq!(general_zeta(Some(Part::Elbow), false, 0.0, &s), 0.8);
+        assert_eq!(general_zeta(Some(Part::TeeThrough), false, 1.0, &s), 0.8);
+        assert_eq!(general_zeta(Some(Part::TeeBranch), false, 0.0, &s), 1.8);
+        assert_eq!(general_zeta(None, false, 1.0, &s), 0.0);
+        assert_eq!(general_zeta(None, false, 45f64.to_radians().cos(), &s), 0.4);
+        assert_eq!(general_zeta(Some(Part::Coupling), true, 1.0, &s), 0.3);
+        s.elbow_sharp = true;
+        s.reducer_sudden = true;
+        assert_eq!(general_zeta(Some(Part::Elbow), false, 0.0, &s), 1.4);
+        assert_eq!(general_zeta(None, true, 1.0, &s), 0.8);
+    }
 
     #[test]
     fn diversity_reduces_the_flow_by_category() {

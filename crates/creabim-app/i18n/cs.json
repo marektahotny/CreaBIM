@@ -10304,5 +10304,11 @@
  "typed by hand": "zadáno ručně",
  "in": "za",
  "Second reference period (0 h = none)": "Druhé referenční období (0 h = žádné)",
- "Pick the draw-off profile or enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E).": "Vyberte profil odběru nebo zadejte potřebu TV v kritickém období Q_DP a jeho délku t_DP (STN EN 15450 příloha E)."
+ "Pick the draw-off profile or enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E).": "Vyberte profil odběru nebo zadejte potřebu TV v kritickém období Q_DP a jeho délku t_DP (STN EN 15450 příloha E).",
+ "Fittings ξ:": "Tvarovky ξ:",
+ "elbow 90° sharp 1,4": "koleno 90° ostré 1,4",
+ "elbow 90° pressed 0,8": "koleno 90° lisované 0,8",
+ "reducer sudden 0,8": "redukce náhlá 0,8",
+ "reducer gradual 0,3": "redukce plynulá 0,3",
+ "elbow 45° 0,4 · tee through 0,8 · tee branch 1,8; HERZ GASPRESS takes the maker's": "koleno 45° 0,4 · T-kus průchod 0,8 · T-kus odbočka 1,8; HERZ GASPRESS podle výrobce"
 }

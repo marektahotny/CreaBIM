@@ -598,6 +598,40 @@ fn gas_options(ui: &mut egui::Ui, s: &mut gas::GasSettings) -> bool {
             .changed();
         changed |= ui.checkbox(&mut s.metering, t("Gas meter")).changed();
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Fittings ξ:"));
+        egui::ComboBox::from_id_salt("gas.elbow")
+            .selected_text(if s.elbow_sharp {
+                t("elbow 90° sharp 1,4")
+            } else {
+                t("elbow 90° pressed 0,8")
+            })
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(&mut s.elbow_sharp, false, t("elbow 90° pressed 0,8"))
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut s.elbow_sharp, true, t("elbow 90° sharp 1,4"))
+                    .changed();
+            });
+        egui::ComboBox::from_id_salt("gas.reducer")
+            .selected_text(if s.reducer_sudden {
+                t("reducer sudden 0,8")
+            } else {
+                t("reducer gradual 0,3")
+            })
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(&mut s.reducer_sudden, false, t("reducer gradual 0,3"))
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut s.reducer_sudden, true, t("reducer sudden 0,8"))
+                    .changed();
+            });
+        ui.weak(t(
+            "elbow 45° 0,4 · tee through 0,8 · tee branch 1,8; HERZ GASPRESS takes the maker's",
+        ));
+    });
     changed
 }
 
