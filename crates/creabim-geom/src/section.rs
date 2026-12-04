@@ -1300,6 +1300,31 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             d.items.extend(crate::flashing::roof_plan(full, v.scale));
         }
     }
+    // the earthworks, the building pit and the platforms, are drawn in
+    // the excavation plan alone (sections keep them); the terrain in the
+    // site plan alone (George 2026-12-04: "vsetky vykopy ... do podorysu
+    // vykopov ... nezobrazovat na inom podoryse ... teren iba v situacii")
+    if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
+        let r = v.graphics.range;
+        // (and in the plan of the site's own level, "3D terén", where it
+        // is modelled)
+        let terrain = r.is_site() || full.site_level() == Some(*level);
+        d.items.retain(|it| {
+            !crate::sitefoot::is_earthwork(model, it.id())
+                && (terrain || !crate::sitefoot::is_terrain(model, it.id()))
+        });
+        if r.excavation {
+            // whatever level they stand on (the view leaves out what it
+            // hides)
+            for e in model
+                .iter()
+                .filter(|e| crate::sitefoot::is_earthwork(model, e.id))
+            {
+                d.items
+                    .extend(crate::parts::plan_items(model, e, *cut_height));
+            }
+        }
+    }
     // utility networks and the site's symbols belong to the site plan
     // alone (George: a network drawn there showed in the 1st floor plan);
     // there, each network dashed with its symbols and code, each symbol

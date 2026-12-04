@@ -378,7 +378,14 @@ pub fn from_outline(
             )
         }
         Make::Earthwork { bottom, slope, pit } => {
-            let s = Site::earthwork(level, outline, bottom, slope, pit);
+            // on the storey at ±0,000, whatever plan it is drawn in (the
+            // excavation plan is the footings'): its bottom or height is
+            // read from there
+            let ground = model
+                .levels()
+                .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
+                .map_or(level, |(e, _)| e.id);
+            let s = Site::earthwork(ground, outline, bottom, slope, pit);
             let (name, label, msg) = if pit {
                 ("Building pit", "Draw building pit", "Building pit added: its sides slope up to the ground. Set its bottom and slopes in Properties; the schedule of earthworks takes it off.")
             } else {

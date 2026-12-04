@@ -348,6 +348,37 @@ pub fn skeleton(model: &Model) -> Option<(Transaction, Made)> {
     set(model, true)
 }
 
+/// The excavation plan ("Pôdorys výkopov", George 2026-12-04) when the
+/// project has none yet: a plan of the footings' storey (else the lowest)
+/// that alone draws the building pit and the platforms. It goes on no
+/// sheet: George places it on one himself when he needs it printed.
+pub fn excavation_view(model: &Model) -> Option<(String, View)> {
+    let has = model.iter().any(|e| {
+        matches!(&e.kind, ElementKind::View(v)
+            if matches!(v.kind, ViewKind::Plan { .. }) && v.graphics.range.excavation)
+    });
+    if has {
+        return None;
+    }
+    let footings = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Footing(f) => Some(f.plan_level(model)),
+        _ => None,
+    });
+    let (level, z) = footings
+        .and_then(|id| model.level(id).map(|l| (id, l.elevation)))
+        .or_else(|| {
+            model
+                .levels()
+                .map(|(e, l)| (e.id, l.elevation))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        })?;
+    let mut v = levels::plan_of(model, level, z);
+    v.graphics.range.excavation = true;
+    v.hidden
+        .set_category(creabim_core::visibility::Category::Pipes, true);
+    Some((tr("Excavation plan"), v))
+}
+
 /// The notes of George's foundations drawing (ASR.002), as its legend
 /// writes them; the project's to change or switch off one by one.
 pub const FOUNDATION_NOTES: [&str; 4] = [
@@ -416,7 +447,7 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
     let (bottom, top) = (storeys.first()?.clone(), storeys.last()?.clone());
     let plain = |v: &View| {
         !v.ceiling_plan
-            && !v.graphics.range.from_above
+            && v.graphics.range.is_storey()
             && DisplayMode::of(v) == DisplayMode::Architecture
     };
     // the architect's plan of a storey, without the trades' pipes
@@ -549,6 +580,10 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 b.fixed = true;
             }
         }
+    }
+    // the excavation plan, on no sheet
+    if let Some((name, v)) = excavation_view(&b.m) {
+        b.view(name, v);
     }
     let (mut above, mut below) = (0, storeys.iter().filter(|s| s.2 < -1.0).count() + 1);
     // each storey's code and its plan
@@ -982,7 +1017,7 @@ fn one_legend_a_storey(b: &mut Builder) {
                 && v.of_level.is_none())
     };
     let plan_level = |m: &Model, id: ElementId| match m.get(id).map(|e| &e.kind) {
-        Some(ElementKind::View(v)) if !v.graphics.range.from_above && v.callout.is_none() => {
+        Some(ElementKind::View(v)) if v.graphics.range.is_storey() && v.callout.is_none() => {
             match v.kind {
                 ViewKind::Plan { level, .. } => Some(level),
                 _ => None,
@@ -1303,7 +1338,7 @@ mod tests {
             .filter(|e| {
                 matches!(&e.kind, ElementKind::View(v)
                 if matches!(v.kind, ViewKind::Plan { .. })
-                    && !v.graphics.range.from_above
+                    && v.graphics.range.is_storey()
                     && v.hidden.hides_category(creabim_core::visibility::Category::Pipes))
             })
             .count();
@@ -1342,8 +1377,8 @@ mod tests {
         // the site, the plan, two sections, four elevations, the material
         // take-off, the site plan's legend (always, George 2026-11-29),
         // the area data and identification on the site sheet, the list
-        // and the picture on the title page
-        assert_eq!(made.views, 14);
+        // and the picture on the title page, and the excavation plan (on no sheet)
+        assert_eq!(made.views, 15);
         let cover = m
             .iter()
             .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if crate::coverpage::cover_of(s) == Some("project")))

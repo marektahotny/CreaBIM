@@ -631,7 +631,7 @@ fn takeover_plans(model: &Model) -> Vec<(ElementId, ElementId, f64, bool, f64)> 
             ElementKind::View(v) => match v.kind {
                 creabim_core::ViewKind::Plan { level, cut_height }
                     if v.callout.is_none()
-                        && !v.graphics.range.from_above
+                        && v.graphics.range.is_storey()
                         && !v.graphics.range.is_site()
                         && !v.ceiling_plan
                         && DisplayMode::of(v) != DisplayMode::Services =>
