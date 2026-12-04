@@ -282,6 +282,8 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             .iter()
             .map(|&i| below[i].iter().map(|&k| flow_of[k]).sum::<f64>())
             .fold(0.0, f64::max);
+        // a negative zero would show as "-0"
+        let flow = if flow > 0.0 { flow } else { 0.0 };
         let length: f64 = stretches.iter().map(|&i| t.stretches[i].length()).sum();
         // a branch: nothing branches beyond its last stretch
         let branch = stretches
@@ -306,7 +308,6 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
         };
         let gp = pipe.pipe_type == "GP";
         // no air on it (beyond the terminals): nothing to size it by
-        let flow = flow.max(0.0) + 0.0;
         let proposed_mm = (rect.is_none() && !gp && flow > 0.0).then(|| round_for(flow, limit));
         let d = proposed_mm.unwrap_or(drawn_mm);
         rows.push(Row {

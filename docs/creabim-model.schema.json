@@ -1399,7 +1399,8 @@
         "steel_list",
         "kari_list",
         "floor_build_ups",
-        "load_list"
+        "load_list",
+        "heating_scheme"
       ]
     },
     "Callout": {

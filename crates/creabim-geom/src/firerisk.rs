@@ -289,16 +289,42 @@ pub struct FixedParts {
 }
 
 /// Whether a material holds combustibles by its reaction to fire class
-/// (STN EN 13501-1): A1 and A2 do not; none where no class is given.
+/// (STN EN 13501-1): A1 and A2 do not. Without a class, a frame's
+/// material tells by its kind (George 2026-12-04: a PVC window must be
+/// enough): plastic and wood are combustible (PVC-U profiles are of
+/// class B to E, wood D), metals and glass are A1 without testing
+/// (Commission Decision 96/603/EC); none where neither tells.
 fn combustible_material(model: &Model, id: Option<ElementId>) -> Option<bool> {
-    let ElementKind::Material(m) = &model.get(id?)?.kind else {
+    let e = model.get(id?)?;
+    let ElementKind::Material(m) = &e.kind else {
         return None;
     };
     let class = m.fire.trim().to_uppercase();
-    if class.is_empty() {
-        return None;
+    if !class.is_empty() {
+        return Some(!(class.starts_with("A1") || class.starts_with("A2")));
     }
-    Some(!(class.starts_with("A1") || class.starts_with("A2")))
+    combustible_by_kind(&m.category, &e.name)
+}
+
+/// A material's combustibility by its category, or, uncategorised, by
+/// its name.
+fn combustible_by_kind(category: &str, name: &str) -> Option<bool> {
+    match category.trim().to_lowercase().as_str() {
+        "plastic" | "wood" | "timber" => return Some(true),
+        "aluminium" | "steel" | "metal" | "glass" => return Some(false),
+        _ => {}
+    }
+    let n = name.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if any(&[
+        "pvc", "plast", "drev", "wood", "timber", "smrek", "dub", "borovic",
+    ]) {
+        Some(true)
+    } else if any(&["hliník", "hlinik", "alumin", "oceľ", "ocel", "steel"]) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// The parts of table 1 the room `r` with the outline `outline` has.
@@ -911,17 +937,42 @@ mod tests {
         assert_eq!(combustible_material(&m, None), None);
     }
 
-    /// Windows with no material are taken as combustible and said so.
+    /// Windows with no material are taken as combustible and said so;
+    /// a PVC frame tells by its kind (George 2026-12-04).
     #[test]
     fn parts_the_model_does_not_tell_are_listed() {
+        let listed = |m: &Model| {
+            m.iter().any(|e| match &e.kind {
+                ElementKind::Room(r) => room::shape(m, e.id)
+                    .map(|s| fixed_parts(m, r, &s.outline))
+                    .is_some_and(|p| p.windows && p.assumed.contains(&"windows")),
+                _ => false,
+            })
+        };
         let m = creabim_core::starter::starter_house();
-        let listed = m.iter().any(|e| match &e.kind {
-            ElementKind::Room(r) => room::shape(&m, e.id)
-                .map(|s| fixed_parts(&m, r, &s.outline))
-                .is_some_and(|p| p.windows && p.assumed.contains(&"windows")),
-            _ => false,
+        let mut bare = m.clone();
+        let mut tx = Transaction::new("no materials");
+        for e in m.iter() {
+            if let ElementKind::Opening(o) = &e.kind {
+                if o.kind == OpeningKind::Window {
+                    let mut after = e.clone();
+                    if let ElementKind::Opening(o) = &mut after.kind {
+                        o.material = None;
+                    }
+                    tx = tx.replace(e.clone(), after);
+                }
+            }
+        }
+        tx.apply(&mut bare).unwrap();
+        assert!(listed(&bare));
+        // the starter's windows are PVC: known as combustible
+        let has_pvc = m.iter().any(|e| {
+            matches!(&e.kind, ElementKind::Opening(o) if o.kind == OpeningKind::Window
+                && combustible_material(&m, o.material) == Some(true))
         });
-        assert!(listed);
+        if has_pvc {
+            assert!(!listed(&m));
+        }
     }
 
     #[test]
@@ -979,5 +1030,21 @@ mod tests {
         let (_, own) = room("Spálňa 2", "X9");
         assert_eq!(auto.fire_load(&own, "Spálňa 2"), "X9");
         assert_eq!(auto.fire_load(&kitchen, "Garáž"), "");
+    }
+
+    #[test]
+    fn a_frame_material_tells_its_combustibility_by_its_kind() {
+        assert_eq!(
+            combustible_by_kind("plastic", "PVC, RAL 9016 white"),
+            Some(true)
+        );
+        assert_eq!(combustible_by_kind("", "plast PVC"), Some(true));
+        assert_eq!(combustible_by_kind("", "Drevo smrek"), Some(true));
+        assert_eq!(
+            combustible_by_kind("aluminium", "Hliník RAL 7016"),
+            Some(false)
+        );
+        assert_eq!(combustible_by_kind("", "Hliníkový profil"), Some(false));
+        assert_eq!(combustible_by_kind("", "Iné"), None);
     }
 }

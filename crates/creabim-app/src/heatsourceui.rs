@@ -205,6 +205,30 @@ fn diagram(ui: &mut egui::Ui, i: &HpInput, kind: HeatKind, sel: u32) {
 }
 
 impl CreaBimApp {
+    /// `heat:scheme` from the heat source's icon: the plant room's
+    /// connection scheme on its sheet, made when missing, and opened.
+    pub(super) fn heat_scheme_action(&mut self, head: &str, arg: &str) -> bool {
+        if head != "heat" || arg != "scheme" {
+            return false;
+        }
+        match creabim_geom::docset::heating_scheme_sheet(self.doc.model()) {
+            None => {
+                self.status = "Place a heat source or a hot water cylinder first: the scheme is generated from them.".into();
+            }
+            Some((tx, sheet)) => {
+                if let Some(tx) = tx {
+                    let r = self.doc.commit(tx);
+                    self.report(
+                        r,
+                        "Plant room connection scheme: its sheet made under Drawings to print. It redraws itself as the model changes.",
+                    );
+                }
+                self.active_view = Some(sheet);
+            }
+        }
+        true
+    }
+
     /// `heat:source` from the Heating tab: open the window.
     pub(super) fn heat_source_action(&mut self, head: &str, arg: &str) -> bool {
         if head != "heat" || arg != "source" {

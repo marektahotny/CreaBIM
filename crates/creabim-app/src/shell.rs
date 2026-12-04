@@ -294,6 +294,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::FlashingTable => "table-2",
         ScheduleCategory::DrainSections => "pipe",
         ScheduleCategory::WaterAxonometry => "pipe",
+        ScheduleCategory::HeatingScheme => "flame",
         ScheduleCategory::Identification => "table-2",
         ScheduleCategory::Documents => "sheet-template",
         ScheduleCategory::MaterialLegend => "brick-wall",
@@ -748,6 +749,9 @@ impl CreaBimApp {
                 Item::new("calc:expvessel", "Expansion vessel")
                     .icon("expansion-vessel")
                     .hint("The water in the heating (loops, pipes, radiators, heat source) and the membrane expansion vessel it needs, the heat source's built-in vessel checked (STN EN 12828, Annex D)"),
+                Item::new("heat:scheme", "Plant room connection scheme")
+                    .icon("heat-scheme")
+                    .hint("The connection scheme of the plant room generated from the model: the heat source with what is built into it, its outdoor unit and refrigerant set, the hot water cylinder, the manifolds with their circuits, every valve, pump, safety valve and gauge, and the legend; on a sheet of the heating, redrawn as the model changes"),
                 Item::new("pipe:CH", "Refrigerant set between heat pump units")
                     .icon("refrigerant")
                     .hint("One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does"),

@@ -3020,10 +3020,16 @@ pub enum ScheduleCategory {
     /// beam, lintel and footing with its characteristic loads by case and
     /// the design value once the norm's factors are in.
     LoadList,
+    /// The connection scheme of the plant room (schéma zapojenia
+    /// kotolne): the heat source, its outdoor unit, the hot water
+    /// cylinder, the manifolds and circuits with every valve, pump,
+    /// safety device and sensor between them, generated from what the
+    /// model holds.
+    HeatingScheme,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 38] = [
+    pub const ALL: [ScheduleCategory; 39] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3062,6 +3068,7 @@ impl ScheduleCategory {
         ScheduleCategory::KariList,
         ScheduleCategory::FloorBuildUps,
         ScheduleCategory::LoadList,
+        ScheduleCategory::HeatingScheme,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -3100,6 +3107,7 @@ impl ScheduleCategory {
             ScheduleCategory::RingBeamList => return "List of ring beams".into(),
             ScheduleCategory::DrainSections => return "Drain sections".into(),
             ScheduleCategory::WaterAxonometry => return "Water supply axonometry".into(),
+            ScheduleCategory::HeatingScheme => return "Plant room connection scheme".into(),
             ScheduleCategory::TimberList => return "Timber list".into(),
             ScheduleCategory::SteelList => return "Steel list".into(),
             ScheduleCategory::KariList => return "KARI mesh list".into(),
@@ -3152,6 +3160,7 @@ impl ScheduleCategory {
             ScheduleCategory::RingBeamList => "List of ring beams",
             ScheduleCategory::DrainSections => "Drain sections",
             ScheduleCategory::WaterAxonometry => "Water supply axonometry",
+            ScheduleCategory::HeatingScheme => "Plant room connection scheme",
             ScheduleCategory::TimberList => "Timber list",
             ScheduleCategory::SteelList => "Steel list",
             ScheduleCategory::KariList => "KARI mesh list",
@@ -3172,6 +3181,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::FlashingTable
                     | ScheduleCategory::DrainSections
                     | ScheduleCategory::WaterAxonometry
+                    | ScheduleCategory::HeatingScheme
                     | ScheduleCategory::FloorBuildUps
             )
     }
