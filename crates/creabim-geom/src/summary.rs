@@ -862,6 +862,11 @@ pub fn docx_files(title: &str, chapters: &[Chapter]) -> Vec<(String, Vec<u8>)> {
     ]
 }
 
+/// The report as a Word document (.docx), ready to write to a file.
+pub fn docx(title: &str, chapters: &[Chapter]) -> Vec<u8> {
+    crate::raster::zip(&docx_files(title, chapters))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
