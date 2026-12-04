@@ -601,6 +601,9 @@ pub struct PlanState {
     /// Angled guides every this many degrees through references and the
     /// start point; 0 for none.
     pub guide_step: f64,
+    /// The drawing angle (the status bar's), degrees, 0 off: see
+    /// [`crate::snaps::current_angle`].
+    pub angle_step: f64,
     /// The temporary guide under the pointer in the pane it is over, in
     /// that pane's drawing: what K keeps as a guide.
     pub hover_guide: Option<(ElementId, snaps::TempGuide)>,
@@ -840,6 +843,7 @@ impl Default for PlanState {
             refs: HashMap::new(),
             ref_rest: None,
             guide_step: 45.0,
+            angle_step: 0.0,
             hover_guide: None,
             dim_axis: None,
             dim_chain: true,
@@ -898,6 +902,16 @@ impl Default for PlanState {
 }
 
 impl PlanState {
+    /// The angled guides' step: the drawing angle's when it is on (its
+    /// guides run at the angles a line can go), else the guides' own.
+    pub fn guide_angle(&self) -> f64 {
+        if self.angle_step > 0.0 {
+            self.angle_step
+        } else {
+            self.guide_step
+        }
+    }
+
     /// Rebuild every view's snaps on their next draw (a snap setting
     /// that changes what is snapped to).
     pub fn forget_snaps(&mut self) {
@@ -2115,7 +2129,7 @@ fn show_pane(
     let guides = if guided {
         let refs = state.refs.get(&view).map_or(&[][..], |r| r.as_slice());
         let _p = crate::app::Perf::new("plan snaps: guides");
-        snaps::temp_guides(refs, guide_from, state.guide_step)
+        snaps::temp_guides(refs, guide_from, state.guide_angle())
     } else {
         vec![]
     };

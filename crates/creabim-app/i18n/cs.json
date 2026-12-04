@@ -9905,5 +9905,18 @@
  "Places for vehicles": "Počet stání",
  "Asked:": "Požadavek:",
  "In the model:": "V modelu:",
- "Building work": "Stavba"
+ "Building work": "Stavba",
+ "Drawing angle": "Kreslení v úhlu",
+ "At angle": "V úhlu",
+ "At angle on edge": "V úhlu na hraně",
+ "Off: any direction": "Vypnuto: libovolný směr",
+ "Every {}°": "Každých {}°",
+ "Angled guide lines": "Šikmé pomocné čáry",
+ "Lines and dragged points go where the pointer is; snaps still catch them": "Čáry a tažené body jdou tam, kde je ukazatel; přichycení je stále zachytí",
+ "With the drawing angle on, guide lines run at its angles": "Při zapnutém kreslení v úhlu jdou pomocné čáry v jeho úhlech",
+ "Guide lines through where a line starts at these angles, to follow when near": "Pomocné čáry ze začátku čáry v těchto úhlech; čára je sleduje, když je blízko",
+ "Lines being drawn and points dragged from their neighbour go only at multiples of this angle (15°, 30°, 45°…), as drainage branches are laid. Corners and ends still catch them; Alt frees one move. Also: the angled guide lines.": "Kreslené čáry a body tažené od sousedního bodu jdou jen v násobcích tohoto úhlu (15°, 30°, 45°…), jak se kladou odbočky kanalizace. Rohy a konce je stále zachytí; Alt uvolní jeden pohyb. Také: šikmé pomocné čáry.",
+ "Drawing angle every {}°: lines and dragged points go only at its multiples. Alt frees one move.": "Kreslení v úhlu každých {}°: čáry a tažené body jdou jen v jeho násobcích. Alt uvolní jeden pohyb.",
+ "Drawing angle off: lines go in any direction.": "Kreslení v úhlu vypnuto: čáry jdou libovolným směrem.",
+ "edge": "hrana"
 }

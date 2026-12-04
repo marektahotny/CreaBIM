@@ -274,6 +274,8 @@ FINAL={
  "mod-twist": '<path d="M6 21h12M8 3h8" /><path d="M6 21 16 3M18 21 8 3" />',
  "mod-smooth": '<circle cx="12" cy="12" r="8" /><path d="M5 9c4 3 10 3 14 0" />',
  "mod-solidify": '<path d="M3 9l9-5 9 5-9 5z" /><path d="M3 9v5l9 5 9-5V9" />',
+ # the status bar's drawing angle: lines from one point at fixed steps
+ "angle-step": '<path d="M3 20h18" /><path d="M3 20 17.7 11.5" /><path d="M3 20 11 6.1" stroke-dasharray="2.2 1.8" /><path d="M10 20a7 7 0 0 0-.94-3.5" />',
 }
 out={}
 for n in names:
