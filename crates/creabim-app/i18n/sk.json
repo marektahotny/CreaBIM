@@ -10251,5 +10251,7 @@
  "floor": "podlaha",
  "fixed fire load ps": "stále požiarne zaťaženie ps",
  "the reaction to fire class of the material of its": "trieda reakcie na oheň materiálu jej",
- "none: taken as combustible, table 1 counted": "žiadna: berie sa ako horľavé, tab. 1 započítaná"
+ "none: taken as combustible, table 1 counted": "žiadna: berie sa ako horľavé, tab. 1 započítaná",
+ "Separation distance of fire zone": "Odstupová vzdialenosť požiarneho úseku",
+ "table 6 (7) or 5.3.1: the nearer is used": "tab. 6 (7) alebo 5.3.1: použije sa menšia"
 }

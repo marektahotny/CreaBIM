@@ -175,6 +175,7 @@ pub fn check(model: &Model) -> Vec<Finding> {
     equipment(model, &s, &mut out);
     zones(model, &mut out);
     walls(model, &mut out);
+    distances(model, &mut out);
     doors(model, &mut out);
     penetrations(model, &mut out);
     out.sort_by_key(|f| f.step);
@@ -844,6 +845,48 @@ fn walls(model: &Model, out: &mut Vec<Finding>) {
                 .need(w.need.text())
                 .have(have)
                 .article("STN 92 0201-2, tab. 5"),
+        );
+    }
+}
+
+/// 5.6.1, 5.6.2 of STN 92 0201-4: a dwelling's separation distance by
+/// table 6 (7) or by 5.3.1; both are shown and which one is used.
+fn distances(model: &Model, out: &mut Vec<Finding>) {
+    let name = |t: u32| match t {
+        3 | 4 => "5.3.1 (tab. 3, 4)".to_string(),
+        t => format!("tab. {t}"),
+    };
+    let mut seen: Vec<(String, u32, i64)> = vec![];
+    for p in crate::firedistance::spaces(model, None, None) {
+        let Some((t, d)) = p.other else {
+            continue;
+        };
+        // the plane's farthest space speaks for it
+        let key = (
+            p.zone.clone(),
+            p.members.len() as u32,
+            (p.d * 100.0).round() as i64,
+        );
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(
+            Finding::new(
+                Step::Walls,
+                Verdict::Info,
+                format!("{} {}", tr("Separation distance of fire zone"), p.zone),
+            )
+            .at(p.opening)
+            .need(tr("table 6 (7) or 5.3.1: the nearer is used"))
+            .have(format!(
+                "{}: {} m · {}: {} m",
+                name(p.table),
+                num(p.d, 2),
+                name(t),
+                num(d, 2)
+            ))
+            .article("STN 92 0201-4, 5.6.1, 5.6.2"),
         );
     }
 }

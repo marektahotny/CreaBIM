@@ -98,6 +98,11 @@ pub struct Pnp {
     pub pv: Option<f64>,
     /// The fire zone whose fire-open area it is ("" none).
     pub zone: String,
+    /// The table d is read off (3, 4 for a single opening, 6, 7).
+    pub table: u32,
+    /// For a dwelling, the other way's table and its farthest d (5.6.1:
+    /// table 6 or 5.3.1, the nearer is used).
+    pub other: Option<(u32, f64)>,
 }
 
 /// An opening fire can pass, as it sits in an outer wall's face.
@@ -834,10 +839,10 @@ impl Ctx<'_> {
             }
             (hi - lo, storey.iter().map(|x| x.1).sum::<f64>())
         };
-        let by_face = matches!(table, 6 | 7);
         // 5.3.1: Sp the smallest rectangle holding the fire-open areas
         // of a group, Spo by 4.2.2, po the share, d off the table
-        let combined = |group: &[usize]| -> Option<Group> {
+        let combined = |group: &[usize], table: u32| -> Option<Group> {
+            let by_face = matches!(table, 6 | 7);
             let mut r = [
                 f64::INFINITY,
                 f64::NEG_INFINITY,
@@ -920,66 +925,87 @@ impl Ctx<'_> {
             })
         };
         let all_of: Vec<usize> = (0..parts.len()).collect();
-        let Some(whole) = combined(&all_of) else {
-            return vec![];
-        };
-        // 3.2.4 (Z3): with po under the limit, d for each fully open
-        // area off table 4; those closer than 0,6 × (d1 + d2) are taken
-        // together by 5.3.1, until no two groups are that close
-        let mut groups = vec![whole];
-        // (5.3.1's way: not for table 6 and 7, which take the zone's
-        // whole face)
-        if let (None, false, Some(limit), Some(k), Some(t4)) = (
-            given,
-            by_face,
-            reader.single_po,
-            reader.single_gap,
-            reader.single,
-        ) {
-            if groups[0].po < limit {
-                let load = pv.unwrap_or(0.0);
-                let singles: Option<Vec<Group>> = all_of
-                    .iter()
-                    .map(|&i| {
-                        let r = parts[i].rect;
-                        let (l, h) = (r[1] - r[0], r[3] - r[2]);
-                        match (parts[i].kind, single(t4, l, h, load)) {
-                            (PartKind::Full, Some(d)) => Some(Group {
-                                members: vec![i],
-                                rect: r,
-                                lu: l,
-                                hu: h,
-                                po: 100.0,
-                                d,
-                                single: true,
-                                pv,
-                            }),
-                            _ => combined(&[i]),
+        // the groups of the plane by `table`
+        let groups_by = |table: u32| -> Vec<Group> {
+            let Some(whole) = combined(&all_of, table) else {
+                return vec![];
+            };
+            // 3.2.4 (Z3): with po under the limit, d for each fully open
+            // area off table 4; those closer than 0,6 × (d1 + d2) are taken
+            // together by 5.3.1, until no two groups are that close
+            let mut groups = vec![whole];
+            // (5.3.1's way: not for table 6 and 7, which take the zone's
+            // whole face)
+            if let (None, false, Some(limit), Some(k), Some(t4)) = (
+                given,
+                matches!(table, 6 | 7),
+                reader.single_po,
+                reader.single_gap,
+                reader.single,
+            ) {
+                if groups[0].po < limit {
+                    let load = pv.unwrap_or(0.0);
+                    let singles: Option<Vec<Group>> = all_of
+                        .iter()
+                        .map(|&i| {
+                            let r = parts[i].rect;
+                            let (l, h) = (r[1] - r[0], r[3] - r[2]);
+                            match (parts[i].kind, single(t4, l, h, load)) {
+                                (PartKind::Full, Some(d)) => Some(Group {
+                                    members: vec![i],
+                                    rect: r,
+                                    lu: l,
+                                    hu: h,
+                                    po: 100.0,
+                                    d,
+                                    single: true,
+                                    pv,
+                                }),
+                                _ => combined(&[i], table),
+                            }
+                        })
+                        .collect();
+                    if let Some(mut gs) = singles {
+                        loop {
+                            let pair = (0..gs.len()).find_map(|i| {
+                                (i + 1..gs.len())
+                                    .find(|&j| {
+                                        gap(&gs[i].rect, &gs[j].rect) < k * (gs[i].d + gs[j].d)
+                                    })
+                                    .map(|j| (i, j))
+                            });
+                            let Some((i, j)) = pair else {
+                                break;
+                            };
+                            let b = gs.remove(j);
+                            let mut m = gs[i].members.clone();
+                            m.extend(b.members);
+                            match combined(&m, table) {
+                                Some(g) => gs[i] = g,
+                                None => break,
+                            }
                         }
-                    })
-                    .collect();
-                if let Some(mut gs) = singles {
-                    loop {
-                        let pair = (0..gs.len()).find_map(|i| {
-                            (i + 1..gs.len())
-                                .find(|&j| gap(&gs[i].rect, &gs[j].rect) < k * (gs[i].d + gs[j].d))
-                                .map(|j| (i, j))
-                        });
-                        let Some((i, j)) = pair else {
-                            break;
-                        };
-                        let b = gs.remove(j);
-                        let mut m = gs[i].members.clone();
-                        m.extend(b.members);
-                        match combined(&m) {
-                            Some(g) => gs[i] = g,
-                            None => break,
-                        }
+                        groups = gs;
                     }
-                    groups = gs;
                 }
             }
-        }
+            groups
+        };
+        // 5.6.1 and 5.6.2: a dwelling by table 6 (7) or by 5.3.1; both
+        // worked out, the one whose space reaches less is used and the
+        // other's d kept to show (George 2026-12-04)
+        let reach = |gs: &[Group]| gs.iter().map(|g| g.d).fold(0.0, f64::max);
+        let (table, groups, other) = if matches!(table, 6 | 7) && given.is_none() {
+            let (a, b) = (groups_by(table), groups_by(3));
+            match (a.is_empty(), b.is_empty()) {
+                (false, false) if reach(&b) < reach(&a) => (3, b, Some((table, reach(&a)))),
+                (false, false) => (table, a, Some((3, reach(&b)))),
+                (true, false) => (3, b, None),
+                _ => (table, a, None),
+            }
+        } else {
+            (table, groups_by(table), None)
+        };
         let base = p0.origin + p0.outward * top;
         let mut out = vec![];
         for g in groups {
@@ -1021,6 +1047,8 @@ impl Ctx<'_> {
                     po: g.po,
                     pv: (table == 3 || g.single).then_some(g.pv).flatten(),
                     zone: p0.zone.clone(),
+                    table: if g.single { 4 } else { table },
+                    other,
                 });
             }
         }
@@ -1663,16 +1691,24 @@ mod tests {
         // table 6 for a dwelling, the storeys' factor on it
         with_tables(&mut m, &TABLES.replace("table\t3", "table\t6"));
         let dw = spaces(&m, None, None);
-        assert!(dw.iter().all(|p| p.pv.is_none() && p.d > 0.0));
+        // table 6 needs no pv, 5.3.1 reads it
+        assert!(dw
+            .iter()
+            .all(|p| p.d > 0.0 && (p.table == 6) == p.pv.is_none()));
         // audit 2026-12-04: table 6 is read by the length of the fire
         // zone and the share of its face, not by the rectangle round the
         // openings: lu is the face's, wider than its openings, and po
         // the share of the whole face
-        for (p, q) in dw.iter().zip(&all) {
+        for (p, q) in dw.iter().zip(&all).filter(|(p, _)| p.table == 6) {
             assert!(p.lu >= q.lu - 1e-9, "{} {}", p.lu, q.lu);
             assert!(p.po <= q.po + 1e-9, "{} {}", p.po, q.po);
         }
-        assert!(dw.iter().zip(&all).any(|(p, q)| p.po < q.po - 1.0));
+        // 5.6.1: table 6 or 5.3.1, the nearer used and the other kept
+        for p in &dw {
+            let (t, other) = p.other.expect("both ways worked out");
+            assert!(p.d <= other + 1e-9, "{p:?}");
+            assert!(matches!((p.table, t), (6, 3) | (3 | 4, 6)), "{p:?}");
+        }
     }
 
     /// 3.2.4: openings far apart for their own distances get a space
