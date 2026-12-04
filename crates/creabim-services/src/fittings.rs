@@ -842,6 +842,31 @@ mod tests {
     }
 
     #[test]
+    fn a_wavin_kg_sewer_takes_wavins_fittings_by_code() {
+        // George 2026-12-04: "používam Wavin"; codes from Wavin's KG
+        // catalogue pp. 181-185
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f.len(), f[0].code.as_str()), (1, "SF720200W"), "{f:?}");
+        assert_eq!(f[0].label, "Wavin KG Redukcia KGR d160/110");
+        let m = model(&[
+            ("K", "KG", 100.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [2.0, 2.0, -1.0]),
+        ]);
+        assert_eq!(derive(&m)[0].code, "SF650400W");
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 150.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [3.0, 1.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f[0].code.as_str(), f[0].angle), ("SF662000W", Some(45.0)));
+    }
+
+    #[test]
     fn the_service_pipe_meets_the_house_pipe_by_two_adaptors() {
         // PE 100 D32 in from the meter shaft, HERZ PipeFix 32 x 3 on
         let m = model(&[

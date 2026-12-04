@@ -1940,7 +1940,7 @@ mod tool_tests {
     fn a_drain_falls_along_its_run_and_goes_on_from_its_end() {
         let mut d = PipeDraft::default();
         assert!(action(&mut d, "pipe", "K"));
-        assert_eq!((d.pipe_type.as_str(), d.nominal_mm), ("PPHT", 100.0));
+        assert_eq!((d.pipe_type.as_str(), d.nominal_mm), ("WSI", 100.0));
         let l = ElementId::new();
         let p = d.pipe(l, DVec2::ZERO, DVec2::new(5.0, 0.0));
         assert!((p.start.z + 0.25).abs() < 1e-9 && (p.end.z + 0.35).abs() < 1e-9);
