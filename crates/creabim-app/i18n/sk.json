@@ -9525,6 +9525,7 @@
  "The first pipe is gone.": "Prvé potrubie už neexistuje.",
  "Click on a pipe.": "Kliknite na potrubie.",
  "Both pipes must be in the same storey.": "Obe potrubia musia byť v tom istom podlaží.",
+ "The pipes are of different systems: only pipes of one system join (the circulation onto the hot water).": "Potrubia sú rôznych systémov: spájajú sa len potrubia jedného systému (cirkulácia na teplú vodu).",
  "They are joined already.": "Už sú spojené.",
  "Joined: the pipes run side by side, so a pipe now joins their nearest ends.": "Spojené: potrubia idú rovnobežne, preto ich najbližšie konce spojilo nové potrubie.",
  "That would leave the second pipe with no length.": "Druhé potrubie by nemalo žiadnu dĺžku.",

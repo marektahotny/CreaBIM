@@ -91,7 +91,13 @@ pub fn pipe_under(
         let s = ((p - a).dot(run) / run.length_squared()).clamp(0.0, 1.0);
         let d = (a + run * s).distance(p);
         let reach = REACH.max(q.outer_mm / 2000.0 + 0.05);
-        if d > reach || best.as_ref().is_some_and(|b| b.0 <= d) {
+        if d > reach {
+            continue;
+        }
+        // a pipe of the system in the bar before another one of the
+        // trade by it (George 2026-12-04: sewer beside water)
+        let d = if q.system == draft.system { d } else { d + 1.0 };
+        if best.as_ref().is_some_and(|b| b.0 <= d) {
             continue;
         }
         best = Some((d, e.clone(), q.start + (q.end - q.start) * s, s));
@@ -294,6 +300,11 @@ pub fn join(
     if pa.level != pb.level {
         return Err("Both pipes must be in the same storey.");
     }
+    // one system's pipes only, or the circulation onto the hot water: a
+    // sewer pipe never meets a water pipe (George 2026-12-04)
+    if !crate::pipesui::may_join(&pa.system, &pb.system) {
+        return Err("The pipes are of different systems: only pipes of one system join (the circulation onto the hot water).");
+    }
     let (a0, a1) = (pa.start.truncate(), pa.end.truncate());
     let (b0, b1) = (pb.start.truncate(), pb.end.truncate());
     let Some(hit) = creabim_geom::annotation::line_intersection(a0, a1, b0, b1) else {
@@ -433,6 +444,28 @@ mod tests {
             .any(|p| p.start.truncate().distance(p.end.truncate()) < 1e-9
                 && (p.start.z - 0.99).abs() < 1e-9
                 && (p.end.z - 0.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_sewer_pipe_never_joins_a_water_pipe() {
+        let (mut doc, level) = setup();
+        let main = add(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 0.0, 0.5),
+            DVec3::new(4.0, 0.0, 0.5),
+        );
+        let branch = add(
+            &mut doc,
+            level,
+            DVec3::new(2.0, 1.0, 1.0),
+            DVec3::new(2.0, 3.0, 1.0),
+        );
+        let mut b = doc.model().get(branch).unwrap().clone();
+        if let ElementKind::Pipe(p) = &mut b.kind {
+            p.system = "K".into();
+        }
+        assert!(join(doc.model(), main, &b, DVec2::new(2.0, 2.5)).is_err());
     }
 
     #[test]

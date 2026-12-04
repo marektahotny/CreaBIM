@@ -1119,18 +1119,19 @@ pub fn pipe_node_picking(
     }
 }
 
-/// The pipe a run started at `p` goes on from: one of the system set
-/// first, else one of another system of the same trade. Never another
-/// trade's: a water run begun by a heating pipe hidden in the plumbing
-/// plan turned into heating and vanished from that plan (George
-/// 2026-11-30).
+/// The pipe a run started at `p` goes on from: one of the system set,
+/// else (the circulation) one of the system it joins, where it starts
+/// with a tee. Never one of another system: the run keeps the system in
+/// the bar. A water run begun by a heating pipe turned into heating
+/// (George 2026-11-30), a sewer stack begun by a water riser into water
+/// (George 2026-12-04: "pri kreslení kanalizácie nemôže prepnúť na
+/// vodu").
 fn start_node(
     model: &creabim_core::Model,
     level: ElementId,
     p: DVec2,
     draft: &PipeDraft,
 ) -> Option<PipeNode> {
-    let trade = |kind: SystemKind| creabim_core::viewmodes::Trade::of_system(kind);
     pipe_node_picking(
         model,
         level,
@@ -1140,11 +1141,16 @@ fn start_node(
         draft.riser_pick,
     )
     .or_else(|| {
-        pipe_node_picking(model, level, p, draft.height, None, draft.riser_pick).filter(|n| {
-            creabim_core::mep::system(&n.system)
-                .is_some_and(|s| trade(s.kind) == trade(draft.kind()))
+        joins_onto(&draft.system).and_then(|o| {
+            pipe_node_picking(model, level, p, draft.height, Some(o), draft.riser_pick)
         })
     })
+}
+
+/// May a run of `system` meet a pipe of `other` at a fitting: its own,
+/// or the one it joins (the circulation the hot water)?
+pub fn may_join(system: &str, other: &str) -> bool {
+    system == other || joins_onto(system) == Some(other) || joins_onto(other) == Some(system)
 }
 
 /// The system a run of `system` may also end on, besides its own: the
@@ -1265,7 +1271,10 @@ pub fn hover_text(
     let num = |v: f64| crate::i18n::num(v, 3);
     // a fixture's or device's connection right under the pointer: its
     // medium, size and height, the height the pipe ends or starts at
-    let conn = connector_at(model, level, p, drawing.then_some(draft.system.as_str()))
+    // only the run's own system's: a click takes no other (George
+    // 2026-12-04)
+    let conn = connector_at(model, level, p, Some(draft.system.as_str()))
+        .filter(|c| c.kind.code() == draft.system)
         .filter(|c| c.at.truncate().distance(p) <= CONNECTOR_REACH);
     if let Some(c) = conn {
         let dn = if c.dn > 0.0 {
@@ -1280,8 +1289,7 @@ pub fn hover_text(
             num(c.at.z)
         ));
     }
-    let system = drawing.then_some(draft.system.as_str());
-    let st = stack_at(model, level, p, system)?;
+    let st = stack_at(model, level, p, Some(draft.system.as_str()))?;
     let (lo, hi) = (st.lo, st.hi);
     let z = if drawing { draft.z_now() } else { draft.height };
     let (h, tee) = draft.riser_pick.height(lo, hi, z);
@@ -1311,11 +1319,17 @@ pub fn split_at(
     mut tx: Transaction,
     level: ElementId,
     at: DVec3,
+    system: &str,
 ) -> Transaction {
     for e in model.iter() {
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
+        // only a pipe the run may join: a sewer pipe begun on a water
+        // pipe's line is not teed into it (George 2026-12-04)
+        if !may_join(system, &q.system) {
+            continue;
+        }
         // the underfloor heating's own pipes are its design's: never cut
         // (George 2026-12-02: a cut piece lost its design mark, stayed
         // when the design laid the pipe anew, and the heating calc
@@ -1438,24 +1452,16 @@ pub fn click(
             // nearer the click (George 2026-12-02: his circulation's end
             // lies 4 cm from a basin's hot water outlet; going on from it
             // drew hot water)
-            let own = start_node(doc.model(), level, p, draft).filter(|n| n.system == draft.system);
+            // and only an outlet of the run's own system: the system in
+            // the bar never changes by a click (George 2026-12-04: a sewer
+            // run begun by a basin's water outlet turned into water)
             let conn = conn.filter(|c| {
-                (c.at.truncate().distance(p) <= CONNECTOR_REACH
-                    || start_node(doc.model(), level, p, draft).is_none())
+                c.kind.code() == draft.system
+                    && (c.at.truncate().distance(p) <= CONNECTOR_REACH
+                        || start_node(doc.model(), level, p, draft).is_none())
                     && !picked_riser(doc.model(), level, p, draft)
-                    && (c.kind.code() == draft.system
-                        || own.as_ref().is_none_or(|n| {
-                            n.at.truncate().distance(p) > c.at.truncate().distance(p)
-                        }))
             });
             if let Some(c) = conn {
-                if let Some(def) = creabim_core::mep::system(c.kind.code()) {
-                    if draft.system != def.code {
-                        let pick = draft.riser_pick;
-                        *draft = PipeDraft::for_system(def);
-                        draft.riser_pick = pick;
-                    }
-                }
                 draft.last_z = Some(c.at.z);
                 // the pipe as big as the fixture's connection
                 if c.dn > 0.0 {
@@ -1463,16 +1469,12 @@ pub fn click(
                 }
                 p = c.at.truncate();
             } else if let Some(n) = start_node(doc.model(), level, p, draft) {
-                // going on from a pipe: as it is, at its height
-                if draft.system != n.system {
-                    if let Some(def) = creabim_core::mep::system(&n.system) {
-                        let pick = draft.riser_pick;
-                        *draft = PipeDraft::for_system(def);
-                        draft.riser_pick = pick;
-                    }
+                // going on from a pipe of its own system: as it is, at
+                // its height (from the one it joins only at its height)
+                if n.system == draft.system {
+                    draft.pipe_type = n.pipe_type.clone();
+                    draft.nominal_mm = n.nominal_mm;
                 }
-                draft.pipe_type = n.pipe_type.clone();
-                draft.nominal_mm = n.nominal_mm;
                 draft.last_z = Some(n.at.z);
                 // from a terminal's duct end: on at the height set
                 draft.height_set = draft.is_air() && terminal_end(doc.model(), n.at);
@@ -1557,9 +1559,9 @@ pub fn click(
             let pipe = draft.pipe(level, a, b);
             // started or ended on the middle of a pipe: that pipe is
             // split there, so the branch meets it at a fitting
-            tx = split_at(doc.model(), tx, level, pipe.start);
+            tx = split_at(doc.model(), tx, level, pipe.start, &draft.system);
             if let Some(at) = join {
-                tx = split_at(doc.model(), tx, level, at);
+                tx = split_at(doc.model(), tx, level, at, &draft.system);
             }
             let end = pipe.end;
             let (t, id) = insert(tx, pipe);
@@ -2047,9 +2049,12 @@ mod tool_tests {
         assert!(pipe_node_at(doc.model(), level, DVec2::new(3.0, 1.5), 0.0, None).is_none());
         assert!(pipe_node_at(doc.model(), level, DVec2::new(3.0, 1.0), 0.0, Some("TV")).is_none());
 
-        // another system and height in the bar; started on the pipe, the
-        // run takes the pipe's system, size and height
-        assert!(action(&mut state.members.pipe, "pipe", "TV"));
+        // another system in the bar: started or ended on the water pipe,
+        // a sewer run stays sewer, its own size and height, joins nothing
+        // and cuts nothing (George 2026-12-04)
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        let k = state.members.pipe.clone();
+        let count = doc.model().len();
         click(
             &mut doc,
             level,
@@ -2061,11 +2066,30 @@ mod tool_tests {
         let d = &state.members.pipe;
         assert_eq!(
             (d.system.as_str(), d.nominal_mm, d.z_now()),
-            ("SV", 32.0, 2.5)
+            ("K", k.nominal_mm, k.height)
         );
-        assert_eq!(state.pending, Some(DVec2::new(5.0, 1.0)));
+        assert_eq!(state.pending, Some(DVec2::new(5.03, 1.02)));
         click(&mut doc, level, DVec2::new(5.0, 3.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(3.0, 1.03), &mut state, &mut sel).unwrap();
+        assert!(
+            state.pending.is_some(),
+            "not joined to the water: the run goes on"
+        );
         state.cancel();
+        assert_eq!(
+            doc.model().len(),
+            count + 2,
+            "two sewer pipes, the water pipe not split"
+        );
+        let water: Vec<(f64, f64)> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "SV" => Some((p.start.x, p.end.x)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(water, vec![(1.0, 5.0)]);
 
         // a low run ended on the high pipe rises to it there, and ends
         assert!(action(&mut state.members.pipe, "pipe", "SV"));
