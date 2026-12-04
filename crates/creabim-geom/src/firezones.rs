@@ -476,13 +476,13 @@ pub const FIRST_STOREY_DROP: f64 = 1.5;
 
 /// The fire storeys bottom up, the highest ground beside the building
 /// and which of them is the first above ground.
-fn fire_storeys(
-    model: &Model,
-) -> (
+type FireStoreys = (
     Vec<(ElementId, String, creabim_core::Level)>,
     Option<f64>,
     Option<usize>,
-) {
+);
+
+fn fire_storeys(model: &Model) -> FireStoreys {
     // a storey is a level with rooms (a foundations level has walls but
     // is no storey); a model with no rooms yet counts its walls' levels
     let rooms = model
