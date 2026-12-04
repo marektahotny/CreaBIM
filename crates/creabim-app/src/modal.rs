@@ -34,6 +34,67 @@ pub struct LiveEdit {
     applied: bool,
     /// Nothing else follows: a wall end dragged free of its joins.
     free: bool,
+    /// Only a preview while it follows the pointer: the model is left as
+    /// it is (nothing else is redrawn or recounted) until [`LiveEdit::settle`]
+    /// commits it once, at the click or the release (George 2026-12-04:
+    /// inserting a point, offsetting an edge was slow on a full project).
+    deferred: bool,
+    /// What the deferred edit would commit, the last good one.
+    pending: Option<Transaction>,
+}
+
+thread_local! {
+    /// The elements a deferred [`LiveEdit`] shows: drawn as an outline in
+    /// every pane in place of a model change.
+    static PREVIEW: std::cell::RefCell<Vec<Element>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The deferred edit's version of element `id`, while one is followed.
+pub fn preview_of(id: ElementId) -> Option<Element> {
+    PREVIEW.with(|p| p.borrow().iter().find(|e| e.id == id).cloned())
+}
+
+/// The elements a deferred edit shows now (none when there is none).
+pub fn previewed() -> Vec<Element> {
+    PREVIEW.with(|p| p.borrow().clone())
+}
+
+fn set_preview(v: Vec<Element>) {
+    PREVIEW.with(|p| *p.borrow_mut() = v);
+}
+
+/// The outlines of the elements a deferred edit shows, in the accent
+/// colour: the light preview drawn while a point or an edge is dragged.
+pub fn draw_preview(
+    painter: &egui::Painter,
+    model: &creabim_core::Model,
+    project: &dyn Fn(DVec3) -> Option<Pos2>,
+) {
+    let stroke = Stroke::new(1.8, crate::theme::interaction());
+    for e in previewed() {
+        for r in crate::editmode::rings(model, &e) {
+            let pts: Option<Vec<Pos2>> = r.corners.iter().map(|p| project(*p)).collect();
+            let Some(pts) = pts else { continue };
+            if pts.len() < 2 {
+                continue;
+            }
+            if r.closed {
+                painter.add(egui::Shape::closed_line(pts, stroke));
+            } else {
+                painter.add(egui::Shape::line(pts, stroke));
+            }
+        }
+    }
+}
+
+/// Whether every one of `elements` has an outline to show as a preview
+/// (a slab's, a roof's, a shaft's...): only then can an edit of them be
+/// deferred.
+pub fn can_preview(model: &creabim_core::Model, elements: &[Element]) -> bool {
+    !elements.is_empty()
+        && elements
+            .iter()
+            .all(|e| !crate::editmode::rings(model, e).is_empty())
 }
 
 impl LiveEdit {
@@ -43,7 +104,16 @@ impl LiveEdit {
             label: label.into(),
             applied: false,
             free: false,
+            deferred: false,
+            pending: None,
         }
+    }
+
+    /// With `deferred`, the edit is only previewed while it follows the
+    /// pointer and committed once by [`LiveEdit::settle`].
+    pub fn deferred(mut self, deferred: bool) -> Self {
+        self.deferred = deferred;
+        self
     }
 
     /// With `free`, nothing joined to the edited elements follows them.
@@ -83,6 +153,20 @@ impl LiveEdit {
         if tx.ops.is_empty() {
             return Ok(());
         }
+        if self.deferred {
+            set_preview(
+                tx.ops
+                    .iter()
+                    .filter_map(|o| match o {
+                        creabim_core::Op::Replace { after, .. } => Some(after.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+            self.pending = Some(tx);
+            self.applied = true;
+            return Ok(());
+        }
         doc.commit(tx)?;
         self.applied = true;
         Ok(())
@@ -90,14 +174,37 @@ impl LiveEdit {
 
     /// Put everything back as it was.
     pub fn cancel(&mut self, doc: &mut Document) {
-        if self.applied && doc.undo_label() == Some(self.label.as_str()) {
+        if self.pending.take().is_some() {
+            set_preview(Vec::new());
+        } else if self.applied && doc.undo_label() == Some(self.label.as_str()) {
             doc.discard_last();
         }
         self.applied = false;
     }
 
+    /// Commit what a deferred edit previewed, as one undo step (nothing to
+    /// do for one that changed the model as it went).
+    pub fn settle(&mut self, doc: &mut Document) -> Result<(), ModelError> {
+        let Some(tx) = self.pending.take() else {
+            return Ok(());
+        };
+        set_preview(Vec::new());
+        let done = doc.commit(tx);
+        self.applied = done.is_ok();
+        done
+    }
+
     pub fn applied(&self) -> bool {
         self.applied
+    }
+}
+
+impl Drop for LiveEdit {
+    /// A deferred edit dropped unsettled was never made: its preview goes.
+    fn drop(&mut self) {
+        if self.pending.is_some() {
+            set_preview(Vec::new());
+        }
     }
 }
 
@@ -779,13 +886,14 @@ impl Modal {
             format!("{} elements", kept.len())
         };
         let individual = pivot == Pivot::Individual && kept.len() > 1;
+        let kept: Vec<Element> = kept.into_iter().map(|k| k.0).collect();
+        // an outline offset in place is only previewed while it follows
+        // the pointer, committed at the click (George 2026-12-04)
+        let deferred = mode == Mode::Offset && can_preview(model, &kept);
         let mut m = blank(
             center,
             own,
-            LiveEdit::new(
-                format!("{} {what}", mode.verb()),
-                kept.into_iter().map(|k| k.0).collect(),
-            ),
+            LiveEdit::new(format!("{} {what}", mode.verb()), kept).deferred(deferred),
         );
         m.individual = individual;
         m.skipped = skipped;
@@ -948,7 +1056,7 @@ impl Modal {
         let ev = Events::read(ctx, pointer, click, right, &mut before);
         self.ctrl_before = before;
         let out = self.step(doc, &ev, map);
-        self.draw(painter, map);
+        self.draw(painter, map, doc.model());
         out
     }
 
@@ -958,6 +1066,17 @@ impl Modal {
     /// is taken away instead (MU24).
     pub fn step(&mut self, doc: &mut Document, ev: &Events, map: &PaneMap) -> Outcome {
         let out = self.step_inner(doc, ev, map);
+        // a previewed edit is made now, once, as one undo step
+        let out = match out {
+            Outcome::Done(s) => match self.edit.settle(doc) {
+                Ok(()) => Outcome::Done(s),
+                Err(e) => {
+                    self.cancel(doc);
+                    Outcome::Cancelled(format!("Can't do that: {e}"))
+                }
+            },
+            o => o,
+        };
         if let Outcome::Done(_) = &out {
             if self.duplicated
                 && self.mode == Mode::Move
@@ -2304,7 +2423,10 @@ impl Modal {
             _ => "Move the new corner of",
         };
         self.mode = Mode::Grip;
-        self.edit = LiveEdit::new(format!("{what} {name}"), originals);
+        // only previewed while it follows the pointer, committed at the
+        // click: nothing else is redrawn until then (George 2026-12-04)
+        let deferred = can_preview(model, &originals);
+        self.edit = LiveEdit::new(format!("{what} {name}"), originals).deferred(deferred);
         self.copy = false;
         self.copies = None;
         self.base = Some(h.at);
@@ -2420,10 +2542,10 @@ impl Modal {
         ))
     }
 
-    fn draw(&self, painter: &egui::Painter, map: &PaneMap) {
+    fn draw(&self, painter: &egui::Painter, map: &PaneMap, model: &creabim_core::Model) {
         let accent = crate::theme::interaction();
         if self.uses_points() {
-            return self.draw_points(painter, map);
+            return self.draw_points(painter, map, model);
         }
         let Some(ps) = (map.project)(self.pivot) else {
             return;
@@ -2450,7 +2572,7 @@ impl Modal {
 
     /// The base point, the rubber band to where it goes, and the snap
     /// marker under the pointer.
-    fn draw_points(&self, painter: &egui::Painter, map: &PaneMap) {
+    fn draw_points(&self, painter: &egui::Painter, map: &PaneMap, model: &creabim_core::Model) {
         let accent = crate::theme::interaction();
         let stroke = Stroke::new(1.5, accent);
         let marker = |s: Snap, from: Option<Pos2>| {
@@ -2497,6 +2619,8 @@ impl Modal {
                 }
             }
             Stage::Follow => {
+                // a deferred edit's outline, where it goes
+                draw_preview(painter, model, map.project);
                 let to = self.target.and_then(|t| (map.project)(t));
                 if let (Mode::Mirror, Some(b), Some(t)) = (self.mode, self.base, self.target) {
                     // the mirror line, drawn on well past both points
@@ -2997,6 +3121,66 @@ mod tests {
         });
         let moved = slab(&doc, id).boundary[1];
         assert!(moved.distance(c + out * 0.5) < 1e-6, "{moved:?} from {c:?}");
+    }
+
+    #[test]
+    fn an_offset_edge_is_only_previewed_until_the_click_then_one_undo_step() {
+        use crate::handles::{HandleKind, Ring};
+        let mut doc = Document::from_model(sample_house());
+        let (id, s0) = first_slab(&doc);
+        let (mid, _, out) = edge_out(&s0, 0);
+        let rev = doc.model().revision();
+        let steps = doc.undo_steps().len();
+        let mut m = tool(&doc, Mode::Grip, id)
+            .with_grip(
+                &doc,
+                HandleKind::Edge {
+                    ring: Ring::Outline,
+                    i: 0,
+                },
+            )
+            .unwrap();
+        for k in 1..=5 {
+            let p = mid + out * (0.4 * k as f64);
+            with_map(&[], |map| {
+                m.step(&mut doc, &pointer(at(p.x, p.y)), map);
+            });
+            // the model stays as it was: nothing else is redrawn
+            assert_eq!(doc.model().revision(), rev, "frame {k}");
+            let shown = preview_of(id).expect("a preview while it follows");
+            let ElementKind::Slab(s) = shown.kind else {
+                panic!()
+            };
+            assert!(s.area() > s0.area(), "the preview grows");
+        }
+        let p = mid + out * 2.0;
+        with_map(&[], |map| {
+            assert!(matches!(
+                m.step(&mut doc, &click(at(p.x, p.y)), map),
+                Outcome::Done(_)
+            ));
+        });
+        assert!(preview_of(id).is_none(), "the preview goes at the click");
+        assert_eq!(doc.undo_steps().len(), steps + 1, "one undo step");
+        assert!(slab(&doc, id).area() > s0.area());
+        doc.undo();
+        assert_eq!(slab(&doc, id), s0);
+        // Esc: nothing made, nothing left to show
+        let mut m = tool(&doc, Mode::Grip, id)
+            .with_grip(
+                &doc,
+                HandleKind::Edge {
+                    ring: Ring::Outline,
+                    i: 0,
+                },
+            )
+            .unwrap();
+        with_map(&[], |map| {
+            m.step(&mut doc, &pointer(at(p.x, p.y)), map);
+        });
+        m.cancel(&mut doc);
+        assert!(preview_of(id).is_none());
+        assert_eq!(slab(&doc, id), s0);
     }
 
     #[test]
