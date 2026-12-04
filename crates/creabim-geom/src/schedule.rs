@@ -380,6 +380,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::KariList {
         return crate::framing::kari_schedule(model);
     }
+    if category == ScheduleCategory::LoadList {
+        return crate::statics::load_schedule(model);
+    }
     if category == ScheduleCategory::FireZones {
         return crate::firezones::schedule(model);
     }
@@ -808,6 +811,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::TimberList
         | ScheduleCategory::SteelList
         | ScheduleCategory::KariList
+        | ScheduleCategory::LoadList
         | ScheduleCategory::FloorBuildUps
         | ScheduleCategory::VentilationHrv
         | ScheduleCategory::HeaterList

@@ -154,6 +154,8 @@ pub(crate) mod shell;
 mod sitesymbolsui;
 #[path = "soakawayui.rs"]
 mod soakawayui;
+#[path = "staticsui.rs"]
+mod staticsui;
 #[path = "stormfireui.rs"]
 mod stormfireui;
 #[path = "stylesui.rs"]
@@ -430,6 +432,11 @@ pub struct CreaBimApp {
     drafting: drafting::DraftingUi,
     /// Orbit about the selection rather than the middle of the view.
     orbit_selection: bool,
+    /// What the 3D view turns about during this drag: the model's surface
+    /// under the pointer where the drag began (George 2026-12-03: "v 3D je
+    /// niekedy problém sa hýbať"), not the middle of the view, which after
+    /// panning and zooming can lie far off in empty space.
+    orbit_pivot: Option<GVec3>,
     /// Where the 3D view was drawn last frame, for its navigation buttons.
     rect_3d: Option<Rect>,
     /// Where the 2D pane was drawn last frame, and whether the pointer was
@@ -518,6 +525,7 @@ pub struct CreaBimApp {
     radiators: Option<creabim_services::radiators::Settings>,
     /// The expansion vessel window, while it is open.
     exp_vessel: Option<creabim_services::expvessel::Settings>,
+    statics: Option<staticsui::StaticsState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -778,6 +786,7 @@ impl CreaBimApp {
             parked: None,
             radiators: None,
             exp_vessel: None,
+            statics: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -817,6 +826,7 @@ impl CreaBimApp {
             cloud_load: None,
             drafting: Default::default(),
             orbit_selection: true,
+            orbit_pivot: None,
             rect_3d: None,
             rect_2d: None,
             last_in_2d: false,
@@ -1471,8 +1481,24 @@ impl CreaBimApp {
         // what is selected is the centre the view turns about
         match self.selection_bounds().filter(|_| self.orbit_selection) {
             Some((lo, hi)) => self.camera.orbit_around((lo + hi) / 2.0, d),
-            None => self.camera.orbit(d),
+            // else about the surface the drag began on
+            None => match self.orbit_pivot {
+                Some(p) => self.camera.orbit_around(p, d),
+                None => self.camera.orbit(d),
+            },
         }
+    }
+
+    /// Where a ray through `p` (a point of the 3D view drawn in `rect`)
+    /// meets the model first.
+    fn surface_at(&self, p: egui::Pos2, rect: Rect) -> Option<GVec3> {
+        let ndc = GVec2::new(
+            (p.x - rect.left()) / rect.width().max(1.0) * 2.0 - 1.0,
+            1.0 - (p.y - rect.top()) / rect.height().max(1.0) * 2.0,
+        );
+        let aspect = rect.width() / rect.height().max(1.0);
+        let (o, d) = self.camera.ray(ndc, aspect);
+        pick::pick(&self.scene, o, d).map(|h| o + d * h.t)
     }
 
     /// Frame all in one pane only: the drawing (Home over it) or the 3D
@@ -3594,6 +3620,15 @@ impl CreaBimApp {
             return;
         };
         let modal_here = self.plan.modal.as_ref().is_some_and(|m| m.pane.is_none());
+        // a drag turns the view about the surface it began on, which shows
+        // as a dot while it turns
+        if response.drag_started() {
+            self.orbit_pivot = response
+                .interact_pointer_pos()
+                .and_then(|p| self.surface_at(p, rect));
+        } else if !response.dragged() {
+            self.orbit_pivot = None;
+        }
         if self.cube.step(&mut self.camera, ui.input(|i| i.time)) {
             ui.ctx().request_repaint();
         }
@@ -3634,7 +3669,17 @@ impl CreaBimApp {
                             Some((lo, hi)) => {
                                 self.camera.zoom_about(scroll / 50.0, (lo + hi) / 2.0)
                             }
-                            None => self.camera.zoom_at(scroll / 50.0, ndc, aspect),
+                            None => {
+                                // the wheel goes toward the surface under
+                                // the pointer at a pace by how far it is,
+                                // not by how far the middle of the view
+                                // happens to be (the same picture: the eye
+                                // and the way it looks stay)
+                                if let Some(hit) = self.surface_at(p, rect) {
+                                    self.camera.rest_on(hit);
+                                }
+                                self.camera.zoom_at(scroll / 50.0, ndc, aspect)
+                            }
                         }
                     }
                     None => self.camera.zoom(scroll / 50.0),
@@ -3732,6 +3777,15 @@ impl CreaBimApp {
         self.hover_3d(ui, &response, &painter, &project, &ray, modal_here);
         drop(_pp);
         self.view_cube(ui, rect);
+        // the point the view turns about, while it turns
+        if let Some(at) = self
+            .orbit_pivot
+            .filter(|_| response.dragged())
+            .and_then(|p| project(p.as_dvec3()))
+        {
+            let accent = crate::theme::Palette::of(ui.ctx()).accent;
+            painter.circle(at, 4.5, accent, egui::Stroke::new(1.5, Color32::WHITE));
+        }
 
         // the Move and Rotate tools, or a keyboard move, rotate or scale,
         // running here
@@ -11189,6 +11243,15 @@ crate::props::row(ui, "File names", |ui| {
                         label = "Separation distances (PNP)"
                     }
                     if matches!(v.kind, ViewKind::Plan { .. })
+                        && crate::props::switch(ui, &mut v.load_areas, "Load areas (statics)")
+                            .on_hover_text(crate::i18n::t(
+                                "Draw which part of each slab and roof goes to which load-bearing wall or beam, with its area",
+                            ))
+                            .changed()
+                    {
+                        label = "Load areas (statics)"
+                    }
+                    if matches!(v.kind, ViewKind::Plan { .. })
                         && crate::props::switch(ui, &mut v.ceiling_plan, "Reflected ceiling plan")
                             .on_hover_text(crate::i18n::t("Draw the ceilings and what hangs from them, not the floor and furniture"))
                             .changed()
@@ -15013,6 +15076,7 @@ impl eframe::App for CreaBimApp {
         self.ufh_edge_window(&ctx);
         self.radiators_window(&ctx);
         self.exp_vessel_window(&ctx);
+        self.statics_window(&ctx);
         self.cooling_window(&ctx);
         self.air_balance_window(&ctx);
         self.ducts_window(&ctx);

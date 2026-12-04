@@ -1721,6 +1721,11 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             v.scale / 1000.0,
         ));
     }
+    // the statics' load areas, and the share of each support
+    if let (true, creabim_core::ViewKind::Plan { level, .. }) = (v.load_areas, kind) {
+        d.items
+            .extend(crate::statics::plan_items(full, *level, v.scale / 1000.0));
+    }
     d.items.extend(crate::annotate::annotations(model, view, v));
     if !hidden.is_empty() {
         // a dimension to a penetration's centre is kept on its pipe, which

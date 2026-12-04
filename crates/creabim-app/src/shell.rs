@@ -197,60 +197,6 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
     }
 }
 
-fn tool_group(t: Tool) -> u8 {
-    match t {
-        Tool::Select | Tool::Align | Tool::Measure => 0,
-        Tool::Wall
-        | Tool::Door
-        | Tool::Window
-        | Tool::Opening
-        | Tool::Niche
-        | Tool::Slab
-        | Tool::Shaft
-        | Tool::Mass
-        | Tool::Column
-        | Tool::Beam
-        | Tool::Roof
-        | Tool::Stair
-        | Tool::Railing
-        | Tool::Footing
-        | Tool::Gutter
-        | Tool::Downpipe
-        | Tool::Capping
-        | Tool::ChimneyFlashing
-        | Tool::RoofOutlet
-        | Tool::Object
-        | Tool::Extrusion
-        | Tool::Sweep
-        | Tool::Void
-        | Tool::Chimney
-        | Tool::Room
-        | Tool::RoomSeparator
-        | Tool::Tiling
-        | Tool::Ceiling => 1,
-        Tool::Terrain | Tool::Paving | Tool::Planting => 5,
-        Tool::Pipe | Tool::UfhZone => 6,
-        Tool::Section | Tool::Elevation | Tool::Callout => 2,
-        Tool::Dimension
-        | Tool::Tag
-        | Tool::Angle
-        | Tool::Radius
-        | Tool::Diameter
-        | Tool::ArcLength
-        | Tool::Note
-        | Tool::PipeSizes
-        | Tool::Text
-        | Tool::Detail
-        | Tool::Line
-        | Tool::Polyline
-        | Tool::Arc
-        | Tool::Curve
-        | Tool::Slope
-        | Tool::SpotLevel => 3,
-        Tool::Sketch | Tool::Guide | Tool::Grid | Tool::Level => 4,
-    }
-}
-
 pub(super) fn icon_name(i: Icon) -> &'static str {
     match i {
         Icon::Storey => "layers-3",
@@ -340,6 +286,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::TimberList => "timber-list",
         ScheduleCategory::SteelList => "steel-list",
         ScheduleCategory::KariList => "steel-list",
+        ScheduleCategory::LoadList => "statics-loads",
         ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
@@ -648,39 +595,145 @@ impl CreaBimApp {
             "menu:Help" => self.help_menu(),
             "menu:Create" => self.create_menu(),
             "tab:schedules" => schedule_items(),
+            // the site's maps, its placing and its rainwater, each behind
+            // one icon (George 2026-12-03)
+            "tab:site.maps" => vec![
+                Item::new("map:open", "Map site (Map Downloader)")
+                    .icon("globe")
+                    .hint("The map site in a window (Pilon Map Downloader): pick the area, and the cadastre, orthophoto and terrain come into the plan, the project placed in S-JTSK"),
+                Item::new("map:zip", "Map package")
+                    .icon("map")
+                    .hint("A ZIP from Pilon Map Downloader: the cadastre and site plan, the orthophoto under it, the terrain, and where the project lies in S-JTSK and above sea level"),
+                Item::new("terrain:points", "Terrain from points")
+                    .icon("mountain")
+                    .hint("A terrain through surveyed points (XYZ, TXT, PTS, CSV; S-JTSK too): its outline round them, each a spot height"),
+            ],
+            "tab:site.place" => vec![
+                Item::new("site:place", "Place the building")
+                    .icon("place-building")
+                    .hint("Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn"),
+                Item::new("site:exact", "Place the building exactly")
+                    .icon("place-exact")
+                    .hint("Sets the building on the plot by typed distances: from the side boundary its side runs along, and from the rear boundary (askew too) at the nearest corner. The map moves under the building; the building and the floor plans stay as drawn"),
+                Item::Separator,
+                Item::new("site:reset", "Reset the coordinates")
+                    .icon("coords-reset")
+                    .hint("Puts the map back where it came down: every drawing in S-JTSK straight on its own coordinates, the project's S-JTSK origin at ±0,000, the orthophoto, terrain and what was drawn on the map with them. The building stays; Ctrl+Z undoes it"),
+            ],
+            "tab:site.rain" => vec![
+                Item::new("site:soakaway", "Soakaway")
+                    .icon("droplets")
+                    .hint("A rainwater soakaway of DRENBLOK blocks in 1 to 5 layers with its filter shaft and overflow, sized after DWA-A 138 from the connected area, the ground's permeability and the rain series"),
+                Item::new("site:retention", "Retention tank")
+                    .icon("retention-tank")
+                    .hint("A rainwater retention tank of DRENBLOK blocks wrapped in foil (EKODREN RN), its filter shaft ahead and a throttled outlet to the recipient, sized after DWA-A 117 from the connected area, the allowed outflow and the rain series; with its parts list"),
+            ],
+            // TZB: each system's drawing and sizing behind its icon
+            "tab:zti.water" => vec![
+                Item::new("pipe:SV", "Cold water pipe")
+                    .icon("pipe-cold")
+                    .hint("The Pipe tool in cold water"),
+                Item::new("pipe:TV", "Hot water pipe")
+                    .icon("pipe-hot")
+                    .hint("The Pipe tool in hot water"),
+                Item::new("pipe:C", "Circulation pipe")
+                    .icon("pipe-circ")
+                    .hint("The Pipe tool in hot water circulation"),
+                Item::Separator,
+                Item::new("calc:water", "Calculate water supply")
+                    .icon("calc-water")
+                    .hint("Size the cold and hot water pipes drawn to the fixtures (STN EN 806-3) and check the pressure"),
+                Item::new("calc:circulation", "Calculate circulation")
+                    .icon("calc-circulation")
+                    .hint("Size the hot water circulation from the heat its loops keep up (7 W/m in risers, 10 W/m along), find the pump and what each loop's balancing valve takes (STN EN 806-2)"),
+                Item::Separator,
+                Item::new("discipline:water", "Standards").icon("book-open"),
+            ],
+            "tab:zti.drain" => vec![
+                Item::new("pipe:K", "Drain pipe")
+                    .icon("pipe-fall")
+                    .hint("The Pipe tool in foul drainage: PP-HT DN 100 falling 2 %"),
+                Item::new("calc:drain", "Calculate drainage")
+                    .icon("calc-drain")
+                    .hint("Size the waste pipes and stacks from the fixtures on them: Qww = K·√ΣDU, horizontal pipes half full on their fall, stacks by their capacity (STN EN 12056-2)"),
+                Item::Separator,
+                Item::new("pipe:D", "Rainwater pipe")
+                    .icon("rain-pipe")
+                    .hint("The Pipe tool in rainwater drainage: PP-HT DN 100 falling 1 %"),
+                Item::new("calc:storm", "Calculate storm water")
+                    .icon("calc-storm")
+                    .hint("Size the rainwater stacks and drains from the roof drains on them and their areas (STN EN 12056-3)"),
+                Item::Separator,
+                Item::new("discipline:drainage", "Standards").icon("book-open"),
+            ],
+            "tab:zti.fire" => vec![
+                Item::new("pipe:PV", "Fire water pipe")
+                    .icon("fire-hose")
+                    .hint("The Pipe tool in the fire main to the hose systems"),
+                Item::new("calc:fire", "Calculate fire main")
+                    .icon("calc-fire")
+                    .hint("Size the fire main for the two worst hose systems at once and find the pressure needed at the inlet (STN 92 0400)"),
+            ],
+            "tab:zti.gas" => vec![
+                Item::new("pipe:ZP", "Gas pipe")
+                    .icon("pipe-gas")
+                    .hint("The Pipe tool in natural gas: HERZ GASPRESS at 2.4 m"),
+                Item::new("calc:gas", "Calculate gas")
+                    .icon("calc-gas")
+                    .hint("Size the gas pipes from the appliances on them: reduced flow, 100 Pa to the farthest appliance, the meter and the cabinet (TPP 704 01)"),
+                Item::Separator,
+                Item::new("bill:PLY", "Bill of materials gas")
+                    .icon("bill")
+                    .hint("The gas's bill of materials to price it: gas pipes by type and size, their fittings, valves and the gas appliances (a gas boiler is the heating's)"),
+                Item::new("discipline:gas", "Standards").icon("book-open"),
+            ],
+            "tab:zti.fixtures" => vec![
+                Item::new("catalogue.cat:bathroom", "Sanitary fixtures")
+                    .icon("washbasin")
+                    .hint("Basins, WCs, baths and showers from the catalogue"),
+                Item::new("catalogue.cat:plumbing", "Plumbing fixtures")
+                    .icon("waves")
+                    .hint("Floor drains, taps and water heaters from the catalogue"),
+                Item::Separator,
+                Item::new("calc:fixtures", "Legend of fixtures")
+                    .icon("legend")
+                    .hint("The sanitary fixtures placed, each type with its mark, trap and connection, as the legend of a plumbing drawing"),
+            ],
+            "tab:heating.panels" => vec![
+                Item::new("discipline:heating.wall", "Wall heating")
+                    .icon("columns-3")
+                    .hint("Wall heating panels: the standards (STN EN 1264) and the tools coming"),
+                Item::new("discipline:heating.ceiling", "Ceiling heating")
+                    .icon("rows-3")
+                    .hint("Ceiling heating and cooling panels: the standards (STN EN 1264) and the tools coming"),
+            ],
             // each heating system's tools behind its icon (George 2026-11-28)
             "tab:heating.radiators" => vec![
                 Item::new("pipe:UKP", "Heating pipe")
-                    .icon("pipe")
+                    .icon("pipe-heat")
                     .hint("The Pipe tool in heating supply; the return is in the bar's systems"),
                 Item::new("calc:heating", "Calculate heating pipes")
                     .icon("calc-heating")
                     .hint("Size the supply and return to the radiators, find the critical circuit and the pump, and preset the HERZ valves (TS-98-V, STRÖMAX) to balance the circuits"),
-                Item::new("valves:auto", "Propose valves")
-                    .icon("wrench")
-                    .hint("Radiator valves, shut-offs and a strainer, air vents at the high points and drain cocks at the low points of the heating and cooling pipes (STN EN 12828)"),
                 Item::new("calc:herzdp", "HERZ differential pressure regulator")
                     .icon("circle-dot-dashed")
                     .hint("A HERZ 4002, 4007 or F 4007 regulator for a circuit's flow and loss: its setting, the STRÖMAX partner valve and the pump's head, as HERZ's design tool works them out"),
                 Item::Separator,
                 Item::new("calc:radiators", "Size radiators")
-                    .icon("table-2")
+                    .icon("radiator-size")
                     .hint("Radiators for every room from its heat loss, less what its underfloor heating gives: type, length, output and flow (STN EN 442)"),
-                Item::new("catalogue.cat:hvac", "Radiators and boilers")
-                    .icon("thermometer")
-                    .hint("Radiators, boilers and other heating fixtures from the catalogue"),
                 Item::Separator,
                 Item::new("discipline:heating.radiators", "Standards").icon("book-open"),
             ],
             "tab:heating.source" => vec![
                 Item::new("heat:source", "Heat source")
-                    .icon("flame")
+                    .icon("heat-source")
                     .hint("A hot water cylinder, a gas condensing boiler or a heat pump from the range: sized by the heat load, a heat pump by its bivalence point, then placed"),
                 Item::new("calc:expvessel", "Expansion vessel")
-                    .icon("gauge")
+                    .icon("expansion-vessel")
                     .hint("The water in the heating (loops, pipes, radiators, heat source) and the membrane expansion vessel it needs, the heat source's built-in vessel checked (STN EN 12828, Annex D)"),
                 Item::new("pipe:CH", "Refrigerant set between heat pump units")
-                    .icon("pipe")
+                    .icon("refrigerant")
                     .hint("One run from the outdoor unit's refrigerant outlet to the indoor unit's: the liquid and gas copper pipes with their insulation and the communication cable, sized by the units; it rises and drops as the Pipe tool's height says, a ring where it does"),
             ],
             "tab:heating.floor" => {
@@ -690,7 +743,7 @@ impl CreaBimApp {
                 use crate::roomtool::UfhZone;
                 vec![
                     Item::new("calc:floorheat", "Design underfloor heating")
-                        .icon("spline")
+                        .icon("ufh")
                         .hint("Give rooms their underfloor loops from their heat loss: spacing, loops of 100 m at most, flows and what to set at the manifold (STN EN 1264)"),
                     Item::Separator,
                     Item::new("ufh:edge", "Edge zone")
@@ -706,7 +759,6 @@ impl CreaBimApp {
                         .hint("Draw a hole in a room's underfloor heating, as a polygon or a rectangle: the system board, but no pipe")
                         .checked(zone(UfhZone::Hole)),
                     Item::Separator,
-                    Item::new("heat:bill", "Bill of materials").icon("sheet"),
                     Item::new("discipline:heating.floor", "Standards").icon("book-open"),
                 ]
             }
@@ -770,6 +822,22 @@ impl CreaBimApp {
                 Item::new("masonry:check", "Check wall lengths").icon("problem"),
                 Item::new("masonry:fill", "RC columns into the long walls").icon("columns-3"),
             ],
+            "tab:statics" => vec![
+                Item::new("statics:loads", "Loads and take-down…")
+                    .icon("statics-loads")
+                    .hint("Snow, the imposed load of the rooms, the self-weight of the build-ups, and the loads on each wall, lintel, beam and footing"),
+                Item::new("statics:checks", "Checks of the members…")
+                    .icon("problem")
+                    .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
+                Item::Separator,
+                Item::new("statics:params", "Norm values of the statics…")
+                    .icon("book-open")
+                    .hint("STN EN 1990, 1991, 338, 1995, 1992: the tables the statics reads, empty until filled in from the standards"),
+                Item::new("statics:areas", "Load areas in the plan")
+                    .icon("layout-grid")
+                    .hint("Draw in the open plan which part of each slab and roof goes to which wall or beam (or hide it)"),
+                Item::new("new.schedule:37", "List of loads").icon("table-2"),
+            ],
             "tab:timber" | "tab:steel" => {
                 use creabim_core::framing::Role;
                 let roles: &[Role] = if key == "tab:timber" {
@@ -805,6 +873,22 @@ impl CreaBimApp {
                 );
                 v
             }
+            // the model's checks, one place (George 2026-12-03)
+            "tab:checks" => vec![
+                Item::new("check.doorways", "Check doorways")
+                    .icon("door-open")
+                    .hint("List and select the furniture and fixtures standing in a doorway, a window or a door's swing"),
+                Item::new("check.layers", "Check layer joins")
+                    .icon("layers")
+                    .hint("List and select the walls with a layer held back from a join (a gap) or run on into the wall it meets (an overlap)"),
+                Item::Separator,
+                Item::new("cleanup.stacked", "Copies on originals")
+                    .icon("stacked-copies")
+                    .hint("Find and remove elements sitting exactly on a copy of themselves (left by a Duplicate that never moved)"),
+                Item::new("cleanup.overlap", "Overlapping walls")
+                    .icon("walls-overlap")
+                    .hint("Find walls running along each other and overlapping: the plan merges them, but in 3D they stay two solids. Merge keeps one wall covering both"),
+            ],
             "tab:ifc" => vec![
                 Item::new("open", "Open an IFC file…").icon("folder-open"),
                 Item::Separator,
@@ -1383,87 +1467,29 @@ impl CreaBimApp {
 
     /// Everything that can be placed or made, by kind, as in the tool
     /// palette, with the views and sheets the File menu can also make.
+    /// What the tool tabs don't hold: each tool and command is on one
+    /// tab only, so this menu no longer lists them again (George
+    /// 2026-12-03: "nechcem nikde zdvojené nástroje"); the command palette
+    /// finds any of them by name.
     fn create_menu(&self) -> Vec<Item> {
-        let mut items = vec![];
-        for (group, title) in [
-            (1, "Building elements"),
-            (2, "Views"),
-            (5, "Site"),
-            (3, "Annotation"),
-            (4, "Sketching"),
-        ] {
-            items.push(Item::Header(title.into()));
-            for (i, t) in Tool::ALL.iter().enumerate() {
-                if tool_group(*t) == group {
-                    items.push(
-                        Item::new(format!("tool:{i}"), t.label())
-                            .icon(tool_icon(*t))
-                            .hint(t.hint()),
-                    );
-                }
-            }
-            if group == 1 {
-                items.push(
-                    Item::new("tool.curtain", "Curtain wall")
-                        .icon("curtain-wall")
-                        .hint("The Wall tool drawing a curtain wall type: mullions and glass on a grid"),
-                );
-                items.push(
-                    Item::new("tool.screen", "Screen wall")
-                        .icon("screen-wall")
-                        .hint("The Wall tool drawing a screen wall type: breeze blocks, louvres or a lattice"),
-                );
-                items.push(
-                    Item::new("catalogue", "Catalogue…")
-                        .icon("sofa")
-                        .hint("Furniture and fixtures to place: bathroom, kitchen, living, dining, bedroom and office, and your own from Blender, FreeCAD or glTF"),
-                );
-                items.push(
-                    Item::new("types.browser", "Types…")
-                        .icon("element-types")
-                        .hint(
-                            "Wall, curtain wall, door, window, slab, roof, column, beam and object types",
-                        ),
-                );
-                items.push(
-                    Item::new("rooms.fromnotes", "Rooms from room notes")
-                        .icon("room")
-                        .hint("Turn room labels written as notes (a name over an area) into rooms with tags, wherever walls close them off"),
-                );
-                items.push(
-                    Item::new("check.doorways", "Check doorways")
-                        .icon("door-open")
-                        .hint("List and select the furniture and fixtures standing in a doorway, a window or a door's swing"),
-                );
-                items.push(
-                    Item::new("check.layers", "Check layer joins")
-                        .icon("layers")
-                        .hint("List and select the walls with a layer held back from a join (a gap) or run on into the wall it meets (an overlap)"),
-                );
-                items.push(
-                    Item::new("level.add", "Level above the top one")
-                        .icon("level")
-                        .hint("A new level one storey up, with its floor plan"),
-                );
-                items.push(
-                    Item::new("levels", "Levels…")
-                        .icon("level")
-                        .hint("Add, duplicate, rename, move and delete levels"),
-                );
-            }
-            if group == 5 {
-                items.push(
-                    Item::new("catalogue.entourage", "Cars and people…")
-                        .icon("car")
-                        .hint("Entourage from the catalogue: a car, people, for scale"),
-                );
-            }
-            if group == 2 {
-                items.push(Item::new("new.sheet", "Sheet").icon("file-text"));
-                items.push(Item::sub("Schedule", schedule_items()).icon("table-2"));
-            }
-        }
-        items
+        vec![
+            Item::new("tool.screen", "Screen wall")
+                .icon("screen-wall")
+                .hint("The Wall tool drawing a screen wall type: breeze blocks, louvres or a lattice"),
+            Item::new("rooms.fromnotes", "Rooms from room notes")
+                .icon("room")
+                .hint("Turn room labels written as notes (a name over an area) into rooms with tags, wherever walls close them off"),
+            Item::new("level.add", "Level above the top one")
+                .icon("level")
+                .hint("A new level one storey up, with its floor plan"),
+            Item::new("catalogue.entourage", "Cars and people…")
+                .icon("car")
+                .hint("Entourage from the catalogue: a car, people, for scale"),
+            Item::Separator,
+            Item::new("palette", "Find a tool or command…")
+                .icon("search")
+                .hint("The command palette: type a part of a tool's or command's name"),
+        ]
     }
 
     /// Every action of the menus in one list, with its menu path, for the
@@ -1527,7 +1553,18 @@ impl CreaBimApp {
                         &format!("{name} › {label} › "),
                         &mut out,
                     ),
-                    Entry::Tool(_) | Entry::Sep => {}
+                    // the tools, now only on their tabs (no Create list)
+                    Entry::Tool(t) => {
+                        let i = Tool::ALL.iter().position(|x| *x == t).unwrap_or(0);
+                        flatten(
+                            vec![Item::new(format!("tool:{i}"), t.label())
+                                .icon(tool_icon(t))
+                                .hint(t.hint())],
+                            &format!("{name} › "),
+                            &mut out,
+                        )
+                    }
+                    Entry::Sep => {}
                 }
             }
         }
@@ -1581,10 +1618,10 @@ impl CreaBimApp {
             "buttons": [
                 b("frame", "frame-all", "Frame all (Home)", false),
                 fitsel,
-                b("nav.orbitsel", "rotate-3d", "Orbit around the selection", self.orbit_selection),
+                b("nav.orbitsel", "orbit-selection", "Orbit around the selection", self.orbit_selection),
                 b("nav.zoomin", "zoom-in", "Zoom in", false),
                 b("nav.zoomout", "zoom-out", "Zoom out", false),
-                b("nav.ortho", if self.camera.ortho { "box" } else { "cuboid" },
+                b("nav.ortho", if self.camera.ortho { "axonometric" } else { "cuboid" },
                   if self.camera.ortho { "Orthographic: click for perspective" } else { "Perspective: click for orthographic" },
                   self.camera.ortho),
                 b("ground.grid", "grid-3x3",
@@ -1614,13 +1651,9 @@ impl CreaBimApp {
         let layout = self.area_menu("workspaces").unwrap_or_default();
         let now = ground_spacing(self.shell.settings.ground_grid_spacing);
         let custom = !GROUND_SPACINGS.iter().any(|s| (now - s).abs() < 1e-9);
-        let mut ground = vec![Item::new("ground.grid", "Show the ground grid")
-            .checked(self.shell.settings.ground_grid)
-            .hint(
-                "The grid on the working level (or the workplane), also on the 3D view's buttons",
-            )];
-        ground.push(Item::Separator);
-        ground.push(Item::Header("Spacing".into()));
+        // showing it is the 3D view's own button (no setting twice,
+        // George 2026-12-03); its spacing is set here
+        let mut ground = vec![Item::Header("Spacing".into())];
         ground.extend(GROUND_SPACINGS.iter().enumerate().map(|(i, s)| {
             Item::new(format!("ground.spacing:{i}"), format!("{s} m"))
                 .checked((now - s).abs() < 1e-9)
@@ -1638,19 +1671,6 @@ impl CreaBimApp {
             .checked(custom)
             .hint("Type any spacing, in the project's units"),
         );
-        let mut camera = vec![
-            Item::new("nav.orbitsel", "Orbit around the selection")
-                .checked(self.orbit_selection)
-                .hint(
-                    "Orbiting swings round the selected elements instead of the middle of the view",
-                ),
-            Item::new("nav.ortho", "Orthographic")
-                .checked(self.camera.ortho)
-                .hint("Parallel projection, without perspective"),
-            Item::Separator,
-            Item::Header("Look from".into()),
-        ];
-        camera.extend(self.menu_items("look"));
         let mut themes: Vec<Item> = Theme::ALL
             .into_iter()
             .map(|t| {
@@ -1681,9 +1701,6 @@ impl CreaBimApp {
             place(PlanPlacement::Hidden, 3, "Hidden"),
             Item::sub("Workspace", layout).icon("workspace"),
             Item::new("plan3d", "Show the 2D view in 3D space").checked(self.plan_in_3d),
-            Item::sub("Underlay", self.underlay_items())
-                .icon("layers")
-                .enabled(self.active_plan().is_some()),
             Item::sub(
                 "Turn the view",
                 vec![
@@ -1697,39 +1714,16 @@ impl CreaBimApp {
             )
             .icon("rotate-cw")
             .enabled(self.active_plan().is_some()),
-            Item::new("levels", "Levels…").icon("level").hint(
-                "Add, rename, move and delete levels, and make their floor plans, from any view",
-            ),
             Item::Separator,
+            // the 3D view's own switches (framing, what it shows, X-ray,
+            // how it draws, shadows, the camera, the ground grid) are on
+            // the 3D view itself, once (George 2026-12-03)
             Item::Header("3D view".into()),
-            Item::new("frame", "Frame all")
-                .key("Home")
-                .icon("frame-all"),
-            Item::new("nav.fitsel", "Frame the selection")
-                .key(".")
-                .icon("scan")
-                .enabled(self.selection.is_some()),
-            Item::sub(
-                "3D view visibility",
-                self.visibility_items(super::gridvis::VisTarget::Window3d),
-            )
-            .icon("eye"),
-            Item::new("xray", "X-ray")
-                .key("Alt+Z")
-                .checked(self.shell.settings.xray)
-                .icon("xray")
-                .hint("Walls, slabs, roofs and masses see-through, so beams, columns and what is inside them show"),
-            Item::sub("Render", self.render_items()).icon(self.shell.settings.render_3d.icon()),
-            Item::new("shadows3d", "Shadows")
-                .checked(self.shell.settings.sun.shadows)
-                .icon("sun")
-                .hint("Shadows the sun casts in the 3D view"),
             Item::new("sun3d", "Sun and shadows…")
                 .icon("sun")
                 .hint("The sun's date and time at the project's place, or its direction by hand, and how the shadows look"),
             Item::sub("Crop boxes", self.crop_menu()).icon("crop-box"),
-            Item::sub("Camera", camera).icon("axis-3d"),
-            Item::sub("Ground grid", ground).icon("grid-3x3"),
+            Item::sub("Ground grid spacing", ground).icon("grid-3x3"),
             Item::Separator,
             Item::Header("Every view".into()),
             Item::new("guides.toggle", "Guides")
@@ -1737,13 +1731,6 @@ impl CreaBimApp {
                 .checked(!self.shell.settings.guides_hidden)
                 .icon("slash")
                 .hint("Hide the guides in every view without deleting them, and bring them back"),
-            Item::sub(
-                "2D view visibility",
-                self.vis_target(false)
-                    .map(|t| self.visibility_items(t))
-                    .unwrap_or_default(),
-            )
-            .icon("eye"),
             Item::Separator,
             Item::Header("Interface".into()),
             Item::sub("Theme", themes).icon("palette"),
@@ -2278,14 +2265,14 @@ impl CreaBimApp {
                 self.path = new_path("Furnished house");
                 self.load_model(crate::planview::with_opening_tags(creabim_core::sample::furnished_house()));
                 self.status =
-                    "Loaded the furnished sample house: see Create › Catalogue… to place more."
+                    "Loaded the furnished sample house: the Catalogue on the Architecture tab places more."
                         .into();
             }
             "new.garden" => {
                 self.path = new_path("House in its garden");
                 self.load_model(crate::planview::with_opening_tags(creabim_core::garden::garden_house()));
                 self.status =
-                    "Loaded the garden sample: see Create › Site and Create › Building elements."
+                    "Loaded the garden sample: the site's tools are on the Cadastre tab, the building's on Architecture."
                         .into();
             }
             "new.sample" => {
