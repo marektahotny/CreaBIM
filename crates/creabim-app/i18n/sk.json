@@ -10366,9 +10366,17 @@
  "67° branches": "odbočky 67°",
  "ball branches": "guľové odbočky",
  "Sovent aerators": "tvarovky Sovent",
- "88.5° branches without a swept entry with a WC above two storeys draw the trap seals (Sokol, Peráčková, STU): use 45° branches or 88.5° with a swept entry.": "Odbočky 88,5° bez oblúkovej úpravy s WC vo viac ako dvojpodlažnej budove odsávajú zápachové uzávierky (Sokol, Peráčková, STU): použiť odbočky 45° alebo 88,5° s oblúkovou úpravou.",
  "67° branches draw the trap seals above 2 l/s in the stack (Sokol, Peráčková, STU): only for low buildings.": "Odbočky 67° odsávajú zápachové uzávierky pri prietoku v odpadovom potrubí nad 2 l/s (Sokol, Peráčková, STU): len pre nízke budovy.",
  "Ball branches draw the trap seals at 4 l/s and fill the idle branches below (Sokol, Peráčková, STU): as few as possible.": "Guľové odbočky odsávajú zápachové uzávierky pri 4 l/s a zapĺňajú nižšie nepoužívané pripájacie potrubia (Sokol, Peráčková, STU): čo najmenej.",
  "Sovent: the stack's capacity is its maker's; taken here as square entries.": "Sovent: kapacitu odpadového potrubia udáva výrobca; tu sa berie ako pri odbočkách bez oblúkovej úpravy.",
- "Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s.": "Qww = K·√ΣDU, nie menej ako najväčšie DU predmetu. Ležaté do polovice plnenia (h/d 0,5, kb 1 mm), pripojovacie podľa DN predmetu, odpadové podľa kapacity (podľa zvolenej odbočky bez oblúkovej alebo s oblúkovou úpravou), za WC najmenej DN 100. Žlto: pod minimálnym sklonom alebo pomalšie ako 0,7 m/s."
+ "Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s.": "Qww = K·√ΣDU, nie menej ako najväčšie DU predmetu. Ležaté do polovice plnenia (h/d 0,5, kb 1 mm), pripojovacie podľa DN predmetu, odpadové podľa kapacity (podľa zvolenej odbočky bez oblúkovej alebo s oblúkovou úpravou), za WC najmenej DN 100. Žlto: pod minimálnym sklonom alebo pomalšie ako 0,7 m/s.",
+ "Trap water seal": "Výška vodného uzáveru",
+ "evaporated while unused": "odparí sa počas nepoužívania",
+ "(0.5 mm a day; two weeks 7 mm)": "(0,5 mm za deň; dva týždne 7 mm)",
+ "Negative pressure in the stacks": "Podtlak v odpadových potrubiach",
+ "Height m": "Výška m",
+ "Δpmax / Δpadm Pa": "Δpmax / Δpadm Pa",
+ "Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet.": "Δpmax podľa Dobromyslova, Δpadm = 1,1·ρ·g·(h − h0) zápachovej uzávierky (Sokol, Peráčková 2023). Odpadové potrubie s priamym vetraním to musí splniť od výšky 70 m (červeno), nižšie s veľkým prietokom by malo (žlto); nad 100 m sa pripočítava aj Δpop prisávaného vzduchu: zatiaľ nie.",
+ "88.5° branches without a swept entry for branches of DN 90 and more (a WC) draw the trap seals (Sokol, Peráčková, STU): use 88.5° with a swept entry.": "Odbočky 88,5° bez oblúkovej úpravy pri pripájacom potrubí DN 90 a väčšom (WC) odsávajú zápachové uzávierky (Sokol, Peráčková, STU): použiť 88,5° s oblúkovou úpravou.",
+ "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: pripájacie potrubie sa môže zaplniť a odsať svoje zápachové uzávierky (Sokol, Peráčková 2023): na odpadové potrubie sa neodporúčajú."
 }
