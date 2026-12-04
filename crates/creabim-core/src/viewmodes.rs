@@ -312,7 +312,7 @@ impl Purpose {
 pub fn trade_room_tags(model: &crate::Model) -> Vec<crate::Element> {
     use crate::{ElementKind, ViewKind};
     let plan_of = |v: &View| match v.kind {
-        ViewKind::Plan { level, .. } if v.callout.is_none() && !v.graphics.range.from_above => {
+        ViewKind::Plan { level, .. } if v.callout.is_none() && v.graphics.range.is_storey() => {
             Some(level)
         }
         _ => None,

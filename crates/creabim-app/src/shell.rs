@@ -2117,6 +2117,9 @@ impl CreaBimApp {
                     if *t == Tool::Pipe {
                         self.open_trade_plan();
                     }
+                    if *t == Tool::Terrain && self.plan.parts.terrain_kind > 0 {
+                        self.open_excavation_plan();
+                    }
                     if *t == Tool::Guide && self.shell.settings.guides_hidden {
                         // drawing guides you can't see helps no one
                         self.set_guides_hidden(false);
@@ -2654,7 +2657,16 @@ impl CreaBimApp {
                     self.catalogue.open = true;
                 }
             }
-            "part" => crate::partstool::toggle_option(&mut self.plan, arg),
+            "part" => {
+                crate::partstool::toggle_option(&mut self.plan, arg);
+                // a pit or a platform is drawn in the excavation plan
+                if arg.starts_with("earth.")
+                    && self.plan.tool == Tool::Terrain
+                    && self.plan.parts.terrain_kind > 0
+                {
+                    self.open_excavation_plan();
+                }
+            }
             "reach" => {
                 let level = self.work_level().map(|l| l.0);
                 crate::placement::toggle_option(&mut self.plan, self.doc.model(), level, arg);

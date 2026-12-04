@@ -8895,7 +8895,7 @@ pub fn framing_tags(model: &creabim_core::Model, ids: &[ElementId]) -> Vec<Eleme
             .filter(|v| match &v.kind {
                 ElementKind::View(view) => {
                     matches!(view.kind, ViewKind::Plan { level: l, .. } if l == level)
-                        && !view.graphics.range.from_above
+                        && view.graphics.range.is_storey()
                 }
                 _ => false,
             })

@@ -85,7 +85,7 @@ impl CreaBimApp {
         let plan = model.iter().find_map(|e| match &e.kind {
             ElementKind::View(v)
                 if matches!(v.kind, ViewKind::Plan { level: l, .. } if l == level)
-                    && !v.graphics.range.from_above =>
+                    && v.graphics.range.is_storey() =>
             {
                 Some(e.id)
             }

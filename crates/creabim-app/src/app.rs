@@ -15651,6 +15651,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
             any = true;
         }
     }
+    // every project has its excavation plan, on no sheet (George
+    // 2026-12-04)
+    if let Some((name, v)) = creabim_geom::docset::excavation_view(&model) {
+        tx = tx.insert(Element::new(name, ElementKind::View(v)));
+        any = true;
+    }
     // every project lists its material take-off under Schedules
     let has_takeoff = model.iter().any(|e| {
         matches!(

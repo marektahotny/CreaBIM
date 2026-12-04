@@ -134,6 +134,11 @@ pub struct PlanRange {
     /// without plaster, openings, inner walls, pipes or view marks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub footprint: bool,
+    /// The excavation plan (George 2026-12-04, "pôdorys výkopov"): the
+    /// only plan that draws the earthworks, the building pit and the
+    /// platforms; every other plan leaves them out (sections keep them).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub excavation: bool,
 }
 
 /// A height given by a level and an offset from it, so it moves with the
@@ -162,6 +167,12 @@ impl PlanRange {
     /// networks or site sketches (George).
     pub fn is_site(&self) -> bool {
         self.from_above && self.footprint
+    }
+
+    /// A plan that stands for its storey: not seen from above (roof or
+    /// site plan) and not the excavation plan.
+    pub fn is_storey(&self) -> bool {
+        !self.from_above && !self.excavation
     }
 
     /// Does it reach past its own level (or look from above)?
