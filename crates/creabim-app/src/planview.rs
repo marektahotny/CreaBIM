@@ -6135,7 +6135,14 @@ fn refresh_snaps(
         .is_some_and(|(r, _, _)| *r == revision || dragging);
     if !fresh {
         let _p = crate::app::Perf::new("plan snaps: build");
-        let mut s = Snapper::from_drawing(&plan.items, &[]);
+        // a valve's symbol is no snap: its strokes crowd the fixtures'
+        // connections a pipe is drawn to (George 2026-12-04)
+        let valves: Vec<ElementId> = model
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Valve(_)))
+            .map(|e| e.id)
+            .collect();
+        let mut s = Snapper::from_drawing(&plan.items, &valves);
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
@@ -7102,6 +7109,24 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
                     creabim_geom::looks::PIPE_LINE
                 };
                 r.proj = (pen / w.projection.max(1e-6)) as f32;
+            }
+        }
+        // what sits on a pipe in the pipe's colour (George 2026-12-04)
+        for e in model.iter() {
+            let ElementKind::Valve(x) = &e.kind else {
+                continue;
+            };
+            let Some(p) = x.host(model) else {
+                continue;
+            };
+            let r = out.entry(e.id).or_default();
+            if r.colour.is_none() {
+                let [a, b, d] = creabim_geom::mep::color_in(model, x.pipe, p);
+                r.colour = Some(Color32::from_rgb(
+                    (a * 255.0) as u8,
+                    (b * 255.0) as u8,
+                    (d * 255.0) as u8,
+                ));
             }
         }
         // a trade's own equipment in the medium pen, other objects very
