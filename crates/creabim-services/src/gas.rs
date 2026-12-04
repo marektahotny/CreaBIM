@@ -1,9 +1,13 @@
 //! A gas installation in a building, as PilonDesigner's `FuelGasAnalyzer`
 //! (STN EN 1775, TPP 704 01, TPP 704 03, the SPP-distribúcia technical
 //! conditions): the appliances' flows from their heat input, reduced for
-//! diversity Vr = Σ Kᵢ·Vᵢ (K1 = n^-0,5, K2 = n^-0,15, K3 = n^-0,1,
-//! K4 = 1); Darcy-Weisbach losses at the gas's density at its pressure,
-//! with half again for fittings and valves; the gas's lift or weight in
+//! diversity as George's gas program (ČSN EN 1775, TPG 704 01 Změna Z1):
+//! cooking Vr,A = ΣV_A·k1, k1 = 0,9·n^-0,6; heating Vr,C = ΣV_C·k3,
+//! k3 = 0,95·n^-0,32; together Vcelk = Vr,C + Vr,A·k_komb (1,0 inside one
+//! flat, 0,5 shared distribution); water heaters and other appliances,
+//! which it gives no factor for, count whole; Darcy-Weisbach losses at the gas's density at its pressure,
+//! and each fitting's ξ (the maker's where it gives them, else the
+//! general ones of [`general_zeta`]); the gas's lift or weight in
 //! risers; a low pressure installation may lose 100 Pa from the meter
 //! to the farthest appliance, and gas may run at 10 m/s (20 m/s at
 //! medium pressure). The pipes on the worst appliance's way are enlarged
@@ -52,11 +56,13 @@ impl GasKind {
 
     pub fn props(self) -> GasProps {
         match self {
+            // George's gas program, 2026-12-04: zemný plyn (H) 0,72 kg/m³,
+            // 10 µPa·s, 9,40 kWh/m³
             GasKind::Natural => GasProps {
                 name: "Natural gas",
-                rho_n: 0.73,
-                hi_kwh: 9.5,
-                mu: 1.08e-5,
+                rho_n: 0.72,
+                hi_kwh: 9.4,
+                mu: 1.0e-5,
                 nominal_kpa: 2.0,
                 min_kpa: 1.8,
             },
@@ -141,8 +147,21 @@ pub struct GasSettings {
     pub min_inner_mm: f64,
     /// The most a house regulator set passes, m³/h.
     pub max_house_set_m3h: f64,
-    /// Local losses as a share of friction (TPP 704 01: 50 %).
+    /// Local losses as a share of friction, for the first guess of the
+    /// sizes only: the losses themselves take each fitting's ξ.
     pub local_share: f64,
+    /// 90° elbows are sharp (ξ 1,4), not pressed (0,8).
+    pub elbow_sharp: bool,
+    /// Reducers are sudden (ξ 0,8), not gradual (0,3).
+    pub reducer_sudden: bool,
+    /// The distribution is shared by several flats: cooking joins the
+    /// heating at k_komb 0,5, not 1,0.
+    pub shared: bool,
+    /// The gas's own density (kg/m³), dynamic viscosity (µPa·s) and net
+    /// calorific value (kWh/m³), in place of its kind's.
+    pub rho_n: Option<f64>,
+    pub mu_upas: Option<f64>,
+    pub hi_kwh: Option<f64>,
 }
 
 impl Default for GasSettings {
@@ -169,6 +188,12 @@ impl Default for GasSettings {
             min_inner_mm: 10.0,
             max_house_set_m3h: 25.0,
             local_share: 0.5,
+            elbow_sharp: false,
+            reducer_sudden: false,
+            shared: false,
+            rho_n: None,
+            mu_upas: None,
+            hi_kwh: None,
         }
     }
 }
@@ -188,6 +213,30 @@ impl GasSettings {
             .find(|(n, _)| *n == meter)
             .map_or("G4", |(n, _)| n);
         s
+    }
+
+    /// The gas's properties: its kind's, with the values set in place.
+    pub fn props(&self) -> GasProps {
+        let mut p = self.gas.props();
+        let set = |v: Option<f64>| v.filter(|x| x.is_finite() && *x > 0.0);
+        if let Some(v) = set(self.rho_n) {
+            p.rho_n = v;
+        }
+        if let Some(v) = set(self.mu_upas) {
+            p.mu = v * 1e-6;
+        }
+        if let Some(v) = set(self.hi_kwh) {
+            p.hi_kwh = v;
+        }
+        p
+    }
+    /// k_komb: 0,5 for a shared distribution, 1,0 inside one flat.
+    pub fn k_comb(&self) -> f64 {
+        if self.shared {
+            0.5
+        } else {
+            1.0
+        }
     }
 
     /// The overpressure where the installation starts, kPa.
@@ -223,7 +272,7 @@ impl GasSettings {
     }
     /// The gas at its working pressure and temperature.
     pub fn fluid(&self) -> Fluid {
-        let p = self.gas.props();
+        let p = self.props();
         let rho =
             self.mean_abs_kpa() * 1000.0 * p.molar_mass() / (8.314462 * (self.temp_c + 273.15));
         Fluid {
@@ -239,7 +288,7 @@ impl GasSettings {
     }
     /// An appliance's flow, normal m³/h, of its heat input.
     pub fn flow_for(&self, kw: f64) -> f64 {
-        kw / self.gas.props().hi_kwh
+        kw / self.props().hi_kwh
     }
 }
 
@@ -268,7 +317,7 @@ pub const APPLIANCES: [ApplianceRule; 6] = [
     },
     ApplianceRule {
         name: "Instantaneous water heater",
-        cat: 1,
+        cat: 2,
         kw: 20.0,
         words: &["prietokov", "prutokov", "karma"],
     },
@@ -317,23 +366,28 @@ pub fn match_appliance(name: &str) -> (&'static ApplianceRule, bool) {
         .map_or((&UNKNOWN, false), |r| (r, true))
 }
 
-/// The diversity factor of `n` appliances of category `cat`.
+/// The diversity factor of `n` appliances of group `cat`: 1 cooking
+/// k1 = 0,9·n^-0,6, 3 heating k3 = 0,95·n^-0,32; 2 water heaters and 4
+/// other appliances count whole, George's program giving no factor.
 pub fn k(cat: u8, n: usize) -> f64 {
     if n == 0 {
         return 0.0;
     }
     let n = n as f64;
     match cat {
-        1 => n.powf(-0.5),
-        2 => n.powf(-0.15),
-        3 => n.powf(-0.1),
+        1 => 0.9 * n.powf(-0.6),
+        3 => 0.95 * n.powf(-0.32),
         _ => 1.0,
     }
 }
 
-/// Vr = Σ Kᵢ(nᵢ)·Vᵢ, m³/h, of the counts and flows by category.
-pub fn reduced(n: [usize; 4], v: [f64; 4]) -> f64 {
-    (0..4).map(|i| k(i as u8 + 1, n[i]) * v[i]).sum()
+/// Vcelk = Vr,C + Vr,A·k_komb (+ the groups counted whole), m³/h, of the
+/// counts and flows by group; k_komb only where cooking runs with others.
+pub fn reduced(n: [usize; 4], v: [f64; 4], k_comb: f64) -> f64 {
+    let r: Vec<f64> = (0..4).map(|i| k(i as u8 + 1, n[i]) * v[i]).collect();
+    let others = r[1] + r[2] + r[3];
+    let comb = if others > 0.0 { k_comb } else { 1.0 };
+    others + r[0] * comb
 }
 
 /// Gas meters (STN EN 1359): size, Qmax m³/h.
@@ -423,6 +477,41 @@ pub struct GasResult {
 }
 
 /// The gas installation `code` of the model, calculated.
+/// The general ξ of a gas pipe's fitting where its maker gives none, as
+/// George's gas program (ČSN EN 1775, TPG 704 01, 2026-12-04): elbow 90°
+/// sharp 1,4 / pressed 0,8, elbow 45° pressed 0,4, reducer gradual 0,3 /
+/// sudden 0,8, tee through 0,8, tee branch 1,8; a straight coupling none.
+/// `turn_cos` is the cosine of the way's turn at the fitting.
+pub fn general_zeta(
+    joint: Option<crate::makerzeta::Part>,
+    reduced: bool,
+    turn_cos: f64,
+    s: &GasSettings,
+) -> f64 {
+    use crate::makerzeta::Part;
+    let reducer = if s.reducer_sudden { 0.8 } else { 0.3 };
+    match joint {
+        Some(Part::TeeThrough) => 0.8,
+        Some(Part::TeeBranch) => 1.8,
+        Some(Part::Elbow) => {
+            if s.elbow_sharp {
+                1.4
+            } else {
+                0.8
+            }
+        }
+        _ => {
+            // a turn of about 45° (30° to 60°) is a 45° elbow
+            let bend = if turn_cos < 30f64.to_radians().cos() {
+                0.4
+            } else {
+                0.0
+            };
+            bend + if reduced { reducer } else { 0.0 }
+        }
+    }
+}
+
 pub fn run(model: &Model, code: &str, s: &GasSettings) -> Option<GasResult> {
     let t = tree::build_objects(model, code, creabim_core::fixture::ConnKind::P, false)?;
     Some(calc(&t, s))
@@ -472,7 +561,7 @@ fn calc(t: &Tree, s: &GasSettings) -> GasResult {
                 cn[i] += 1;
                 cv[i] += s.flow_for(apps[h].3);
             }
-            reduced(cn, cv)
+            reduced(cn, cv, s.k_comb())
         })
         .collect();
     let q: Vec<f64> = vr.iter().map(|&v| s.actual_ls(v)).collect();
@@ -589,10 +678,19 @@ fn calc(t: &Tree, s: &GasSettings) -> GasResult {
                     nominal(i),
                     st.parent.map(nominal),
                 );
-                let z = match local {
-                    Some(z) => r * st.length() + z * fluid.rho * v * v / 2.0,
-                    None => r * st.length() * (1.0 + s.local_share),
-                };
+                let z = local.unwrap_or_else(|| {
+                    let turn = st.parent.map_or(1.0, |p| {
+                        let q = &t.stretches[p];
+                        (st.b - st.a)
+                            .normalize_or_zero()
+                            .dot((q.b - q.a).normalize_or_zero())
+                    });
+                    let reduced = st
+                        .parent
+                        .is_some_and(|p| (nominal(p) - nominal(i)).abs() > 0.5);
+                    general_zeta(joints[i], reduced, turn, s)
+                });
+                let z = r * st.length() + z * fluid.rho * v * v / 2.0;
                 (r, v, z)
             })
             .collect()
@@ -734,13 +832,36 @@ mod tests {
     use creabim_core::{Document, Element, ElementKind, Transaction};
     use glam::DVec3;
 
+    /// George's gas program, 2026-12-04: the general ξ of fittings.
+    #[test]
+    fn fittings_take_the_general_zeta() {
+        use crate::makerzeta::Part;
+        let mut s = GasSettings::default();
+        assert_eq!(general_zeta(Some(Part::Elbow), false, 0.0, &s), 0.8);
+        assert_eq!(general_zeta(Some(Part::TeeThrough), false, 1.0, &s), 0.8);
+        assert_eq!(general_zeta(Some(Part::TeeBranch), false, 0.0, &s), 1.8);
+        assert_eq!(general_zeta(None, false, 1.0, &s), 0.0);
+        assert_eq!(general_zeta(None, false, 45f64.to_radians().cos(), &s), 0.4);
+        assert_eq!(general_zeta(Some(Part::Coupling), true, 1.0, &s), 0.3);
+        s.elbow_sharp = true;
+        s.reducer_sudden = true;
+        assert_eq!(general_zeta(Some(Part::Elbow), false, 0.0, &s), 1.4);
+        assert_eq!(general_zeta(None, true, 1.0, &s), 0.8);
+    }
+
     #[test]
     fn diversity_reduces_the_flow_by_category() {
-        // two boilers of 1 m³/h: 2·2^-0,1
-        let vr = reduced([0, 0, 2, 0], [0.0, 0.0, 2.0, 0.0]);
-        assert!((vr - 2.0 * 2f64.powf(-0.1)).abs() < 1e-12);
-        // a cooker alone counts whole
-        assert_eq!(reduced([1, 0, 0, 0], [0.84, 0.0, 0.0, 0.0]), 0.84);
+        // two boilers of 1 m³/h: 2·0,95·2^-0,32
+        let vr = reduced([0, 0, 2, 0], [0.0, 0.0, 2.0, 0.0], 1.0);
+        assert!((vr - 2.0 * 0.95 * 2f64.powf(-0.32)).abs() < 1e-12);
+        // a cooker alone: 0,9 of it, k_komb not taken
+        assert!((reduced([1, 0, 0, 0], [0.84, 0.0, 0.0, 0.0], 0.5) - 0.756).abs() < 1e-12);
+        // a boiler and three cookers in a shared riser
+        let vr = reduced([3, 0, 1, 0], [3.0, 0.0, 2.5, 0.0], 0.5);
+        let want = 2.5 * 0.95 + 3.0 * 0.9 * 3f64.powf(-0.6) * 0.5;
+        assert!((vr - want).abs() < 1e-12, "{vr} {want}");
+        // water heaters and the rest count whole
+        assert_eq!(k(2, 3), 1.0);
         assert_eq!(k(4, 7), 1.0);
         assert_eq!(meter_for(2.6, "G4"), Some(("G4", 6.0)));
         assert_eq!(meter_for(7.0, "G4"), Some(("G6", 10.0)));
@@ -751,9 +872,17 @@ mod tests {
     fn the_gas_is_taken_at_its_pressure() {
         let s = GasSettings::default();
         let f = s.fluid();
-        // natural gas at about 103,4 kPa abs. and 15 °C: ρ ≈ 0,707 kg/m³
-        assert!((f.rho - 0.707).abs() < 0.01, "{}", f.rho);
-        assert!((s.flow_for(25.0) - 25.0 / 9.5).abs() < 1e-12);
+        // natural gas at about 103,4 kPa abs. and 15 °C: ρ ≈ 0,697 kg/m³
+        assert!((f.rho - 0.697).abs() < 0.01, "{}", f.rho);
+        assert!((s.flow_for(25.0) - 25.0 / 9.4).abs() < 1e-12);
+        // the gas's own values in place of its kind's
+        let own = GasSettings {
+            hi_kwh: Some(10.0),
+            mu_upas: Some(11.0),
+            ..s.clone()
+        };
+        assert_eq!(own.flow_for(25.0), 2.5);
+        assert!((own.props().mu - 1.1e-5).abs() < 1e-15);
         assert_eq!(match_appliance("Kondenzačný kotol").0.cat, 3);
         assert_eq!(match_appliance("Plynový sporák").0.cat, 1);
         assert!(!match_appliance("spotrebic").1);
@@ -815,9 +944,11 @@ mod tests {
         let s = GasSettings::default();
         let r = run(doc.model(), "ZP", &s).expect("gas pipes");
         assert_eq!((r.appliances.len(), r.unreached), (2, 0));
-        // 24 kW boiler and an 8 kW cooker: ΣV 32/9,5 m³/h, each alone
-        assert!((r.installed_m3h - 32.0 / 9.5).abs() < 1e-9);
-        assert!((r.vr_m3h - 32.0 / 9.5).abs() < 1e-9, "{}", r.vr_m3h);
+        // 24 kW boiler and an 8 kW cooker: ΣV 32/9,4 m³/h; Vr = 0,95 of
+        // the boiler + 0,9 of the cooker (k_komb 1,0 in a house)
+        assert!((r.installed_m3h - 32.0 / 9.4).abs() < 1e-9);
+        let vr = (0.95 * 24.0 + 0.9 * 8.0) / 9.4;
+        assert!((r.vr_m3h - vr).abs() < 1e-9, "{}", r.vr_m3h);
         assert_eq!(r.meter.map(|m| m.0), Some("G4"));
         assert!(r.loss_pa <= 100.0 + 1e-9, "{r:?}");
         assert!(r.vmax_found <= 10.0);

@@ -121,7 +121,7 @@ pub use element::{
     HeightLimits, HostPoint, Ink, LabelMove, LeafOp, Level, LevelHead, Material, Opening,
     OpeningFrame, OpeningKind, Penetration, ScheduleCategory, SectionJog, SectionLine, Sheet,
     SheetTitle, Sketch, Slab, SlabKind, Source, Tag, Underlay, View, ViewKind, ViewStyle, Viewport,
-    Wall, Workplane,
+    Wall, Workplane, VALVE_MM,
 };
 pub use footing::{Footing, FootingAlign, FootingKind};
 pub use graphics::{LineWeights, PlanGraphics};

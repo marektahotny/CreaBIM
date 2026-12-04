@@ -35,10 +35,14 @@ fn tables_of(model: &creabim_core::Model) -> Vec<creabim_core::fireparams::Param
         .project_info()
         .map(|(_, p)| p.fire_params.as_slice())
         .unwrap_or(&[]);
-    [hpsizing::HP_DESIGN_FACTORS, hpsizing::DHW_CYLINDER_LOSS]
-        .iter()
-        .filter_map(|id| find(own, id).cloned())
-        .collect()
+    [
+        hpsizing::HP_DESIGN_FACTORS,
+        hpsizing::DHW_CYLINDER_LOSS,
+        hpsizing::DHW_PROFILES,
+    ]
+    .iter()
+    .filter_map(|id| find(own, id).cloned())
+    .collect()
 }
 
 fn mass_name(m: Option<Mass>) -> String {
@@ -454,12 +458,58 @@ impl CreaBimApp {
                             ui.add(egui::DragValue::new(&mut i.t_cw).range(5.0..=20.0).speed(0.5).suffix(" °C"));
                             ui.end_row();
                             if i.semi {
+                                ui.label(t("Draw-off profile (STN EN 15450 annex E)"));
+                                let profiles = hpsizing::dhw_profiles(&tables_of(self.doc.model()));
+                                let name = profiles
+                                    .iter()
+                                    .find(|p| p.table == i.profile)
+                                    .map_or_else(|| t("typed by hand"), |p| format!("E.{} {}", p.table, p.name));
+                                egui::ComboBox::from_id_salt("heat.source.profile")
+                                    .width(260.0)
+                                    .selected_text(name)
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(i.profile == 0, t("typed by hand")).clicked() {
+                                            i.profile = 0;
+                                        }
+                                        for p in &profiles {
+                                            if ui
+                                                .selectable_label(
+                                                    i.profile == p.table,
+                                                    format!("E.{} {}", p.table, p.name),
+                                                )
+                                                .clicked()
+                                            {
+                                                hpsizing::take_profile(i, p);
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                let mut typed = false;
                                 ui.label(t("Critical period's hot water Q_DP (at 60 °C)"));
-                                ui.add(egui::DragValue::new(&mut i.q_dp).range(0.0..=200.0).speed(0.05).suffix(" kWh"));
+                                ui.horizontal(|ui| {
+                                    typed |= ui
+                                        .add(egui::DragValue::new(&mut i.q_dp).range(0.0..=200.0).speed(0.05).suffix(" kWh"))
+                                        .changed();
+                                    ui.label(t("in"));
+                                    typed |= ui
+                                        .add(egui::DragValue::new(&mut i.t_dp).range(0.1..=24.0).speed(0.1).suffix(" h"))
+                                        .changed();
+                                });
                                 ui.end_row();
-                                ui.label(t("Critical period t_DP"));
-                                ui.add(egui::DragValue::new(&mut i.t_dp).range(0.1..=24.0).speed(0.1).suffix(" h"));
+                                ui.label(t("Second reference period (0 h = none)"));
+                                ui.horizontal(|ui| {
+                                    typed |= ui
+                                        .add(egui::DragValue::new(&mut i.q_dp2).range(0.0..=200.0).speed(0.05).suffix(" kWh"))
+                                        .changed();
+                                    ui.label(t("in"));
+                                    typed |= ui
+                                        .add(egui::DragValue::new(&mut i.t_dp2).range(0.0..=24.0).speed(0.1).suffix(" h"))
+                                        .changed();
+                                });
                                 ui.end_row();
+                                if typed {
+                                    i.profile = 0;
+                                }
                             } else {
                                 ui.label(t("Hours the heat pump heats the cylinder"));
                                 ui.add(egui::DragValue::new(&mut i.heat_h).range(0.5..=24.0).speed(0.1).suffix(" h"));
@@ -617,7 +667,7 @@ impl CreaBimApp {
                     if i.semi && i.persons > 0.0 && i.q_dp <= 0.0 {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
-                            t("Enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E)."),
+                            t("Pick the draw-off profile or enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E)."),
                         );
                     }
                     if i.persons > 0.0 && i.loss_kwh <= 0.0 {

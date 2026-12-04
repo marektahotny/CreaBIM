@@ -128,6 +128,53 @@ pub struct PresetRow {
     pub note: PresetNote,
 }
 
+/// A balancing valve to put in: HERZ's default for the pipe (STRÖMAX MS
+/// up to DN 20, STRÖMAX 4217 GM above), preset as HERZ's program does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProposedValve {
+    /// The pipe, the place along it, the water against its direction.
+    pub pipe: ElementId,
+    pub t: f64,
+    pub flow_back: bool,
+    pub product: &'static HerzValve,
+    pub dn: u32,
+    pub code: &'static str,
+    pub flow_m3h: f64,
+    /// The loss it should take, kPa, and what it takes at its presetting.
+    pub target_kpa: f64,
+    pub preset: &'static str,
+    pub kv: f64,
+    pub dp_kpa: f64,
+    /// The radiators and manifolds behind it.
+    pub terminals: Vec<ElementId>,
+}
+
+/// Where the terminals that need a balancing valve get it: from each
+/// one's stretch, up the tree while the stretch above serves only
+/// terminals that need one too; each stretch once.
+fn balance_points(
+    parent: &[Option<usize>],
+    below: &[Vec<usize>],
+    starts: &[usize],
+    need: &[bool],
+) -> Vec<usize> {
+    let mut out: Vec<usize> = vec![];
+    for &i in starts {
+        let mut at = i;
+        while let Some(p) = parent[at] {
+            if below[p].iter().all(|&h| need[h]) {
+                at = p;
+            } else {
+                break;
+            }
+        }
+        if !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourcePump {
     pub unit: String,
@@ -141,6 +188,10 @@ pub struct HeatResult {
     pub radiators: Vec<RadiatorResult>,
     pub pipes: Vec<PipeResult>,
     pub presets: Vec<PresetRow>,
+    /// Balancing valves the system needs and has not: where a manifold
+    /// with no presettable valve on its way is left with pressure to
+    /// throttle (a radiator is throttled by its own valve's presetting).
+    pub proposed: Vec<ProposedValve>,
     pub flow_ls: f64,
     pub power_w: f64,
     /// The critical circuit, Pa.
@@ -522,6 +573,119 @@ fn source_pump(model: &Model, flow_ls: f64, need_kpa: f64) -> Option<SourcePump>
     })
 }
 
+/// The balancing valves to put in: for each manifold with no presettable
+/// valve on its way, what is left to throttle (`left`, Pa) is taken by a
+/// balancing valve on its branch, on the return where there is one: as
+/// high up as the branch serves only such manifolds.
+fn propose(
+    model: &Model,
+    rads: &[(ElementId, String, f64)],
+    manifolds: &[ManifoldOnSystem],
+    sides: &[&Side],
+    left: &[f64],
+) -> Vec<ProposedValve> {
+    let presettable = |sd: &Side, h: usize| {
+        let way = sd.way(h);
+        sd.valves.iter().any(|v| {
+            way.contains(&v.stretch) && v.product.is_some_and(|(h, z)| !h.presets_of(z).is_empty())
+        })
+    };
+    let Some(sd) = sides.last().copied() else {
+        return vec![];
+    };
+    let to_root = sides.len() > 1;
+    let n = sd.tree.terminals.len();
+    // what each terminal of the side still has to throttle, Pa
+    let mut need_pa = vec![0.0; n];
+    for (k, r) in rads.iter().enumerate() {
+        let Some(h) = sd.terminal_of(r.0) else {
+            continue;
+        };
+        let manifold = manifolds.iter().any(|m| m.id == r.0);
+        let unvalved = manifold
+            && !sides
+                .iter()
+                .any(|s| s.terminal_of(r.0).is_some_and(|h| presettable(s, h)));
+        if unvalved && left[k] > 1.0 {
+            need_pa[h] = left[k];
+        }
+    }
+    let need: Vec<bool> = need_pa.iter().map(|&p| p > 0.0).collect();
+    let starts: Vec<usize> = (0..n)
+        .filter(|&h| need[h])
+        .filter_map(|h| {
+            sd.tree
+                .stretches
+                .iter()
+                .position(|st| st.terminals.contains(&h))
+        })
+        .collect();
+    let parent: Vec<Option<usize>> = sd.tree.stretches.iter().map(|st| st.parent).collect();
+    let mut out = vec![];
+    for i in balance_points(&parent, &sd.below, &starts, &need) {
+        // a balancing valve already there is preset by the calculation
+        if sd
+            .valves
+            .iter()
+            .any(|v| v.stretch == i && v.product.is_some_and(|(h, _)| h.kind == "vyvazovaci"))
+        {
+            continue;
+        }
+        let st = &sd.tree.stretches[i];
+        let dn = herzvalves::dn_for(st.pipe.outer_mm, st.pipe.inner_mm);
+        let Some(h) = herzvalves::default_for("vyvazovaci", "ukur", dn) else {
+            continue;
+        };
+        let z = h.size_for(dn);
+        let pre = h.presets_of(z);
+        let q = sd.q[i] * 3.6;
+        if q <= 0.0 {
+            continue;
+        }
+        // the least any terminal behind it has left, so none is
+        // throttled more than it should be
+        let behind: Vec<usize> = sd.below[i].clone();
+        let excess = behind
+            .iter()
+            .map(|&h| need_pa[h])
+            .fold(f64::INFINITY, f64::min)
+            / 1000.0;
+        let kv_max = pre.iter().map(|x| x.1).fold(0.0, f64::max);
+        let base = herzvalves::dp_kpa(q, kv_max);
+        let Some(p) = herzvalves::pick(pre, q, base + excess) else {
+            continue;
+        };
+        if p.open {
+            continue;
+        }
+        // 0,3 m in from where the branch leaves the main
+        let len = st.length();
+        let dir = (st.b - st.a).normalize_or_zero();
+        let at = st.a + dir * 0.3_f64.min(len * 0.5);
+        let pp = &st.pipe;
+        let zl = DVec3::Z * model.level(pp.level).map_or(0.0, |l| l.elevation);
+        let (a, b) = (pp.start + zl, pp.end + zl);
+        let ab = b - a;
+        let t = ((at - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        let flow = if to_root { st.a - st.b } else { st.b - st.a };
+        out.push(ProposedValve {
+            pipe: st.id,
+            t,
+            flow_back: flow.dot(ab) < 0.0,
+            product: h,
+            dn: z.dn,
+            code: z.code,
+            flow_m3h: q,
+            target_kpa: base + excess,
+            preset: p.preset,
+            kv: p.kv,
+            dp_kpa: p.dp_kpa,
+            terminals: behind.iter().map(|&h| sd.tree.terminals[h].id).collect(),
+        });
+    }
+    out
+}
+
 fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatResult {
     // a system feeding only underfloor heating manifolds runs at their
     // water (the heat pump to the manifold)
@@ -671,6 +835,10 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
         });
     }
     out.critical_pa = top;
+    let left: Vec<f64> = (0..rads.len())
+        .map(|k| top - (open[k] + applied[k]))
+        .collect();
+    out.proposed = propose(model, &rads, &manifolds, &sides, &left);
     out.pump_kpa = (top / 1000.0 + s.source_kpa) * (1.0 + s.reserve_pct / 100.0);
     out.pump_m = out.pump_kpa * 1000.0 / (mean.rho * hydraulics::G);
     out.pump = crate::circpump::select_for(
@@ -850,6 +1018,32 @@ mod tests {
         );
         assert!(r.pump_kpa > s.source_kpa + s.terminal_kpa);
         assert!(r.pipes.iter().all(|p| !p.too_fast));
+    }
+
+    #[test]
+    fn a_balancing_valve_goes_as_high_as_its_branch_needs_one() {
+        // 0 main ─ 1 riser A (terminals 0, 1 on 2 and 3) ─ 4 riser B (terminal 2)
+        let parent = [None, Some(0), Some(1), Some(1), Some(0)];
+        let below = vec![vec![0, 1, 2], vec![0, 1], vec![0], vec![1], vec![2]];
+        // both on riser A need one: one valve on the riser
+        assert_eq!(
+            balance_points(&parent, &below, &[2, 3], &[true, true, false]),
+            vec![1]
+        );
+        // one of them only: on its own branch
+        assert_eq!(
+            balance_points(&parent, &below, &[2], &[true, false, false]),
+            vec![2]
+        );
+        // all of them: on the main, once
+        assert_eq!(
+            balance_points(&parent, &below, &[2, 3, 4], &[true, true, true]),
+            vec![0]
+        );
+        // a house whose valves' presettings balance it needs none
+        let (doc, _, _) = house();
+        let r = run(doc.model(), &HeatSettings::default()).unwrap();
+        assert!(r.proposed.is_empty(), "{:?}", r.proposed);
     }
 
     #[test]

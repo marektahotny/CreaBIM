@@ -276,7 +276,85 @@ pub fn apply(model: &Model, view: ElementId, v: &View, cut_height: f64, items: &
                 other => items.push(other),
             }
         }
+        // a water meter shaft in a plan: the meter assembly it carries,
+        // in the cold water's colour (George 2026-12-04)
+        if !in_site_plan {
+            items.extend(meter_assembly_plan(model, e, v));
+        }
     }
+}
+
+/// The meter assembly in a water meter shaft as a plan draws it: the
+/// pipe through the shaft and on it the symbols of TP BVS 07/2025
+/// (čl. VI.5, Príloha č. 1, as the shaft's catalogue object builds it):
+/// the inlet shut-off, the strainer, the meter, the outlet shut-off (KFR,
+/// with a check valve and a drain), evenly along the shaft, each as long
+/// as the view's valve symbols but no longer than leaves room between
+/// them.
+pub fn meter_assembly_plan(model: &Model, e: &Element, v: &View) -> Vec<PlanItem> {
+    if !matches!(e.kind, ElementKind::Object(_)) {
+        return vec![];
+    }
+    let is_shaft = creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .is_some_and(|c| c.starts_with(creabim_core::autovalves::METER_SHAFT));
+    if !is_shaft {
+        return vec![];
+    }
+    // the assembly's axis: from the way in to the (first) way out, 0.3 m
+    // outside the walls, 0.1 thick (catalogue::site)
+    let Some(t) = creabim_core::objects::type_of(model, e) else {
+        return vec![];
+    };
+    let local = creabim_core::fixture::part_connectors(t);
+    let world = creabim_core::fixture::connectors(model, e);
+    let (mut a, mut b) = (None, None);
+    for (l, w) in local.iter().zip(&world) {
+        if l.at.x < 0.0 {
+            a = Some(w.at.truncate());
+        } else if b.is_none() {
+            b = Some(w.at.truncate());
+        }
+    }
+    let (Some(a), Some(b)) = (a, b) else {
+        return vec![];
+    };
+    let u = (b - a).normalize_or_zero();
+    let (start, end) = (a + u * 0.4, b - u * 0.4);
+    let world = |x: f64, _: f64| start + u * x;
+    let (x0, x1, y) = (0.0, start.distance(end), 0.0);
+    let kinds = ["uzaver", "filter", "vodomer", "kfr"];
+    let step = (x1 - x0) / kinds.len() as f64;
+    let paper = v.valve_mm.unwrap_or(creabim_core::VALVE_MM) / 2.0 * v.scale / 1000.0;
+    let h = paper.min(step * 0.4);
+    let rgb = creabim_core::mep::system("SV").map(|s| {
+        let c = s.color;
+        [
+            ((c >> 16) & 0xff) as f32 / 255.0,
+            ((c >> 8) & 0xff) as f32 / 255.0,
+            (c & 0xff) as f32 / 255.0,
+        ]
+    });
+    let mut items = vec![PlanItem::Line {
+        id: e.id,
+        pen: crate::plan::Pen::Symbol,
+        a: world(x0, y),
+        b: world(x1, y),
+    }];
+    for (i, k) in kinds.iter().enumerate() {
+        let c = world(x0 + step * (i as f64 + 0.5), y);
+        items.extend(crate::valves::symbol_items(
+            e.id,
+            k,
+            c,
+            u,
+            h,
+            rgb,
+            !v.valve_bare,
+            v.scale / 1000.0,
+        ));
+    }
+    items
 }
 
 /// `pts` cut into dashes `dash` long with `gap` between them, the pattern
