@@ -1216,7 +1216,7 @@ mod tests {
         let spaces = spaces(&m, level);
         let doors = doors(&m, level, &spaces);
         let mut dead_ends = 0;
-        for i in 0..spaces.len() {
+        for (i, s) in spaces.iter().enumerate() {
             let own: Vec<&Door> = doors
                 .iter()
                 .filter(|d| d.sides.contains(&Some(i)))
@@ -1224,7 +1224,7 @@ mod tests {
             if let [d] = own[..] {
                 if d.sides.iter().all(|s| s.is_some()) {
                     dead_ends += 1;
-                    assert!(!on.contains(&d.id), "{:?}", spaces[i].id);
+                    assert!(!on.contains(&d.id), "{:?}", s.id);
                 }
             }
         }
