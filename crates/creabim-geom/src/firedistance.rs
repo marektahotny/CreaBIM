@@ -638,8 +638,7 @@ impl Ctx<'_> {
             .iter()
             .find(|z| !p0.zone.is_empty() && z.code == p0.zone);
         let zone_pv = zone.map(|z| z.pv).or(self.loads.default);
-        let grade = zone_pv
-            .and_then(|pv| crate::firegrade::grade(model, pv, zone.map(|z| z.a)));
+        let grade = zone_pv.and_then(|pv| crate::firegrade::grade(model, pv, zone.map(|z| z.a)));
         // 4.1.2 and 4.1.3 (Z3), STN 92 0201-2 5.4.4 and table 5 note 3):
         // an outer wall short of the fire resistance table 5 items 2/14
         // ask for the zone's grade is wholly open; one that meets it but

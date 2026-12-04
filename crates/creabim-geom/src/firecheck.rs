@@ -218,10 +218,16 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         .unwrap_or_default();
     if system.is_empty() {
         out.push(
-            Finding::new(Step::Setup, Verdict::NeedsInput, tr("Structural system for fire"))
-                .need(tr("choose it in Project information, Fire safety"))
-                .have(tr("not chosen: the calculations take it as non-combustible"))
-                .article("STN 92 0201-2, 2.6"),
+            Finding::new(
+                Step::Setup,
+                Verdict::NeedsInput,
+                tr("Structural system for fire"),
+            )
+            .need(tr("choose it in Project information, Fire safety"))
+            .have(tr(
+                "not chosen: the calculations take it as non-combustible",
+            ))
+            .article("STN 92 0201-2, 2.6"),
         );
     }
     grade_rows(model, s, out);
@@ -264,14 +270,20 @@ fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             tr("given by the designer in the parameter tables:"),
             creabim_core::firecode::roman(g)
         ),
-        (None, 1) => tr("grade I for every zone (dwellings and lodging of group A, single garages of group 1)"),
+        (None, 1) => tr(
+            "grade I for every zone (dwellings and lodging of group A, single garages of group 1)",
+        ),
         (None, 3) => tr("table 3 (dwellings and lodging of group B)"),
         (None, _) => tr("table 2 (non-production buildings)"),
     };
     out.push(
-        Finding::new(Step::Setup, Verdict::Info, tr("How the fire safety grades are found"))
-            .have(how.clone())
-            .article("STN 92 0201-2, 3.3 až 3.5"),
+        Finding::new(
+            Step::Setup,
+            Verdict::Info,
+            tr("How the fire safety grades are found"),
+        )
+        .have(how.clone())
+        .article("STN 92 0201-2, 3.3 až 3.5"),
     );
     let fits = match (given, rule) {
         (Some(_), _) => true,
@@ -1016,9 +1028,9 @@ mod tests {
             ..Default::default()
         });
         let asks = |m: &Model| {
-            rows(m, Step::Setup).iter().any(|f| {
-                f.verdict == Verdict::NeedsInput && f.article == "STN 92 0201-2, 2.6"
-            })
+            rows(m, Step::Setup)
+                .iter()
+                .any(|f| f.verdict == Verdict::NeedsInput && f.article == "STN 92 0201-2, 2.6")
         };
         assert!(asks(&m));
         let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
@@ -1040,11 +1052,13 @@ mod tests {
         info.fire_params = creabim_core::fireparams::parse(
             "#table fire_grade\n#columns key\tvalue\tnote\nrule\t1\t\ngrade\t0\t\n",
         );
-        creabim_core::set_project(&m, info.clone()).apply(&mut m).unwrap();
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
         let mismatch = |m: &Model| {
-            rows(m, Step::Setup)
-                .iter()
-                .any(|f| f.verdict == Verdict::NeedsInput && f.article.starts_with("STN 92 0201-2, 3.3"))
+            rows(m, Step::Setup).iter().any(|f| {
+                f.verdict == Verdict::NeedsInput && f.article.starts_with("STN 92 0201-2, 3.3")
+            })
         };
         assert!(mismatch(&m));
         assert!(rows(&m, Step::Setup)

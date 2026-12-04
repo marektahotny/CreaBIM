@@ -485,10 +485,10 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                         ps_assumed.push((id, parts.assumed.clone()));
                     }
                     fixed_load(model, area, &parts).unwrap_or_else(|| {
-                    if !missing.iter().any(|m| m == FIRE_FIXED_LOAD) {
-                        missing.push(FIRE_FIXED_LOAD.into());
-                    }
-                    0.0
+                        if !missing.iter().any(|m| m == FIRE_FIXED_LOAD) {
+                            missing.push(FIRE_FIXED_LOAD.into());
+                        }
+                        0.0
                     })
                 }
             };
@@ -828,19 +828,23 @@ mod tests {
         tx.apply(&mut m).unwrap();
         let mut info = m.project_info().map(|p| p.1.clone()).unwrap_or_default();
         info.fire_params = fireparams::parse(PARAMS);
-        creabim_core::set_project(&m, info.clone()).apply(&mut m).unwrap();
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
         let z = &zones(&m)[0];
         assert!(z.system_assumed);
-        assert!(schedule(&m).rows[0].cells[8].contains(&creabim_core::words::tr(
-            "structural system not given, taken as non-combustible"
-        )));
+        assert!(
+            schedule(&m).rows[0].cells[8].contains(&creabim_core::words::tr(
+                "structural system not given, taken as non-combustible"
+            ))
+        );
         info.fire_system = "N".into();
         creabim_core::set_project(&m, info).apply(&mut m).unwrap();
         let z2 = &zones(&m)[0];
         assert!(!z2.system_assumed);
         assert_eq!(z2.storeys_max, z.storeys_max);
         // the starter house's storeys: both its rooms' storeys counted
-        assert_eq!(z2.storey_area > 0.0 && z2.storey_area <= z2.area, true);
+        assert!(z2.storey_area > 0.0 && z2.storey_area <= z2.area);
     }
 
     /// Audit 2026-12-04 (STN 92 0201-1, 4.3.1, George's screenshot):
