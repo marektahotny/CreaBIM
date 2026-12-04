@@ -584,7 +584,9 @@ impl CreaBimApp {
                             ui.visuals().warn_fg_color,
                             t("Pick the building's mass (STN EN 15450 tab. 4): until then f_HL = 1,00."),
                         );
-                    } else if hpsizing::f_hl_of(&tables_of(self.doc.model()), i.mass.unwrap()).is_none() {
+                    } else if i
+                        .mass
+                        .is_some_and(|m| hpsizing::f_hl_of(&tables_of(self.doc.model()), m).is_none()) {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
                             t("Table 4 of STN EN 15450 is not loaded (parameter tables): f_HL = 1,00."),
