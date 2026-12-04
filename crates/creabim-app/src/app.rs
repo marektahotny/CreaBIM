@@ -13324,7 +13324,7 @@ crate::props::row(ui, "File names", |ui| {
             })
         });
         if let Some(m) = multi.take() {
-            ui.add(egui::Label::new(egui::RichText::new(m).weak().small()).truncate())
+            ui.add(egui::Label::new(egui::RichText::new(crate::i18n::tr(&m)).weak().small()).truncate())
                 .on_hover_text(crate::i18n::t("G, R, S, Shift+D, Delete, Ctrl+C and H act on all of them. Below is the last one picked; Shift+click picks another."));
         }
         if marksui::markable(&e.kind) {
@@ -14810,7 +14810,7 @@ impl eframe::App for CreaBimApp {
             });
             egui::Panel::bottom("status").show(ui, |ui| {
                 crate::props::flow(ui, |ui| {
-                    ui.label(&self.status);
+                    ui.label(crate::i18n::tr(&self.status));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(crate::i18n::tr(&format!(
                             "{} elements",
