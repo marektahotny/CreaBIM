@@ -1250,15 +1250,16 @@ pub fn air_position_tags(model: &Model) -> Vec<Element> {
     out
 }
 
-/// The labels of a circulation pump `id` on a pipe of `level`: one in
-/// each water plan of that storey (the services plans of no trade or of
-/// plumbing), up and to the right of it, dragged like any tag.
+/// The labels of a pump `id` on a pipe of `level`: one in each plan of
+/// that storey for its `trade` (the services plans of no trade or of
+/// it), up and to the right of it, dragged like any tag.
 pub fn pump_tags(
     model: &Model,
     id: creabim_core::ElementId,
     level: creabim_core::ElementId,
+    trade: creabim_core::viewmodes::Trade,
 ) -> Vec<Element> {
-    use creabim_core::viewmodes::{DisplayMode, Trade};
+    use creabim_core::viewmodes::DisplayMode;
     use creabim_core::{ElementKind, ViewKind};
     let tagged: Vec<creabim_core::ElementId> = model
         .iter()
@@ -1279,7 +1280,7 @@ pub fn pump_tags(
             || v.callout.is_some()
             || v.graphics.range.from_above
             || DisplayMode::of(v) != DisplayMode::Services
-            || v.trade.is_some_and(|t| t != Trade::Plumbing)
+            || v.trade.is_some_and(|t| t != trade)
             || tagged.contains(&ve.id)
         {
             continue;

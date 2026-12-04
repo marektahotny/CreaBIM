@@ -132,16 +132,40 @@ impl CreaBimApp {
             return false;
         }
         // the circulation's pump put in at once, its window open
-        if arg == "circulation-pump" {
-            let calc = NetCalc::circ(self.doc.model());
-            if let NetCalc::Circ(Some(r)) = &calc {
-                if let Some((tx, pump)) = place_pump_tx(self.doc.model(), r) {
+        if arg == "circulation-pump" || arg == "heating-pump" {
+            use crate::pumpui::{place_tx, PumpRole};
+            let calc = if arg == "heating-pump" {
+                NetCalc::heat(
+                    self.doc.model(),
+                    self.saved_settings("heating").unwrap_or_default(),
+                )
+            } else {
+                NetCalc::circ(self.doc.model())
+            };
+            let duty = match &calc {
+                NetCalc::Circ(Some(r)) => {
+                    Some((PumpRole::Circulation, r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                NetCalc::Heat(Some(r), _) => {
+                    Some((PumpRole::Heating, r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                _ => None,
+            };
+            if let Some((role, pump, q, h)) = duty {
+                if let Some((tx, id)) = place_tx(self.doc.model(), role, pump, q, h) {
                     if self.doc.commit(tx).is_ok() {
-                        self.selection.only(pump);
+                        self.selection.only(id);
                     }
                 }
             }
-            self.net_calc = Some(NetCalc::circ(self.doc.model()));
+            self.net_calc = Some(if arg == "heating-pump" {
+                NetCalc::heat(
+                    self.doc.model(),
+                    self.saved_settings("heating").unwrap_or_default(),
+                )
+            } else {
+                NetCalc::circ(self.doc.model())
+            });
             return true;
         }
         self.net_calc = Some(match arg {
@@ -203,7 +227,7 @@ impl CreaBimApp {
             _ => None,
         };
         let mut do_presets = false;
-        let mut place_pump = false;
+        let mut place_pump: Option<crate::pumpui::PumpRole> = None;
         let presets: Vec<(ElementId, &'static str)> = match calc {
             NetCalc::Heat(Some(r), _) => r.presets.iter().map(|p| (p.valve, p.preset)).collect(),
             _ => vec![],
@@ -286,7 +310,7 @@ impl CreaBimApp {
                                 {
                                     do_presets = true;
                                 }
-                                heat_body(ui, model, r, &mut select)
+                                heat_body(ui, model, r, &mut select, &mut place_pump)
                             }
                         }
                     }
@@ -495,16 +519,23 @@ impl CreaBimApp {
             }
             again = true;
         }
-        if place_pump {
-            if let Some(NetCalc::Circ(Some(r))) = &self.net_calc {
-                match place_pump_tx(self.doc.model(), r) {
-                    Some((tx, pump)) => match self.doc.commit(tx) {
-                        Ok(_) => self.selection.only(pump),
+        if let Some(role) = place_pump {
+            let duty = match (&self.net_calc, role) {
+                (Some(NetCalc::Circ(Some(r))), crate::pumpui::PumpRole::Circulation) => {
+                    Some((r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                (Some(NetCalc::Heat(Some(r), _)), crate::pumpui::PumpRole::Heating) => {
+                    Some((r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                _ => None,
+            };
+            if let Some((pump, q, h)) = duty {
+                match crate::pumpui::place_tx(self.doc.model(), role, pump, q, h) {
+                    Some((tx, id)) => match self.doc.commit(tx) {
+                        Ok(_) => self.selection.only(id),
                         Err(e) => self.status = e.to_string(),
                     },
-                    None => {
-                        self.status = t("No circulation pipe to put the pump on: draw the circulation (C) back to the heater.")
-                    }
+                    None => self.status = t("No pipe to put the pump on: draw the pipes from the source (the heater) first."),
                 }
             }
             again = true;
@@ -809,6 +840,7 @@ fn heat_body(
     model: &Model,
     r: &heating::HeatResult,
     select: &mut Option<ElementId>,
+    place: &mut Option<crate::pumpui::PumpRole>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -876,6 +908,28 @@ fn heat_body(
         };
         row(ui, "Pump of the heat source", v);
     }
+    // a pump of its own where the source has none or too weak a one
+    // (George 2026-12-04)
+    let enough = r
+        .source_pump
+        .as_ref()
+        .is_some_and(|p| p.esp_kpa.is_some_and(|e| e >= p.need_kpa));
+    if enough {
+        ui.label(t("The heat source's own pump is enough: no pump of its own is needed (it may still be put in)."));
+    } else if r.source_pump.is_some() {
+        warn(ui, t("The heat source's own pump is too weak: put in a pump behind a hydraulic separator, as its maker connects it."));
+    }
+    crate::pumpui::panel(
+        ui,
+        model,
+        crate::pumpui::PumpRole::Heating,
+        r.pump,
+        creabim_services::circpump::of(creabim_services::circpump::Duty::Heating, None).collect(),
+        r.flow_ls * 3.6,
+        r.pump_m,
+        select,
+        place,
+    );
     // the underfloor heating's manifolds: from its design (George
     // 2026-11-30)
     for m in &r.manifolds {
@@ -1222,155 +1276,12 @@ fn drain_body(
     ui.weak("STN EN 12056-2 · STN 75 6760");
 }
 
-/// The pump for the duty point: the makers' pumps, what head each gives
-/// at Qc, the chosen one, and the button that puts it in.
-fn circ_pump(
-    ui: &mut egui::Ui,
-    model: &Model,
-    r: &circulation::CircResult,
-    select: &mut Option<ElementId>,
-    place: &mut bool,
-) {
-    use creabim_services::circpump;
-    let t = crate::i18n::tr;
-    let num = crate::i18n::num;
-    let q = r.flow_ls * 3.6;
-    let placed = model.iter().find(|e| {
-        matches!(&e.kind, ElementKind::Valve(v) if v.kind == "cerpadlo"
-            && matches!(model.get(v.pipe).map(|p| &p.kind),
-                Some(ElementKind::Pipe(p)) if p.system == "C"))
-    });
-    ui.horizontal(|ui| {
-        match r.pump {
-            Some(p) => {
-                ui.label(format!("{}:", t("Proposed pump")));
-                ui.strong(format!("{} ({})", p.full_name(), p.article));
-            }
-            None => {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    t("No pump in the catalogue carries this duty point: lower the losses (larger circulation pipes) or split the loops."),
-                );
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let label = if placed.is_some() {
-            t("Update the pump in the model")
-        } else {
-            t("Place the pump")
-        };
-        if ui
-            .add_enabled(r.flow_ls > 0.0, egui::Button::new(label))
-            .on_hover_text(t("On the circulation (C) where it comes back to the heater, its symbol OČ and its label in the water plans"))
-            .clicked()
-        {
-            *place = true;
-        }
-        if let Some(e) = placed {
-            if ui.link(t("Show the pump")).clicked() {
-                *select = Some(e.id);
-            }
-        }
-    });
-    egui::CollapsingHeader::new(t("Circulation pumps of the catalogue"))
-        .id_salt("circ.pumps")
-        .show(ui, |ui| {
-            egui::Grid::new("circ.pumps.grid")
-                .striped(true)
-                .num_columns(6)
-                .show(ui, |ui| {
-                    for h in ["Pump", "Order no.", "Connection", "P1 W", "H at Qc m", "Fits"] {
-                        ui.strong(t(h));
-                    }
-                    ui.end_row();
-                    for p in circpump::PUMPS {
-                        let name = egui::RichText::new(p.full_name());
-                        let name = if r.pump.is_some_and(|c| c.id == p.id) {
-                            name.strong()
-                        } else {
-                            name
-                        };
-                        ui.label(name).on_hover_text(p.about);
-                        ui.label(p.article);
-                        ui.label(format!("{}, {} mm", p.connection, num(p.port_mm, 0)));
-                        ui.label(if p.p1_w.0 == p.p1_w.1 {
-                            num(p.p1_w.1, 0)
-                        } else {
-                            format!("{}–{}", num(p.p1_w.0, 0), num(p.p1_w.1, 0))
-                        });
-                        ui.label(p.head_at(q).map_or("–".to_string(), |h| num(h, 2)));
-                        if p.fits(q, r.pump_m) {
-                            ui.label("✔");
-                        } else {
-                            ui.colored_label(ui.visuals().error_fg_color, "✘");
-                        }
-                        ui.end_row();
-                    }
-                });
-            ui.weak(t("The head at Qc on the straight line from the pump's highest head to its largest flow, as the makers print them (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); the curve itself runs above it."));
-        });
-}
-
-/// Puts the pump the calculation chose on the circulation where it comes
-/// back to the heater, with its label in the storey's water plans; a
-/// pump already on the circulation takes the chosen make and duty point
-/// instead. The transaction and the pump.
-fn place_pump_tx(model: &Model, r: &circulation::CircResult) -> Option<(Transaction, ElementId)> {
-    let q = r.flow_ls * 3.6;
-    let h = r.pump_m;
-    let product = r.pump.map(|p| p.id.to_string());
-    let on_c = |v: &creabim_core::mep::Valve| {
-        matches!(model.get(v.pipe).map(|e| &e.kind),
-            Some(ElementKind::Pipe(p)) if p.system == "C")
-    };
-    let had = model
-        .iter()
-        .find(|e| matches!(&e.kind, ElementKind::Valve(v) if v.kind == "cerpadlo" && on_c(v)));
-    if let Some(e) = had {
-        let mut after = e.clone();
-        if let ElementKind::Valve(v) = &mut after.kind {
-            if product.is_some() {
-                v.product = product;
-            }
-            v.flow_m3h = Some(q);
-            v.head_m = Some(h);
-        }
-        let mut tx = Transaction::new("Circulation pump").replace(e.clone(), after.clone());
-        if let ElementKind::Valve(v) = &after.kind {
-            if let Some(p) = v.host(model) {
-                for tag in creabim_geom::mep::pump_tags(model, e.id, p.level) {
-                    tx = tx.insert(tag);
-                }
-            }
-        }
-        return Some((tx, e.id));
-    }
-    let (pipe, at, back) = creabim_services::circpump::place(model)?;
-    let mut v = creabim_core::mep::Valve::new(pipe, at, "cerpadlo");
-    v.product = product;
-    v.flow_m3h = Some(q);
-    v.head_m = Some(h);
-    v.flow_back = back;
-    let level = match model.get(pipe).map(|e| &e.kind) {
-        Some(ElementKind::Pipe(p)) => p.level,
-        _ => return None,
-    };
-    let e = creabim_core::Element::new("Cirkulačné čerpadlo", ElementKind::Valve(v));
-    let id = e.id;
-    let mut tx = Transaction::new("Circulation pump").insert(e);
-    for tag in creabim_geom::mep::pump_tags(model, id, level) {
-        tx = tx.insert(tag);
-    }
-    Some((tx, id))
-}
-
 fn circ_body(
     ui: &mut egui::Ui,
     model: &Model,
     r: &circulation::CircResult,
     select: &mut Option<ElementId>,
-    place: &mut bool,
+    place: &mut Option<crate::pumpui::PumpRole>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1404,7 +1315,17 @@ fn circ_body(
             num(r.pump_m, 2)
         ),
     );
-    circ_pump(ui, model, r, select, place);
+    crate::pumpui::panel(
+        ui,
+        model,
+        crate::pumpui::PumpRole::Circulation,
+        r.pump,
+        creabim_services::circpump::of(creabim_services::circpump::Duty::HotWater, None).collect(),
+        r.flow_ls * 3.6,
+        r.pump_m,
+        select,
+        place,
+    );
     if !r.norm_tables {
         warn(
             ui,

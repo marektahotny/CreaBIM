@@ -230,6 +230,13 @@ impl CreaBimApp {
         let mut place: Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig> = None;
         // a radiator on the manifold made the size its room wants
         let mut resize: Option<(ElementId, creabim_core::catalogue::radiators::Heater)> = None;
+        // a mixing set's pump group to put in (George 2026-12-04)
+        let mut pump: Option<(
+            crate::pumpui::PumpRole,
+            Option<&'static creabim_services::circpump::CircPump>,
+            f64,
+            f64,
+        )> = None;
         // a room's underfloor heating to set (none takes it away)
         let mut set: Vec<(ElementId, Option<Underfloor>)> = vec![];
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -424,7 +431,7 @@ impl CreaBimApp {
                         egui::CollapsingHeader::new(t("Manifold and pipes"))
                             .default_open(true)
                             .show(ui, |ui| {
-                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize);
+                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize, &mut pump, &mut select);
                             });
                         ui.add_space(4.0);
                         egui::CollapsingHeader::new(t("Balance"))
@@ -973,6 +980,15 @@ impl CreaBimApp {
             self.start_ufh_zone(k);
             self.park(t(k.label()));
         }
+        if let Some((role, product, q, h)) = pump {
+            match crate::pumpui::place_tx(self.doc.model(), role, product, q, h) {
+                Some((tx, id)) => match self.doc.commit(tx) {
+                    Ok(_) => self.selection.only(id),
+                    Err(e) => self.status = e.to_string(),
+                },
+                None => self.status = t("No heating supply (UKP) reaches the manifold: draw it from the heat source first."),
+            }
+        }
         if let Some((id, h)) = resize {
             let c = match h {
                 creabim_core::catalogue::radiators::Heater::Panel(p) => p.object(),
@@ -1345,6 +1361,13 @@ fn manifold_ui(
     s: &mut floorheat::Settings,
     place: &mut Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig>,
     resize: &mut Option<(ElementId, creabim_core::catalogue::radiators::Heater)>,
+    pump: &mut Option<(
+        crate::pumpui::PumpRole,
+        Option<&'static creabim_services::circpump::CircPump>,
+        f64,
+        f64,
+    )>,
+    select: &mut Option<ElementId>,
 ) {
     use creabim_core::catalogue::ufhmanifold::{Cabinet, Range};
     let t = crate::i18n::tr;
@@ -1465,6 +1488,36 @@ fn manifold_ui(
                 }
             }
         });
+        // the mixing set's pump group: its manifold's flow against its
+        // index circuit (George 2026-12-04)
+        if let (true, Some(el)) = (m.config.mixing && m.flow_ls > 0.0, m.element) {
+            let role = crate::pumpui::PumpRole::Mixing(el);
+            ui.label(format!(
+                "{}: Q = {} m³/h, H = {} m",
+                t("Mixing set pump"),
+                num(m.flow_ls * 3.6, 2),
+                num(m.mixing_head_m, 2)
+            ));
+            let mut go = None;
+            crate::pumpui::panel(
+                ui,
+                model,
+                role,
+                m.mixing_pump,
+                creabim_services::circpump::of(
+                    creabim_services::circpump::Duty::Heating,
+                    Some(true),
+                )
+                .collect(),
+                m.flow_ls * 3.6,
+                m.mixing_head_m,
+                select,
+                &mut go,
+            );
+            if go.is_some() {
+                *pump = Some((role, m.mixing_pump, m.flow_ls * 3.6, m.mixing_head_m));
+            }
+        }
         use crate::sheet::{self, Col};
         let cols = [
             Col::text("Pipe for"),

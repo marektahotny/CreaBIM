@@ -161,6 +161,9 @@ pub struct HeatResult {
     /// (none past the curve's flows), and what the system asks of it,
     /// kPa: the critical circuit with the reserve.
     pub source_pump: Option<SourcePump>,
+    /// A pump of the catalogue for the flow and head, put in when the
+    /// source has none or its own is too weak (George 2026-12-04).
+    pub pump: Option<&'static crate::circpump::CircPump>,
     /// The water the system runs at when it feeds only underfloor
     /// heating manifolds: theirs, supply and return, °C (George
     /// 2026-11-30: the window shows these, not its own).
@@ -670,6 +673,12 @@ fn calc(model: &Model, sup: Tree, ret: Option<Tree>, s: &HeatSettings) -> HeatRe
     out.critical_pa = top;
     out.pump_kpa = (top / 1000.0 + s.source_kpa) * (1.0 + s.reserve_pct / 100.0);
     out.pump_m = out.pump_kpa * 1000.0 / (mean.rho * hydraulics::G);
+    out.pump = crate::circpump::select_for(
+        crate::circpump::Duty::Heating,
+        None,
+        rads.iter().map(|r| flow_of(r.0)).sum::<f64>() * 3.6,
+        out.pump_m,
+    );
     out.power_w = rads.iter().map(|r| r.2).sum();
     out.manifolds = manifolds.clone();
     out.flow_ls = rads.iter().map(|r| flow_of(r.0)).sum();

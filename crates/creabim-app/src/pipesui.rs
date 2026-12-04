@@ -233,7 +233,16 @@ pub fn valve_fields(
                     v.product = None;
                     label = "Product";
                 }
-                for p in circpump::PUMPS {
+                let duty = if matches!(
+                    pipe.kind(),
+                    creabim_core::mep::SystemKind::HeatingSupply
+                        | creabim_core::mep::SystemKind::HeatingReturn
+                ) {
+                    circpump::Duty::Heating
+                } else {
+                    circpump::Duty::HotWater
+                };
+                for p in circpump::PUMPS.iter().filter(|p| p.duty == duty) {
                     let on = v.product.as_deref() == Some(p.id);
                     let fits = match (v.flow_m3h, v.head_m) {
                         (Some(q), Some(h)) if !p.fits(q, h) => " ✘",
