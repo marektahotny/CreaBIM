@@ -593,7 +593,124 @@ fn length(ui: &mut egui::Ui, label: &str, v: &mut f64, lo: f64, hi: f64) -> bool
 
 /// A room's properties: what it measures, then its number, finishes,
 /// occupancy, department and height. Returns the edit's label, or "".
-pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -> &'static str {
+/// What the fire zone `code` works out to, under the room's Fire zone
+/// field (George 2026-12-04: the program works the fire load out, it
+/// must not ask for it): its design fire load pv = p·a·b (STN 92 0201-1)
+/// and its grade (STN 92 0201-2). With no grade in the code the drawings
+/// add the worked-out one; a button writes it into the code of every
+/// room of the zone, and one with another grade in the code offers the
+/// worked-out one instead. The new code, when pressed.
+pub fn zone_figures(
+    ui: &mut egui::Ui,
+    code: &str,
+    risk: Option<&creabim_geom::firerisk::ZoneRisk>,
+    grade: Option<u32>,
+) -> Option<String> {
+    use creabim_core::firecode::{parse, roman};
+    let tr = crate::i18n::tr;
+    let parsed = parse(code)?;
+    let n = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
+    if let Some(r) = risk {
+        let text = if r.no_risk {
+            tr("Without fire risk (STN 92 0201-1)")
+        } else if r.missing.is_empty() {
+            format!(
+                "pv = p · a · b = {} · {} · {} = {} kg/m² (STN 92 0201-1)",
+                n(r.p, 1),
+                n(r.a, 2),
+                n(r.b, 2),
+                n(r.pv, 1)
+            )
+        } else {
+            format!(
+                "{}: {}",
+                tr("pv cannot be worked out, missing"),
+                r.missing.join(", ")
+            )
+        };
+        ui.label(egui::RichText::new(text).weak());
+    }
+    let with = |g: u32| {
+        let mut c = parsed.clone();
+        c.grade = Some(g);
+        c.to_string()
+    };
+    match (parsed.grade, grade) {
+        (None, Some(g)) => {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} {}. SPB (STN 92 0201-2) – {}",
+                    tr("Worked-out fire safety grade"),
+                    roman(g),
+                    tr("the drawings add it to the code")
+                ))
+                .weak(),
+            );
+            let new = with(g);
+            if ui
+                .button(format!("{}: {new}", tr("Write into the code")))
+                .on_hover_text(tr(
+                    "Writes the code with its grade into every room of the zone",
+                ))
+                .clicked()
+            {
+                return Some(new);
+            }
+        }
+        (None, None) => {
+            ui.label(
+                egui::RichText::new(tr(
+                    "Add the zone's fire safety grade after a dash: N01.01-II",
+                ))
+                .weak(),
+            );
+        }
+        (Some(t), Some(g)) if t == g => {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} {}. SPB (STN 92 0201-2)",
+                    tr("Worked-out fire safety grade"),
+                    roman(g)
+                ))
+                .weak(),
+            );
+        }
+        (Some(t), Some(g)) if t != g => {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "{} {}. SPB, {} {}. SPB",
+                    tr("Grade in the code"),
+                    roman(t),
+                    tr("worked out"),
+                    roman(g)
+                ),
+            );
+            let new = with(g);
+            if ui
+                .button(format!("{}: {new}", tr("Write into the code")))
+                .on_hover_text(tr(
+                    "Writes the code with its grade into every room of the zone",
+                ))
+                .clicked()
+            {
+                return Some(new);
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+/// A room's fields; `figures` writes what is worked out for its fire
+/// zone's code under the code.
+pub fn room_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    r: &mut Room,
+    name: &str,
+    figures: &mut dyn FnMut(&mut egui::Ui, &str),
+) -> &'static str {
     let mut label = "";
     match room::shape_of(model, r) {
         Some(s) => {
@@ -647,15 +764,8 @@ pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -
                     tr("Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)"),
                 );
             }
-            Some(c) if c.grade.is_none() => {
-                ui.label(
-                    egui::RichText::new(tr(
-                        "Add the zone's fire safety grade after a dash: N01.01-II",
-                    ))
-                    .weak(),
-                );
-            }
-            Some(_) => {}
+            // its fire load and grade, worked out
+            Some(_) => figures(ui, z),
         }
     }
     // its type for heat loss, cooling, air and floor heating: picking one

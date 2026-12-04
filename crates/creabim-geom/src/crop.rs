@@ -117,6 +117,7 @@ pub fn crop(d: &PlanView, lo: DVec2, hi: DVec2) -> PlanView {
                 points,
                 rgb,
                 dashed,
+                width,
             } => {
                 // each run of it inside the crop on its own
                 let mut run: Vec<DVec2> = vec![];
@@ -127,6 +128,7 @@ pub fn crop(d: &PlanView, lo: DVec2, hi: DVec2) -> PlanView {
                             points: std::mem::take(run),
                             rgb: *rgb,
                             dashed: *dashed,
+                            width: *width,
                         });
                     }
                     run.clear();

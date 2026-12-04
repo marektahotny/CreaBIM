@@ -534,6 +534,7 @@ fn duct_sample(
         points: box_(half),
         rgb,
         dashed: false,
+        width: 0.0,
     });
     if insulated {
         items.push(PlanItem::Curve {
@@ -541,6 +542,7 @@ fn duct_sample(
             points: box_(1.6),
             rgb,
             dashed: true,
+            width: 0.0,
         });
     }
 }
@@ -1591,6 +1593,7 @@ fn site_rows(
                     points: vec![a, a + DVec2::X * SAMPLE],
                     rgb,
                     dashed,
+                    width: 0.0,
                 });
             });
         }

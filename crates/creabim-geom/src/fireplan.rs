@@ -22,19 +22,24 @@ use creabim_core::{ElementId, ElementKind, Model, OpeningKind};
 use glam::DVec2;
 use std::collections::{BTreeMap, VecDeque};
 
-/// The zone boundary and code, magenta as in the sample.
-pub const BOUNDARY: [f32; 3] = [0.85, 0.0, 0.85];
+/// The zone boundary and code, red (George 2026-12-04; the sample's
+/// were magenta).
+pub const BOUNDARY: [f32; 3] = [1.0, 0.0, 0.0];
 /// The fire resistance asked, green as in the sample.
 pub const NEED: [f32; 3] = [0.0, 0.6, 0.0];
-/// The escape routes, black.
-pub const INK: [f32; 3] = [0.0, 0.0, 0.0];
+/// The escape routes, red as the boundary (George 2026-12-04).
+pub const INK: [f32; 3] = [1.0, 0.0, 0.0];
 
-/// Paper sizes, mm: the boundary's inset from the rooms' edges, its long
-/// dash, gap and dot; the code's height; a tag's height and leader.
-const INSET: f64 = 0.8;
+/// Paper sizes, mm: the boundary's long dash, gap and dot and its
+/// width; the escape marks' width; the code's height; a tag's height and
+/// leader. The boundary and the escape marks bold, to stand out of the
+/// plan (George 2026-12-04: "omnoho výraznejšie, hrubšie"); the sample's
+/// escape marks are about 1 mm wide.
 const DASH: f64 = 8.0;
-const GAP: f64 = 1.4;
-const DOT: f64 = 0.3;
+const GAP: f64 = 1.6;
+const DOT: f64 = 0.7;
+pub const BOUNDARY_WIDTH: f64 = 0.7;
+pub const ESCAPE_WIDTH: f64 = 1.0;
 const CODE: f64 = 5.0;
 const TAG: f64 = 2.5;
 const LEADER: f64 = 6.0;
@@ -53,10 +58,16 @@ fn spaces(model: &Model, level: ElementId) -> Vec<Space> {
         .filter_map(|e| match &e.kind {
             ElementKind::Room(r) if r.level == level => {
                 let s = creabim_core::room::shape(model, e.id)?;
+                // a balcony, loggia or terrace is the open air, in no zone
+                let open = creabim_core::room::is_open_air(&e.name, r);
                 (s.outline.len() >= 3).then(|| Space {
                     id: e.id,
                     outline: s.outline,
-                    zone: r.fire_zone.trim().to_string(),
+                    zone: if open {
+                        String::new()
+                    } else {
+                        r.fire_zone.trim().to_string()
+                    },
                     at: r.at,
                 })
             }
@@ -71,9 +82,29 @@ fn space_at(spaces: &[Space], p: DVec2) -> Option<usize> {
         .position(|s| creabim_core::polygon::contains(&s.outline, p))
 }
 
-/// The walls of a storey as boxes, run on at their ends by half their
-/// thickness to take in the corners they join at.
-fn wall_boxes(model: &Model, level: ElementId) -> Vec<Vec<DVec2>> {
+/// A wall of the storey: its box, run on at its ends by half its
+/// thickness to take in the corners it joins at; its run; the middle of
+/// its core (its load-bearing layers) across it, left of the run
+/// positive; and where its doors, windows and holes break it, along it.
+struct WallBox {
+    outline: Vec<DVec2>,
+    start: DVec2,
+    dir: DVec2,
+    core: f64,
+    gaps: Vec<(f64, f64)>,
+}
+
+fn wall_boxes(model: &Model, level: ElementId) -> Vec<WallBox> {
+    let mut gaps: BTreeMap<ElementId, Vec<(f64, f64)>> = BTreeMap::new();
+    for e in model.iter() {
+        if let ElementKind::Opening(o) = &e.kind {
+            if o.kind != OpeningKind::Niche {
+                gaps.entry(o.host)
+                    .or_default()
+                    .push((o.offset, o.offset + o.width));
+            }
+        }
+    }
     model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -81,7 +112,14 @@ fn wall_boxes(model: &Model, level: ElementId) -> Vec<Vec<DVec2>> {
                 let d = (w.end - w.start).normalize();
                 let (n, t) = (d.perp() * w.thickness / 2.0, d * w.thickness / 2.0);
                 let (a, b) = (w.start - t, w.end + t);
-                Some(vec![a + n, b + n, b - n, a - n])
+                let (lo, hi) = creabim_core::walls::core_span(model, w);
+                Some(WallBox {
+                    outline: vec![a + n, b + n, b - n, a - n],
+                    start: w.start,
+                    dir: d,
+                    core: (lo + hi) / 2.0,
+                    gaps: gaps.remove(&e.id).unwrap_or_default(),
+                })
             }
             _ => None,
         })
@@ -94,7 +132,7 @@ fn wall_boxes(model: &Model, level: ElementId) -> Vec<Vec<DVec2>> {
 /// door's reveal), which bounds nothing.
 fn zone_beyond(
     spaces: &[Space],
-    walls: &[Vec<DVec2>],
+    walls: &[WallBox],
     own: usize,
     p: DVec2,
     out: DVec2,
@@ -110,7 +148,7 @@ fn zone_beyond(
     let end = p + out;
     (!walls
         .iter()
-        .any(|w| creabim_core::polygon::contains(w, end)))
+        .any(|w| creabim_core::polygon::contains(&w.outline, end)))
     .then(String::new)
 }
 
@@ -131,6 +169,7 @@ pub fn dash_dot(items: &mut Vec<PlanItem>, id: ElementId, a: DVec2, b: DVec2, mm
                 points: vec![a + dir * from, a + dir * to],
                 rgb: BOUNDARY,
                 dashed: false,
+                width: BOUNDARY_WIDTH,
             });
         }
     };
@@ -145,9 +184,13 @@ pub fn dash_dot(items: &mut Vec<PlanItem>, id: ElementId, a: DVec2, b: DVec2, mm
     }
 }
 
-/// The zones' boundaries on a storey: along each room's edges, inset a
-/// little, where the room beyond is in another zone or there is none.
-fn boundaries(items: &mut Vec<PlanItem>, spaces: &[Space], walls: &[Vec<DVec2>], mm: f64) {
+/// The zones' boundaries on a storey: in the middle of the walls'
+/// core, where the room beyond is in another zone or there is none, and
+/// broken where a door, window or hole is, as in the sample (George
+/// 2026-12-04: "čiara nemá byť v strede steny?"). A wall between two
+/// zones is drawn once, from the side of the zone first by its code.
+fn boundaries(items: &mut Vec<PlanItem>, spaces: &[Space], walls: &[WallBox], mm: f64) {
+    const NONE: usize = usize::MAX;
     for (i, s) in spaces.iter().enumerate() {
         if s.zone.is_empty() {
             continue;
@@ -155,8 +198,9 @@ fn boundaries(items: &mut Vec<PlanItem>, spaces: &[Space], walls: &[Vec<DVec2>],
         let o = &s.outline;
         let n = o.len();
         let ccw = creabim_core::polygon::signed_area2(o) > 0.0;
-        let inset = creabim_core::members::offset_polygon(o, -INSET * mm);
-        for k in 0..n {
+        // each edge's runs on the border: (from, to) along it and the wall
+        let mut edges: Vec<Vec<(f64, f64, usize)>> = vec![vec![]; n];
+        for (k, runs) in edges.iter_mut().enumerate() {
             let (a, b) = (o[k], o[(k + 1) % n]);
             let len = a.distance(b);
             if len < 1e-6 {
@@ -165,22 +209,84 @@ fn boundaries(items: &mut Vec<PlanItem>, spaces: &[Space], walls: &[Vec<DVec2>],
             let dir = (b - a) / len;
             let out = if ccw { -dir.perp() } else { dir.perp() };
             let steps = (len / 0.2).ceil().max(1.0) as usize;
-            let mut runs: Vec<(f64, f64)> = vec![];
             for st in 0..steps {
                 let (t0, t1) = (st as f64 / steps as f64, (st + 1) as f64 / steps as f64);
                 let p = a + (b - a) * ((t0 + t1) / 2.0);
                 match zone_beyond(spaces, walls, i, p, out) {
-                    Some(z) if z != s.zone => {}
+                    Some(z) if z != s.zone && (z.is_empty() || s.zone < z) => {}
                     _ => continue,
                 }
+                let w = walls
+                    .iter()
+                    .position(|w| creabim_core::polygon::contains(&w.outline, p + out * 0.05))
+                    .unwrap_or(NONE);
                 match runs.last_mut() {
-                    Some(r) if (r.1 - t0).abs() < 1e-9 => r.1 = t1,
-                    _ => runs.push((t0, t1)),
+                    Some(r) if (r.1 - t0).abs() < 1e-9 && r.2 == w => r.1 = t1,
+                    _ => runs.push((t0, t1, w)),
                 }
             }
-            let (ia, ib) = (inset[k], inset[(k + 1) % n]);
-            for (t0, t1) in runs {
-                dash_dot(items, s.id, ia + (ib - ia) * t0, ia + (ib - ia) * t1, mm);
+        }
+        // a run's line: its wall's core middle, or the edge without a wall
+        let line = |k: usize, w: usize| -> (DVec2, DVec2) {
+            match walls.get(w) {
+                Some(w) => (w.start + w.dir.perp() * w.core, w.dir),
+                None => (o[k], (o[(k + 1) % n] - o[k]).normalize_or_zero()),
+            }
+        };
+        let meet = |(p, d): (DVec2, DVec2), (q, e): (DVec2, DVec2)| -> Option<DVec2> {
+            let den = d.perp_dot(e);
+            (den.abs() > 1e-6).then(|| p + d * ((q - p).perp_dot(e) / den))
+        };
+        for k in 0..n {
+            let (a, b) = (o[k], o[(k + 1) % n]);
+            let (prev, next) = (&edges[(k + n - 1) % n], &edges[(k + 1) % n]);
+            for (j, &(t0, t1, w)) in edges[k].iter().enumerate() {
+                let (c, d) = line(k, w);
+                let along = |q: DVec2| (q - c).dot(d);
+                let (mut u0, mut u1) = (along(a + (b - a) * t0), along(a + (b - a) * t1));
+                // at a corner, on to where the next wall's line meets it
+                if j == 0 && t0 < 1e-9 {
+                    if let Some(&(_, _, pw)) = prev.last().filter(|r| r.1 > 1.0 - 1e-9) {
+                        if let Some(x) = meet((c, d), line((k + n - 1) % n, pw)) {
+                            if (along(x) - u0).abs() < 1.0 {
+                                u0 = along(x);
+                            }
+                        }
+                    }
+                }
+                if j + 1 == edges[k].len() && t1 > 1.0 - 1e-9 {
+                    if let Some(&(_, _, nw)) = next.first().filter(|r| r.0 < 1e-9) {
+                        if let Some(x) = meet((c, d), line((k + 1) % n, nw)) {
+                            if (along(x) - u1).abs() < 1.0 {
+                                u1 = along(x);
+                            }
+                        }
+                    }
+                }
+                // less the wall's openings: `c` is level with the wall's
+                // start, so `u` runs along the wall as their offsets do
+                let mut pieces = vec![(u0.min(u1), u0.max(u1))];
+                for &(g0, g1) in walls.get(w).map_or(&[][..], |w| &w.gaps[..]) {
+                    pieces = pieces
+                        .into_iter()
+                        .flat_map(|(p0, p1)| {
+                            if g1 <= p0 || g0 >= p1 {
+                                vec![(p0, p1)]
+                            } else {
+                                [(p0, g0), (g1, p1)]
+                                    .into_iter()
+                                    .filter(|(x, y)| y - x > 1e-3)
+                                    .collect()
+                            }
+                        })
+                        .collect();
+                }
+                // drawn the way the room's edge runs
+                let forward = u1 >= u0;
+                for (p0, p1) in pieces {
+                    let (from, to) = if forward { (p0, p1) } else { (p1, p0) };
+                    dash_dot(items, s.id, c + d * from, c + d * to, mm);
+                }
             }
         }
     }
@@ -221,12 +327,19 @@ pub fn code_label(items: &mut Vec<PlanItem>, id: ElementId, at: DVec2, code: &st
         points: vec![DVec2::new(at.x - w / 2.0, y), DVec2::new(at.x + w / 2.0, y)],
         rgb: BOUNDARY,
         dashed: false,
+        width: 0.5,
     });
 }
 
 /// Each zone's code once on the storey, in its largest room, clear of
 /// the room tags `tags` (where the view writes them).
-fn codes(items: &mut Vec<PlanItem>, spaces: &[Space], tags: &[DVec2], mm: f64) {
+fn codes(
+    items: &mut Vec<PlanItem>,
+    spaces: &[Space],
+    grades: &BTreeMap<String, u32>,
+    tags: &[DVec2],
+    mm: f64,
+) {
     let mut largest: BTreeMap<&str, &Space> = BTreeMap::new();
     let area = |s: &Space| creabim_core::polygon::signed_area2(&s.outline).abs();
     for s in spaces.iter().filter(|s| !s.zone.is_empty()) {
@@ -236,6 +349,7 @@ fn codes(items: &mut Vec<PlanItem>, spaces: &[Space], tags: &[DVec2], mm: f64) {
         }
     }
     for (code, s) in largest {
+        let code = &shown_code(code, grades.get(code).copied());
         let mut mid = centroid(&s.outline);
         if !creabim_core::polygon::contains(&s.outline, mid) {
             mid = s.at;
@@ -255,6 +369,18 @@ fn codes(items: &mut Vec<PlanItem>, spaces: &[Space], tags: &[DVec2], mm: f64) {
             .find(|c| creabim_core::polygon::contains(&s.outline, *c) && clear(*c))
             .unwrap_or(mid + DVec2::Y * 8.0 * mm);
         code_label(items, s.id, at, code, mm);
+    }
+}
+
+/// A zone's code as the drawings write it: with its worked-out grade
+/// when the code has none (George 2026-12-04: "veď my to počítame").
+pub fn shown_code(code: &str, grade: Option<u32>) -> String {
+    match (creabim_core::firecode::parse(code), grade) {
+        (Some(mut c), Some(g)) if c.grade.is_none() => {
+            c.grade = Some(g);
+            c.to_string()
+        }
+        _ => code.to_string(),
     }
 }
 
@@ -295,6 +421,7 @@ pub fn need_tag(
         points: vec![anchor, end, tail],
         rgb: NEED,
         dashed: false,
+        width: 0.0,
     });
     items.push(PlanItem::Text {
         id,
@@ -411,64 +538,59 @@ fn wall_tags(
     }
 }
 
-/// The escape route's direction ("—<—"): a line `9` mm long through
-/// `at` with a chevron pointing `dir`.
+/// The escape route's direction ("—<—"), as the sample's, 8 mm long
+/// through `at`: a dash, a chevron pointing `dir`, a dash, bold.
 pub fn escape_arrow(items: &mut Vec<PlanItem>, id: ElementId, at: DVec2, dir: DVec2, mm: f64) {
     let d = dir.normalize_or_zero();
     let p = d.perp();
-    let half = 4.5 * mm;
-    items.push(PlanItem::Curve {
-        id,
-        points: vec![at - d * half, at + d * half],
-        rgb: INK,
-        dashed: false,
-    });
+    let mut stroke = |points: Vec<DVec2>| {
+        items.push(PlanItem::Curve {
+            id,
+            points,
+            rgb: INK,
+            dashed: false,
+            width: ESCAPE_WIDTH,
+        })
+    };
     let tip = at + d * 1.0 * mm;
-    let back = tip - d * 1.6 * mm;
-    items.push(PlanItem::Curve {
-        id,
-        points: vec![back + p * 1.3 * mm, tip, back - p * 1.3 * mm],
-        rgb: INK,
-        dashed: false,
-    });
+    stroke(vec![tip + d * 0.4 * mm, at + d * 4.0 * mm]);
+    let back = tip - d * 2.0 * mm;
+    stroke(vec![back + p * 1.8 * mm, tip, back - p * 1.8 * mm]);
+    stroke(vec![at - d * 1.6 * mm, at - d * 4.0 * mm]);
 }
 
-/// The way out to the open air ("<— — —"): from `from` out along `dir`,
-/// three dashes and the arrow's head at the far end.
+/// The way out to the open air ("<— — —"), as the sample's: from `from`
+/// out along `dir`, two dashes, the shaft and the arrow's head at the far
+/// end, bold.
 pub fn exit_arrow(items: &mut Vec<PlanItem>, id: ElementId, from: DVec2, dir: DVec2, mm: f64) {
     let d = dir.normalize_or_zero();
     let p = d.perp();
-    let (dash, gap) = (2.4 * mm, 1.2 * mm);
-    let mut t = 0.0;
-    for _ in 0..3 {
+    let mut stroke = |points: Vec<DVec2>| {
         items.push(PlanItem::Curve {
             id,
-            points: vec![from + d * t, from + d * (t + dash)],
+            points,
             rgb: INK,
             dashed: false,
-        });
+            width: ESCAPE_WIDTH,
+        })
+    };
+    let (dash, gap) = (2.4 * mm, 0.8 * mm);
+    let mut t = 0.0;
+    for _ in 0..2 {
+        stroke(vec![from + d * t, from + d * (t + dash)]);
         t += dash + gap;
     }
-    let tip = from + d * (t + 2.4 * mm);
-    items.push(PlanItem::Curve {
-        id,
-        points: vec![from + d * t, tip],
-        rgb: INK,
-        dashed: false,
-    });
-    let back = tip - d * 2.2 * mm;
-    items.push(PlanItem::Curve {
-        id,
-        points: vec![back + p * 1.4 * mm, tip, back - p * 1.4 * mm],
-        rgb: INK,
-        dashed: false,
-    });
+    let tip = from + d * (t + 3.0 * mm);
+    stroke(vec![from + d * t, tip - d * 0.5 * mm]);
+    let back = tip - d * 2.6 * mm;
+    stroke(vec![back + p * 2.2 * mm, tip, back - p * 2.2 * mm]);
 }
 
 /// A door of the storey: where its middle is on the wall's axis, the
 /// wall's normal and half thickness, and the rooms on its two sides.
 struct Door {
     id: ElementId,
+    width: f64,
     mid: DVec2,
     n: DVec2,
     half: f64,
@@ -496,6 +618,7 @@ fn doors(model: &Model, level: ElementId, spaces: &[Space]) -> Vec<Door> {
         let off = w.thickness / 2.0 + 0.3;
         out.push(Door {
             id: e.id,
+            width: o.width,
             mid,
             n,
             half: w.thickness / 2.0,
@@ -586,6 +709,101 @@ fn escape(items: &mut Vec<PlanItem>, model: &Model, level: ElementId, spaces: &[
     }
 }
 
+/// The escape routes of a storey, as the report states them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Routes {
+    /// The doors to the open air.
+    pub exits: Vec<ElementId>,
+    /// A storey with none: its routes end at the stairs.
+    pub to_stairs: bool,
+    /// The doors the routes pass, with their widths, m.
+    pub doors: Vec<(ElementId, f64)>,
+    /// The longest route, m: from the farthest corner of a room through
+    /// the doors' middles, straight across each room.
+    pub longest: Option<f64>,
+    /// Rooms no route leads out of.
+    pub cut_off: Vec<ElementId>,
+}
+
+/// The escape routes of `level`: from every room through its doors to
+/// the nearest door to the open air (or, on a storey with none, to the
+/// stairs' room).
+pub fn routes(model: &Model, level: ElementId) -> Routes {
+    let spaces = spaces(model, level);
+    let doors = doors(model, level, &spaces);
+    let n = doors.len();
+    let outside = |d: &Door| matches!(d.sides, [Some(_), None] | [None, Some(_)]);
+    let mut out = Routes {
+        exits: doors.iter().filter(|d| outside(d)).map(|d| d.id).collect(),
+        ..Routes::default()
+    };
+    let mut dist = vec![f64::INFINITY; n];
+    let mut targets = vec![];
+    if out.exits.is_empty() {
+        out.to_stairs = true;
+        targets = stair_rooms(model, level, &spaces);
+        for (k, d) in doors.iter().enumerate() {
+            if d.sides.iter().flatten().any(|i| targets.contains(i)) {
+                dist[k] = 0.0;
+            }
+        }
+    } else {
+        for (k, d) in doors.iter().enumerate() {
+            if outside(d) {
+                dist[k] = 0.0;
+            }
+        }
+    }
+    // the shortest way from each door out, through the rooms' doors
+    let mut done = vec![false; n];
+    while let Some(k) = (0..n)
+        .filter(|&k| !done[k] && dist[k].is_finite())
+        .min_by(|a, b| dist[*a].total_cmp(&dist[*b]))
+    {
+        done[k] = true;
+        for j in 0..n {
+            let shared = doors[k]
+                .sides
+                .iter()
+                .flatten()
+                .any(|i| doors[j].sides.contains(&Some(*i)));
+            if j != k && shared {
+                let via = dist[k] + doors[k].mid.distance(doors[j].mid);
+                if via < dist[j] {
+                    dist[j] = via;
+                }
+            }
+        }
+    }
+    for (i, s) in spaces.iter().enumerate() {
+        if targets.contains(&i) {
+            continue;
+        }
+        let own: Vec<usize> = (0..n)
+            .filter(|&k| doors[k].sides.contains(&Some(i)) && dist[k].is_finite())
+            .collect();
+        if own.is_empty() {
+            out.cut_off.push(s.id);
+            continue;
+        }
+        let far = s
+            .outline
+            .iter()
+            .map(|v| {
+                own.iter()
+                    .map(|&k| v.distance(doors[k].mid) + dist[k])
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(0.0, f64::max);
+        out.longest = Some(out.longest.map_or(far, |l: f64| l.max(far)));
+    }
+    out.doors = (0..n)
+        .filter(|&k| dist[k].is_finite())
+        .map(|k| (doors[k].id, doors[k].width))
+        .collect();
+    out
+}
+
 /// Everything the fire safety plan `view` of `level` draws over the
 /// architect's plan; `mm` is metres to a paper millimetre.
 pub fn items(model: &Model, view: ElementId, level: ElementId, mm: f64) -> Vec<PlanItem> {
@@ -595,8 +813,8 @@ pub fn items(model: &Model, view: ElementId, level: ElementId, mm: f64) -> Vec<P
         return out;
     }
     boundaries(&mut out, &spaces, &wall_boxes(model, level), mm);
-    codes(&mut out, &spaces, &tag_spots(model, view), mm);
     let grades = grades(model, &spaces);
+    codes(&mut out, &spaces, &grades, &tag_spots(model, view), mm);
     wall_tags(&mut out, model, level, &spaces, &grades, mm);
     escape(&mut out, model, level, &spaces, mm);
     out
@@ -668,7 +886,13 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
     // a zone's code: the first the model has, no wider than the sample
     let code = crate::firezones::zones(model)
         .first()
-        .map_or("N01.01-I".to_string(), |z| z.code.clone());
+        .map_or("N01.01-I".to_string(), |z| {
+            let risks = crate::firerisk::zones(model);
+            shown_code(
+                &z.code,
+                crate::fireexposure::zone_grade(model, &risks, &z.code),
+            )
+        });
     let size = CODE.min(CODE * SAMPLE / crate::paper::text_width(&code, CODE));
     let w = crate::paper::text_width(&code, size);
     items.push(PlanItem::Text {
@@ -690,6 +914,7 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         ],
         rgb: BOUNDARY,
         dashed: false,
+        width: 0.5,
     });
     y -= words(
         &mut items,
@@ -727,7 +952,7 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         -DVec2::X,
         1.0,
     );
-    y -= words(&mut items, y, "escape route, its direction") + 6.0;
+    y -= words(&mut items, y, "escape route, its direction") + 8.0;
     exit_arrow(
         &mut items,
         view,
@@ -813,18 +1038,34 @@ mod tests {
             .filter(|t| t == "N01.01-I")
             .count();
         assert_eq!(codes, 1);
-        // the boundary: magenta dashes round the outside only
-        let magenta = items
+        // the boundary: bold red dashes round the outside only, in the
+        // middle of the walls (George 2026-12-04)
+        let boundary: Vec<&Vec<DVec2>> = items
             .iter()
-            .filter(|i| matches!(i, PlanItem::Curve { rgb, .. } if *rgb == BOUNDARY))
-            .count();
-        assert!(magenta > 10, "{magenta}");
-        // the entrance leads out to the open air
-        let black = items
+            .filter_map(|i| match i {
+                PlanItem::Curve {
+                    points, rgb, width, ..
+                } if *rgb == BOUNDARY && *width == BOUNDARY_WIDTH => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert!(boundary.len() > 10, "{}", boundary.len());
+        let walls = wall_boxes(&m, level);
+        for points in &boundary {
+            let mid = (points[0] + points[points.len() - 1]) / 2.0;
+            assert!(
+                walls
+                    .iter()
+                    .any(|w| creabim_core::polygon::contains(&w.outline, mid)),
+                "{mid:?} off the walls"
+            );
+        }
+        // the entrance leads out to the open air, in bold marks
+        let escape = items
             .iter()
-            .filter(|i| matches!(i, PlanItem::Curve { rgb, .. } if *rgb == INK))
+            .filter(|i| matches!(i, PlanItem::Curve { width, .. } if *width == ESCAPE_WIDTH))
             .count();
-        assert!(black >= 5, "{black}");
+        assert!(escape >= 5, "{escape}");
     }
 
     #[test]
@@ -841,11 +1082,11 @@ mod tests {
         let count = |m: &Model| {
             items(m, ElementId::NIL, first_level(m), 0.05)
                 .iter()
-                .filter(|i| matches!(i, PlanItem::Curve { rgb, .. } if *rgb == BOUNDARY))
+                .filter(|i| matches!(i, PlanItem::Curve { width, .. } if *width == BOUNDARY_WIDTH))
                 .count()
         };
         assert_eq!(zones_on(&two, first_level(&two)), 2);
-        // the wall between them is bounded on both sides now
+        // the wall between them is a boundary now
         assert!(count(&two) > count(&one));
     }
 

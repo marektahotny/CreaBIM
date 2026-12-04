@@ -151,6 +151,7 @@ pub fn plan_items(
                 points: b.clone(),
                 rgb: LOAD_GREEN,
                 dashed: true,
+                width: 0.0,
             });
         }
         for (s, c) in a.supports.iter().zip(&a.centres) {

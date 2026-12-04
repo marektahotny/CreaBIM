@@ -32,6 +32,7 @@ pub mod fireexposure;
 pub mod firegrade;
 pub mod firepen;
 pub mod fireplan;
+pub mod firereport;
 pub mod firerisk;
 pub mod firezones;
 pub mod flashing;

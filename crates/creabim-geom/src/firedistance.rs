@@ -1522,6 +1522,7 @@ pub fn items_of(p: &Pnp, mm: f64) -> Vec<PlanItem> {
             points: p.outline.clone(),
             rgb: PNP_RED,
             dashed: true,
+            width: 0.0,
         },
         PlanItem::Annotation {
             id: p.opening,

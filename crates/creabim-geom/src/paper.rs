@@ -518,11 +518,16 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                 points,
                 rgb,
                 dashed,
+                width,
                 ..
             } => {
                 let pts: Vec<DVec2> = points.iter().map(|p| to(*p)).collect();
                 let stroke = Stroke {
-                    width: 0.25,
+                    width: if *width > 0.0 {
+                        *width
+                    } else {
+                        crate::plan::CURVE_WIDTH
+                    },
                     gray: 0.0,
                     dash: dashed.then_some([2.0, 1.2]),
                 };

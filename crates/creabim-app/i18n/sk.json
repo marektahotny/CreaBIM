@@ -10242,5 +10242,16 @@
  "fire resistance required of the outer walls, minutes": "požadovaná požiarna odolnosť obvodových stien v minútach",
  "fire resistance required of the fire separating walls, minutes": "požadovaná požiarna odolnosť požiarne deliacich stien v minútach",
  "escape route, its direction": "úniková cesta, označenie smeru",
- "escape route, the exit to the open air": "úniková cesta, označenie východu na voľné priestranstvo"
+ "escape route, the exit to the open air": "úniková cesta, označenie východu na voľné priestranstvo",
+ "Without fire risk (STN 92 0201-1)": "Bez požiarneho rizika (STN 92 0201-1)",
+ "pv cannot be worked out, missing": "pv sa nedá vypočítať, chýba",
+ "Worked-out fire safety grade": "Vypočítaný stupeň protipožiarnej bezpečnosti",
+ "the drawings add it to the code": "výkresy ho doplnia ku kódu",
+ "Write into the code": "Zapísať do kódu",
+ "Writes the code with its grade into every room of the zone": "Zapíše kód so stupňom PB do všetkých miestností úseku",
+ "Grade in the code": "Stupeň v kóde",
+ "worked out": "vypočítaný",
+ "Fire zone code": "Kód požiarneho úseku",
+ "worked out, the drawings add it to the code": "vypočítaný, výkresy ho doplnia ku kódu",
+ "its fire safety grade: worked out from pv once the zone's data are in": "stupeň PB: vypočíta sa z pv, keď budú zadané údaje úseku"
 }

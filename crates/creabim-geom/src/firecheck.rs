@@ -625,31 +625,51 @@ fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Findi
         // its grade
         let worked = crate::fireexposure::zone_grade(model, risks, code);
         match (c.grade, worked) {
-            (None, w) => out.push(
-                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+            // worked out: the drawings write it after the code (George
+            // 2026-12-04: "veď my to počítame")
+            (None, Some(w)) => out.push(
+                Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
-                    .need(match w {
-                        Some(g) => format!(
-                            "{} {}: {}",
-                            tr("its fire safety grade in the code"),
-                            roman(g),
-                            {
-                                let mut c = c.clone();
-                                c.grade = Some(g);
-                                c
-                            }
-                        ),
-                        None => tr("its fire safety grade in the code"),
-                    })
+                    .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                    .have(format!(
+                        "{}: {}",
+                        tr("worked out, the drawings add it to the code"),
+                        {
+                            let mut c = c.clone();
+                            c.grade = Some(w);
+                            c
+                        }
+                    ))
+                    .article(CODE_GRADE),
+            ),
+            (None, None) => out.push(
+                Finding::new(Step::Zones, Verdict::NeedsInput, what.clone())
+                    .at(*first)
+                    .need(tr(
+                        "its fire safety grade: worked out from pv once the zone's data are in",
+                    ))
                     .have(tr("no grade"))
                     .article(CODE_GRADE),
             ),
-            (Some(g), Some(w)) if g != w => out.push(
-                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+            (Some(g), Some(w)) if g == w => out.push(
+                Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
                     .need(format!("{} {}", tr("fire safety grade"), roman(w)))
                     .have(format!("{} {}", tr("in the code"), roman(g)))
                     .article("STN 92 0201-1"),
+            ),
+            // a higher grade than worked out is the designer's, on the
+            // safe side; a lower one fails
+            (Some(g), Some(w)) => out.push(
+                Finding::new(
+                    Step::Zones,
+                    if g > w { Verdict::Info } else { Verdict::Fails },
+                    what.clone(),
+                )
+                .at(*first)
+                .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                .have(format!("{} {}", tr("in the code"), roman(g)))
+                .article("STN 92 0201-1"),
             ),
             _ => {}
         }

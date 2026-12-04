@@ -72,6 +72,8 @@ struct RoomOutline {
     level: ElementId,
     outline: Vec<DVec2>,
     zone: String,
+    /// A balcony, loggia or terrace: the open air, in no zone.
+    open_air: bool,
 }
 
 /// The outlines of the model's rooms, worked out once for each revision of
@@ -93,6 +95,7 @@ fn room_outlines(model: &Model) -> std::rc::Rc<Vec<RoomOutline>> {
                         level: r.level,
                         outline: creabim_core::room::shape_of(model, r)?.outline,
                         zone: r.fire_zone.trim().to_string(),
+                        open_air: creabim_core::room::is_open_air(&e.name, r),
                     }),
                     _ => None,
                 })
@@ -126,7 +129,19 @@ pub fn zone_at(model: &Model, level: ElementId, p: DVec2) -> String {
         .unwrap_or_default()
 }
 
-/// The doors between rooms of different zones, by their marks.
+/// The zone of the room at `p` ("" a room in none); none in the open
+/// air: outside every room, or in a balcony, loggia or terrace.
+fn side_at(model: &Model, level: ElementId, p: DVec2) -> Option<String> {
+    room_outlines(model)
+        .iter()
+        .find(|r| r.level == level && creabim_core::polygon::contains(&r.outline, p))
+        .filter(|r| !r.open_air)
+        .map(|r| r.zone.clone())
+}
+
+/// The doors between rooms of different zones, by their marks. A door to
+/// the open air is on no zone's border: it closes no other zone, and what
+/// fire passes through it is the separation distance's (STN 92 0201-4).
 pub fn border_doors(model: &Model) -> Vec<BorderDoor> {
     let marks = creabim_core::marks(model);
     let mut out = vec![];
@@ -143,10 +158,12 @@ pub fn border_doors(model: &Model) -> Vec<BorderDoor> {
         let along = (w.end - w.start).normalize_or_zero();
         let mid = w.start + along * (o.offset + o.width / 2.0);
         let n = DVec2::new(-along.y, along.x) * (w.thickness / 2.0 + 0.15);
-        let (a, b) = (
-            zone_at(model, w.level, mid + n),
-            zone_at(model, w.level, mid - n),
-        );
+        let (Some(a), Some(b)) = (
+            side_at(model, w.level, mid + n),
+            side_at(model, w.level, mid - n),
+        ) else {
+            continue;
+        };
         if a == b {
             continue;
         }
@@ -873,6 +890,9 @@ mod tests {
         let doors = border_doors(&m);
         assert!(!doors.is_empty());
         assert!(doors.iter().all(|d| d.zones[0] != d.zones[1]));
+        // every room is in a zone: the front door, to the open air, is on
+        // no zone's border (George 2026-12-04)
+        assert!(doors.iter().all(|d| !d.zones.iter().any(|z| z == "-")));
         let s = schedule(&m);
         // the starter's insulated outer walls add their ETICS lines
         let etics = s.rows.iter().filter(|r| r.cells[0] == "ETICS").count();

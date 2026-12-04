@@ -45,6 +45,7 @@ pub fn object_plan(model: &Model, e: &Element, cut_height: f64) -> Vec<PlanItem>
                     points,
                     rgb,
                     dashed,
+                    width: 0.0,
                 }
             }
             SymbolItem::Text { at, text } => PlanItem::Label {

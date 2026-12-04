@@ -10435,6 +10435,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut equalise = false;
         // a title page's sets changed: its part's pages are made again
         let mut cover_sets: Option<usize> = None;
+        let mut zone_code: Option<(String, String)> = None;
         let show_visibility = matches!(e.kind, ElementKind::View(_));
         let mut object_type = false;
         // a placed view's new scale: (its view, the scale)
@@ -12841,7 +12842,25 @@ crate::props::row(ui, "File names", |ui| {
                     }
                 }
                 ElementKind::Room(r) => {
-                    label = crate::roomtool::room_fields(ui, self.doc.model(), r, &edited.name);
+                    // the zone's worked-out fire load and grade under its
+                    // code, once a change (George 2026-12-04)
+                    let model = self.doc.model();
+                    let memo = &mut self.memo;
+                    let mut figures = |ui: &mut egui::Ui, code: &str| {
+                        let code = code.to_string();
+                        let found = memo.get("zone_figures", model, code.clone(), || {
+                            let risks = creabim_geom::firerisk::zones(model);
+                            let grade =
+                                creabim_geom::fireexposure::zone_grade(model, &risks, &code);
+                            (risks.into_iter().find(|z| z.code == code), grade)
+                        });
+                        if let Some(new) =
+                            crate::roomtool::zone_figures(ui, &code, found.0.as_ref(), found.1)
+                        {
+                            zone_code = Some((code, new));
+                        }
+                    };
+                    label = crate::roomtool::room_fields(ui, model, r, &edited.name, &mut figures);
                 }
                 ElementKind::Ceiling(c) => {
                     // its build-up (podhľad), George 2026-11-23
@@ -13138,6 +13157,26 @@ crate::props::row(ui, "File names", |ui| {
                 self.doc.commit_merged(tx)
             };
             self.report(r, msg);
+        }
+        // a zone's new code into every room of it
+        if let Some((old, new)) = zone_code {
+            let mut tx = creabim_core::Transaction::new("Fire zone code");
+            for e in self.doc.model().iter() {
+                if let ElementKind::Room(r) = &e.kind {
+                    if r.fire_zone.trim() == old {
+                        let mut now = e.clone();
+                        if let ElementKind::Room(x) = &mut now.kind {
+                            x.fire_zone = new.clone();
+                        }
+                        tx = tx.replace(e.clone(), now);
+                    }
+                }
+            }
+            let r = self.doc.commit(tx);
+            self.report(
+                r,
+                format!("{}: {old} → {new}", crate::i18n::tr("Fire zone code")),
+            );
         }
         if let Some(n) = cover_sets {
             if let Some(tx) = creabim_geom::coverpage::set_sets(self.doc.model(), id, n) {

@@ -679,6 +679,7 @@ pub fn transition_marks(
             ],
             rgb,
             dashed: false,
+            width: 0.0,
         });
         let bar = bracket + back * tick;
         out.push(PlanItem::Curve {
@@ -686,6 +687,7 @@ pub fn transition_marks(
             points: vec![bar + n * h * 0.27, bar - n * h * 0.27],
             rgb,
             dashed: false,
+            width: 0.0,
         });
     }
     out
@@ -1491,6 +1493,7 @@ pub fn duct_plan(
                     points: vec![a, b],
                     rgb,
                     dashed: true,
+                    width: 0.0,
                 });
             }
         }

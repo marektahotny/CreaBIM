@@ -293,6 +293,18 @@ pub fn fire_wall_need(model: &Model, level: ElementId, grade: u32) -> Option<(f6
     Some((minutes, cell.to_uppercase().contains("D1")))
 }
 
+/// What table 5 item 1 (or 12) asks of a fire wall (`wall`) or fire
+/// ceiling on `level` for `grade`, as its cell writes it ("30",
+/// "45/D1"); none where it asks nothing or a figure is missing.
+pub fn fire_construction(
+    model: &Model,
+    level: ElementId,
+    grade: u32,
+    wall: bool,
+) -> Option<String> {
+    construction_cell(model, level, grade, wall).ok()
+}
+
 /// The cell of table 5 item 1 (or 12) for a construction on `level`.
 fn construction_cell(
     model: &Model,
@@ -748,6 +760,7 @@ pub fn plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<crate::plan::
             points: ring,
             rgb: red,
             dashed: c.through == Through::Slab,
+            width: 0.0,
         });
         let mut text = format!("{} {}", f.mark, f.required());
         if c.through == Through::Slab {
