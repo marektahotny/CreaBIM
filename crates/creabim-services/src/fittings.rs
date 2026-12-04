@@ -361,6 +361,33 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                         label,
                         it.map(|i| i.code.as_str()),
                     );
+                    // a drain that turns where it changes size: a reducer
+                    // in the larger pipe's socket and an elbow of the
+                    // smaller size (drainage makes no reducing elbow)
+                    if drain && dev > 5.0 {
+                        let angle = STD_ANGLES
+                            .iter()
+                            .copied()
+                            .find(|a| (a - dev).abs() < 3.0)
+                            .unwrap_or(dev.round());
+                        let angle = if angle == 90.0 { 87.0 } else { angle };
+                        let small = if x.pipe.outer_mm < y.pipe.outer_mm {
+                            x.pipe
+                        } else {
+                            y.pipe
+                        };
+                        let it = item(t, "Elbow", d[1], None, Some(angle));
+                        let label = match it {
+                            Some(it) => format!("{} d{}", it.name, sk(d[1])),
+                            None => format!("Koleno {}° {material} {}", sk(angle), size(small)),
+                        };
+                        push(
+                            FittingKind::Elbow,
+                            Some(angle),
+                            label,
+                            it.map(|i| i.code.as_str()),
+                        );
+                    }
                 } else if dev > 5.0 && bend(x.pipe, y.pipe, x.len, y.len, th).is_none() {
                     let angle = STD_ANGLES
                         .iter()
@@ -812,6 +839,31 @@ mod tests {
             "{:?}",
             f[0]
         );
+    }
+
+    #[test]
+    fn a_wavin_kg_sewer_takes_wavins_fittings_by_code() {
+        // George 2026-12-04: "používam Wavin"; codes from Wavin's KG
+        // catalogue pp. 181-185
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f.len(), f[0].code.as_str()), (1, "SF720200W"), "{f:?}");
+        assert_eq!(f[0].label, "Wavin KG Redukcia KGR d160/110");
+        let m = model(&[
+            ("K", "KG", 100.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [2.0, 2.0, -1.0]),
+        ]);
+        assert_eq!(derive(&m)[0].code, "SF650400W");
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 150.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [3.0, 1.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f[0].code.as_str(), f[0].angle), ("SF662000W", Some(45.0)));
     }
 
     #[test]

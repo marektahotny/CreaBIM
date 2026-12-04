@@ -172,7 +172,7 @@ pub const SYSTEMS: &[SystemDef] = &[
             "Foul drainage",
             SystemKind::Sanitary,
             0x8b5a2b,
-            "PPHT",
+            "WSI",
             100.0,
             -0.25,
         ),
@@ -184,7 +184,7 @@ pub const SYSTEMS: &[SystemDef] = &[
             "Rainwater drainage",
             SystemKind::Storm,
             0x0e7490,
-            "PPHT",
+            "WSI",
             100.0,
             -0.25,
         ),
@@ -1381,7 +1381,7 @@ mod tests {
         // PilonDesigner's 21 and the split heat pump's refrigerant set
         assert_eq!(SYSTEMS.len(), 22);
         let k = system("K").unwrap();
-        assert!(k.kind.is_gravity() && k.slope_pct == 2.0 && k.pipe_type == "PPHT");
+        assert!(k.kind.is_gravity() && k.slope_pct == 2.0 && k.pipe_type == "WSI");
         assert!(system("UKS").unwrap().dashed);
         assert!(system("VZP").unwrap().kind.is_air());
         let mut codes: Vec<_> = SYSTEMS.iter().map(|s| s.code).collect();
