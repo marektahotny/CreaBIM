@@ -641,6 +641,8 @@ impl CreaBimApp {
         app.plan.temp_ref = settings.temp_ref;
         app.plan.snap.marks = settings.distance_marks;
         crate::snaps::set_classic(settings.snap_classic);
+        app.plan.angle_step = settings.angle_step.max(0.0);
+        app.plan.guide_step = settings.guide_step.max(0.0);
         if settings.snap_spacing_um > 0 {
             app.plan.snap.step_um = settings.snap_spacing_um;
         }
@@ -5392,7 +5394,13 @@ impl CreaBimApp {
         // the other level tools in 3D too)
         // drafting's temporary guides on the level too (MU37): from the
         // points rested on and through where the line starts
-        let guides = guides_3d(&self.rested_3d.0, from, z, self.plan.guide_step, &snap_cfg);
+        let guides = guides_3d(
+            &self.rested_3d.0,
+            from,
+            z,
+            self.plan.guide_angle(),
+            &snap_cfg,
+        );
         let rested: Vec<DVec3> = if guides.is_empty() {
             self.rested_3d
                 .0
@@ -6767,7 +6775,7 @@ impl CreaBimApp {
                 &self.rested_3d.0,
                 from,
                 outline.z,
-                self.plan.guide_step,
+                self.plan.guide_angle(),
                 &snap_cfg,
             );
             let rested: Vec<DVec3> = if guides.is_empty() {
@@ -14800,6 +14808,12 @@ impl eframe::App for CreaBimApp {
             0.0
         });
         crate::snaps::set_current_marks(live.marks_len());
+        // the drawing angle: off for the moment while Alt is held
+        crate::snaps::set_current_angle(if ctx.input(|i| i.modifiers.alt) {
+            0.0
+        } else {
+            self.plan.angle_step
+        });
         {
             let _p = Perf::new("frame: prompts and keys");
             self.step_prompt(&ctx);

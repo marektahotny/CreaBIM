@@ -57,6 +57,12 @@ pub enum SnapKind {
     Grid,
     /// An even division of an edge: its thirds, quarters… (MU34 B1).
     Division,
+    /// Held to the drawing angle: on the line from the start point at the
+    /// nearest multiple of the status bar's angle step (see
+    /// [`current_angle`]).
+    AtAngle,
+    /// Where that held line crosses an edge.
+    AngleCross,
 }
 
 static DIVISIONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -123,6 +129,8 @@ impl SnapKind {
             SnapKind::UnderlayCentre => "Underlay centreline",
             SnapKind::Grid => "",
             SnapKind::Division => "Division",
+            SnapKind::AtAngle => "At angle",
+            SnapKind::AngleCross => "At angle on edge",
         }
     }
 
@@ -214,6 +222,59 @@ pub fn set_current_marks(every: f64) {
     MARKS.with(|s| s.set(every));
 }
 
+thread_local! {
+    static ANGLE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The angle steps the status bar's drawing angle offers, degrees: the
+/// angles drainage branches are laid at (George 2026-12-04).
+pub const ANGLE_STEPS: [f64; 4] = [15.0, 30.0, 45.0, 90.0];
+
+/// The drawing angle this frame, degrees, 0 when it is off or Alt is
+/// held: a line being drawn, and a grip's point dragged from its
+/// neighbour, go only at multiples of it from where they start (the
+/// status bar's "Drawing angle"). The app sets it once a frame.
+pub fn current_angle() -> f64 {
+    ANGLE.with(|s| s.get())
+}
+
+/// Use this drawing angle from now on (see [`current_angle`]).
+pub fn set_current_angle(step: f64) {
+    ANGLE.with(|s| s.set(step));
+}
+
+/// Run `f` with the drawing angle off: what is not a line from a point
+/// (a whole element dragged) goes anywhere.
+pub fn angle_free<T>(f: impl FnOnce() -> T) -> T {
+    let was = current_angle();
+    set_current_angle(0.0);
+    let out = f();
+    set_current_angle(was);
+    out
+}
+
+/// The drawing angle as the status bar says it: "15°", or "Off".
+pub fn angle_label(step: f64) -> String {
+    if step > 0.0 {
+        format!("{}°", step.round() as i64)
+    } else {
+        "Off".into()
+    }
+}
+
+/// The direction from `from` towards `to` turned to the nearest multiple
+/// of `step` degrees, with that angle (0 up to 360); none when the two
+/// are one point or the step is off.
+pub fn angle_dir(from: DVec2, to: DVec2, step: f64) -> Option<(DVec2, f64)> {
+    let v = to - from;
+    if step <= 0.0 || v.length() < 1e-9 {
+        return None;
+    }
+    let a = v.y.atan2(v.x).to_degrees();
+    let held = ((a / step).round() * step).rem_euclid(360.0);
+    Some((DVec2::from_angle(held.to_radians()), held))
+}
+
 impl Default for SnapSettings {
     fn default() -> Self {
         Self::ALL
@@ -288,6 +349,8 @@ impl SnapSettings {
                 SnapKind::Aligned | SnapKind::AlignedCross => self.tracking,
                 SnapKind::OnTempGuide | SnapKind::GuideCross => self.references,
                 SnapKind::Grid => self.increment,
+                // the drawing angle is its own switch (the status bar's)
+                SnapKind::AtAngle | SnapKind::AngleCross => true,
             }
     }
 
@@ -1329,8 +1392,109 @@ impl Snapper {
     /// alignment snaps right after the corners and middles of things, and
     /// a point on a guide as readily as one on an alignment. Flat drawings
     /// only (guides are at z = 0).
+    ///
+    /// With the drawing angle on ([`current_angle`]) a line from `from` is
+    /// held to its steps: a corner, end, middle or crossing caught still
+    /// wins (as object snaps beat ortho in AutoCAD), otherwise the point
+    /// goes onto the held line, where it crosses an edge near the pointer
+    /// when one does (a branch laid at 45° onto the main pipe).
     #[allow(clippy::too_many_arguments)]
     pub fn snap_guided(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+        from: Option<DVec3>,
+        track: &[(DVec3, Through)],
+        guides: &[TempGuide],
+        free: Option<DVec3>,
+    ) -> Option<Guided> {
+        let hit = self.snap_unheld(cfg, cursor, project, from, track, guides, free);
+        let step = current_angle();
+        let (Some(f), Some(q)) = (from, free) else {
+            return hit;
+        };
+        if step <= 0.0 || (q.z - f.z).abs() > 1e-6 {
+            return hit;
+        }
+        if hit.as_ref().is_some_and(|h| h.snap.kind.is_point()) {
+            return hit;
+        }
+        let Some((d, _)) = angle_dir(f.truncate(), q.truncate(), step) else {
+            return hit;
+        };
+        // a snap already on the held line stays what it is: the X or Y
+        // axis from the start, a guide or an alignment crossing it
+        if let Some(h) = &hit {
+            let v = h.snap.p.truncate() - f.truncate();
+            if (h.snap.p.z - f.z).abs() < 1e-6 && v.perp_dot(d).abs() < 1e-6 && v.dot(d) > 1e-6 {
+                return hit;
+            }
+        }
+        Some(self.angle_hold(cfg, cursor, project, f, d, q))
+    }
+
+    /// The pointer's point `q` held onto the line from `f` along `d`: where
+    /// an edge near the pointer crosses it, else its foot on that line, a
+    /// round length from `f` when grid snap is on.
+    fn angle_hold(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+        f: DVec3,
+        d: DVec2,
+        q: DVec3,
+    ) -> Guided {
+        let (f2, z) = (f.truncate(), f.z);
+        let along = (q.truncate() - f2).dot(d).max(0.0);
+        let foot = f2 + d * along;
+        let at = project(foot.extend(z)).unwrap_or(cursor);
+        let mut best: Option<(f32, DVec2, Option<ElementId>)> = None;
+        if cfg.on {
+            for s in self.segments.iter().filter(|s| {
+                cfg.takes(s.src) && cfg.allows(s.src.edge_kind()) && !self.hidden(s.host)
+            }) {
+                let Some(p) = crossing(f2, f2 + d, s.a.truncate(), s.b.truncate(), true, false)
+                else {
+                    continue;
+                };
+                if (p - f2).dot(d) < 1e-6 {
+                    continue;
+                }
+                let Some(sp) = project(p.extend(z)) else {
+                    continue;
+                };
+                let dist = sp.distance(at);
+                if dist < TOLERANCE && best.is_none_or(|b| dist < b.0) {
+                    best = Some((dist, p, s.host));
+                }
+            }
+        }
+        if let Some((_, p, host)) = best {
+            return Guided::plain(
+                Snap {
+                    p: p.extend(z),
+                    kind: SnapKind::AngleCross,
+                    host,
+                },
+                None,
+            );
+        }
+        let len = grid_round(along, cfg.step(self.grid));
+        Guided::plain(
+            Snap {
+                p: (f2 + d * len).extend(z),
+                kind: SnapKind::AtAngle,
+                host: None,
+            },
+            None,
+        )
+    }
+
+    /// [`Snapper::snap_guided`] without the drawing angle.
+    #[allow(clippy::too_many_arguments)]
+    fn snap_unheld(
         &self,
         cfg: &SnapSettings,
         cursor: Pos2,
@@ -1938,8 +2102,23 @@ pub fn draw(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) {
     let Some(c) = marker(painter, snap, at, from) else {
         return;
     };
-    // in the interface's language: "Koncový bod"
-    let label = crate::i18n::t(snap.kind.label());
+    // in the interface's language: "Koncový bod"; a held angle says its
+    // degrees, as read on screen from where the line starts
+    let held = match (snap.kind, from) {
+        (SnapKind::AtAngle | SnapKind::AngleCross, Some(f)) if f.distance(at) > 1.0 => {
+            let v = at - f;
+            let a = (-v.y).atan2(v.x).to_degrees().rem_euclid(360.0);
+            Some(format!("{}°", (a.round() as i64) % 360))
+        }
+        _ => None,
+    };
+    let label = match held {
+        Some(a) if snap.kind == SnapKind::AngleCross => {
+            format!("{a} · {}", crate::i18n::t("edge"))
+        }
+        Some(a) => a,
+        None => crate::i18n::t(snap.kind.label()).to_string(),
+    };
     if !label.is_empty() {
         painter.text(
             at + egui::vec2(10.0, 10.0),
@@ -1965,6 +2144,7 @@ fn marker(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) -> Option
         SnapKind::Aligned | SnapKind::AlignedCross => TRACK,
         SnapKind::OnTempGuide | SnapKind::GuideCross => GUIDE,
         SnapKind::UnderlayFace | SnapKind::UnderlayCentre => Color32::from_rgb(20, 140, 150),
+        SnapKind::AtAngle | SnapKind::AngleCross => ANGLE_INK,
         SnapKind::Grid => return None,
     };
     let s = Stroke::new(2.0, c);
@@ -2064,10 +2244,30 @@ fn marker(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) -> Option
                 s,
             );
         }
+        // the held line from where it starts, a dot on it, a ring where
+        // it crosses an edge
+        SnapKind::AtAngle | SnapKind::AngleCross => {
+            if let Some(f) = from {
+                let v = (at - f).normalized();
+                painter.add(egui::Shape::dashed_line(
+                    &[f, at + v * 24.0],
+                    Stroke::new(1.5, c),
+                    6.0,
+                    4.0,
+                ));
+            }
+            painter.circle_filled(at, 3.0, c);
+            if snap.kind == SnapKind::AngleCross {
+                painter.circle_stroke(at, r * 0.9, s);
+            }
+        }
         SnapKind::Grid => {}
     }
     Some(c)
 }
+
+/// The colour of the drawing angle's held line and its marker.
+pub const ANGLE_INK: Color32 = Color32::from_rgb(132, 64, 200);
 
 /// The colour of alignment tracking: its dashed lines, marker and label.
 const TRACK: Color32 = Color32::from_rgb(214, 96, 20);
@@ -2889,6 +3089,63 @@ mod tests {
             .unwrap();
         assert_eq!(hit.kind, SnapKind::Grid);
         assert!((hit.p.x - 3.0).abs() < 1e-9 && (hit.p.y - 1.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_drawing_angle_holds_a_line_to_its_steps() {
+        // a main pipe along y = 2, a branch drawn from (0, 0)
+        let mut s = Snapper::new();
+        s.add_segment(
+            DVec3::new(-5.0, 2.0, 0.0),
+            DVec3::new(5.0, 2.0, 0.0),
+            Source::Edge,
+            None,
+        );
+        let from = DVec3::ZERO;
+        let go = |s: &Snapper, free: DVec3| {
+            s.snap(&ALL, flat(free).unwrap(), &flat, Some(from), Some(free))
+                .unwrap()
+        };
+        set_current_angle(45.0);
+        // the pointer at 40°: on the 45° line, as long as the pointer gives
+        let free = DVec3::new(40f64.to_radians().cos(), 40f64.to_radians().sin(), 0.0);
+        let hit = go(&s, free);
+        assert_eq!(hit.kind, SnapKind::AtAngle);
+        assert!((hit.p.y - hit.p.x).abs() < 1e-9, "{:?}", hit.p);
+        assert!((hit.p.length() - 5f64.to_radians().cos()).abs() < 1e-9);
+        // near the main pipe: where the 45° line crosses it
+        let hit = go(&s, DVec3::new(1.9, 2.03, 0.0));
+        assert_eq!(hit.kind, SnapKind::AngleCross);
+        assert!(
+            (hit.p - DVec3::new(2.0, 2.0, 0.0)).length() < 1e-9,
+            "{:?}",
+            hit.p
+        );
+        // level stays the X axis from the start
+        let hit = go(&s, DVec3::new(1.5, 0.02, 0.0));
+        assert_eq!(hit.kind, SnapKind::AxisX);
+        // 15°: the pointer at 33° goes to 30°
+        set_current_angle(15.0);
+        let a = 33f64.to_radians();
+        let hit = go(&s, DVec3::new(a.cos(), a.sin(), 0.0));
+        assert_eq!(hit.kind, SnapKind::AtAngle);
+        let got = hit.p.y.atan2(hit.p.x).to_degrees();
+        assert!((got - 30.0).abs() < 1e-9, "{got}");
+        // an end caught still wins
+        s.add_segment(
+            DVec3::new(1.0, 0.7, 0.0),
+            DVec3::new(1.0, 1.2, 0.0),
+            Source::Edge,
+            None,
+        );
+        let hit = go(&s, DVec3::new(1.01, 0.71, 0.0));
+        assert_eq!(hit.kind, SnapKind::Endpoint);
+        // off again: free
+        set_current_angle(0.0);
+        let hit = go(&s, DVec3::new(a.cos() * 0.5, a.sin() * 0.5, 0.0));
+        assert_ne!(hit.kind, SnapKind::AtAngle);
+        assert_eq!(angle_label(0.0), "Off");
+        assert_eq!(angle_label(15.0), "15°");
     }
 
     #[test]

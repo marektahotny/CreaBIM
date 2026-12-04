@@ -10200,5 +10200,18 @@
   "Fits": "Vyhovuje",
   "The head at Qc on the straight line from the pump's highest head to its largest flow, as the makers print them (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); the curve itself runs above it.": "Dopravní výška při Qc na přímce od nejvyšší dopravní výšky po největší průtok podle údajů výrobců (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); skutečná křivka leží nad ní.",
   "Duty point": "Pracovní bod",
-  "Reverse the flow": "Obrátit směr proudění"
+  "Reverse the flow": "Obrátit směr proudění",
+ "Drawing angle": "Kreslení v úhlu",
+ "At angle": "V úhlu",
+ "At angle on edge": "V úhlu na hraně",
+ "Off: any direction": "Vypnuto: libovolný směr",
+ "Every {}°": "Každých {}°",
+ "Angled guide lines": "Šikmé pomocné čáry",
+ "Lines and dragged points go where the pointer is; snaps still catch them": "Čáry a tažené body jdou tam, kde je ukazatel; přichycení je stále zachytí",
+ "With the drawing angle on, guide lines run at its angles": "Při zapnutém kreslení v úhlu jdou pomocné čáry v jeho úhlech",
+ "Guide lines through where a line starts at these angles, to follow when near": "Pomocné čáry ze začátku čáry v těchto úhlech; čára je sleduje, když je blízko",
+ "Lines being drawn and points dragged from their neighbour go only at multiples of this angle (15°, 30°, 45°…), as drainage branches are laid. Corners and ends still catch them; Alt frees one move. Also: the angled guide lines.": "Kreslené čáry a body tažené od sousedního bodu jdou jen v násobcích tohoto úhlu (15°, 30°, 45°…), jak se kladou odbočky kanalizace. Rohy a konce je stále zachytí; Alt uvolní jeden pohyb. Také: šikmé pomocné čáry.",
+ "Drawing angle every {}°: lines and dragged points go only at its multiples. Alt frees one move.": "Kreslení v úhlu každých {}°: čáry a tažené body jdou jen v jeho násobcích. Alt uvolní jeden pohyb.",
+ "Drawing angle off: lines go in any direction.": "Kreslení v úhlu vypnuto: čáry jdou libovolným směrem.",
+ "edge": "hrana"
 }

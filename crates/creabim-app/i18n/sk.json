@@ -10200,5 +10200,18 @@
   "Fits": "Vyhovuje",
   "The head at Qc on the straight line from the pump's highest head to its largest flow, as the makers print them (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); the curve itself runs above it.": "Dopravná výška pri Qc na priamke od najvyššej dopravnej výšky po najväčší prietok podľa údajov výrobcov (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); skutočná krivka leží nad ňou.",
   "Duty point": "Pracovný bod",
-  "Reverse the flow": "Obrátiť smer prúdenia"
+  "Reverse the flow": "Obrátiť smer prúdenia",
+ "Drawing angle": "Kreslenie v uhle",
+ "At angle": "V uhle",
+ "At angle on edge": "V uhle na hrane",
+ "Off: any direction": "Vypnuté: ľubovoľný smer",
+ "Every {}°": "Každých {}°",
+ "Angled guide lines": "Šikmé pomocné čiary",
+ "Lines and dragged points go where the pointer is; snaps still catch them": "Čiary a ťahané body idú tam, kde je ukazovateľ; prichytenia ich stále zachytia",
+ "With the drawing angle on, guide lines run at its angles": "Pri zapnutom kreslení v uhle idú pomocné čiary v jeho uhloch",
+ "Guide lines through where a line starts at these angles, to follow when near": "Pomocné čiary zo začiatku čiary v týchto uhloch; čiara ich nasleduje, keď je blízko",
+ "Lines being drawn and points dragged from their neighbour go only at multiples of this angle (15°, 30°, 45°…), as drainage branches are laid. Corners and ends still catch them; Alt frees one move. Also: the angled guide lines.": "Kreslené čiary a body ťahané od susedného bodu idú len v násobkoch tohto uhla (15°, 30°, 45°…), ako sa kladú odbočky kanalizácie. Rohy a konce ich stále zachytia; Alt uvoľní jeden pohyb. Tiež: šikmé pomocné čiary.",
+ "Drawing angle every {}°: lines and dragged points go only at its multiples. Alt frees one move.": "Kreslenie v uhle každých {}°: čiary a ťahané body idú len v jeho násobkoch. Alt uvoľní jeden pohyb.",
+ "Drawing angle off: lines go in any direction.": "Kreslenie v uhle vypnuté: čiary idú ľubovoľným smerom.",
+ "edge": "hrana"
 }

@@ -1129,6 +1129,7 @@ impl CreaBimApp {
                 items
             }
             "step" => self.step_items(),
+            "angle" => self.angle_items(),
             "snaps" => {
                 let mut s = self.plan.snap;
                 let mut items = vec![
@@ -1744,6 +1745,30 @@ impl CreaBimApp {
         ]
     }
 
+    /// The drawing angle's choices, and the angled guide lines' (moved
+    /// here from the guide lines' menu: every angle setting in one place).
+    pub(super) fn angle_items(&self) -> Vec<Item> {
+        let now = self.plan.angle_step;
+        let mut items = vec![
+            Item::Header("Drawing angle".into()),
+            Item::new("angle.off", "Off: any direction")
+                .checked(now <= 0.0)
+                .hint("Lines and dragged points go where the pointer is; snaps still catch them"),
+        ];
+        for a in crate::snaps::ANGLE_STEPS {
+            items.push(
+                Item::new(
+                    format!("angle:{}", a as u32),
+                    format!("Every {}°", a as u32),
+                )
+                .checked((now - a).abs() < 0.1),
+            );
+        }
+        items.push(Item::Separator);
+        items.extend(self.guide_angle_items());
+        items
+    }
+
     /// The Step choices: Off, three in the project's units, and Custom.
     pub(super) fn step_items(&self) -> Vec<Item> {
         let s = self.plan.snap;
@@ -2187,6 +2212,25 @@ impl CreaBimApp {
                     "Classic guide lines: every guide drawn faintly across the view.".into()
                 } else {
                     "Calm guide lines: only the one the snap follows, from its point to the pointer.".into()
+                };
+            }
+            "angle.off" | "angle" => {
+                let a = if head == "angle" {
+                    index.map_or(0.0, |i| i as f64)
+                } else {
+                    0.0
+                };
+                self.plan.angle_step = a;
+                crate::snaps::set_current_angle(a);
+                self.shell.settings.angle_step = a;
+                self.shell.settings.store();
+                self.status = if a > 0.0 {
+                    format!(
+                        "Drawing angle every {}°: lines and dragged points go only at its multiples. Alt frees one move.",
+                        a as u32
+                    )
+                } else {
+                    "Drawing angle off: lines go in any direction.".into()
                 };
             }
             "step.off" => {
@@ -5005,6 +5049,8 @@ impl CreaBimApp {
                 {"kind": "menu", "key": "snaps", "label": "", "value": snaps, "hint": "Which snaps are on"},
                 {"kind": "menu", "key": "step", "label": "Grid snap", "value": self.plan.snap.step_label(),
                  "hint": "Off: points and drags go exactly where the pointer is. On (Alt+S): they land on a grid in space. Also: distance marks while dragging."},
+                {"kind": "menu", "key": "angle", "label": "Drawing angle", "value": crate::snaps::angle_label(self.plan.angle_step), "icon": "angle-step",
+                 "hint": "Lines being drawn and points dragged from their neighbour go only at multiples of this angle (15°, 30°, 45°…), as drainage branches are laid. Corners and ends still catch them; Alt frees one move. Also: the angled guide lines."},
                 {"kind": "sep"},
                 {"kind": "menu", "key": "workplane", "label": "Workplane", "value": workplane, "icon": "square-dashed",
                  "hint": "Where sketches and guides drawn in 3D go"},
