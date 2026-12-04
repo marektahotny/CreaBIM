@@ -219,8 +219,19 @@ impl CreaBimApp {
             }
         };
         self.sync_manifolds(&d);
-        let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
-        let written = self.is_written(&found);
+        // the rest of what the window shows, worked out again only when
+        // the model or the settings changed, not every frame
+        let memo = self
+            .memo
+            .get("floor_heat", self.doc.model(), (o, s.clone()), || {
+                let model = self.doc.model();
+                let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
+                let written = creabim_core::results::is_written(model, &found);
+                let marks = creabim_core::marks(model);
+                let balance = floorheat::balance_of(model, &d, &s);
+                (found, written, marks, balance)
+            });
+        let (found, written, marks, balance) = (&memo.0, memo.1, &memo.2, &memo.3);
         let mut write_now = false;
         let mut bill = false;
         let mut open = true;
@@ -317,7 +328,6 @@ impl CreaBimApp {
                     return;
                 }
                 let on: Vec<&floorheat::RoomDesign> = d.rooms.iter().filter(|x| x.on).collect();
-                let marks = creabim_core::marks(self.doc.model());
                 ui.horizontal(|ui| {
                     if ui.button(t("All rooms")).clicked() {
                         for x in d.rooms.iter().filter(|x| !x.on) {
@@ -431,8 +441,7 @@ impl CreaBimApp {
                             .id_salt("floor.heat.balance")
                             .default_open(false)
                             .show(ui, |ui| {
-                                let b = floorheat::balance_of(self.doc.model(), &d, &s);
-                                balance_ui(ui, self.doc.model(), &b);
+                                balance_ui(ui, self.doc.model(), balance);
                             });
                         ui.add_space(4.0);
                     }
@@ -1045,10 +1054,13 @@ impl CreaBimApp {
             }
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
         }
         if bill {
             self.open_heating_bill();
+        }
+        if !open {
+            self.memo.forget("floor_heat");
         }
         self.floor_heat = if open { Some(s) } else { None };
     }

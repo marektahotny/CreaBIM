@@ -26,9 +26,14 @@ impl CreaBimApp {
         };
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
-        let v = expvessel::design(self.doc.model(), &s);
-        let found = expvessel::results(self.doc.model(), &v).with_settings(&s);
-        let written = self.is_written(&found);
+        // worked out again only when the model or the settings changed
+        let memo = self.memo.get("exp_vessel", self.doc.model(), s, || {
+            let v = expvessel::design(self.doc.model(), &s);
+            let found = expvessel::results(self.doc.model(), &v).with_settings(&s);
+            let written = creabim_core::results::is_written(self.doc.model(), &found);
+            (v, found, written)
+        });
+        let (v, found, written) = (&memo.0, &memo.1, memo.2);
         let mut write_now = false;
         let mut open = true;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -178,7 +183,10 @@ impl CreaBimApp {
                 });
             });
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
+        }
+        if !open {
+            self.memo.forget("exp_vessel");
         }
         self.exp_vessel = if open { Some(s) } else { None };
     }

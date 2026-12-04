@@ -145,11 +145,21 @@ impl CreaBimApp {
         let mut apply = false;
         let mut again = false;
         let mut write_now = false;
-        let found = water_results(calcs).with_settings(&self.water_inputs);
         let mut inputs = self.water_inputs.clone();
-        let settings = creabim_services::waternorm::settings(model);
-        let limits = creabim_services::waternorm::velocity_limits(model);
-        let written = self.is_written(&found);
+        // the norm's settings and whether the results are written, read
+        // again only when the model, the inputs or the calculation changed
+        // (a new calculation is a new list), not every frame
+        let key = (calcs.as_ptr() as usize, calcs.len(), inputs.clone());
+        let memo = self.memo.get("water_calc", model, key, || {
+            let found = water_results(calcs).with_settings(&inputs);
+            let written = creabim_core::results::is_written(model, &found);
+            (
+                creabim_services::waternorm::settings(model),
+                creabim_services::waternorm::velocity_limits(model),
+                written,
+            )
+        });
+        let (settings, limits, written) = (&memo.0, &memo.1, memo.2);
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Water supply calculation"))
@@ -270,10 +280,10 @@ impl CreaBimApp {
                             }
                         }
                         if let Some(sv) = &c.service {
-                            service_section(ui, sv, &settings, &mut inputs);
+                            service_section(ui, sv, settings, &mut inputs);
                         }
                         if !c.open_site.is_empty() {
-                            outside_section(ui, model, &settings, &c.open_site, &mut inputs.outside);
+                            outside_section(ui, model, settings, &c.open_site, &mut inputs.outside);
                         }
                         ui.add_space(8.0);
                         // the stretches: names left, numbers right, a
@@ -316,7 +326,7 @@ impl CreaBimApp {
                                 row.weak(proposed);
                             }
                             row.text(crate::i18n::num(p.flow_ls, 3));
-                            velocity_cell(row, p.velocity_ms, &limits);
+                            velocity_cell(row, p.velocity_ms, limits);
                             row.text(crate::i18n::num(p.r_pa_per_m, 0));
                         }, None);
                         ui.add_space(10.0);
@@ -357,6 +367,7 @@ impl CreaBimApp {
             self.write_results_said(set);
         }
         if !open {
+            self.memo.forget("water_calc");
             self.water_calc = None;
         }
     }

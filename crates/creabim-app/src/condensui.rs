@@ -182,7 +182,18 @@ impl CreaBimApp {
         };
         let t = crate::i18n::tr;
         let model = self.doc.model();
-        let tables = thermcheck::tables_of(model);
+        // the norm tables and the build-ups to choose from, read again only
+        // when the model changed, not every frame
+        let memo = self.memo.get("condens", model, (), || {
+            let mut asms: Vec<(ElementId, String)> = model
+                .iter()
+                .filter(|e| matches!(&e.kind, ElementKind::Assembly(_)))
+                .map(|e| (e.id, e.name.clone()))
+                .collect();
+            asms.sort_by(|a, b| a.1.cmp(&b.1));
+            (thermcheck::tables_of(model), asms)
+        });
+        let (tables, asms) = (&memo.0, &memo.1);
         let need = [
             thermcheck::RS,
             thermcheck::FORMULAS,
@@ -196,13 +207,7 @@ impl CreaBimApp {
             .copied()
             .filter(|id| !tables.iter().any(|t| t.id == *id))
             .collect();
-        let mut asms: Vec<(ElementId, String)> = model
-            .iter()
-            .filter(|e| matches!(&e.kind, ElementKind::Assembly(_)))
-            .map(|e| (e.id, e.name.clone()))
-            .collect();
-        asms.sort_by(|a, b| a.1.cmp(&b.1));
-        let kinds = thermcheck::condensation_kinds(&tables);
+        let kinds = thermcheck::condensation_kinds(tables);
         let mut open = true;
         let mut calc = false;
         let area = ctx.content_rect();
@@ -237,7 +242,7 @@ impl CreaBimApp {
                                 .selected_text(shown)
                                 .width(280.0)
                                 .show_ui(ui, |ui| {
-                                    for (id, name) in &asms {
+                                    for (id, name) in asms.iter() {
                                         if ui.selectable_value(&mut s.assembly, Some(*id), name).clicked() {
                                             calc = true;
                                         }
@@ -324,7 +329,7 @@ impl CreaBimApp {
             });
         if calc {
             let model = self.doc.model();
-            match solve(model, &tables, &s) {
+            match solve(model, tables, &s) {
                 Ok(o) => {
                     s.row = first_row(&o);
                     s.result = Some(std::sync::Arc::new(o));
@@ -335,6 +340,9 @@ impl CreaBimApp {
                     s.error = Some(e);
                 }
             }
+        }
+        if !open {
+            self.memo.forget("condens");
         }
         self.condens = open.then_some(s);
     }

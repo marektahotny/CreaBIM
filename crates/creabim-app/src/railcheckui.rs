@@ -65,12 +65,17 @@ impl CreaBimApp {
         let mut load = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         let model = self.doc.model();
-        let tables = creabim_core::room::project_tables(model);
-        let rules = Rules::read(&tables, st.access);
-        let found = rules
-            .as_ref()
-            .map(|r| railcheck::check(model, r))
-            .unwrap_or_default();
+        // worked out again only when the model or the access changed
+        let memo = self.memo.get("rail_check", model, st.access, || {
+            let tables = creabim_core::room::project_tables(model);
+            let rules = Rules::read(&tables, st.access);
+            let found = rules
+                .as_ref()
+                .map(|r| railcheck::check(model, r))
+                .unwrap_or_default();
+            (rules.is_some(), found)
+        });
+        let (has_rules, found) = (memo.0, &memo.1);
         let mm = |v: f64| crate::i18n::num(v * 1000.0, 0);
         let fault_text = |f: &Fault| match *f {
             Fault::Low { have, need } => format!(
@@ -161,7 +166,7 @@ impl CreaBimApp {
                     }
                 });
                 ui.separator();
-                if rules.is_none() {
+                if !has_rules {
                     ui.label(t("The tables of STN 74 3305 are not read yet: read them from your file (Read tables…)."));
                     return;
                 }
@@ -214,6 +219,9 @@ impl CreaBimApp {
         }
         if load {
             self.load_rail_tables();
+        }
+        if !open {
+            self.memo.forget("rail_check");
         }
         self.rail_check = if open { Some(st) } else { None };
     }

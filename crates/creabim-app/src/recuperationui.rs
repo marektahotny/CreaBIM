@@ -31,8 +31,16 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let ho = self.heat_opts();
-        let d = rec::design(self.doc.model(), &ho, &o);
-        let bill = rec::bill(self.doc.model());
+        // worked out again only when the model or the options changed
+        let memo = self
+            .memo
+            .get("recuperation", self.doc.model(), (ho, o.clone()), || {
+                (
+                    rec::design(self.doc.model(), &ho, &o),
+                    rec::bill(self.doc.model()),
+                )
+            });
+        let (d, bill) = (&memo.0, &memo.1);
         let cat = rec::catalogue();
         let mut open = true;
         let mut select = None;
@@ -396,7 +404,7 @@ impl CreaBimApp {
         }
         if place {
             let mut ok = true;
-            for c in rec::objects(&d, &o) {
+            for c in rec::objects(d, &o) {
                 let (tx, _) = creabim_core::objects::add_to_model(self.doc.model(), &c);
                 if let Err(e) = self.doc.commit(tx) {
                     self.status = format!("Couldn't do that: {e}");
@@ -404,7 +412,7 @@ impl CreaBimApp {
                 }
             }
             if ok {
-                let tx = rec::apply(self.doc.model(), &d, &o);
+                let tx = rec::apply(self.doc.model(), d, &o);
                 match self.doc.commit(tx) {
                     Ok(_) => {
                         self.status = format!(
@@ -421,6 +429,9 @@ impl CreaBimApp {
         }
         let open = open
             && !(place && std::env::var("CREABIM_SHOT_RECUP_PLACE").is_ok_and(|v| v == "close"));
+        if !open {
+            self.memo.forget("recuperation");
+        }
         self.recuperation = if open { Some(o) } else { None };
     }
 }
