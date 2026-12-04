@@ -10235,5 +10235,12 @@
  "Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)": "Není to kód požárního úseku: pište jej ve tvaru N01.01-II (N nadzemní nebo P podzemní podlaží s číslem, tečka, číslo úseku, pomlčka a stupeň PB římskou číslicí)",
  "Add the zone's fire safety grade after a dash: N01.01-II": "Doplňte za pomlčku stupeň PB úseku: N01.01-II",
  "Architecture (ASR)": "Architektura (ASR)",
- "Fire safety (PBS)": "Požární bezpečnost (PBS)"
+ "Fire safety (PBS)": "Požární bezpečnost (PBS)",
+ "Legend PBS": "Legenda PBS",
+ "fire zone boundary (fire separating construction)": "hranice požárního úseku (požárně dělicí konstrukce)",
+ "fire zone code (N above ground, P under ground) and its fire safety grade": "označení požárního úseku (N – nadzemní, P – podzemní) a jeho stupeň požární bezpečnosti",
+ "fire resistance required of the outer walls, minutes": "požadovaná požární odolnost obvodových stěn v minutách",
+ "fire resistance required of the fire separating walls, minutes": "požadovaná požární odolnost požárně dělicích stěn v minutách",
+ "escape route, its direction": "úniková cesta, označení směru",
+ "escape route, the exit to the open air": "úniková cesta, označení východu na volné prostranství"
 }

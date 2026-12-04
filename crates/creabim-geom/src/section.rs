@@ -1465,6 +1465,9 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             if let Some(kind) = category.joinery_list() {
                 return Some(crate::joinerylist::drawing(view, &e.name, model, kind));
             }
+            if crate::fireplan::is_legend(model, view) {
+                return Some(crate::fireplan::legend(view, &e.name, model));
+            }
             if *category == creabim_core::ScheduleCategory::ServicesLegend {
                 return Some(crate::serviceslegend::drawing(view, &e.name, model));
             }
@@ -2057,6 +2060,14 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         if let creabim_core::ViewKind::Plan { level, .. } = kind {
             d.items
                 .extend(crate::firepen::plan_items(full, *level, v.scale / 1000.0));
+            // the zones' boundaries and codes, what the walls must resist
+            // and the escape routes (the PBS drawing, George 2026-12-04)
+            d.items.extend(crate::fireplan::items(
+                model,
+                view,
+                *level,
+                v.scale / 1000.0,
+            ));
         }
     }
     // the fire-dangerous space in front of each opening of the level

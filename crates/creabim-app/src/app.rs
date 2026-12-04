@@ -7855,6 +7855,9 @@ impl CreaBimApp {
             return;
         };
         let r = self.doc.commit(tx);
+        // the new trades' and fire safety plans tag their rooms as the
+        // architecture plans do
+        self.tag_trade_rooms();
         self.report(
             r,
             format!(

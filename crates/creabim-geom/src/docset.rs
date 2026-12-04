@@ -154,6 +154,10 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
     if v.structural {
         return Some("STA");
     }
+    // the fire safety design's plans and legend: the annexes (E00_PBS)
+    if v.fire_zones {
+        return Some("E");
+    }
     if let Some(t) = v.trade {
         return Some(match t {
             Trade::Plumbing => "ZTI",
@@ -497,6 +501,7 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
         !v.ceiling_plan
             && v.graphics.range.is_storey()
             && DisplayMode::of(v) == DisplayMode::Architecture
+            && !v.fire_zones
     };
     // the architect's plan of a storey, without the trades' pipes
     let plan_of = |b: &mut Builder, level: ElementId, name: &str, z: f64| {
@@ -903,6 +908,7 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 matches!(v.kind, ViewKind::Schedule { category, .. }
                     if category == ScheduleCategory::ServicesLegend)
                     && !v.site_legend
+                    && !v.fire_zones
                     && (v.trade == Some(trade)
                         || (v.trade.is_none() && matches!(trade, Trade::Plumbing | Trade::Heating)))
             })
@@ -1043,6 +1049,55 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 "VZT – recuperation",
             );
             b.sheet(number(&part, "VYK", &mut n), tr("VZT – recuperation"), &[d]);
+        }
+    }
+    // E PBS: the fire safety plan of each storey whose rooms are given
+    // their fire zones, beside its legend and the storey's rooms, as
+    // George's sample has them (E00_PBS by annex 24, 2026-12-04)
+    let zoned = |level: Option<ElementId>| {
+        model.iter().any(|e| {
+            matches!(&e.kind, ElementKind::Room(r)
+                if !r.fire_zone.trim().is_empty() && level.is_none_or(|l| r.level == l))
+        })
+    };
+    if zoned(None) {
+        use creabim_core::viewmodes::Purpose;
+        let legend = b
+            .find(|_, v| crate::fireplan::is_legend_view(v))
+            .unwrap_or_else(|| {
+                let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+                v.fire_zones = true;
+                b.view(tr("Legend PBS"), v)
+            });
+        let mut n = 0;
+        for (level, name, storey, arch) in &plans {
+            if !zoned(Some(*level)) {
+                continue;
+            }
+            let v = b
+                .find(|_, v| {
+                    matches!(v.kind, ViewKind::Plan { level: l, .. } if l == *level)
+                        && Purpose::of(v) == Purpose::FireSafety
+                })
+                .unwrap_or_else(|| {
+                    let mut v = match b.m.get(*arch).map(|e| &e.kind) {
+                        Some(ElementKind::View(v)) => v.clone(),
+                        _ => View::plan(*level),
+                    };
+                    v.browser_order = None;
+                    Purpose::FireSafety.apply(&mut v);
+                    b.view(format!("{name} PBS"), v)
+                });
+            let rooms = b.find(|_, v| {
+                matches!(v.kind, ViewKind::Schedule { category, .. }
+                    if category == ScheduleCategory::RoomLegend)
+                    && v.of_level == Some(*level)
+            });
+            b.sheet(
+                number("E00_PBS", storey, &mut n),
+                format!("{} {name}", tr("Floor plan")),
+                &[v, legend].into_iter().chain(rooms).collect::<Vec<_>>(),
+            );
         }
     }
     // the title pages: the project's own and one before each part

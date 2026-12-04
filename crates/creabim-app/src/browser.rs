@@ -101,6 +101,7 @@ impl Profession {
     pub fn of(v: &creabim_core::View) -> Self {
         use creabim_core::viewmodes::{Purpose, Trade};
         match Purpose::of(v) {
+            Purpose::FireSafety => Profession::FireSafety,
             Purpose::Architecture | Purpose::Blind if v.fire_zones || v.fire_distances => {
                 Profession::FireSafety
             }
@@ -444,7 +445,7 @@ mod tests {
             if let ElementKind::View(v) = &mut e.kind {
                 match how {
                     0 => Purpose::Trade(Trade::Plumbing).apply(v),
-                    1 => v.fire_zones = true,
+                    1 => Purpose::FireSafety.apply(v),
                     _ => Purpose::Trade(Trade::Heating).apply(v),
                 }
             }

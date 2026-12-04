@@ -165,6 +165,11 @@ pub fn view_table(model: &Model, view: ElementId) -> Option<Schedule> {
     let creabim_core::ViewKind::Schedule { category, by_type } = v.kind else {
         return None;
     };
+    // the fire safety plans' legend: as a table, the zones and the doors
+    // on their borders
+    if crate::fireplan::is_legend_view(v) {
+        return Some(crate::firezones::schedule(model));
+    }
     if category.joinery_list().is_some()
         || matches!(
             category,
