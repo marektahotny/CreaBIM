@@ -11,7 +11,6 @@
 //! a build-up comes from its layers' thermal conductivities; where one
 //! is missing the loss is left out and the room says what it lacks.
 
-use crate::groundloss::{fg2, u_equiv_floor, FG1};
 use creabim_core::assembly::assembly_of;
 use creabim_core::room::{self, RoomShape};
 use creabim_core::roomtype::RoomType;
@@ -65,34 +64,10 @@ pub fn height_eps(z: f64) -> f64 {
     }
 }
 
-/// How the losses are worked out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Method {
-    /// One surcharge ΔU for every outside wall, floors and ceilings
-    /// between storeys left out.
-    #[default]
-    Simplified,
-    /// STN EN 12831-1:2019 chapter 6: areas by the outside dimensions,
-    /// ΔU_TB of table B.1, heat to colder rooms beside, over and under,
-    /// the ground by annex E and the air by 6.3.3.
-    Detailed,
-}
-
-impl Method {
-    pub const ALL: [Method; 2] = [Method::Simplified, Method::Detailed];
-    pub fn name(self) -> &'static str {
-        match self {
-            Method::Simplified => "Simplified",
-            Method::Detailed => "Detailed",
-        }
-    }
-}
-
 /// What the calculation is given.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Opts {
-    pub method: Method,
     /// The detailed method's row of table B.1 (ΔU_TB by the kind of
     /// building), counted from 0; the values are read from the norm's
     /// parameter file, never built in.
@@ -114,8 +89,6 @@ pub struct Opts {
     /// days: the locality's, for the season's degree days.
     pub te_heating: Option<f64>,
     pub heating_days: Option<f64>,
-    /// The surcharge for thermal bridges ΔU, W/(m²K).
-    pub d_u: f64,
     pub u_window: f64,
     pub u_door: f64,
     /// Air changes at 50 Pa, 1/h.
@@ -131,7 +104,6 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Self {
-            method: Method::Simplified,
             tb_row: 1,
             gw_near: false,
             psi: false,
@@ -140,7 +112,6 @@ impl Default for Opts {
             te_mean: None,
             te_heating: None,
             heating_days: None,
-            d_u: 0.05,
             u_window: 0.6,
             u_door: 0.65,
             n50: 2.0,
@@ -301,6 +272,9 @@ pub struct BuildingLoss {
     /// W.
     pub phi: f64,
     pub area: f64,
+    /// The thermal bridges' ΔU_TB each outside area's U carries, W/(m²K)
+    /// (table B.1; 0 with Σ l·Ψ): the cooling load takes it off again.
+    pub d_u: f64,
 }
 
 /// Surface resistances, m²K/W (STN EN ISO 6946).
@@ -543,361 +517,10 @@ pub(crate) fn rooms_of(model: &Model) -> Vec<RoomAt<'_>> {
 
 /// The heat loss of every room of the model.
 pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
-    if o.method == Method::Detailed {
-        return crate::heatdetail::building(model, o);
-    }
-    let rooms = rooms_of(model);
-    let tables = creabim_core::room::project_tables(model);
-    let elev = |id: ElementId| model.level(id).map_or(0.0, |l| l.elevation);
-    let ground = model
-        .levels()
-        .map(|(_, l)| l.elevation)
-        .fold(f64::MAX, f64::min);
-    // B′ of each level: its rooms' area over half their outside perimeter
-    let room_at = |level: ElementId, p: DVec2, not: ElementId| {
-        rooms
-            .iter()
-            .find(|x| x.level == level && x.e.id != not && polygon::contains(&x.shape.outline, p))
-    };
-    let mut out = BuildingLoss::default();
-    let mut airs: Vec<(usize, usize, f64, f64, f64, f64, f64)> = vec![];
-    let north = model.project_info().map_or(0.0, |(_, p)| p.true_north);
-    // (room index, outside perimeter) first, for B′
-    let outside_len = |r: &RoomAt| -> f64 {
-        let n = r.shape.outline.len();
-        (0..n)
-            .filter_map(|i| {
-                let (a, b) = (r.shape.outline[i], r.shape.outline[(i + 1) % n]);
-                let wall = wall_of(model, r.shape.bounded_by.get(i).copied().flatten())?;
-                let probe = beyond(a, b, wall.1.thickness);
-                room_at(r.level, probe, r.e.id)
-                    .is_none()
-                    .then_some(a.distance(b))
-            })
-            .sum()
-    };
-    let perims: Vec<f64> = rooms.iter().map(outside_len).collect();
-    let bp_level = |level: ElementId| -> f64 {
-        let (mut a, mut p) = (0.0, 0.0);
-        for (k, r) in rooms.iter().enumerate() {
-            if r.level == level {
-                a += r.shape.area();
-                p += perims[k];
-            }
-        }
-        if p > 0.0 {
-            a / (0.5 * p)
-        } else {
-            20.0
-        }
-    };
-    for (k, r) in rooms.iter().enumerate() {
-        let ElementKind::Room(room) = &r.e.kind else {
-            continue;
-        };
-        // an unheated room has no loss of its own (George 2026-11-30)
-        if r.unheated {
-            continue;
-        }
-        let (ti, dt) = (r.ti, r.ti - o.te);
-        let area = r.shape.area();
-        let h = room::height(model, room);
-        let volume = area * h;
-        let mut items: Vec<Item> = vec![];
-        let mut missing: Vec<Missing> = vec![];
-        let mut miss = |m: Missing| {
-            if !missing.contains(&m) {
-                missing.push(m);
-            }
-        };
-        let mut add =
-            |kind: &'static str, detail: &str, a: f64, u: f64, f: f64, az: Option<f64>| {
-                if a <= 1e-4 || u <= 0.0 {
-                    return;
-                }
-                let phi = a * u * f * dt;
-                match items.iter_mut().find(|x| {
-                    x.kind == kind
-                        && x.detail == detail
-                        && (x.u - u).abs() < 1e-9
-                        && x.f == f
-                        && x.azimuth == az
-                }) {
-                    Some(x) => {
-                        x.area += a;
-                        x.phi += phi;
-                    }
-                    None => items.push(Item {
-                        kind,
-                        detail: detail.into(),
-                        area: a,
-                        u,
-                        f,
-                        phi,
-                        azimuth: az,
-                    }),
-                }
-            };
-        let mut facade_dirs: Vec<f64> = vec![];
-        let mut seen: Vec<ElementId> = vec![];
-        let n = r.shape.outline.len();
-        for i in 0..n {
-            let (a, b) = (r.shape.outline[i], r.shape.outline[(i + 1) % n]);
-            let len = a.distance(b);
-            if len < 1e-3 {
-                continue;
-            }
-            let Some((we, wall)) = wall_of(model, r.shape.bounded_by.get(i).copied().flatten())
-            else {
-                continue;
-            };
-            let gross = len * h;
-            match room_at(r.level, beyond(a, b, wall.thickness), r.e.id) {
-                None => {
-                    // an outside wall: its openings along this edge first
-                    let u = (wall.end - wall.start).normalize_or_zero();
-                    let (s0, s1) = {
-                        let (x, y) = ((a - wall.start).dot(u), (b - wall.start).dot(u));
-                        (x.min(y), x.max(y))
-                    };
-                    let mut net = gross;
-                    let az = azimuth(DVec2::new((b - a).y, -(b - a).x), north);
-                    for e in model.iter() {
-                        let ElementKind::Opening(op) = &e.kind else {
-                            continue;
-                        };
-                        let mid = op.offset + op.width / 2.0;
-                        if op.host != we.id
-                            || !op.is_joinery()
-                            || seen.contains(&e.id)
-                            || mid < s0 - 1e-3
-                            || mid > s1 + 1e-3
-                        {
-                            continue;
-                        }
-                        seen.push(e.id);
-                        let ang = u.y.atan2(u.x);
-                        if !facade_dirs
-                            .iter()
-                            .any(|x: &f64| ((x - ang).sin().atan2((x - ang).cos())).abs() < 0.35)
-                        {
-                            facade_dirs.push(ang);
-                        }
-                        let oa = (op.width * op.height).min(net.max(0.0));
-                        net -= oa;
-                        let (kind, uo) = if op.kind == OpeningKind::Window {
-                            ("Window", o.u_window)
-                        } else {
-                            ("Outside door", o.u_door)
-                        };
-                        add(kind, "", oa, uo + o.d_u, 1.0, Some(az));
-                    }
-                    match u_of(model, we, R_WALL) {
-                        Some((uw, name)) => {
-                            // ring beams, RC lintels and columns in the
-                            // core: their own build-up over their face
-                            let z0 = elev(r.level);
-                            for (detail, ia, iu) in
-                                insert_parts(model, we, &name, (s0, s1), (z0, z0 + h), R_WALL)
-                            {
-                                match iu {
-                                    Some(iu) => {
-                                        let ia = ia.min(net.max(0.0));
-                                        net -= ia;
-                                        add("Outside wall", &detail, ia, iu + o.d_u, 1.0, Some(az));
-                                    }
-                                    None => miss(Missing::WallBuildUp),
-                                }
-                            }
-                            add(
-                                "Outside wall",
-                                &name,
-                                net.max(0.0),
-                                uw + o.d_u,
-                                1.0,
-                                Some(az),
-                            )
-                        }
-                        None => miss(Missing::WallBuildUp),
-                    }
-                }
-                Some(j) if j.unheated => {
-                    // an unheated room next door (6.3.2.3 (3))
-                    let jk = rooms.iter().position(|x| x.e.id == j.e.id).unwrap_or(0);
-                    match (
-                        unheated_f(model, &rooms, jk, ti, o.te),
-                        u_of(model, we, R_INNER),
-                    ) {
-                        (Ok(f), Some((uw, _))) if f > 0.0 => {
-                            let label = format!("{} {} (nevykurovaná)", room_number(j.e), j.e.name);
-                            add("To the room", label.trim(), gross, uw, round3(f), None)
-                        }
-                        (Ok(_), Some(_)) => {}
-                        (Err(m), _) => miss(m),
-                        (_, None) => miss(Missing::InnerWallBuildUp),
-                    }
-                }
-                Some(j) if ti - j.ti > 0.05 => {
-                    // a colder room next door: f = (θi − θj) / (θi − θe);
-                    // gains from warmer ones are not taken off
-                    let label = format!("{} {} ({} °C)", room_number(j.e), j.e.name, j.ti);
-                    match u_of(model, we, R_INNER) {
-                        Some((uw, _)) => add(
-                            "To the room",
-                            label.trim(),
-                            gross,
-                            uw,
-                            round3((ti - j.ti) / dt),
-                            None,
-                        ),
-                        None => miss(Missing::InnerWallBuildUp),
-                    }
-                }
-                Some(_) => {}
-            }
-        }
-        // the floor: on the ground where no room is under it
-        let c = room.at;
-        let below = rooms.iter().any(|x| {
-            elev(x.level) < elev(r.level) - 1e-6 && polygon::contains(&x.shape.outline, c)
-        });
-        let f_ground = FG1 * fg2(ti, o.te, o.te_mean);
-        if !below {
-            let slab = model.iter().find(|e| {
-                matches!(&e.kind, ElementKind::Slab(s)
-                    if s.level == r.level && s.boundary.len() > 2 && polygon::contains(&s.boundary, c))
-            });
-            match slab.and_then(|s| u_of(model, s, R_FLOOR)) {
-                Some((u, name)) => {
-                    // B′ of the whole building for a well insulated floor
-                    // or a room with no outside wall, else the room's own
-                    let bp = if u < 0.5 || perims[k] < 1e-3 {
-                        bp_level(r.level)
-                    } else {
-                        area / (0.5 * perims[k])
-                    };
-                    // how deep the floor is under ±0.000, about the ground
-                    let z = (-elev(r.level)).max(0.0);
-                    add(
-                        "Floor on the ground",
-                        &name,
-                        area,
-                        round3(u_equiv_floor(bp, u, z)),
-                        round3(f_ground),
-                        None,
-                    );
-                }
-                None => miss(Missing::FloorBuildUp),
-            }
-        }
-        // upwards: a roof where no room is over it
-        let above = rooms.iter().any(|x| {
-            elev(x.level) > elev(r.level) + 1e-6 && polygon::contains(&x.shape.outline, c)
-        });
-        // a ceiling with a build-up over the room (podhľad), the roof space
-        // over it as a layer of STN EN ISO 6946 table 9 (George 2026-11-23)
-        let ceiling = if above {
-            None
-        } else {
-            creabim_core::room::built_ceiling_over(model, r.e.id, r.level, c)
-        };
-        if let Some(ce) = ceiling {
-            match ceiling_u(model, ce, &tables) {
-                Some((u, name)) => add("Ceiling", &name, area, u + o.d_u, 1.0, None),
-                None => miss(Missing::RoofBuildUp),
-            }
-        } else if !above {
-            let roof = model.iter().find(|e| {
-                matches!(&e.kind, ElementKind::Roof(rf)
-                    if rf.boundary.len() > 2 && polygon::contains(&rf.boundary, c))
-            });
-            match roof {
-                Some(e) => {
-                    let ElementKind::Roof(rf) = &e.kind else {
-                        unreachable!()
-                    };
-                    let slope = if matches!(rf.shape, creabim_core::RoofShape::Flat) {
-                        1.0
-                    } else {
-                        1.0 / rf.pitch.clamp(0.0, 80.0).to_radians().cos()
-                    };
-                    match u_of(model, e, R_ROOF) {
-                        Some((u, name)) => add("Roof", &name, area * slope, u + o.d_u, 1.0, None),
-                        None => miss(Missing::RoofBuildUp),
-                    }
-                }
-                None => miss(Missing::NoRoofOrCeiling),
-            }
-        }
-        // ventilation after all rooms are known (the air the fans take
-        // out comes in through the whole envelope)
-        let e = shield_e(facade_dirs.len(), o.shielding);
-        let eps = height_eps(elev(r.level) - ground + h / 2.0);
-        let v_inf = 2.0 * volume * o.n50 * e * eps;
-        // A_env,i: the room's envelope to the outside air (6.3.3.6)
-        let a_env: f64 = items
-            .iter()
-            .filter(|x| {
-                matches!(
-                    x.kind,
-                    "Outside wall" | "Window" | "Outside door" | "Ceiling" | "Roof"
-                )
-            })
-            .map(|x| x.area)
-            .sum();
-        let phi_t: f64 = items.iter().map(|x| x.phi).sum();
-        airs.push((out.rooms.len(), k, volume, v_inf, a_env, dt, ti));
-        out.phi += phi_t;
-        out.area += area;
-        out.rooms.push(RoomLoss {
-            id: r.e.id,
-            kind: r.kind,
-            number: room.number.clone(),
-            name: r.e.name.clone(),
-            level: model.get(r.level).map_or(String::new(), |l| l.name.clone()),
-            ti,
-            area,
-            volume,
-            items,
-            phi_t,
-            phi_v: 0.0,
-            phi: phi_t,
-            v_min: 0.0,
-            v_inf,
-            v_transfer: 0.0,
-            t_transfer: None,
-            facades: facade_dirs.len(),
-            missing,
-        });
-    }
-    // the fans' extract air q_v,exh,z comes in through the envelope and is
-    // shared out by the rooms' envelope areas (STN EN 12831-1 (24), (19))
-    let q_exh_z: f64 = if o.exhaust_fans {
-        airs.iter().map(|a| q_exh_of(&rooms[a.1], true)).sum()
-    } else {
-        0.0
-    };
-    let a_env_z: f64 = airs.iter().map(|a| a.4).sum();
-    for (i, k, volume, v_inf, a_env, dt, ti) in airs {
-        let q_env = if a_env_z > 1e-9 {
-            v_inf + q_exh_z * a_env / a_env_z
-        } else {
-            v_inf
-        };
-        let (v_min, v_out, v_transfer, t_transfer) =
-            air_of(model, &rooms, k, volume, q_env, o.exhaust_fans);
-        let phi_v = 0.34 * (v_out * dt + v_transfer * (ti - t_transfer.unwrap_or(ti)));
-        let x = &mut out.rooms[i];
-        x.phi_v = phi_v;
-        x.phi += phi_v;
-        x.v_min = v_min;
-        x.v_inf = q_env;
-        x.v_transfer = v_transfer;
-        x.t_transfer = t_transfer;
-        out.phi += phi_v;
-    }
-    out.rooms.sort_by(|a, b| a.number.cmp(&b.number));
-    out
+    // STN EN 12831-1:2019 chapter 6 only: the old simplified way of annex D
+    // of the 2003 edition is gone (George 2026-12-04: "je zbytočné, aby sme
+    // to počítali inak")
+    crate::heatdetail::building(model, o)
 }
 
 /// The conductance between every two rooms that touch, W/K: through
@@ -1183,6 +806,30 @@ pub(crate) fn test_house() -> Model {
     doc.model().clone()
 }
 
+/// Tables of STN EN 12831-1 for the tests: made-up values (ρ·c_p 0,3),
+/// not the norm's.
+#[cfg(test)]
+pub(crate) fn test_tables() -> Vec<creabim_core::fireparams::ParamTable> {
+    creabim_core::fireparams::parse(
+        "#table heat_tb\n#columns key\tcriteria\tdu\nA\tfirst\t0,01\nB\tsecond\t0,02\n\
+         #table heat_factors\n#columns key\tvalue\ttext\nf_theta_ann\t1,1\t\nf_gw_far\t1\t\nf_gw_near\t1,2\t\nrho_cp\t0,3\t\nf_dir\t3\t\nf_fac_1\t10\t\nf_fac_more\t6\t\n\
+         #table heat_ground\n#columns key\ta\tb\tc1\tc2\tc3\tn1\tn2\tn3\td\nfloor\t1\t0\t0\t0\t0\t1\t0\t-1\t0\n\
+         #table heat_f_qv\n#columns key\tfacades\th_from\th_to\tshielding\tdh5\tdh10\tdh20\tdh_more\n\
+         one\t1\t\t\t\t0,1\t0,2\t0,3\t0,4\nmore\t2+\t0\t50\tmoderate\t0,5\t0,6\t0,7\t0,8\nhigh\t2+\t50\t\t\t0,9\t0,9\t0,9\t0,9\n",
+    )
+}
+
+/// Model `m` with the test tables of [`test_tables`] in its project.
+#[cfg(test)]
+pub(crate) fn with_test_tables(mut m: Model) -> Model {
+    let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
+    info.fire_params = test_tables();
+    creabim_core::project::set_project(&m, info)
+        .apply(&mut m)
+        .unwrap();
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1257,7 +904,7 @@ mod tests {
     }
 
     fn house() -> Model {
-        test_house()
+        with_test_tables(test_house())
     }
 
     #[test]
@@ -1281,18 +928,17 @@ mod tests {
         let bath = |b: &BuildingLoss| b.rooms.iter().find(|r| r.number == "1.01").unwrap().clone();
         let (b0, b1) = (bath(&off), bath(&on));
         let q_min = 0.5 * b0.volume;
-        assert!((b0.phi_v - 0.34 * b0.v_inf.max(q_min) * (24.0 + 11.0)).abs() < 1e-9);
-        // with them their 90 m³/h is shared out by the envelope (24, 19)
+        assert!((b0.phi_v - 0.3 * b0.v_inf.max(q_min) * (24.0 + 11.0)).abs() < 1e-9);
+        // with them their 90 m³/h comes in through the envelope (24, 19)
+        // besides the infiltration q_v,inf-add,z, lowered by f_e,z < 1 (29)
         let sum = |b: &BuildingLoss| b.rooms.iter().map(|r| r.v_inf).sum::<f64>();
-        assert!((sum(&on) - sum(&off) - 90.0).abs() < 1e-9);
-        for (r0, r1) in off.rooms.iter().zip(&on.rooms) {
-            assert!(r1.v_inf > r0.v_inf);
-        }
+        assert!(sum(&on) >= 90.0 - 1e-9, "{}", sum(&on));
+        assert!(sum(&on) != sum(&off));
         // its door opens to the living room (20 °C): 90 m³/h transfer air
         // (15), from outside only max(q_v,env,i; q_v,min,i − q_v,exh,i)
         assert_eq!((b1.v_transfer, b1.t_transfer), (90.0, Some(20.0)));
         let out = b1.v_inf.max(q_min - 90.0);
-        let phi = 0.34 * (out * (24.0 + 11.0) + 90.0 * (24.0 - 20.0));
+        let phi = 0.3 * (out * (24.0 + 11.0) + 90.0 * (24.0 - 20.0));
         assert!((b1.phi_v - phi).abs() < 1e-9);
     }
 
@@ -1415,7 +1061,8 @@ mod tests {
                 .expect("the ceiling counted")
         };
         let c = ceiling(&model);
-        assert!((c.u - o.d_u - u0).abs() < 1e-9, "{c:?}");
+        let d_u = building(&model, &o).d_u;
+        assert!((c.u - d_u - u0).abs() < 1e-9, "{c:?}");
         assert!(building(&model, &o).rooms[1]
             .items
             .iter()
@@ -1425,14 +1072,15 @@ mod tests {
             .project_info()
             .map(|(_, p)| p.clone())
             .unwrap_or_default();
-        info.fire_params = creabim_core::fireparams::parse(
+        info.fire_params.extend(creabim_core::fireparams::parse(
             "#table roof_space\n#columns key\tru\ttext\n2\t0,5\ttest\n",
-        );
+        ));
         creabim_core::project::set_project(&model, info)
             .apply(&mut model)
             .unwrap();
         let c = ceiling(&model);
-        assert!((c.u - o.d_u - 1.0 / (1.0 / u0 + 0.5)).abs() < 1e-9, "{c:?}");
+        let d_u = building(&model, &o).d_u;
+        assert!((c.u - d_u - 1.0 / (1.0 / u0 + 0.5)).abs() < 1e-9, "{c:?}");
         assert!(c.detail.ends_with("+ Ru 0,5"), "{c:?}");
     }
 
