@@ -767,17 +767,33 @@ pub struct Routes {
     pub exits: Vec<ElementId>,
     /// A storey with none: its routes end at the stairs.
     pub to_stairs: bool,
-    /// The doors on the escape routes, with their widths, m: the exits
-    /// and the doors other rooms' routes pass through. The door out of a
-    /// room only the route out of it starts at (a bathroom's, a
-    /// bedroom's) is not on an escape route (George 2026-12-04: "nie sú
-    /// to dvere na únikovej ceste").
+    /// The doors on the escape routes, with their widths, m: from where
+    /// each route starts to its exit. A route from a room under 40 m²
+    /// (or one of at most 100 m² within 15 m of its exit, a ≤ 1,1 and at
+    /// most 40 persons) starts on the axis of the room's exit, so that
+    /// door is where it starts, not on it (vyhl. 94/2004 § 65 ods. 5 b),
+    /// c); George 2026-12-04: a bathroom's door is "nie na únikovej
+    /// ceste"); from any other room it starts at the room's farthest
+    /// place and its exit is on it (§ 65 ods. 5 a)).
     pub doors: Vec<(ElementId, f64)>,
-    /// The longest route, m: from the farthest corner of a room through
-    /// the doors' middles, straight across each room.
+    /// The longest route, m: from its start (§ 65 ods. 5) through the
+    /// doors' middles, straight across each room.
     pub longest: Option<f64>,
     /// Rooms no route leads out of.
     pub cut_off: Vec<ElementId>,
+}
+
+/// Whether a room's escape route starts on the axis of its exit (vyhl.
+/// 94/2004 § 65 ods. 5 b), c)): a room under 40 m², or one of at most
+/// 100 m² whose every place is within 15 m of its exit, with a ≤ 1,1 and
+/// at most 40 persons. What is not known (a, persons) is not assumed: the
+/// route then starts at the room's farthest place (a)).
+fn starts_at_door(area: f64, to_exit: f64, a: Option<f64>, persons: Option<f64>) -> bool {
+    area < 40.0
+        || (area <= 100.0
+            && to_exit <= 15.0
+            && a.is_some_and(|a| a <= 1.1)
+            && persons.is_some_and(|p| p <= 40.0))
 }
 
 /// The escape routes of `level`: from every room through its doors to
@@ -834,6 +850,9 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
             }
         }
     }
+    let risks = crate::firerisk::zones(model);
+    // the doors a route starting inside a room leaves it by
+    let mut left_by = vec![false; n];
     for (i, s) in spaces.iter().enumerate() {
         if targets.contains(&i) || s.open {
             continue;
@@ -845,20 +864,49 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
             out.cut_off.push(s.id);
             continue;
         }
-        let far = s
+        // from each corner: the nearest way out and the door it leaves by
+        let ways: Vec<(f64, usize, f64)> = s
             .outline
             .iter()
             .map(|v| {
                 own.iter()
-                    .map(|&k| v.distance(doors[k].mid) + dist[k])
-                    .fold(f64::INFINITY, f64::min)
+                    .map(|&k| {
+                        (
+                            v.distance(doors[k].mid) + dist[k],
+                            k,
+                            v.distance(doors[k].mid),
+                        )
+                    })
+                    .fold(
+                        (f64::INFINITY, own[0], 0.0),
+                        |a, b| if b.0 < a.0 { b } else { a },
+                    )
             })
-            .fold(0.0, f64::max);
+            .collect();
+        // § 65 ods. 5 b), c): the route starts on the axis of the
+        // room's exit; a), otherwise: at its farthest place
+        let area = creabim_core::polygon::signed_area2(&s.outline).abs() / 2.0;
+        let to_exit = ways.iter().map(|w| w.2).fold(0.0, f64::max);
+        let a = risks.iter().find(|r| r.code == s.zone).map(|r| r.a);
+        let persons = match model.get(s.id).map(|e| &e.kind) {
+            Some(ElementKind::Room(r)) => r.design_count,
+            _ => None,
+        };
+        let at_door = starts_at_door(area, to_exit, a, persons);
+        let far = if at_door {
+            own.iter().map(|&k| dist[k]).fold(f64::INFINITY, f64::min)
+        } else {
+            for w in &ways {
+                left_by[w.1] = true;
+            }
+            ways.iter().map(|w| w.0).fold(0.0, f64::max)
+        };
         out.longest = Some(out.longest.map_or(far, |l: f64| l.max(far)));
     }
-    // passed through: the next door of another door on the way
+    // on a route: an exit, the next door of another door on the way, or
+    // the door a route starting inside a room leaves by
     let passed: Vec<bool> = (0..n)
-        .map(|k| next.contains(&Some(k)) || dist[k] == 0.0)
+        .map(|k| next.contains(&Some(k)) || dist[k] == 0.0 || left_by[k])
         .collect();
     out.doors = (0..n)
         .filter(|&k| dist[k].is_finite() && passed[k] && doors[k].id != ElementId::NIL)
@@ -1203,8 +1251,9 @@ mod tests {
         }
     }
 
-    /// The door out of a room only its own route starts at (a bathroom's)
-    /// is not on an escape route; the exits are.
+    /// The door of a room under 40 m² that no other route passes (a
+    /// bathroom's) is where its route starts, not on it (vyhl. 94/2004
+    /// § 65 ods. 5 b)); the exits are on it.
     #[test]
     fn a_dead_end_rooms_door_is_not_on_the_escape_route() {
         let m = zoned(|_| "N01.01-I");
@@ -1221,13 +1270,27 @@ mod tests {
                 .iter()
                 .filter(|d| d.sides.contains(&Some(i)))
                 .collect();
+            let area = creabim_core::polygon::signed_area2(&s.outline).abs() / 2.0;
             if let [d] = own[..] {
-                if d.sides.iter().all(|s| s.is_some()) {
+                if d.sides.iter().all(|s| s.is_some()) && area < 40.0 {
                     dead_ends += 1;
                     assert!(!on.contains(&d.id), "{:?}", s.id);
                 }
             }
         }
         assert!(dead_ends > 0);
+    }
+
+    /// Where a room's route starts (§ 65 ods. 5): under 40 m² at its
+    /// door; up to 100 m² there only when c) 1. to 3. are shown; else at
+    /// its farthest place.
+    #[test]
+    fn a_route_starts_at_the_door_of_a_small_room_only() {
+        assert!(starts_at_door(39.9, 12.0, None, None));
+        assert!(!starts_at_door(45.0, 9.0, Some(0.98), None));
+        assert!(starts_at_door(45.0, 9.0, Some(0.98), Some(4.0)));
+        assert!(!starts_at_door(45.0, 16.0, Some(0.98), Some(4.0)));
+        assert!(!starts_at_door(45.0, 9.0, Some(1.2), Some(4.0)));
+        assert!(!starts_at_door(101.0, 9.0, Some(0.98), Some(4.0)));
     }
 }

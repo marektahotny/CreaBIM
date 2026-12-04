@@ -434,13 +434,13 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         }
         if let Some(len) = r.longest {
             p.push(format!(
-                "Najdlhšia úniková cesta: {} m (od najvzdialenejšieho rohu miestnosti cez stredy dverí, priamo cez miestnosti).",
+                "Najdlhšia nechránená úniková cesta: {} m – od jej začiatku (os východu z miestnosti s plochou menšou ako 40 m², inak najvzdialenejšie miesto miestnosti; vyhl. 94/2004 § 65 ods. 5) po východ, cez stredy dverí, priamo cez miestnosti.",
                 num(len, 1)
             ));
         }
         if let Some(w) = r.doors.iter().map(|d| d.1).reduce(f64::min) {
             p.push(format!(
-                "Najužšie dvere na únikovej ceste: {} mm.",
+                "Najužšie dvere na únikovej ceste (od jej začiatku po východ): {} mm.",
                 num(w * 1000.0, 0)
             ));
         }
