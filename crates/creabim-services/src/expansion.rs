@@ -124,8 +124,28 @@ pub const WAVIN_TIGRIS: Material = Material {
     by_temp: &[],
 };
 
-/// HERZ PipeFix and GASPRESS: plastic-aluminium.
+/// HERZ PipeFix PE-RT: plastic-aluminium; α 0,023 mm/(m·K) by its
+/// technical sheet, edition 08 2025, p. 2 and 3 (George 2026-12-04: the
+/// newer sheet wins over the manual's 0,024).
 pub const HERZ_PIPE: Material = Material {
+    source: "HERZ PipeFix PE-RT, technický list 08 2025",
+    alpha: Some(0.023),
+    k: 33.0,
+    spacing: &[
+        (16.0, 0.8, 0.8),
+        (20.0, 1.0, 1.0),
+        (26.0, 1.2, 1.2),
+        (32.0, 1.6, 1.6),
+        (40.0, 1.7, 1.7),
+        (50.0, 1.8, 1.8),
+        (63.0, 2.0, 2.0),
+    ],
+    by_temp: &[],
+};
+
+/// HERZ GASPRESS: plastic-aluminium for gas, by the HERZ manual
+/// "Plasthliníková rúrka" (the PipeFix sheet does not cover it).
+pub const HERZ_GAS_PIPE: Material = Material {
     source: "HERZ plasthliníková rúrka",
     alpha: Some(0.024),
     k: 33.0,
@@ -201,7 +221,8 @@ pub fn material(pipe_type: &str) -> Option<Material> {
         "WPPRCT" => WAVIN_EVO,
         "WPPRB" => WAVIN_BASALT,
         "WTIGK" | "WTIGM" => WAVIN_TIGRIS,
-        "HERZ" | "HERZT" | "HERZG" | "HERZGT" => HERZ_PIPE,
+        "HERZ" | "HERZT" => HERZ_PIPE,
+        "HERZG" | "HERZGT" => HERZ_GAS_PIPE,
         "WHDPE" => WAVIN_HDPE,
         "WAS" => WAVIN_AS,
         "WSI" => WAVIN_SITECH,
