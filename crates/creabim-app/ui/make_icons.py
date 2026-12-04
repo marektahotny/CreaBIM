@@ -56,6 +56,7 @@ CUSTOM={
  "ufh": '<rect x="2.5" y="2.5" width="19" height="19" rx="1.5" /><path d="M6 6.5h12v3.5H6v3.5h12V17H6" />',
  "panel-heating": '<path d="M2.5 22V2.5H22" /><path d="M7 7.5c1.5-.9 2.5.9 4 0s2.5.9 4 0 2.5.9 4 0" /><path d="M6.5 11c-.9 1.5.9 2.5 0 4s.9 2.5 0 4" />',
  "heat-loss": '<path d="M2 11 9 5l7 6v10H2z" /><path d="M6.5 21v-5h5v5" /><path d="M18 13h5M21 11l2 2-2 2" /><path d="M18 18h5M21 16l2 2-2 2" /><path d="M9 1V3.5" />',
+ "heat-scheme": '<rect x="2" y="6" width="7" height="12" rx="1" /><path d="M9 9h13M9 15h13" /><path d="M13 7l3 4V7l-3 4zM17 13l3 4v-4l-3 4z" />',
  "expansion-vessel": '<ellipse cx="12" cy="11" rx="7" ry="8" /><path d="M5 11h14" stroke-dasharray="2 1.5" /><path d="M12 19v3.5M9 22.5h6" />',
  "thermal-field": '<path d="M2 22V2h20v8H11v12z" /><path d="M2 16.5c5.5 0 9-2.5 9-6.5M5.5 22c.5-5 3.5-8 9-9M16 2c0 5-3 8-8 8" />',
  "condensation": '<path d="M3 2v20M7.5 2v20M12 2v20" /><path d="M18.5 9s-3.5 4-3.5 6.5a3.5 3.5 0 0 0 7 0C22 13 18.5 9 18.5 9z" />',

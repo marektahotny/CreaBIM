@@ -43,6 +43,7 @@ pub mod fragment;
 pub mod framing;
 pub mod gbxml;
 pub mod heatplan;
+pub mod heatscheme;
 pub mod joinerylist;
 pub mod labels;
 pub mod looks;
