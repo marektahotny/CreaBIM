@@ -268,7 +268,7 @@ pub fn round_for(flow_m3h: f64, v_max: f64) -> f64 {
 
 /// The ducts of air system `code`, sized; none when it has no ducts.
 pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Option<Vec<Row>> {
-    let t = tree::build(model, code)?;
+    let t = tree::build_air(model, code)?;
     let below = t.terminals_below();
     let kids = t.children();
     let flow_of: Vec<f64> = t
@@ -305,7 +305,9 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             None => (pipe.nominal_mm, velocity(flow, pipe.nominal_mm.max(1.0))),
         };
         let gp = pipe.pipe_type == "GP";
-        let proposed_mm = (rect.is_none() && !gp).then(|| round_for(flow, limit));
+        // no air on it (beyond the terminals): nothing to size it by
+        let flow = flow.max(0.0) + 0.0;
+        let proposed_mm = (rect.is_none() && !gp && flow > 0.0).then(|| round_for(flow, limit));
         let d = proposed_mm.unwrap_or(drawn_mm);
         rows.push(Row {
             id,
@@ -373,7 +375,7 @@ pub fn routes(
     limits: Limits,
     rows: &[Row],
 ) -> Vec<Route> {
-    let Some(t) = tree::build(model, code) else {
+    let Some(t) = tree::build_air(model, code) else {
         return vec![];
     };
     let below = t.terminals_below();
