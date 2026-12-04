@@ -667,6 +667,7 @@ fn revealable(model: &Model) -> HashSet<ElementId> {
 /// `reveal` elements that are hidden because they are inside another
 /// element (behind its near face and in front of its far one) come back
 /// dashed, as [`Pen::Hidden`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
     model: &Model,
     scene: &[S],
@@ -793,11 +794,15 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
     (items, image)
 }
 
+/// A piece an elevation's plane passes through: its element, outline,
+/// whether it is the ground, and the stretch of the drawing it is in.
+type AirPiece = (ElementId, Vec<DVec2>, bool, (f64, f64));
+
 /// The edges of the pieces an elevation's plane passes through, as
 /// heavy lines, where they meet the air: not where two pieces touch, not
 /// at the ends of the drawing (`from`, `to` along it) and not under the
 /// ground (`true` with a piece of the site: its underside is no edge).
-fn air_edges(pieces: &[(ElementId, Vec<DVec2>, bool, (f64, f64))]) -> Vec<PlanItem> {
+fn air_edges(pieces: &[AirPiece]) -> Vec<PlanItem> {
     const ON: f64 = 1e-3;
     // every piece's edges, with the way out of it
     let mut edges: Vec<(usize, ElementId, DVec2, DVec2, bool)> = vec![];
