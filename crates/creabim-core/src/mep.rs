@@ -748,16 +748,16 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcValve", "REGULATING"),
         "",
     ),
-    // a circulation pump on the hot water's circulation (George
-    // 2026-12-04): "Oběhové čerpadlo OČ" of the office's sheet
+    // a circulating pump: the hot water's circulation, heating, a pump
+    // group (George 2026-12-04): "Oběhové čerpadlo OČ" of the office's sheet
     // znaceni_armatur.pdf; its head is the calculation's, so it adds no
     // loss to the pipes
     nocalc(vk(
         "cerpadlo",
-        "Cirkulačné čerpadlo TV",
+        "Obehové čerpadlo",
         None,
         None,
-        &[M::Water],
+        &[M::Water, M::Heating],
         ("IfcPump", "CIRCULATOR"),
         "STN 73 6655, STN EN 806-2",
     )),
