@@ -422,6 +422,9 @@ fn clip_half(poly: &[DVec2], a: DVec2, b: DVec2, left: bool) -> Vec<DVec2> {
 
 /// `subject` minus the convex polygon `hole`, as convex-ish pieces.
 pub fn subtract_convex(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
+    if let Some(halves) = split_round_hole(subject, hole) {
+        return halves;
+    }
     let ccw = signed_area(hole) > 0.0;
     let n = hole.len();
     let mut rest = subject.to_vec();
@@ -439,6 +442,100 @@ pub fn subtract_convex(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
         }
     }
     pieces
+}
+
+/// `subject` minus a convex `hole` lying wholly inside it (a pipe through
+/// a floor's insulation in a section): the subject halved across its run
+/// through the hole's middle, each half notched by its half of the hole.
+/// Cut by every side of the hole instead, a round hole left a fan of
+/// wedges round it, each hatched on its own, its loops dense and askew
+/// (George 2026-12-04). None when the hole touches the subject's outline
+/// or the cut would not halve it cleanly.
+fn split_round_hole(subject: &[DVec2], hole: &[DVec2]) -> Option<Vec<Vec<DVec2>>> {
+    let (n, k) = (subject.len(), hole.len());
+    if n < 3 || k < 3 {
+        return None;
+    }
+    let (lo, hi) = hole.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| {
+        (lo.min(*p), hi.max(*p))
+    });
+    let eps = 1e-6 * (hi - lo).max_element().max(1e-3);
+    if hole
+        .iter()
+        .any(|p| !point_in(*p, subject) || edge_distance(*p, subject) <= eps)
+    {
+        return None;
+    }
+    // across the subject's run: square to its longest side
+    let run = (0..n)
+        .map(|i| subject[(i + 1) % n] - subject[i])
+        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?
+        .normalize_or_zero();
+    if run == DVec2::ZERO {
+        return None;
+    }
+    let across = run.perp();
+    let c = hole.iter().copied().sum::<DVec2>() / k as f64;
+    // the cut line must cross the subject's outline just twice
+    let side = |p: DVec2| (p - c).perp_dot(across);
+    let crossings = (0..n)
+        .filter(|&i| (side(subject[i]) >= 0.0) != (side(subject[(i + 1) % n]) >= 0.0))
+        .count();
+    if crossings != 2 {
+        return None;
+    }
+    let ccw = |p: Vec<DVec2>| -> Vec<DVec2> {
+        if signed_area(&p) < 0.0 {
+            p.into_iter().rev().collect()
+        } else {
+            p
+        }
+    };
+    let mut out = vec![];
+    for left in [true, false] {
+        // (repeated points dropped, the outline's own corners kept)
+        let mut half: Vec<DVec2> = vec![];
+        for x in clip_half(subject, c, c + across, left) {
+            if half.last().is_none_or(|y| y.distance(x) > 1e-9) {
+                half.push(x);
+            }
+        }
+        while half.len() > 1 && half[0].distance(half[half.len() - 1]) <= 1e-9 {
+            half.pop();
+        }
+        let half = ccw(half);
+        let cap = ccw(tidied(&clip_half(hole, c, c + across, left)));
+        if half.len() < 3 || cap.len() < 3 {
+            return None;
+        }
+        let on = |p: DVec2| side(p).abs() <= eps;
+        // the half's side on the cut line, p → q, and the cap's, a → b:
+        // round a counter-clockwise outline both run the same way
+        let m = half.len();
+        let i = (0..m).find(|&i| on(half[i]) && on(half[(i + 1) % m]))?;
+        let (p, q) = (half[i], half[(i + 1) % m]);
+        let j = (0..cap.len()).find(|&j| on(cap[j]) && on(cap[(j + 1) % cap.len()]))?;
+        let (a, b) = (cap[j], cap[(j + 1) % cap.len()]);
+        let d = q - p;
+        let t = |x: DVec2| (x - p).dot(d) / d.length_squared();
+        if !(t(a) > 0.0 && t(b) < 1.0 && t(a) < t(b)) {
+            return None;
+        }
+        // p, a, the cap's arc backwards to b, q
+        let mut ring = half[..=i].to_vec();
+        ring.push(a);
+        let kc = cap.len();
+        for s in 1..kc - 1 {
+            ring.push(cap[(j + kc - s) % kc]);
+        }
+        ring.push(b);
+        ring.extend_from_slice(&half[i + 1..]);
+        if signed_area(&ring) <= 1e-12 {
+            return None;
+        }
+        out.push(ring);
+    }
+    Some(out)
 }
 
 /// [`subtract_convex`] for a long, not convex subject such as the ground
@@ -5146,5 +5243,38 @@ mod wrap_frame_tests {
         let short = [b[0].clone(), b[1].clone(), rect(0.25, 0.0, 0.3, 0.2)];
         let parts: Vec<&[DVec2]> = short.iter().map(|p| &p[..]).collect();
         assert!(wrap_frame(&parts).is_none());
+    }
+
+    /// George 2026-12-04: a floor's insulation in a section, a pipe
+    /// through it: two halves, each notched round its half of the pipe,
+    /// not a fan of wedges round it hatched one by one.
+    #[test]
+    fn a_round_hole_inside_a_layer_halves_it_without_wedges() {
+        let layer = vec![
+            DVec2::new(2.78, -0.195),
+            DVec2::new(5.655, -0.195),
+            DVec2::new(5.655, -0.075),
+            DVec2::new(2.78, -0.075),
+        ];
+        let pipe: Vec<DVec2> = (0..16)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 16.0;
+                DVec2::new(4.36, -0.09) + DVec2::new(a.cos(), a.sin()) * 0.008
+            })
+            .collect();
+        let pieces = subtract_convex(&layer, &pipe);
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        let area: f64 = pieces.iter().map(|p| signed_area(p).abs()).sum();
+        let want = signed_area(&layer).abs() - signed_area(&pipe).abs();
+        assert!((area - want).abs() < 1e-9, "{area} {want}");
+        // each half the layer's full height, along its run
+        for p in &pieces {
+            let (lo, hi) = boxes_of(p);
+            assert!((lo.y + 0.195).abs() < 1e-9 && (hi.y + 0.075).abs() < 1e-9);
+            assert!(hi.x - lo.x > 1.0);
+        }
+        // a hole on the outline is still cut as before
+        let edge: Vec<DVec2> = pipe.iter().map(|p| *p + DVec2::new(0.0, 0.11)).collect();
+        assert!(subtract_convex(&layer, &edge).len() > 2);
     }
 }
