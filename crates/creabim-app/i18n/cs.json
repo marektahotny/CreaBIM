@@ -10177,5 +10177,12 @@
  "Grey, not the materials' colours": "Šedá, ne barvy materiálů",
  "How far below its floor the plan looks, through holes in the floor such as a stair well.": "Jak hluboko pod svou podlahu půdorys vidí, přes otvory v podlaze, například schodišťový prostor.",
  "The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen.": "Pera ze sady stylů pro měřítko pohledu: v sadě Standard stejná v každém měřítku, šrafy nejtenčím perem.",
- "Object styles in File, Graphic styles set each category's pens for every view": "Styly objektů v nabídce Soubor › Grafické styly nastavují pera každé kategorie pro všechny pohledy"
+ "Object styles in File, Graphic styles set each category's pens for every view": "Styly objektů v nabídce Soubor › Grafické styly nastavují pera každé kategorie pro všechny pohledy",
+ "Bottom limit": "Spodní hranice",
+ "Top limit": "Horní hranice",
+ "Bottom height": "Výška",
+ "Top height": "Výška",
+ "View height limits": "Výškové omezení pohledu",
+ "Leave out of this view what lies below the height set, such as the excavation and the foundations. A height from ±0.000": "Z pohledu vynechá vše pod zadanou výškou, například výkop a základy. Výška od ±0,000",
+ "Leave out of this view what lies above the height set. A height from ±0.000": "Z pohledu vynechá vše nad zadanou výškou. Výška od ±0,000"
 }
