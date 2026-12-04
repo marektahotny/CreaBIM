@@ -10299,7 +10299,10 @@
  "storage (STN EN 15450, solution 1)": "akumulácia (STN EN 15450, riešenie 1)",
  "semi-storage (STN EN 15450, solution 2)": "poloakumulácia (STN EN 15450, riešenie 2)",
  "Critical period's hot water Q_DP (at 60 °C)": "Potreba TV v kritickom období Q_DP (pri 60 °C)",
- "Critical period t_DP": "Kritické obdobie t_DP",
- "Enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E).": "Zadajte potrebu TV v kritickom období Q_DP a jeho dĺžku t_DP (STN EN 15450 príloha E).",
- "The cylinder is smaller than the volume STN EN 15450 4.4.3.2 asks.": "Zásobník je menší ako objem podľa STN EN 15450 4.4.3.2."
+ "The cylinder is smaller than the volume STN EN 15450 4.4.3.2 asks.": "Zásobník je menší ako objem podľa STN EN 15450 4.4.3.2.",
+ "Draw-off profile (STN EN 15450 annex E)": "Profil odberu (STN EN 15450 príloha E)",
+ "typed by hand": "zadané ručne",
+ "in": "za",
+ "Second reference period (0 h = none)": "Druhé referenčné obdobie (0 h = žiadne)",
+ "Pick the draw-off profile or enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E).": "Vyberte profil odberu alebo zadajte potrebu TV v kritickom období Q_DP a jeho dĺžku t_DP (STN EN 15450 príloha E)."
 }
