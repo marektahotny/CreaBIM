@@ -633,6 +633,31 @@ pub fn room_fields(ui: &mut egui::Ui, model: &Model, r: &mut Room, name: &str) -
             label = "Room data";
         }
     }
+    // the zone's code the way George marks it (2026-12-04): N01.01-II
+    {
+        let z = r.fire_zone.trim();
+        let tr = crate::i18n::tr;
+        match creabim_core::firecode::parse(z) {
+            _ if z.is_empty() => {
+                ui.label(egui::RichText::new(tr("Fire zone code like N01.01-II")).weak());
+            }
+            None => {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    tr("Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)"),
+                );
+            }
+            Some(c) if c.grade.is_none() => {
+                ui.label(
+                    egui::RichText::new(tr(
+                        "Add the zone's fire safety grade after a dash: N01.01-II",
+                    ))
+                    .weak(),
+                );
+            }
+            Some(_) => {}
+        }
+    }
     // its type for heat loss, cooling, air and floor heating: picking one
     // writes the occupancy
     {

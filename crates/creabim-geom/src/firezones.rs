@@ -474,7 +474,15 @@ pub struct FireHeight {
 /// and the storey still count as above ground, m.
 pub const FIRST_STOREY_DROP: f64 = 1.5;
 
-pub fn fire_height(model: &Model) -> Option<FireHeight> {
+/// The fire storeys bottom up, the highest ground beside the building
+/// and which of them is the first above ground.
+fn fire_storeys(
+    model: &Model,
+) -> (
+    Vec<(ElementId, String, creabim_core::Level)>,
+    Option<f64>,
+    Option<usize>,
+) {
     // a storey is a level with rooms (a foundations level has walls but
     // is no storey); a model with no rooms yet counts its walls' levels
     let rooms = model
@@ -492,7 +500,28 @@ pub fn fire_height(model: &Model) -> Option<FireHeight> {
         .collect();
     let ground = crate::summary::ground_at_building(model).map(|g| g.1);
     let limit = ground.unwrap_or(0.0) - FIRST_STOREY_DROP;
-    let first = storeys.iter().position(|s| s.2.elevation >= limit - 1e-9)?;
+    let first = storeys.iter().position(|s| s.2.elevation >= limit - 1e-9);
+    (storeys, ground, first)
+}
+
+/// The storeys as a fire zone's code counts them, by level: 0 is N01,
+/// the first above-ground fire storey, -1 P01 under it
+/// ([`creabim_core::firecode::Storey::rank`]).
+pub fn storey_ranks(model: &Model) -> Vec<(ElementId, i64)> {
+    let (storeys, _, first) = fire_storeys(model);
+    let Some(first) = first else {
+        return vec![];
+    };
+    storeys
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.0, i as i64 - first as i64))
+        .collect()
+}
+
+pub fn fire_height(model: &Model) -> Option<FireHeight> {
+    let (storeys, ground, first) = fire_storeys(model);
+    let first = first?;
     let last = storeys.last()?;
     Some(FireHeight {
         first: storeys[first].0,
