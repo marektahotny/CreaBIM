@@ -25,6 +25,9 @@ pub struct ServiceInputs {
     pub housing_estate: bool,
     /// By meter, in the order of [`ServiceSummary::meters`].
     pub dwellings: Vec<crate::waterdemand::Dwelling>,
+    /// By meter as `dwellings`: the amenities, employees and animals
+    /// (vyhl. 684/2006, Príloha č. 1 B, C, D).
+    pub consumers: Vec<crate::waterdemand::Consumers>,
 }
 
 /// A building the model doesn't draw, at the open end of a site pipe.
