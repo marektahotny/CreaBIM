@@ -1786,11 +1786,18 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         // the devices on the ducts, numbered as the legend lists them
         let positions = crate::mep::air_positions(model);
         let flows = crate::mep::air_flows(model);
-        // a scheme: a line a pipe, a symbol a valve, 2.5 mm on paper at
-        // every scale; in space: the pipes' true widths, the valves'
-        // bodies
+        // a scheme: a line a pipe, a symbol a valve, 2 mm long on paper
+        // at every scale unless the view says otherwise (George
+        // 2026-12-04: smaller); in space: the pipes' true widths, the
+        // valves' bodies
         let spatial = v.spatial;
-        let half = 2.5 * v.scale / 1000.0;
+        let half = v
+            .valve_mm
+            .unwrap_or(creabim_core::VALVE_MM)
+            .clamp(1.0, 10.0)
+            / 2.0
+            * v.scale
+            / 1000.0;
         // where the runs change size: a solid triangle 2 mm long, 1.2 mm
         // wide on paper, in the pipe's colour (George 2026-12-02)
         let reds = if spatial {
@@ -1808,6 +1815,7 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 .filter(|f| f.kind == creabim_services::fittings::FittingKind::Transition)
                 .collect()
         };
+        let mut symbols: Vec<&creabim_core::Element> = vec![];
         d.items.retain(|it| {
             let Some(e) = model.get(it.id()) else {
                 return true;
@@ -1854,11 +1862,12 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 }
                 ElementKind::Valve(x) => {
                     if seen.insert(e.id) {
-                        lines.extend(if spatial {
-                            crate::valves::valve_plan_spatial(model, e, x)
+                        if spatial {
+                            lines.extend(crate::valves::valve_plan_spatial(model, e, x));
                         } else {
-                            crate::valves::valve_plan_sized(model, e, x, half)
-                        });
+                            // placed below, apart from the others
+                            symbols.push(e);
+                        }
                         // drawn by its tag where it has one in this view
                         let tagged = model.iter().any(|t| {
                             matches!(&t.kind, ElementKind::Tag(t) if t.view == view && t.host == e.id && !t.ufh)
@@ -1900,7 +1909,37 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 _ => true,
             }
         });
+        // the fixtures' connections stay seen and free to draw to: no
+        // valve symbol over them, and their marks drawn over the valves
+        // (George 2026-12-04: the basins' drains hidden under the water
+        // valves)
+        let conns: Vec<DVec2> = d
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                PlanItem::Arc { center, radius, .. }
+                    if (*radius - crate::objects::CONNECTOR_MARK).abs() < 1e-9 =>
+                {
+                    Some(*center)
+                }
+                _ => None,
+            })
+            .collect();
+        lines.extend(crate::valves::scheme_symbols(
+            model,
+            &symbols,
+            half,
+            v.scale / 1000.0,
+            v.coordination,
+            !v.valve_bare,
+            &conns,
+        ));
         d.items.extend(lines);
+        let (marks, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
+            .into_iter()
+            .partition(|it| crate::objects::marked_connector(model, it).is_some());
+        d.items = rest;
+        d.items.extend(marks);
         // and writes their sizes at them
         d.items.extend(crate::mep::pipe_labels(
             model,

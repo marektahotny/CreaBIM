@@ -263,6 +263,15 @@ impl Looks {
                     });
                 }
             }
+            // what sits on a pipe: in the pipe's colour, so a valve shows
+            // which pipe it is on (George 2026-12-04), its lines solid
+            if let (true, ElementKind::Valve(x)) = (services, &e.kind) {
+                if l.colour.is_none() {
+                    l.colour = x
+                        .host(model)
+                        .map(|p| crate::mep::color_in(model, x.pipe, p));
+                }
+            }
             // a utility network: its kind's colour and line type, heavy
             // where proposed (PilonDesigner's site plans)
             // (its dashes are drawn as pieces, see crate::netlines)

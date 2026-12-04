@@ -1603,7 +1603,7 @@ pub fn propose_central(
     let at3 = |q: DVec2, z: f64| DVec3::new(q.x, q.y, z);
     // the branches: up, then square across to the collecting duct, as
     // wide as a branch's velocity allows, with the valve of that size
-    let branch_v = ductsizing::Limits::default().branch;
+    let branch_v = ductsizing::Limits::default().of_system("VZO").1;
     let mut widths: Vec<(f64, f64)> = vec![];
     for p in &pts {
         let want = ductsizing::round_for(p.need, branch_v).max(100.0);
@@ -1637,7 +1637,7 @@ pub fn propose_central(
             .map(|p| p.need)
             .sum()
     };
-    let main_v = ductsizing::Limits::default().main;
+    let main_v = ductsizing::Limits::default().of_system("VZO").0;
     for w in stops.windows(2) {
         let q = need_upto(w[0]);
         // never narrower than a branch it takes

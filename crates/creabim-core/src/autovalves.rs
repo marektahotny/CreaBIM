@@ -45,6 +45,11 @@ use glam::DVec3;
 const JOIN: f64 = 0.02;
 /// How near a pipe's end must be to a connector, m.
 const REACH: f64 = 0.03;
+/// A pipe lower than this over its floor lies in the floor, m (as the
+/// pipe labels write "v podlahe").
+pub const IN_FLOOR: f64 = 0.1;
+/// How far into its walls a room reaches for the pipes in them, m.
+const WALL_REACH: f64 = 0.3;
 
 /// What to propose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +106,13 @@ pub struct Fill {
     /// Water heaters whose cold inlet got its valves.
     pub heaters: usize,
     pub shut_offs: usize,
+    /// Branches whose shut-off has no place out of the floor: left
+    /// without one (their fixtures have their own valves).
+    pub no_place: usize,
+    /// Shut-offs went to the technical room (a family house).
+    pub plant_room: bool,
+    /// The house's main shut-off after the service pipe's transition.
+    pub entry: bool,
     pub angle_valves: usize,
     pub vents: usize,
     pub cleanouts: usize,
@@ -193,6 +205,10 @@ struct Graph {
     /// The valves on the pipes, those proposed with them: pipe, t, kind.
     valves: Vec<(usize, f64, String)>,
     added: Vec<Proposed>,
+    /// Each pipe's level's floor, m in the model.
+    floor: Vec<f64>,
+    /// The level each pipe is drawn in.
+    level: Vec<ElementId>,
 }
 
 impl Graph {
@@ -270,6 +286,28 @@ impl Graph {
                 _ => None,
             })
             .collect();
+        // a pipe's floor: its level's, or under the storeys (the
+        // foundations, the ground) the lowest storey's with rooms over it
+        let storeys: Vec<f64> = model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Room(r) => model.level(r.level).map(|l| l.elevation),
+                _ => None,
+            })
+            .collect();
+        let floor = pipes
+            .iter()
+            .map(|p| {
+                let own = model.level(p.level).map_or(0.0, |l| l.elevation);
+                storeys
+                    .iter()
+                    .copied()
+                    .filter(|z| *z >= own - 1e-6)
+                    .fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.min(z))))
+                    .unwrap_or(own)
+            })
+            .collect();
+        let level = pipes.iter().map(|p| p.level).collect();
         Some(Self {
             ids,
             pipes,
@@ -278,6 +316,8 @@ impl Graph {
             adj,
             valves,
             added: vec![],
+            floor,
+            level,
         })
     }
 
@@ -306,6 +346,38 @@ impl Graph {
         self.valves.iter().any(|v| {
             v.0 == sg.pipe && v.2 == kind && v.1 >= sg.t[0] - 1e-9 && v.1 <= sg.t[1] + 1e-9
         })
+    }
+
+    /// Stretch `s` lies in the floor (or under it): both its ends lower
+    /// than [`IN_FLOOR`] over its level's floor. A valve there would be
+    /// cast into the screed, out of reach (George 2026-12-04).
+    fn buried(&self, s: usize) -> bool {
+        let sg = &self.segs[s];
+        let f = self.floor[sg.pipe];
+        sg.p[0].z - f < IN_FLOOR && sg.p[1].z - f < IN_FLOOR
+    }
+
+    /// How far along stretch `s` from point `from` a valve sits where it
+    /// can be reached: on a stretch rising out of the floor 0.3 m over
+    /// the floor (or half way up a shorter rise), else a third of the
+    /// way, at most 0.15 m.
+    fn reach_at(&self, s: usize, from: usize) -> f64 {
+        let sg = &self.segs[s];
+        let l = sg.len();
+        let f = self.floor[sg.pipe];
+        let a = self.points[from];
+        let b = self.points[sg.other(from)];
+        if sg.rise() > 0.2 && sg.run() < 0.05 {
+            let (lo, hi) = (a.z.min(b.z) - f, a.z.max(b.z) - f);
+            let want = if hi >= 0.35 {
+                0.3_f64.max(lo + 0.05)
+            } else {
+                (lo + hi) / 2.0
+            };
+            let along = if a.z <= b.z { want - lo } else { hi - want };
+            return along.clamp(0.0, l);
+        }
+        (l / 3.0).min(0.15)
     }
 
     fn has(&self, kind: &str) -> bool {
@@ -492,10 +564,43 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
         v.into_iter()
             .min_by(|&i, &j| g.points[i].z.total_cmp(&g.points[j].z))
     };
+    // with a water meter shaft the service pipe up to it is no part of
+    // the house's pipes: the pipes that feed the fixtures (the most of
+    // them) are taken
+    let shaft = meter_shaft(model);
+    let part = {
+        let mut comp = vec![usize::MAX; g.points.len()];
+        let mut n = 0;
+        for i in 0..g.points.len() {
+            if comp[i] != usize::MAX {
+                continue;
+            }
+            let mut stack = vec![i];
+            comp[i] = n;
+            while let Some(a) = stack.pop() {
+                for &s in &g.adj[a] {
+                    let b = g.segs[s].other(a);
+                    if comp[b] == usize::MAX {
+                        comp[b] = n;
+                        stack.push(b);
+                    }
+                }
+            }
+            n += 1;
+        }
+        let fed = |c: usize| {
+            (0..g.points.len())
+                .filter(|&i| comp[i] == c)
+                .map(|i| fix_at[i].len() + usize::from(plant.contains(&i)))
+                .sum::<usize>()
+        };
+        let best = (0..n).max_by_key(|&c| fed(c)).unwrap_or(0);
+        move |i: usize| !shaft || comp[i] == best
+    };
     let ends = || (0..g.points.len()).filter(|&i| g.deg(i) == 1);
     let free = lowest(
         ends()
-            .filter(|&i| fix_at[i].is_empty() && !plant.contains(&i))
+            .filter(|&i| fix_at[i].is_empty() && !plant.contains(&i) && part(i))
             .collect(),
     );
     let root = if cold { None } else { plant.first().copied() }
@@ -550,15 +655,35 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
     if opts.assembly || opts.reducer {
         let mut want: Vec<&'static str> = vec![];
         if cold {
-            if opts.assembly {
+            // the meter assembly stands in the water meter shaft when
+            // there is one (TP BVS 07/2025 čl. VI.5, the shaft carries it)
+            if opts.assembly && !shaft {
                 want.extend(["uzaver", "vodomer", "spatna", "filter"]);
             }
-            if opts.reducer {
+            // (with a shaft it follows the house's main shut-off, 1a)
+            if opts.reducer && !shaft {
                 want.push("redukcny");
             }
         } else if opts.assembly {
             want.push("uzaver");
         }
+        // on the first stretch out of the floor, as long as the run
+        // has not branched (George 2026-12-04: no valves in the floor)
+        let (first, root) = {
+            let mut at = 0;
+            while g.buried(tree[at].seg) {
+                let next: Vec<usize> = (0..tree.len()).filter(|&j| parent[j] == Some(at)).collect();
+                match next.as_slice() {
+                    [j] => at = *j,
+                    _ => break,
+                }
+            }
+            if g.buried(tree[at].seg) {
+                (first, root)
+            } else {
+                (tree[at].seg, tree[at].from)
+            }
+        };
         let pipe = g.segs[first].pipe;
         let missing: Vec<&'static str> = want
             .into_iter()
@@ -583,11 +708,76 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
                 .map(|v| (v.1 - t_root).abs() * whole)
                 .fold(0.0, f64::max);
             let step = ((l - last - 0.05) / (missing.len() as f64 + 1.0)).clamp(0.04, 0.25);
-            let start = if last > 0.0 { last } else { 0.1 - step };
+            let start = if last > 0.0 {
+                last
+            } else {
+                // a riser out of the ground or floor: from where it can be
+                // reached on
+                let sg = &g.segs[first];
+                if sg.rise() > 0.2 && sg.run() < 0.05 {
+                    g.reach_at(first, root).max(0.1) - step
+                } else {
+                    0.1 - step
+                }
+            };
             for (i, k) in missing.iter().enumerate() {
                 g.put_on(first, root, start + step * (i as f64 + 1.0), k);
             }
             out.assembly = missing;
+        }
+    }
+
+    // 1a) with a meter shaft: the house's main shut-off right after the
+    // service pipe goes over to the house's pipe (George 2026-12-04, at
+    // the riser out of the ground), where it can be reached
+    if (opts.assembly || opts.reducer) && cold && shaft {
+        // the first change of pipe from the root on
+        let mut depth = vec![0usize; tree.len()];
+        for k in 1..tree.len() {
+            if let Some(p) = parent[k] {
+                depth[k] = depth[p] + 1;
+            }
+        }
+        let change = (1..tree.len())
+            .filter(|&k| {
+                parent[k].is_some_and(|p| {
+                    g.pipes[g.segs[tree[p].seg].pipe].pipe_type
+                        != g.pipes[g.segs[tree[k].seg].pipe].pipe_type
+                })
+            })
+            .min_by_key(|&k| depth[k]);
+        if let Some(k) = change {
+            let mut chain = vec![k];
+            let mut at = k;
+            while g.buried(tree[at].seg) {
+                let next: Vec<usize> = (0..tree.len()).filter(|&j| parent[j] == Some(at)).collect();
+                match next.as_slice() {
+                    [j] => {
+                        chain.push(*j);
+                        at = *j;
+                    }
+                    _ => break,
+                }
+            }
+            let mut want: Vec<&'static str> = vec![];
+            if opts.assembly && !chain.iter().any(|&j| g.on_seg(tree[j].seg, "uzaver")) {
+                want.push("uzaver");
+            }
+            if opts.reducer && !g.has("redukcny") {
+                want.push("redukcny");
+            }
+            if let Some(&j) = chain.iter().find(|&&j| !g.buried(tree[j].seg)) {
+                let (s, from) = (tree[j].seg, tree[j].from);
+                let d = g.reach_at(s, from);
+                let l = g.segs[s].len();
+                for (i, k) in want.iter().enumerate() {
+                    g.put_on(s, from, (d + 0.15 * i as f64).min(l - 0.02).max(0.0), k);
+                }
+                out.entry = want.contains(&"uzaver");
+                if want.contains(&"redukcny") {
+                    out.assembly.push("redukcny");
+                }
+            }
         }
     }
 
@@ -599,7 +789,8 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
             };
             // on the first flat stretch before the inlet: the drop to it
             // is short
-            let flat = |s: usize| g.segs[s].run() > 0.2;
+            // (not one cast into the floor: then the rise to the inlet)
+            let flat = |s: usize| g.segs[s].run() > 0.2 && !g.buried(s);
             let (mut s, mut from) = (end, w);
             if !flat(s) {
                 let o = g.segs[s].other(w);
@@ -626,24 +817,60 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
         }
     }
 
-    // 2) shut-offs on risers and on branches to more than one fixture
+    // 2) shut-offs, never cast into the floor (George 2026-12-04): in a
+    // family house all of them in the technical room, where each run
+    // sets out of it; elsewhere on risers and on branches to more than
+    // one fixture, at the first place of the branch out of the floor
     if opts.branches {
-        for x in tree.iter().skip(1) {
-            let sg = &g.segs[x.seg];
-            let riser = sg.rise() > 1.0
-                && sg.run() < 0.05
-                && x.fixtures >= 1
-                && (x.branch || g.deg(x.from) > 2);
-            let group = x.branch && x.fixtures >= 2;
-            if !riser && !group {
-                continue;
+        let plant_room = if family_house(model) {
+            let at = plant.first().copied().unwrap_or(root);
+            plant_room_of(model, &g, at)
+        } else {
+            None
+        };
+        if let Some(room) = plant_room {
+            out.plant_room = true;
+            shut_offs_in_plant_room(&mut g, &tree, &parent, &room, &mut out);
+        } else {
+            for (k, x) in tree.iter().enumerate().skip(1) {
+                let sg = &g.segs[x.seg];
+                let riser = sg.rise() > 1.0
+                    && sg.run() < 0.05
+                    && x.fixtures >= 1
+                    && (x.branch || g.deg(x.from) > 2);
+                let group = x.branch && x.fixtures >= 2;
+                if !riser && !group {
+                    continue;
+                }
+                // the branch on, as long as it feeds all it fed here
+                let mut chain = vec![k];
+                let mut at = k;
+                while g.buried(tree[at].seg) {
+                    let next: Vec<usize> =
+                        (0..tree.len()).filter(|&j| parent[j] == Some(at)).collect();
+                    match next.as_slice() {
+                        [j] if tree[*j].fixtures == x.fixtures => {
+                            chain.push(*j);
+                            at = *j;
+                        }
+                        _ => break,
+                    }
+                }
+                if chain
+                    .iter()
+                    .any(|&j| g.on_seg(tree[j].seg, "uzaver") || g.on_seg(tree[j].seg, "rohovy"))
+                {
+                    continue;
+                }
+                let Some(&j) = chain.iter().find(|&&j| !g.buried(tree[j].seg)) else {
+                    out.no_place += 1;
+                    continue;
+                };
+                let (s, from) = (tree[j].seg, tree[j].from);
+                let d = g.reach_at(s, from);
+                g.put_on(s, from, d, "uzaver");
+                out.shut_offs += 1;
             }
-            if g.on_seg(x.seg, "uzaver") || g.on_seg(x.seg, "rohovy") {
-                continue;
-            }
-            let d = (sg.len() / 3.0).min(0.15);
-            g.put_on(x.seg, x.from, d, "uzaver");
-            out.shut_offs += 1;
         }
     }
 
@@ -866,6 +1093,188 @@ fn fill_sanitary(model: &Model, mut g: Graph, code: &str, opts: &FillOpts) -> Fi
 /// How much a stretch may rise or fall and still count as level, m.
 const LEVEL: f64 = 0.02;
 
+/// The catalogue object of the water meter shaft, one meter or two: it
+/// carries the meter assembly (`catalogue::site`).
+pub const METER_SHAFT: &str = "starter/site-water-meter-shaft";
+
+/// A water meter shaft is placed in the model.
+pub fn meter_shaft(model: &Model) -> bool {
+    model.iter().any(|e| {
+        matches!(e.kind, ElementKind::Object(_))
+            && crate::objects::type_of(model, e)
+                .and_then(|t| t.catalogue.as_deref())
+                .is_some_and(|c| c.starts_with(METER_SHAFT))
+    })
+}
+
+/// The project is a family house (George 2026-12-04: its shut-offs all
+/// in the technical room): the fire safety setup says housing group A,
+/// or, not chosen yet, the building's name says so ("rodinný dom",
+/// "bytová budova s jedným bytom" or "s dvoma bytmi" of the building
+/// act 25/2025).
+pub fn family_house(model: &Model) -> bool {
+    use crate::firesetup::Kind;
+    let Some((_, info)) = model.project_info() else {
+        return false;
+    };
+    match info.fire_setup.kind {
+        Kind::HousingA => true,
+        Kind::Unset => {
+            let n = info.name.to_lowercase();
+            [
+                "rodinn",
+                "jedným bytom",
+                "jednym bytom",
+                "dvoma bytmi",
+                "family house",
+            ]
+            .iter()
+            .any(|w| n.contains(w))
+                || n.starts_with("rd ")
+                || n.starts_with("rd-")
+        }
+        _ => false,
+    }
+}
+
+/// The room the point `at` of the pipes stands in (the water heater, or
+/// where the water comes in): the technical room. Its outline and level.
+fn plant_room_of(model: &Model, g: &Graph, at: usize) -> Option<(Vec<glam::DVec2>, ElementId)> {
+    let p = g.points[at];
+    let level = g.adj[at].first().map(|&s| g.level[g.segs[s].pipe])?;
+    model.iter().find_map(|e| match &e.kind {
+        ElementKind::Room(r) if r.level == level => crate::room::outline(model, e.id)
+            .filter(|o| crate::polygon::contains(o, p.truncate()))
+            .map(|o| (o, level)),
+        _ => None,
+    })
+}
+
+/// A family house: a shut-off on every run where it sets out of the
+/// technical room, in the room, on the run's last stretch there out of
+/// the floor that feeds nothing else; else on the nearest one out of the
+/// floor before it.
+fn shut_offs_in_plant_room(
+    g: &mut Graph,
+    tree: &[N],
+    parent: &[Option<usize>],
+    room: &(Vec<glam::DVec2>, ElementId),
+    out: &mut Fill,
+) {
+    // in the room or in its walls (a riser in the wall by it)
+    let inside = |g: &Graph, i: usize| {
+        let p = g.points[i].truncate();
+        crate::polygon::contains(&room.0, p)
+            || room
+                .0
+                .iter()
+                .zip(room.0.iter().cycle().skip(1))
+                .any(|(a, b)| {
+                    let d = *b - *a;
+                    let t = ((p - *a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                    (*a + d * t).distance(p) < WALL_REACH
+                })
+    };
+    let mut done: Vec<usize> = vec![];
+    for (k, x) in tree.iter().enumerate() {
+        if x.fixtures == 0 || g.level[g.segs[x.seg].pipe] != room.1 {
+            continue;
+        }
+        if !inside(g, x.from) || inside(g, x.to) {
+            continue;
+        }
+        // back up the run while it is in the room
+        let mut chain = vec![k];
+        let mut at = k;
+        while let Some(p) = parent[at] {
+            if !inside(g, tree[p].from) {
+                break;
+            }
+            chain.push(p);
+            at = p;
+        }
+        if chain
+            .iter()
+            .any(|&j| g.on_seg(tree[j].seg, "uzaver") || done.contains(&tree[j].seg))
+        {
+            continue;
+        }
+        // its own stretches first, then the shared ones before them
+        let own = chain
+            .iter()
+            .copied()
+            .take_while(|&j| tree[j].fixtures == x.fixtures)
+            .find(|&j| !g.buried(tree[j].seg));
+        let spot = own.or_else(|| chain.iter().copied().find(|&j| !g.buried(tree[j].seg)));
+        let Some(j) = spot else {
+            out.no_place += 1;
+            continue;
+        };
+        let (s, from) = (tree[j].seg, tree[j].from);
+        // the stretch leaving the room: in it, by the wall
+        let d = if j == k {
+            g.reach_at(s, from).min(g.segs[s].len() * 0.5)
+        } else {
+            g.reach_at(s, from)
+        };
+        g.put_on(s, from, d, "uzaver");
+        done.push(s);
+        out.shut_offs += 1;
+    }
+}
+
+/// The shut-offs, check valves, strainers and cocks already on system
+/// `code` that lie in the floor, out of reach (George 2026-12-04): to
+/// take away, so they can be proposed again where they can be reached.
+/// Angle valves at fixtures and what a fixture's run ends in are left.
+pub fn buried_valves(model: &Model, code: &str) -> Vec<ElementId> {
+    let Some(g) = Graph::new(model, code) else {
+        return vec![];
+    };
+    let movable = [
+        "uzaver",
+        "spatna",
+        "filter",
+        "kohut",
+        "redukcny",
+        "vypustenie",
+    ];
+    // the meter assembly on a pipe while a shaft carries it: the meter
+    // and what was put with it on its pipe
+    let meters: Vec<ElementId> = if code == "SV" && meter_shaft(model) {
+        model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Valve(v) if v.kind == "vodomer" => Some(v.pipe),
+                _ => None,
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Valve(v)
+                if meters.contains(&v.pipe)
+                    && ["vodomer", "uzaver", "spatna", "filter", "redukcny"]
+                        .contains(&v.kind.as_str()) =>
+            {
+                Some(e.id)
+            }
+            ElementKind::Valve(v) if movable.contains(&v.kind.as_str()) => {
+                let k = g.ids.iter().position(|id| *id == v.pipe)?;
+                let s = (0..g.segs.len()).find(|&s| {
+                    let sg = &g.segs[s];
+                    sg.pipe == k && v.t >= sg.t[0] - 1e-9 && v.t <= sg.t[1] + 1e-9
+                })?;
+                g.buried(s).then_some(e.id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Air vents at the high points of the pipes and drain cocks at the low
 /// points (STN EN 12828, STN EN 806-2): a level run, or a lone bend,
 /// whose every way out falls from it (or rises from it). Runs with an
@@ -942,8 +1351,26 @@ fn high_low(g: &mut Graph, out: &mut Fill) {
             .copied()
             .find(|&s| level(&g.segs[s]))
             .unwrap_or(g.adj[at][0]);
-        let d = 0.1_f64.min(g.segs[s].len() / 2.0);
-        g.put_on(s, at, d, kind);
+        if g.buried(s) {
+            // a run in the floor: not cast into it (George 2026-12-04),
+            // at the foot of a pipe rising out of it, just over the floor
+            let foot = run.iter().find_map(|&i| {
+                g.adj[i]
+                    .iter()
+                    .copied()
+                    .find(|&t| !level(&g.segs[t]) && g.points[g.segs[t].other(i)].z > g.points[i].z)
+                    .map(|t| (t, i))
+            });
+            let Some((t, i)) = foot else {
+                continue;
+            };
+            let f = g.floor[g.segs[t].pipe];
+            let d = (f + IN_FLOOR + 0.05 - g.points[i].z).clamp(0.0, g.segs[t].len() / 2.0);
+            g.put_on(t, i, d, kind);
+        } else {
+            let d = 0.1_f64.min(g.segs[s].len() / 2.0);
+            g.put_on(s, at, d, kind);
+        }
         if high {
             out.air_vents += 1;
         } else {
@@ -1299,6 +1726,7 @@ mod tests {
 
     #[test]
     fn a_branch_to_two_fixtures_and_a_water_heater_get_their_valves() {
+        // (pipes over the floor: in it they take no valve, see below)
         let (mut doc, level) = doc();
         let a = place(
             &mut doc,
@@ -1324,10 +1752,10 @@ mod tests {
             .unwrap()
             .at;
         assert_eq!(plant_connectors(doc.model(), ConnKind::SV), vec![sv]);
-        let main = pipe(level, "SV", [-3.0, 0.0, 0.05], [sv.x, 0.0, 0.05], 22.0);
-        let to_tank = pipe(level, "SV", [sv.x, 0.0, 0.05], [sv.x, sv.y, 0.05], 22.0);
+        let main = pipe(level, "SV", [-3.0, 0.0, 0.3], [sv.x, 0.0, 0.3], 22.0);
+        let to_tank = pipe(level, "SV", [sv.x, 0.0, 0.3], [sv.x, sv.y, 0.3], 22.0);
         let to_tank_id = to_tank.id;
-        let branch = pipe(level, "SV", [2.0, 0.0, 0.05], [2.0, a.y, 0.05], 18.0);
+        let branch = pipe(level, "SV", [2.0, 0.0, 0.3], [2.0, a.y, 0.3], 18.0);
         let branch_id = branch.id;
         let tx = Transaction::new("pipes")
             .insert(main)
@@ -1335,14 +1763,14 @@ mod tests {
             .insert(pipe(
                 level,
                 "SV",
-                [sv.x, sv.y, 0.05],
+                [sv.x, sv.y, 0.3],
                 [sv.x, sv.y, sv.z],
                 22.0,
             ))
             .insert(branch)
-            .insert(pipe(level, "SV", [2.0, a.y, 0.05], [a.x, a.y, a.z], 15.0))
-            .insert(pipe(level, "SV", [2.0, a.y, 0.05], [b.x, b.y, 0.05], 15.0))
-            .insert(pipe(level, "SV", [b.x, b.y, 0.05], [b.x, b.y, b.z], 15.0));
+            .insert(pipe(level, "SV", [2.0, a.y, 0.3], [a.x, a.y, a.z], 15.0))
+            .insert(pipe(level, "SV", [2.0, a.y, 0.3], [b.x, b.y, 0.3], 15.0))
+            .insert(pipe(level, "SV", [b.x, b.y, 0.3], [b.x, b.y, b.z], 15.0));
         doc.commit(tx).unwrap();
         let f = fill(doc.model(), "SV", &FillOpts::default());
         // the root is the connection, not the heater's inlet near the floor
@@ -1351,6 +1779,76 @@ mod tests {
         // the check valve nearer the heater, the shut-off before it
         assert_eq!(kinds_on(&f, to_tank_id), vec!["uzaver", "spatna"]);
         assert_eq!(kinds_on(&f, branch_id), vec!["uzaver"]);
+    }
+
+    #[test]
+    fn no_valve_is_cast_into_the_floor() {
+        // George 2026-12-04: the branch and the heater's feed lie in the
+        // floor; the branch has no place out of it, the heater's valves go
+        // on the rise to its inlet
+        let (mut doc, level) = doc();
+        let a = place(
+            &mut doc,
+            level,
+            "Umývadlo",
+            DVec2::new(2.0, 2.0),
+            ConnKind::SV,
+        );
+        let b = place(
+            &mut doc,
+            level,
+            "Umývadlo",
+            DVec2::new(3.0, 2.0),
+            ConnKind::SV,
+        );
+        let tank = unit(HeatKind::Cylinder, 200);
+        let (tx, id) = crate::objects::place(doc.model(), &tank, level, DVec2::new(8.0, 2.0), 0.0);
+        doc.commit(tx).unwrap();
+        let e = doc.model().get(id).unwrap();
+        let sv = fixture::connectors(doc.model(), e)
+            .into_iter()
+            .find(|c| c.kind == ConnKind::SV)
+            .unwrap()
+            .at;
+        let rise = pipe(level, "SV", [sv.x, sv.y, 0.05], [sv.x, sv.y, sv.z], 22.0);
+        let rise_id = rise.id;
+        let tx = Transaction::new("pipes")
+            .insert(pipe(
+                level,
+                "SV",
+                [-3.0, 0.0, 0.05],
+                [sv.x, 0.0, 0.05],
+                22.0,
+            ))
+            .insert(pipe(
+                level,
+                "SV",
+                [sv.x, 0.0, 0.05],
+                [sv.x, sv.y, 0.05],
+                22.0,
+            ))
+            .insert(rise)
+            .insert(pipe(level, "SV", [2.0, 0.0, 0.05], [2.0, a.y, 0.05], 18.0))
+            .insert(pipe(level, "SV", [2.0, a.y, 0.05], [a.x, a.y, a.z], 15.0))
+            .insert(pipe(level, "SV", [2.0, a.y, 0.05], [b.x, b.y, 0.05], 15.0))
+            .insert(pipe(level, "SV", [b.x, b.y, 0.05], [b.x, b.y, b.z], 15.0));
+        doc.commit(tx).unwrap();
+        let f = fill(doc.model(), "SV", &FillOpts::default());
+        assert_eq!((f.shut_offs, f.no_place), (0, 1));
+        assert_eq!(kinds_on(&f, rise_id), vec!["uzaver", "spatna"]);
+        let model = doc.model();
+        for p in &f.valves {
+            let Some(ElementKind::Pipe(pp)) = model.get(p.valve.pipe).map(|e| &e.kind) else {
+                continue;
+            };
+            let z = pp.start.z + (pp.end.z - pp.start.z) * p.valve.t;
+            // (the meter assembly has no place out of the floor before
+            // the run branches here: it stays at the connection)
+            assert!(
+                z >= IN_FLOOR || f.assembly.contains(&p.valve.kind.as_str()),
+                "{p:?} at {z}"
+            );
+        }
     }
 
     #[test]

@@ -1059,9 +1059,9 @@ pub struct Valve {
     /// A gas appliance's heat input, kW; none takes it from its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_kw: Option<f64>,
-    /// A gas appliance's category for diversity (TPP 704 01): 1 cooking
-    /// and instantaneous water heaters, 2 local heaters and storage water
-    /// heaters, 3 boilers, 4 industrial; none takes it from its name.
+    /// A gas appliance's group for diversity (TPG 704 01): 1 cooking (k1),
+    /// 2 water heaters and local heaters (whole), 3 heating boilers (k3),
+    /// 4 industrial (whole); none takes it from its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gas_cat: Option<u8>,
     /// The maker's product it is (a HERZ id, "HZ-TS98V"); none takes the

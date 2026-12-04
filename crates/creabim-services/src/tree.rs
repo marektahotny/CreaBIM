@@ -106,7 +106,42 @@ impl Tree {
 /// The tree of system `code`: none when it has no pipes. Its root is
 /// the lowest free end no terminal stands at.
 pub fn build(model: &Model, code: &str) -> Option<Tree> {
-    build_inner(model, code, None)
+    build_inner(model, code, None, None)
+}
+
+/// The tree of air system `code`, rooted where the air comes from: of
+/// the free ends no terminal stands at, the one that leaves the least
+/// duct carrying no terminal's air (a ventilation unit's run to its
+/// distribution boxes, not a box's closed end).
+pub fn build_air(model: &Model, code: &str) -> Option<Tree> {
+    let first = build(model, code)?;
+    let dead = |t: &Tree| -> f64 {
+        let below = t.terminals_below();
+        t.stretches
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| below[*i].is_empty())
+            .map(|(_, s)| s.length())
+            .sum()
+    };
+    let kids = first.children();
+    let candidates: Vec<DVec3> = first
+        .stretches
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| kids[*i].is_empty() && s.terminals.is_empty())
+        .map(|(_, s)| s.b)
+        .collect();
+    let mut best = (dead(&first), first);
+    for at in candidates {
+        if let Some(t) = build_inner(model, code, None, Some(at)) {
+            let d = dead(&t);
+            if d + 1e-6 < best.0 {
+                best = (d, t);
+            }
+        }
+    }
+    Some(best.1)
 }
 
 /// The tree of system `code` with the objects whose connectors of
@@ -115,7 +150,7 @@ pub fn build(model: &Model, code: &str) -> Option<Tree> {
 /// fixture: a boiler) joins it when `plant`, else the lowest free end;
 /// without `plant` every object is a terminal.
 pub fn build_objects(model: &Model, code: &str, kind: ConnKind, plant: bool) -> Option<Tree> {
-    build_inner(model, code, Some((kind, plant)))
+    build_inner(model, code, Some((kind, plant)), None)
 }
 
 /// The connectors of `kind` in the model: where, the object, its name,
@@ -142,7 +177,12 @@ fn object_connectors(model: &Model, kind: ConnKind) -> Vec<(DVec3, ElementId, St
     out
 }
 
-fn build_inner(model: &Model, code: &str, kind: Option<(ConnKind, bool)>) -> Option<Tree> {
+fn build_inner(
+    model: &Model,
+    code: &str,
+    kind: Option<(ConnKind, bool)>,
+    root_at: Option<DVec3>,
+) -> Option<Tree> {
     let pipes: Vec<(ElementId, Pipe, DVec3, DVec3)> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -262,7 +302,9 @@ fn build_inner(model: &Model, code: &str, kind: Option<(ConnKind, bool)>) -> Opt
             .min_by(|&i, &j| points[i].z.total_cmp(&points[j].z))
     };
     let at_plant = |i: usize| plant.iter().any(|p| p.distance(points[i]) <= JOIN);
-    let root = lowest(ends().filter(|&i| at_plant(i)).collect())
+    let forced = root_at.and_then(|p| ends().find(|&i| points[i].distance(p) <= JOIN));
+    let root = forced
+        .or_else(|| lowest(ends().filter(|&i| at_plant(i)).collect()))
         .or_else(|| lowest(ends().filter(|&i| at_point[i].is_empty()).collect()))
         .or_else(|| lowest(ends().collect()))
         .unwrap_or(0);
