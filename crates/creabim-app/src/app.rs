@@ -14349,6 +14349,12 @@ impl CreaBimApp {
             if let Ok(p) = std::env::var("CREABIM_SHOT_SAVE") {
                 self.save_as_to(p);
             }
+            // the project browser's page script as it is now
+            // (`CREABIM_SHOT_LEFT=<file.html>`): the browser is a web pane
+            // the window's screenshot does not hold
+            if let Ok(p) = std::env::var("CREABIM_SHOT_LEFT") {
+                let _ = std::fs::write(p, crate::webui::left_page(&self.left_state()));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         let shot = ctx.input(|i| {

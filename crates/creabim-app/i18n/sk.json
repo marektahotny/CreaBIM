@@ -9915,5 +9915,7 @@
  "one number for one zone": "jedno číslo pre jeden úsek",
  "Fire zone code like N01.01-II": "Kód požiarneho úseku v tvare N01.01-II",
  "Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)": "Nie je to kód požiarneho úseku: píšte ho v tvare N01.01-II (N nadzemné alebo P podzemné podlažie s číslom, bodka, číslo úseku, pomlčka a stupeň PB rímskou číslicou)",
- "Add the zone's fire safety grade after a dash: N01.01-II": "Doplňte za pomlčku stupeň PB úseku: N01.01-II"
+ "Add the zone's fire safety grade after a dash: N01.01-II": "Doplňte za pomlčku stupeň PB úseku: N01.01-II",
+ "Architecture (ASR)": "Architektúra (ASR)",
+ "Fire safety (PBS)": "Protipožiarna bezpečnosť (PBS)"
 }
