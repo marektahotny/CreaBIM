@@ -643,6 +643,9 @@ pub struct Part {
     pub qr_m3: f64,
     /// D.3: the washing water's peak flow, l/s.
     pub wash_ls: f64,
+    /// It goes to the sewer as waste water: not the animals' water (to
+    /// the manure) nor the watering of Príloha č. 3 part III.
+    pub to_sewer: bool,
 }
 
 /// The demand of everything behind one meter: its dwellings `d` and
@@ -663,6 +666,7 @@ pub fn parts(d: &Dwelling, c: &Consumers, commune: Commune, estate: bool, v: &Va
             qh: qm * kh / 24.0,
             qr_m3: qp * 365.0 / 1000.0,
             wash_ls: 0.0,
+            to_sewer: true,
         });
     }
     // B.5, Príloha č. 3: counted like the residents' (bod 1, 3)
@@ -685,6 +689,7 @@ pub fn parts(d: &Dwelling, c: &Consumers, commune: Commune, estate: bool, v: &Va
             qh: qm * kh / 24.0,
             qr_m3: qp * a.days as f64 / 1000.0,
             wash_ls: 0.0,
+            to_sewer: !a.key.starts_with("p3_iii_"),
         });
     }
     // D: per shift; the day the same on all working days (D.2)
@@ -704,6 +709,7 @@ pub fn parts(d: &Dwelling, c: &Consumers, commune: Commune, estate: bool, v: &Va
             qh: last + (shift - last) / hours,
             qr_m3: qp * e.days as f64 / 1000.0,
             wash_ls: wash * v.wash_pct / 100.0 / (v.wash_min * 60.0),
+            to_sewer: true,
         });
     }
     // C: design by the most values, not times kd (C.3); Qh by kh (Príloha č. 2 bod 5)
@@ -733,9 +739,22 @@ pub fn parts(d: &Dwelling, c: &Consumers, commune: Commune, estate: bool, v: &Va
             qh: qm * kh / 24.0,
             qr_m3: qp * 365.0 / 1000.0,
             wash_ls: 0.0,
+            to_sewer: false,
         });
     }
     out
+}
+
+/// The domestic waste water of `parts`: the same as the water demand of
+/// those that go to the sewer (Q24 = Qp, Qd = Qm, Qh). The decree has no
+/// rule for it (§ 3 ods. 17: the inflow to a treatment plant is measured);
+/// it is the common practice, George 2026-12-04.
+pub fn sewage(parts: &[Part]) -> Part {
+    let sewer: Vec<Part> = parts.iter().filter(|p| p.to_sewer).cloned().collect();
+    let mut t = total(&sewer);
+    t.what = "Waste water";
+    t.wash_ls = 0.0;
+    t
 }
 
 /// The parts summed: Qp, Qm (l a day), Qh (l an hour; the sum of the
@@ -810,6 +829,10 @@ mod more_tests {
         assert!((p[2].qm - 120.0).abs() < 1e-9);
         let t = total(&p);
         assert!((t.qp - (435.0 + 1500.0 + 80.0)).abs() < 1e-9);
+        // the horses' water does not go to the sewer
+        let w = sewage(&p);
+        assert!((w.qp - (435.0 + 1500.0)).abs() < 1e-9);
+        assert!((w.qh - (p[0].qh + p[1].qh)).abs() < 1e-9);
     }
 
     #[test]
