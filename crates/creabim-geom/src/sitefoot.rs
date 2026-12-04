@@ -122,9 +122,14 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
         return vec![];
     };
     let walls: HashSet<ElementId> = outer_walls(model, level).into_iter().collect();
-    // the columns outside the rooms with their insulation, not its render
+    // the columns outside the rooms with their insulation, not its render:
+    // those the plan's cut passes through, whatever level they stand on
+    // (porch posts set on the foundation level, their base over the
+    // footings, rise through the ground floor's cut: George 2026-12-04)
+    let cut_z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
     let outside = |c: &creabim_core::Column| {
-        c.level == level && !crate::firezones::room_at(model, level, c.position)
+        let (z0, z1) = c.span(model);
+        z0 < cut_z && z1 > cut_z && !crate::firezones::room_at(model, level, c.position)
     };
     let columns: HashSet<ElementId> = model
         .iter()
@@ -603,6 +608,49 @@ mod tests {
             .apply(&mut m)
             .unwrap();
         assert!(mend_marks(&m).is_empty());
+    }
+
+    /// George 2026-12-04: the porch posts stand on the foundation level,
+    /// their base over the footings, and rise through the ground floor;
+    /// the site plan left them out, it took its own level's columns only.
+    #[test]
+    fn a_post_from_the_level_below_shows_grey_as_the_walls() {
+        let mut m = creabim_core::starter::starter_house();
+        let level = |name: &str| m.iter().find(|e| e.name == name).unwrap().id;
+        let (found, ground, first) = (
+            level("Foundation"),
+            level("Ground Floor"),
+            level("First Floor"),
+        );
+        let (lo, _) = bbox(&footprint(&m, ground, 1.2));
+        let mut c = creabim_core::Column::new(
+            found,
+            lo - glam::DVec2::new(0.0, 1.5),
+            creabim_core::Profile::Rectangle {
+                width: 0.3,
+                depth: 0.3,
+            },
+        );
+        c.base_offset = 0.7;
+        c.top = creabim_core::WallTop::UpToLevel {
+            level: first,
+            offset: 0.0,
+        };
+        let post = creabim_core::Element::new("Post", ElementKind::Column(c));
+        let id = post.id;
+        Transaction::new("post").insert(post).apply(&mut m).unwrap();
+        let items = footprint(&m, ground, 1.2);
+        assert!(
+            items.iter().any(
+                |it| matches!(it, PlanItem::Shade { id: i, rgb, .. } if *i == id && *rgb == GREY)
+            ),
+            "the post is not filled grey"
+        );
+        assert!(items.iter().any(|it| it.id() == id
+            && matches!(
+                it,
+                PlanItem::Line { pen: Pen::Cut, .. } | PlanItem::Polygon { pen: Pen::Cut, .. }
+            )));
     }
 
     #[test]
