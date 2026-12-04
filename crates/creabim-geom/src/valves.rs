@@ -246,6 +246,18 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
             diamond(&mut out);
             out.segs.push([p(0.0, -w), p(0.0, w)]);
         }
+        // a circulating pump: a circle and in it a solid triangle whose
+        // tip shows the way the water runs ("Oběhové čerpadlo OČ" of the
+        // office's sheet znaceni_armatur.pdf, George 2026-12-04)
+        "cerpadlo" => {
+            let r = h * 0.85;
+            out.circles.push((c, r));
+            out.segs
+                .extend([[p(-h * 1.4, 0.0), p(-r, 0.0)], [p(r, 0.0), p(h * 1.4, 0.0)]]);
+            let s3 = 3f64.sqrt() / 2.0;
+            out.fills
+                .push(vec![p(r, 0.0), p(-r * 0.5, r * s3), p(-r * 0.5, -r * s3)]);
+        }
         // a kind not known here: a plain valve
         _ => bow(&mut out),
     }
@@ -329,7 +341,12 @@ pub fn valve_plan_sized(model: &Model, e: &Element, v: &Valve, h: f64) -> Vec<Pl
         return vec![];
     };
     let c = v.at(pipe).truncate();
-    let s = symbol(&v.kind, c, along(pipe), h);
+    let u = if v.flow_back {
+        -along(pipe)
+    } else {
+        along(pipe)
+    };
+    let s = symbol(&v.kind, c, u, h);
     let mut items = vec![];
     // the pipe's own lines don't run through the symbol
     let (w, _) = pipe.section_m();
@@ -394,7 +411,11 @@ pub fn valve_mesh(model: &Model, v: &Valve) -> Option<(TriMesh, [f32; 3])> {
     let r = w / 2.0 + pipe.insulation_mm / 1000.0;
     let mut m = TriMesh::default();
     let terminal = v.kind_def().is_some_and(|k| k.terminal);
-    if terminal {
+    if v.kind == "cerpadlo" {
+        pump_body(&mut m, v, c, d, r);
+        // the maker's red or green motor is not the pipe's colour: a
+        // darker shade of it keeps the trade's
+    } else if terminal {
         crate::mep::ball(&mut m, c, r * 1.8);
     } else {
         let l = (w * 1.6).max(0.05);
@@ -411,6 +432,56 @@ pub fn valve_mesh(model: &Model, v: &Valve) -> Option<(TriMesh, [f32; 3])> {
     }
     let col = crate::mep::color(pipe).map(|x| x * 0.6);
     Some((m, col))
+}
+
+/// A circulating pump in 3D as its maker draws it: the brass body along
+/// the pipe from port to port, the round motor standing off it to the
+/// side, as long and as wide as the maker gives (a pump without a
+/// product: Grundfos COMFORT 15-14 B PM's).
+fn pump_body(m: &mut TriMesh, v: &Valve, c: DVec3, d: DVec3, r: f64) {
+    use creabim_services::circpump;
+    let pump = v
+        .product
+        .as_deref()
+        .and_then(circpump::by_id)
+        .or_else(|| circpump::by_id("GF-COMFORT-15-14-BPM"));
+    let (port, (stand, width, _)) = pump.map_or((0.08, (0.119, 0.084, 0.08)), |p| {
+        (
+            p.port_mm / 1000.0,
+            (
+                p.motor_mm.0 / 1000.0,
+                p.motor_mm.1 / 1000.0,
+                p.motor_mm.2 / 1000.0,
+            ),
+        )
+    });
+    let half = port / 2.0;
+    let body = (width * 0.3).max(r * 1.3);
+    crate::mep::taper(
+        m,
+        &[
+            (c - d * (half + 0.005), r),
+            (c - d * half, r * 1.25),
+            (c - d * half * 0.6, r * 1.25),
+            (c - d * half * 0.6, body),
+            (c + d * half * 0.6, body),
+            (c + d * half * 0.6, r * 1.25),
+            (c + d * half, r * 1.25),
+            (c + d * (half + 0.005), r),
+        ],
+    );
+    // the motor off to the side, level: across a riser to the east
+    let side = d.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::X);
+    crate::mep::taper(
+        m,
+        &[
+            (c, width * 0.3),
+            (c + side * stand * 0.25, width * 0.3),
+            (c + side * stand * 0.25, width / 2.0),
+            (c + side * stand, width / 2.0),
+            (c + side * (stand + 0.003), width * 0.05),
+        ],
+    );
 }
 
 #[cfg(test)]

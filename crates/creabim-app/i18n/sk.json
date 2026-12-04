@@ -10184,5 +10184,21 @@
  "Top height": "Výška",
  "View height limits": "Výškové obmedzenie pohľadu",
  "Leave out of this view what lies below the height set, such as the excavation and the foundations. A height from ±0.000": "Z pohľadu vynechá všetko pod zadanou výškou, napríklad výkop a základy. Výška od ±0,000",
- "Leave out of this view what lies above the height set. A height from ±0.000": "Z pohľadu vynechá všetko nad zadanou výškou. Výška od ±0,000"
+ "Leave out of this view what lies above the height set. A height from ±0.000": "Z pohľadu vynechá všetko nad zadanou výškou. Výška od ±0,000",
+  "No circulation pipe to put the pump on: draw the circulation (C) back to the heater.": "Nie je cirkulačné potrubie, na ktoré osadiť čerpadlo: nakreslite cirkuláciu (C) späť k ohrievaču.",
+  "Proposed pump": "Navrhnuté čerpadlo",
+  "No pump in the catalogue carries this duty point: lower the losses (larger circulation pipes) or split the loops.": "Žiadne čerpadlo z katalógu nevyhovuje pracovnému bodu: znížte straty (väčšie cirkulačné potrubie) alebo rozdeľte okruhy.",
+  "Update the pump in the model": "Aktualizovať čerpadlo v modeli",
+  "Place the pump": "Osadiť čerpadlo",
+  "On the circulation (C) where it comes back to the heater, its symbol OČ and its label in the water plans": "Na cirkuláciu (C) pri jej návrate do ohrievača, so značkou OČ a popisom vo výkresoch vodovodu",
+  "Show the pump": "Ukázať čerpadlo",
+  "Circulation pumps of the catalogue": "Cirkulačné čerpadlá z katalógu",
+  "Pump": "Čerpadlo",
+  "Order no.": "Obj. číslo",
+  "P1 W": "P1 W",
+  "H at Qc m": "H pri Qc m",
+  "Fits": "Vyhovuje",
+  "The head at Qc on the straight line from the pump's highest head to its largest flow, as the makers print them (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); the curve itself runs above it.": "Dopravná výška pri Qc na priamke od najvyššej dopravnej výšky po najväčší prietok podľa údajov výrobcov (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); skutočná krivka leží nad ňou.",
+  "Duty point": "Pracovný bod",
+  "Reverse the flow": "Obrátiť smer prúdenia"
 }

@@ -168,8 +168,24 @@ fn bill(model: &Model, part: Part) -> Schedule {
                     if !on {
                         continue;
                     }
-                    let name = creabim_core::mep::valve_kind(&v.kind)
+                    let mut name = creabim_core::mep::valve_kind(&v.kind)
                         .map_or(v.kind.clone(), |k| k.name.to_string());
+                    // a pump by its make and number, to price it
+                    // (George 2026-12-04)
+                    if let Some(p) = v
+                        .product
+                        .as_deref()
+                        .and_then(creabim_services::circpump::by_id)
+                        .filter(|_| v.kind == "cerpadlo")
+                    {
+                        name = format!(
+                            "{name} {} ({}, {}, {} mm)",
+                            p.full_name(),
+                            p.article,
+                            p.connection,
+                            p.port_mm
+                        );
+                    }
                     match valves.iter_mut().find(|x| x.0 == name) {
                         Some(x) => x.1 += 1,
                         None => valves.push((name, 1, e.id)),
