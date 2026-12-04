@@ -7762,12 +7762,7 @@ impl CreaBimApp {
             Some(ElementKind::Sheet(s)) => creabim_geom::docset::part_code(&s.number),
             _ => None,
         };
-        let fits = |id: ElementId| match (part, creabim_geom::docset::view_part(model, id)) {
-            (None, _) => true,
-            (Some(p), Some(v)) => p == v,
-            // a legend or a drawing of every trade: on the trades' sheets
-            (Some(p), None) => !matches!(p, "A" | "B" | "C" | "E" | "ASR" | "STA"),
-        };
+        let fits = |id: ElementId| creabim_geom::docset::fits_part(model, id, part);
         let all = crate::browser::view_groups(model);
         let others =
             !every && part.is_some() && all.iter().any(|(_, ids)| ids.iter().any(|id| !fits(*id)));
@@ -11777,7 +11772,9 @@ crate::props::row(ui, "File names", |ui| {
                         .get(vp.view)
                         .map(|e| e.name.clone())
                         .unwrap_or_default();
-                    ui.label(crate::i18n::tr(&format!("Shows {view_name}")));
+                    ui.label(
+                        crate::i18n::tr("Shows {view_name}").replace("{view_name}", &view_name),
+                    );
                     // its scale is the view's: a new one redraws it at that
                     // size, round the viewport's centre
                     let view = vp.view;

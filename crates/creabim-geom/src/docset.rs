@@ -124,6 +124,30 @@ pub fn part_code(number: &str) -> Option<&'static str> {
     Some(PARTS[i].0.trim_matches('_').trim_end_matches("00"))
 }
 
+/// Can `view` go on a sheet of `part` (None: a sheet outside the parts)?
+/// Its own part's views only (George 2026-11-30); a view of no part (a
+/// legend or a drawing of every trade) on the trades' sheets. The list of
+/// KARI mesh is the structure's, yet it goes beside the foundations'
+/// legend on ASR's foundations drawing too (George 2026-12-04).
+pub fn fits_part(model: &Model, view: ElementId, part: Option<&str>) -> bool {
+    let Some(p) = part else { return true };
+    match view_part(model, view) {
+        Some(v) if v == p => true,
+        Some("STA") if p == "ASR" => matches!(
+            model.get(view).map(|e| &e.kind),
+            Some(ElementKind::View(View {
+                kind: ViewKind::Schedule {
+                    category: ScheduleCategory::KariList,
+                    ..
+                },
+                ..
+            }))
+        ),
+        Some(_) => false,
+        None => !matches!(p, "A" | "B" | "C" | "E" | "ASR" | "STA"),
+    }
+}
+
 /// The part of the documentation a view belongs to (George 2026-11-30:
 /// placing views on a sheet of ASR lists only ASR's): the part of a sheet
 /// it is on already, else its trade's, its list's, and the architecture's
@@ -1294,6 +1318,34 @@ mod tests {
     /// Part A lists every sheet under its part, the text of part B and
     /// the annexes the decree always asks for; its drawing carries the
     /// construction's data over the table.
+    #[test]
+    fn the_kari_list_goes_on_the_foundations_drawing_of_asr_too() {
+        let kari = Element::new(
+            "KARI mesh list",
+            ElementKind::View(View::schedule(ScheduleCategory::KariList)),
+        );
+        let steel = Element::new(
+            "Steel list",
+            ElementKind::View(View::schedule(ScheduleCategory::SteelList)),
+        );
+        let doors = Element::new(
+            "Door list",
+            ElementKind::View(View::schedule(ScheduleCategory::DoorList)),
+        );
+        let (k, s, d) = (kari.id, steel.id, doors.id);
+        let m = Model::from_elements([kari, steel, doors]).unwrap();
+        // George 2026-12-04: on S01_ASR_001_VYZ beside the legend
+        assert!(fits_part(&m, k, Some("ASR")));
+        assert!(fits_part(&m, k, Some("STA")));
+        assert!(!fits_part(&m, k, Some("ZTI")));
+        // the rest of the structure's lists stay with the structure
+        assert!(!fits_part(&m, s, Some("ASR")));
+        assert!(fits_part(&m, s, Some("STA")));
+        assert!(fits_part(&m, d, Some("ASR")));
+        assert!(!fits_part(&m, d, Some("STA")));
+        assert!(fits_part(&m, s, None));
+    }
+
     #[test]
     fn the_list_of_documentation_lists_every_sheet_by_part() {
         let mut doc = Document::from_model(creabim_core::sample::sample_house());
