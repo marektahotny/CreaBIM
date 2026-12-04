@@ -586,6 +586,17 @@ fn mm(v: f64) -> String {
 
 /// The electric backup heater of the indoor unit, kW (Panasonic: 3 kW
 /// in the J kits, 6 kW in the H kits).
+/// The hot water tank a heat pump's indoor unit holds, l: Panasonic's
+/// all-in-one 185 l, Midea's 190 or 240 l; none for the others.
+pub fn tank_litres(kind: HeatKind) -> Option<f64> {
+    match kind {
+        HeatKind::HpIndoorCylinder => Some(185.0),
+        HeatKind::HpIndoorMideaTank190 => Some(190.0),
+        HeatKind::HpIndoorMideaTank240 => Some(240.0),
+        _ => None,
+    }
+}
+
 pub fn backup_kw(size: u32) -> f64 {
     aquarea(size).backup
 }
