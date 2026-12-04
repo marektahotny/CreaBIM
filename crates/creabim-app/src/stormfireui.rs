@@ -327,7 +327,7 @@ impl CreaBimApp {
                             row.empty();
                             row.text(num(r.drains.iter().map(|d| d.flow_ls).sum::<f64>(), 2));
                         };
-                        sheet::show(ui, "storm.drains", &cols, r.drains.len(), 300.0, |row, i| {
+                        sheet::show(ui, "storm.drains", &cols, r.drains.len(), |row, i| {
                             let d = &r.drains[i];
                             row.cell(|ui| {
                                 if ui.link(&d.name).clicked() {
@@ -352,7 +352,7 @@ impl CreaBimApp {
                             Col::num("Fall", "%"),
                             Col::num("h/d", "–"),
                         ];
-                        sheet::show(ui, "storm.pipes", &cols, r.pipes.len(), 400.0, |row, i| {
+                        sheet::show(ui, "storm.pipes", &cols, r.pipes.len(), |row, i| {
                             let p = &r.pipes[i];
                             row.cell(|ui| {
                                 if ui.link(name_of(p.id)).clicked() {

@@ -1051,7 +1051,6 @@ fn results_table(ui: &mut egui::Ui, o: &Outcome, s: &Thermal) {
         "thermal.results",
         &cols,
         rows.len(),
-        520.0,
         |row, i| {
             let r = &rows[i];
             row.text(r.0.clone());

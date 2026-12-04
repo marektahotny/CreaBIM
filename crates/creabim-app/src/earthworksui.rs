@@ -85,7 +85,7 @@ impl CreaBimApp {
                         Col::text("Unit"),
                         Col::num("Quantity", ""),
                     ];
-                    sheet::show(ui, "earthworks.rows", &cols, rows.len(), 400.0, |row, i| {
+                    sheet::show(ui, "earthworks.rows", &cols, rows.len(), |row, i| {
                         let r = &rows[i];
                         row.text(r.code);
                         row.cell(|ui| {
@@ -110,7 +110,7 @@ impl CreaBimApp {
                             row.text(crate::i18n::num(taken.iter().map(|w| w.fill).sum::<f64>(), 1));
                             row.text(crate::i18n::num(taken.iter().map(|w| w.backfill).sum::<f64>(), 1));
                         };
-                        sheet::show(ui, "earthworks.taken", &cols, taken.len(), 300.0, |row, i| {
+                        sheet::show(ui, "earthworks.taken", &cols, taken.len(), |row, i| {
                             let Taken { id, area, cut, fill, backfill, .. } = &taken[i];
                             let name = model.get(*id).map_or(String::new(), |e| crate::i18n::tr(&e.name));
                             row.cell(|ui| {

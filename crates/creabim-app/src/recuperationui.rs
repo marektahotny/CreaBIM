@@ -164,7 +164,7 @@ impl CreaBimApp {
                         row.text(d.rooms.iter().map(|r| r.ducts as usize).sum::<usize>().to_string());
                         row.text(d.rooms.iter().map(|r| r.terminals.len()).sum::<usize>().to_string());
                     };
-                    sheet::show(ui, "vzt.rec.rooms", &cols, d.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "vzt.rec.rooms", &cols, d.rooms.len(), |row, i| {
                         let r = &d.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -227,7 +227,7 @@ impl CreaBimApp {
                                 row.empty();
                                 row.text(num(d.branches.iter().map(|b| b.length).sum::<f64>(), 1));
                             };
-                            sheet::show(ui, "vzt.rec.br", &cols, d.branches.len(), 400.0, |row, i| {
+                            sheet::show(ui, "vzt.rec.br", &cols, d.branches.len(), |row, i| {
                                 let b = &d.branches[i];
                                 let r = &d.rooms[b.room];
                                 row.text(format!("{} {}", r.number, r.name));
@@ -281,7 +281,7 @@ impl CreaBimApp {
                                     Col::num("Sound level", "dB(A)"),
                                     Col::text(""),
                                 ];
-                                sheet::show(ui, "vzt.rec.noiseg", &cols, d.noise.len(), 400.0, |row, i| {
+                                sheet::show(ui, "vzt.rec.noiseg", &cols, d.noise.len(), |row, i| {
                                     let n = &d.noise[i];
                                     let r = &d.rooms[n.room];
                                     row.text(format!("{} {}", r.number, r.name));

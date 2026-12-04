@@ -142,7 +142,7 @@ impl CreaBimApp {
                         row.text(num(d.flow, 0));
                         row.text(num(d.installed_kw * 1000.0, 0));
                     };
-                    sheet::show(ui, "radiators.rooms", &cols, d.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "radiators.rooms", &cols, d.rooms.len(), |row, i| {
                         let x = &d.rooms[i];
                         let name = format!("{} {}", x.number, x.name);
                         row.cell(|ui| {

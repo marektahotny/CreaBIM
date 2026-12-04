@@ -555,7 +555,7 @@ impl CreaBimApp {
                         row.text(num(b.phi, 0));
                         row.text(num(if b.area > 0.0 { b.phi / b.area } else { 0.0 }, 0));
                     };
-                    sheet::show(ui, "heat.loss.rooms", &cols, b.rooms.len(), 360.0, |row, i| {
+                    sheet::show(ui, "heat.loss.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -591,7 +591,7 @@ impl CreaBimApp {
                                     row.empty();
                                     row.text(num(r.phi_t, 0));
                                 };
-                                sheet::show(ui, ("heat.loss.items", r.id), &cols, r.items.len(), 400.0, |row, k| {
+                                sheet::show(ui, ("heat.loss.items", r.id), &cols, r.items.len(), |row, k| {
                                     let i = &r.items[k];
                                     let what = if i.detail.is_empty() {
                                         t(i.kind)

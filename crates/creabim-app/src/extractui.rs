@@ -212,7 +212,7 @@ impl CreaBimApp {
                         Col::num("Door undercut", "mm"),
                         Col::num("Valve throttles", "Pa"),
                     ];
-                    sheet::show(ui, "vzt.extract.grid", &cols, rows.len(), 300.0, |row, i| {
+                    sheet::show(ui, "vzt.extract.grid", &cols, rows.len(), |row, i| {
                         let r = &rows[i];
                         let rooms: Vec<String> = r
                             .inlets
@@ -281,7 +281,7 @@ impl CreaBimApp {
                         Col::num("Unit price", "excl. VAT"),
                         Col::num("Total", "excl. VAT"),
                     ];
-                    sheet::show(ui, "vzt.extract.bill", &bcols, bill.len(), 240.0, |row, i| {
+                    sheet::show(ui, "vzt.extract.bill", &bcols, bill.len(), |row, i| {
                         let b = &bill[i];
                         row.cell(|ui| {
                             ui.label(&b.name).on_hover_text(&b.source);
