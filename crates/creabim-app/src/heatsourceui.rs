@@ -403,6 +403,19 @@ impl CreaBimApp {
                             ui.label(t("People (hot water)"));
                             ui.add(egui::DragValue::new(&mut i.persons).range(0.0..=200.0));
                             ui.end_row();
+                            ui.label(t("Hot water preparation"));
+                            egui::ComboBox::from_id_salt("heat.source.dhw")
+                                .width(220.0)
+                                .selected_text(if i.semi {
+                                    t("semi-storage (STN EN 15450, solution 2)")
+                                } else {
+                                    t("storage (STN EN 15450, solution 1)")
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut i.semi, false, t("storage (STN EN 15450, solution 1)"));
+                                    ui.selectable_value(&mut i.semi, true, t("semi-storage (STN EN 15450, solution 2)"));
+                                });
+                            ui.end_row();
                             ui.label(t("Hot water cylinder"));
                             ui.horizontal(|ui| {
                                 if let Some(l) = heat::tank_litres(c.kind) {
@@ -440,9 +453,18 @@ impl CreaBimApp {
                             ui.label(t("Cold water θ_cw"));
                             ui.add(egui::DragValue::new(&mut i.t_cw).range(5.0..=20.0).speed(0.5).suffix(" °C"));
                             ui.end_row();
-                            ui.label(t("Hours the heat pump heats the cylinder"));
-                            ui.add(egui::DragValue::new(&mut i.heat_h).range(0.5..=24.0).speed(0.1).suffix(" h"));
-                            ui.end_row();
+                            if i.semi {
+                                ui.label(t("Critical period's hot water Q_DP (at 60 °C)"));
+                                ui.add(egui::DragValue::new(&mut i.q_dp).range(0.0..=200.0).speed(0.05).suffix(" kWh"));
+                                ui.end_row();
+                                ui.label(t("Critical period t_DP"));
+                                ui.add(egui::DragValue::new(&mut i.t_dp).range(0.1..=24.0).speed(0.1).suffix(" h"));
+                                ui.end_row();
+                            } else {
+                                ui.label(t("Hours the heat pump heats the cylinder"));
+                                ui.add(egui::DragValue::new(&mut i.heat_h).range(0.5..=24.0).speed(0.1).suffix(" h"));
+                                ui.end_row();
+                            }
                             ui.label(t("Cylinder heat loss Q_l,s"));
                             ui.horizontal(|ui| {
                                 ui.add(
@@ -592,6 +614,12 @@ impl CreaBimApp {
                             t("Table 4 of STN EN 15450 is not loaded (parameter tables): f_HL = 1,00."),
                         );
                     }
+                    if i.semi && i.persons > 0.0 && i.q_dp <= 0.0 {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("Enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E)."),
+                        );
+                    }
                     if i.persons > 0.0 && i.loss_kwh <= 0.0 {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
@@ -601,7 +629,7 @@ impl CreaBimApp {
                     if hpsizing::cylinder(i) + 0.5 < hpsizing::cylinder_needed(i) {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
-                            t("The cylinder is smaller than the storage volume STN EN 15450 4.4.3.2 asks."),
+                            t("The cylinder is smaller than the volume STN EN 15450 4.4.3.2 asks."),
                         );
                     }
                     diagram(ui, &c.input, ck, c.size);

@@ -115,6 +115,13 @@ pub struct HpInput {
     pub t_cw: f64,
     /// Hours a day the heat pump heats the cylinder, t_Energy,hp.
     pub heat_h: f64,
+    /// Semi-storage (STN EN 15450 4.4.3, solution 2) instead of storage
+    /// (solution 1).
+    pub semi: bool,
+    /// Semi-storage: the critical period's hot water energy Q_DP, kWh at
+    /// 60 °C, and its length t_DP, h (annex E).
+    pub q_dp: f64,
+    pub t_dp: f64,
     /// The cylinder's heat loss Q_l,s, kWh/24 h.
     pub loss_kwh: f64,
     /// Hours a day the supply is blocked.
@@ -136,6 +143,9 @@ impl Default for HpInput {
             t_set: 50.0,
             t_cw: 10.0,
             heat_h: 8.0,
+            semi: false,
+            q_dp: 0.0,
+            t_dp: 1.0,
             loss_kwh: 0.0,
             block_h: 2.0,
             t_biv: -7.0,
@@ -143,16 +153,28 @@ impl Default for HpInput {
     }
 }
 
-/// The cylinder volume the hot water asks, l (STN EN 15450 4.4.3.2,
-/// storage: twice the day's need, 2 × 25 l at 60 °C a person, with the
-/// cylinder's loss as added volume, then eq. 2 to θ_set).
+/// The cylinder's loss over the period it is reckoned for, kWh: the day
+/// for storage, t_DP for semi-storage.
+fn loss_over(i: &HpInput) -> f64 {
+    if i.semi {
+        i.loss_kwh * i.t_dp.clamp(0.0, 24.0) / 24.0
+    } else {
+        i.loss_kwh
+    }
+}
+
+/// The cylinder volume the hot water asks, l (STN EN 15450 4.4.3.2:
+/// storage twice the day's need, 2 × 25 l at 60 °C a person,
+/// semi-storage the day's need once; the cylinder's loss as added volume,
+/// then eq. 2 to θ_set).
 pub fn cylinder_needed(i: &HpInput) -> f64 {
     let d60 = 60.0 - i.t_cw;
     let dset = i.t_set - i.t_cw;
     if d60 <= 0.0 || dset <= 0.0 {
         return 0.0;
     }
-    let v60 = 2.0 * L_PER_PERSON_60 * i.persons + i.loss_kwh / (KWH_PER_L_K * d60);
+    let days = if i.semi { 1.0 } else { 2.0 };
+    let v60 = days * L_PER_PERSON_60 * i.persons + loss_over(i) / (KWH_PER_L_K * d60);
     v60 * d60 / dset
 }
 
@@ -161,14 +183,39 @@ pub fn cylinder(i: &HpInput) -> f64 {
     i.cyl_l.unwrap_or_else(|| cylinder_needed(i))
 }
 
-/// The output that heats the cylinder in its hours, Φ_DHW, kW (STN EN
-/// 15450 eq. 3 with the loss, as example E.2, and eq. 6).
-pub fn dhw_kw(i: &HpInput) -> f64 {
-    if i.persons <= 0.0 || i.heat_h <= 0.0 {
+/// The energy the cylinder holds, Q_S, kWh (eq. 3, with the loss added
+/// as in example E.2).
+pub fn stored_kwh(i: &HpInput) -> f64 {
+    KWH_PER_L_K * (i.t_set - i.t_cw).max(0.0) * cylinder(i) + loss_over(i)
+}
+
+/// Of it what can be drawn above 40 °C, Q_s,eff, kWh (eq. 4).
+pub fn stored_eff_kwh(i: &HpInput) -> f64 {
+    let dset = i.t_set - i.t_cw;
+    if dset <= 0.0 {
         return 0.0;
     }
-    let q_s = KWH_PER_L_K * (i.t_set - i.t_cw).max(0.0) * cylinder(i) + i.loss_kwh;
-    q_s / i.heat_h
+    stored_kwh(i) * (i.t_set - 40.0).max(0.0) / dset
+}
+
+/// The output that heats the hot water, Φ_DHW, kW: storage heats the
+/// cylinder in its hours (eq. 6), semi-storage covers the critical
+/// period beyond what the cylinder holds over 40 °C, with its loss
+/// (eq. 9).
+pub fn dhw_kw(i: &HpInput) -> f64 {
+    if i.persons <= 0.0 {
+        return 0.0;
+    }
+    if i.semi {
+        if i.t_dp <= 0.0 {
+            return 0.0;
+        }
+        ((i.q_dp - stored_eff_kwh(i)).max(0.0) + loss_over(i)) / i.t_dp
+    } else if i.heat_h <= 0.0 {
+        0.0
+    } else {
+        stored_kwh(i) / i.heat_h
+    }
 }
 
 /// The output needed at outside temperature `t`, kW: heating falling in
@@ -298,6 +345,28 @@ mod tests {
         i.cyl_l = Some(250.0);
         assert!((dhw_kw(&i) * 8.0 - 13.8).abs() < 1e-9);
         assert!((dhw_kw(&i) - 1.725).abs() < 1e-9);
+    }
+
+    /// STN EN 15450 annex E.2, semi-storage: 3 people, 50 °C, Q_DP
+    /// 4,445 kWh in 1 h, loss 0,3 kWh in that hour, 120 l: Q_S 5,9 kWh,
+    /// Q_s,eff 1,5 kWh, (4,445 − 1,5) + 0,3 = 3,25 kW (the norm rounds
+    /// Q_S and Q_s,eff first).
+    #[test]
+    fn semi_storage_covers_the_critical_period_as_example_e2() {
+        let mut i = HpInput {
+            persons: 3.0,
+            semi: true,
+            q_dp: 4.445,
+            t_dp: 1.0,
+            loss_kwh: 0.3 * 24.0,
+            ..HpInput::default()
+        };
+        // 75 l + the hour's loss as volume, to 50 °C: about 100 l
+        assert!((cylinder_needed(&i) - (75.0 + 0.3 / (0.00116 * 50.0)) * 1.25).abs() < 1e-9);
+        i.cyl_l = Some(120.0);
+        assert!((stored_kwh(&i) - 5.868).abs() < 1e-9);
+        assert!((stored_eff_kwh(&i) - 1.467).abs() < 1e-9);
+        assert!((dhw_kw(&i) - 3.25).abs() < 0.05, "{}", dhw_kw(&i));
     }
 
     #[test]
