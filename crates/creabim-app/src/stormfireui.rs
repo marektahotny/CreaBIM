@@ -1088,12 +1088,24 @@ fn drain_options(ui: &mut egui::Ui, s: &mut sanitary::DrainSettings) -> bool {
     let t = crate::i18n::tr;
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
+        // STN EN 12056-2 table 3, worded as Techcon has it (George
+        // 2026-12-04)
         const K: [(f64, &str); 4] = [
-            (0.5, "K = 0.5 homes, offices"),
-            (0.7, "K = 0.7 schools, hospitals, restaurants"),
-            (1.0, "K = 1.0 public toilets, showers"),
-            (1.2, "K = 1.2 laboratories"),
+            (
+                0.5,
+                "K = 0.5 irregular use, e.g. in flats, guest houses, offices",
+            ),
+            (
+                0.7,
+                "K = 0.7 regular use, e.g. in hospitals, schools, restaurants, offices",
+            ),
+            (
+                1.0,
+                "K = 1.0 frequent use, e.g. in public toilets or showers",
+            ),
+            (1.2, "K = 1.2 special use, e.g. in laboratories"),
         ];
+        ui.label(t("Frequency factor K"));
         let now = K
             .iter()
             .find(|k| (k.0 - s.k).abs() < 1e-9)

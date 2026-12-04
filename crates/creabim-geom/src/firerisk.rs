@@ -61,6 +61,15 @@ pub struct ZoneRisk {
     pub storeys_max: Option<u32>,
     /// The fire storeys it has.
     pub storeys: usize,
+    /// The area of its largest fire storey, m², the figure Smax limits
+    /// (6.1.1 a): the greatest area of a fire storey).
+    pub storey_area: f64,
+    /// The structural system was not given and is taken as
+    /// non-combustible (N): every figure that hangs on it says so.
+    pub system_assumed: bool,
+    /// Rooms whose windows, doors or floor table 1 took as combustible
+    /// for want of a material's reaction to fire class.
+    pub ps_assumed: Vec<(ElementId, Vec<&'static str>)>,
     /// Rooms whose item gives no pn, counted as remaining corridor.
     pub unlisted: Vec<ElementId>,
     /// What could not be worked out: a missing table or value.
@@ -70,8 +79,7 @@ pub struct ZoneRisk {
 impl ZoneRisk {
     /// Is its area over the greatest a fire storey may have?
     pub fn too_large(&self) -> bool {
-        let per_storey = self.area / self.storeys.max(1) as f64;
-        self.smax.is_some_and(|s| per_storey > s)
+        self.smax.is_some_and(|s| self.storey_area > s)
     }
 
     /// Has it more fire storeys than it may?
@@ -264,41 +272,152 @@ fn opening_k(model: &Model, area: f64, n: f64, sm: f64, hs: f64, missing: &mut V
     kl + (kh - kl) * f
 }
 
-/// The fixed fire load of a room by its area: windows, doors and floor.
-fn fixed_load(model: &Model, area: f64) -> Option<f64> {
+/// Which columns of table 1 a room takes (STN 92 0201-1, 4.3.1: "the
+/// fixed fire load of the combustibles in the constructions of windows,
+/// doors and floors may be found by table 1"): only where its own
+/// windows, doors and floor hold combustibles. What the model does not
+/// tell is taken as combustible and listed in `assumed`, never silently
+/// (George 2026-12-04: strictly by the norm, no silent defaults).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixedParts {
+    pub windows: bool,
+    pub doors: bool,
+    pub floor: bool,
+    /// The parts taken as combustible for want of data: "windows",
+    /// "doors", "floor".
+    pub assumed: Vec<&'static str>,
+}
+
+/// Whether a material holds combustibles by its reaction to fire class
+/// (STN EN 13501-1): A1 and A2 do not; none where no class is given.
+fn combustible_material(model: &Model, id: Option<ElementId>) -> Option<bool> {
+    let ElementKind::Material(m) = &model.get(id?)?.kind else {
+        return None;
+    };
+    let class = m.fire.trim().to_uppercase();
+    if class.is_empty() {
+        return None;
+    }
+    Some(!(class.starts_with("A1") || class.starts_with("A2")))
+}
+
+/// The parts of table 1 the room `r` with the outline `outline` has.
+pub fn fixed_parts(model: &Model, r: &creabim_core::Room, outline: &[DVec2]) -> FixedParts {
+    use creabim_core::joinery::{DoorFrame, DoorMaterial};
+    let mut parts = FixedParts::default();
+    let (mut windows_unknown, mut doors_unknown) = (false, false);
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        if !matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
+            continue;
+        }
+        let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
+            continue;
+        };
+        if w.level != r.level {
+            continue;
+        }
+        let along = (w.end - w.start).normalize_or_zero();
+        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let n = DVec2::new(-along.y, along.x) * (w.thickness / 2.0 + 0.15);
+        if !creabim_core::polygon::contains(outline, mid + n)
+            && !creabim_core::polygon::contains(outline, mid - n)
+        {
+            continue;
+        }
+        if o.kind == OpeningKind::Window {
+            match combustible_material(model, o.material) {
+                Some(c) => parts.windows |= c,
+                None => windows_unknown = true,
+            }
+        } else {
+            let c = match &o.door {
+                // the leaf and the frame as the door is specified
+                Some(d) => Some(
+                    matches!(d.leaf, DoorMaterial::Timber | DoorMaterial::Plastic)
+                        || matches!(
+                            d.frame,
+                            DoorFrame::Timber | DoorFrame::Lining | DoorFrame::Plastic
+                        ),
+                ),
+                None => combustible_material(model, o.material),
+            };
+            match c {
+                Some(c) => parts.doors |= c,
+                None => doors_unknown = true,
+            }
+        }
+    }
+    if windows_unknown && !parts.windows {
+        parts.windows = true;
+        parts.assumed.push("windows");
+    }
+    if doors_unknown && !parts.doors {
+        parts.doors = true;
+        parts.assumed.push("doors");
+    }
+    // the floor: the wear layer (nášľapná vrstva, table 1 note a)) of
+    // the slab the room stands on
+    let top = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Slab(s)
+            if s.level == r.level
+                && s.boundary.len() > 2
+                && creabim_core::polygon::contains(&s.boundary, r.at) =>
+        {
+            match creabim_core::assembly::assembly_of(model, e) {
+                Some((_, a)) => Some(
+                    a.layers
+                        .iter()
+                        .find(|l| l.thickness > 0.0)
+                        .and_then(|l| l.material),
+                ),
+                None => Some(s.material),
+            }
+        }
+        _ => None,
+    });
+    match top.and_then(|m| combustible_material(model, m)) {
+        Some(c) => parts.floor = c,
+        None => {
+            parts.floor = true;
+            parts.assumed.push("floor");
+        }
+    }
+    parts
+}
+
+/// The fixed fire load of a room by its area, table 1: the columns of
+/// the parts it has.
+fn fixed_load(model: &Model, area: f64, parts: &FixedParts) -> Option<f64> {
     let t = table(model, FIRE_FIXED_LOAD)?;
     let row = t.rows.iter().find(|r| {
         fireparams::number(r.first().map_or("", |s| s.as_str())).is_none_or(|a| area <= a)
     })?;
-    Some(
-        row.iter()
-            .skip(1)
-            .filter_map(|c| fireparams::number(c))
-            .sum(),
-    )
-}
-
-/// Levels with rooms, above ground and below it (a level under 1 m
-/// below the zero is underground).
-fn storeys(model: &Model) -> (usize, usize) {
-    let mut above = vec![];
-    let mut below = vec![];
-    for e in model.iter() {
-        if let ElementKind::Room(r) = &e.kind {
-            let Some(l) = model.level(r.level) else {
-                continue;
-            };
-            let list = if l.elevation < -1.0 {
-                &mut below
-            } else {
-                &mut above
-            };
-            if !list.contains(&r.level) {
-                list.push(r.level);
-            }
+    let mut sum = 0.0;
+    for (name, on) in [
+        ("windows", parts.windows),
+        ("doors", parts.doors),
+        ("floors", parts.floor),
+    ] {
+        if on {
+            sum += fireparams::number(row.get(t.column(name)?)?)?;
         }
     }
-    (above.len(), below.len())
+    Some(sum)
+}
+
+/// The building's storeys above and under ground and the elevation of
+/// its first storey above ground, as the fire height counts them
+/// ([`crate::firezones::fire_height`]: a storey is above ground when its
+/// floor is no more than 1,5 m under the highest ground at the building),
+/// so that npn and npp of (39) and (40) and the codes of the zones agree.
+fn storeys(model: &Model) -> (usize, usize, Option<f64>) {
+    match crate::firezones::fire_height(model) {
+        Some(h) => (h.above, h.below, model.level(h.first).map(|l| l.elevation)),
+        None => (0, 0, None),
+    }
 }
 
 /// The fire risk of every zone of the model.
@@ -310,12 +429,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         .project_info()
         .map(|p| p.1.fire_system.trim().to_string())
         .unwrap_or_default();
-    let system = if system.is_empty() {
-        "N".into()
-    } else {
-        system
-    };
-    let (above, below) = storeys(model);
+    let system_assumed = system.is_empty();
+    let system = if system_assumed { "N".into() } else { system };
+    let (above, below, first_elevation) = storeys(model);
     let walls = crate::firezones::outer_walls(model);
     let mut out = vec![];
     for z in crate::firezones::zones(model) {
@@ -333,6 +449,8 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         let (mut so, mut so_h, mut so_root) = (0.0, 0.0, 0.0);
         let mut unlisted = vec![];
         let mut underground = true;
+        let mut by_level: Vec<(ElementId, f64)> = vec![];
+        let mut ps_assumed: Vec<(ElementId, Vec<&'static str>)> = vec![];
         for &id in &z.rooms {
             let Some(ElementKind::Room(r)) = model.get(id).map(|e| &e.kind) else {
                 continue;
@@ -341,8 +459,13 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                 continue;
             };
             let area = room::net_area(model, r, &shape);
-            if model.level(r.level).is_none_or(|l| l.elevation >= -1.0) {
+            let level_z = model.level(r.level).map(|l| l.elevation);
+            if first_elevation.is_none_or(|f| level_z.is_none_or(|z| z >= f - 1e-6)) {
                 underground = false;
+            }
+            match by_level.iter_mut().find(|l| l.0 == r.level) {
+                Some(l) => l.1 += area,
+                None => by_level.push((r.level, area)),
             }
             let item = auto.fire_load(r, &model.get(id).map_or(String::new(), |e| e.name.clone()));
             let row = loads.and_then(|t| t.row(&item));
@@ -356,12 +479,18 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             };
             let ps = match r.fire_ps {
                 Some(ps) => ps,
-                None => fixed_load(model, area).unwrap_or_else(|| {
-                    if !missing.iter().any(|m| m == FIRE_FIXED_LOAD) {
-                        missing.push(FIRE_FIXED_LOAD.into());
+                None => {
+                    let parts = fixed_parts(model, r, &shape.outline);
+                    if !parts.assumed.is_empty() {
+                        ps_assumed.push((id, parts.assumed.clone()));
                     }
-                    0.0
-                }),
+                    fixed_load(model, area, &parts).unwrap_or_else(|| {
+                        if !missing.iter().any(|m| m == FIRE_FIXED_LOAD) {
+                            missing.push(FIRE_FIXED_LOAD.into());
+                        }
+                        0.0
+                    })
+                }
             };
             s += area;
             sm = f64::max(sm, area);
@@ -481,6 +610,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             smax,
             storeys_max,
             storeys: storeys_here,
+            storey_area: by_level.iter().map(|l| l.1).fold(0.0, f64::max),
+            system_assumed,
+            ps_assumed,
             unlisted,
             missing,
         });
@@ -517,6 +649,11 @@ pub fn schedule(model: &Model) -> Schedule {
         .into_iter()
         .map(|z| {
             let mut notes: Vec<String> = vec![];
+            if z.system_assumed {
+                notes.push(creabim_core::words::tr(
+                    "structural system not given, taken as non-combustible",
+                ));
+            }
             if z.no_risk {
                 notes.push(creabim_core::words::tr("without fire risk"));
             }
@@ -628,6 +765,163 @@ mod tests {
         let s = schedule(&m);
         assert_eq!(s.rows.len(), 1);
         assert_eq!(s.rows[0].cells[0], "N1.01");
+    }
+
+    /// Audit 2026-12-04: Smax limits a fire storey, and a zone over two
+    /// storeys was held against it by its mean storey (all its area
+    /// over the number of storeys), not by its largest one.
+    #[test]
+    fn smax_is_held_against_the_largest_storey() {
+        let z = ZoneRisk {
+            code: "N01.01".into(),
+            first: ElementId::default(),
+            area: 500.0,
+            largest: 50.0,
+            pn: 40.0,
+            ps: 10.0,
+            p: 50.0,
+            a: 1.0,
+            openings: 0.0,
+            ho: 0.0,
+            hs: 2.7,
+            n: 0.005,
+            k: 0.01,
+            b: 1.0,
+            pv: 50.0,
+            no_risk: false,
+            smax: Some(350.0),
+            storeys_max: Some(3),
+            storeys: 2,
+            storey_area: 400.0,
+            system_assumed: false,
+            ps_assumed: vec![],
+            unlisted: vec![],
+            missing: vec![],
+        };
+        assert!(z.too_large(), "400 m² on one storey is over 350");
+        let z = ZoneRisk {
+            storey_area: 250.0,
+            ..z
+        };
+        assert!(!z.too_large());
+    }
+
+    /// Audit 2026-12-04: a structural system not given is taken as
+    /// non-combustible, and the zone says so.
+    #[test]
+    fn a_system_not_given_is_marked_as_assumed() {
+        let mut m = creabim_core::starter::starter_house();
+        let rooms: Vec<Element> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Room(_)))
+            .cloned()
+            .collect();
+        let mut tx = Transaction::new("zones");
+        for e in &rooms {
+            let mut n = e.clone();
+            if let ElementKind::Room(r) = &mut n.kind {
+                r.fire_zone = "N01.01".into();
+                r.fire_load = "T1".into();
+            }
+            tx = tx.replace(e.clone(), n);
+        }
+        tx.apply(&mut m).unwrap();
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap_or_default();
+        info.fire_params = fireparams::parse(PARAMS);
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        let z = &zones(&m)[0];
+        assert!(z.system_assumed);
+        assert!(
+            schedule(&m).rows[0].cells[8].contains(&creabim_core::words::tr(
+                "structural system not given, taken as non-combustible"
+            ))
+        );
+        info.fire_system = "N".into();
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let z2 = &zones(&m)[0];
+        assert!(!z2.system_assumed);
+        assert_eq!(z2.storeys_max, z.storeys_max);
+        // the starter house's storeys: both its rooms' storeys counted
+        assert!(z2.storey_area > 0.0 && z2.storey_area <= z2.area);
+    }
+
+    /// Audit 2026-12-04 (STN 92 0201-1, 4.3.1, George's screenshot):
+    /// table 1 counts only the windows, doors and floor that hold
+    /// combustibles; it was added whole to every room, one with tiles,
+    /// steel doors and no window too.
+    #[test]
+    fn table_1_counts_only_the_combustible_parts() {
+        let m = creabim_core::starter::starter_house();
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap_or_default();
+        info.fire_params = fireparams::parse(PARAMS);
+        let mut m = m;
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let all = FixedParts {
+            windows: true,
+            doors: true,
+            floor: true,
+            assumed: vec![],
+        };
+        // the made-up table: 2 + 1 + 4 up to 1000 m²
+        assert_eq!(fixed_load(&m, 20.0, &all), Some(7.0));
+        let floor_only = FixedParts {
+            windows: false,
+            doors: false,
+            ..all.clone()
+        };
+        assert_eq!(fixed_load(&m, 20.0, &floor_only), Some(4.0));
+        let none = FixedParts::default();
+        assert_eq!(fixed_load(&m, 20.0, &none), Some(0.0));
+    }
+
+    /// A material's class tells: A1 and A2 hold no combustibles, any
+    /// other class does, none given is not known.
+    #[test]
+    fn a_material_s_class_tells_whether_it_is_combustible() {
+        let mut m = Model::default();
+        let mat = |name: &str, fire: &str| {
+            Element::new(
+                name,
+                ElementKind::Material(creabim_core::Material {
+                    fire: fire.into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        let (a, b, c, d) = (
+            mat("tile", "A1"),
+            mat("screed", "A2fl-s1"),
+            mat("laminate", "D-s2,d0"),
+            mat("unknown", ""),
+        );
+        let ids = [a.id, b.id, c.id, d.id];
+        Transaction::new("m")
+            .insert(a)
+            .insert(b)
+            .insert(c)
+            .insert(d)
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(combustible_material(&m, Some(ids[0])), Some(false));
+        assert_eq!(combustible_material(&m, Some(ids[1])), Some(false));
+        assert_eq!(combustible_material(&m, Some(ids[2])), Some(true));
+        assert_eq!(combustible_material(&m, Some(ids[3])), None);
+        assert_eq!(combustible_material(&m, None), None);
+    }
+
+    /// Windows with no material are taken as combustible and said so.
+    #[test]
+    fn parts_the_model_does_not_tell_are_listed() {
+        let m = creabim_core::starter::starter_house();
+        let listed = m.iter().any(|e| match &e.kind {
+            ElementKind::Room(r) => room::shape(&m, e.id)
+                .map(|s| fixed_parts(&m, r, &s.outline))
+                .is_some_and(|p| p.windows && p.assumed.contains(&"windows")),
+            _ => false,
+        });
+        assert!(listed);
     }
 
     #[test]

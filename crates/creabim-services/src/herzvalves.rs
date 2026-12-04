@@ -370,6 +370,8 @@ pub const HERZ_VALVES: &[HerzValve] = &[
             },
         ],
     },
+    // kv of presettings 1-9 at 2 K P-deviation, HERZ data sheet TS-90-V
+    // 7723-7759, issue 0711, p. 4 nomogram table (George 2026-12-04)
     HerzValve {
         id: "HZ-TS90V",
         kind: "termostaticky",
@@ -383,6 +385,9 @@ pub const HERZ_VALVES: &[HerzValve] = &[
             ("4", 0.15),
             ("5", 0.2),
             ("6", 0.25),
+            ("7", 0.32),
+            ("8", 0.4),
+            ("9", 0.55),
         ],
         sizes: &[
             HerzSize {
@@ -845,6 +850,15 @@ mod tests {
         let ts = by_id("HZ-TS98V").unwrap();
         assert_eq!(pick(ms.presets, 0.66, 80.0).unwrap().preset, "3");
         assert_eq!(pick(ts.presets, 0.66, 80.0).unwrap().preset, "6");
+    }
+
+    /// HERZ data sheet TS-90-V, issue 0711, p. 4: kv at 2 K, presettings 1-9.
+    #[test]
+    fn ts_90_v_keeps_all_nine_presettings_of_the_data_sheet() {
+        let ts = by_id("HZ-TS90V").unwrap();
+        let kv: Vec<f64> = ts.presets.iter().map(|p| p.1).collect();
+        assert_eq!(kv, [0.03, 0.05, 0.09, 0.15, 0.2, 0.25, 0.32, 0.4, 0.55]);
+        assert_eq!(ts.presets.last().unwrap().0, "9");
     }
 
     #[test]

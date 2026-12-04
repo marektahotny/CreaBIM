@@ -1,5 +1,5 @@
 //! The rooms' design heat loss by the base method of STN EN 12831-1
-//! chapter 6 ([`crate::heatloss::Method::Detailed`]):
+//! chapter 6 ([`crate::heatloss::building`]):
 //!
 //! - through the envelope to the outside, H = Σ A·(U + ΔU_TB)·f_U, the
 //!   areas by the outside dimensions (7.3.2, table 6): a room's outline
@@ -295,7 +295,10 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
         let z = elev(r.level);
         (lo.min(z), hi.max(z + room::height(model, rm)))
     });
-    let mut out = BuildingLoss::default();
+    let mut out = BuildingLoss {
+        d_u: if o.psi { 0.0 } else { d_tb.unwrap_or(0.0) },
+        ..BuildingLoss::default()
+    };
     // per room: transmission first, the envelope's area for the air
     struct Part {
         items: Vec<Item>,
@@ -894,13 +897,7 @@ mod tests {
     /// Test tables in the file's form, with made-up numbers that only
     /// show which cell is read: not the norm's.
     fn test_tables() -> Vec<ParamTable> {
-        fireparams::parse(
-            "#table heat_tb\n#columns key\tcriteria\tdu\nA\tfirst\t0,01\nB\tsecond\t0,02\n\
-             #table heat_factors\n#columns key\tvalue\ttext\nf_theta_ann\t1,1\t\nf_gw_far\t1\t\nf_gw_near\t1,2\t\nrho_cp\t0,3\t\nf_dir\t3\t\nf_fac_1\t10\t\nf_fac_more\t6\t\n\
-             #table heat_ground\n#columns key\ta\tb\tc1\tc2\tc3\tn1\tn2\tn3\td\nfloor\t1\t0\t0\t0\t0\t1\t0\t-1\t0\n\
-             #table heat_f_qv\n#columns key\tfacades\th_from\th_to\tshielding\tdh5\tdh10\tdh20\tdh_more\n\
-             one\t1\t\t\t\t0,1\t0,2\t0,3\t0,4\nmore\t2+\t0\t50\tmoderate\t0,5\t0,6\t0,7\t0,8\nhigh\t2+\t50\t\t\t0,9\t0,9\t0,9\t0,9\n",
-        )
+        heatloss::test_tables()
     }
 
     #[test]
@@ -920,7 +917,6 @@ mod tests {
 
     fn detailed() -> Opts {
         Opts {
-            method: heatloss::Method::Detailed,
             te_mean: Some(9.0),
             ..Opts::default()
         }
@@ -950,9 +946,8 @@ mod tests {
         let model = doc.model().clone();
         let o = detailed();
         let d = building(&model, &o);
-        let s = heatloss::building(&model, &Opts::default());
         assert_eq!(d.rooms.len(), 2);
-        for (rd, rs) in d.rooms.iter().zip(&s.rooms) {
+        for rd in &d.rooms {
             // the sample house has no roof
             assert!(
                 rd.missing.iter().all(|m| *m == Missing::NoRoofOrCeiling),
@@ -966,8 +961,29 @@ mod tests {
                     .map(|i| i.area)
                     .sum()
             };
-            // the outside faces are longer than the inside ones
-            assert!(wall(rd) > wall(rs), "{} {}", wall(rd), wall(rs));
+            // the outside faces are longer than the inside ones: the
+            // room's own outline, edges on an outside wall, by its height
+            let inside: f64 = {
+                let shape = creabim_core::room::shape(&model, rd.id).unwrap();
+                let n = shape.outline.len();
+                let in_a_room = |p| {
+                    d.rooms.iter().any(|x| {
+                        creabim_core::room::outline(&model, x.id)
+                            .is_some_and(|o| polygon::contains(&o, p))
+                    })
+                };
+                (0..n)
+                    .filter(|&i| {
+                        let (a, b) = (shape.outline[i], shape.outline[(i + 1) % n]);
+                        heatloss::wall_of(&model, shape.bounded_by.get(i).copied().flatten())
+                            .is_some_and(|(_, w)| !in_a_room(heatloss::beyond(a, b, w.thickness)))
+                    })
+                    .map(|i| shape.outline[i].distance(shape.outline[(i + 1) % n]))
+                    .sum::<f64>()
+                    * rd.volume
+                    / rd.area
+            };
+            assert!(wall(rd) > inside, "{} {inside}", wall(rd));
             let sum: f64 = rd.items.iter().map(|i| i.phi).sum();
             assert!((sum - rd.phi_t).abs() < 1e-6);
             assert!(rd.phi_v > 0.0);

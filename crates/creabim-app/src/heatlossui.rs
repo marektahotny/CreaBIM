@@ -6,7 +6,7 @@
 use super::CreaBimApp;
 use creabim_core::fireparams::{self, ClimateSite};
 use creabim_services::heatdetail;
-use creabim_services::heatloss::{self, Method, Missing, Opts, Shielding};
+use creabim_services::heatloss::{self, Missing, Opts, Shielding};
 use creabim_services::psi;
 
 /// `o` with the temperatures of locality `s`.
@@ -208,7 +208,6 @@ impl CreaBimApp {
         // reopened: as it was last written (George 2026-11-27)
         let mut o = self.heat_opts();
         if arg != "heatloss" {
-            o.method = Method::Detailed;
             o.psi = arg == "heatloss-psi";
         }
         let b = heatloss::building(self.doc.model(), &o);
@@ -319,19 +318,12 @@ impl CreaBimApp {
                 }
                 let heat_tables = heatdetail::tables_of(self.doc.model());
                 ui.horizontal(|ui| {
+                    // the detailed method only (George 2026-12-04)
                     ui.label(t("Method"));
-                    egui::ComboBox::from_id_salt("heat.loss.method")
-                        .selected_text(t(o.method.name()))
-                        .show_ui(ui, |ui| {
-                            for m in Method::ALL {
-                                ui.selectable_value(&mut o.method, m, t(m.name()));
-                            }
-                        });
-                    if o.method == Method::Detailed {
-                        ui.weak(t("STN EN 12831-1 chapter 6: outside dimensions, rooms over and under, ground by annex E"));
-                    }
+                    ui.strong(t("Detailed"));
+                    ui.weak(t("STN EN 12831-1 chapter 6: outside dimensions, rooms over and under, ground by annex E"));
                 });
-                if o.method == Method::Detailed {
+                {
                     let rows = heatdetail::tb_rows(&heat_tables);
                     if heat_tables.len() < heatdetail::TABLES.len() {
                         ui.horizontal(|ui| {
@@ -440,9 +432,6 @@ impl CreaBimApp {
                             );
                         };
                         val(ui, "Design outside temperature", &mut o.te, -30.0, 5.0, 0.5, " °C");
-                        if o.method == Method::Simplified {
-                            val(ui, "Thermal bridges ΔU", &mut o.d_u, 0.0, 0.3, 0.01, " W/(m²K)");
-                        }
                         ui.end_row();
                         let mut mean = o.te_mean.unwrap_or(0.0);
                         let mut has = o.te_mean.is_some();
@@ -635,12 +624,9 @@ impl CreaBimApp {
                             });
                     }
                     ui.add_space(6.0);
-                    if o.method == Method::Detailed {
+                    {
                         ui.weak(t("After STN EN 12831-1 chapter 6: areas by the outside dimensions (walls a storey high, to the outer face of outside walls and the axis of inner ones), U from the build-ups' λ plus ΔU_TB of table B.1, heat to colder rooms beside, over and under (f = (θi − θx)/(θi − θe)), the ground by annex E with f_θann, f_GW and θe,m, the air by 6.3.3 for the building as one zone with no supply air (with extract fans: formulas 15, 18, 19, 24, 28, 29)."));
                         ui.weak("STN EN 12831-1:2019 · STN EN ISO 6946");
-                    } else {
-                        ui.weak(t("Simplified after STN EN 12831-1: inside dimensions, outside walls where no room lies beyond, U from the build-ups' λ, floors and ceilings between storeys left out. A wall is counted for the room it bounds."));
-                        ui.weak("STN EN 12831-1 · STN 73 0540-2 · STN EN ISO 6946");
                     }
                 });
             });
