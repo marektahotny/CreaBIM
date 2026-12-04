@@ -712,7 +712,7 @@ fn demand_section(
                             if ui
                                 .selectable_label(
                                     a.key == r.0,
-                                    format!("{} ({} l/{}.deň)", r.3, num(r.2, 1), r.1),
+                                    format!("{} ({} l/{})", r.3, num(r.2, 2), r.1),
                                 )
                                 .clicked()
                             {
@@ -745,9 +745,9 @@ fn demand_section(
                     );
                 } else {
                     ui.label(format!(
-                        "{} × {} l/deň",
-                        a.unit,
-                        num(chosen.map_or(a.litres, |r| r.2), 1)
+                        "× {} l/{}",
+                        num(chosen.map_or(a.litres, |r| r.2), 2),
+                        a.unit
                     ));
                 }
                 ui.add(
