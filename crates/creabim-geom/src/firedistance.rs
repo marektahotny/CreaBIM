@@ -9,7 +9,9 @@
 //!   holding them all, lu × hu, and po the share of it they make (5.3.1).
 //! - d is read off the norm's table 3 by hu, lu, po and the zone's
 //!   design fire load pv, or for a zone that is a dwelling off table 6
-//!   (or 7 for lodging) by lu and po, times its factor for two or three
+//!   (or 7 for lodging) by the length of the fire zone's face in the
+//!   plane and the share of that face (its storeys' walls high) that is
+//!   fire-open (the tables' heads), times its factor for two or three
 //!   storeys; between the table's values linearly (the tables' notes).
 //! - The space reaches d straight out of the plane and to the sides is
 //!   bounded by an arc of radius d about each edge of the area and the
@@ -809,6 +811,30 @@ impl Ctx<'_> {
         let storeys = storeys_of(model, &p0.zone);
         let table = reader.table_of(model, &p0.zone);
         let given = crate::firezones::distance_of(model, p0.facing);
+        // table 6 and 7 read d by the length of the fire zone (their
+        // heads) and the share of its face that is fire-open (5.6.1,
+        // 5.6.2): the zone's stretches in this plane end to end, as high
+        // as its storeys' walls
+        let face = {
+            let lo = lines.iter().map(|l| l.1).fold(f64::INFINITY, f64::min);
+            let hi = lines.iter().map(|l| l.2).fold(f64::NEG_INFINITY, f64::max);
+            let mut storey: Vec<(ElementId, f64)> = vec![];
+            for &j in members {
+                for &w in &self.panels[j].walls {
+                    let Some(ElementKind::Wall(wall)) = model.get(w).map(|e| &e.kind) else {
+                        continue;
+                    };
+                    let h =
+                        creabim_core::walls::constrained_height(model, wall).unwrap_or(wall.height);
+                    match storey.iter_mut().find(|x| x.0 == wall.level) {
+                        Some(x) => x.1 = x.1.max(h),
+                        None => storey.push((wall.level, h)),
+                    }
+                }
+            }
+            (hi - lo, storey.iter().map(|x| x.1).sum::<f64>())
+        };
+        let by_face = matches!(table, 6 | 7);
         // 5.3.1: Sp the smallest rectangle holding the fire-open areas
         // of a group, Spo by 4.2.2, po the share, d off the table
         let combined = |group: &[usize]| -> Option<Group> {
@@ -839,7 +865,11 @@ impl Ctx<'_> {
                     _ => spo[parts[i].kind as usize] += parts[i].area,
                 }
             }
-            let (lu, hu) = (r[1] - r[0], r[3] - r[2]);
+            let (lu, hu) = if by_face {
+                face
+            } else {
+                (r[1] - r[0], r[3] - r[2])
+            };
             if lu <= 1e-6 || hu <= 1e-6 {
                 return None;
             }
@@ -897,9 +927,15 @@ impl Ctx<'_> {
         // area off table 4; those closer than 0,6 × (d1 + d2) are taken
         // together by 5.3.1, until no two groups are that close
         let mut groups = vec![whole];
-        if let (None, Some(limit), Some(k), Some(t4)) =
-            (given, reader.single_po, reader.single_gap, reader.single)
-        {
+        // (5.3.1's way: not for table 6 and 7, which take the zone's
+        // whole face)
+        if let (None, false, Some(limit), Some(k), Some(t4)) = (
+            given,
+            by_face,
+            reader.single_po,
+            reader.single_gap,
+            reader.single,
+        ) {
             if groups[0].po < limit {
                 let load = pv.unwrap_or(0.0);
                 let singles: Option<Vec<Group>> = all_of
@@ -1628,6 +1664,15 @@ mod tests {
         with_tables(&mut m, &TABLES.replace("table\t3", "table\t6"));
         let dw = spaces(&m, None, None);
         assert!(dw.iter().all(|p| p.pv.is_none() && p.d > 0.0));
+        // audit 2026-12-04: table 6 is read by the length of the fire
+        // zone and the share of its face, not by the rectangle round the
+        // openings: lu is the face's, wider than its openings, and po
+        // the share of the whole face
+        for (p, q) in dw.iter().zip(&all) {
+            assert!(p.lu >= q.lu - 1e-9, "{} {}", p.lu, q.lu);
+            assert!(p.po <= q.po + 1e-9, "{} {}", p.po, q.po);
+        }
+        assert!(dw.iter().zip(&all).any(|(p, q)| p.po < q.po - 1.0));
     }
 
     /// 3.2.4: openings far apart for their own distances get a space
