@@ -175,13 +175,14 @@ pub fn check(model: &Model) -> Vec<Finding> {
     equipment(model, &s, &mut out);
     zones(model, &mut out);
     walls(model, &mut out);
+    distances(model, &mut out);
     doors(model, &mut out);
     penetrations(model, &mut out);
     out.sort_by_key(|f| f.step);
     out
 }
 
-fn setup_rows(_model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     let regime = s.regime();
     out.push(
         Finding::new(Step::Setup, Verdict::Info, tr("Rules the project follows"))
@@ -212,6 +213,25 @@ fn setup_rows(_model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             .article("vyhl. 94/2004 § 98 ods. 1"),
         );
     }
+    let system = model
+        .project_info()
+        .map(|p| p.1.fire_system.trim().to_string())
+        .unwrap_or_default();
+    if system.is_empty() {
+        out.push(
+            Finding::new(
+                Step::Setup,
+                Verdict::NeedsInput,
+                tr("Structural system for fire"),
+            )
+            .need(tr("choose it in Project information, Fire safety"))
+            .have(tr(
+                "not chosen: the calculations take it as non-combustible",
+            ))
+            .article("STN 92 0201-2, 2.6"),
+        );
+    }
+    grade_rows(model, s, out);
     match s.kind {
         Kind::Unset => out.push(
             Finding::new(Step::Setup, Verdict::NeedsInput, tr("Kind of building"))
@@ -233,6 +253,59 @@ fn setup_rows(_model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 );
             }
         }
+    }
+}
+
+/// How the grades (SPB) are found, shown, and a rule of the parameter
+/// tables that does not fit the kind of building asked about: the rule
+/// is kept in the application's tables, so a family house's "grade I"
+/// would otherwise carry over to the next project unseen (audit
+/// 2026-12-04).
+fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    let Some((given, rule)) = crate::firegrade::grade_rule(model) else {
+        return;
+    };
+    let how = match (given, rule) {
+        (Some(g), _) => format!(
+            "{} {}",
+            tr("given by the designer in the parameter tables:"),
+            creabim_core::firecode::roman(g)
+        ),
+        (None, 1) => tr(
+            "grade I for every zone (dwellings and lodging of group A, single garages of group 1)",
+        ),
+        (None, 3) => tr("table 3 (dwellings and lodging of group B)"),
+        (None, _) => tr("table 2 (non-production buildings)"),
+    };
+    out.push(
+        Finding::new(
+            Step::Setup,
+            Verdict::Info,
+            tr("How the fire safety grades are found"),
+        )
+        .have(how.clone())
+        .article("STN 92 0201-2, 3.3 až 3.5"),
+    );
+    let fits = match (given, rule) {
+        (Some(_), _) => true,
+        (None, 1) => matches!(s.kind, Kind::Unset | Kind::HousingA | Kind::Garage),
+        (None, 3) => matches!(
+            s.kind,
+            Kind::Unset | Kind::HousingB | Kind::Lodging | Kind::Hotel
+        ),
+        (None, _) => !matches!(s.kind, Kind::HousingA),
+    };
+    if !fits {
+        out.push(
+            Finding::new(
+                Step::Setup,
+                Verdict::NeedsInput,
+                tr("The rule for the fire safety grades does not fit the kind of building"),
+            )
+            .need(tr("set fire_grade rule in Fire calculation parameters"))
+            .have(format!("{} / {}", how, tr(s.kind.label())))
+            .article("STN 92 0201-2, 3.3 až 3.5"),
+        );
     }
 }
 
@@ -507,6 +580,52 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
     let risks = crate::firerisk::zones(model);
     codes(model, &risks, out);
     for z in risks {
+        for &room in &z.unlisted {
+            let name = match model.get(room).map(|e| (&e.kind, &e.name)) {
+                Some((ElementKind::Room(r), n)) => room_name(r, n),
+                _ => String::new(),
+            };
+            out.push(
+                Finding::new(
+                    Step::Zones,
+                    Verdict::NeedsInput,
+                    format!("{} {}", tr("Room"), name),
+                )
+                .at(room)
+                .need(tr("its item of the fire load table (annex A)"))
+                .have(tr("none: taken as the remaining corridor area (4.2.5)"))
+                .article("STN 92 0201-1, 4.2.3"),
+            );
+        }
+        for (room, parts) in &z.ps_assumed {
+            let name = match model.get(*room).map(|e| (&e.kind, &e.name)) {
+                Some((ElementKind::Room(r), n)) => room_name(r, n),
+                _ => String::new(),
+            };
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|p| match *p {
+                    "windows" => tr("windows"),
+                    "doors" => tr("doors"),
+                    _ => tr("floor"),
+                })
+                .collect();
+            out.push(
+                Finding::new(
+                    Step::Zones,
+                    Verdict::NeedsInput,
+                    format!("{} {}: {}", tr("Room"), name, tr("fixed fire load ps")),
+                )
+                .at(*room)
+                .need(format!(
+                    "{}: {}",
+                    tr("the reaction to fire class of the material of its"),
+                    parts.join(", ")
+                ))
+                .have(tr("none: taken as combustible, table 1 counted"))
+                .article("STN 92 0201-1, 4.3.1, tab. 1"),
+            );
+        }
         for m in &z.missing {
             out.push(
                 Finding::new(
@@ -532,7 +651,7 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                     tr("fire storey at most"),
                     num(z.smax.unwrap_or(0.0), 0)
                 ))
-                .have(format!("{} m²", num(z.area / z.storeys.max(1) as f64, 1)))
+                .have(format!("{} m²", num(z.storey_area, 1)))
                 .article("STN 92 0201-1"),
             );
         }
@@ -625,31 +744,51 @@ fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Findi
         // its grade
         let worked = crate::fireexposure::zone_grade(model, risks, code);
         match (c.grade, worked) {
-            (None, w) => out.push(
-                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+            // worked out: the drawings write it after the code (George
+            // 2026-12-04: "veď my to počítame")
+            (None, Some(w)) => out.push(
+                Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
-                    .need(match w {
-                        Some(g) => format!(
-                            "{} {}: {}",
-                            tr("its fire safety grade in the code"),
-                            roman(g),
-                            {
-                                let mut c = c.clone();
-                                c.grade = Some(g);
-                                c
-                            }
-                        ),
-                        None => tr("its fire safety grade in the code"),
-                    })
+                    .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                    .have(format!(
+                        "{}: {}",
+                        tr("worked out, the drawings add it to the code"),
+                        {
+                            let mut c = c.clone();
+                            c.grade = Some(w);
+                            c
+                        }
+                    ))
+                    .article(CODE_GRADE),
+            ),
+            (None, None) => out.push(
+                Finding::new(Step::Zones, Verdict::NeedsInput, what.clone())
+                    .at(*first)
+                    .need(tr(
+                        "its fire safety grade: worked out from pv once the zone's data are in",
+                    ))
                     .have(tr("no grade"))
                     .article(CODE_GRADE),
             ),
-            (Some(g), Some(w)) if g != w => out.push(
-                Finding::new(Step::Zones, Verdict::Fails, what.clone())
+            (Some(g), Some(w)) if g == w => out.push(
+                Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
                     .need(format!("{} {}", tr("fire safety grade"), roman(w)))
                     .have(format!("{} {}", tr("in the code"), roman(g)))
                     .article("STN 92 0201-1"),
+            ),
+            // a higher grade than worked out is the designer's, on the
+            // safe side; a lower one fails
+            (Some(g), Some(w)) => out.push(
+                Finding::new(
+                    Step::Zones,
+                    if g > w { Verdict::Info } else { Verdict::Fails },
+                    what.clone(),
+                )
+                .at(*first)
+                .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                .have(format!("{} {}", tr("in the code"), roman(g)))
+                .article("STN 92 0201-1"),
             ),
             _ => {}
         }
@@ -726,6 +865,48 @@ fn walls(model: &Model, out: &mut Vec<Finding>) {
                 .need(w.need.text())
                 .have(have)
                 .article("STN 92 0201-2, tab. 5"),
+        );
+    }
+}
+
+/// 5.6.1, 5.6.2 of STN 92 0201-4: a dwelling's separation distance by
+/// table 6 (7) or by 5.3.1; both are shown and which one is used.
+fn distances(model: &Model, out: &mut Vec<Finding>) {
+    let name = |t: u32| match t {
+        3 | 4 => "5.3.1 (tab. 3, 4)".to_string(),
+        t => format!("tab. {t}"),
+    };
+    let mut seen: Vec<(String, u32, i64)> = vec![];
+    for p in crate::firedistance::spaces(model, None, None) {
+        let Some((t, d)) = p.other else {
+            continue;
+        };
+        // the plane's farthest space speaks for it
+        let key = (
+            p.zone.clone(),
+            p.members.len() as u32,
+            (p.d * 100.0).round() as i64,
+        );
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(
+            Finding::new(
+                Step::Walls,
+                Verdict::Info,
+                format!("{} {}", tr("Separation distance of fire zone"), p.zone),
+            )
+            .at(p.opening)
+            .need(tr("table 6 (7) or 5.3.1: the nearer is used"))
+            .have(format!(
+                "{}: {} m · {}: {} m",
+                name(p.table),
+                num(p.d, 2),
+                name(t),
+                num(d, 2)
+            ))
+            .article("STN 92 0201-4, 5.6.1, 5.6.2"),
         );
     }
 }
@@ -899,6 +1080,56 @@ mod tests {
         assert!(rows(&m, Step::Equipment)
             .iter()
             .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 94/2004 § 88 ods. 4"));
+    }
+
+    /// Audit 2026-12-04 (George: no silent defaults): with no structural
+    /// system chosen the check asks for it; once chosen, it does not.
+    #[test]
+    fn a_structural_system_not_chosen_is_asked_for() {
+        let mut m = with_setup(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        let asks = |m: &Model| {
+            rows(m, Step::Setup)
+                .iter()
+                .any(|f| f.verdict == Verdict::NeedsInput && f.article == "STN 92 0201-2, 2.6")
+        };
+        assert!(asks(&m));
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_system = "N".into();
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(!asks(&m));
+    }
+
+    /// Audit 2026-12-04: the grade rule lives in the application's
+    /// tables; "grade I" of a family house must not pass unseen into a
+    /// school.
+    #[test]
+    fn a_grade_rule_that_does_not_fit_the_kind_is_asked_about() {
+        let mut m = with_setup(FireSetup {
+            kind: Kind::School,
+            ..Default::default()
+        });
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_params = creabim_core::fireparams::parse(
+            "#table fire_grade\n#columns key\tvalue\tnote\nrule\t1\t\ngrade\t0\t\n",
+        );
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        let mismatch = |m: &Model| {
+            rows(m, Step::Setup).iter().any(|f| {
+                f.verdict == Verdict::NeedsInput && f.article.starts_with("STN 92 0201-2, 3.3")
+            })
+        };
+        assert!(mismatch(&m));
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.verdict == Verdict::Info && f.article.starts_with("STN 92 0201-2, 3.3")));
+        info.fire_setup.kind = Kind::HousingA;
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(!mismatch(&m));
     }
 
     #[test]

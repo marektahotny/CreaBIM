@@ -1395,6 +1395,9 @@ impl CreaBimApp {
             Item::new("export.summary", "Summary report (part B) for Word (.docx)")
                 .icon("file-text")
                 .hint("The summary report of the building decree 60/2025, its nine chapters filled with what the project knows: who, where, storeys, areas, heights and build-ups. What is left to write is marked [doplniť]."),
+            Item::new("export.firereport", "Fire safety technical report (PBS) for Word (.docx)")
+                .icon("file-text")
+                .hint("The fire safety design's technical report (annex E00, PBS), its seven chapters as in the sample: introduction, fire risk, constructions, escape routes, separation distances, services, access and fire equipment, filled from the model's fire calculations. What the program cannot work out is marked [doplniť]."),
             Item::new("export.svg", "This view or sheet as SVG").icon("file"),
             Item::sub(
                 "This view or sheet as DXF",
@@ -3169,6 +3172,33 @@ impl CreaBimApp {
                 );
                 let r = std::fs::write(&out, crate::app::reportui::zip(&files));
                 self.report(r, format!("Exported the summary report to {out}"));
+            }
+            "export.firereport" => {
+                let number = creabim_geom::firereport::NUMBER;
+                let rev = self
+                    .doc
+                    .model()
+                    .project_info()
+                    .map(|p| p.1.revision_or_first())
+                    .unwrap_or_else(|| "00".into());
+                let name =
+                    creabim_geom::docset::file_name(&self.sheets_export.prefix, number, &rev)
+                        .unwrap_or_else(|| number.to_string());
+                let dir = std::path::Path::new(&self.path)
+                    .parent()
+                    .map(|d| d.to_path_buf())
+                    .unwrap_or_default();
+                let default = dir.join(format!("{name}.docx"));
+                let Some(out) = self.export_to(default.to_string_lossy().into_owned()) else {
+                    return;
+                };
+                let chapters = creabim_geom::firereport::report(self.doc.model());
+                let files = creabim_geom::summary::docx_files(
+                    &creabim_core::words::tr("Fire safety of the building – technical report"),
+                    &chapters,
+                );
+                let r = std::fs::write(&out, crate::app::reportui::zip(&files));
+                self.report(r, format!("Exported the fire safety report to {out}"));
             }
             "export.svg" => {
                 if let Some(sheet) = self.active_view.filter(|id| self.is_sheet(*id)) {

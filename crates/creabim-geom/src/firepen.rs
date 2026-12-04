@@ -277,6 +277,41 @@ fn construction_need(
     grade: u32,
     wall: bool,
 ) -> Result<f64, String> {
+    let cell = construction_cell(model, level, grade, wall)?;
+    cell.split('/')
+        .next()
+        .and_then(fireparams::number)
+        .ok_or_else(|| format!("{FIRE_WALL}: {cell}"))
+}
+
+/// What table 5 item 1 (or 12) asks of a fire wall on `level` between
+/// zones of `grade`: its minutes and whether it must be of kind D1 (the
+/// cell's "/D1"); none where the tables or figures are missing.
+pub fn fire_wall_need(model: &Model, level: ElementId, grade: u32) -> Option<(f64, bool)> {
+    let cell = construction_cell(model, level, grade, true).ok()?;
+    let minutes = fireparams::number(cell.split('/').next()?)?;
+    Some((minutes, cell.to_uppercase().contains("D1")))
+}
+
+/// What table 5 item 1 (or 12) asks of a fire wall (`wall`) or fire
+/// ceiling on `level` for `grade`, as its cell writes it ("30",
+/// "45/D1"); none where it asks nothing or a figure is missing.
+pub fn fire_construction(
+    model: &Model,
+    level: ElementId,
+    grade: u32,
+    wall: bool,
+) -> Option<String> {
+    construction_cell(model, level, grade, wall).ok()
+}
+
+/// The cell of table 5 item 1 (or 12) for a construction on `level`.
+fn construction_cell(
+    model: &Model,
+    level: ElementId,
+    grade: u32,
+    wall: bool,
+) -> Result<String, String> {
     let t = table(model, FIRE_WALL).ok_or_else(|| FIRE_WALL.to_string())?;
     let fh = crate::firezones::fire_height(model).ok_or_else(|| "fire height".to_string())?;
     let column = if fh.above <= 1 && fh.below == 0 {
@@ -304,7 +339,8 @@ fn construction_need(
                 .is_some_and(|g| g.round() as u32 == grade)
         })
         .and_then(|r| r.get(i))
-        .and_then(|c| fireparams::number(c.split('/').next()?))
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
         .ok_or_else(|| format!("{FIRE_WALL}: {column}"))
 }
 
@@ -724,6 +760,7 @@ pub fn plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<crate::plan::
             points: ring,
             rgb: red,
             dashed: c.through == Through::Slab,
+            width: 0.0,
         });
         let mut text = format!("{} {}", f.mark, f.required());
         if c.through == Through::Slab {

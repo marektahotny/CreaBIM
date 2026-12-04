@@ -1227,6 +1227,7 @@ pub fn sheet_items(model: &Model, view: ElementId, over: bool) -> Vec<PlanItem> 
                         points: line.iter().map(|p| r.place(*p)).collect(),
                         rgb: style.map_or(ink, |st| fade(st.rgb)),
                         dashed: style.is_some_and(|st| st.dashed),
+                        width: 0.0,
                     });
                 }
                 let x = r.place(DVec2::X) - r.place(DVec2::ZERO);

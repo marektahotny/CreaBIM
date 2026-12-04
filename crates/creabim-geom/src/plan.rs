@@ -1203,6 +1203,9 @@ pub struct DimPlace {
     pub back: bool,
 }
 
+/// A [`PlanItem::Curve`]'s width on paper without one of its own, mm.
+pub const CURVE_WIDTH: f64 = 0.25;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlanItem {
     Polygon {
@@ -1320,6 +1323,8 @@ pub enum PlanItem {
         points: Vec<DVec2>,
         rgb: [f32; 3],
         dashed: bool,
+        /// Its width on paper, mm; 0 the thin default ([`CURVE_WIDTH`]).
+        width: f64,
     },
     /// Shaded surfaces as an image spanning `lo`..`hi`, drawn only inside `clip`.
     Image {

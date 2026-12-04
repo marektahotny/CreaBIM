@@ -116,13 +116,17 @@ pub struct Vessel {
     pub size_ok: bool,
     pub ini_ok: bool,
     pub p0_ok: bool,
+    /// D.1 f): at p_ini the gauge pressure at the system's highest point
+    /// (p_ini − p_st) is over 0,5 bar; the membrane vessel's p_ini ≥
+    /// p_0 + 0,3 bar reaches it when p_0 is at least p_st + 0,2 bar.
+    pub top_ok: bool,
     /// p_fin ≤ p_0: no vessel can do.
     pub impossible: bool,
 }
 
 impl Vessel {
     pub fn ok(&self) -> bool {
-        self.size_ok && self.ini_ok && self.p0_ok && !self.impossible
+        self.size_ok && self.ini_ok && self.p0_ok && self.top_ok && !self.impossible
     }
     /// How much more vessel is needed beside the built-in one, l.
     pub fn more_l(&self) -> f64 {
@@ -423,6 +427,8 @@ pub fn size(v_system: f64, built: Option<(f64, String)>, s: &Settings) -> Vessel
         size_ok: vn >= vn_min - 1e-9,
         ini_ok: p_ini >= p0 + 0.3 - 1e-9,
         p0_ok: p0 >= p0_min - 1e-9,
+        // the least the membrane rule gives counts as meeting it
+        top_ok: !p_ini.is_finite() || p_ini - p_st > 0.5 - 1e-9,
         impossible,
     }
 }
@@ -468,6 +474,23 @@ pub fn results(model: &Model, v: &Vessel) -> creabim_core::results::ResultSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D.1 f): p_ini − p_st must be over 0,5 bar; a precharge typed
+    /// under p_st + 0,2 bar fails it even with p_ini ≥ p_0 + 0,3 bar.
+    #[test]
+    fn the_highest_point_keeps_half_a_bar() {
+        let s = Settings::default();
+        let v = size(100.0, Some((50.0, "x".into())), &s);
+        assert!(v.top_ok && v.p_ini - v.p_st >= 0.5 - 1e-9, "{v:?}");
+        let low = Settings {
+            p0: Some(v.p_st),
+            ..Settings::default()
+        };
+        // a 4,9 l vessel: p_ini 0,70 ≥ p_0 + 0,3, but 0,41 bar at the top
+        let w = size(100.0, Some((4.9, "x".into())), &low);
+        assert!(w.ini_ok, "{w:?}");
+        assert!(!w.top_ok && !w.ok(), "{w:?}");
+    }
 
     #[test]
     fn water_is_densest_near_four_degrees() {

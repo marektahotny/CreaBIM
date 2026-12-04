@@ -80,7 +80,7 @@ pub fn zone_grade(model: &Model, zones: &[crate::firerisk::ZoneRisk], code: &str
     } else {
         f64::NAN
     };
-    firegrade::grade(model, pv)
+    firegrade::grade(model, pv, Some(z.a))
 }
 
 /// Which storey row of table 5 a storey falls in.

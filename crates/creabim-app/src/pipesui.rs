@@ -168,7 +168,7 @@ pub fn valve_fields(
                 egui::DragValue::new(&mut c).range(0.0..=1.0).speed(0.05),
             )
             .on_hover_text(crate::i18n::tr(
-                "0 takes it from the roof's pitch: 1.0 over 5 %, else 0.8",
+                "0 takes the roof's 1.0; a roof with a permeable top over 100 mm: type 0.5",
             ))
             .changed()
         });

@@ -486,6 +486,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 points: vec![a, b],
                 rgb: q.rgb,
                 dashed: !q.stack,
+                width: 0.0,
             });
             if q.a3.distance(q.b3) < SHORT || (a - b).length() < 1.0 {
                 continue;

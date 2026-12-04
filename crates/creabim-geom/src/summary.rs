@@ -503,7 +503,7 @@ fn m2(v: f64) -> String {
 
 /// The build-ups of the model's layered walls, floors and roofs: each
 /// type in use once, "name: layers".
-fn build_ups(model: &Model) -> Vec<String> {
+pub fn build_ups(model: &Model) -> Vec<String> {
     let mut seen = vec![];
     let mut out = vec![];
     for e in model.iter() {

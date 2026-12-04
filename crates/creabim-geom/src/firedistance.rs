@@ -9,7 +9,9 @@
 //!   holding them all, lu × hu, and po the share of it they make (5.3.1).
 //! - d is read off the norm's table 3 by hu, lu, po and the zone's
 //!   design fire load pv, or for a zone that is a dwelling off table 6
-//!   (or 7 for lodging) by lu and po, times its factor for two or three
+//!   (or 7 for lodging) by the length of the fire zone's face in the
+//!   plane and the share of that face (its storeys' walls high) that is
+//!   fire-open (the tables' heads), times its factor for two or three
 //!   storeys; between the table's values linearly (the tables' notes).
 //! - The space reaches d straight out of the plane and to the sides is
 //!   bounded by an arc of radius d about each edge of the area and the
@@ -96,6 +98,11 @@ pub struct Pnp {
     pub pv: Option<f64>,
     /// The fire zone whose fire-open area it is ("" none).
     pub zone: String,
+    /// The table d is read off (3, 4 for a single opening, 6, 7).
+    pub table: u32,
+    /// For a dwelling, the other way's table and its farthest d (5.6.1:
+    /// table 6 or 5.3.1, the nearer is used).
+    pub other: Option<(u32, f64)>,
 }
 
 /// An opening fire can pass, as it sits in an outer wall's face.
@@ -632,14 +639,13 @@ impl Ctx<'_> {
             .collect();
         // the zone's grade by STN 92 0201-2 (what its table 5 asks of
         // the outer walls and the roof)
-        let zone_pv = self
+        let zone = self
             .loads
             .zones
             .iter()
-            .find(|z| !p0.zone.is_empty() && z.code == p0.zone)
-            .map(|z| z.pv)
-            .or(self.loads.default);
-        let grade = zone_pv.and_then(|pv| crate::firegrade::grade(model, pv));
+            .find(|z| !p0.zone.is_empty() && z.code == p0.zone);
+        let zone_pv = zone.map(|z| z.pv).or(self.loads.default);
+        let grade = zone_pv.and_then(|pv| crate::firegrade::grade(model, pv, zone.map(|z| z.a)));
         // 4.1.2 and 4.1.3 (Z3), STN 92 0201-2 5.4.4 and table 5 note 3):
         // an outer wall short of the fire resistance table 5 items 2/14
         // ask for the zone's grade is wholly open; one that meets it but
@@ -810,9 +816,33 @@ impl Ctx<'_> {
         let storeys = storeys_of(model, &p0.zone);
         let table = reader.table_of(model, &p0.zone);
         let given = crate::firezones::distance_of(model, p0.facing);
+        // table 6 and 7 read d by the length of the fire zone (their
+        // heads) and the share of its face that is fire-open (5.6.1,
+        // 5.6.2): the zone's stretches in this plane end to end, as high
+        // as its storeys' walls
+        let face = {
+            let lo = lines.iter().map(|l| l.1).fold(f64::INFINITY, f64::min);
+            let hi = lines.iter().map(|l| l.2).fold(f64::NEG_INFINITY, f64::max);
+            let mut storey: Vec<(ElementId, f64)> = vec![];
+            for &j in members {
+                for &w in &self.panels[j].walls {
+                    let Some(ElementKind::Wall(wall)) = model.get(w).map(|e| &e.kind) else {
+                        continue;
+                    };
+                    let h =
+                        creabim_core::walls::constrained_height(model, wall).unwrap_or(wall.height);
+                    match storey.iter_mut().find(|x| x.0 == wall.level) {
+                        Some(x) => x.1 = x.1.max(h),
+                        None => storey.push((wall.level, h)),
+                    }
+                }
+            }
+            (hi - lo, storey.iter().map(|x| x.1).sum::<f64>())
+        };
         // 5.3.1: Sp the smallest rectangle holding the fire-open areas
         // of a group, Spo by 4.2.2, po the share, d off the table
-        let combined = |group: &[usize]| -> Option<Group> {
+        let combined = |group: &[usize], table: u32| -> Option<Group> {
+            let by_face = matches!(table, 6 | 7);
             let mut r = [
                 f64::INFINITY,
                 f64::NEG_INFINITY,
@@ -840,7 +870,11 @@ impl Ctx<'_> {
                     _ => spo[parts[i].kind as usize] += parts[i].area,
                 }
             }
-            let (lu, hu) = (r[1] - r[0], r[3] - r[2]);
+            let (lu, hu) = if by_face {
+                face
+            } else {
+                (r[1] - r[0], r[3] - r[2])
+            };
             if lu <= 1e-6 || hu <= 1e-6 {
                 return None;
             }
@@ -891,60 +925,116 @@ impl Ctx<'_> {
             })
         };
         let all_of: Vec<usize> = (0..parts.len()).collect();
-        let Some(whole) = combined(&all_of) else {
-            return vec![];
-        };
-        // 3.2.4 (Z3): with po under the limit, d for each fully open
-        // area off table 4; those closer than 0,6 × (d1 + d2) are taken
-        // together by 5.3.1, until no two groups are that close
-        let mut groups = vec![whole];
-        if let (None, Some(limit), Some(k), Some(t4)) =
-            (given, reader.single_po, reader.single_gap, reader.single)
-        {
-            if groups[0].po < limit {
-                let load = pv.unwrap_or(0.0);
-                let singles: Option<Vec<Group>> = all_of
-                    .iter()
-                    .map(|&i| {
-                        let r = parts[i].rect;
-                        let (l, h) = (r[1] - r[0], r[3] - r[2]);
-                        match (parts[i].kind, single(t4, l, h, load)) {
-                            (PartKind::Full, Some(d)) => Some(Group {
-                                members: vec![i],
-                                rect: r,
-                                lu: l,
-                                hu: h,
-                                po: 100.0,
-                                d,
-                                single: true,
-                                pv,
-                            }),
-                            _ => combined(&[i]),
-                        }
-                    })
-                    .collect();
-                if let Some(mut gs) = singles {
-                    loop {
-                        let pair = (0..gs.len()).find_map(|i| {
-                            (i + 1..gs.len())
-                                .find(|&j| gap(&gs[i].rect, &gs[j].rect) < k * (gs[i].d + gs[j].d))
-                                .map(|j| (i, j))
-                        });
-                        let Some((i, j)) = pair else {
-                            break;
-                        };
-                        let b = gs.remove(j);
-                        let mut m = gs[i].members.clone();
-                        m.extend(b.members);
-                        match combined(&m) {
-                            Some(g) => gs[i] = g,
-                            None => break,
-                        }
-                    }
-                    groups = gs;
+        // the groups of the plane by `table`
+        let groups_by = |table: u32| -> Vec<Group> {
+            let Some(whole) = combined(&all_of, table) else {
+                return vec![];
+            };
+            // 3.2.4 (Z3): with po under the limit, d for each fully open
+            // area off table 4; those closer than 0,6 × (d1 + d2) are taken
+            // together by 5.3.1, until no two groups are that close
+            let mut groups = vec![whole];
+            // a lone opening in its plane is a single opening of table 4
+            // too, though its own rectangle is wholly open (George
+            // 2026-12-04)
+            if let (None, false, [one], Some(t4)) = (
+                given,
+                matches!(table, 6 | 7),
+                parts.as_slice(),
+                reader.single,
+            ) {
+                let r = one.rect;
+                let lone = one.kind == PartKind::Full
+                    && one.pvm.is_none()
+                    && sources.iter().any(|o| o.id == one.id);
+                if let (true, Some(d)) = (
+                    lone,
+                    single(t4, r[1] - r[0], r[3] - r[2], pv.unwrap_or(0.0)),
+                ) {
+                    return vec![Group {
+                        members: vec![0],
+                        rect: r,
+                        lu: r[1] - r[0],
+                        hu: r[3] - r[2],
+                        po: 100.0,
+                        d,
+                        single: true,
+                        pv,
+                    }];
                 }
             }
-        }
+            // (5.3.1's way: not for table 6 and 7, which take the zone's
+            // whole face)
+            if let (None, false, Some(limit), Some(k), Some(t4)) = (
+                given,
+                matches!(table, 6 | 7),
+                reader.single_po,
+                reader.single_gap,
+                reader.single,
+            ) {
+                if groups[0].po < limit {
+                    let load = pv.unwrap_or(0.0);
+                    let singles: Option<Vec<Group>> = all_of
+                        .iter()
+                        .map(|&i| {
+                            let r = parts[i].rect;
+                            let (l, h) = (r[1] - r[0], r[3] - r[2]);
+                            match (parts[i].kind, single(t4, l, h, load)) {
+                                (PartKind::Full, Some(d)) => Some(Group {
+                                    members: vec![i],
+                                    rect: r,
+                                    lu: l,
+                                    hu: h,
+                                    po: 100.0,
+                                    d,
+                                    single: true,
+                                    pv,
+                                }),
+                                _ => combined(&[i], table),
+                            }
+                        })
+                        .collect();
+                    if let Some(mut gs) = singles {
+                        loop {
+                            let pair = (0..gs.len()).find_map(|i| {
+                                (i + 1..gs.len())
+                                    .find(|&j| {
+                                        gap(&gs[i].rect, &gs[j].rect) < k * (gs[i].d + gs[j].d)
+                                    })
+                                    .map(|j| (i, j))
+                            });
+                            let Some((i, j)) = pair else {
+                                break;
+                            };
+                            let b = gs.remove(j);
+                            let mut m = gs[i].members.clone();
+                            m.extend(b.members);
+                            match combined(&m, table) {
+                                Some(g) => gs[i] = g,
+                                None => break,
+                            }
+                        }
+                        groups = gs;
+                    }
+                }
+            }
+            groups
+        };
+        // 5.6.1 and 5.6.2: a dwelling by table 6 (7) or by 5.3.1; both
+        // worked out, the one whose space reaches less is used and the
+        // other's d kept to show (George 2026-12-04)
+        let reach = |gs: &[Group]| gs.iter().map(|g| g.d).fold(0.0, f64::max);
+        let (table, groups, other) = if matches!(table, 6 | 7) && given.is_none() {
+            let (a, b) = (groups_by(table), groups_by(3));
+            match (a.is_empty(), b.is_empty()) {
+                (false, false) if reach(&b) < reach(&a) => (3, b, Some((table, reach(&a)))),
+                (false, false) => (table, a, Some((3, reach(&b)))),
+                (true, false) => (3, b, None),
+                _ => (table, a, None),
+            }
+        } else {
+            (table, groups_by(table), None)
+        };
         let base = p0.origin + p0.outward * top;
         let mut out = vec![];
         for g in groups {
@@ -986,6 +1076,8 @@ impl Ctx<'_> {
                     po: g.po,
                     pv: (table == 3 || g.single).then_some(g.pv).flatten(),
                     zone: p0.zone.clone(),
+                    table: if g.single { 4 } else { table },
+                    other,
                 });
             }
         }
@@ -1522,6 +1614,7 @@ pub fn items_of(p: &Pnp, mm: f64) -> Vec<PlanItem> {
             points: p.outline.clone(),
             rgb: PNP_RED,
             dashed: true,
+            width: 0.0,
         },
         PlanItem::Annotation {
             id: p.opening,
@@ -1628,11 +1721,59 @@ mod tests {
         // table 6 for a dwelling, the storeys' factor on it
         with_tables(&mut m, &TABLES.replace("table\t3", "table\t6"));
         let dw = spaces(&m, None, None);
-        assert!(dw.iter().all(|p| p.pv.is_none() && p.d > 0.0));
+        // table 6 needs no pv, 5.3.1 reads it
+        assert!(dw
+            .iter()
+            .all(|p| p.d > 0.0 && (p.table == 6) == p.pv.is_none()));
+        // audit 2026-12-04: table 6 is read by the length of the fire
+        // zone and the share of its face, not by the rectangle round the
+        // openings: lu is the face's, wider than its openings, and po
+        // the share of the whole face
+        for (p, q) in dw.iter().zip(&all).filter(|(p, _)| p.table == 6) {
+            assert!(p.lu >= q.lu - 1e-9, "{} {}", p.lu, q.lu);
+            assert!(p.po <= q.po + 1e-9, "{} {}", p.po, q.po);
+        }
+        // 5.6.1: table 6 or 5.3.1, the nearer used and the other kept
+        for p in &dw {
+            let (t, other) = p.other.expect("both ways worked out");
+            assert!(p.d <= other + 1e-9, "{p:?}");
+            assert!(matches!((p.table, t), (6, 3) | (3 | 4, 6)), "{p:?}");
+        }
     }
 
     /// 3.2.4: openings far apart for their own distances get a space
     /// each; near ones are taken together.
+    #[test]
+    fn a_lone_window_takes_table_4() {
+        let mut m = creabim_core::starter::starter_house();
+        // one window left in the house
+        let openings: Vec<creabim_core::Element> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Opening(_)))
+            .cloned()
+            .collect();
+        assert!(openings.len() > 1);
+        let ids: Vec<ElementId> = openings[1..].iter().map(|e| e.id).collect();
+        creabim_core::Transaction::new("one window")
+            .remove_all_cascade(&m, &ids)
+            .apply(&mut m)
+            .unwrap();
+        let single = "#table fire_distance_single\n#columns l\th\t10\t100\n\
+            0,5\t0,5\t0,1\t0,2\n0,5\t3\t0,2\t0,3\n5\t0,5\t0,2\t0,3\n5\t3\t0,3\t0,4\n";
+        let extra = TABLES.replace(
+            "pv_default\t50\t\n",
+            "pv_default\t50\t\nsingle_po\t40\t\nsingle_gap\t0,6\t\n",
+        );
+        with_tables(&mut m, &format!("{extra}{single}"));
+        let all = spaces(&m, None, None);
+        assert!(!all.is_empty());
+        assert!(
+            all.iter()
+                .all(|p| p.table == 4 && p.d <= 0.4 && p.po == 100.0),
+            "{all:?}"
+        );
+    }
+
     #[test]
     fn single_openings_far_apart_get_their_own_spaces() {
         let mut m = creabim_core::starter::starter_house();

@@ -240,6 +240,10 @@ pub enum Purpose {
     /// The structural engineer's (Statika): only what carries, its
     /// lintels and ring beams marked by position.
     Structural,
+    /// The fire safety design's (PBS): the architect's drawing with the
+    /// fire zones' boundaries and codes, the fire resistance asked of
+    /// the walls and the escape routes (George 2026-12-04).
+    FireSafety,
 }
 
 impl Purpose {
@@ -250,6 +254,7 @@ impl Purpose {
             Purpose::Services,
             Purpose::Coordination,
             Purpose::Structural,
+            Purpose::FireSafety,
         ]);
         v
     }
@@ -262,6 +267,7 @@ impl Purpose {
             Purpose::Services => "All trades",
             Purpose::Coordination => "Coordination",
             Purpose::Structural => "Structural (STA)",
+            Purpose::FireSafety => "Fire safety (PBS)",
         }
     }
 
@@ -270,6 +276,7 @@ impl Purpose {
             return Purpose::Structural;
         }
         match (DisplayMode::of(view), view.trade) {
+            (DisplayMode::Architecture, _) if view.fire_zones => Purpose::FireSafety,
             (DisplayMode::Architecture, _) => Purpose::Architecture,
             (DisplayMode::Blind, _) => Purpose::Blind,
             (DisplayMode::Services, _) if view.coordination => Purpose::Coordination,
@@ -280,11 +287,15 @@ impl Purpose {
 
     pub fn apply(self, view: &mut View) {
         match self {
-            Purpose::Architecture | Purpose::Structural => DisplayMode::Architecture.apply(view),
+            Purpose::Architecture | Purpose::Structural | Purpose::FireSafety => {
+                DisplayMode::Architecture.apply(view)
+            }
             Purpose::Blind => DisplayMode::Blind.apply(view),
             _ => DisplayMode::Services.apply(view),
         }
         view.structural = self == Purpose::Structural;
+        // the fire drawing is the one with the fire zones
+        view.fire_zones = self == Purpose::FireSafety;
         // the structural drawing: no rooms, furniture, doors' and
         // windows' symbols (their openings stay as gaps)
         if view.structural {
@@ -334,7 +345,10 @@ pub fn trade_room_tags(model: &crate::Model) -> Vec<crate::Element> {
         let ElementKind::View(v) = &e.kind else {
             continue;
         };
-        let Some(level) = plan_of(v).filter(|_| DisplayMode::of(v) == DisplayMode::Services) else {
+        // a trade's plan, or the fire safety plan (PBS)
+        let Some(level) = plan_of(v).filter(|_| {
+            DisplayMode::of(v) == DisplayMode::Services || Purpose::of(v) == Purpose::FireSafety
+        }) else {
             continue;
         };
         // the storey's architecture plan with the most rooms tagged
@@ -342,7 +356,7 @@ pub fn trade_room_tags(model: &crate::Model) -> Vec<crate::Element> {
             .iter()
             .filter(|a| match &a.kind {
                 ElementKind::View(av) => {
-                    plan_of(av) == Some(level) && DisplayMode::of(av) == DisplayMode::Architecture
+                    plan_of(av) == Some(level) && Purpose::of(av) == Purpose::Architecture
                 }
                 _ => false,
             })

@@ -175,6 +175,9 @@ impl CreaBimApp {
                         if !v.p0_ok {
                             ui.colored_label(warn, t("The precharge is under pst + pv + 0,2 bar (D.1 e)."));
                         }
+                        if !v.top_ok {
+                            ui.colored_label(warn, t("At pini the pressure at the system's highest point (pini − pst) is not over 0,5 bar (D.1 f): raise the precharge."));
+                        }
                     }
                     if v.parts.iter().any(|p| p.unknown) {
                         ui.colored_label(warn, t("Some water is not known from the makers' data: type it by hand."));

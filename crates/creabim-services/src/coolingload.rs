@@ -986,7 +986,7 @@ pub fn building(model: &Model, o: &heatloss::Opts, s: &Settings) -> BuildingLoad
                     .as_ref()
                     .map(|_| coolnorm::storing(model, hl.id, h))
                     .unwrap_or_default();
-                one(hl, o.d_u, s, per, norm.as_ref().map(|n| (n, &m)))
+                one(hl, losses.d_u, s, per, norm.as_ref().map(|n| (n, &m)))
             })
             .collect(),
         ..BuildingLoad::default()

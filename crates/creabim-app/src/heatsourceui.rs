@@ -6,7 +6,7 @@
 
 use super::CreaBimApp;
 use creabim_core::catalogue::heat::{self, HeatKind};
-use creabim_services::hpsizing::{self, HpInput};
+use creabim_services::hpsizing::{self, HpInput, Mass};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 
 /// What the window is set to.
@@ -24,6 +24,43 @@ impl Default for HeatSource {
             size: 9,
             input: HpInput::default(),
         }
+    }
+}
+
+/// The project's parameter tables with the app's (STN EN 15450 tables 4
+/// and 5 among them, when loaded).
+fn tables_of(model: &creabim_core::Model) -> Vec<creabim_core::fireparams::ParamTable> {
+    use creabim_core::fireparams::find;
+    let own = model
+        .project_info()
+        .map(|(_, p)| p.fire_params.as_slice())
+        .unwrap_or(&[]);
+    [hpsizing::HP_DESIGN_FACTORS, hpsizing::DHW_CYLINDER_LOSS]
+        .iter()
+        .filter_map(|id| find(own, id).cloned())
+        .collect()
+}
+
+fn mass_name(m: Option<Mass>) -> String {
+    let t = crate::i18n::tr;
+    match m {
+        None => t("not chosen"),
+        Some(Mass::Light) => {
+            t("light (suspended ceilings, raised floors, light walls; C_th ≤ 20 Wh/m³K)")
+        }
+        Some(Mass::Medium) => {
+            t("medium (concrete floors and ceilings, light walls; 20 < C_th < 40 Wh/m³K)")
+        }
+        Some(Mass::Heavy) => {
+            t("heavy (concrete floors and ceilings, brick or concrete walls; C_th ≥ 40 Wh/m³K)")
+        }
+    }
+}
+
+/// The indoor unit's own tank as the cylinder, else the one set.
+fn settle_tank(c: &mut HeatSource) {
+    if let Some(l) = heat::tank_litres(c.kind) {
+        c.input.cyl_l = Some(l);
     }
 }
 
@@ -174,7 +211,18 @@ impl CreaBimApp {
             let mut c = HeatSource::default();
             if let Some(i) = self.hp_input_from_model() {
                 c.input = i;
-                c.size = hpsizing::recommend_of(curve_kind(c.kind), &i);
+            }
+            settle_tank(&mut c);
+            let tables = tables_of(self.doc.model());
+            // the loss adds to the volume needed, which picks the loss:
+            // a few rounds settle it
+            for _ in 0..4 {
+                if let Some(l) = hpsizing::cylinder_loss_of(&tables, hpsizing::cylinder(&c.input)) {
+                    c.input.loss_kwh = l;
+                }
+            }
+            if self.hp_input_from_model().is_some() {
+                c.size = hpsizing::recommend_of(curve_kind(c.kind), &c.input);
             }
             self.heat_source = Some(c);
         }
@@ -332,10 +380,114 @@ impl CreaBimApp {
                                     .suffix(" °C"),
                             );
                             ui.end_row();
+                            ui.label(t("Building mass (f_HL)"));
+                            ui.horizontal(|ui| {
+                                let was = i.mass;
+                                egui::ComboBox::from_id_salt("heat.source.mass")
+                                    .width(220.0)
+                                    .selected_text(mass_name(i.mass))
+                                    .show_ui(ui, |ui| {
+                                        for m in Mass::ALL {
+                                            ui.selectable_value(&mut i.mass, Some(m), mass_name(Some(m)));
+                                        }
+                                    });
+                                if i.mass != was {
+                                    i.f_hl = i
+                                        .mass
+                                        .and_then(|m| hpsizing::f_hl_of(&tables_of(self.doc.model()), m))
+                                        .unwrap_or(1.0);
+                                }
+                                ui.label(format!("f_HL = {}", num(i.f_hl, 2)));
+                            });
+                            ui.end_row();
                             ui.label(t("People (hot water)"));
                             ui.add(egui::DragValue::new(&mut i.persons).range(0.0..=200.0));
                             ui.end_row();
-                            ui.label(t("Supply blocked"));
+                            ui.label(t("Hot water preparation"));
+                            egui::ComboBox::from_id_salt("heat.source.dhw")
+                                .width(220.0)
+                                .selected_text(if i.semi {
+                                    t("semi-storage (STN EN 15450, solution 2)")
+                                } else {
+                                    t("storage (STN EN 15450, solution 1)")
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut i.semi, false, t("storage (STN EN 15450, solution 1)"));
+                                    ui.selectable_value(&mut i.semi, true, t("semi-storage (STN EN 15450, solution 2)"));
+                                });
+                            ui.end_row();
+                            ui.label(t("Hot water cylinder"));
+                            ui.horizontal(|ui| {
+                                if let Some(l) = heat::tank_litres(c.kind) {
+                                    ui.label(format!("{} l ({})", num(l, 0), t("the indoor unit's tank")));
+                                } else {
+                                    let mut v = hpsizing::cylinder(i);
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut v)
+                                                .range(0.0..=3000.0)
+                                                .fixed_decimals(0)
+                                                .suffix(" l"),
+                                        )
+                                        .changed()
+                                    {
+                                        i.cyl_l = Some(v);
+                                    }
+                                    if i.cyl_l.is_some()
+                                        && ui
+                                            .button(format!(
+                                                "{}: {} l",
+                                                t("As needed"),
+                                                num(hpsizing::cylinder_needed(i), 0)
+                                            ))
+                                            .clicked()
+                                    {
+                                        i.cyl_l = None;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                            ui.label(t("Cylinder set temperature θ_set"));
+                            ui.add(egui::DragValue::new(&mut i.t_set).range(40.0..=70.0).speed(0.5).suffix(" °C"));
+                            ui.end_row();
+                            ui.label(t("Cold water θ_cw"));
+                            ui.add(egui::DragValue::new(&mut i.t_cw).range(5.0..=20.0).speed(0.5).suffix(" °C"));
+                            ui.end_row();
+                            if i.semi {
+                                ui.label(t("Critical period's hot water Q_DP (at 60 °C)"));
+                                ui.add(egui::DragValue::new(&mut i.q_dp).range(0.0..=200.0).speed(0.05).suffix(" kWh"));
+                                ui.end_row();
+                                ui.label(t("Critical period t_DP"));
+                                ui.add(egui::DragValue::new(&mut i.t_dp).range(0.1..=24.0).speed(0.1).suffix(" h"));
+                                ui.end_row();
+                            } else {
+                                ui.label(t("Hours the heat pump heats the cylinder"));
+                                ui.add(egui::DragValue::new(&mut i.heat_h).range(0.5..=24.0).speed(0.1).suffix(" h"));
+                                ui.end_row();
+                            }
+                            ui.label(t("Cylinder heat loss Q_l,s"));
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut i.loss_kwh)
+                                        .range(0.0..=10.0)
+                                        .speed(0.05)
+                                        .suffix(" kWh/24 h"),
+                                );
+                                let tab = hpsizing::cylinder_loss_of(
+                                    &tables_of(self.doc.model()),
+                                    hpsizing::cylinder(i),
+                                );
+                                if let Some(l) = tab.filter(|l| (l - i.loss_kwh).abs() > 1e-9) {
+                                    if ui
+                                        .button(format!("{}: {}", t("Highest by STN EN 15450 tab. 5"), num(l, 2)))
+                                        .clicked()
+                                    {
+                                        i.loss_kwh = l;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                            ui.label(t("Supply blocked (heating, VDI 4645)"));
                             ui.add(
                                 egui::DragValue::new(&mut i.block_h)
                                     .range(0.0..=8.0)
@@ -439,8 +591,49 @@ impl CreaBimApp {
                             ),
                         );
                     }
+                    let i = &c.input;
+                    ui.label(format!(
+                        "{} {} l ({} {} l) · Φ_DHW {} kW · f_HL {}",
+                        t("Hot water: cylinder"),
+                        num(hpsizing::cylinder(i), 0),
+                        t("needed"),
+                        num(hpsizing::cylinder_needed(i), 0),
+                        num(hpsizing::dhw_kw(i), 2),
+                        num(i.f_hl, 2),
+                    ));
+                    if i.mass.is_none() {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("Pick the building's mass (STN EN 15450 tab. 4): until then f_HL = 1,00."),
+                        );
+                    } else if i
+                        .mass
+                        .is_some_and(|m| hpsizing::f_hl_of(&tables_of(self.doc.model()), m).is_none()) {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("Table 4 of STN EN 15450 is not loaded (parameter tables): f_HL = 1,00."),
+                        );
+                    }
+                    if i.semi && i.persons > 0.0 && i.q_dp <= 0.0 {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("Enter the critical period's hot water Q_DP and its length t_DP (STN EN 15450 annex E)."),
+                        );
+                    }
+                    if i.persons > 0.0 && i.loss_kwh <= 0.0 {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("Enter the cylinder's heat loss (maker's data or STN EN 15450 tab. 5)."),
+                        );
+                    }
+                    if hpsizing::cylinder(i) + 0.5 < hpsizing::cylinder_needed(i) {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("The cylinder is smaller than the volume STN EN 15450 4.4.3.2 asks."),
+                        );
+                    }
                     diagram(ui, &c.input, ck, c.size);
-                    ui.weak("STN EN 12831-1 · STN EN 15450");
+                    ui.weak("STN EN 12831-1 · STN EN 15450 (4.2 vz. 1, tab. 4, 4.4.3)");
                 }
                 ui.separator();
                 let u = heat::describe(c.kind, c.size);

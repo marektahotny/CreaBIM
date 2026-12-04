@@ -302,6 +302,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 points: vec![a, b],
                 rgb,
                 dashed: false,
+                width: 0.0,
             });
         }
         if a.distance(*b) < SHORT || (pipe.is_vertical() && a.distance(*b) < 0.6) {

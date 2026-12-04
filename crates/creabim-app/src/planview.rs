@@ -7772,10 +7772,13 @@ pub fn draw_item_with(
             points,
             rgb,
             dashed,
+            width,
             ..
         } => {
             let pts: Vec<Pos2> = points.iter().map(|p| xf.to_screen(*p)).collect();
-            let stroke = Stroke::new(1.2, crate::annotate::color32(*rgb));
+            // 1.2 px the thin default, a wider one as much wider
+            let px = 1.2 * (*width / creabim_geom::plan::CURVE_WIDTH).max(1.0) as f32;
+            let stroke = Stroke::new(px, crate::annotate::color32(*rgb));
             if *dashed {
                 // dashes of a fixed length on paper
                 let px = (mm * xf.scale as f64) as f32;

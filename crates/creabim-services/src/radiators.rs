@@ -411,14 +411,19 @@ mod tests {
     #[test]
     fn standing_radiators_take_the_size_the_room_needs_unless_locked() {
         use creabim_core::catalogue::towels::TowelRail;
-        use creabim_core::{Document, Element, Room, Transaction};
+        use creabim_core::{Document, Transaction};
         use glam::DVec2;
-        let mut doc = Document::from_model(creabim_core::sample::sample_house());
-        let level = doc.model().levels().next().unwrap().0.id;
-        let mut r = Room::new(level, DVec2::new(8.0, 3.0));
-        r.number = "1.02".into();
-        doc.commit(Transaction::new("room").insert(Element::new("Izba", ElementKind::Room(r))))
-            .unwrap();
+        // the sample house with its living room 1.02, λ given and the
+        // tables of STN EN 12831-1 read
+        let doc_model = crate::heatloss::with_test_tables(crate::heatloss::test_house());
+        let mut doc = Document::from_model(doc_model);
+        let level = doc
+            .model()
+            .levels()
+            .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+            .unwrap()
+            .0
+            .id;
         let small = Panel {
             kind: PanelKind::K10,
             height: 600,
@@ -455,7 +460,11 @@ mod tests {
         doc.commit(Transaction::new("lock").replace(before, locked))
             .unwrap();
         let s = Settings::default();
-        let o = heatloss::Opts::default();
+        // a mild design day, so that the panels can cover the room
+        let o = heatloss::Opts {
+            te: 12.0,
+            ..heatloss::Opts::default()
+        };
         let fl = floorheat::Settings::default();
         let d = design(doc.model(), &o, &s, &fl);
         let x = d.rooms.iter().find(|x| x.number == "1.02").unwrap();

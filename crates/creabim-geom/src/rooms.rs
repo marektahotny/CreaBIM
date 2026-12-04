@@ -159,29 +159,18 @@ pub fn tiling_items(model: &Model, view: &View, level: ElementId) -> Vec<PlanIte
 /// ceiling plan) ceilings. Rooms go first, under everything.
 pub fn plan_items(model: &Model, view: &View, level: ElementId, cut_height: f64) -> Vec<PlanItem> {
     let mut out = vec![];
-    // drawn over the rooms' floors
-    let mut loops = vec![];
+    // a fire drawing washes its rooms by zone where the storey has two or
+    // more; its boundaries and codes are the fire plan's
+    // (fireplan::items)
+    let washed = view.fire_zones && crate::fireplan::zones_on(model, level) > 1;
     for e in model.iter() {
         match &e.kind {
             ElementKind::Room(r) if r.level == level => {
                 if let Some(s) = room::shape_of(model, r) {
                     // underfloor heating loops are the heating plan's
                     // (heatplan::items), drawn once there
-                    // a fire drawing: the zone's wash and its code
                     let zone = r.fire_zone.trim();
-                    let fire = view.fire_zones && !zone.is_empty();
-                    if fire {
-                        loops.push(PlanItem::Text {
-                            id: e.id,
-                            at: r.at - DVec2::new(0.0, 0.9),
-                            text: zone.to_string(),
-                            size: 3.0,
-                            align: crate::paper::Anchor::Middle,
-                            mm: view.scale / 1000.0,
-                            rgb: Some([0.8, 0.1, 0.1]),
-                            bold: true,
-                        });
-                    }
+                    let fire = washed && !zone.is_empty();
                     out.push(PlanItem::Room {
                         id: e.id,
                         points: s.outline,
@@ -246,7 +235,6 @@ pub fn plan_items(model: &Model, view: &View, level: ElementId, cut_height: f64)
             _ => {}
         }
     }
-    out.extend(loops);
     out
 }
 

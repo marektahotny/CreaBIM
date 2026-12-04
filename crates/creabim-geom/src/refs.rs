@@ -66,6 +66,7 @@ mod tests {
             points: vec![a, b],
             rgb: [0.0; 3],
             dashed: false,
+            width: 0.0,
         }
     }
 
