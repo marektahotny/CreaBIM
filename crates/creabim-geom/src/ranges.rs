@@ -295,8 +295,16 @@ fn from_above(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
     let (top, bottom) = from_above_span(model, v, level, cut);
     let scene = crate::scene::drawn_scene(model);
     let project = |p: DVec3| DVec3::new(p.x, p.y, top - p.z);
-    let (lines, image) =
-        crate::section::hidden_lines(&scene, &project, top - bottom, None, v.style, None, None);
+    let (lines, image) = crate::section::hidden_lines(
+        model,
+        &scene,
+        &project,
+        top - bottom,
+        None,
+        v.style,
+        None,
+        None,
+    );
     let mut items = Vec::new();
     // shadows on the ground, from every face, each point thrown by its height
     let tris = |s: &crate::SceneItem| -> Vec<[DVec3; 3]> {
