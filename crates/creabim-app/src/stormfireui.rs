@@ -1305,9 +1305,38 @@ fn drain_options(ui: &mut egui::Ui, s: &mut sanitary::DrainSettings) -> bool {
                     changed |= ui.selectable_value(&mut s.k, k, t(name)).changed();
                 }
             });
-        changed |= ui
-            .checkbox(&mut s.swept, t("Swept branches into the stacks"))
-            .changed();
+    });
+    ui.horizontal(|ui| {
+        ui.label(t("Branches into the stacks"));
+        let now = s.fitting();
+        egui::ComboBox::from_id_salt("drain.fitting")
+            .selected_text(t(now.name()))
+            .show_ui(ui, |ui| {
+                for f in sanitary::StackFitting::ALL {
+                    if ui.selectable_label(now == f, t(f.name())).clicked() && now != f {
+                        s.fitting = f;
+                        s.swept = f.swept();
+                        changed = true;
+                    }
+                }
+            });
+    });
+    ui.horizontal_wrapped(|ui| {
+        let drag = |ui: &mut egui::Ui, v: &mut f64, max: f64| {
+            ui.add(
+                egui::DragValue::new(v)
+                    .range(0.0..=max)
+                    .speed(0.5)
+                    .max_decimals(1)
+                    .suffix(" mm"),
+            )
+            .changed()
+        };
+        ui.label(t("Trap water seal"));
+        changed |= drag(ui, &mut s.trap_mm, 150.0);
+        ui.label(t("evaporated while unused"));
+        changed |= drag(ui, &mut s.evaporated_mm, 50.0);
+        ui.weak(t("(0.5 mm a day; two weeks 7 mm)"));
     });
     changed
 }
@@ -1392,6 +1421,15 @@ fn drain_body(
             format!("{}: {}", t("Pipes not joined to the network"), r.unreached),
         );
     }
+    let mut said: Vec<&str> = vec![];
+    for p in &r.pipes {
+        if let Some(w) = p.fitting_warn {
+            if !said.contains(&w) {
+                said.push(w);
+                warn(ui, t(w));
+            }
+        }
+    }
     let name_of = |id: ElementId| model.get(id).map_or(String::new(), |e| e.name.clone());
     egui::Grid::new("drain.pipes")
         .striped(true)
@@ -1471,9 +1509,46 @@ fn drain_body(
             "Wavin's measurements at 2 and 4 l/s, against 30 dB(A) (DIN 4109).",
         ));
     }
+    // the negative pressure in the stacks (Dobromyslov)
+    let stacks: Vec<&sanitary::PipeResult> =
+        r.pipes.iter().filter(|p| p.negative_pa.is_some()).collect();
+    if !stacks.is_empty() {
+        ui.add_space(6.0);
+        ui.strong(t("Negative pressure in the stacks"));
+        egui::Grid::new("drain.negative")
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                for h in ["Stack", "Q l/s", "Height m", "Δpmax / Δpadm Pa"] {
+                    ui.strong(t(h));
+                }
+                ui.end_row();
+                for p in stacks {
+                    let (dp, h) = p.negative_pa.unwrap_or_default();
+                    if ui.link(name_of(p.id)).clicked() {
+                        *select = Some(p.id);
+                    }
+                    ui.label(num(p.flow_ls, 2));
+                    ui.label(num(h, 1));
+                    let text = format!("{} / {}", num(dp, 0), num(r.trap_pa, 0));
+                    if dp > r.trap_pa {
+                        let color = if h >= sanitary::STACK_ASSESS_M {
+                            ui.visuals().error_fg_color
+                        } else {
+                            ui.visuals().warn_fg_color
+                        };
+                        ui.colored_label(color, text);
+                    } else {
+                        ui.label(text);
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.weak(t("Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet."));
+    }
     ui.add_space(6.0);
-    ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity, DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
-    ui.weak("STN EN 12056-2 · STN 75 6760");
+    ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
+    ui.weak("STN EN 12056-2 · STN 73 6760");
 }
 
 fn circ_body(
