@@ -1906,6 +1906,22 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 _ => true,
             }
         });
+        // the fixtures' connections stay seen and free to draw to: no
+        // valve symbol over them, and their marks drawn over the valves
+        // (George 2026-12-04: the basins' drains hidden under the water
+        // valves)
+        let conns: Vec<DVec2> = d
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                PlanItem::Arc { center, radius, .. }
+                    if (*radius - crate::objects::CONNECTOR_MARK).abs() < 1e-9 =>
+                {
+                    Some(*center)
+                }
+                _ => None,
+            })
+            .collect();
         lines.extend(crate::valves::scheme_symbols(
             model,
             &symbols,
@@ -1913,8 +1929,14 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             v.scale / 1000.0,
             v.coordination,
             !v.valve_bare,
+            &conns,
         ));
         d.items.extend(lines);
+        let (marks, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
+            .into_iter()
+            .partition(|it| crate::objects::marked_connector(model, it).is_some());
+        d.items = rest;
+        d.items.extend(marks);
         // and writes their sizes at them
         d.items.extend(crate::mep::pipe_labels(
             model,

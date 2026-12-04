@@ -478,7 +478,8 @@ pub fn symbol_items(
 /// pipe in the plan slides along it; one on a riser (seen as a point:
 /// all its valves at one place, and the risers side by side in a wall)
 /// goes beside it, with a thin line back to it. `mm`: metres a paper
-/// millimetre.
+/// millimetre. No symbol lies over a point of `clear` (the fixtures'
+/// connections, to stay seen and free to draw pipes to).
 pub fn scheme_symbols(
     model: &Model,
     valves: &[&Element],
@@ -486,6 +487,7 @@ pub fn scheme_symbols(
     mm: f64,
     coordination: bool,
     ground: bool,
+    clear: &[DVec2],
 ) -> Vec<PlanItem> {
     struct One<'a> {
         e: &'a Element,
@@ -536,7 +538,10 @@ pub fn scheme_symbols(
     all.sort_by(|a, b| a.riser.cmp(&b.riser).then(a.z.total_cmp(&b.z)));
     let gap = 2.3 * h;
     let mut placed: Vec<DVec2> = vec![];
-    let free = |placed: &[DVec2], c: DVec2| placed.iter().all(|p| p.distance(c) >= gap);
+    let away = 1.2 * h + crate::objects::CONNECTOR_MARK;
+    let free = |placed: &[DVec2], c: DVec2| {
+        placed.iter().all(|p| p.distance(c) >= gap) && clear.iter().all(|p| p.distance(c) >= away)
+    };
     let mut out = vec![];
     for o in &all {
         let step = 2.4 * h;

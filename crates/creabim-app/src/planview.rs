@@ -6135,7 +6135,14 @@ fn refresh_snaps(
         .is_some_and(|(r, _, _)| *r == revision || dragging);
     if !fresh {
         let _p = crate::app::Perf::new("plan snaps: build");
-        let mut s = Snapper::from_drawing(&plan.items, &[]);
+        // a valve's symbol is no snap: its strokes crowd the fixtures'
+        // connections a pipe is drawn to (George 2026-12-04)
+        let valves: Vec<ElementId> = model
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Valve(_)))
+            .map(|e| e.id)
+            .collect();
+        let mut s = Snapper::from_drawing(&plan.items, &valves);
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
