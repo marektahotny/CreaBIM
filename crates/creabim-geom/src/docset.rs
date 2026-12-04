@@ -374,7 +374,53 @@ pub fn excavation_view(model: &Model) -> Option<(String, View)> {
             .map(|(e, l)| (e.id, l.elevation))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     })?;
-    let mut v = levels::plan_of(model, level, z);
+    // drawn as the architect's plan of that level draws it (George's
+    // "Základy ASR" stops its range under 1. NP, so the walls of the
+    // storey over it are not cut)
+    let like = model.iter().find_map(|e| match &e.kind {
+        ElementKind::View(x)
+            if matches!(x.kind, ViewKind::Plan { level: l, .. } if l == level)
+                && x.callout.is_none()
+                && x.graphics.range.is_storey()
+                && !x.ceiling_plan
+                && !x.structural
+                && x.trade.is_none()
+                && DisplayMode::of(x) == DisplayMode::Architecture =>
+        {
+            Some(x)
+        }
+        _ => None,
+    });
+    let mut v = match like {
+        Some(x) => {
+            let mut v = View::plan(level);
+            v.kind = x.kind.clone();
+            v.scale = x.scale;
+            v.style = x.style;
+            v.graphics = x.graphics.clone();
+            v.turn = x.turn;
+            v
+        }
+        None => {
+            let mut v = levels::plan_of(model, level, z);
+            // up to just under the next level, its walls left out
+            let next = model
+                .levels()
+                .map(|(_, l)| l.elevation - z)
+                .filter(|d| *d > 0.3)
+                .fold(f64::MAX, f64::min);
+            if next < f64::MAX {
+                v.graphics.range.top = Some(creabim_core::graphics::RangeLimit {
+                    level,
+                    offset: next - 0.2,
+                });
+                if let ViewKind::Plan { cut_height, .. } = &mut v.kind {
+                    *cut_height = cut_height.min(next - 0.25);
+                }
+            }
+            v
+        }
+    };
     v.graphics.range.excavation = true;
     v.hidden
         .set_category(creabim_core::visibility::Category::Pipes, true);
