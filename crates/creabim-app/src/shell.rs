@@ -410,7 +410,23 @@ impl CreaBimApp {
                 return vec![];
             };
             let mut items = vec![];
-            for r in g["rows"].as_array().into_iter().flatten().take(60) {
+            // a group of folders (plans by profession): their rows
+            let children: Vec<&Value> = state["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| {
+                    c["parents"]
+                        .as_array()
+                        .is_some_and(|ps| ps.iter().any(|p| p.as_str() == Some(group)))
+                })
+                .collect();
+            let rows = g["rows"].as_array().into_iter().flatten().chain(
+                children
+                    .iter()
+                    .flat_map(|c| c["rows"].as_array().into_iter().flatten()),
+            );
+            for r in rows.take(60) {
                 items.push(
                     Item::new(
                         format!("railpick:{}", r["id"].as_str().unwrap_or("")),
@@ -4682,7 +4698,7 @@ impl CreaBimApp {
     /// The browser's state, built again only when what it shows changed:
     /// building its rows (every element, marks and hints) took ~5 ms a
     /// frame, every frame (MU39: the app felt a tad slower).
-    fn left_state(&self) -> Value {
+    pub(crate) fn left_state(&self) -> Value {
         let key = format!(
             "{}|{:?}|{:?}|{}|{}|{:?}",
             self.doc.model().revision(),
@@ -4732,7 +4748,7 @@ impl CreaBimApp {
         // views by kind, alphabetically; drag a row to move it
         let mut out: Vec<Value> = crate::browser::view_groups(model)
             .into_iter()
-            .map(|(g, ids)| {
+            .flat_map(|(g, ids)| {
                 let rows: Vec<Value> = ids
                     .iter()
                     .filter_map(|id| model.get(*id))
@@ -4755,11 +4771,37 @@ impl CreaBimApp {
                         "hint": format!("{}: undo the order you dragged them into", g.auto_label()),
                     }));
                 }
-                json!({
+                let note = if manual { "Your order" } else { "" };
+                if !crate::browser::by_profession(g) {
+                    return vec![json!({
+                        "key": g.key(), "title": g.title(), "icon": icon, "open": true,
+                        "rows": rows, "acts": acts, "sortable": true, "note": note,
+                    })];
+                }
+                // plans, sections and elevations in a folder for each
+                // profession, folded but for the one of the open view
+                // (George 2026-12-04)
+                let mut groups = vec![json!({
                     "key": g.key(), "title": g.title(), "icon": icon, "open": true,
-                    "rows": rows, "acts": acts, "sortable": true,
-                    "note": if manual { "Your order" } else { "" },
-                })
+                    "rows": [], "acts": acts, "note": note, "total": rows.len(),
+                })];
+                for (p, ids) in crate::browser::professions(model, &ids) {
+                    let open = ids
+                        .iter()
+                        .any(|id| self.active_view == Some(*id) || self.selection.contains(*id));
+                    let rows: Vec<Value> = ids
+                        .iter()
+                        .filter_map(|id| model.get(*id))
+                        .map(|e| row(e, true))
+                        .collect();
+                    groups.push(json!({
+                        "key": format!("{}:{}", g.key(), p.key()),
+                        "title": crate::i18n::tr(p.title()), "icon": "folder",
+                        "open": open, "rows": rows, "sortable": true,
+                        "depth": 1, "parents": [g.key()],
+                    }));
+                }
+                groups
             })
             .collect();
         // sections and elevations are listed even before there are any,

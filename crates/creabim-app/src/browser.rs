@@ -80,6 +80,101 @@ impl ViewGroup {
     }
 }
 
+/// Who a view is drawn for: the browser lists plans, sections and
+/// elevations in a folder for each (George 2026-12-04: "sortovať výkresy
+/// na profesie ... rozkliknúť a uvidím ich zoznam").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Profession {
+    Architecture,
+    Structural,
+    Plumbing,
+    Heating,
+    Ventilation,
+    MedGas,
+    Electrical,
+    FireSafety,
+    Services,
+    Coordination,
+}
+
+impl Profession {
+    pub fn of(v: &creabim_core::View) -> Self {
+        use creabim_core::viewmodes::{Purpose, Trade};
+        match Purpose::of(v) {
+            Purpose::Architecture | Purpose::Blind if v.fire_zones || v.fire_distances => {
+                Profession::FireSafety
+            }
+            Purpose::Architecture | Purpose::Blind => Profession::Architecture,
+            Purpose::Structural => Profession::Structural,
+            Purpose::Trade(Trade::Plumbing) => Profession::Plumbing,
+            Purpose::Trade(Trade::Heating) => Profession::Heating,
+            Purpose::Trade(Trade::Ventilation) => Profession::Ventilation,
+            Purpose::Trade(Trade::MedGas) => Profession::MedGas,
+            Purpose::Trade(Trade::Electrical) => Profession::Electrical,
+            Purpose::Services => Profession::Services,
+            Purpose::Coordination => Profession::Coordination,
+        }
+    }
+
+    /// Its key in a group's key: "views:plans:ZTI".
+    pub fn key(self) -> &'static str {
+        match self {
+            Profession::Architecture => "ASR",
+            Profession::Structural => "STA",
+            Profession::Plumbing => "ZTI",
+            Profession::Heating => "VYK",
+            Profession::Ventilation => "VZT",
+            Profession::MedGas => "MPL",
+            Profession::Electrical => "ELI",
+            Profession::FireSafety => "PBS",
+            Profession::Services => "TZB",
+            Profession::Coordination => "KOO",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Profession::Architecture => "Architecture (ASR)",
+            Profession::Structural => "Structural (STA)",
+            Profession::Plumbing => "Plumbing and gas (ZTI)",
+            Profession::Heating => "Heating and cooling (VYK)",
+            Profession::Ventilation => "Ventilation (VZT)",
+            Profession::MedGas => "Medical gases",
+            Profession::Electrical => "Electrical (ELI)",
+            Profession::FireSafety => "Fire safety (PBS)",
+            Profession::Services => "All trades",
+            Profession::Coordination => "Coordination",
+        }
+    }
+}
+
+/// Is a group of views listed by profession: plans, sections and
+/// elevations.
+pub fn by_profession(g: ViewGroup) -> bool {
+    matches!(
+        g,
+        ViewGroup::Plans | ViewGroup::Sections | ViewGroup::Elevations
+    )
+}
+
+/// A group's views by profession, in the professions' order, each in the
+/// group's order.
+pub fn professions(model: &Model, ids: &[ElementId]) -> Vec<(Profession, Vec<ElementId>)> {
+    let mut out: Vec<(Profession, Vec<ElementId>)> = vec![];
+    for id in ids {
+        let Some(ElementKind::View(v)) = model.get(*id).map(|e| &e.kind) else {
+            continue;
+        };
+        let p = Profession::of(v);
+        match out.iter_mut().find(|x| x.0 == p) {
+            Some(x) => x.1.push(*id),
+            None => out.push((p, vec![*id])),
+        }
+    }
+    out.sort_by_key(|x| x.0);
+    out
+}
+
 /// Every view of the model, grouped by kind in browser order, leaving out
 /// empty groups.
 pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
@@ -328,5 +423,53 @@ mod tests {
         let plan = groups[0].1[0];
         let other = groups[1].1[0];
         assert!(reorder(doc.model(), plan, Some(other)).ops.is_empty());
+    }
+
+    /// Plans of one storey for architecture, a trade and the fire drawing
+    /// go to folders of their own, in the professions' order (George
+    /// 2026-12-04).
+    #[test]
+    fn plans_are_listed_by_profession() {
+        use creabim_core::viewmodes::{Purpose, Trade};
+        let mut model = sample_house();
+        let plan = view_groups(&model)
+            .into_iter()
+            .find(|(g, _)| *g == ViewGroup::Plans)
+            .unwrap()
+            .1[0];
+        let base = model.get(plan).unwrap().clone();
+        let mut tx = creabim_core::Transaction::new("views");
+        for (name, how) in [("ZTI", 0), ("PBS", 1), ("VYK", 2)] {
+            let mut e = Element::new(format!("1. NP {name}"), base.kind.clone());
+            if let ElementKind::View(v) = &mut e.kind {
+                match how {
+                    0 => Purpose::Trade(Trade::Plumbing).apply(v),
+                    1 => v.fire_zones = true,
+                    _ => Purpose::Trade(Trade::Heating).apply(v),
+                }
+            }
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut model).unwrap();
+        let ids = view_groups(&model)
+            .into_iter()
+            .find(|(g, _)| *g == ViewGroup::Plans)
+            .unwrap()
+            .1;
+        let by: Vec<(&str, Vec<String>)> = professions(&model, &ids)
+            .into_iter()
+            .map(|(p, ids)| {
+                (
+                    p.key(),
+                    ids.iter()
+                        .map(|id| model.get(*id).unwrap().name.clone())
+                        .collect(),
+                )
+            })
+            .collect();
+        let keys: Vec<&str> = by.iter().map(|x| x.0).collect();
+        assert_eq!(keys, ["ASR", "ZTI", "VYK", "PBS"], "{by:?}");
+        assert_eq!(by[1].1, ["1. NP ZTI"]);
+        assert!(by_profession(ViewGroup::Sections) && !by_profession(ViewGroup::Schedules));
     }
 }

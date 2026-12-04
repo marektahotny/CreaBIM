@@ -319,7 +319,8 @@
       // a click lists the group's items beside the rail, to pick one
       // without opening the browser (MU29); the wheel scrolls the rail
       let rail = `<div class="rail">`;
-      for (const g of S.groups) if (!g.search) rail += `<button class="rail-btn" data-popup="rail:${esc(g.key)}" title="${esc(g.title)} (${g.rows.length})">${icon(g.icon)}</button>`;
+      // a folder inside a group (plans by profession) is in its group's list
+      for (const g of S.groups) if (!g.search && !(g.parents && g.key.startsWith("views:"))) rail += `<button class="rail-btn" data-popup="rail:${esc(g.key)}" title="${esc(g.title)} (${g.total ?? g.rows.length})">${icon(g.icon)}</button>`;
       root.innerHTML = rail + `</div>`;
       return;
     }
@@ -344,7 +345,7 @@
       const depth = g.depth || 0;
       const pad = depth ? ` style="padding-left:${6 + depth * 14}px"` : "";
       const rowPad = depth ? ` style="padding-left:${28 + depth * 14}px"` : "";
-      const n = (g.rows.length || !S.groups.some((x) => (x.parents || []).includes(g.key))) ? `<span class="n">${g.rows.length}</span>` : "";
+      const n = g.total !== undefined ? `<span class="n">${g.total}</span>` : (g.rows.length || !S.groups.some((x) => (x.parents || []).includes(g.key))) ? `<span class="n">${g.rows.length}</span>` : "";
       html += `<div class="group ${open ? "open" : ""}" data-group="${esc(g.key)}"${pad}>${icon("chevron-right", "chev")}${icon(g.icon)}<span>${esc(g.title)}</span>${note}${acts}${n}</div>`;
       if (open) {
         // rows of a sortable group can be dragged to another place in it
