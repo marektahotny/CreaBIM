@@ -875,8 +875,18 @@ fn clean_up_pieces_with(
             let member = model
                 .get(p.id)
                 .is_some_and(|e| creabim_core::framing::of(e).is_some());
+            // a paved area's courses each their own piece, a line
+            // between two of one material (bed, sub-base, base: George
+            // 2026-12-04)
+            let course = p.layer.filter(|_| {
+                matches!(model.get(p.id).map(|e| &e.kind),
+                    Some(creabim_core::ElementKind::Site(s))
+                        if matches!(s.form, creabim_core::site::SiteForm::Area { .. }))
+            });
             if one_wall && wall && k != AIR {
                 (None, u8::MAX)
+            } else if let Some(l) = course {
+                (Some(p.id), 2 + l.index.min(200) as u8)
             } else if member {
                 (Some(p.id), u8::MAX - 1)
             } else {

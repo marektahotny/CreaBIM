@@ -686,6 +686,8 @@ pub fn build_scene_of(
     if only.is_none() {
         crate::backfill::add(model, &mut out);
     }
+    // the paved areas set into the ground and the fill
+    crate::areacut::apply(model, &mut out);
     out
 }
 

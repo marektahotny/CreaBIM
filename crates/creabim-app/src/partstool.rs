@@ -1408,6 +1408,32 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                         l.thickness = l.thickness.clamp(lo, hi);
                         label = "Layer thickness";
                     }
+                    // the material a section fills it with (George
+                    // 2026-12-04)
+                    {
+                        let materials: Vec<(ElementId, String)> = model
+                            .iter()
+                            .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+                            .map(|e| (e.id, crate::i18n::tr(&e.name)))
+                            .collect();
+                        let now = paving::layer_material(model, l);
+                        let shown = now
+                            .and_then(|c| materials.iter().find(|m| m.0 == c))
+                            .map_or_else(|| crate::i18n::tr("None"), |m| m.1.clone());
+                        let mut pick = now;
+                        crate::props::Combo::new("Material")
+                            .id_salt(("area-layer-material", i))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                for (id, n) in &materials {
+                                    ui.selectable_value(&mut pick, Some(*id), n.as_str());
+                                }
+                            });
+                        if pick != now {
+                            l.material = pick;
+                            label = "Layer material";
+                        }
+                    }
                     if let Some((lo, hi)) = range.filter(|(lo, hi)| hi > lo) {
                         weak(
                             ui,
