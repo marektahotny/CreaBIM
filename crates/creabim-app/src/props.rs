@@ -943,6 +943,13 @@ impl Combo {
         self
     }
 
+    /// Its own id where rows share a label (each layer's "Material").
+    pub fn id_salt(mut self, salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.inner = egui::ComboBox::from_id_salt(("props.combo", self.label.clone(), salt))
+            .icon(crate::props::combo_icon);
+        self
+    }
+
     pub fn show_ui<R>(
         self,
         ui: &mut Ui,
