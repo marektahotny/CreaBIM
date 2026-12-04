@@ -56,23 +56,44 @@ impl CreaBimApp {
                 if super::calcresultsui::write_button(ui, written) {
                     write_now = true;
                 }
-                ui.horizontal(|ui| {
-                    ui.label(t("Velocity allowed"));
-                    ui.label(t("main run"));
-                    ui.add(
-                        egui::DragValue::new(&mut limits.main)
-                            .range(1.0..=12.0)
-                            .speed(0.1)
-                            .suffix(" m/s"),
-                    );
-                    ui.label(t("branches to terminals"));
-                    ui.add(
-                        egui::DragValue::new(&mut limits.branch)
-                            .range(0.5..=8.0)
-                            .speed(0.1)
-                            .suffix(" m/s"),
-                    );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Building"));
+                    egui::ComboBox::from_id_salt("ducts.building")
+                        .selected_text(t(limits.building.name()))
+                        .show_ui(ui, |ui| {
+                            for b in ductsizing::Building::ALL {
+                                if ui
+                                    .selectable_label(limits.building == b, t(b.name()))
+                                    .clicked()
+                                {
+                                    limits = ductsizing::Limits::of(b);
+                                }
+                            }
+                        });
+                    ui.weak(t("velocities of hazmuka.com (Doporučená rychlost, ventilation or low pressure)"));
                 });
+                let drag = |ui: &mut egui::Ui, v: &mut f64| {
+                    ui.add(
+                        egui::DragValue::new(v)
+                            .range(0.5..=15.0)
+                            .speed(0.1)
+                            .custom_formatter(|x, _| format!("{x:.1}").replace('.', ","))
+                            .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                            .suffix(" m/s"),
+                    );
+                };
+                for (label, main, branch) in [
+                    ("Supply air", &mut limits.supply_main, &mut limits.supply_branch),
+                    ("Exhaust air", &mut limits.exhaust_main, &mut limits.exhaust_branch),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}:", t(label)));
+                        ui.label(t("main run"));
+                        drag(ui, main);
+                        ui.label(t("branches to terminals"));
+                        drag(ui, branch);
+                    });
+                }
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (code, name) in SYSTEMS {
@@ -131,8 +152,23 @@ impl CreaBimApp {
                                 if r.ok() {
                                     row.text(v);
                                 } else {
+                                    let over = r.over_max();
+                                    let tip = format!(
+                                        "{} {} m/s",
+                                        t(if over {
+                                            "Over the most the table allows:"
+                                        } else {
+                                            "Over the recommended velocity; the most the table allows:"
+                                        }),
+                                        num(r.max, 1)
+                                    );
                                     row.cell(|ui| {
-                                        ui.colored_label(ui.visuals().warn_fg_color, v);
+                                        let color = if over {
+                                            ui.visuals().error_fg_color
+                                        } else {
+                                            ui.visuals().warn_fg_color
+                                        };
+                                        ui.colored_label(color, v).on_hover_text(tip);
                                     });
                                 }
                                 row.text(match r.proposed_mm {
@@ -158,7 +194,7 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity allowed; rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (hazmuka.com: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));
                 });
             });
         if let Some(id) = select {

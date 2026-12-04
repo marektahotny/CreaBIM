@@ -5356,7 +5356,6 @@
  "Roughness": "Drsnosť",
  "Round": "Kruhový",
  "Round columns": "Kruhové stĺpy",
- "Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity allowed; rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings.": "Kruhové potrubie dostane najmenší priemer z radu (STN EN 1506), ktorý udrží vzduch pod dovolenou rýchlosťou; štvorhranné sa posúdi tak, ako je nakreslené. Trenie pre pozinkovaný plech, bez tvaroviek.",
  "Round its own middle: a ring of copies about where it stands": "Okolo vlastného stredu: kruh kópií okolo miesta, kde stojí",
  "Round penetrations: the width is the diameter": "Kruhové prestupy: šírka je priemer",
  "Round the selection": "Okolo výberu",
@@ -10326,5 +10325,12 @@
  "not drawn": "nenakreslený",
  "Branches with a manifold left unbalanced, balancing valves to put in": "Vetvy s nevyregulovaným rozdeľovačom, vyvažovacie ventily na osadenie",
  "Put in the balancing valves": "Osadiť vyvažovacie ventily",
- "Balancing valve": "Vyvažovací ventil"
+ "Balancing valve": "Vyvažovací ventil",
+ "Residential": "Obytná",
+ "Public": "Verejná",
+ "Industrial": "Priemyselná",
+ "velocities of hazmuka.com (Doporučená rychlost, ventilation or low pressure)": "rýchlosti podľa hazmuka.com (Doporučená rychlost, vetranie alebo nízkotlaká klimatizácia)",
+ "Over the most the table allows:": "Nad najvyššou rýchlosťou tabuľky:",
+ "Over the recommended velocity; the most the table allows:": "Nad odporúčanou rýchlosťou; najvyššia podľa tabuľky:",
+ "Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (hazmuka.com: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings.": "Kruhové potrubie dostane najmenší priemer radu (STN EN 1506), pri ktorom rýchlosť neprekročí odporúčanú (hazmuka.com: hlavná trasa ako hlavné stúpačky, vetvy ako odbočky rozvodu v podlaží, odvod ako odvod vzduchu); štvorhranné sa kontroluje, ako je nakreslené. Trenie pre pozinkovaný plech, bez tvaroviek."
 }
