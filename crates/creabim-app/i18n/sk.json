@@ -906,7 +906,7 @@
  "Bold: the critical branch. Each kind of room: Q = Q1 + (n − 1)·Δ (HTM 02-01); copper at most 10 m/s, vacuum 15 m/s; fittings +30 %; O2 and AIR from 420 kPa, at least 370 kPa at the outlets; VAC 60 kPa below the atmosphere, at least 40 kPa.": "Tučne: kritická vetva. Každý typ miestnosti: Q = Q1 + (n − 1)·Δ (HTM 02-01); meď najviac 10 m/s, vákuum 15 m/s; tvarovky +30 %; O2 a AIR zo 420 kPa, na vývodoch aspoň 370 kPa; VAC 60 kPa pod atmosférou, aspoň 40 kPa.",
  "Bold: the critical branch. Vr = Σ Ki·Vi (K1 = n^-0.5 cooking, K2 = n^-0.15 local and storage heaters, K3 = n^-0.1 boilers, K4 = 1 industrial); local losses +50 %; a lift of light gas in risers makes up for their losses.": "Tučne: kritická vetva. Vr = Σ Ki·Vi (K1 = n^-0,5 varenie, K2 = n^-0,15 lokálne a zásobníkové ohrievače, K3 = n^-0,1 kotly, K4 = 1 technológia); miestne odpory +50 %; vztlak ľahkého plynu v stúpačkách vyrovnáva ich straty.",
  "Bold: the critical circuit. At most 0.8 m/s on the mains, 0.5 m/s to one radiator, 150 Pa/m; fittings +30 %; a radiator with its valve 10 kPa, the source 15 kPa, the pump +10 %. Presetting as HERZ's programs: kv = Q / √(Δp / 100), the largest kv no more than it, upstream valves first.": "Tučne: kritický okruh. Najviac 0,8 m/s v rozvode, 0,5 m/s k jednému telesu, 150 Pa/m; tvarovky +30 %; teleso s ventilom 10 kPa, zdroj 15 kPa, čerpadlo +10 %. Prednastavenie podľa programov HERZ: kv = Q / √(Δp / 100), najväčšie kv nie väčšie, najprv ventily bližšie k zdroju.",
- "Bold: the critical loop. Hot water at 55 °C cooling 5 K; insulated pipes lose 7 W/m in risers and 10 W/m along; the circulation at most 0.5 m/s and 100 Pa/m; each loop's balancing valve (HERZ STRÖMAX 4117 MW) takes at least 5 kPa; the heater and check valve 3 kPa, the pump +10 %.": "Tučne: kritická slučka. Teplá voda 55 °C, ochladenie 5 K; izolované potrubie stráca 7 W/m v stúpačkách a 10 W/m v ležatom; cirkulácia najviac 0,5 m/s a 100 Pa/m; vyvažovací ventil každej slučky (HERZ STRÖMAX 4117 MW) aspoň 5 kPa; ohrievač a spätný ventil 3 kPa, čerpadlo +10 %.",
+ "Bold: the critical loop. Hot water at 55 °C cooling 5 K; insulated pipes lose 7 W/m in risers and 10 W/m along; the circulation at most 0.5 m/s and 100 Pa/m; each loop ends with its regulating valve (HERZ 4011 set for the water coming back, unless another is drawn), the critical one taking at least the regulating valve's loss of STN 73 6655 7.2.1; the heater and check valve 3 kPa, the pump +10 %.": "Tučne: kritická slučka. Teplá voda 55 °C, ochladenie 5 K; izolované potrubie stráca 7 W/m v stúpačkách a 10 W/m v ležatom; cirkulácia najviac 0,5 m/s a 100 Pa/m; každá slučka končí regulačným ventilom (HERZ 4011 nastavený na vracajúcu sa vodu, ak nie je nakreslený iný), kritická preberá aspoň stratu regulačnej armatúry podľa STN 73 6655 čl. 7.2.1; ohrievač a spätný ventil 3 kPa, čerpadlo +10 %.",
  "Bold: the critical path. * the least size its hose systems join. At most 2.5 m/s, local losses +30 %, 200 kPa at the nozzle.": "Tučné: kritická vetva. * najmenšia DN pre hadicové zariadenie. Najviac 2,5 m/s, miestne straty +30 %, 200 kPa na prúdnici.",
  "Bold: the critical path. The root is the lowest free pipe end, where the supply comes in.": "Tučne: kritická vetva. Začiatok siete je najnižší voľný koniec rúry, kde vstupuje prípojka.",
  "Boolean kind": "Druh booleovskej operácie",
@@ -10318,5 +10318,13 @@
  "Cooking with heating, k_komb:": "Súbeh varenia a vykurovania, k_komb:",
  "0,5 shared distribution": "0,5 spoločné rozvody",
  "1,0 inside one flat": "1,0 vnútri jedného bytu",
- "k1 = 0,9·n^-0,6 cooking · k3 = 0,95·n^-0,32 boilers · water heaters, local heaters and industrial appliances whole": "k1 = 0,9·n^-0,6 varenie · k3 = 0,95·n^-0,32 kotly · ohrievače vody, lokálne a technologické spotrebiče celé"
+ "k1 = 0,9·n^-0,6 cooking · k3 = 0,95·n^-0,32 boilers · water heaters, local heaters and industrial appliances whole": "k1 = 0,9·n^-0,6 varenie · k3 = 0,95·n^-0,32 kotly · ohrievače vody, lokálne a technologické spotrebiče celé",
+ "Circulation valve": "Cirkulačný ventil",
+ "Loops without a regulating valve (STN 73 6655 5.5.5)": "Slučky bez regulačného ventilu (STN 73 6655 čl. 5.5.5)",
+ "Put in the circulation valves": "Osadiť cirkulačné ventily",
+ "Open kPa": "Otvorený kPa",
+ "not drawn": "nenakreslený",
+ "Branches with a manifold left unbalanced, balancing valves to put in": "Vetvy s nevyregulovaným rozdeľovačom, vyvažovacie ventily na osadenie",
+ "Put in the balancing valves": "Osadiť vyvažovacie ventily",
+ "Balancing valve": "Vyvažovací ventil"
 }

@@ -228,6 +228,7 @@ impl CreaBimApp {
         };
         let mut do_presets = false;
         let mut place_pump: Option<crate::pumpui::PumpRole> = None;
+        let mut place_valves = false;
         let presets: Vec<(ElementId, &'static str)> = match calc {
             NetCalc::Heat(Some(r), _) => r.presets.iter().map(|p| (p.valve, p.preset)).collect(),
             _ => vec![],
@@ -278,7 +279,9 @@ impl CreaBimApp {
                     NetCalc::Circ(None) => {
                         ui.label(t("Draw the hot water (TV) from the heater and the circulation (C) from the heater's circulation inlet, ending each loop by a hot water pipe, then calculate."));
                     }
-                    NetCalc::Circ(Some(r)) => circ_body(ui, model, r, &mut select, &mut place_pump),
+                    NetCalc::Circ(Some(r)) => {
+                        circ_body(ui, model, r, &mut select, &mut place_pump, &mut place_valves)
+                    }
                     NetCalc::Drain(r, _) => {
                         if let Some(ds) = drain_settings.as_mut() {
                             if drain_options(ui, ds) {
@@ -310,7 +313,7 @@ impl CreaBimApp {
                                 {
                                     do_presets = true;
                                 }
-                                heat_body(ui, model, r, &mut select, &mut place_pump)
+                                heat_body(ui, model, r, &mut select, &mut place_pump, &mut place_valves)
                             }
                         }
                     }
@@ -515,6 +518,56 @@ impl CreaBimApp {
             if let Some(tx) = write_presets(self.doc.model(), &presets) {
                 if let Err(e) = self.doc.commit(tx) {
                     self.status = e.to_string();
+                }
+            }
+            again = true;
+        }
+        if place_valves {
+            if let Some(NetCalc::Heat(Some(r), _)) = &self.net_calc {
+                let mut tx = creabim_core::Transaction::new("Balancing valves");
+                let mut first = None;
+                for p in &r.proposed {
+                    let mut v = creabim_core::mep::Valve::new(p.pipe, p.t, "vyvazovaci");
+                    v.product = Some(p.product.id.to_string());
+                    v.preset = Some(p.preset.to_string());
+                    v.flow_back = p.flow_back;
+                    let e = creabim_core::Element::new(
+                        t("Balancing valve"),
+                        creabim_core::ElementKind::Valve(v),
+                    );
+                    first.get_or_insert(e.id);
+                    tx = tx.insert(e);
+                }
+                if let Some(id) = first {
+                    match self.doc.commit(tx) {
+                        Ok(_) => self.selection.only(id),
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+            }
+            if let Some(NetCalc::Circ(Some(r))) = &self.net_calc {
+                let mut tx = creabim_core::Transaction::new("Circulation valves");
+                let mut first = None;
+                for l in &r.loops {
+                    let Some((pipe, at, back)) = l.place else {
+                        continue;
+                    };
+                    let mut v = creabim_core::mep::Valve::new(pipe, at, "vyvazovaci");
+                    v.product = Some(l.product.id.to_string());
+                    v.flow_back = back;
+                    v.flow_m3h = Some(l.flow_ls * 3.6);
+                    let e = creabim_core::Element::new(
+                        t("Circulation valve"),
+                        creabim_core::ElementKind::Valve(v),
+                    );
+                    first.get_or_insert(e.id);
+                    tx = tx.insert(e);
+                }
+                if let Some(id) = first {
+                    match self.doc.commit(tx) {
+                        Ok(_) => self.selection.only(id),
+                        Err(e) => self.status = e.to_string(),
+                    }
                 }
             }
             again = true;
@@ -932,6 +985,7 @@ fn heat_body(
     r: &heating::HeatResult,
     select: &mut Option<ElementId>,
     place: &mut Option<crate::pumpui::PumpRole>,
+    place_valves: &mut bool,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1099,6 +1153,49 @@ fn heat_body(
                 ui.end_row();
             }
         });
+    if !r.proposed.is_empty() {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            warn(
+                ui,
+                format!(
+                    "{}: {}",
+                    t("Branches with a manifold left unbalanced, balancing valves to put in"),
+                    r.proposed.len()
+                ),
+            );
+            if ui.button(t("Put in the balancing valves")).clicked() {
+                *place_valves = true;
+            }
+        });
+        egui::Grid::new("heat.proposed")
+            .striped(true)
+            .num_columns(6)
+            .show(ui, |ui| {
+                for h in [
+                    "Valve",
+                    "DN",
+                    "Q m³/h",
+                    "Δp target kPa",
+                    "Presetting",
+                    "Δp kPa",
+                ] {
+                    ui.strong(t(h));
+                }
+                ui.end_row();
+                for p in &r.proposed {
+                    if ui.link(p.product.name).on_hover_text(p.code).clicked() {
+                        *select = Some(p.pipe);
+                    }
+                    ui.label(p.dn.to_string());
+                    ui.label(num(p.flow_m3h, 3));
+                    ui.label(num(p.target_kpa, 1));
+                    ui.label(format!("{} (kv {})", p.preset, num(p.kv, 3)));
+                    ui.label(num(p.dp_kpa, 1));
+                    ui.end_row();
+                }
+            });
+    }
     if !r.presets.is_empty() {
         ui.add_space(6.0);
         ui.strong(t("Valve presettings (HERZ)"));
@@ -1385,6 +1482,7 @@ fn circ_body(
     r: &circulation::CircResult,
     select: &mut Option<ElementId>,
     place: &mut Option<crate::pumpui::PumpRole>,
+    place_valves: &mut bool,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1460,9 +1558,24 @@ fn circ_body(
         );
     }
     let name_of = |id: ElementId| model.get(id).map_or(String::new(), |e| e.name.clone());
+    let missing = r.loops.iter().filter(|l| l.place.is_some()).count();
+    if missing > 0 {
+        ui.horizontal_wrapped(|ui| {
+            warn(
+                ui,
+                format!(
+                    "{}: {missing}",
+                    t("Loops without a regulating valve (STN 73 6655 5.5.5)")
+                ),
+            );
+            if ui.button(t("Put in the circulation valves")).clicked() {
+                *place_valves = true;
+            }
+        });
+    }
     egui::Grid::new("circ.loops")
         .striped(true)
-        .num_columns(6)
+        .num_columns(8)
         .show(ui, |ui| {
             for h in [
                 "Loop",
@@ -1471,6 +1584,8 @@ fn circ_body(
                 "Circulation kPa",
                 "Valve Δp kPa",
                 "kv",
+                "Valve",
+                "Open kPa",
             ] {
                 ui.strong(t(h));
             }
@@ -1490,6 +1605,21 @@ fn circ_body(
                 ui.label(num(l.circ_pa / 1000.0, 2));
                 ui.label(num(l.valve_kpa, 1));
                 ui.label(num(l.kv, 3));
+                let name = l.product.name.to_string();
+                match l.valve {
+                    Some(id) => {
+                        if ui.link(name).clicked() {
+                            *select = Some(id);
+                        }
+                    }
+                    None => {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("{} ({})", name, t("not drawn")),
+                        );
+                    }
+                }
+                ui.label(num(l.open_kpa, 2));
                 ui.end_row();
             }
         });
@@ -1520,7 +1650,7 @@ fn circ_body(
             }
         });
     ui.add_space(6.0);
-    ui.weak(t("Bold: the critical loop. Hot water at 55 °C cooling 5 K; insulated pipes lose 7 W/m in risers and 10 W/m along; the circulation at most 0.5 m/s and 100 Pa/m; each loop's balancing valve (HERZ STRÖMAX 4117 MW) takes at least 5 kPa; the heater and check valve 3 kPa, the pump +10 %."));
+    ui.weak(t("Bold: the critical loop. Hot water at 55 °C cooling 5 K; insulated pipes lose 7 W/m in risers and 10 W/m along; the circulation at most 0.5 m/s and 100 Pa/m; each loop ends with its regulating valve (HERZ 4011 set for the water coming back, unless another is drawn), the critical one taking at least the regulating valve's loss of STN 73 6655 7.2.1; the heater and check valve 3 kPa, the pump +10 %."));
     ui.weak("STN EN 806-2 · STN 06 0320");
 }
 

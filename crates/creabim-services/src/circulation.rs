@@ -6,9 +6,13 @@
 //! circulation pipe ending by a hot water pipe) takes what its branch
 //! needs; the circulation is sized for 0.5 m/s and 100 Pa/m, the worst
 //! loop and a balancing valve's least loss set the pump, and every other
-//! loop's balancing valve takes up the difference.
+//! loop's balancing valve takes up the difference. Each loop's end gets
+//! its regulating valve (STN 73 6655 5.5.5): the one drawn there, else a
+//! HERZ 4011 circulation controller set for the water coming back, which
+//! the window puts in.
 
 use crate::fluid::Fluid;
+use crate::herzvalves::{self, HerzValve};
 use crate::hydraulics;
 use crate::tree::{self, Tree};
 use creabim_core::fixture::ConnKind;
@@ -84,6 +88,15 @@ pub struct LoopResult {
     pub valve_kpa: f64,
     pub kv: f64,
     pub critical: bool,
+    /// Its regulating valve: the one drawn on the loop's own pipes, if
+    /// any, and its product (HERZ 4011 for the water coming back unless
+    /// another is chosen); what it loses wide open at the loop's flow, kPa.
+    pub valve: Option<ElementId>,
+    pub product: &'static HerzValve,
+    pub open_kpa: f64,
+    /// Where a valve goes when none is drawn: the pipe, the place along
+    /// it, and whether the water runs against the pipe's direction.
+    pub place: Option<(ElementId, f64, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,7 +138,76 @@ pub struct CircResult {
 pub fn run(model: &Model, s: &CircSettings) -> Option<CircResult> {
     let tv = tree::build_objects(model, "TV", ConnKind::TV, true)?;
     let ci = tree::build_objects(model, "C", ConnKind::C, true)?;
-    Some(calc(&tv, &ci, s))
+    let valves: Vec<Drawn> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            creabim_core::ElementKind::Valve(v) if v.kind == "vyvazovaci" => Some(Drawn {
+                pipe: v.pipe,
+                id: e.id,
+                product: v.product.as_deref().and_then(herzvalves::by_id),
+            }),
+            _ => None,
+        })
+        .collect();
+    let mut out = calc(&tv, &ci, s, &valves);
+    for l in out.loops.iter_mut().filter(|l| l.valve.is_none()) {
+        l.place = ci
+            .stretches
+            .iter()
+            .position(|st| st.id == l.circ_pipe)
+            .and_then(|e| place_at(model, &ci, e));
+    }
+    Some(out)
+}
+
+/// A regulating valve drawn on a circulation pipe.
+struct Drawn {
+    pipe: ElementId,
+    id: ElementId,
+    product: Option<&'static HerzValve>,
+}
+
+/// The stretches of a loop that are its own: from its end back to where
+/// it joins another loop.
+fn own_way(t: &Tree, kids: &[Vec<usize>], e: usize) -> Vec<usize> {
+    let mut v = vec![e];
+    let mut at = e;
+    while let Some(p) = t.stretches[at].parent {
+        if kids[p].len() > 1 {
+            break;
+        }
+        v.push(p);
+        at = p;
+    }
+    v
+}
+
+/// Where a loop's valve goes: on the last flat piece of its own pipe
+/// before its end, 0,3 m back from the end; on a loop that is only a
+/// riser, 0,3 m up from its foot.
+fn place_at(model: &Model, ci: &Tree, e: usize) -> Option<(ElementId, f64, bool)> {
+    let kids = ci.children();
+    let way = own_way(ci, &kids, e);
+    let flat = way
+        .iter()
+        .copied()
+        .find(|&i| !ci.stretches[i].is_vertical() && ci.stretches[i].length() > 0.12);
+    let s = &ci.stretches[flat.unwrap_or(e)];
+    let d = 0.3_f64.min(s.length() * 0.5);
+    let dir = (s.b - s.a).normalize_or_zero();
+    // a loop that is only a riser: at its foot
+    let at = if flat.is_some() {
+        s.b - dir * d
+    } else {
+        s.a + dir * d
+    };
+    let p = &s.pipe;
+    let z = DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
+    let (a, b) = (p.start + z, p.end + z);
+    let ab = b - a;
+    let t = ((at - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    // the circulation runs back towards the heater, the tree's root
+    Some((s.id, t, (s.a - s.b).dot(ab) < 0.0))
 }
 
 /// The heat a pipe of hot water at `water_c` loses to air at `air_c`,
@@ -170,7 +252,7 @@ fn way(t: &Tree, i: usize) -> Vec<usize> {
     v
 }
 
-fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
+fn calc(tv: &Tree, ci: &Tree, s: &CircSettings, drawn: &[Drawn]) -> CircResult {
     let fluid = Fluid::water(s.hot_c);
     let mut out = CircResult {
         unreached: ci.unreached.len(),
@@ -384,10 +466,30 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
     let crit = (0..ends.len())
         .max_by(|&a, &b| (totals[a].0 + totals[a].1).total_cmp(&(totals[b].0 + totals[b].1)))
         .unwrap_or(0);
-    let top = totals[crit].0 + totals[crit].1 + s.valve_min_kpa * 1000.0;
+    // each loop's valve: the one drawn on its own pipes, else HERZ 4011
+    let default = herzvalves::circulation_valve(s.hot_c - s.dt);
+    let valves: Vec<(Option<ElementId>, &'static HerzValve, f64)> = ends
+        .iter()
+        .enumerate()
+        .map(|(j, &(e, _))| {
+            let way = own_way(ci, &ckids, e);
+            let found = drawn
+                .iter()
+                .find(|v| way.iter().any(|&i| ci.stretches[i].id == v.pipe));
+            let product = found.and_then(|v| v.product).unwrap_or(default);
+            let st = &ci.stretches[e];
+            let dn = herzvalves::dn_for(st.pipe.outer_mm, st.pipe.inner_mm);
+            let open = herzvalves::dp_kpa(loop_q[j] * 3.6, product.size_for(dn).kvs);
+            (found.map(|v| v.id), product, open)
+        })
+        .collect();
+    // the critical loop's valve takes at least the regulating valve's
+    // loss of STN 73 6655 7.2.1, more if it loses more wide open
+    let top = totals[crit].0 + totals[crit].1 + s.valve_min_kpa.max(valves[crit].2) * 1000.0;
     for (j, &(e, k)) in ends.iter().enumerate() {
         let valve = (top - totals[j].0 - totals[j].1) / 1000.0;
         let qh = loop_q[j] * 3.6;
+        let (valve_id, product, open_kpa) = valves[j];
         out.loops.push(LoopResult {
             circ_pipe: ci.stretches[e].id,
             hot_pipe: tv.stretches[k].id,
@@ -401,6 +503,10 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
                 0.0
             },
             critical: j == crit,
+            valve: valve_id,
+            product,
+            open_kpa,
+            place: None,
         });
     }
     out.pump_kpa = (top / 1000.0 + s.heater_kpa) * (1.0 + s.reserve_pct / 100.0);
@@ -508,6 +614,37 @@ mod tests {
         assert!((b.valve_kpa - s.valve_min_kpa).abs() < 1e-9 && a.valve_kpa > b.valve_kpa);
         assert!(r.pipes.iter().all(|p| !p.too_fast));
         assert!(r.pump_kpa > s.valve_min_kpa + s.heater_kpa);
+        // no valve drawn: HERZ 4011 52/70 for water back at 50 °C, put
+        // at the foot of the far riser, on the last flat piece of its own
+        // way, 0,3 m before it, the water running against the pipe
+        assert!(a.valve.is_none() && a.product.id == "HZ-4011-52");
+        let (pipe, t, back) = b.place.unwrap();
+        let Some(ElementKind::Pipe(p)) = doc.model().get(pipe).map(|e| &e.kind) else {
+            panic!("a pipe");
+        };
+        assert_eq!((p.start.x, p.end.x), (4.0, 10.0));
+        assert!((t - 5.7 / 6.0).abs() < 1e-9 && back, "{t} {back}");
+        // the near riser's own way is only the riser: 0,3 m up its foot
+        let (pipe, t, _) = a.place.unwrap();
+        assert!(pipe == near_id && (t - 0.3 / 5.6).abs() < 1e-9, "{t}");
+        // a valve drawn on the far loop is its own, its product kept
+        let mut v = creabim_core::mep::Valve::new(far_id, 0.5, "vyvazovaci");
+        v.product = Some("HZ-4011-58".into());
+        let vid = doc
+            .commit(Transaction::new("v").insert(Element::new("CV", ElementKind::Valve(v))))
+            .map(|_| ())
+            .ok();
+        assert!(vid.is_some());
+        let r = run(doc.model(), &s).unwrap();
+        let b = r.loops.iter().find(|l| l.circ_pipe == far_id).unwrap();
+        assert!(b.valve.is_some() && b.place.is_none() && b.product.id == "HZ-4011-58");
+        let a = r.loops.iter().find(|l| l.circ_pipe == near_id).unwrap();
+        assert!(a.valve.is_none() && a.place.is_some());
+        // wide open: (Q / 0,45)² · 100 kPa
+        let q = b.flow_ls * 3.6;
+        assert!((b.open_kpa - (q / 0.45).powi(2) * 100.0).abs() < 1e-12);
+        assert_eq!(herzvalves::circulation_valve(55.0).id, "HZ-4011-55");
+        assert_eq!(herzvalves::circulation_valve(62.0).id, "HZ-4011-58");
     }
 
     #[test]
