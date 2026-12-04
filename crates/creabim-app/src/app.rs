@@ -7513,7 +7513,8 @@ impl CreaBimApp {
         let label = match (self.view(view), sheets::sheet_of(self.doc.model(), view)) {
             (Some(v), _) => format!("{name}  ·  1:{:.0}", v.scale),
             (_, Some(s)) => format!(
-                "Sheet {} {name}  ·  {}",
+                "{} {} {name}  ·  {}",
+                crate::i18n::t("Sheet"),
                 s.number,
                 s.size_name().map(str::to_string).unwrap_or_else(|| format!(
                     "{} × {} cm",
