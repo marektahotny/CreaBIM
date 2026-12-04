@@ -4228,7 +4228,7 @@ mod tests {
             width: 0.25,
             depth: 0.25,
         };
-        let mut c = creabim_core::Column::new(found, DVec2::new(-3.0, -3.0), rect.clone());
+        let mut c = creabim_core::Column::new(found, DVec2::new(-3.0, -3.0), rect);
         c.base_offset = 0.6;
         let core = creabim_core::Element::new("C", ElementKind::Column(c.clone()));
         let cid = core.id;
