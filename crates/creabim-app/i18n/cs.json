@@ -9905,5 +9905,21 @@
  "Places for vehicles": "Počet stání",
  "Asked:": "Požadavek:",
  "In the model:": "V modelu:",
- "Building work": "Stavba"
+ "Building work": "Stavba",
+  "No circulation pipe to put the pump on: draw the circulation (C) back to the heater.": "Není cirkulační potrubí, na které osadit čerpadlo: nakreslete cirkulaci (C) zpět k ohřívači.",
+  "Proposed pump": "Navržené čerpadlo",
+  "No pump in the catalogue carries this duty point: lower the losses (larger circulation pipes) or split the loops.": "Žádné čerpadlo z katalogu nevyhovuje pracovnímu bodu: snižte ztráty (větší cirkulační potrubí) nebo rozdělte okruhy.",
+  "Update the pump in the model": "Aktualizovat čerpadlo v modelu",
+  "Place the pump": "Osadit čerpadlo",
+  "On the circulation (C) where it comes back to the heater, its symbol OČ and its label in the water plans": "Na cirkulaci (C) při jejím návratu do ohřívače, se značkou OČ a popisem ve výkresech vodovodu",
+  "Show the pump": "Ukázat čerpadlo",
+  "Circulation pumps of the catalogue": "Cirkulační čerpadla z katalogu",
+  "Pump": "Čerpadlo",
+  "Order no.": "Obj. číslo",
+  "P1 W": "P1 W",
+  "H at Qc m": "H při Qc m",
+  "Fits": "Vyhovuje",
+  "The head at Qc on the straight line from the pump's highest head to its largest flow, as the makers print them (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); the curve itself runs above it.": "Dopravní výška při Qc na přímce od nejvyšší dopravní výšky po největší průtok podle údajů výrobců (Grundfos COMFORT PM 1,2 m / 0,7 m³/h, Wilo Star-Z NOVA 1,0 m / 0,4 m³/h); skutečná křivka leží nad ní.",
+  "Duty point": "Pracovní bod",
+  "Reverse the flow": "Obrátit směr proudění"
 }

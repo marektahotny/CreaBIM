@@ -748,6 +748,19 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcValve", "REGULATING"),
         "",
     ),
+    // a circulation pump on the hot water's circulation (George
+    // 2026-12-04): "Oběhové čerpadlo OČ" of the office's sheet
+    // znaceni_armatur.pdf; its head is the calculation's, so it adds no
+    // loss to the pipes
+    nocalc(vk(
+        "cerpadlo",
+        "Cirkulačné čerpadlo TV",
+        None,
+        None,
+        &[M::Water],
+        ("IfcPump", "CIRCULATOR"),
+        "STN 73 6655, STN EN 806-2",
+    )),
     vk(
         "termostaticky",
         "Termostatický ventil (vykurovacie teleso)",
@@ -1068,6 +1081,13 @@ pub struct Valve {
     /// 2026-11-25); see [`settle_under_ceiling`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub under_ceiling: bool,
+    /// The water runs through it from its pipe's end to its start (a
+    /// pump's arrow).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flow_back: bool,
+    /// A pump's head at its duty point, m (its flow in `flow_m3h`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_m: Option<f64>,
 }
 
 /// A hose system of a fire main (STN EN 671-1, STN EN 671-2, STN 92 0400).
@@ -1125,6 +1145,8 @@ impl Valve {
             preset: None,
             mark: None,
             under_ceiling: false,
+            flow_back: false,
+            head_m: None,
         }
     }
 
@@ -1390,7 +1412,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 34);
+        assert_eq!(VALVE_KINDS.len(), 35);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();

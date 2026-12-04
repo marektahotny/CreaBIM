@@ -337,6 +337,12 @@ pub fn circulation(r: &circulation::CircResult) -> ResultSet {
             V::num(key::FLOW, "Cirkulačný prietok", r.flow_ls, Unit::Ls),
             V::num("heat_loss", "Tepelná strata rozvodov", r.loss_w, Unit::W),
             V::num("pump", "Dopravná výška čerpadla", r.pump_kpa, Unit::KPa),
+            V::text(
+                "pump_product",
+                "Cirkulačné čerpadlo",
+                r.pump
+                    .map_or_else(|| "nevyhovuje žiadne".to_string(), |p| p.full_name()),
+            ),
         ],
     );
     for p in &r.pipes {

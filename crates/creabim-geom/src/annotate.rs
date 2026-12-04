@@ -729,6 +729,26 @@ fn radiator_text(model: &Model, e: &creabim_core::Element) -> Option<String> {
     Some(rows.join("\n"))
 }
 
+/// A circulation pump's label: "OČ – Grundfos COMFORT 15-14 BX PM" over
+/// "Q = 30 l/h, H = 1,07 m"; the letters are those of the office's sheet
+/// of valve symbols (znaceni_armatur.pdf: Oběhové čerpadlo OČ).
+pub fn pump_text(v: &creabim_core::mep::Valve) -> String {
+    let name = v
+        .product
+        .as_deref()
+        .and_then(creabim_services::circpump::by_id)
+        .map_or_else(|| "Cirkulačné čerpadlo".to_string(), |p| p.full_name());
+    let mut s = format!("OČ – {name}");
+    if let (Some(q), Some(h)) = (v.flow_m3h, v.head_m) {
+        s.push_str(&format!(
+            "\nQ = {:.0} l/h, H = {} m",
+            q * 1000.0,
+            format!("{h:.2}").replace('.', ",")
+        ));
+    }
+    s
+}
+
 pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
     let Some(e) = model.get(id) else {
         return (String::new(), false);
@@ -753,6 +773,13 @@ pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
     if matches!(e.kind, ElementKind::Beam(_)) {
         if let Some(m) = crate::structural::beam_mark(model, id) {
             return (m, true);
+        }
+    }
+    // a circulation pump: its letters, its make and its duty point
+    // (George 2026-12-04)
+    if let ElementKind::Valve(v) = &e.kind {
+        if v.kind == "cerpadlo" {
+            return (pump_text(v), false);
         }
     }
     // a mark, typed or numbered by the project's rules, is what it reads
