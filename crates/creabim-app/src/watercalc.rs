@@ -122,6 +122,39 @@ fn water_results(
             ],
         );
     }
+    let w = waterdemand::sewage(&all);
+    if w.qp > 0.0 {
+        use creabim_core::results::{CalcValue as V, Unit};
+        set.put_system(
+            "",
+            vec![
+                V::num(
+                    "sewage_q24",
+                    "Množstvo splaškových vôd Q24 [m³/deň]",
+                    w.qp / 1000.0,
+                    Unit::M3,
+                ),
+                V::num(
+                    "sewage_qd",
+                    "Maximálne denné množstvo splaškových vôd Qd [m³/deň]",
+                    w.qm / 1000.0,
+                    Unit::M3,
+                ),
+                V::num(
+                    "sewage_qh",
+                    "Maximálne hodinové množstvo splaškových vôd Qh",
+                    w.qh / 3600.0,
+                    Unit::Ls,
+                ),
+                V::num(
+                    "sewage_qr",
+                    "Ročné množstvo splaškových vôd [m³/rok]",
+                    w.qr_m3,
+                    Unit::M3,
+                ),
+            ],
+        );
+    }
     set
 }
 
@@ -928,6 +961,25 @@ fn demand_section(
         ))
         .strong(),
     );
+    let waste = waterdemand::sewage(&all);
+    if waste.qp > 0.0 {
+        ui.label(
+            egui::RichText::new(format!(
+                "{}: Q24 = {} m³/{}, Qd = {} m³/{}, Qh = {} m³/h = {} l/s, Qr = {} m³/{}",
+                t("Domestic waste water"),
+                num(waste.qp / 1000.0, 3),
+                t("day"),
+                num(waste.qm / 1000.0, 3),
+                t("day"),
+                num(waste.qh / 1000.0, 3),
+                num(waste.qh / 3600.0, 3),
+                num(waste.qr_m3, 1),
+                t("year"),
+            ))
+            .strong(),
+        );
+        ui.label(egui::RichText::new(t("Waste water = the water demand without the animals' water and the watering (Príloha č. 3 III): common practice, vyhl. 684/2006 has no rule for it (§ 3 ods. 17: the inflow to a treatment plant is measured). The sewer pipes are sized by STN EN 12056-2.")).weak());
+    }
     if total.wash_ls > 0.0 {
         ui.label(
             t("Washing and showering of the employees (D.3): {p} % of the shift's water in {m} min at its end, q = {q} l/s.")
@@ -1119,6 +1171,21 @@ fn report_text(groups: &[String], inputs: &ServiceInputs, v: &waterdemand::Value
         num(total.qr_m3, 1),
         t("year")
     ));
+    let waste = waterdemand::sewage(&all);
+    if waste.qp > 0.0 {
+        out.push_str(&format!(
+            "\n{}: Q24 = {} m³/{}, Qd = {} m³/{}, Qh = {} m³/h = {} l/s, Qr = {} m³/{}\n",
+            t("Domestic waste water (equal to the water demand without watering and animals)"),
+            num(waste.qp / 1000.0, 3),
+            t("day"),
+            num(waste.qm / 1000.0, 3),
+            t("day"),
+            num(waste.qh / 1000.0, 3),
+            num(waste.qh / 3600.0, 3),
+            num(waste.qr_m3, 1),
+            t("year")
+        ));
+    }
     if total.wash_ls > 0.0 {
         out.push_str(&t("Washing and showering of the employees (D.3): {p} % of the shift's water in {m} min at its end, q = {q} l/s.")
             .replace("{p}", &num(v.wash_pct, 0))
