@@ -7104,6 +7104,24 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
                 r.proj = (pen / w.projection.max(1e-6)) as f32;
             }
         }
+        // what sits on a pipe in the pipe's colour (George 2026-12-04)
+        for e in model.iter() {
+            let ElementKind::Valve(x) = &e.kind else {
+                continue;
+            };
+            let Some(p) = x.host(model) else {
+                continue;
+            };
+            let r = out.entry(e.id).or_default();
+            if r.colour.is_none() {
+                let [a, b, d] = creabim_geom::mep::color_in(model, x.pipe, p);
+                r.colour = Some(Color32::from_rgb(
+                    (a * 255.0) as u8,
+                    (b * 255.0) as u8,
+                    (d * 255.0) as u8,
+                ));
+            }
+        }
         // a trade's own equipment in the medium pen, other objects very
         // thin (George 2026-11-22), as on paper
         if !v.coordination {

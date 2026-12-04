@@ -5,7 +5,7 @@
 use crate::mesh::TriMesh;
 use crate::plan::{Pen, PlanItem};
 use creabim_core::mep::{Pipe, Valve};
-use creabim_core::{Element, Model};
+use creabim_core::{Element, ElementKind, Model};
 use glam::{DVec2, DVec3};
 
 /// A symbol's strokes, solid parts, circles and letters.
@@ -57,6 +57,18 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
         "spatna" => {
             bow(&mut out);
             out.fills.push(vec![p(-h, w), p(-h, -w), p(0.0, 0.0)]);
+        }
+        // a shut-off with a check valve and a drain (KFR, the meter's
+        // outlet valve of TP BVS 07/2025 Príloha č. 1): the check valve
+        // and the drain's stem with its bar ("s vypouštěním" of the
+        // office's sheet znaceni_armatur.pdf)
+        "kfr" => {
+            bow(&mut out);
+            out.fills.push(vec![p(-h, w), p(-h, -w), p(0.0, 0.0)]);
+            out.segs.extend([
+                [p(0.0, 0.0), p(0.0, -w * 1.5)],
+                [p(-h * 0.4, -w * 1.1), p(h * 0.4, -w * 1.1)],
+            ]);
         }
         "filter" => {
             diamond(&mut out);
@@ -273,7 +285,7 @@ pub fn symbol_half(pipe: &Pipe) -> f64 {
 }
 
 /// The way `pipe` runs in plan; east for a riser.
-fn along(pipe: &Pipe) -> DVec2 {
+pub fn along(pipe: &Pipe) -> DVec2 {
     (pipe.end - pipe.start)
         .truncate()
         .try_normalize()
@@ -285,7 +297,7 @@ pub fn valve_plan(model: &Model, e: &Element, v: &Valve) -> Vec<PlanItem> {
     let Some(pipe) = v.host(model) else {
         return vec![];
     };
-    valve_plan_sized(model, e, v, symbol_half(pipe))
+    valve_plan_sized(model, e, v, symbol_half(pipe), None, true)
 }
 
 /// A valve as it is in space, seen from above: its body, a piece of its
@@ -335,8 +347,19 @@ pub fn valve_plan_spatial(model: &Model, e: &Element, v: &Valve) -> Vec<PlanItem
 }
 
 /// The valve's symbol with half its length `h`, metres: a scheme draws
-/// it the same size on paper at every scale.
-pub fn valve_plan_sized(model: &Model, e: &Element, v: &Valve, h: f64) -> Vec<PlanItem> {
+/// it the same size on paper at every scale. `rgb` is its pipe's colour
+/// for its solid parts and letters (its lines take it from the view's
+/// looks), none the view's ink; `ground` lays an opaque patch the size
+/// of the symbol under it, so the pipe's own line does not run through
+/// it (George 2026-12-04: switchable per view).
+pub fn valve_plan_sized(
+    model: &Model,
+    e: &Element,
+    v: &Valve,
+    h: f64,
+    rgb: Option<[f32; 3]>,
+    ground: bool,
+) -> Vec<PlanItem> {
     let Some(pipe) = v.host(model) else {
         return vec![];
     };
@@ -346,23 +369,68 @@ pub fn valve_plan_sized(model: &Model, e: &Element, v: &Valve, h: f64) -> Vec<Pl
     } else {
         along(pipe)
     };
-    let s = symbol(&v.kind, c, u, h);
+    // (a 3 mm symbol: as on a 1:50 scheme)
+    symbol_items(
+        e.id,
+        &v.kind,
+        c,
+        u,
+        h,
+        rgb,
+        ground && pipe.section_m().0 < h * 1.4,
+        h / 1.5,
+    )
+}
+
+/// The items of the symbol of `kind` at `c` along `u`, half as long as
+/// `h`: its lines (coloured by the view's looks of `id`), its solid parts
+/// and letters in `rgb` (none black, the view's ink), over an opaque
+/// patch its size when `ground`.
+pub fn symbol_items(
+    id: creabim_core::ElementId,
+    kind: &str,
+    c: DVec2,
+    u: DVec2,
+    h: f64,
+    rgb: Option<[f32; 3]>,
+    ground: bool,
+    mm: f64,
+) -> Vec<PlanItem> {
+    let s = symbol(kind, c, u, h);
     let mut items = vec![];
-    // the pipe's own lines don't run through the symbol
-    let (w, _) = pipe.section_m();
-    if w < h * 1.4 {
-        let r = h * 1.35;
+    // the pipe's own lines don't run through the symbol: a patch just
+    // the symbol's size, so the pipes beside it stay seen
+    if ground {
+        let mut pts: Vec<DVec2> = s.segs.iter().flatten().copied().collect();
+        pts.extend(s.fills.iter().flatten().copied());
+        for (o, r) in &s.circles {
+            pts.extend([*o - DVec2::splat(*r), *o + DVec2::splat(*r)]);
+        }
+        let n = u.perp();
+        let (mut a0, mut a1, mut b0, mut b1) = (-h, h, -h * 0.7, h * 0.7);
+        for q in pts {
+            let (x, y) = ((q - c).dot(u), (q - c).dot(n));
+            a0 = a0.min(x);
+            a1 = a1.max(x);
+            b0 = b0.min(y);
+            b1 = b1.max(y);
+        }
+        let pad = h * 0.1;
+        let corner = |x: f64, y: f64| c + u * x + n * y;
         items.push(PlanItem::Shade {
-            id: e.id,
-            points: (0..12)
-                .map(|i| c + DVec2::from_angle(i as f64 / 12.0 * std::f64::consts::TAU) * r)
-                .collect(),
+            id,
+            points: vec![
+                corner(a0 - pad, b0 - pad),
+                corner(a1 + pad, b0 - pad),
+                corner(a1 + pad, b1 + pad),
+                corner(a0 - pad, b1 + pad),
+            ],
             rgb: [1.0, 1.0, 1.0],
         });
     }
     for [a, b] in s.segs {
         items.push(PlanItem::Line {
-            id: e.id,
+            id,
             pen: Pen::Symbol,
             a,
             b,
@@ -370,7 +438,7 @@ pub fn valve_plan_sized(model: &Model, e: &Element, v: &Valve, h: f64) -> Vec<Pl
     }
     for (center, radius) in s.circles {
         items.push(PlanItem::Arc {
-            id: e.id,
+            id,
             pen: Pen::Symbol,
             center,
             radius,
@@ -380,24 +448,154 @@ pub fn valve_plan_sized(model: &Model, e: &Element, v: &Valve, h: f64) -> Vec<Pl
     }
     for points in s.fills {
         items.push(PlanItem::Shade {
-            id: e.id,
+            id,
             points,
-            rgb: [0.0, 0.0, 0.0],
+            rgb: rgb.unwrap_or([0.0, 0.0, 0.0]),
         });
     }
     if let Some(text) = s.text {
+        // the letters grow with the symbol: 1.8 mm tall to a symbol 5 mm
+        // long on paper
+        let k = h / mm.max(1e-9) / 2.5;
         items.push(PlanItem::Text {
-            id: e.id,
+            id,
             at: c,
             text: text.to_string(),
-            size: if text.len() > 2 { 1.2 } else { 1.8 },
+            size: if text.len() > 2 { 1.2 } else { 1.8 } * k,
             align: crate::paper::Anchor::Middle,
-            mm: 1.0,
-            rgb: None,
+            mm,
+            rgb,
             bold: true,
         });
     }
     items
+}
+
+/// The valves of a services scheme, each its symbol half as long as `h`
+/// in its pipe's colour (its trade's in a coordination drawing), set
+/// apart where they would cover each other (George 2026-12-04): one on a
+/// pipe in the plan slides along it; one on a riser (seen as a point:
+/// all its valves at one place, and the risers side by side in a wall)
+/// goes beside it, with a thin line back to it. `mm`: metres a paper
+/// millimetre.
+pub fn scheme_symbols(
+    model: &Model,
+    valves: &[&Element],
+    h: f64,
+    mm: f64,
+    coordination: bool,
+    ground: bool,
+) -> Vec<PlanItem> {
+    struct One<'a> {
+        e: &'a Element,
+        kind: &'a str,
+        at: DVec2,
+        u: DVec2,
+        riser: bool,
+        /// The pipe's ends in plan.
+        ends: (DVec2, DVec2),
+        rgb: [f32; 3],
+        ground: bool,
+        z: f64,
+    }
+    let mut all: Vec<One> = valves
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Valve(v) = &e.kind else {
+                return None;
+            };
+            let pipe = v.host(model)?;
+            let ends = (pipe.start.truncate(), pipe.end.truncate());
+            let riser = ends.0.distance(ends.1) < 1e-3;
+            let u = if v.flow_back {
+                -along(pipe)
+            } else {
+                along(pipe)
+            };
+            let rgb = if coordination {
+                creabim_core::viewmodes::Trade::of_system(pipe.kind()).colour()
+            } else {
+                crate::mep::color_in(model, v.pipe, pipe)
+            };
+            Some(One {
+                e,
+                kind: v.kind.as_str(),
+                at: v.at(pipe).truncate(),
+                u,
+                riser,
+                ends,
+                rgb,
+                ground: ground && pipe.section_m().0 < h * 1.4,
+                z: v.at(pipe).z,
+            })
+        })
+        .collect();
+    // the ones on pipes seen in plan keep their places first; on a riser
+    // the lowest first
+    all.sort_by(|a, b| a.riser.cmp(&b.riser).then(a.z.total_cmp(&b.z)));
+    let gap = 2.3 * h;
+    let mut placed: Vec<DVec2> = vec![];
+    let free = |placed: &[DVec2], c: DVec2| placed.iter().all(|p| p.distance(c) >= gap);
+    let mut out = vec![];
+    for o in &all {
+        let step = 2.4 * h;
+        let mut c = o.at;
+        if !free(&placed, c) {
+            let cands: Vec<DVec2> = if o.riser {
+                // round the riser, ring by ring
+                let dirs = [
+                    DVec2::X,
+                    -DVec2::X,
+                    DVec2::Y,
+                    -DVec2::Y,
+                    DVec2::new(1.0, 1.0).normalize(),
+                    DVec2::new(-1.0, 1.0).normalize(),
+                    DVec2::new(1.0, -1.0).normalize(),
+                    DVec2::new(-1.0, -1.0).normalize(),
+                ];
+                (1..=6)
+                    .flat_map(|k| dirs.iter().map(move |d| o.at + *d * step * k as f64))
+                    .collect()
+            } else {
+                // along its pipe, as long as it stays on it
+                let (a, b) = o.ends;
+                let len = a.distance(b);
+                (1..=6)
+                    .flat_map(|k| [k as f64, -(k as f64)])
+                    .map(|k| o.at + o.u * step * k)
+                    .filter(|q| {
+                        let t = (*q - a).dot(b - a) / (len * len).max(1e-12);
+                        t * len > h && (1.0 - t) * len > h
+                    })
+                    .collect()
+            };
+            if let Some(q) = cands.into_iter().find(|q| free(&placed, *q)) {
+                c = q;
+            }
+        }
+        placed.push(c);
+        if o.riser && c.distance(o.at) > 1e-9 {
+            // a thin line from the riser to the symbol
+            let d = (c - o.at).normalize();
+            out.push(PlanItem::Line {
+                id: o.e.id,
+                pen: Pen::Symbol,
+                a: o.at,
+                b: c - d * h * 0.75,
+            });
+        }
+        out.extend(symbol_items(
+            o.e.id,
+            o.kind,
+            c,
+            o.u,
+            h,
+            Some(o.rgb),
+            o.ground,
+            mm,
+        ));
+    }
+    out
 }
 
 /// A valve's body in 3D: a thicker piece of its pipe with a ball in the
