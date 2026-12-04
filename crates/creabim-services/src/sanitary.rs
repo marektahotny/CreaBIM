@@ -576,7 +576,8 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             fitting_warn: (stack && count[big] > 1)
                 .then(|| fitting_warning(s.fitting(), q[big], max_dn[big]))
                 .flatten(),
-            negative_pa: (stack && q[big] > 0.0)
+            // a fixture's own drop is no stack
+            negative_pa: (stack && count[big] > 1 && q[big] > 0.0)
                 .then(|| negative(big, &mut chain))
                 .flatten(),
             noise_db: stack.then(|| stack_noise(&node.material, q[big])).flatten(),
