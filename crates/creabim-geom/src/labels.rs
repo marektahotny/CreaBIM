@@ -110,7 +110,7 @@ pub fn movable(model: &Model, view: ElementId) -> bool {
         model.get(view).map(|e| &e.kind),
         Some(ElementKind::View(v)) if matches!(
             v.kind,
-            ViewKind::Schedule { category: C::WaterAxonometry | C::DrainSections, .. }
+            ViewKind::Schedule { category: C::WaterAxonometry | C::DrainSections | C::HeatingScheme, .. }
         )
     )
 }

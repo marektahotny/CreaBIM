@@ -179,6 +179,7 @@ pub fn view_table(model: &Model, view: ElementId) -> Option<Schedule> {
                 | ScheduleCategory::FlashingTable
                 | ScheduleCategory::DrainSections
                 | ScheduleCategory::WaterAxonometry
+                | ScheduleCategory::HeatingScheme
                 | ScheduleCategory::FloorBuildUps
         )
     {
@@ -351,6 +352,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     }
     if category == ScheduleCategory::WaterAxonometry {
         return crate::wateraxo::schedule(model);
+    }
+    if category == ScheduleCategory::HeatingScheme {
+        return crate::heatscheme::schedule(model);
     }
     if category == ScheduleCategory::VentilationHrv {
         return crate::tradelists::recuperation(model);
@@ -825,6 +829,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::FlashingTable
         | ScheduleCategory::DrainSections
         | ScheduleCategory::WaterAxonometry
+        | ScheduleCategory::HeatingScheme
         | ScheduleCategory::ElectricalList
         | ScheduleCategory::GasList => {
             unreachable!("the take-offs and the list of documentation are built on their own")

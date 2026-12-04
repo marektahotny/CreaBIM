@@ -1008,6 +1008,7 @@ spec_enum! {
         KariList = "kari_list",
         FloorBuildUps = "floor_build_ups",
         LoadList = "load_list",
+        HeatingScheme = "heating_scheme",
     }
 }
 
