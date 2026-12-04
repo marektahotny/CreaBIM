@@ -3336,10 +3336,6 @@
  "Junctions": "Napojení",
  "Junctions and booleans": "Napojení a booleovské operace",
  "Just the outline": "Jen obrys",
- "K = 0.5 homes, offices": "K = 0,5 byty, kanceláře",
- "K = 0.7 schools, hospitals, restaurants": "K = 0,7 školy, nemocnice, restaurace",
- "K = 1.0 public toilets, showers": "K = 1,0 veřejná WC, sprchy",
- "K = 1.2 laboratories": "K = 1,2 laboratoře",
  "K1 cooking, instantaneous water heater": "K1 vaření, průtokový ohřívač",
  "K2 local heater, storage water heater": "K2 lokální spotřebič, zásobníkový ohřívač",
  "K3 boiler": "K3 kotel",
@@ -10253,5 +10249,10 @@
  "the reaction to fire class of the material of its": "třída reakce na oheň materiálu jejích",
  "none: taken as combustible, table 1 counted": "žádná: bere se jako hořlavé, tab. 1 započtena",
  "Separation distance of fire zone": "Odstupová vzdálenost požárního úseku",
- "table 6 (7) or 5.3.1: the nearer is used": "tab. 6 (7) nebo 5.3.1: použije se menší"
+ "table 6 (7) or 5.3.1: the nearer is used": "tab. 6 (7) nebo 5.3.1: použije se menší",
+ "Frequency factor K": "Součinitel odtoku K",
+ "K = 0.5 irregular use, e.g. in flats, guest houses, offices": "K = 0,5 nepravidelné používání, např. v bytech, penzionech, úřadech",
+ "K = 0.7 regular use, e.g. in hospitals, schools, restaurants, offices": "K = 0,7 pravidelné používání, např. v nemocnicích, školách, restauracích, úřadech",
+ "K = 1.0 frequent use, e.g. in public toilets or showers": "K = 1,0 časté používání, např. na veřejných záchodech nebo sprchách",
+ "K = 1.2 special use, e.g. in laboratories": "K = 1,2 speciální používání, např. v laboratořích"
 }

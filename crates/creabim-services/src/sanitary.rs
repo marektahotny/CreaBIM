@@ -15,8 +15,9 @@ use creabim_core::{ElementId, Model};
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct DrainSettings {
-    /// The frequency factor K (0.5 homes, 0.7 schools and hospitals,
-    /// 1.0 public toilets, 1.2 laboratories).
+    /// The frequency factor K of STN EN 12056-2 table 3, as Techcon
+    /// offers it (George 2026-12-04): 0.5 homes, 0.7 schools and hospitals,
+    /// 1.0 public toilets, 1.2 laboratories.
     pub k: f64,
     /// The filling of a horizontal pipe, h/d.
     pub fill: f64,
