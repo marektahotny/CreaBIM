@@ -80,6 +80,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
             "Water supply (STN 73 6655)",
             creabim_services::waternorm::TABLES.to_vec(),
         ),
+        (
+            "Water demand (vyhl. 684/2006)",
+            creabim_services::waterdemand::TABLES.to_vec(),
+        ),
         ("Railings (STN 74 3305)", railcheck::TABLES.to_vec()),
         (
             "Statics (STN EN 1990, 1991, 338, 1995, 1992; CSS 01/2026)",
