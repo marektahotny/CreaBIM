@@ -43,10 +43,14 @@ impl CreaBimApp {
         let mut show: Option<creabim_core::ElementId> = None;
         let mut lead: Option<(creabim_core::ElementId, creabim_core::ElementId)> = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
-        let mut found = routecheck::check(self.doc.model());
-        // the water service pipe in the ground, by the water company's
-        // conditions
-        found.extend(creabim_services::servicecheck::check(self.doc.model()));
+        // worked out again only when the model changed, not every frame
+        let found = self.memo.get("route_check", self.doc.model(), (), || {
+            let mut found = routecheck::check(self.doc.model());
+            // the water service pipe in the ground, by the water company's
+            // conditions
+            found.extend(creabim_services::servicecheck::check(self.doc.model()));
+            found
+        });
         let name = |id| {
             self.doc
                 .model()
@@ -80,7 +84,7 @@ impl CreaBimApp {
                     ui.weak(t("Nothing found on the routes drawn."));
                 }
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    for c in &found {
+                    for c in found.iter() {
                         ui.horizontal_wrapped(|ui| {
                             let what = match &c.problem {
                                 Problem::Beam { beam, lintel } => format!(
@@ -171,6 +175,9 @@ impl CreaBimApp {
                         t("Only a level pipe above the beam's underside can be led under it.")
                 }
             }
+        }
+        if !open {
+            self.memo.forget("route_check");
         }
         self.route_check = if open { Some(st) } else { None };
     }

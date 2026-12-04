@@ -126,6 +126,8 @@ mod mastersui;
 mod materials;
 #[path = "medunitui.rs"]
 mod medunitui;
+#[path = "memo.rs"]
+mod memo;
 #[path = "normtablesui.rs"]
 mod normtablesui;
 #[path = "objectsui.rs"]
@@ -496,6 +498,9 @@ pub struct CreaBimApp {
     route_check: Option<routecheckui::RouteCheck>,
     rail_check: Option<railcheckui::RailCheck>,
     fire_check: Option<firecheckui::FireCheck>,
+    /// What the check and calculation windows found, kept until the model
+    /// or their settings change instead of worked out every frame.
+    memo: memo::Memo,
     norm_tables: Option<normtablesui::NormTables>,
     /// The storm water or fire main calculation shown.
     net_calc: Option<stormfireui::NetCalc>,
@@ -810,6 +815,7 @@ impl CreaBimApp {
             route_check: None,
             rail_check: None,
             fire_check: None,
+            memo: memo::Memo::default(),
             norm_tables: None,
             sun_open: false,
             gpu: None,
@@ -14137,6 +14143,17 @@ fn modifier_help(k: &creabim_core::ModifierKind) -> &'static str {
     }
 }
 
+/// Each window shown, timed by name ([`Perf`]): a window that recomputes
+/// its check every frame shows up in the timing table and the log.
+macro_rules! timed {
+    ($app:ident, $ctx:ident, $($w:ident),+ $(,)?) => {
+        $({
+            let _p = Perf::new(stringify!($w));
+            $app.$w(&$ctx);
+        })+
+    };
+}
+
 /// With CREABIM_PERF set, how long a frame (or a part of one) took, on
 /// stderr, when it took more than 8 ms (MU37: the Profile view felt late).
 pub(crate) struct Perf(std::time::Instant, &'static str);
@@ -15102,19 +15119,23 @@ impl eframe::App for CreaBimApp {
             self.footings_under_selection();
         }
         self.open_view_menu();
-        self.materials_window(&ctx);
-        self.assemblies_window(&ctx);
-        self.types_window(&ctx);
-        self.type_preview_window(&ctx);
-        self.catalogue_window(&ctx);
-        self.levels_window(&ctx);
-        self.level_copy_window(&ctx);
-        self.styles_window(&ctx);
-        self.templates_window(&ctx);
-        self.units_window(&ctx);
-        self.divide_window(&ctx);
-        self.profiles_window(&ctx);
-        self.settings_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            materials_window,
+            assemblies_window,
+            types_window,
+            type_preview_window,
+            catalogue_window,
+            levels_window,
+            level_copy_window,
+            styles_window,
+            templates_window,
+            units_window,
+            divide_window,
+            profiles_window,
+            settings_window
+        );
         // the paper follows the setting and the theme; a change redraws
         // the 3D view's grid and background
         let dark = self.dark_paper(&ctx);
@@ -15122,63 +15143,71 @@ impl eframe::App for CreaBimApp {
             self.paper_is_dark = dark;
             self.geometry_key = None;
         }
-        self.project_window(&ctx);
-        self.discipline_window(&ctx);
-        self.water_calc_window(&ctx);
-        self.fittings_window(&ctx);
-        self.fixture_legend_window(&ctx);
-        self.med_unit_window(&ctx);
-        self.valve_box_window(&ctx);
-        self.soakaway_window(&ctx);
-        self.site_symbols_window(&ctx);
-        self.place_exact_window(&ctx);
-        self.masonry_window(&ctx);
-        self.heat_loss_window(&ctx);
-        self.thermal_window(&ctx);
-        self.condens_window(&ctx);
-        self.floor_heat_window(&ctx);
-        self.ufh_edge_window(&ctx);
-        self.radiators_window(&ctx);
-        self.exp_vessel_window(&ctx);
-        self.statics_window(&ctx);
-        self.cooling_window(&ctx);
-        self.air_balance_window(&ctx);
-        self.ducts_window(&ctx);
-        self.recuperation_window(&ctx);
-        self.extract_window(&ctx);
-        self.circuit_window(&ctx);
-        self.herzdp_window(&ctx);
-        self.fire_params_window(&ctx);
-        self.circuits_window(&ctx);
-        self.joinery_window(&ctx);
-        self.heat_source_window(&ctx);
-        self.table30_window(&ctx);
-        self.net_calc_window(&ctx);
-        self.auto_valves_window(&ctx);
-        self.route_check_window(&ctx);
-        self.rail_check_window(&ctx);
-        self.fire_check_window(&ctx);
-        self.norm_tables_window(&ctx);
-        self.sun_window(&ctx);
-        self.earthworks_window(&ctx);
-        self.maps_window(&ctx);
-        self.note_editor_window(&ctx);
-        self.ifc_export_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            project_window,
+            discipline_window,
+            water_calc_window,
+            fittings_window,
+            fixture_legend_window,
+            med_unit_window,
+            valve_box_window,
+            soakaway_window,
+            site_symbols_window,
+            place_exact_window,
+            masonry_window,
+            heat_loss_window,
+            thermal_window,
+            condens_window,
+            floor_heat_window,
+            ufh_edge_window,
+            radiators_window,
+            exp_vessel_window,
+            statics_window,
+            cooling_window,
+            air_balance_window,
+            ducts_window,
+            recuperation_window,
+            extract_window,
+            circuit_window,
+            herzdp_window,
+            fire_params_window,
+            circuits_window,
+            joinery_window,
+            heat_source_window,
+            table30_window,
+            net_calc_window,
+            auto_valves_window,
+            route_check_window,
+            rail_check_window,
+            fire_check_window,
+            norm_tables_window,
+            sun_window,
+            earthworks_window,
+            maps_window,
+            note_editor_window,
+            ifc_export_window
+        );
         self.reference_steps();
-        self.calibrate_window(&ctx);
-        self.sheets_export_window(&ctx);
-        self.print_window(&ctx);
-        self.new_project_window(&ctx);
-        self.marks_window(&ctx);
-        self.dss_window(&ctx);
-        self.graphic_styles_window(&ctx);
-        self.ground_spacing_window(&ctx);
-        self.import_report_window(&ctx);
-        self.cloud_load_window(&ctx);
-        self.help_window(&ctx);
-        self.report_window(&ctx);
-        self.close_window(&ctx);
-        self.overwrite_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            calibrate_window,
+            sheets_export_window,
+            print_window,
+            new_project_window,
+            marks_window,
+            dss_window,
+            graphic_styles_window,
+            ground_spacing_window,
+            import_report_window,
+            cloud_load_window,
+            help_window,
+            report_window,
+            close_window,
+            overwrite_window
+        );
         self.heat_place_frame(&ctx);
         self.parked_tick(&ctx);
         // a plan in its own window keeps egui's menus

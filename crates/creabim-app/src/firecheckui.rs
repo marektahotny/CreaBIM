@@ -37,8 +37,10 @@ impl CreaBimApp {
         let mut show: Option<creabim_core::ElementId> = None;
         let mut settings = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
-        let model = self.doc.model();
-        let found = firecheck::check(model);
+        // worked out again only when the model changed, not every frame
+        let found = self.memo.get("fire_check", self.doc.model(), (), || {
+            firecheck::check(self.doc.model())
+        });
         let count = |v: Verdict| found.iter().filter(|f| f.verdict == v).count();
         let (fails, input, norm, ok) = (
             count(Verdict::Fails),
@@ -144,6 +146,9 @@ impl CreaBimApp {
         }
         if settings {
             self.project_open = true;
+        }
+        if !open {
+            self.memo.forget("fire_check");
         }
         self.fire_check = if open { Some(st) } else { None };
     }
