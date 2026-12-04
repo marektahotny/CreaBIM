@@ -118,6 +118,27 @@ impl CreaBimApp {
                         drag(ui, branch);
                     });
                 }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Duct bends"));
+                    egui::ComboBox::from_id_salt("ducts.bends")
+                        .selected_text(t(limits.bends.name()))
+                        .show_ui(ui, |ui| {
+                            for b in creabim_services::ductlosses::BendKind::ALL {
+                                ui.selectable_value(&mut limits.bends, b, t(b.name()));
+                            }
+                        });
+                    if limits.bends != creabim_services::ductlosses::BendKind::Elbow {
+                        ui.label("R / D");
+                        ui.add(
+                            egui::DragValue::new(&mut limits.r_d)
+                                .range(0.5..=3.0)
+                                .speed(0.05)
+                                .custom_formatter(|x, _| format!("{x:.2}").replace('.', ","))
+                                .custom_parser(|s| s.trim().replace(',', ".").parse().ok()),
+                        );
+                    }
+                    ui.weak(t("ζ of bends and dampers as REMAK's calculator gives them"));
+                });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (code, name) in SYSTEMS {
@@ -170,6 +191,7 @@ impl CreaBimApp {
                                 row.text(num(r.length, 1));
                                 row.text(match r.rect {
                                     Some((w, h)) => format!("{w:.0}×{h:.0}"),
+                                    None if r.gp => format!("GP Ø{:.0}", r.drawn_mm),
                                     None => format!("Ø{:.0}", r.drawn_mm),
                                 });
                                 let v = format!("{} / {}", num(r.v_drawn, 1), num(r.limit, 1));
@@ -197,10 +219,85 @@ impl CreaBimApp {
                                 }
                                 row.text(match r.proposed_mm {
                                     Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
+                                    None if r.gp => t("ATREA system, as drawn"),
                                     None => "—".to_string(),
                                 });
                                 row.text(num(r.r_pa_m, 2));
                             }, Some(&total));
+                            let routes = ductsizing::routes(self.doc.model(), code, &o, limits, &rows);
+                            if let Some(worst) = routes
+                                .iter()
+                                .enumerate()
+                                .max_by(|a, b| a.1.total().total_cmp(&b.1.total()))
+                                .map(|(i, _)| i)
+                                .filter(|_| rows.iter().any(|r| r.flow_m3h > 0.0))
+                            {
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new(t("Pressure lost on the way to each terminal")).strong());
+                                let cols = [
+                                    Col::text("Terminal"),
+                                    Col::num("L", "m"),
+                                    Col::num("Friction", "Pa"),
+                                    Col::text("Duct bends"),
+                                    Col::num("Dampers", "Pa"),
+                                    Col::num("Total", "Pa"),
+                                ];
+                                sheet::show(ui, ("ducts.routes", code), &cols, routes.len(), |row, i| {
+                                    let r = &routes[i];
+                                    row.cell(|ui| {
+                                        let name = if r.name.is_empty() { t("terminal") } else { r.name.clone() };
+                                        let text = if i == worst {
+                                            egui::RichText::new(name).strong()
+                                        } else {
+                                            egui::RichText::new(name)
+                                        };
+                                        if ui.link(text).clicked() {
+                                            select = Some(r.terminal);
+                                        }
+                                    });
+                                    row.text(num(r.length, 1));
+                                    row.text(num(r.friction, 1));
+                                    row.text(format!("{} · {} Pa", r.bends, num(r.bends_pa, 1)));
+                                    row.text(num(r.parts_pa, 1));
+                                    if i == worst {
+                                        row.cell(|ui| {
+                                            ui.label(egui::RichText::new(num(r.total(), 1)).strong())
+                                                .on_hover_text(t("The most: what the fan has to overcome on the ducts"));
+                                        });
+                                    } else {
+                                        row.text(num(r.total(), 1));
+                                    }
+                                }, None);
+                                let w = &routes[worst];
+                                if w.tees + w.reducers > 0 {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        format!(
+                                            "{} {} / {}",
+                                            t("Not counted on the worst way (no ζ table yet): tees / changes of size"),
+                                            w.tees,
+                                            w.reducers
+                                        ),
+                                    );
+                                }
+                                let unknown: Vec<&String> = routes.iter().flat_map(|r| &r.unknown).collect();
+                                if !unknown.is_empty() {
+                                    let mut names: Vec<&String> = vec![];
+                                    for n in unknown {
+                                        if !names.contains(&n) {
+                                            names.push(n);
+                                        }
+                                    }
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        format!(
+                                            "{} {}",
+                                            t("Parts without ζ (add from their maker):"),
+                                            names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                                        ),
+                                    );
+                                }
+                            }
                             if rows.iter().all(|r| r.flow_m3h <= 0.0) {
                                 ui.weak(t("No air on these ducts yet: put diffusers or grilles on their ends and place rooms."));
                             } else if change.is_empty() {
@@ -218,7 +315,7 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm); bends and dampers with ζ from REMAK's calculator (qpro.cz), Spiro bends pressed with R ≈ 1·D up to Ø250 (Lindab BU), segment beyond; terminals, tees and changes of size are not counted."));
                 });
             });
         if let Some(id) = select {

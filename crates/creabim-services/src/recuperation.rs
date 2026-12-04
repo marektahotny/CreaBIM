@@ -844,7 +844,7 @@ fn curve(points: &[(f64, f64)], q: f64) -> f64 {
 /// Velocity and pressure loss per metre of an ATREA GP duct at `q` m³/h,
 /// from the maker's graph (linear between its points; beyond 50 m³/h,
 /// which ATREA does not allow, the last step goes on).
-fn gp_friction(q: f64) -> (f64, f64) {
+pub(crate) fn gp_friction(q: f64) -> (f64, f64) {
     let a = std::f64::consts::PI * 0.075 * 0.075 / 4.0;
     let v = q / 3600.0 / a;
     (v, curve(&GP_LOSS, q))
@@ -1642,8 +1642,11 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 }
                 None => 3.0,
             };
-            // ζ: two bends on the way to the box, one through the wall
-            let mut main = rpm * main_len + o.zeta_bend * 3.0 * 1.2 * vm * vm / 2.0;
+            // ζ: two bends on the way to the box, one through the wall:
+            // Spiro bends of the spigot, as REMAK's calculator gives them
+            let zeta_main =
+                crate::ductlosses::bend(crate::ductlosses::BendKind::Spiro, dm * 1000.0, 1.0, 90.0);
+            let mut main = rpm * main_len + zeta_main * 3.0 * 1.2 * vm * vm / 2.0;
             // through the wall: the rain louvre PZ, intake or exhaust
             if d.through_roof.is_none() {
                 main += curve(if supply { &PZ_INTAKE } else { &PZ_EXHAUST }, main_q);
@@ -1671,12 +1674,13 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             }
         }
         d.warnings.push(
-            format!("Tlakové straty: potrubie GP podľa grafu ATREA (katalóg prvkov 26/06 str. 53, dĺžku graf neuvádza, berie sa na 1 m), prechodová komora PKS (str. 52) a protidažďová žalúzia PZ (str. 53) podľa grafov ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s). Straty tanierových ventilov KI/KO, odbočiek a tlmičov katalóg ATREA neudáva: doplniť od výrobcu.",
+            format!("Tlakové straty: potrubie GP podľa grafu ATREA (katalóg prvkov 26/06 str. 53, dĺžku graf neuvádza, berie sa na 1 m), prechodová komora PKS (str. 52) a protidažďová žalúzia PZ (str. 53) podľa grafov ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi Spiro R = D, ζ {} podľa kalkulačky REMAK. Straty tanierových ventilov KI/KO, odbočiek a tlmičov katalóg ATREA neudáva: doplniť od výrobcu.",
                 comma(o.zeta_bend),
                 d.unit.map_or(160.0, |i| cat.units[i].spigot),
                 comma(d.main_length[0]),
                 comma(d.main_length[1]),
-                comma(d.main_velocity)),
+                comma(d.main_velocity),
+                format!("{:.3}", crate::ductlosses::bend(crate::ductlosses::BendKind::Spiro, d.unit.map_or(160.0, |i| cat.units[i].spigot), 1.0, 90.0)).replace('.', ",")),
         );
     }
 

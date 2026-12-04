@@ -15,13 +15,14 @@
 //! The friction loss of each stretch is Darcy's with Colebrook's λ for
 //! galvanised sheet (k = 0.15 mm) and air of 1.2 kg/m³.
 
-use crate::{airbalance, heatloss, tree};
+use crate::{airbalance, ductlosses, heatloss, tree};
 use creabim_core::fireparams::{number, ParamTable};
 use creabim_core::{ElementId, Model};
 
 /// The diameters round ducts are made in, mm (STN EN 1506).
-pub const ROUND_MM: [f64; 12] = [
-    63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0,
+pub const ROUND_MM: [f64; 14] = [
+    63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0,
+    1250.0,
 ];
 const RHO: f64 = 1.2;
 const NU: f64 = 15.0e-6;
@@ -129,6 +130,10 @@ pub struct Limits {
     pub most: [f64; 3],
     /// The values came from the user's table.
     pub own_table: bool,
+    /// How the round bends are made, and their radius in diameters
+    /// (REMAK's ζ, [`ductlosses::bend`]).
+    pub bends: ductlosses::BendKind,
+    pub r_d: f64,
 }
 
 impl Default for Limits {
@@ -149,6 +154,8 @@ impl Limits {
             exhaust_branch: branch.mean.min(exhaust.mean),
             most: [main.max, branch.max, exhaust.max],
             own_table: tables.iter().any(|t| t.id == DUCT_VELOCITIES),
+            bends: ductlosses::BendKind::Spiro,
+            r_d: 1.0,
         }
     }
     /// The most the table allows: main run and branch, of system `code`.
@@ -186,6 +193,9 @@ pub struct Row {
     pub branch: bool,
     /// A rectangular duct: checked as drawn.
     pub rect: Option<(f64, f64)>,
+    /// An ATREA GP flexible duct (Ø75 of its system): kept as drawn,
+    /// its friction from the maker's graph.
+    pub gp: bool,
     /// The diameter drawn (a rectangular duct's equivalent), mm, and
     /// the air's velocity in it, m/s.
     pub drawn_mm: f64,
@@ -236,6 +246,16 @@ pub fn friction(flow_m3h: f64, d_mm: f64) -> f64 {
     l / d * RHO * v * v / 2.0
 }
 
+/// Friction loss of a duct, Pa/m: an ATREA GP one by the maker's graph
+/// (catalogue 26/06 p. 53), else Darcy-Colebrook.
+fn duct_friction(gp: bool, flow_m3h: f64, d_mm: f64) -> f64 {
+    if gp {
+        crate::recuperation::gp_friction(flow_m3h).1
+    } else {
+        friction(flow_m3h, d_mm)
+    }
+}
+
 /// The smallest diameter of the series that keeps `flow_m3h` at or under
 /// `v_max`.
 pub fn round_for(flow_m3h: f64, v_max: f64) -> f64 {
@@ -284,7 +304,8 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             }
             None => (pipe.nominal_mm, velocity(flow, pipe.nominal_mm.max(1.0))),
         };
-        let proposed_mm = rect.is_none().then(|| round_for(flow, limit));
+        let gp = pipe.pipe_type == "GP";
+        let proposed_mm = (rect.is_none() && !gp).then(|| round_for(flow, limit));
         let d = proposed_mm.unwrap_or(drawn_mm);
         rows.push(Row {
             id,
@@ -292,6 +313,7 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             length,
             branch,
             rect,
+            gp,
             drawn_mm,
             v_drawn,
             proposed_mm,
@@ -300,12 +322,176 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             } else {
                 velocity(flow, d)
             },
-            r_pa_m: friction(flow, d),
+            r_pa_m: duct_friction(gp, flow, d),
             limit,
             max,
         });
     }
     Some(rows)
+}
+
+/// The way from the unit to one terminal, its pressure lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub terminal: ElementId,
+    pub name: String,
+    pub length: f64,
+    /// By friction, Pa.
+    pub friction: f64,
+    /// The bends on it and what they lose, Pa.
+    pub bends: usize,
+    pub bends_pa: f64,
+    /// The dampers and parts REMAK gives a ζ for, and what they lose, Pa.
+    pub parts_pa: f64,
+    /// Parts on it without a ζ (silencers, filters...), by name.
+    pub unknown: Vec<String>,
+    /// Tees and changes of size passed: no ζ for them yet.
+    pub tees: usize,
+    pub reducers: usize,
+}
+
+impl Route {
+    pub fn total(&self) -> f64 {
+        self.friction + self.bends_pa + self.parts_pa
+    }
+}
+
+/// The angle between two directions, degrees.
+fn turn(a: glam::DVec3, b: glam::DVec3) -> f64 {
+    let (a, b) = (a.normalize_or_zero(), b.normalize_or_zero());
+    a.dot(b).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The pressure lost on the way to each terminal of system `code`, with
+/// the ducts as `rows` size them (a proposed diameter where there is
+/// one): friction, the bends where a duct turns without branching
+/// (REMAK's ζ by `limits.bends`), and dampers on it.
+pub fn routes(
+    model: &Model,
+    code: &str,
+    o: &heatloss::Opts,
+    limits: Limits,
+    rows: &[Row],
+) -> Vec<Route> {
+    let Some(t) = tree::build(model, code) else {
+        return vec![];
+    };
+    let below = t.terminals_below();
+    let kids = t.children();
+    let flow_of: Vec<f64> = t
+        .terminals
+        .iter()
+        .map(|x| airbalance::terminal_flow(model, o, x.id))
+        .collect();
+    // each stretch: its diameter (equivalent), flow, velocity
+    let sized: Vec<(f64, f64, f64)> = t
+        .stretches
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
+            let row = rows.iter().find(|r| r.id == s.id);
+            let d = row.map_or(s.pipe.nominal_mm, |r| r.proposed_mm.unwrap_or(r.drawn_mm));
+            let v = match row.and_then(|r| r.rect) {
+                Some((w, h)) => flow / 3600.0 / (w * h / 1.0e6),
+                _ => velocity(flow, d.max(1.0)),
+            };
+            (d, flow, v)
+        })
+        .collect();
+    // the parts on the ducts: by the stretch they sit on
+    let mut parts: Vec<Vec<(String, String)>> = vec![vec![]; t.stretches.len()];
+    for e in model.iter() {
+        let creabim_core::ElementKind::Valve(v) = &e.kind else {
+            continue;
+        };
+        if v.kind_def().is_none_or(|k| k.terminal || k.nocalc) {
+            continue;
+        }
+        let Some(pipe) = v.host(model) else {
+            continue;
+        };
+        let floor = model.level(pipe.level).map_or(0.0, |l| l.elevation);
+        let at = v.at(pipe) + glam::DVec3::Z * floor;
+        let near = t
+            .stretches
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.id == v.pipe)
+            .map(|(i, s)| {
+                let ab = s.b - s.a;
+                let k = ((at - s.a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                (i, (s.a + ab * k).distance(at))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near {
+            let name = v.kind_def().map_or(v.kind.clone(), |k| k.name.to_string());
+            parts[i].push((v.kind.clone(), name));
+        }
+    }
+    let mut out = vec![];
+    for (k, term) in t.terminals.iter().enumerate() {
+        let Some(last) = t.stretches.iter().position(|s| s.terminals.contains(&k)) else {
+            continue;
+        };
+        let mut r = Route {
+            terminal: term.id,
+            name: term.name.clone(),
+            length: 0.0,
+            friction: 0.0,
+            bends: 0,
+            bends_pa: 0.0,
+            parts_pa: 0.0,
+            unknown: vec![],
+            tees: 0,
+            reducers: 0,
+        };
+        let mut i = Some(last);
+        while let Some(s) = i {
+            let st = &t.stretches[s];
+            let (d, flow, v) = sized[s];
+            let gp = st.pipe.pipe_type == "GP";
+            r.length += st.length();
+            r.friction += duct_friction(gp, flow, d.max(1.0)) * st.length();
+            for (code, name) in &parts[s] {
+                match ductlosses::part(code, d) {
+                    Some(z) => r.parts_pa += z * ductlosses::dynamic(v),
+                    None => {
+                        if !r.unknown.contains(name) {
+                            r.unknown.push(name.clone());
+                        }
+                    }
+                }
+            }
+            if let Some(p) = st.parent {
+                let ps = &t.stretches[p];
+                if kids[p].len() > 1 {
+                    r.tees += 1;
+                } else {
+                    let angle = turn(ps.b - ps.a, st.b - st.a);
+                    if angle > 3.0 {
+                        r.bends += 1;
+                        // a GP duct's bend: ATREA gives no ζ, the
+                        // ventilation design's assumption
+                        let z = if gp {
+                            crate::recuperation::Opts::default().zeta_bend
+                                * ductlosses::bend(ductlosses::BendKind::Elbow, d, 1.0, angle)
+                                / ductlosses::bend(ductlosses::BendKind::Elbow, d, 1.0, 90.0)
+                        } else {
+                            ductlosses::bend(limits.bends, d, limits.r_d, angle)
+                        };
+                        r.bends_pa += z * ductlosses::dynamic(v);
+                    }
+                    if (sized[p].0 - d).abs() > 0.5 {
+                        r.reducers += 1;
+                    }
+                }
+            }
+            i = st.parent;
+        }
+        out.push(r);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -351,5 +537,84 @@ mod tests {
         let r = friction(300.0, 200.0);
         assert!(r > 0.35 && r < 0.6, "{r}");
         assert_eq!(friction(0.0, 200.0), 0.0);
+    }
+
+    #[test]
+    fn a_route_loses_by_friction_bends_and_dampers() {
+        use creabim_core::mep::{Pipe, Valve};
+        use creabim_core::{Document, Element, ElementKind, Room, Transaction};
+        use glam::{DVec2, DVec3};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        doc.commit(Transaction::new("room").insert(Element::new(
+            "Obývacia izba",
+            ElementKind::Room(Room::new(level, DVec2::new(8.0, 3.0))),
+        )))
+        .unwrap();
+        let duct = |a: DVec3, b: DVec3| Pipe {
+            level,
+            system: "VZP".into(),
+            start: a,
+            end: b,
+            pipe_type: "VZK".into(),
+            nominal_mm: 160.0,
+            outer_mm: 160.0,
+            inner_mm: 159.0,
+            height_mm: None,
+            insulation_mm: 0.0,
+            insulation_set: false,
+            mark: None,
+            marks: Vec::new(),
+        };
+        // an L: 2 m, a 90° bend, 1 m to a diffuser of 100 m³/h; a fire
+        // damper on the first leg
+        let first = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(DVec3::new(8.0, 1.0, 2.7), DVec3::new(8.0, 3.0, 2.7))),
+        );
+        let second = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(DVec3::new(8.0, 3.0, 2.7), DVec3::new(9.0, 3.0, 2.7))),
+        );
+        let (a, b) = (first.id, second.id);
+        let mut v = Valve::new(b, 1.0, "vyustP");
+        v.flow_m3h = Some(100.0);
+        doc.commit(
+            Transaction::new("ducts")
+                .insert(first)
+                .insert(second)
+                .insert(Element::new("Diffuser", ElementKind::Valve(v)))
+                .insert(Element::new(
+                    "Damper",
+                    ElementKind::Valve(Valve::new(a, 0.5, "klapkaPoz")),
+                ))
+                .insert(Element::new(
+                    "Silencer",
+                    ElementKind::Valve(Valve::new(a, 0.3, "tlmic")),
+                )),
+        )
+        .unwrap();
+        let o = heatloss::Opts::default();
+        let limits = Limits::default();
+        let rows = size(doc.model(), "VZP", &o, limits).unwrap();
+        // 100 m³/h at 3 m/s: Ø125 proposed; take the drawn Ø160
+        let drawn: Vec<Row> = rows
+            .into_iter()
+            .map(|mut r| {
+                r.proposed_mm = Some(160.0);
+                r
+            })
+            .collect();
+        let r = routes(doc.model(), "VZP", &o, limits, &drawn);
+        assert_eq!(r.len(), 1);
+        let r = &r[0];
+        let pd = ductlosses::dynamic(velocity(100.0, 160.0));
+        assert!((r.length - 3.0).abs() < 1e-9);
+        assert!((r.friction - 3.0 * friction(100.0, 160.0)).abs() < 1e-9);
+        assert_eq!((r.bends, r.tees, r.reducers), (1, 0, 0));
+        assert!((r.bends_pa - 0.205 * pd).abs() < 1e-6);
+        assert!((r.parts_pa - 1.55 * pd).abs() < 1e-6);
+        assert_eq!(r.unknown, vec!["Tlmič hluku".to_string()]);
+        assert!((r.total() - r.friction - 1.755 * pd).abs() < 1e-6);
     }
 }
