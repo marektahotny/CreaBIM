@@ -934,6 +934,35 @@ impl Ctx<'_> {
             // area off table 4; those closer than 0,6 × (d1 + d2) are taken
             // together by 5.3.1, until no two groups are that close
             let mut groups = vec![whole];
+            // a lone opening in its plane is a single opening of table 4
+            // too, though its own rectangle is wholly open (George
+            // 2026-12-04)
+            if let (None, false, [one], Some(t4)) = (
+                given,
+                matches!(table, 6 | 7),
+                parts.as_slice(),
+                reader.single,
+            ) {
+                let r = one.rect;
+                let lone = one.kind == PartKind::Full
+                    && one.pvm.is_none()
+                    && sources.iter().any(|o| o.id == one.id);
+                if let (true, Some(d)) = (
+                    lone,
+                    single(t4, r[1] - r[0], r[3] - r[2], pv.unwrap_or(0.0)),
+                ) {
+                    return vec![Group {
+                        members: vec![0],
+                        rect: r,
+                        lu: r[1] - r[0],
+                        hu: r[3] - r[2],
+                        po: 100.0,
+                        d,
+                        single: true,
+                        pv,
+                    }];
+                }
+            }
             // (5.3.1's way: not for table 6 and 7, which take the zone's
             // whole face)
             if let (None, false, Some(limit), Some(k), Some(t4)) = (
@@ -1713,6 +1742,37 @@ mod tests {
 
     /// 3.2.4: openings far apart for their own distances get a space
     /// each; near ones are taken together.
+    #[test]
+    fn a_lone_window_takes_table_4() {
+        let mut m = creabim_core::starter::starter_house();
+        // one window left in the house
+        let openings: Vec<creabim_core::Element> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Opening(_)))
+            .cloned()
+            .collect();
+        assert!(openings.len() > 1);
+        let ids: Vec<ElementId> = openings[1..].iter().map(|e| e.id).collect();
+        creabim_core::Transaction::new("one window")
+            .remove_all_cascade(&m, &ids)
+            .apply(&mut m)
+            .unwrap();
+        let single = "#table fire_distance_single\n#columns l\th\t10\t100\n\
+            0,5\t0,5\t0,1\t0,2\n0,5\t3\t0,2\t0,3\n5\t0,5\t0,2\t0,3\n5\t3\t0,3\t0,4\n";
+        let extra = TABLES.replace(
+            "pv_default\t50\t\n",
+            "pv_default\t50\t\nsingle_po\t40\t\nsingle_gap\t0,6\t\n",
+        );
+        with_tables(&mut m, &format!("{extra}{single}"));
+        let all = spaces(&m, None, None);
+        assert!(!all.is_empty());
+        assert!(
+            all.iter()
+                .all(|p| p.table == 4 && p.d <= 0.4 && p.po == 100.0),
+            "{all:?}"
+        );
+    }
+
     #[test]
     fn single_openings_far_apart_get_their_own_spaces() {
         let mut m = creabim_core::starter::starter_house();
