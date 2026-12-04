@@ -184,7 +184,7 @@ impl CreaBimApp {
         let model = self.doc.model();
         let Some((now, level)) = self.active_view.and_then(|id| match &model.get(id)?.kind {
             ElementKind::View(v)
-                if DisplayMode::of(v) != DisplayMode::Services && !v.graphics.range.from_above =>
+                if DisplayMode::of(v) != DisplayMode::Services && v.graphics.range.is_storey() =>
             {
                 match v.kind {
                     ViewKind::Plan { level, .. } => Some((v.clone(), level)),
@@ -252,6 +252,58 @@ impl CreaBimApp {
 
     /// A pick from the Pipe tool's bar, or `pipe:<system>` from a tab,
     /// which takes up the Pipe tool in that system. False for another.
+    /// The excavation plan opened, made the first time, when a building
+    /// pit or a platform is to be drawn in another plan: it is the only
+    /// plan that shows them (George 2026-12-04). True when the view
+    /// changed.
+    pub(super) fn open_excavation_plan(&mut self) -> bool {
+        use creabim_core::{ElementKind, ViewKind};
+        let model = self.doc.model();
+        let in_plan = |id: creabim_core::ElementId| {
+            matches!(model.get(id).map(|e| &e.kind),
+                Some(ElementKind::View(v)) if matches!(v.kind, ViewKind::Plan { .. }))
+        };
+        let shown = self.active_view.filter(|id| in_plan(*id));
+        let Some(now) = shown else {
+            return false;
+        };
+        let found = model.iter().find_map(|e| match &e.kind {
+            ElementKind::View(v)
+                if matches!(v.kind, ViewKind::Plan { .. }) && v.graphics.range.excavation =>
+            {
+                Some((e.id, e.name.clone()))
+            }
+            _ => None,
+        });
+        if found.as_ref().is_some_and(|(id, _)| *id == now) {
+            return false;
+        }
+        let (id, name) = match found {
+            Some(f) => f,
+            None => {
+                let Some((name, v)) = creabim_geom::docset::excavation_view(model) else {
+                    return false;
+                };
+                let e = creabim_core::Element::new(name.clone(), ElementKind::View(v));
+                let id = e.id;
+                if self
+                    .doc
+                    .commit(creabim_core::Transaction::new("Excavation plan").insert(e))
+                    .is_err()
+                {
+                    return false;
+                }
+                (id, name)
+            }
+        };
+        self.active_view = Some(id);
+        self.status = crate::i18n::tr(
+            "Opened the plan {}: building pits and platforms show only in it and in sections.",
+        )
+        .replace("{}", &name);
+        true
+    }
+
     pub(super) fn pipe_action(&mut self, head: &str, arg: &str) -> bool {
         if !crate::pipesui::action(&mut self.plan.members.pipe, head, arg) {
             return false;

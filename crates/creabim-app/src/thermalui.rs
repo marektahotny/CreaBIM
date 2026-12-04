@@ -649,30 +649,37 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let model = self.doc.model();
-        let tables = thermcheck::tables_of(model);
+        // the norm tables, the details to choose from and the materials of
+        // the chosen one's cut: worked out again only when the model or the
+        // detail changed, not every frame
+        let memo = self.memo.get("thermal", model, s.view, || {
+            let tables = thermcheck::tables_of(model);
+            let details: Vec<(ElementId, String)> = model
+                .iter()
+                .filter(|e| {
+                    matches!(&e.kind, ElementKind::View(v) if v.callout.is_some())
+                        && creabim_geom::thermalcut::is_cuttable(model, e.id)
+                })
+                .map(|e| (e.id, e.name.clone()))
+                .collect();
+            let mats = s
+                .view
+                .and_then(|v| creabim_geom::thermalcut::cut(model, v, None))
+                .map(|c| materials_of(model, &c))
+                .unwrap_or_default();
+            (tables, details, mats)
+        });
+        let (tables, details, mats) = (&memo.0, &memo.1, &memo.2);
         let missing: Vec<&str> = thermcheck::TABLES
             .iter()
             .copied()
             .filter(|id| !tables.iter().any(|t| t.id == *id))
             .collect();
-        let details: Vec<(ElementId, String)> = model
-            .iter()
-            .filter(|e| {
-                matches!(&e.kind, ElementKind::View(v) if v.callout.is_some())
-                    && creabim_geom::thermalcut::is_cuttable(model, e.id)
-            })
-            .map(|e| (e.id, e.name.clone()))
-            .collect();
         let mut open = true;
         let mut calc = false;
         // the whole window: the field and its table side by side
         let area = ctx.content_rect();
-        let mats = s
-            .view
-            .and_then(|v| creabim_geom::thermalcut::cut(model, v, None))
-            .map(|c| materials_of(model, &c))
-            .unwrap_or_default();
-        let modes = thermcheck::heating_modes(&tables);
+        let modes = thermcheck::heating_modes(tables);
         super::shell::window(t("Thermal field of a detail"))
             .id(egui::Id::new("thermal.field"))
             .open(&mut open)
@@ -691,7 +698,7 @@ impl CreaBimApp {
                     ui.label(t("Detail"));
                     let shown = s.view.and_then(|v| details.iter().find(|d| d.0 == v)).map_or(t("choose"), |d| d.1.clone());
                     egui::ComboBox::from_id_salt("thermal.view").selected_text(shown).width(220.0).show_ui(ui, |ui| {
-                        for (id, name) in &details {
+                        for (id, name) in details.iter() {
                             ui.selectable_value(&mut s.view, Some(*id), name);
                         }
                     });
@@ -768,7 +775,7 @@ impl CreaBimApp {
                 if mats.iter().any(|m| m.1.is_none()) || !s.lambda.is_empty() {
                     egui::CollapsingHeader::new(t("λ of materials without a value")).id_salt("thermal.lambda").default_open(mats.iter().any(|m| m.1.is_none() && !s.lambda.contains_key(&m.0))).show(ui, |ui| {
                         egui::Grid::new("thermal.lambda.grid").num_columns(2).show(ui, |ui| {
-                            for (name, lam) in &mats {
+                            for (name, lam) in mats.iter() {
                                 if lam.is_some() && !s.lambda.contains_key(name) {
                                     continue;
                                 }
@@ -806,7 +813,7 @@ impl CreaBimApp {
                 });
             });
         if calc {
-            match solve(self.doc.model(), &tables, &s) {
+            match solve(self.doc.model(), tables, &s) {
                 Ok(o) => {
                     s.result = Some(std::sync::Arc::new(o));
                     s.error = None;
@@ -816,6 +823,9 @@ impl CreaBimApp {
                     s.error = Some(e);
                 }
             }
+        }
+        if !open {
+            self.memo.forget("thermal");
         }
         self.thermal = open.then_some(s);
     }
@@ -1051,7 +1061,6 @@ fn results_table(ui: &mut egui::Ui, o: &Outcome, s: &Thermal) {
         "thermal.results",
         &cols,
         rows.len(),
-        520.0,
         |row, i| {
             let r = &rows[i];
             row.text(r.0.clone());

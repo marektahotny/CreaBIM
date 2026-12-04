@@ -227,6 +227,13 @@ pub struct Settings {
     /// The grid snap's and the distance marks' spacing, micrometres. Grid
     /// snap itself always starts off.
     pub snap_spacing_um: u32,
+    /// The status bar's drawing angle, degrees: lines drawn and grips
+    /// dragged from a point go only at its multiples; 0 is off (George
+    /// 2026-12-04, drainage branches at 15°, 30° and 45°).
+    pub angle_step: f64,
+    /// Angled guide lines every this many degrees through the start point
+    /// (and, classic, every rested point); 0 for level and plumb only.
+    pub guide_step: f64,
     /// Where Move, Rotate, Scale and the like show their bar: a slim pill
     /// at the top of the view, or a small palette by the pointer (MU38).
     pub edit_bar: String,
@@ -289,6 +296,8 @@ impl Default for Settings {
             distance_marks: false,
             snap_classic: false,
             snap_spacing_um: 50_000,
+            angle_step: 0.0,
+            guide_step: 45.0,
             edit_bar: "top".into(),
             axis_lines: true,
             plan_grid: true,

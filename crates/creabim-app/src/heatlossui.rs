@@ -26,45 +26,46 @@ fn saved_sites_path() -> Option<std::path::PathBuf> {
     crate::files::settings_dir().map(|d| d.join("lokality.tsv"))
 }
 
-impl CreaBimApp {
-    /// The climate tables: the project's or the application's, else the
-    /// ones read last.
-    pub(super) fn climate_tables(&self) -> Vec<fireparams::ParamTable> {
-        let own: Vec<_> = self
-            .doc
-            .model()
-            .project_info()
-            .map(|(_, p)| {
-                fireparams::effective(&p.fire_params)
-                    .into_iter()
-                    .filter(|t| fireparams::CLIMATE_TABLES.contains(&t.id.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !own.is_empty() {
-            return own;
-        }
-        saved_sites_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|t| fireparams::parse(&t))
-            .unwrap_or_default()
+/// The climate tables: the project's or the application's, else the
+/// ones read last.
+pub(super) fn climate_tables_of(model: &creabim_core::Model) -> Vec<fireparams::ParamTable> {
+    let own: Vec<_> = model
+        .project_info()
+        .map(|(_, p)| {
+            fireparams::effective(&p.fire_params)
+                .into_iter()
+                .filter(|t| fireparams::CLIMATE_TABLES.contains(&t.id.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !own.is_empty() {
+        return own;
     }
+    saved_sites_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|t| fireparams::parse(&t))
+        .unwrap_or_default()
+}
 
+/// The localities: the project's table, else the one read last.
+pub(super) fn climate_sites_of(model: &creabim_core::Model) -> Vec<ClimateSite> {
+    let own = model
+        .project_info()
+        .map(|(_, p)| fireparams::climate_sites(&fireparams::effective(&p.fire_params)))
+        .unwrap_or_default();
+    if !own.is_empty() {
+        return own;
+    }
+    saved_sites_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|t| fireparams::climate_sites(&fireparams::parse(&t)))
+        .unwrap_or_default()
+}
+
+impl CreaBimApp {
     /// The localities: the project's table, else the one read last.
     pub(super) fn climate_sites(&self) -> Vec<ClimateSite> {
-        let own = self
-            .doc
-            .model()
-            .project_info()
-            .map(|(_, p)| fireparams::climate_sites(&fireparams::effective(&p.fire_params)))
-            .unwrap_or_default();
-        if !own.is_empty() {
-            return own;
-        }
-        saved_sites_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|t| fireparams::climate_sites(&fireparams::parse(&t)))
-            .unwrap_or_default()
+        climate_sites_of(self.doc.model())
     }
 
     /// `o` with the project's locality's temperatures.
@@ -231,9 +232,18 @@ impl CreaBimApp {
         let mut select = None;
         let mut to_source = false;
         let mut write_now = false;
-        let found = heatloss_results(&b, &o);
-        let written = self.is_written(&found);
-        let sites = self.climate_sites();
+        // what the window shows besides the calculation, read again only
+        // when the model changed (the locality tables, the result written)
+        let memo = self
+            .memo
+            .get("heat_loss", self.doc.model(), (o, b.clone()), || {
+                let found = heatloss_results(&b, &o);
+                let written = creabim_core::results::is_written(self.doc.model(), &found);
+                let sites = climate_sites_of(self.doc.model());
+                let n50 = fireparams::n50_ranges(&climate_tables_of(self.doc.model()));
+                (found, written, sites, n50)
+            });
+        let (found, written, sites, n50) = (&memo.0, memo.1, &memo.2, &memo.3);
         let site_name = self
             .doc
             .model()
@@ -241,7 +251,6 @@ impl CreaBimApp {
             .map(|(_, p)| p.climate_site.clone())
             .unwrap_or_default();
         let mut pick: Option<ClimateSite> = None;
-        let n50 = fireparams::n50_ranges(&self.climate_tables());
         let mut load_sites = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Heat loss of the rooms"))
@@ -267,7 +276,7 @@ impl CreaBimApp {
                         .height(420.0)
                         .show_ui(ui, |ui| {
                             let mut region = "";
-                            for s in &sites {
+                            for s in sites.iter() {
                                 if s.region != region {
                                     region = &s.region;
                                     ui.colored_label(egui::Color32::from_rgb(40, 130, 40), region);
@@ -463,7 +472,7 @@ impl CreaBimApp {
                                     .width(90.0)
                                     .show_ui(ui, |ui| {
                                         let mut building = "";
-                                        for r in &n50 {
+                                        for r in n50.iter() {
                                             if r.building != building {
                                                 building = &r.building;
                                                 ui.colored_label(egui::Color32::from_rgb(40, 130, 40), building);
@@ -555,7 +564,7 @@ impl CreaBimApp {
                         row.text(num(b.phi, 0));
                         row.text(num(if b.area > 0.0 { b.phi / b.area } else { 0.0 }, 0));
                     };
-                    sheet::show(ui, "heat.loss.rooms", &cols, b.rooms.len(), 360.0, |row, i| {
+                    sheet::show(ui, "heat.loss.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -591,7 +600,7 @@ impl CreaBimApp {
                                     row.empty();
                                     row.text(num(r.phi_t, 0));
                                 };
-                                sheet::show(ui, ("heat.loss.items", r.id), &cols, r.items.len(), 400.0, |row, k| {
+                                sheet::show(ui, ("heat.loss.items", r.id), &cols, r.items.len(), |row, k| {
                                     let i = &r.items[k];
                                     let what = if i.detail.is_empty() {
                                         t(i.kind)
@@ -658,9 +667,10 @@ impl CreaBimApp {
             self.heat_source = Some(s);
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
         }
         if !open {
+            self.memo.forget("heat_loss");
             self.heat_loss = None;
         } else if self.heat_loss.as_ref().is_some_and(|x| x.0 != o) {
             let b = heatloss::building(self.doc.model(), &o);

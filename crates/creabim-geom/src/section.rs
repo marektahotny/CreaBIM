@@ -176,6 +176,7 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
     // Cut fill, drawn over the projection; layered elements layer by layer.
     let mut layers = vec![];
     let mut fills = vec![];
+    let mut seen_cut = vec![];
     for &(from, to, aside) in stretches {
         // this stretch's own cut plane
         let frame = SectionFrame {
@@ -184,6 +185,7 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
         };
         let project = |p: DVec3| frame.project(p);
         let (lines, image) = hidden_lines(
+            model,
             scene,
             &project,
             frame.depth,
@@ -195,9 +197,6 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
         items.extend(image);
         items.extend(lines);
         items.extend(void_lines(model, &project, frame.depth, Some((from, to))));
-        if !cut {
-            continue;
-        }
         for s in scene {
             let s: &SceneItem = s.borrow();
             for loop_ in cut_loops(s, &frame) {
@@ -217,6 +216,15 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
                 if pts.len() < 3 {
                     continue;
                 }
+                // an elevation fills nothing: what its plane passes through
+                // (the ground in front of the house) only gets its edge
+                // against the air, heavy (George 2026-12-04)
+                if !cut {
+                    let ground =
+                        matches!(model.get(s.id).map(|e| &e.kind), Some(ElementKind::Site(_)));
+                    seen_cut.push((s.id, pts, ground, (from, to)));
+                    continue;
+                }
                 match s.layer {
                     Some(layer) => layers.push(crate::plan::CutPiece {
                         id: s.id,
@@ -233,6 +241,7 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
         }
     }
     items.extend(fills);
+    items.extend(air_edges(&seen_cut));
 
     crate::plan::clean_up_pieces_in(model, &mut items, layers, true);
     if reveal {
@@ -286,6 +295,50 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
     .map_or((0.0, frame.length), |(lo, hi)| (lo.x, hi.x));
     items.extend(level_datums(model, span, scale));
     PlanView { items }
+}
+
+/// `d`, a section or elevation, without what lies below `h.bottom` or
+/// above `h.top`. The level lines and heads within the limits stay whole
+/// (a head reaching above the top is not cut away); those outside go.
+pub fn crop_heights(model: &Model, d: Drawing, h: creabim_core::HeightLimits) -> Drawing {
+    if h.is_none() {
+        return d;
+    }
+    let (lo, hi) = (
+        h.bottom.unwrap_or(f64::NEG_INFINITY),
+        h.top.unwrap_or(f64::INFINITY),
+    );
+    if lo >= hi {
+        return d;
+    }
+    let level_at = |id: &ElementId| match model.get(*id).map(|e| &e.kind) {
+        Some(ElementKind::Level(l)) => Some(l.elevation),
+        _ => None,
+    };
+    let (levels, rest): (Vec<_>, Vec<_>) = d.items.into_iter().partition(|it| match it {
+        PlanItem::Line {
+            id, pen: Pen::Grid, ..
+        } => level_at(id).is_some(),
+        PlanItem::Annotation { id, item } => {
+            level_at(id).is_some() && matches!(item.shape, crate::annotation::Shape::Level { .. })
+        }
+        _ => false,
+    });
+    // far enough to keep everything along the view
+    const FAR: f64 = 1e7;
+    let mut out = crate::crop::crop(
+        &Drawing { items: rest },
+        DVec2::new(-FAR, lo.max(-FAR)),
+        DVec2::new(FAR, hi.min(FAR)),
+    );
+    out.items.extend(levels.into_iter().filter(|it| {
+        let id = match it {
+            PlanItem::Line { id, .. } | PlanItem::Annotation { id, .. } => id,
+            _ => return true,
+        };
+        level_at(id).is_some_and(|z| z >= lo - 1e-6 && z <= hi + 1e-6)
+    }));
+    out
 }
 
 /// What a section or elevation puts on its sheets: without the level
@@ -540,6 +593,7 @@ fn axo_drawing<S: std::borrow::Borrow<SceneItem> + Sync>(
     let project = |p: DVec3| frame.project(p);
     let revealed = reveal.then(|| revealable(model));
     let (lines, image) = hidden_lines(
+        model,
         scene,
         &project,
         frame.radius * 2.0,
@@ -657,7 +711,9 @@ fn revealable(model: &Model) -> HashSet<ElementId> {
 /// `reveal` elements that are hidden because they are inside another
 /// element (behind its near face and in front of its far one) come back
 /// dashed, as [`Pen::Hidden`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
+    model: &Model,
     scene: &[S],
     project: &(dyn Fn(DVec3) -> DVec3 + Sync),
     depth: f64,
@@ -680,6 +736,11 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
         let tris: usize = faces.iter().map(|f| f.2.len()).sum();
         zbuf.prepare_sampling(tris > 100_000);
     }
+    // what each item's faces are finished in: where two items of one
+    // surface material meet flush, the seam between them is no edge
+    // (a lintel rendered like the columns under it, George 2026-12-04)
+    let surfaces = surface_materials(model, scene);
+    zbuf.surfaces = surfaces;
     let zbuf = &zbuf;
     // each element's edges on its own core; the lines kept in scene order
     // the direction depth grows in, in world terms: a curved wall's seams
@@ -693,6 +754,7 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
     let per_item = par_map(scene, |index, s| {
         let s: &SceneItem = s.borrow();
         let mut items = Vec::new();
+        let mut seen: Vec<(ElementId, DVec3, DVec3)> = Vec::new();
         let seen_through = through.is_some_and(|r| r.contains(&s.id));
         let revealed = seen_through || reveal.is_some_and(|r| r.contains(&s.id));
         // wholly behind what is drawn in front of it: no edge can show
@@ -710,7 +772,7 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                     |(a, b), p| (a.min(p), b.max(p)),
                 );
                 if a.z > 1e-4 && zbuf.hides_box(a, b) {
-                    return items;
+                    return (seen, items);
                 }
             }
         }
@@ -739,12 +801,7 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
             }
             let across = (b - a).truncate().perp().normalize_or_zero();
             for (p, q) in zbuf.runs(a, b, |p| zbuf.visible(p) && !zbuf.seam(p, across)) {
-                items.push(PlanItem::Line {
-                    id: s.id,
-                    pen: Pen::Projection,
-                    a: p,
-                    b: q,
-                });
+                seen.push((s.id, p, q));
             }
             if revealed {
                 let hid =
@@ -753,16 +810,276 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                     items.push(PlanItem::Line {
                         id: s.id,
                         pen: Pen::Hidden,
-                        a: p,
-                        b: q,
+                        a: p.truncate(),
+                        b: q.truncate(),
                     });
                 }
             }
         }
-        items
+        (seen, items)
     });
-    let items: Vec<PlanItem> = per_item.into_iter().flatten().collect();
+    let mut seen = Vec::new();
+    let mut items = Vec::new();
+    for (s, h) in per_item {
+        seen.extend(s);
+        items.extend(h);
+    }
+    let seen = if wire { seen } else { one_line_per_edge(seen) };
+    let items: Vec<PlanItem> = seen
+        .into_iter()
+        .map(|(id, a, b)| PlanItem::Line {
+            id,
+            pen: Pen::Projection,
+            a: a.truncate(),
+            b: b.truncate(),
+        })
+        .chain(items)
+        .collect();
     (items, image)
+}
+
+/// A piece an elevation's plane passes through: its element, outline,
+/// whether it is the ground, and the stretch of the drawing it is in.
+type AirPiece = (ElementId, Vec<DVec2>, bool, (f64, f64));
+
+/// The edges of the pieces an elevation's plane passes through, as
+/// heavy lines, where they meet the air: not where two pieces touch, not
+/// at the ends of the drawing (`from`, `to` along it) and not under the
+/// ground (`true` with a piece of the site: its underside is no edge).
+fn air_edges(pieces: &[AirPiece]) -> Vec<PlanItem> {
+    const ON: f64 = 1e-3;
+    // every piece's edges, with the way out of it
+    let mut edges: Vec<(usize, ElementId, DVec2, DVec2, bool)> = vec![];
+    for (k, (id, pts, ground, (from, to))) in pieces.iter().enumerate() {
+        let area: f64 = (0..pts.len())
+            .map(|i| pts[i].perp_dot(pts[(i + 1) % pts.len()]))
+            .sum();
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            let d = b - a;
+            if d.length_squared() < 1e-12 {
+                continue;
+            }
+            // at the drawing's ends: where it stops, not air
+            if ((a.x - from).abs() < ON && (b.x - from).abs() < ON)
+                || ((a.x - to).abs() < ON && (b.x - to).abs() < ON)
+            {
+                continue;
+            }
+            let out = if area > 0.0 {
+                DVec2::new(d.y, -d.x)
+            } else {
+                DVec2::new(-d.y, d.x)
+            };
+            let under = *ground && out.normalize().y < -0.5;
+            edges.push((k, *id, a, b, under));
+        }
+    }
+    if edges.len() > 20_000 {
+        return vec![];
+    }
+    let mut items = vec![];
+    for (i, &(k, id, a, b, under)) in edges.iter().enumerate() {
+        if under {
+            continue;
+        }
+        let d = b - a;
+        let len = d.length();
+        let u = d / len;
+        let n = u.perp();
+        // where another piece's edge lies along it: the two pieces touch
+        let mut covered: Vec<(f64, f64)> = vec![];
+        for (j, &(kj, _, p, q, _)) in edges.iter().enumerate() {
+            if j == i || kj == k {
+                continue;
+            }
+            if n.dot(p - a).abs() > ON || n.dot(q - a).abs() > ON {
+                continue;
+            }
+            let (tp, tq) = (u.dot(p - a) / len, u.dot(q - a) / len);
+            let (t0, t1) = (tp.min(tq).max(0.0), tp.max(tq).min(1.0));
+            if t1 > t0 {
+                covered.push((t0, t1));
+            }
+        }
+        covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut t = 0.0;
+        let mut keep = |from: f64, to: f64| {
+            if (to - from) * len > 1e-4 {
+                items.push(PlanItem::Line {
+                    id,
+                    pen: Pen::Cut,
+                    a: a + d * from,
+                    b: a + d * to,
+                });
+            }
+        };
+        for (c0, c1) in covered {
+            if c0 > t {
+                keep(t, c0);
+            }
+            t = t.max(c1);
+        }
+        if t < 1.0 {
+            keep(t, 1.0);
+        }
+    }
+    items
+}
+
+/// Lines nearer together than this, side by side, draw as one, m: the
+/// edges of a render and of the insulation it wraps round a window's
+/// reveal, 5 mm apart (George 2026-12-04: "na hranách vždy iba jedna
+/// čiara, vonkajší obrys").
+const ONE_LINE: f64 = 0.015;
+
+/// The seen edges `(element, a, b)` (drawing x, y and depth) with each
+/// edge that runs alongside a nearer one, less than [`ONE_LINE`] from
+/// it, left out where they run together: the nearer, the outline, is
+/// the one line drawn.
+fn one_line_per_edge(lines: Vec<(ElementId, DVec3, DVec3)>) -> Vec<(ElementId, DVec3, DVec3)> {
+    // by direction and by distance from the origin, in buckets as wide
+    // as the tolerance: a line's neighbours are in its own bucket and
+    // the ones next to it
+    const TURN: f64 = 0.002;
+    let key = |a: DVec3, b: DVec3| -> Option<(i64, i64)> {
+        let d = (b - a).truncate();
+        if d.length_squared() < 1e-12 {
+            return None;
+        }
+        let mut angle = d.y.atan2(d.x);
+        if angle < 0.0 {
+            angle += std::f64::consts::PI;
+        }
+        if angle >= std::f64::consts::PI - TURN / 2.0 {
+            angle -= std::f64::consts::PI;
+        }
+        let n = DVec2::new(-angle.sin(), angle.cos());
+        let off = n.dot(a.truncate());
+        Some((
+            (angle / TURN).round() as i64,
+            (off / ONE_LINE).floor() as i64,
+        ))
+    };
+    let mut buckets: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, (_, a, b)) in lines.iter().enumerate() {
+        if let Some(k) = key(*a, *b) {
+            buckets.entry(k).or_default().push(i);
+        }
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    for (i, &(id, a, b)) in lines.iter().enumerate() {
+        let Some((ka, ko)) = key(a, b) else {
+            out.push((id, a, b));
+            continue;
+        };
+        let d = (b - a).truncate();
+        let len = d.length();
+        let u = d / len;
+        let n = u.perp();
+        // the stretches of a-b (as parts of its length) a nearer line covers
+        let mut covered: Vec<(f64, f64)> = vec![];
+        for kk in ka - 1..=ka + 1 {
+            {
+                for dof in -1..=1 {
+                    let Some(others) = buckets.get(&(kk, ko + dof)) else {
+                        continue;
+                    };
+                    for &j in others {
+                        if j == i {
+                            continue;
+                        }
+                        let (_, p, q) = lines[j];
+                        let e = (q - p).truncate();
+                        if e.length_squared() < 1e-12
+                            || u.perp_dot(e.normalize()).abs() > TURN * 2.0
+                        {
+                            continue;
+                        }
+                        let (dp, dq) = (
+                            n.dot(p.truncate() - a.truncate()),
+                            n.dot(q.truncate() - a.truncate()),
+                        );
+                        if dp.abs() > ONE_LINE || dq.abs() > ONE_LINE {
+                            continue;
+                        }
+                        let (tp, tq) = (
+                            u.dot(p.truncate() - a.truncate()) / len,
+                            u.dot(q.truncate() - a.truncate()) / len,
+                        );
+                        let (t0, t1) = (tp.min(tq).max(0.0), tp.max(tq).min(1.0));
+                        if t1 - t0 < 1e-6 {
+                            continue;
+                        }
+                        // nearer where they run together, by a mm at least
+                        let tm = (t0 + t1) / 2.0;
+                        let mine = a.z + (b.z - a.z) * tm;
+                        let at = if (tq - tp).abs() < 1e-12 {
+                            0.0
+                        } else {
+                            (tm - tp) / (tq - tp)
+                        };
+                        let theirs = p.z + (q.z - p.z) * at;
+                        if theirs < mine - 0.001 {
+                            covered.push((t0, t1));
+                        }
+                    }
+                }
+            }
+        }
+        if covered.is_empty() {
+            out.push((id, a, b));
+            continue;
+        }
+        covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut t = 0.0;
+        let keep = |from: f64, to: f64, out: &mut Vec<_>| {
+            if (to - from) * len > 1e-4 {
+                out.push((id, a + (b - a) * from, a + (b - a) * to));
+            }
+        };
+        for (c0, c1) in covered {
+            if c0 > t {
+                keep(t, c0, &mut out);
+            }
+            t = t.max(c1);
+        }
+        if t < 1.0 {
+            keep(t, 1.0, &mut out);
+        }
+    }
+    out
+}
+
+/// The material each scene item's faces are finished in, where flush faces
+/// of two items in it draw as one surface with no line between them
+/// (George 2026-12-04: "prvky prechádzajúce cez seba s rovnakým
+/// materiálom" — a lintel rendered like the columns it rests on). A
+/// layer's own material, else the element's. Doors, windows, objects,
+/// cutters and finished parts (glass, handles) keep their outlines: two
+/// windows side by side are two windows, whatever their frames are made of.
+fn surface_materials<S: std::borrow::Borrow<SceneItem>>(
+    model: &Model,
+    scene: &[S],
+) -> Vec<Option<ElementId>> {
+    scene
+        .iter()
+        .map(|s| {
+            let s: &SceneItem = s.borrow();
+            if s.ghost || s.finish.is_some() {
+                return None;
+            }
+            let e = model.get(s.id)?;
+            if matches!(e.kind, ElementKind::Opening(_) | ElementKind::Object(_)) {
+                return None;
+            }
+            match s.layer {
+                Some(l) => l.material,
+                None => creabim_core::library::material_slot(e).flatten(),
+            }
+        })
+        .map(|m| m.filter(|id| model.get(*id).is_some()))
+        .collect()
 }
 
 /// The live drawing of a view element, annotations included.
@@ -1244,6 +1561,11 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     if let Some(c) = v.callout {
         d = crate::crop::crop(&d, c.lo, c.hi);
     }
+    // a section or elevation cut off below and above the heights the
+    // user set, such as under the terrain (George 2026-12-04)
+    if matches!(v.kind, creabim_core::ViewKind::Section { .. }) {
+        d = crop_heights(model, d, v.heights);
+    }
     // tag the image with its view, so viewers can keep one texture per view
     for it in &mut d.items {
         if let PlanItem::Image { id, raster, .. } = it {
@@ -1298,6 +1620,31 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             // their way to the facade from the whole model: a roof plan
             // that hides the walls still draws a downpipe's offset to them
             d.items.extend(crate::flashing::roof_plan(full, v.scale));
+        }
+    }
+    // the earthworks, the building pit and the platforms, are drawn in
+    // the excavation plan alone (sections keep them); the terrain in the
+    // site plan alone (George 2026-12-04: "vsetky vykopy ... do podorysu
+    // vykopov ... nezobrazovat na inom podoryse ... teren iba v situacii")
+    if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
+        let r = v.graphics.range;
+        // (and in the plan of the site's own level, "3D terén", where it
+        // is modelled)
+        let terrain = r.is_site() || full.site_level() == Some(*level);
+        d.items.retain(|it| {
+            !crate::sitefoot::is_earthwork(model, it.id())
+                && (terrain || !crate::sitefoot::is_terrain(model, it.id()))
+        });
+        if r.excavation {
+            // whatever level they stand on (the view leaves out what it
+            // hides)
+            for e in model
+                .iter()
+                .filter(|e| crate::sitefoot::is_earthwork(model, e.id))
+            {
+                d.items
+                    .extend(crate::parts::plan_items(model, e, *cut_height));
+            }
         }
     }
     // utility networks and the site's symbols belong to the site plan
@@ -2789,10 +3136,18 @@ struct DepthBuffer {
     /// bottom: an edge whose cells (and their neighbours) all lie in blocks
     /// nearer than it is hidden all along.
     blocks: Vec<f32>,
+    /// The surface material of each element (by its index in the faces),
+    /// where it has one that joins flush faces of others into one: see
+    /// [`surface_materials`].
+    surfaces: Vec<Option<ElementId>>,
 }
 
 /// No element in the cell.
 const EMPTY: u32 = u32::MAX;
+
+/// How far apart in depth two elements finished in one material may be
+/// and still show one surface, m: a render of 10 mm against one of 5.
+const SAME_SURFACE: f32 = 0.02;
 
 /// Direction light comes from, in view coordinates (x right, y up, depth away).
 const LIGHT: DVec3 = DVec3::new(-0.45, 0.65, -0.62);
@@ -2814,6 +3169,7 @@ impl DepthBuffer {
             back: vec![f32::NEG_INFINITY; w * h],
             around: Vec::new(),
             blocks: Vec::new(),
+            surfaces: Vec::new(),
         };
         let light = LIGHT.normalize();
         // every triangle in cells, with its shade and its element, in order
@@ -3180,15 +3536,32 @@ impl DepthBuffer {
             (self.nearest[i] != EMPTY).then_some((self.nearest[i], self.depth[i]))
         };
         match (side(-2.5), side(2.5)) {
-            (Some((a, da)), Some((b, db))) => {
-                a == b && (da - db).abs() < FLUSH && p.z as f32 > da - FLUSH
+            (Some((a, da)), Some((b, db))) if a == b => {
+                (da - db).abs() < FLUSH && p.z as f32 > da - FLUSH
+            }
+            // two elements finished in one material, standing into each
+            // other or butted: one surface, even a render's thickness
+            // proud of the other (a lintel's 10 mm over the columns' 5)
+            (Some((a, da)), Some((b, db))) if self.one_surface(a, b) => {
+                (da - db).abs() < SAME_SURFACE && p.z as f32 > da.min(db) - FLUSH
             }
             _ => false,
         }
     }
 
-    /// The stretches of `a`-`b` where `keep` holds, in drawing coordinates.
-    fn runs(&self, a: DVec3, b: DVec3, keep: impl Fn(DVec3) -> bool) -> Vec<(DVec2, DVec2)> {
+    /// Do elements `a` and `b` (indices in the faces) show one surface:
+    /// the same element, or two finished in the same material?
+    fn one_surface(&self, a: u32, b: u32) -> bool {
+        a == b
+            || matches!(
+                (self.surfaces.get(a as usize), self.surfaces.get(b as usize)),
+                (Some(Some(x)), Some(Some(y))) if x == y
+            )
+    }
+
+    /// The stretches of `a`-`b` where `keep` holds, in drawing coordinates
+    /// and depth.
+    fn runs(&self, a: DVec3, b: DVec3, keep: impl Fn(DVec3) -> bool) -> Vec<(DVec3, DVec3)> {
         let len_px = ((b - a).truncate().length() / self.px).fceil().max(1.0) as usize;
         let steps = len_px * 2;
         let mut runs = Vec::new();
@@ -3214,11 +3587,7 @@ impl DepthBuffer {
         }
         runs.into_iter()
             .filter(|(s, e)| e > s)
-            .map(|(s, e)| {
-                let p = a + (b - a) * s;
-                let q = a + (b - a) * e;
-                (DVec2::new(p.x, p.y), DVec2::new(q.x, q.y))
-            })
+            .map(|(s, e)| (a + (b - a) * s, a + (b - a) * e))
             .collect()
     }
 }
@@ -3371,6 +3740,71 @@ mod tests {
         assert!(grey.iter().all(|c| c.is_none()));
         let reno = with(&|v| v.reno = Some(creabim_core::reno::RenoView::New));
         assert!(reno.iter().all(|c| c.is_none()));
+    }
+
+    /// An elevation's height limits leave out what is below and above
+    /// them, the levels between them kept whole (George 2026-12-04).
+    #[test]
+    fn height_limits_cut_an_elevation_off_below_and_above() {
+        let m = creabim_core::starter::starter_house();
+        let (elev, _) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v)
+                    if matches!(v.kind, creabim_core::ViewKind::Section { cut: false, .. }) =>
+                {
+                    Some((e.id, v.clone()))
+                }
+                _ => None,
+            })
+            .expect("an elevation");
+        let ys = |d: &Drawing| -> Vec<f64> {
+            d.items
+                .iter()
+                .filter_map(|i| match i {
+                    PlanItem::Line { a, b, .. } => Some([a.y, b.y]),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let whole = view_drawing(&m, elev).unwrap();
+        let all = ys(&whole);
+        let lo = all.iter().cloned().fold(f64::INFINITY, f64::min);
+        let hi = all.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!(lo < 0.0, "the starter house goes below ±0.000: {lo}");
+        let (bottom, top) = (0.0, hi - 1.0);
+        let mut doc = creabim_core::document::Document::from_model(m.clone());
+        doc.edit(elev, "h", |e| {
+            if let ElementKind::View(v) = &mut e.kind {
+                v.heights = creabim_core::HeightLimits {
+                    bottom: Some(bottom),
+                    top: Some(top),
+                };
+            }
+        })
+        .unwrap();
+        let cut = view_drawing(doc.model(), elev).unwrap();
+        let level = |id: &ElementId| {
+            matches!(
+                doc.model().get(*id).map(|e| &e.kind),
+                Some(ElementKind::Level(_))
+            )
+        };
+        for it in &cut.items {
+            if let PlanItem::Line { id, a, b, .. } = it {
+                if !level(id) {
+                    assert!(a.y >= bottom - 1e-9 && b.y >= bottom - 1e-9, "{it:?}");
+                    assert!(a.y <= top + 1e-9 && b.y <= top + 1e-9, "{it:?}");
+                }
+            }
+        }
+        assert!(cut.items.len() > 10);
+        // the limits are saved with the view and read back
+        let json = serde_json::to_string(doc.model().get(elev).unwrap()).unwrap();
+        assert!(json.contains("heights"));
+        let back: creabim_core::Element = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, doc.model().get(elev).unwrap());
     }
 
     #[test]
@@ -3590,6 +4024,83 @@ mod tests {
         let level = m.levels().next().unwrap().0.id;
         let plan = crate::plan_view(&m, level, 1.2);
         assert!(!plan.items.iter().any(|i| i.id() == id));
+    }
+
+    #[test]
+    fn an_edge_beside_a_nearer_one_draws_once() {
+        let id = ElementId::new();
+        // a render's edge and, 5 mm aside and 5 mm deeper, its insulation's
+        let lines = vec![
+            (id, DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 1.5, 1.0)),
+            (
+                id,
+                DVec3::new(0.005, 0.0, 1.005),
+                DVec3::new(0.005, 1.5, 1.005),
+            ),
+            // a line 5 cm aside is another edge
+            (id, DVec3::new(0.05, 0.0, 1.05), DVec3::new(0.05, 1.5, 1.05)),
+        ];
+        let out = one_line_per_edge(lines);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|(_, a, _)| a.x != 0.005));
+        // only where they run together: the deeper one's part past the
+        // nearer one's end stays
+        let lines = vec![
+            (id, DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 1.0, 1.0)),
+            (
+                id,
+                DVec3::new(0.005, 0.0, 1.005),
+                DVec3::new(0.005, 1.5, 1.005),
+            ),
+        ];
+        let out = one_line_per_edge(lines);
+        let rest: Vec<_> = out.iter().filter(|(_, a, _)| a.x == 0.005).collect();
+        assert_eq!(rest.len(), 1);
+        assert!((rest[0].1.y - 1.0).abs() < 1e-9 && (rest[0].2.y - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_an_elevation_passes_through_is_edged_against_the_air() {
+        let (g, w) = (ElementId::new(), ElementId::new());
+        let square = |x0: f64, x1: f64, y0: f64, y1: f64| {
+            vec![
+                DVec2::new(x0, y0),
+                DVec2::new(x1, y0),
+                DVec2::new(x1, y1),
+                DVec2::new(x0, y1),
+            ]
+        };
+        // the ground from 0 to 10, a wall standing on it from 4 to 5
+        let pieces = vec![
+            (g, square(0.0, 10.0, -1.0, 0.0), true, (0.0, 10.0)),
+            (w, square(4.0, 5.0, 0.0, 3.0), false, (0.0, 10.0)),
+        ];
+        let lines: Vec<(DVec2, DVec2)> = air_edges(&pieces)
+            .into_iter()
+            .map(|it| match it {
+                PlanItem::Line {
+                    pen: Pen::Cut,
+                    a,
+                    b,
+                    ..
+                } => (a, b),
+                _ => panic!("a heavy line"),
+            })
+            .collect();
+        let length = |pred: &dyn Fn(&(DVec2, DVec2)) -> bool| -> f64 {
+            lines
+                .iter()
+                .filter(|l| pred(l))
+                .map(|(a, b)| a.distance(*b))
+                .sum()
+        };
+        // the ground's top, less where the wall stands on it
+        assert!((length(&|(a, b)| a.y == 0.0 && b.y == 0.0) - 9.0).abs() < 1e-9);
+        // no underside, no ends of the drawing
+        assert_eq!(length(&|(a, b)| a.y == -1.0 && b.y == -1.0), 0.0);
+        assert_eq!(length(&|(a, b)| a.x == 0.0 && b.x == 0.0), 0.0);
+        // the wall's sides and top
+        assert!((length(&|(a, b)| a.y > 0.0 || b.y > 0.0) - 7.0).abs() < 1e-9);
     }
 
     #[test]

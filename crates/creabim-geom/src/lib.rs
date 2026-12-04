@@ -7,6 +7,7 @@
 
 pub mod annotate;
 pub mod annotation;
+pub mod areacut;
 pub mod autodims;
 pub mod backfill;
 pub mod coverpage;

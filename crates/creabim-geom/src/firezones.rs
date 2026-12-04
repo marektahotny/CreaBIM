@@ -67,20 +67,62 @@ pub fn zones(model: &Model) -> Vec<Zone> {
     out
 }
 
-/// The zone of the room at `p` on `level`; empty with no room there or
-/// none given.
+/// A room's outline with its storey and fire zone, in the model's order.
+struct RoomOutline {
+    level: ElementId,
+    outline: Vec<DVec2>,
+    zone: String,
+}
+
+/// The outlines of the model's rooms, worked out once for each revision of
+/// the model: [`zone_at`] and [`room_at`] are asked for every wall, door
+/// and penetration, and working a room's outline out from its walls each
+/// time made the fire safety check take seconds.
+fn room_outlines(model: &Model) -> std::rc::Rc<Vec<RoomOutline>> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    thread_local! {
+        static KEPT: RefCell<Option<(u64, Rc<Vec<RoomOutline>>)>> = const { RefCell::new(None) };
+    }
+    let work = || {
+        Rc::new(
+            model
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Room(r) => Some(RoomOutline {
+                        level: r.level,
+                        outline: creabim_core::room::shape_of(model, r)?.outline,
+                        zone: r.fire_zone.trim().to_string(),
+                    }),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    // revision 0 is any model never changed through its methods: not one
+    // to keep by
+    let rev = model.revision();
+    if rev == 0 {
+        return work();
+    }
+    KEPT.with(|k| {
+        if let Some((r, rooms)) = &*k.borrow() {
+            if *r == rev {
+                return rooms.clone();
+            }
+        }
+        let rooms = work();
+        *k.borrow_mut() = Some((rev, rooms.clone()));
+        rooms
+    })
+}
+
 /// The fire zone of the room at `p` on `level` ("" none).
 pub fn zone_at(model: &Model, level: ElementId, p: DVec2) -> String {
-    model
+    room_outlines(model)
         .iter()
-        .find_map(|e| match &e.kind {
-            ElementKind::Room(r) if r.level == level => {
-                let s = creabim_core::room::shape(model, e.id)?;
-                creabim_core::polygon::contains(&s.outline, p)
-                    .then(|| r.fire_zone.trim().to_string())
-            }
-            _ => None,
-        })
+        .find(|r| r.level == level && creabim_core::polygon::contains(&r.outline, p))
+        .map(|r| r.zone.clone())
         .unwrap_or_default()
 }
 
@@ -474,7 +516,15 @@ pub struct FireHeight {
 /// and the storey still count as above ground, m.
 pub const FIRST_STOREY_DROP: f64 = 1.5;
 
-pub fn fire_height(model: &Model) -> Option<FireHeight> {
+/// The fire storeys bottom up, the highest ground beside the building
+/// and which of them is the first above ground.
+type FireStoreys = (
+    Vec<(ElementId, String, creabim_core::Level)>,
+    Option<f64>,
+    Option<usize>,
+);
+
+fn fire_storeys(model: &Model) -> FireStoreys {
     // a storey is a level with rooms (a foundations level has walls but
     // is no storey); a model with no rooms yet counts its walls' levels
     let rooms = model
@@ -492,7 +542,28 @@ pub fn fire_height(model: &Model) -> Option<FireHeight> {
         .collect();
     let ground = crate::summary::ground_at_building(model).map(|g| g.1);
     let limit = ground.unwrap_or(0.0) - FIRST_STOREY_DROP;
-    let first = storeys.iter().position(|s| s.2.elevation >= limit - 1e-9)?;
+    let first = storeys.iter().position(|s| s.2.elevation >= limit - 1e-9);
+    (storeys, ground, first)
+}
+
+/// The storeys as a fire zone's code counts them, by level: 0 is N01,
+/// the first above-ground fire storey, -1 P01 under it
+/// ([`creabim_core::firecode::Storey::rank`]).
+pub fn storey_ranks(model: &Model) -> Vec<(ElementId, i64)> {
+    let (storeys, _, first) = fire_storeys(model);
+    let Some(first) = first else {
+        return vec![];
+    };
+    storeys
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.0, i as i64 - first as i64))
+        .collect()
+}
+
+pub fn fire_height(model: &Model) -> Option<FireHeight> {
+    let (storeys, ground, first) = fire_storeys(model);
+    let first = first?;
     let last = storeys.last()?;
     Some(FireHeight {
         first: storeys[first].0,
@@ -545,11 +616,9 @@ pub const FACING: [&str; 8] = [
 
 /// Is there a room at `p` on `level`?
 pub fn room_at(model: &Model, level: ElementId, p: DVec2) -> bool {
-    model.iter().any(|e| match &e.kind {
-        ElementKind::Room(r) if r.level == level => creabim_core::room::shape(model, e.id)
-            .is_some_and(|s| creabim_core::polygon::contains(&s.outline, p)),
-        _ => false,
-    })
+    room_outlines(model)
+        .iter()
+        .any(|r| r.level == level && creabim_core::polygon::contains(&r.outline, p))
 }
 
 /// An outer wall: one with a room on one side only.

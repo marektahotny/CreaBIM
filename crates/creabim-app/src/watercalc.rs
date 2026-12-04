@@ -145,11 +145,21 @@ impl CreaBimApp {
         let mut apply = false;
         let mut again = false;
         let mut write_now = false;
-        let found = water_results(calcs).with_settings(&self.water_inputs);
         let mut inputs = self.water_inputs.clone();
-        let settings = creabim_services::waternorm::settings(model);
-        let limits = creabim_services::waternorm::velocity_limits(model);
-        let written = self.is_written(&found);
+        // the norm's settings and whether the results are written, read
+        // again only when the model, the inputs or the calculation changed
+        // (a new calculation is a new list), not every frame
+        let key = (calcs.as_ptr() as usize, calcs.len(), inputs.clone());
+        let memo = self.memo.get("water_calc", model, key, || {
+            let found = water_results(calcs).with_settings(&inputs);
+            let written = creabim_core::results::is_written(model, &found);
+            (
+                creabim_services::waternorm::settings(model),
+                creabim_services::waternorm::velocity_limits(model),
+                written,
+            )
+        });
+        let (settings, limits, written) = (&memo.0, &memo.1, memo.2);
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Water supply calculation"))
@@ -196,41 +206,41 @@ impl CreaBimApp {
                         let name = creabim_core::mep::system(c.code)
                             .map_or(c.code.to_string(), |s| format!("{} – {}", s.code, t(s.name)));
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new(name).size(15.0).strong());
-                        ui.add_space(4.0);
-                        let r = &c.result;
-                        let fixtures = c
-                            .net
-                            .net
-                            .nodes
-                            .iter()
-                            .filter(|n| n.fixture.is_some())
-                            .count();
-                        // the figures side by side, each in its own card
-                        let short = r.shortfall_pa();
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                            let mut cards = vec![
-                                ("Fixtures", fixtures.to_string()),
-                                ("Design flow", crate::i18n::num(r.root_flow_ls, 2) + " l/s"),
-                                ("Pressure needed", kpa(r.required_pa)),
-                                ("Pressure available", kpa(r.available_pa)),
-                            ];
-                            if let Some(k) = r.reducer_setting_kpa {
-                                cards.push(("Pressure reducer", kpa(k * 1000.0)));
-                            }
-                            for (label, value) in cards {
-                                egui::Frame::group(ui.style())
-                                    .inner_margin(egui::Margin::symmetric(12, 8))
-                                    .corner_radius(6.0)
-                                    .show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.set_min_width(104.0);
-                                            ui.label(egui::RichText::new(t(label)).weak().size(11.0));
-                                            ui.label(egui::RichText::new(value).size(16.0).strong());
+                        crate::sheet::section(ui, ("water.calc.part", c.code), name, |ui| {
+                            ui.add_space(4.0);
+                            let r = &c.result;
+                            let fixtures = c
+                                .net
+                                .net
+                                .nodes
+                                .iter()
+                                .filter(|n| n.fixture.is_some())
+                                .count();
+                            // the figures side by side, each in its own card
+                            let short = r.shortfall_pa();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                let mut cards = vec![
+                                    ("Fixtures", fixtures.to_string()),
+                                    ("Design flow", crate::i18n::num(r.root_flow_ls, 2) + " l/s"),
+                                    ("Pressure needed", kpa(r.required_pa)),
+                                    ("Pressure available", kpa(r.available_pa)),
+                                ];
+                                if let Some(k) = r.reducer_setting_kpa {
+                                    cards.push(("Pressure reducer", kpa(k * 1000.0)));
+                                }
+                                for (label, value) in cards {
+                                    egui::Frame::group(ui.style())
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                        .corner_radius(6.0)
+                                        .show(ui, |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_min_width(104.0);
+                                                ui.label(egui::RichText::new(t(label)).weak().size(11.0));
+                                                ui.label(egui::RichText::new(value).size(16.0).strong());
+                                            });
                                         });
-                                    });
-                            }
+                                }
                         });
                         ui.add_space(4.0);
                         // the verdict on a line of its own, in colour
@@ -270,10 +280,10 @@ impl CreaBimApp {
                             }
                         }
                         if let Some(sv) = &c.service {
-                            service_section(ui, sv, &settings, &mut inputs);
+                            service_section(ui, sv, settings, &mut inputs);
                         }
                         if !c.open_site.is_empty() {
-                            outside_section(ui, model, &settings, &c.open_site, &mut inputs.outside);
+                            outside_section(ui, model, settings, &c.open_site, &mut inputs.outside);
                         }
                         ui.add_space(8.0);
                         // the stretches: names left, numbers right, a
@@ -289,7 +299,7 @@ impl CreaBimApp {
                             Col::num("v", "m/s"),
                             Col::num("R", "Pa/m"),
                         ];
-                        sheet::show(ui, ("water.calc.pipes", c.code), &cols, c.pipes.len(), 420.0, |row, n| {
+                        sheet::show(ui, ("water.calc.pipes", c.code), &cols, c.pipes.len(), |row, n| {
                             let (id, p) = &c.pipes[n];
                             row.weak((n + 1).to_string());
                             let name = model.get(*id).map_or(String::new(), |e| e.name.clone());
@@ -316,10 +326,11 @@ impl CreaBimApp {
                                 row.weak(proposed);
                             }
                             row.text(crate::i18n::num(p.flow_ls, 3));
-                            velocity_cell(row, p.velocity_ms, &limits);
+                            velocity_cell(row, p.velocity_ms, limits);
                             row.text(crate::i18n::num(p.r_pa_per_m, 0));
                         }, None);
-                        ui.add_space(10.0);
+                        });
+                        ui.add_space(6.0);
                         ui.separator();
                     }
                     ui.add_space(6.0);
@@ -357,6 +368,7 @@ impl CreaBimApp {
             self.write_results_said(set);
         }
         if !open {
+            self.memo.forget("water_calc");
             self.water_calc = None;
         }
     }

@@ -211,6 +211,72 @@ pub fn valve_fields(
             label = "Under the ceiling";
         }
     }
+    // a circulation pump: the maker's pump, and the way it pumps
+    // (George 2026-12-04)
+    if v.kind == "cerpadlo" {
+        use creabim_services::circpump;
+        let tr = crate::i18n::tr;
+        let shown = v
+            .product
+            .as_deref()
+            .and_then(circpump::by_id)
+            .map_or(tr("Generic"), |p| p.full_name());
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(v.product.is_none(), tr("Generic"))
+                    .clicked()
+                    && v.product.is_some()
+                {
+                    v.product = None;
+                    label = "Product";
+                }
+                let duty = if matches!(
+                    pipe.kind(),
+                    creabim_core::mep::SystemKind::HeatingSupply
+                        | creabim_core::mep::SystemKind::HeatingReturn
+                ) {
+                    circpump::Duty::Heating
+                } else {
+                    circpump::Duty::HotWater
+                };
+                for p in circpump::PUMPS.iter().filter(|p| p.duty == duty) {
+                    let on = v.product.as_deref() == Some(p.id);
+                    let fits = match (v.flow_m3h, v.head_m) {
+                        (Some(q), Some(h)) if !p.fits(q, h) => " ✘",
+                        _ => "",
+                    };
+                    if ui
+                        .selectable_label(on, format!("{}{fits}", p.full_name()))
+                        .on_hover_text(format!("{} · {} · {}", p.article, p.connection, p.about))
+                        .clicked()
+                        && !on
+                    {
+                        v.product = Some(p.id.to_string());
+                        label = "Product";
+                    }
+                }
+            });
+        if let (Some(q), Some(h)) = (v.flow_m3h, v.head_m) {
+            crate::props::row(ui, "Duty point", |ui| {
+                ui.label(format!(
+                    "Q = {} l/h, H = {} m",
+                    crate::i18n::num(q * 1000.0, 0),
+                    crate::i18n::num(h, 2)
+                ))
+            });
+        }
+        let mut back = v.flow_back;
+        let changed = crate::props::row(ui, "Reverse the flow", |ui| {
+            ui.checkbox(&mut back, "").changed()
+        });
+        if changed {
+            v.flow_back = back;
+            label = "Reverse the flow";
+        }
+    }
     if matches!(v.kind.as_str(), "ventilator" | "vyustO" | "vyfukVzt") {
         use creabim_services::extractfans as xf;
         let tr = crate::i18n::tr;

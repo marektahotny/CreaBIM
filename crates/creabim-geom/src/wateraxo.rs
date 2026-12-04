@@ -471,6 +471,29 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         let d = (at(*b) - at(*a)).normalize_or_zero();
         let n = d.perp();
         let r = 1.0;
+        // a pump: its circle and arrow, the way the water runs
+        if v.kind == "cerpadlo" {
+            let u = if v.flow_back { -d } else { d };
+            let sym = crate::valves::symbol("cerpadlo", c, u, r * 1.2);
+            for (center, radius) in sym.circles {
+                items.push(PlanItem::Arc {
+                    id: e.id,
+                    pen: Pen::Projection,
+                    center,
+                    radius,
+                    start: 0.0,
+                    end: std::f64::consts::TAU,
+                });
+            }
+            for points in sym.fills {
+                items.push(PlanItem::Shade {
+                    id: e.id,
+                    points,
+                    rgb: [0.0, 0.0, 0.0],
+                });
+            }
+            continue;
+        }
         let pts = vec![
             c - d * r + n * r,
             c + d * r - n * r,

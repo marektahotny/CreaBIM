@@ -26,9 +26,14 @@ impl CreaBimApp {
         };
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
-        let v = expvessel::design(self.doc.model(), &s);
-        let found = expvessel::results(self.doc.model(), &v).with_settings(&s);
-        let written = self.is_written(&found);
+        // worked out again only when the model or the settings changed
+        let memo = self.memo.get("exp_vessel", self.doc.model(), s, || {
+            let v = expvessel::design(self.doc.model(), &s);
+            let found = expvessel::results(self.doc.model(), &v).with_settings(&s);
+            let written = creabim_core::results::is_written(self.doc.model(), &found);
+            (v, found, written)
+        });
+        let (v, found, written) = (&memo.0, &memo.1, memo.2);
         let mut write_now = false;
         let mut open = true;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -99,7 +104,7 @@ impl CreaBimApp {
                         row.text(num(v.v_system, 1));
                         row.empty();
                     };
-                    sheet::show(ui, "expvessel.parts", &cols, v.parts.len(), 220.0, |row, i| {
+                    sheet::show(ui, "expvessel.parts", &cols, v.parts.len(), |row, i| {
                         let p = &v.parts[i];
                         row.text(p.name.clone());
                         row.text(num(p.litres, 1));
@@ -136,7 +141,7 @@ impl CreaBimApp {
                     if v.p_fil.is_finite() {
                         rows.push((t("Filling pressure pfil"), bar(v.p_fil), "VN · (p0 + 1)/(VN − Vsystem · (1 − ρfil/ρmin) − Vwr) − 1  (D.8)".into()));
                     }
-                    sheet::show(ui, "expvessel.calc", &cols, rows.len(), 320.0, |row, i| {
+                    sheet::show(ui, "expvessel.calc", &cols, rows.len(), |row, i| {
                         row.text(rows[i].0.clone());
                         row.text(rows[i].1.clone());
                         row.text(rows[i].2.clone());
@@ -178,7 +183,10 @@ impl CreaBimApp {
                 });
             });
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
+        }
+        if !open {
+            self.memo.forget("exp_vessel");
         }
         self.exp_vessel = if open { Some(s) } else { None };
     }

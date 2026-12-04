@@ -2664,6 +2664,28 @@ pub struct View {
     /// themselves: what each is of, and by how much, paper mm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_moves: Vec<LabelMove>,
+    /// A section's or elevation's height limits: what lies below `bottom`
+    /// or above `top` (heights from ±0.000, metres) is left out of it, on
+    /// screen and on its sheets, such as the excavation and the
+    /// foundations (George 2026-12-04). Plans keep their view range.
+    #[serde(default, skip_serializing_if = "HeightLimits::is_none")]
+    pub heights: HeightLimits,
+}
+
+/// The heights a section or elevation is cut off at, see
+/// [`View::heights`]; none draws everything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HeightLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+}
+
+impl HeightLimits {
+    pub fn is_none(&self) -> bool {
+        self.bottom.is_none() && self.top.is_none()
+    }
 }
 
 /// A label of a drawn schedule dragged away (George 2026-11-26): the
@@ -3225,6 +3247,7 @@ impl View {
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
+            heights: HeightLimits::default(),
         }
     }
 
@@ -3276,6 +3299,7 @@ impl View {
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
+            heights: HeightLimits::default(),
         }
     }
 }
@@ -3324,6 +3348,7 @@ impl View {
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
+            heights: HeightLimits::default(),
         }
     }
 
@@ -3373,6 +3398,7 @@ impl View {
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
+            heights: HeightLimits::default(),
         }
     }
 
@@ -3427,6 +3453,7 @@ impl View {
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
+            heights: HeightLimits::default(),
         }
     }
 

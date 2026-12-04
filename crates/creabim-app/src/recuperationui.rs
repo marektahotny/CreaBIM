@@ -31,8 +31,16 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let ho = self.heat_opts();
-        let d = rec::design(self.doc.model(), &ho, &o);
-        let bill = rec::bill(self.doc.model());
+        // worked out again only when the model or the options changed
+        let memo = self
+            .memo
+            .get("recuperation", self.doc.model(), (ho, o.clone()), || {
+                (
+                    rec::design(self.doc.model(), &ho, &o),
+                    rec::bill(self.doc.model()),
+                )
+            });
+        let (d, bill) = (&memo.0, &memo.1);
         let cat = rec::catalogue();
         let mut open = true;
         let mut select = None;
@@ -164,7 +172,7 @@ impl CreaBimApp {
                         row.text(d.rooms.iter().map(|r| r.ducts as usize).sum::<usize>().to_string());
                         row.text(d.rooms.iter().map(|r| r.terminals.len()).sum::<usize>().to_string());
                     };
-                    sheet::show(ui, "vzt.rec.rooms", &cols, d.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "vzt.rec.rooms", &cols, d.rooms.len(), |row, i| {
                         let r = &d.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -227,7 +235,7 @@ impl CreaBimApp {
                                 row.empty();
                                 row.text(num(d.branches.iter().map(|b| b.length).sum::<f64>(), 1));
                             };
-                            sheet::show(ui, "vzt.rec.br", &cols, d.branches.len(), 400.0, |row, i| {
+                            sheet::show(ui, "vzt.rec.br", &cols, d.branches.len(), |row, i| {
                                 let b = &d.branches[i];
                                 let r = &d.rooms[b.room];
                                 row.text(format!("{} {}", r.number, r.name));
@@ -281,7 +289,7 @@ impl CreaBimApp {
                                     Col::num("Sound level", "dB(A)"),
                                     Col::text(""),
                                 ];
-                                sheet::show(ui, "vzt.rec.noiseg", &cols, d.noise.len(), 400.0, |row, i| {
+                                sheet::show(ui, "vzt.rec.noiseg", &cols, d.noise.len(), |row, i| {
                                     let n = &d.noise[i];
                                     let r = &d.rooms[n.room];
                                     row.text(format!("{} {}", r.number, r.name));
@@ -396,7 +404,7 @@ impl CreaBimApp {
         }
         if place {
             let mut ok = true;
-            for c in rec::objects(&d, &o) {
+            for c in rec::objects(d, &o) {
                 let (tx, _) = creabim_core::objects::add_to_model(self.doc.model(), &c);
                 if let Err(e) = self.doc.commit(tx) {
                     self.status = format!("Couldn't do that: {e}");
@@ -404,7 +412,7 @@ impl CreaBimApp {
                 }
             }
             if ok {
-                let tx = rec::apply(self.doc.model(), &d, &o);
+                let tx = rec::apply(self.doc.model(), d, &o);
                 match self.doc.commit(tx) {
                     Ok(_) => {
                         self.status = format!(
@@ -421,6 +429,9 @@ impl CreaBimApp {
         }
         let open = open
             && !(place && std::env::var("CREABIM_SHOT_RECUP_PLACE").is_ok_and(|v| v == "close"));
+        if !open {
+            self.memo.forget("recuperation");
+        }
         self.recuperation = if open { Some(o) } else { None };
     }
 }

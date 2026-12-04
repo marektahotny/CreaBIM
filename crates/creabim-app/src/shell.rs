@@ -410,7 +410,23 @@ impl CreaBimApp {
                 return vec![];
             };
             let mut items = vec![];
-            for r in g["rows"].as_array().into_iter().flatten().take(60) {
+            // a group of folders (plans by profession): their rows
+            let children: Vec<&Value> = state["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| {
+                    c["parents"]
+                        .as_array()
+                        .is_some_and(|ps| ps.iter().any(|p| p.as_str() == Some(group)))
+                })
+                .collect();
+            let rows = g["rows"].as_array().into_iter().flatten().chain(
+                children
+                    .iter()
+                    .flat_map(|c| c["rows"].as_array().into_iter().flatten()),
+            );
+            for r in rows.take(60) {
                 items.push(
                     Item::new(
                         format!("railpick:{}", r["id"].as_str().unwrap_or("")),
@@ -1129,6 +1145,7 @@ impl CreaBimApp {
                 items
             }
             "step" => self.step_items(),
+            "angle" => self.angle_items(),
             "snaps" => {
                 let mut s = self.plan.snap;
                 let mut items = vec![
@@ -1744,6 +1761,30 @@ impl CreaBimApp {
         ]
     }
 
+    /// The drawing angle's choices, and the angled guide lines' (moved
+    /// here from the guide lines' menu: every angle setting in one place).
+    pub(super) fn angle_items(&self) -> Vec<Item> {
+        let now = self.plan.angle_step;
+        let mut items = vec![
+            Item::Header("Drawing angle".into()),
+            Item::new("angle.off", "Off: any direction")
+                .checked(now <= 0.0)
+                .hint("Lines and dragged points go where the pointer is; snaps still catch them"),
+        ];
+        for a in crate::snaps::ANGLE_STEPS {
+            items.push(
+                Item::new(
+                    format!("angle:{}", a as u32),
+                    format!("Every {}°", a as u32),
+                )
+                .checked((now - a).abs() < 0.1),
+            );
+        }
+        items.push(Item::Separator);
+        items.extend(self.guide_angle_items());
+        items
+    }
+
     /// The Step choices: Off, three in the project's units, and Custom.
     pub(super) fn step_items(&self) -> Vec<Item> {
         let s = self.plan.snap;
@@ -2092,6 +2133,9 @@ impl CreaBimApp {
                     if *t == Tool::Pipe {
                         self.open_trade_plan();
                     }
+                    if *t == Tool::Terrain && self.plan.parts.terrain_kind > 0 {
+                        self.open_excavation_plan();
+                    }
                     if *t == Tool::Guide && self.shell.settings.guides_hidden {
                         // drawing guides you can't see helps no one
                         self.set_guides_hidden(false);
@@ -2187,6 +2231,25 @@ impl CreaBimApp {
                     "Classic guide lines: every guide drawn faintly across the view.".into()
                 } else {
                     "Calm guide lines: only the one the snap follows, from its point to the pointer.".into()
+                };
+            }
+            "angle.off" | "angle" => {
+                let a = if head == "angle" {
+                    index.map_or(0.0, |i| i as f64)
+                } else {
+                    0.0
+                };
+                self.plan.angle_step = a;
+                crate::snaps::set_current_angle(a);
+                self.shell.settings.angle_step = a;
+                self.shell.settings.store();
+                self.status = if a > 0.0 {
+                    format!(
+                        "Drawing angle every {}°: lines and dragged points go only at its multiples. Alt frees one move.",
+                        a as u32
+                    )
+                } else {
+                    "Drawing angle off: lines go in any direction.".into()
                 };
             }
             "step.off" => {
@@ -2610,7 +2673,16 @@ impl CreaBimApp {
                     self.catalogue.open = true;
                 }
             }
-            "part" => crate::partstool::toggle_option(&mut self.plan, arg),
+            "part" => {
+                crate::partstool::toggle_option(&mut self.plan, arg);
+                // a pit or a platform is drawn in the excavation plan
+                if arg.starts_with("earth.")
+                    && self.plan.tool == Tool::Terrain
+                    && self.plan.parts.terrain_kind > 0
+                {
+                    self.open_excavation_plan();
+                }
+            }
             "reach" => {
                 let level = self.work_level().map(|l| l.0);
                 crate::placement::toggle_option(&mut self.plan, self.doc.model(), level, arg);
@@ -4626,7 +4698,7 @@ impl CreaBimApp {
     /// The browser's state, built again only when what it shows changed:
     /// building its rows (every element, marks and hints) took ~5 ms a
     /// frame, every frame (MU39: the app felt a tad slower).
-    fn left_state(&self) -> Value {
+    pub(crate) fn left_state(&self) -> Value {
         let key = format!(
             "{}|{:?}|{:?}|{}|{}|{:?}",
             self.doc.model().revision(),
@@ -4676,7 +4748,7 @@ impl CreaBimApp {
         // views by kind, alphabetically; drag a row to move it
         let mut out: Vec<Value> = crate::browser::view_groups(model)
             .into_iter()
-            .map(|(g, ids)| {
+            .flat_map(|(g, ids)| {
                 let rows: Vec<Value> = ids
                     .iter()
                     .filter_map(|id| model.get(*id))
@@ -4699,11 +4771,37 @@ impl CreaBimApp {
                         "hint": format!("{}: undo the order you dragged them into", g.auto_label()),
                     }));
                 }
-                json!({
+                let note = if manual { "Your order" } else { "" };
+                if !crate::browser::by_profession(g) {
+                    return vec![json!({
+                        "key": g.key(), "title": g.title(), "icon": icon, "open": true,
+                        "rows": rows, "acts": acts, "sortable": true, "note": note,
+                    })];
+                }
+                // plans, sections and elevations in a folder for each
+                // profession, folded but for the one of the open view
+                // (George 2026-12-04)
+                let mut groups = vec![json!({
                     "key": g.key(), "title": g.title(), "icon": icon, "open": true,
-                    "rows": rows, "acts": acts, "sortable": true,
-                    "note": if manual { "Your order" } else { "" },
-                })
+                    "rows": [], "acts": acts, "note": note, "total": rows.len(),
+                })];
+                for (p, ids) in crate::browser::professions(model, &ids) {
+                    let open = ids
+                        .iter()
+                        .any(|id| self.active_view == Some(*id) || self.selection.contains(*id));
+                    let rows: Vec<Value> = ids
+                        .iter()
+                        .filter_map(|id| model.get(*id))
+                        .map(|e| row(e, true))
+                        .collect();
+                    groups.push(json!({
+                        "key": format!("{}:{}", g.key(), p.key()),
+                        "title": crate::i18n::tr(p.title()), "icon": "folder",
+                        "open": open, "rows": rows, "sortable": true,
+                        "depth": 1, "parents": [g.key()],
+                    }));
+                }
+                groups
             })
             .collect();
         // sections and elevations are listed even before there are any,
@@ -5005,6 +5103,8 @@ impl CreaBimApp {
                 {"kind": "menu", "key": "snaps", "label": "", "value": snaps, "hint": "Which snaps are on"},
                 {"kind": "menu", "key": "step", "label": "Grid snap", "value": self.plan.snap.step_label(),
                  "hint": "Off: points and drags go exactly where the pointer is. On (Alt+S): they land on a grid in space. Also: distance marks while dragging."},
+                {"kind": "menu", "key": "angle", "label": "Drawing angle", "value": crate::snaps::angle_label(self.plan.angle_step), "icon": "angle-step",
+                 "hint": "Lines being drawn and points dragged from their neighbour go only at multiples of this angle (15°, 30°, 45°…), as drainage branches are laid. Corners and ends still catch them; Alt frees one move. Also: the angled guide lines."},
                 {"kind": "sep"},
                 {"kind": "menu", "key": "workplane", "label": "Workplane", "value": workplane, "icon": "square-dashed",
                  "hint": "Where sketches and guides drawn in 3D go"},

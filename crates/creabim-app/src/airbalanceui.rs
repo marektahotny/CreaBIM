@@ -25,9 +25,14 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
-        let b = airbalance::balance(self.doc.model(), &o);
-        let found = creabim_services::calcresults::air(&b);
-        let written = self.is_written(&found);
+        // worked out again only when the model or the options changed
+        let memo = self.memo.get("air_balance", self.doc.model(), o, || {
+            let b = airbalance::balance(self.doc.model(), &o);
+            let found = creabim_services::calcresults::air(&b);
+            let written = creabim_core::results::is_written(self.doc.model(), &found);
+            (b, found, written)
+        });
+        let (b, found, written) = (&memo.0, &memo.1, memo.2);
         let mut write_now = false;
         let mut open = true;
         let mut select = None;
@@ -92,7 +97,7 @@ impl CreaBimApp {
                         row.text(num(b.exhaust, 0));
                         row.text(b.rooms.iter().map(|r| r.terminals).sum::<u32>().to_string());
                     };
-                    sheet::show(ui, "air.balance.rooms", &cols, b.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "air.balance.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -125,7 +130,10 @@ impl CreaBimApp {
             self.selection.only(id);
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
+        }
+        if !open {
+            self.memo.forget("air_balance");
         }
         self.air_balance = open;
     }

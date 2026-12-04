@@ -34,12 +34,19 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
-        let b = coolingload::building(self.doc.model(), &o, &s);
-        let norm_tables = coolnorm::tables_of(self.doc.model());
-        let months = creabim_core::fireparams::summer_max(&self.climate_tables());
+        // worked out again only when the model or the settings changed
+        let memo = self.memo.get("cooling", self.doc.model(), (o, s), || {
+            let model = self.doc.model();
+            let b = coolingload::building(model, &o, &s);
+            let norm_tables = coolnorm::tables_of(model);
+            let months =
+                creabim_core::fireparams::summer_max(&super::heatlossui::climate_tables_of(model));
+            let found = creabim_services::calcresults::cooling(&b).with_settings(&s);
+            let written = creabim_core::results::is_written(model, &found);
+            (b, norm_tables, months, found, written)
+        });
+        let (b, norm_tables, months, found, written) = (&memo.0, &memo.1, &memo.2, &memo.3, memo.4);
         let mut load = false;
-        let found = creabim_services::calcresults::cooling(&b).with_settings(&s);
-        let written = self.is_written(&found);
         let mut write_now = false;
         let mut open = true;
         let mut select = None;
@@ -65,13 +72,13 @@ impl CreaBimApp {
                         });
                 });
                 if s.method == Method::Norm {
-                    let eps = coolnorm::rows(&norm_tables, coolnorm::EPS, "eps");
-                    let shades = coolnorm::rows(&norm_tables, coolnorm::SHADE, "s");
+                    let eps = coolnorm::rows(norm_tables, coolnorm::EPS, "eps");
+                    let shades = coolnorm::rows(norm_tables, coolnorm::SHADE, "s");
                     // an older copy of the file lacks the months, A and the latitude
-                    let stale = coolnorm::factor(&norm_tables, "amplitude").is_none()
-                        || coolnorm::factor(&norm_tables, "latitude").is_none()
-                        || coolnorm::sun_of(&norm_tables, coolnorm::SUN_WALL, s.month, Some(180.0), 12).is_none()
-                        || coolnorm::sun_of(&norm_tables, coolnorm::SUN_GLASS, s.month, Some(180.0), 12).is_none();
+                    let stale = coolnorm::factor(norm_tables, "amplitude").is_none()
+                        || coolnorm::factor(norm_tables, "latitude").is_none()
+                        || coolnorm::sun_of(norm_tables, coolnorm::SUN_WALL, s.month, Some(180.0), 12).is_none()
+                        || coolnorm::sun_of(norm_tables, coolnorm::SUN_GLASS, s.month, Some(180.0), 12).is_none();
                     if norm_tables.len() < coolnorm::TABLES.len() || stale {
                         ui.horizontal(|ui| {
                             ui.colored_label(
@@ -132,7 +139,7 @@ impl CreaBimApp {
                             .on_hover_text(t("How much warmer the room may get at the peak: the sun's load is cut by what the inner walls, floor and ceiling store (STN 73 0548, art. 68 and 69)"));
                         let mut dt = s
                             .dt_allow
-                            .or_else(|| coolnorm::factor(&norm_tables, "dt_allow"))
+                            .or_else(|| coolnorm::factor(norm_tables, "dt_allow"))
                             .unwrap_or(0.0);
                         if ui
                             .add(egui::DragValue::new(&mut dt).range(0.0..=5.0).speed(0.1).suffix(" K"))
@@ -157,8 +164,8 @@ impl CreaBimApp {
                             .response
                             .on_hover_text(t("The sun of the 21st of the month (STN 73 0548, tables 5 and 10) and its outside air (table 1, formula 1)"));
                         match (
-                            coolnorm::te_max(&norm_tables, s.month),
-                            coolnorm::factor(&norm_tables, "amplitude"),
+                            coolnorm::te_max(norm_tables, s.month),
+                            coolnorm::factor(norm_tables, "amplitude"),
                         ) {
                             (Some(te), Some(a)) => {
                                 ui.label(format!("θe,max {} °C · A {} K", num(te, 1), num(a, 1)))
@@ -194,7 +201,7 @@ impl CreaBimApp {
                         egui::ComboBox::from_id_salt("cooling.month")
                             .selected_text(t("Temperatures"))
                             .show_ui(ui, |ui| {
-                                for (m, v) in &months {
+                                for (m, v) in months.iter() {
                                     let text = format!("{m}   {} °C", num(*v, 1));
                                     if ui.selectable_label((s.te - *v).abs() < 1e-9, text).clicked() {
                                         s.te = *v;
@@ -319,7 +326,7 @@ impl CreaBimApp {
                             1,
                         ));
                     };
-                    sheet::show(ui, "cooling.rooms", &cols, b.rooms.len(), 360.0, |row, i| {
+                    sheet::show(ui, "cooling.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -364,7 +371,7 @@ impl CreaBimApp {
                                     row.text(t("Total"));
                                     row.text(num(r.phi, 0));
                                 };
-                                sheet::show(ui, ("cooling.items", r.id), &cols, r.items.len(), 400.0, |row, k| {
+                                sheet::show(ui, ("cooling.items", r.id), &cols, r.items.len(), |row, k| {
                                     let i = &r.items[k];
                                     row.text(t(i.kind));
                                     row.text(num(i.phi, 0));
@@ -401,7 +408,10 @@ impl CreaBimApp {
             self.selection.only(id);
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
+        }
+        if !open {
+            self.memo.forget("cooling");
         }
         self.cooling = if open { Some(s) } else { None };
         if load {

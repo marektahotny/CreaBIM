@@ -178,6 +178,31 @@ impl CreaBimApp {
             .map_or("Default".into(), |e| e.name.clone())
     }
 
+    /// The angled guide lines' steps, for the drawing angle's menu. With
+    /// the drawing angle on, the guides run at its angles instead.
+    pub(super) fn guide_angle_items(&self) -> Vec<Item> {
+        let held = self.plan.angle_step > 0.0;
+        let mut items = vec![Item::Header("Angled guide lines".into())];
+        for (i, s) in STEPS.iter().enumerate() {
+            let label = if *s == 0.0 {
+                "Level and plumb only".to_string()
+            } else {
+                format!("Every {s}°")
+            };
+            items.push(
+                Item::new(format!("guides.step:{i}"), label)
+                    .checked(!held && (self.plan.guide_step - s).abs() < 0.1)
+                    .enabled(!held)
+                    .hint(if held {
+                        "With the drawing angle on, guide lines run at its angles"
+                    } else {
+                        "Guide lines through where a line starts at these angles, to follow when near"
+                    }),
+            );
+        }
+        items
+    }
+
     /// Items of this module's menus, by key.
     pub(super) fn drafting_menu(&self, key: &str) -> Option<Vec<Item>> {
         let style_items = |purpose: StyleUse, now: Option<ElementId>| {
@@ -199,23 +224,14 @@ impl CreaBimApp {
             "notestyle" => style_items(StyleUse::Notes, self.plan.anno.note_style),
             "tagstyle" => style_items(StyleUse::Tags, self.plan.anno.tag_style),
             "guides" => {
-                let mut items = vec![
-                    Item::new("guides.refs", "Guide lines from rested points and edges")
-                        .checked(self.plan.snap.references)
-                        .icon("snap-guides"),
-                    Item::Header("Angle steps".into()),
-                ];
-                for (i, s) in STEPS.iter().enumerate() {
-                    let label = if *s == 0.0 {
-                        "Level and plumb only".to_string()
-                    } else {
-                        format!("Every {s}°")
-                    };
-                    items.push(
-                        Item::new(format!("guides.step:{i}"), label)
-                            .checked((self.plan.guide_step - s).abs() < 0.1),
-                    );
-                }
+                // (their angles are set with the drawing angle, in the
+                // status bar: every angle setting in one place)
+                let mut items =
+                    vec![
+                        Item::new("guides.refs", "Guide lines from rested points and edges")
+                            .checked(self.plan.snap.references)
+                            .icon("snap-guides"),
+                    ];
                 items.push(Item::Separator);
                 items.push(
                     Item::new("guides.clear", "Clear guide lines")
@@ -277,6 +293,8 @@ impl CreaBimApp {
             "guides.step" => {
                 if let Some(s) = index.and_then(|i| STEPS.get(i)) {
                     self.plan.guide_step = *s;
+                    self.shell.settings.guide_step = *s;
+                    self.shell.settings.store();
                 }
             }
             "guides.clear" => {

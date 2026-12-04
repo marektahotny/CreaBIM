@@ -109,6 +109,9 @@ pub struct CircResult {
     pub flow_ls: f64,
     pub pump_kpa: f64,
     pub pump_m: f64,
+    /// The makers' pump for it: the first of [`crate::circpump::PUMPS`]
+    /// that carries Qc against the head.
+    pub pump: Option<&'static crate::circpump::CircPump>,
     /// Circulation ends near no hot water pipe.
     pub loose_ends: usize,
     pub unreached: usize,
@@ -402,6 +405,7 @@ fn calc(tv: &Tree, ci: &Tree, s: &CircSettings) -> CircResult {
     }
     out.pump_kpa = (top / 1000.0 + s.heater_kpa) * (1.0 + s.reserve_pct / 100.0);
     out.pump_m = out.pump_kpa * 1000.0 / (fluid.rho * hydraulics::G);
+    out.pump = crate::circpump::select(out.flow_ls * 3.6, out.pump_m);
     for (id, parts) in ci.by_pipe() {
         let big = parts
             .iter()

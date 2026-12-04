@@ -144,7 +144,7 @@ pub fn beside(model: &Model, view: ElementId) -> Vec<&creabim_core::View> {
         if let Some(ElementKind::View(p)) = model.get(vp.view).map(|x| &x.kind) {
             if matches!(p.kind, creabim_core::ViewKind::Plan { .. })
                 && !p.ceiling_plan
-                && !p.graphics.range.from_above
+                && p.graphics.range.is_storey()
             {
                 out.push(p);
             }
@@ -813,7 +813,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 ElementKind::View(p)
                     if matches!(p.kind, creabim_core::ViewKind::Plan { level, .. } if level == l)
                         && !p.ceiling_plan
-                        && !p.graphics.range.from_above
+                        && p.graphics.range.is_storey()
                         && p.callout.is_none() =>
                 {
                     Some(p.graphics.clone())

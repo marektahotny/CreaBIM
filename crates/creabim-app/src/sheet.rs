@@ -1,8 +1,12 @@
 //! Result tables laid out as a spreadsheet: every cell framed in a grid,
-//! a header row with the column's name and its unit over it that stays in
-//! place while the rows scroll, numbers aligned to the right, and a
-//! totals row in bold at the bottom. Used by every balance (heat loss,
-//! cooling load, air, heating, water …).
+//! a header row with the column's name and its unit over it, numbers
+//! aligned to the right, and a totals row in bold at the bottom. Used by
+//! every balance (heat loss, cooling load, air, heating, water …).
+//!
+//! A table is always shown at its full height and never scrolls on its
+//! own: only the calculation window scrolls, so the mouse wheel over a
+//! table moves the whole window on to the next part. Each part of a
+//! window sits under a heading that folds it away ([`section`]).
 
 use eframe::egui;
 use egui::{Align, Color32, Layout, Margin, RichText, Stroke, StrokeKind, Ui, WidgetText};
@@ -129,14 +133,12 @@ impl Row<'_, '_> {
 
 /// Shows a table `id` of `cols` with `rows` rows (filled by `add_row`
 /// for each index) and, when `total` is given, a totals row under them.
-/// The rows scroll under the header when they are taller than
-/// `max_height`.
+/// The table takes its full height; the window around it scrolls.
 pub fn show(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     cols: &[Col],
     rows: usize,
-    max_height: f32,
     mut add_row: impl FnMut(&mut Row, usize),
     total: Option<&dyn Fn(&mut Row)>,
 ) {
@@ -145,22 +147,13 @@ pub fn show(
     let head_h = 2.0 * ui.text_style_height(&egui::TextStyle::Body) + 4.0;
     ui.push_id(id, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        let in_sight = max_height
-            .min(ui.available_height() - head_h - row_h)
-            .max(120.0);
+        // no scrolling of its own: a table inside the window's scroll
+        // area would catch the mouse wheel and hide the parts under it
         let mut b = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
-            .vscroll(true)
-            // no taller than what is left in sight, so the totals are
-            // reached by the table's own scrolling under its header
-            .max_scroll_height(in_sight)
+            .vscroll(false)
             .auto_shrink([true, true]);
-        // a headless screenshot of the last rows (CREABIM_SHOT_SHEET_END)
-        if std::env::var_os("CREABIM_SHOT_SHEET_END").is_some() {
-            let all = (rows + 1) as f32 * row_h;
-            b = b.vertical_scroll_offset((all - in_sight).max(0.0));
-        }
         for (i, _) in cols.iter().enumerate() {
             let c = Column::auto().at_least(if i == 0 { 120.0 } else { 56.0 });
             b = b.column(c);
@@ -207,5 +200,25 @@ pub fn show(
                 r.finish();
             });
         });
+        // a headless screenshot of the last rows (CREABIM_SHOT_SHEET_END)
+        if std::env::var_os("CREABIM_SHOT_SHEET_END").is_some() {
+            ui.scroll_to_cursor(Some(Align::BOTTOM));
+        }
     });
+}
+
+/// A part of a calculation window under a bold heading that folds it
+/// away (open at first; the window remembers it). Used for every system
+/// or group of results, so a long window is read part by part.
+pub fn section<R>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: impl Into<String>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    egui::CollapsingHeader::new(RichText::new(title.into()).size(15.0).strong())
+        .id_salt(id)
+        .default_open(true)
+        .show(ui, add)
+        .body_returned
 }

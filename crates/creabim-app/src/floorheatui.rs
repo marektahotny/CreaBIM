@@ -219,8 +219,19 @@ impl CreaBimApp {
             }
         };
         self.sync_manifolds(&d);
-        let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
-        let written = self.is_written(&found);
+        // the rest of what the window shows, worked out again only when
+        // the model or the settings changed, not every frame
+        let memo = self
+            .memo
+            .get("floor_heat", self.doc.model(), (o, s.clone()), || {
+                let model = self.doc.model();
+                let found = creabim_services::calcresults::floor_heat(&d).with_settings(&s);
+                let written = creabim_core::results::is_written(model, &found);
+                let marks = creabim_core::marks(model);
+                let balance = floorheat::balance_of(model, &d, &s);
+                (found, written, marks, balance)
+            });
+        let (found, written, marks, balance) = (&memo.0, memo.1, &memo.2, &memo.3);
         let mut write_now = false;
         let mut bill = false;
         let mut open = true;
@@ -230,6 +241,13 @@ impl CreaBimApp {
         let mut place: Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig> = None;
         // a radiator on the manifold made the size its room wants
         let mut resize: Option<(ElementId, creabim_core::catalogue::radiators::Heater)> = None;
+        // a mixing set's pump group to put in (George 2026-12-04)
+        let mut pump: Option<(
+            crate::pumpui::PumpRole,
+            Option<&'static creabim_services::circpump::CircPump>,
+            f64,
+            f64,
+        )> = None;
         // a room's underfloor heating to set (none takes it away)
         let mut set: Vec<(ElementId, Option<Underfloor>)> = vec![];
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
@@ -317,7 +335,6 @@ impl CreaBimApp {
                     return;
                 }
                 let on: Vec<&floorheat::RoomDesign> = d.rooms.iter().filter(|x| x.on).collect();
-                let marks = creabim_core::marks(self.doc.model());
                 ui.horizontal(|ui| {
                     if ui.button(t("All rooms")).clicked() {
                         for x in d.rooms.iter().filter(|x| !x.on) {
@@ -424,15 +441,14 @@ impl CreaBimApp {
                         egui::CollapsingHeader::new(t("Manifold and pipes"))
                             .default_open(true)
                             .show(ui, |ui| {
-                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize);
+                                manifold_ui(ui, self.doc.model(), &d, &mut s, &mut place, &mut resize, &mut pump, &mut select);
                             });
                         ui.add_space(4.0);
                         egui::CollapsingHeader::new(t("Balance"))
                             .id_salt("floor.heat.balance")
                             .default_open(false)
                             .show(ui, |ui| {
-                                let b = floorheat::balance_of(self.doc.model(), &d, &s);
-                                balance_ui(ui, self.doc.model(), &b);
+                                balance_ui(ui, self.doc.model(), balance);
                             });
                         ui.add_space(4.0);
                     }
@@ -494,7 +510,7 @@ impl CreaBimApp {
                             std::iter::once((i, None)).chain((0..n).map(move |k| (i, Some(k))))
                         })
                         .collect();
-                    sheet::show(ui, "floor.heat.rooms", &cols, lines.len(), 400.0, |row, li| {
+                    sheet::show(ui, "floor.heat.rooms", &cols, lines.len(), |row, li| {
                         let (i, part) = lines[li];
                         let x = &d.rooms[i];
                         if let (Some(k), Some(p)) = (part, part.and_then(|k| x.parts.get(k))) {
@@ -973,6 +989,15 @@ impl CreaBimApp {
             self.start_ufh_zone(k);
             self.park(t(k.label()));
         }
+        if let Some((role, product, q, h)) = pump {
+            match crate::pumpui::place_tx(self.doc.model(), role, product, q, h) {
+                Some((tx, id)) => match self.doc.commit(tx) {
+                    Ok(_) => self.selection.only(id),
+                    Err(e) => self.status = e.to_string(),
+                },
+                None => self.status = t("No heating supply (UKP) reaches the manifold: draw it from the heat source first."),
+            }
+        }
         if let Some((id, h)) = resize {
             let c = match h {
                 creabim_core::catalogue::radiators::Heater::Panel(p) => p.object(),
@@ -1045,10 +1070,13 @@ impl CreaBimApp {
             }
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
         }
         if bill {
             self.open_heating_bill();
+        }
+        if !open {
+            self.memo.forget("floor_heat");
         }
         self.floor_heat = if open { Some(s) } else { None };
     }
@@ -1338,6 +1366,7 @@ fn floor_ui(ui: &mut egui::Ui, f: &floorheat::FloorBuild, rooms: &[&str]) {
 /// and mixing set, placing it) and the pipes of each role: the loops,
 /// from the source to the manifold, from the manifold to the radiators
 /// picked on it, with their sizes, flows and insulation.
+#[allow(clippy::too_many_arguments)]
 fn manifold_ui(
     ui: &mut egui::Ui,
     model: &creabim_core::Model,
@@ -1345,6 +1374,13 @@ fn manifold_ui(
     s: &mut floorheat::Settings,
     place: &mut Option<creabim_core::catalogue::ufhmanifold::ManifoldConfig>,
     resize: &mut Option<(ElementId, creabim_core::catalogue::radiators::Heater)>,
+    pump: &mut Option<(
+        crate::pumpui::PumpRole,
+        Option<&'static creabim_services::circpump::CircPump>,
+        f64,
+        f64,
+    )>,
+    select: &mut Option<ElementId>,
 ) {
     use creabim_core::catalogue::ufhmanifold::{Cabinet, Range};
     let t = crate::i18n::tr;
@@ -1465,6 +1501,36 @@ fn manifold_ui(
                 }
             }
         });
+        // the mixing set's pump group: its manifold's flow against its
+        // index circuit (George 2026-12-04)
+        if let (true, Some(el)) = (m.config.mixing && m.flow_ls > 0.0, m.element) {
+            let role = crate::pumpui::PumpRole::Mixing(el);
+            ui.label(format!(
+                "{}: Q = {} m³/h, H = {} m",
+                t("Mixing set pump"),
+                num(m.flow_ls * 3.6, 2),
+                num(m.mixing_head_m, 2)
+            ));
+            let mut go = None;
+            crate::pumpui::panel(
+                ui,
+                model,
+                role,
+                m.mixing_pump,
+                creabim_services::circpump::of(
+                    creabim_services::circpump::Duty::Heating,
+                    Some(true),
+                )
+                .collect(),
+                m.flow_ls * 3.6,
+                m.mixing_head_m,
+                select,
+                &mut go,
+            );
+            if go.is_some() {
+                *pump = Some((role, m.mixing_pump, m.flow_ls * 3.6, m.mixing_head_m));
+            }
+        }
         use crate::sheet::{self, Col};
         let cols = [
             Col::text("Pipe for"),
@@ -1564,7 +1630,6 @@ fn manifold_ui(
             ("floor.heat.pipes", m.level),
             &cols,
             rows.len(),
-            200.0,
             |row, i| {
                 for c in &rows[i] {
                     row.text(c.clone());
@@ -1653,7 +1718,6 @@ fn manifold_ui(
                 ("floor.heat.circuits", m.level),
                 &cols,
                 m.circuits.len(),
-                220.0,
                 |row, i| {
                     let c = &m.circuits[i];
                     let label = if c.radiator {
@@ -1852,7 +1916,6 @@ fn balance_ui(ui: &mut egui::Ui, model: &creabim_core::Model, b: &floorheat::Bal
                 id,
                 &cols,
                 rows.len(),
-                f32::INFINITY,
                 |row, i| {
                     let (k, v, u) = &rows[i];
                     row.text(t(k));
@@ -1883,7 +1946,6 @@ fn balance_ui(ui: &mut egui::Ui, model: &creabim_core::Model, b: &floorheat::Bal
         "floor.heat.bal.m",
         &cols,
         b.manifolds.len(),
-        200.0,
         |row, i| {
             let m = &b.manifolds[i];
             row.text(format!("{} · {}", level(m.level), m.name));

@@ -126,6 +126,8 @@ mod mastersui;
 mod materials;
 #[path = "medunitui.rs"]
 mod medunitui;
+#[path = "memo.rs"]
+mod memo;
 #[path = "normtablesui.rs"]
 mod normtablesui;
 #[path = "objectsui.rs"]
@@ -496,6 +498,9 @@ pub struct CreaBimApp {
     route_check: Option<routecheckui::RouteCheck>,
     rail_check: Option<railcheckui::RailCheck>,
     fire_check: Option<firecheckui::FireCheck>,
+    /// What the check and calculation windows found, kept until the model
+    /// or their settings change instead of worked out every frame.
+    memo: memo::Memo,
     norm_tables: Option<normtablesui::NormTables>,
     /// The storm water or fire main calculation shown.
     net_calc: Option<stormfireui::NetCalc>,
@@ -641,6 +646,8 @@ impl CreaBimApp {
         app.plan.temp_ref = settings.temp_ref;
         app.plan.snap.marks = settings.distance_marks;
         crate::snaps::set_classic(settings.snap_classic);
+        app.plan.angle_step = settings.angle_step.max(0.0);
+        app.plan.guide_step = settings.guide_step.max(0.0);
         if settings.snap_spacing_um > 0 {
             app.plan.snap.step_um = settings.snap_spacing_um;
         }
@@ -808,6 +815,7 @@ impl CreaBimApp {
             route_check: None,
             rail_check: None,
             fire_check: None,
+            memo: memo::Memo::default(),
             norm_tables: None,
             sun_open: false,
             gpu: None,
@@ -5392,7 +5400,13 @@ impl CreaBimApp {
         // the other level tools in 3D too)
         // drafting's temporary guides on the level too (MU37): from the
         // points rested on and through where the line starts
-        let guides = guides_3d(&self.rested_3d.0, from, z, self.plan.guide_step, &snap_cfg);
+        let guides = guides_3d(
+            &self.rested_3d.0,
+            from,
+            z,
+            self.plan.guide_angle(),
+            &snap_cfg,
+        );
         let rested: Vec<DVec3> = if guides.is_empty() {
             self.rested_3d
                 .0
@@ -6767,7 +6781,7 @@ impl CreaBimApp {
                 &self.rested_3d.0,
                 from,
                 outline.z,
-                self.plan.guide_step,
+                self.plan.guide_angle(),
                 &snap_cfg,
             );
             let rested: Vec<DVec3> = if guides.is_empty() {
@@ -11175,6 +11189,49 @@ crate::props::row(ui, "File names", |ui| {
                             if num(ui, "Depth", depth, 0.1, 500.0) {
                                 label = "View depth"
                             }
+                            // what it shows in height, set by hand: below
+                            // the bottom (the excavation, the foundations)
+                            // and above the top nothing is drawn, on its
+                            // sheets too (George 2026-12-04)
+                            let mut on_bottom = v.heights.bottom.is_some();
+                            let mut on_top = v.heights.top.is_some();
+                            let bottom_switch = crate::props::switch(ui, &mut on_bottom, "Bottom limit")
+                                .on_hover_text(crate::i18n::t(
+                                    "Leave out of this view what lies below the height set, such as the excavation and the foundations. A height from ±0.000",
+                                ))
+                                .changed();
+                            if bottom_switch {
+                                v.heights.bottom = on_bottom.then_some(0.0);
+                                label = "View height limits"
+                            }
+                            if let Some(b) = v.heights.bottom.as_mut() {
+                                if num(ui, "Bottom height", b, -100.0, 1000.0) {
+                                    label = "View height limits"
+                                }
+                            }
+                            let top_switch = crate::props::switch(ui, &mut on_top, "Top limit")
+                                .on_hover_text(crate::i18n::t(
+                                    "Leave out of this view what lies above the height set. A height from ±0.000",
+                                ))
+                                .changed();
+                            if top_switch {
+                                v.heights.top = if on_top {
+                                    // from the top of what it draws now
+                                    let hi = self
+                                        .drawing(id)
+                                        .and_then(|d| d.bounds())
+                                        .map_or(10.0, |(_, hi)| (hi.y * 100.0).ceil() / 100.0);
+                                    Some(hi)
+                                } else {
+                                    None
+                                };
+                                label = "View height limits"
+                            }
+                            if let Some(t) = v.heights.top.as_mut() {
+                                if num(ui, "Top height", t, -100.0, 1000.0) {
+                                    label = "View height limits"
+                                }
+                            }
                             if num(ui, "Start X", &mut start.x, -1e4, 1e4)
                                 | num(ui, "Start Y", &mut start.y, -1e4, 1e4)
                                 | num(ui, "End X", &mut end.x, -1e4, 1e4)
@@ -12183,10 +12240,10 @@ crate::props::row(ui, "File names", |ui| {
                             .clicked();
                     }
                     ui.label(
-                        egui::RichText::new(match attached {
+                        egui::RichText::new(crate::i18n::tr(&match attached {
                             0 => "Not attached: it stays where it was drawn.".to_string(),
                             n => format!("Attached at {n} end(s): it follows what it measures."),
-                        })
+                        }))
                         .weak(),
                     );
                     if d.kind == creabim_core::DimensionKind::Slope {
@@ -13326,7 +13383,7 @@ crate::props::row(ui, "File names", |ui| {
             })
         });
         if let Some(m) = multi.take() {
-            ui.add(egui::Label::new(egui::RichText::new(m).weak().small()).truncate())
+            ui.add(egui::Label::new(egui::RichText::new(crate::i18n::tr(&m)).weak().small()).truncate())
                 .on_hover_text(crate::i18n::t("G, R, S, Shift+D, Delete, Ctrl+C and H act on all of them. Below is the last one picked; Shift+click picks another."));
         }
         if marksui::markable(&e.kind) {
@@ -14086,6 +14143,17 @@ fn modifier_help(k: &creabim_core::ModifierKind) -> &'static str {
     }
 }
 
+/// Each window shown, timed by name ([`Perf`]): a window that recomputes
+/// its check every frame shows up in the timing table and the log.
+macro_rules! timed {
+    ($app:ident, $ctx:ident, $($w:ident),+ $(,)?) => {
+        $({
+            let _p = Perf::new(stringify!($w));
+            $app.$w(&$ctx);
+        })+
+    };
+}
+
 /// With CREABIM_PERF set, how long a frame (or a part of one) took, on
 /// stderr, when it took more than 8 ms (MU37: the Profile view felt late).
 pub(crate) struct Perf(std::time::Instant, &'static str);
@@ -14236,7 +14304,12 @@ impl CreaBimApp {
             // actions run as from the tool tabs ("viewmode:services;calc:recuperation")
             if let Ok(a) = std::env::var("CREABIM_SHOT_ACTION") {
                 for one in a.split(';') {
-                    self.run_action(ctx, one);
+                    // the selection's action bar too ("bar.edit")
+                    if one.starts_with("bar.") {
+                        self.run_bar_action(ctx, one);
+                    } else {
+                        self.run_action(ctx, one);
+                    }
                 }
             }
             // a sheet by its number, once the actions above made it
@@ -14348,6 +14421,12 @@ impl CreaBimApp {
             // to open it again in a next shot
             if let Ok(p) = std::env::var("CREABIM_SHOT_SAVE") {
                 self.save_as_to(p);
+            }
+            // the project browser's page script as it is now
+            // (`CREABIM_SHOT_LEFT=<file.html>`): the browser is a web pane
+            // the window's screenshot does not hold
+            if let Ok(p) = std::env::var("CREABIM_SHOT_LEFT") {
+                let _ = std::fs::write(p, crate::webui::left_page(&self.left_state()));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
@@ -14752,6 +14831,12 @@ impl eframe::App for CreaBimApp {
             0.0
         });
         crate::snaps::set_current_marks(live.marks_len());
+        // the drawing angle: off for the moment while Alt is held
+        crate::snaps::set_current_angle(if ctx.input(|i| i.modifiers.alt) {
+            0.0
+        } else {
+            self.plan.angle_step
+        });
         {
             let _p = Perf::new("frame: prompts and keys");
             self.step_prompt(&ctx);
@@ -14812,7 +14897,7 @@ impl eframe::App for CreaBimApp {
             });
             egui::Panel::bottom("status").show(ui, |ui| {
                 crate::props::flow(ui, |ui| {
-                    ui.label(&self.status);
+                    ui.label(crate::i18n::tr(&self.status));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(crate::i18n::tr(&format!(
                             "{} elements",
@@ -15040,19 +15125,23 @@ impl eframe::App for CreaBimApp {
             self.footings_under_selection();
         }
         self.open_view_menu();
-        self.materials_window(&ctx);
-        self.assemblies_window(&ctx);
-        self.types_window(&ctx);
-        self.type_preview_window(&ctx);
-        self.catalogue_window(&ctx);
-        self.levels_window(&ctx);
-        self.level_copy_window(&ctx);
-        self.styles_window(&ctx);
-        self.templates_window(&ctx);
-        self.units_window(&ctx);
-        self.divide_window(&ctx);
-        self.profiles_window(&ctx);
-        self.settings_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            materials_window,
+            assemblies_window,
+            types_window,
+            type_preview_window,
+            catalogue_window,
+            levels_window,
+            level_copy_window,
+            styles_window,
+            templates_window,
+            units_window,
+            divide_window,
+            profiles_window,
+            settings_window
+        );
         // the paper follows the setting and the theme; a change redraws
         // the 3D view's grid and background
         let dark = self.dark_paper(&ctx);
@@ -15060,63 +15149,71 @@ impl eframe::App for CreaBimApp {
             self.paper_is_dark = dark;
             self.geometry_key = None;
         }
-        self.project_window(&ctx);
-        self.discipline_window(&ctx);
-        self.water_calc_window(&ctx);
-        self.fittings_window(&ctx);
-        self.fixture_legend_window(&ctx);
-        self.med_unit_window(&ctx);
-        self.valve_box_window(&ctx);
-        self.soakaway_window(&ctx);
-        self.site_symbols_window(&ctx);
-        self.place_exact_window(&ctx);
-        self.masonry_window(&ctx);
-        self.heat_loss_window(&ctx);
-        self.thermal_window(&ctx);
-        self.condens_window(&ctx);
-        self.floor_heat_window(&ctx);
-        self.ufh_edge_window(&ctx);
-        self.radiators_window(&ctx);
-        self.exp_vessel_window(&ctx);
-        self.statics_window(&ctx);
-        self.cooling_window(&ctx);
-        self.air_balance_window(&ctx);
-        self.ducts_window(&ctx);
-        self.recuperation_window(&ctx);
-        self.extract_window(&ctx);
-        self.circuit_window(&ctx);
-        self.herzdp_window(&ctx);
-        self.fire_params_window(&ctx);
-        self.circuits_window(&ctx);
-        self.joinery_window(&ctx);
-        self.heat_source_window(&ctx);
-        self.table30_window(&ctx);
-        self.net_calc_window(&ctx);
-        self.auto_valves_window(&ctx);
-        self.route_check_window(&ctx);
-        self.rail_check_window(&ctx);
-        self.fire_check_window(&ctx);
-        self.norm_tables_window(&ctx);
-        self.sun_window(&ctx);
-        self.earthworks_window(&ctx);
-        self.maps_window(&ctx);
-        self.note_editor_window(&ctx);
-        self.ifc_export_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            project_window,
+            discipline_window,
+            water_calc_window,
+            fittings_window,
+            fixture_legend_window,
+            med_unit_window,
+            valve_box_window,
+            soakaway_window,
+            site_symbols_window,
+            place_exact_window,
+            masonry_window,
+            heat_loss_window,
+            thermal_window,
+            condens_window,
+            floor_heat_window,
+            ufh_edge_window,
+            radiators_window,
+            exp_vessel_window,
+            statics_window,
+            cooling_window,
+            air_balance_window,
+            ducts_window,
+            recuperation_window,
+            extract_window,
+            circuit_window,
+            herzdp_window,
+            fire_params_window,
+            circuits_window,
+            joinery_window,
+            heat_source_window,
+            table30_window,
+            net_calc_window,
+            auto_valves_window,
+            route_check_window,
+            rail_check_window,
+            fire_check_window,
+            norm_tables_window,
+            sun_window,
+            earthworks_window,
+            maps_window,
+            note_editor_window,
+            ifc_export_window
+        );
         self.reference_steps();
-        self.calibrate_window(&ctx);
-        self.sheets_export_window(&ctx);
-        self.print_window(&ctx);
-        self.new_project_window(&ctx);
-        self.marks_window(&ctx);
-        self.dss_window(&ctx);
-        self.graphic_styles_window(&ctx);
-        self.ground_spacing_window(&ctx);
-        self.import_report_window(&ctx);
-        self.cloud_load_window(&ctx);
-        self.help_window(&ctx);
-        self.report_window(&ctx);
-        self.close_window(&ctx);
-        self.overwrite_window(&ctx);
+        timed!(
+            self,
+            ctx,
+            calibrate_window,
+            sheets_export_window,
+            print_window,
+            new_project_window,
+            marks_window,
+            dss_window,
+            graphic_styles_window,
+            ground_spacing_window,
+            import_report_window,
+            cloud_load_window,
+            help_window,
+            report_window,
+            close_window,
+            overwrite_window
+        );
         self.heat_place_frame(&ctx);
         self.parked_tick(&ctx);
         // a plan in its own window keeps egui's menus
@@ -15589,6 +15686,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
             any = true;
         }
     }
+    // every project has its excavation plan, on no sheet (George
+    // 2026-12-04)
+    if let Some((name, v)) = creabim_geom::docset::excavation_view(&model) {
+        tx = tx.insert(Element::new(name, ElementKind::View(v)));
+        any = true;
+    }
     // every project lists its material take-off under Schedules
     let has_takeoff = model.iter().any(|e| {
         matches!(
@@ -15899,14 +16002,16 @@ fn footings_note(ui: &mut egui::Ui) -> bool {
     let mut show = false;
     crate::props::flow(ui, |ui| {
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(crate::i18n::t(
                 "Footings are hidden in this view, so the view depth can't show them.",
-            )
+            ))
             .weak(),
         );
         show = ui
-            .small_button("Show footings")
-            .on_hover_text("Footings under the floor draw dashed, as the slab hides them.")
+            .small_button(crate::i18n::t("Show footings"))
+            .on_hover_text(crate::i18n::t(
+                "Footings under the floor draw dashed, as the slab hides them.",
+            ))
             .clicked();
     });
     show
@@ -15971,11 +16076,13 @@ fn plan_graphics_ui(
             })
             .response
             .on_hover_text(
-                "The fill behind the hatch of cut walls and slabs. Renovation stages keep their own colours.",
+                crate::i18n::t("The fill behind the hatch of cut walls and slabs. Renovation stages keep their own colours."),
             );
     });
     if crate::props::check(ui, "Below the cut", &mut g.below_fill, "Tinted")
-        .on_hover_text("Furniture, fittings and imported meshes under the cut get a light fill.")
+        .on_hover_text(crate::i18n::t(
+            "Furniture, fittings and imported meshes under the cut get a light fill.",
+        ))
         .changed()
     {
         label = Some("Below-cut fill");
@@ -15991,7 +16098,7 @@ fn plan_graphics_ui(
             }
         });
         if crate::props::check(ui, "", &mut g.below_grey, "In grey")
-            .on_hover_text("Grey, not the materials' colours")
+            .on_hover_text(crate::i18n::t("Grey, not the materials' colours"))
             .changed()
         {
             label = Some("Below-cut fill");
@@ -16000,7 +16107,7 @@ fn plan_graphics_ui(
     let mut to_level = g.range.view_depth.is_none();
     if crate::props::check(ui, "View depth", &mut to_level, "To the level below")
         .on_hover_text(
-            "How far below its floor the plan looks, through holes in the floor such as a stair well.",
+            crate::i18n::t("How far below its floor the plan looks, through holes in the floor such as a stair well."),
         )
         .changed()
     {
@@ -16016,7 +16123,7 @@ fn plan_graphics_ui(
     }
     let mut auto = g.weights.is_none();
     if crate::props::check(ui, "Line weights", &mut auto, "From the style pack")
-        .on_hover_text("The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen.")
+        .on_hover_text(crate::i18n::t("The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen."))
         .changed()
     {
         g.weights = if auto {
@@ -16030,12 +16137,15 @@ fn plan_graphics_ui(
     // still draws, and can be cleared
     if g.category_pens != creabim_core::graphics::default_category_pens() {
         crate::props::flow(ui, |ui| {
-            ui.label(egui::RichText::new("This view has pens by category of its own.").weak());
+            ui.label(
+                egui::RichText::new(crate::i18n::t("This view has pens by category of its own."))
+                    .weak(),
+            );
             if ui
-                .small_button("Use the style pack's")
-                .on_hover_text(
+                .small_button(crate::i18n::t("Use the style pack's"))
+                .on_hover_text(crate::i18n::t(
                     "Object styles in File, Graphic styles set each category's pens for every view",
-                )
+                ))
                 .clicked()
             {
                 g.category_pens = creabim_core::graphics::default_category_pens();
@@ -16115,7 +16225,9 @@ impl CreaBimApp {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label("What points and drags round to: 25 mm, 1/4\", 2 cm.");
+                ui.label(crate::i18n::t(
+                    "What points and drags round to: 25 mm, 1/4\", 2 cm.",
+                ));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .vertical_align(egui::Align::Center)
@@ -16123,7 +16235,9 @@ impl CreaBimApp {
                 );
                 r.request_focus();
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (enter || ui.button("Use it").clicked()) && !text.trim().is_empty() {
+                if (enter || ui.button(crate::i18n::t("Use it")).clicked())
+                    && !text.trim().is_empty()
+                {
                     match crate::units::parse(&text) {
                         Some(m) if m > 0.0 && m < 100.0 => {
                             self.plan.snap.increment = true;

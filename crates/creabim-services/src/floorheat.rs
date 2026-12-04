@@ -1519,6 +1519,16 @@ pub struct ManifoldDesign {
     /// When even the smallest presetting throttles too little: the rooms
     /// whose loops to split so the index circuit loses less.
     pub split: Option<SplitHint>,
+    /// With a mixing set: the pump group that carries its flow against
+    /// its index circuit, the manifold and the reserve (George
+    /// 2026-12-04), none when no group of the catalogue does.
+    pub mixing_pump: Option<&'static crate::circpump::CircPump>,
+    /// What the mixing set's pump must give, m.
+    pub mixing_head_m: f64,
+    /// A pump group with its own mixing valve stands on the storey's
+    /// heating supply: it is the mixing set, so the take-off lists no
+    /// other.
+    pub mixing_placed: bool,
 }
 
 /// What brings the index circuit's loss down so the smallest presetting
@@ -2440,6 +2450,36 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
         .map(|m| m.dp_kpa)
         .fold(out.critical_kpa, f64::max);
     out.head_kpa = (worst + MANIFOLD_KPA) * 1.1;
+    // a mixing set's own pump: its manifold's flow against its index
+    // circuit and the manifold, with the same reserve
+    for m in out.manifolds.iter_mut() {
+        m.mixing_placed = model.iter().any(|e| {
+            let ElementKind::Valve(v) = &e.kind else {
+                return false;
+            };
+            v.kind == "cerpadlo"
+                && v.product
+                    .as_deref()
+                    .and_then(crate::circpump::by_id)
+                    .and_then(|p| p.group)
+                    .is_some_and(|g| g.mixing)
+                && v.host(model).is_some_and(|p| p.level == m.level)
+        });
+    }
+    for m in out
+        .manifolds
+        .iter_mut()
+        .filter(|m| m.config.mixing && m.flow_ls > 0.0)
+    {
+        let w = crate::fluid::Fluid::water(s.supply_c - s.sigma_k / 2.0);
+        m.mixing_head_m = (m.dp_kpa + MANIFOLD_KPA) * 1.1 * 1000.0 / (w.rho * crate::hydraulics::G);
+        m.mixing_pump = crate::circpump::select_for(
+            crate::circpump::Duty::Heating,
+            Some(true),
+            m.flow_ls * 3.6,
+            m.mixing_head_m,
+        );
+    }
     out
 }
 
@@ -2612,6 +2652,9 @@ fn manifold_designs(
             circuits,
             dp_kpa,
             split,
+            mixing_pump: None,
+            mixing_head_m: 0.0,
+            mixing_placed: false,
         });
     }
     out
@@ -3083,7 +3126,7 @@ fn accessories(d: &Design, add: &mut impl FnMut(BillLine)) {
         for (name, code, n) in r.ball_valves() {
             add(line(id, name, code, n, "pcs"));
         }
-        if m.config.mixing {
+        if m.config.mixing && !m.mixing_placed {
             match r {
                 Range::HerzBrass => add(line(
                     id,

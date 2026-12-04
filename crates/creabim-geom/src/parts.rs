@@ -295,8 +295,9 @@ fn terrain_mesh(model: &Model, s: &Site) -> TriMesh {
     };
     let z = members::elevation(model, s.level);
     if points.is_empty() {
-        let holes = creabim_core::site::ground_holes(model, s);
-        return slab_mesh_with_holes(boundary, &holes, z + top, *thickness);
+        // the hard landscape in it is cut out after (crate::areacut), down
+        // to each area's underside, not through the ground's whole depth
+        return slab_mesh_with_holes(boundary, &[], z + top, *thickness);
     }
     let (pts, tris) = terrain_top_mesh(model, s);
     let mut m = TriMesh::default();
@@ -542,6 +543,53 @@ pub fn scene_items(model: &Model, e: &Element) -> Vec<SceneItem> {
             Some(m) => vec![item(m, look(PART_COLOR, true), false)],
             None => vec![],
         },
+        // a build-up's layers each a piece of its own material, so a
+        // section fills each as its material is (George 2026-12-04)
+        ElementKind::Site(Site {
+            level,
+            form:
+                SiteForm::Area {
+                    boundary,
+                    holes,
+                    top,
+                    layers,
+                    ..
+                },
+            ..
+        }) if !layers.is_empty() => {
+            let mut z = members::elevation(model, *level) + top;
+            let mut out = vec![];
+            for (i, l) in layers.iter().enumerate() {
+                if l.thickness <= 0.0 {
+                    continue;
+                }
+                let mesh = slab_mesh_with_holes(boundary, holes, z, l.thickness);
+                z -= l.thickness;
+                let material = creabim_core::paving::layer_material(model, l);
+                let (color, surface) = material
+                    .and_then(|m| match &model.get(m)?.kind {
+                        ElementKind::Material(m) => Some((m.color, m.surface())),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| look(AREA_COLOR, true));
+                out.push(SceneItem {
+                    id: e.id,
+                    mesh,
+                    color,
+                    surface,
+                    ghost: false,
+                    layer: Some(crate::scene::LayerPart {
+                        index: i,
+                        material,
+                        function: creabim_core::LayerFunction::Substrate,
+                        core: false,
+                        priority: 9,
+                    }),
+                    finish: None,
+                });
+            }
+            out
+        }
         ElementKind::Site(s) => site_meshes(model, s)
             .into_iter()
             .filter(|(m, ..)| !m.is_empty())

@@ -2413,7 +2413,9 @@ mod tests {
             })
         };
         assert!(takeoff(app.doc.model()));
-        let added = usize::from(!takeoff(&model));
+        // and its excavation plan (George 2026-12-04)
+        let added = usize::from(!takeoff(&model))
+            + usize::from(creabim_geom::docset::excavation_view(&model).is_some());
         assert_eq!(app.doc.model().len(), model.len() + added);
     }
 }

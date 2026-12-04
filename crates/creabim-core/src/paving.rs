@@ -9,6 +9,7 @@
 //! and some courses; a layer starts at the value noted beside it and is
 //! changed in Properties within that range.
 
+use crate::{ElementId, ElementKind, Model};
 use serde::{Deserialize, Serialize};
 
 /// One layer of an area, from its top down.
@@ -18,6 +19,43 @@ pub struct AreaLayer {
     pub name: String,
     /// Metres.
     pub thickness: f64,
+    /// The library material a section fills it with; none takes the one
+    /// [`base_material`] names for it (George 2026-12-04: "jednotlive
+    /// vrstvy by mali mat svoju vypln podla typu materialu").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+}
+
+/// The Slovak base's material a PREMAC layer is made of, by its name:
+/// the paving blocks are concrete ("Prostý betón"), the bed and every
+/// course crushed stone ("Štrk, kamenivo").
+pub fn base_material(layer: &str) -> Option<&'static str> {
+    let n = layer.to_lowercase();
+    if n.contains("paving") {
+        Some("Prostý betón")
+    } else if n.contains("crushed") || n.contains("bedding") {
+        Some("Štrk, kamenivo (zhutnený násyp)")
+    } else {
+        None
+    }
+}
+
+/// The material a layer is filled with in a section: its own, else the
+/// project's material of the name [`base_material`] gives.
+pub fn layer_material(model: &Model, layer: &AreaLayer) -> Option<ElementId> {
+    if let Some(m) = layer.material.filter(|m| {
+        matches!(
+            model.get(*m).map(|e| &e.kind),
+            Some(ElementKind::Material(_))
+        )
+    }) {
+        return Some(m);
+    }
+    let name = base_material(&layer.name)?;
+    model
+        .iter()
+        .find(|e| matches!(e.kind, ElementKind::Material(_)) && e.name == name)
+        .map(|e| e.id)
 }
 
 /// A layer of a maker's build-up: its name, its starting thickness and the
@@ -108,6 +146,7 @@ impl Buildup {
             .map(|x| AreaLayer {
                 name: x.name.into(),
                 thickness: x.thickness,
+                material: None,
             })
             .collect()
     }
@@ -120,6 +159,17 @@ impl Buildup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_premac_layer_has_a_base_material() {
+        let names = crate::skbase::base_material_names();
+        for b in &BUILDUPS {
+            for x in b.layers {
+                let m = base_material(x.name).expect(x.name);
+                assert!(names.iter().any(|n| n == m), "{m}");
+            }
+        }
+    }
 
     #[test]
     fn premacs_build_ups_are_as_its_sheet_gives_them() {

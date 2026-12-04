@@ -131,6 +131,43 @@ impl CreaBimApp {
         if head != "calc" {
             return false;
         }
+        // the circulation's pump put in at once, its window open
+        if arg == "circulation-pump" || arg == "heating-pump" {
+            use crate::pumpui::{place_tx, PumpRole};
+            let calc = if arg == "heating-pump" {
+                NetCalc::heat(
+                    self.doc.model(),
+                    self.saved_settings("heating").unwrap_or_default(),
+                )
+            } else {
+                NetCalc::circ(self.doc.model())
+            };
+            let duty = match &calc {
+                NetCalc::Circ(Some(r)) => {
+                    Some((PumpRole::Circulation, r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                NetCalc::Heat(Some(r), _) => {
+                    Some((PumpRole::Heating, r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                _ => None,
+            };
+            if let Some((role, pump, q, h)) = duty {
+                if let Some((tx, id)) = place_tx(self.doc.model(), role, pump, q, h) {
+                    if self.doc.commit(tx).is_ok() {
+                        self.selection.only(id);
+                    }
+                }
+            }
+            self.net_calc = Some(if arg == "heating-pump" {
+                NetCalc::heat(
+                    self.doc.model(),
+                    self.saved_settings("heating").unwrap_or_default(),
+                )
+            } else {
+                NetCalc::circ(self.doc.model())
+            });
+            return true;
+        }
         self.net_calc = Some(match arg {
             "storm" => NetCalc::storm(self.doc.model()),
             "fire" => NetCalc::fire(self.doc.model()),
@@ -190,6 +227,7 @@ impl CreaBimApp {
             _ => None,
         };
         let mut do_presets = false;
+        let mut place_pump: Option<crate::pumpui::PumpRole> = None;
         let presets: Vec<(ElementId, &'static str)> = match calc {
             NetCalc::Heat(Some(r), _) => r.presets.iter().map(|p| (p.valve, p.preset)).collect(),
             _ => vec![],
@@ -240,7 +278,7 @@ impl CreaBimApp {
                     NetCalc::Circ(None) => {
                         ui.label(t("Draw the hot water (TV) from the heater and the circulation (C) from the heater's circulation inlet, ending each loop by a hot water pipe, then calculate."));
                     }
-                    NetCalc::Circ(Some(r)) => circ_body(ui, model, r, &mut select),
+                    NetCalc::Circ(Some(r)) => circ_body(ui, model, r, &mut select, &mut place_pump),
                     NetCalc::Drain(r, _) => {
                         if let Some(ds) = drain_settings.as_mut() {
                             if drain_options(ui, ds) {
@@ -272,7 +310,7 @@ impl CreaBimApp {
                                 {
                                     do_presets = true;
                                 }
-                                heat_body(ui, model, r, &mut select)
+                                heat_body(ui, model, r, &mut select, &mut place_pump)
                             }
                         }
                     }
@@ -327,7 +365,7 @@ impl CreaBimApp {
                             row.empty();
                             row.text(num(r.drains.iter().map(|d| d.flow_ls).sum::<f64>(), 2));
                         };
-                        sheet::show(ui, "storm.drains", &cols, r.drains.len(), 300.0, |row, i| {
+                        sheet::show(ui, "storm.drains", &cols, r.drains.len(), |row, i| {
                             let d = &r.drains[i];
                             row.cell(|ui| {
                                 if ui.link(&d.name).clicked() {
@@ -352,7 +390,7 @@ impl CreaBimApp {
                             Col::num("Fall", "%"),
                             Col::num("h/d", "–"),
                         ];
-                        sheet::show(ui, "storm.pipes", &cols, r.pipes.len(), 400.0, |row, i| {
+                        sheet::show(ui, "storm.pipes", &cols, r.pipes.len(), |row, i| {
                             let p = &r.pipes[i];
                             row.cell(|ui| {
                                 if ui.link(name_of(p.id)).clicked() {
@@ -477,6 +515,27 @@ impl CreaBimApp {
             if let Some(tx) = write_presets(self.doc.model(), &presets) {
                 if let Err(e) = self.doc.commit(tx) {
                     self.status = e.to_string();
+                }
+            }
+            again = true;
+        }
+        if let Some(role) = place_pump {
+            let duty = match (&self.net_calc, role) {
+                (Some(NetCalc::Circ(Some(r))), crate::pumpui::PumpRole::Circulation) => {
+                    Some((r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                (Some(NetCalc::Heat(Some(r), _)), crate::pumpui::PumpRole::Heating) => {
+                    Some((r.pump, r.flow_ls * 3.6, r.pump_m))
+                }
+                _ => None,
+            };
+            if let Some((pump, q, h)) = duty {
+                match crate::pumpui::place_tx(self.doc.model(), role, pump, q, h) {
+                    Some((tx, id)) => match self.doc.commit(tx) {
+                        Ok(_) => self.selection.only(id),
+                        Err(e) => self.status = e.to_string(),
+                    },
+                    None => self.status = t("No pipe to put the pump on: draw the pipes from the source (the heater) first."),
                 }
             }
             again = true;
@@ -781,6 +840,7 @@ fn heat_body(
     model: &Model,
     r: &heating::HeatResult,
     select: &mut Option<ElementId>,
+    place: &mut Option<crate::pumpui::PumpRole>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -848,6 +908,28 @@ fn heat_body(
         };
         row(ui, "Pump of the heat source", v);
     }
+    // a pump of its own where the source has none or too weak a one
+    // (George 2026-12-04)
+    let enough = r
+        .source_pump
+        .as_ref()
+        .is_some_and(|p| p.esp_kpa.is_some_and(|e| e >= p.need_kpa));
+    if enough {
+        ui.label(t("The heat source's own pump is enough: no pump of its own is needed (it may still be put in)."));
+    } else if r.source_pump.is_some() {
+        warn(ui, t("The heat source's own pump is too weak: put in a pump behind a hydraulic separator, as its maker connects it."));
+    }
+    crate::pumpui::panel(
+        ui,
+        model,
+        crate::pumpui::PumpRole::Heating,
+        r.pump,
+        creabim_services::circpump::of(creabim_services::circpump::Duty::Heating, None).collect(),
+        r.flow_ls * 3.6,
+        r.pump_m,
+        select,
+        place,
+    );
     // the underfloor heating's manifolds: from its design (George
     // 2026-11-30)
     for m in &r.manifolds {
@@ -1199,6 +1281,7 @@ fn circ_body(
     model: &Model,
     r: &circulation::CircResult,
     select: &mut Option<ElementId>,
+    place: &mut Option<crate::pumpui::PumpRole>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1231,6 +1314,17 @@ fn circ_body(
             num(r.pump_kpa, 1),
             num(r.pump_m, 2)
         ),
+    );
+    crate::pumpui::panel(
+        ui,
+        model,
+        crate::pumpui::PumpRole::Circulation,
+        r.pump,
+        creabim_services::circpump::of(creabim_services::circpump::Duty::HotWater, None).collect(),
+        r.flow_ls * 3.6,
+        r.pump_m,
+        select,
+        place,
     );
     if !r.norm_tables {
         warn(

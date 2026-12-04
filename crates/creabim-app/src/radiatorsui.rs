@@ -35,9 +35,16 @@ impl CreaBimApp {
             .clone()
             .or_else(|| self.saved_settings("floorheat"))
             .unwrap_or_default();
-        let d = radiators::design(self.doc.model(), &o, &s, &floor);
-        let found = creabim_services::calcresults::radiators(&d).with_settings(&s);
-        let written = self.is_written(&found);
+        // worked out again only when the model or the settings changed
+        let memo = self
+            .memo
+            .get("radiators", self.doc.model(), (o, s, floor.clone()), || {
+                let d = radiators::design(self.doc.model(), &o, &s, &floor);
+                let found = creabim_services::calcresults::radiators(&d).with_settings(&s);
+                let written = creabim_core::results::is_written(self.doc.model(), &found);
+                (d, found, written)
+            });
+        let (d, found, written) = (&memo.0, &memo.1, memo.2);
         let mut write_now = false;
         let mut open = true;
         let mut select = None;
@@ -142,7 +149,7 @@ impl CreaBimApp {
                         row.text(num(d.flow, 0));
                         row.text(num(d.installed_kw * 1000.0, 0));
                     };
-                    sheet::show(ui, "radiators.rooms", &cols, d.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "radiators.rooms", &cols, d.rooms.len(), |row, i| {
                         let x = &d.rooms[i];
                         let name = format!("{} {}", x.number, x.name);
                         row.cell(|ui| {
@@ -225,7 +232,7 @@ impl CreaBimApp {
             }
         }
         if resize {
-            let tx = radiators::resize(self.doc.model(), &d, &s);
+            let tx = radiators::resize(self.doc.model(), d, &s);
             if tx.ops.is_empty() {
                 self.status = t("The standing radiators already have the size the rooms need.");
             } else {
@@ -255,7 +262,10 @@ impl CreaBimApp {
             self.park(what);
         }
         if write_now {
-            self.write_results_said(found);
+            self.write_results_said(found.clone());
+        }
+        if !open {
+            self.memo.forget("radiators");
         }
         self.radiators = if open { Some(s) } else { None };
     }

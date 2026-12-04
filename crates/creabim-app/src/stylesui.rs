@@ -335,6 +335,7 @@ pub(super) fn range_ui(
         let depth = r.view_depth;
         *r = PlanRange {
             view_depth: depth,
+            excavation: r.excavation,
             ..Default::default()
         };
         match now {
@@ -411,6 +412,12 @@ pub(super) fn range_ui(
             }
         }
         _ => {}
+    }
+    if crate::props::switch(ui, &mut r.excavation, "Excavation plan")
+        .on_hover_text(crate::i18n::t("The only plan that draws the earthworks: the building pit and the platforms. Other plans leave them out, sections show them."))
+        .changed()
+    {
+        label = Some("View range");
     }
     label
 }

@@ -345,11 +345,19 @@ pub fn hides(model: &Model, id: ElementId) -> bool {
         | ElementKind::Shaft(_)
         | ElementKind::View(_) => true,
         ElementKind::Object(o) => crate::firezones::room_at(model, o.level, o.position),
-        // the terrain's mesh: it is modelled in its own plan (3D terén),
-        // the site plan has the map's cadastre and contours
-        ElementKind::Site(_) => is_terrain(model, id),
+        // the map's terrain mesh: it is modelled in its own plan (3D
+        // terén), the site plan has the map's cadastre and contours; a
+        // terrain drawn by hand shows here, its only plan (George
+        // 2026-12-04: "teren ... iba v situacii")
+        ElementKind::Site(s) => is_terrain(model, id) && model.site_level() == Some(s.level),
         _ => false,
     }
+}
+
+/// Is `id` an earthwork: a building pit or a platform?
+pub fn is_earthwork(model: &Model, id: ElementId) -> bool {
+    matches!(model.get(id).map(|e| &e.kind),
+        Some(ElementKind::Site(s)) if matches!(s.form, creabim_core::site::SiteForm::Earthwork { .. }))
 }
 
 /// Is `id` the terrain's mesh (a map's 3D terrain)?
@@ -658,5 +666,82 @@ mod tests {
         if let Ok(dir) = std::env::var("CREABIM_SITE_SVG") {
             std::fs::write(dir, d.to_svg(40.0)).unwrap();
         }
+    }
+
+    /// George 2026-12-04: the building pit and the platforms show in the
+    /// excavation plan alone, the terrain in the site plan alone.
+    #[test]
+    fn earthworks_show_in_the_excavation_plan_alone() {
+        use glam::DVec2;
+        let mut m = creabim_core::starter::starter_house();
+        let ground = m
+            .levels()
+            .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
+            .map(|(e, _)| e.id)
+            .unwrap();
+        let sq = |a: f64, b: f64| {
+            vec![
+                DVec2::new(a, a),
+                DVec2::new(b, a),
+                DVec2::new(b, b),
+                DVec2::new(a, b),
+            ]
+        };
+        let terrain = creabim_core::Element::new(
+            "Terrain",
+            ElementKind::Site(creabim_core::site::Site::terrain(
+                ground,
+                sq(-30.0, 40.0),
+                0.0,
+                1.0,
+            )),
+        );
+        let pit = creabim_core::Element::new(
+            "Building pit",
+            ElementKind::Site(creabim_core::site::Site::earthwork(
+                ground,
+                sq(-3.0, 15.0),
+                -1.5,
+                1.0,
+                true,
+            )),
+        );
+        let (tid, pid) = (terrain.id, pit.id);
+        Transaction::new("site")
+            .insert(terrain)
+            .insert(pit)
+            .apply(&mut m)
+            .unwrap();
+        // a project gets its excavation plan once, on no sheet
+        let (name, v) = crate::docset::excavation_view(&m).unwrap();
+        assert!(v.graphics.range.excavation);
+        let ex = creabim_core::Element::new(name, ElementKind::View(v));
+        let exid = ex.id;
+        Transaction::new("ex").insert(ex).apply(&mut m).unwrap();
+        assert!(crate::docset::excavation_view(&m).is_none());
+        let mut s = View::plan(ground);
+        s.graphics.range.from_above = true;
+        s.graphics.range.footprint = true;
+        let site = creabim_core::Element::new("Site plan", ElementKind::View(s));
+        let plan = creabim_core::Element::new("Plan", ElementKind::View(View::plan(ground)));
+        let (sid, plid) = (site.id, plan.id);
+        Transaction::new("views")
+            .insert(site)
+            .insert(plan)
+            .apply(&mut m)
+            .unwrap();
+        let shows = |view: ElementId, what: ElementId| {
+            crate::section::view_drawing(&m, view)
+                .unwrap()
+                .items
+                .iter()
+                .any(|it| it.id() == what)
+        };
+        assert!(shows(exid, pid), "the excavation plan lacks the pit");
+        assert!(!shows(plid, pid), "a floor plan shows the pit");
+        assert!(!shows(sid, pid), "the site plan shows the pit");
+        assert!(shows(sid, tid), "the site plan lacks the terrain");
+        assert!(!shows(plid, tid), "a floor plan shows the terrain");
+        assert!(!shows(exid, tid), "the excavation plan shows the terrain");
     }
 }

@@ -12,6 +12,7 @@
 
 pub mod airbalance;
 pub mod calcresults;
+pub mod circpump;
 pub mod circuits;
 pub mod circulation;
 pub mod coolingload;

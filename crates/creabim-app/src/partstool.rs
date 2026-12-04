@@ -378,7 +378,14 @@ pub fn from_outline(
             )
         }
         Make::Earthwork { bottom, slope, pit } => {
-            let s = Site::earthwork(level, outline, bottom, slope, pit);
+            // on the storey at ±0,000, whatever plan it is drawn in (the
+            // excavation plan is the footings'): its bottom or height is
+            // read from there
+            let ground = model
+                .levels()
+                .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
+                .map_or(level, |(e, _)| e.id);
+            let s = Site::earthwork(ground, outline, bottom, slope, pit);
             let (name, label, msg) = if pit {
                 ("Building pit", "Draw building pit", "Building pit added: its sides slope up to the ground. Set its bottom and slopes in Properties; the schedule of earthworks takes it off.")
             } else {
@@ -1407,6 +1414,32 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                     if r {
                         l.thickness = l.thickness.clamp(lo, hi);
                         label = "Layer thickness";
+                    }
+                    // the material a section fills it with (George
+                    // 2026-12-04)
+                    {
+                        let materials: Vec<(ElementId, String)> = model
+                            .iter()
+                            .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+                            .map(|e| (e.id, crate::i18n::tr(&e.name)))
+                            .collect();
+                        let now = paving::layer_material(model, l);
+                        let shown = now
+                            .and_then(|c| materials.iter().find(|m| m.0 == c))
+                            .map_or_else(|| crate::i18n::tr("None"), |m| m.1.clone());
+                        let mut pick = now;
+                        crate::props::Combo::new("Material")
+                            .id_salt(("area-layer-material", i))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                for (id, n) in &materials {
+                                    ui.selectable_value(&mut pick, Some(*id), n.as_str());
+                                }
+                            });
+                        if pick != now {
+                            l.material = pick;
+                            label = "Layer material";
+                        }
                     }
                     if let Some((lo, hi)) = range.filter(|(lo, hi)| hi > lo) {
                         weak(
