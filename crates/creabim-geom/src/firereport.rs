@@ -65,6 +65,34 @@ fn names(model: &Model, ids: &[ElementId]) -> String {
         .join(", ")
 }
 
+/// "Stavba má jedno nadzemné podlažie, bez podzemného podlažia."
+fn storeys_sentence(above: usize, below: usize) -> String {
+    let count = |n: usize, one: &str, few: &str, many: &str| match n {
+        1 => format!("jedno {one}"),
+        2..=4 => format!("{n} {few}"),
+        _ => format!("{n} {many}"),
+    };
+    let up = count(
+        above,
+        "nadzemné podlažie",
+        "nadzemné podlažia",
+        "nadzemných podlaží",
+    );
+    if below == 0 {
+        format!("Stavba má {up}, bez podzemného podlažia.")
+    } else {
+        format!(
+            "Stavba má {up} a {}.",
+            count(
+                below,
+                "podzemné podlažie",
+                "podzemné podlažia",
+                "podzemných podlaží"
+            )
+        )
+    }
+}
+
 /// The storeys with rooms, from the lowest up.
 fn storeys(model: &Model) -> Vec<ElementId> {
     creabim_core::levels::sorted(model)
@@ -121,9 +149,9 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         format!("Stavebník: {}", or_fill(&info.client)),
         format!("Projektant časti PBS: {FILL}"),
         "## Opis stavby".to_string(),
-        format!(
-            "Stavba má {} nadzemné a {} podzemné podlažia (podľa modelu).",
-            f.above, f.below
+        storeys_sentence(
+            fh.as_ref().map_or(f.above, |h| h.above),
+            fh.as_ref().map_or(f.below, |h| h.below),
         ),
     ];
     for l in storeys(model) {
@@ -178,7 +206,10 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         }
     }
     for z in &zones {
-        p.push(format!("## Požiarny úsek {}", z.code));
+        p.push(format!(
+            "## Požiarny úsek {}",
+            crate::fireplan::shown_code(&z.code, grade(&z.code))
+        ));
         p.push(format!("Miestnosti: {}.", names(model, &z.rooms)));
         let Some(r) = risks.iter().find(|r| r.code == z.code) else {
             continue;
@@ -253,21 +284,31 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             let ceiling = (!single)
                 .then(|| crate::firepen::fire_construction(model, l, *g, false))
                 .flatten();
-            let none = if zones.len() <= 1 {
-                " – stavba tvorí jeden požiarny úsek, požiarne deliace konštrukcie sa nevyskytujú"
+            let one = zones.len() <= 1;
+            let what = if single {
+                "Požiarne steny"
             } else {
-                ""
+                "Požiarne steny a stropy"
             };
-            p.push(format!(
-                "Požiarne steny{}: {}{none}",
-                if single { "" } else { " a stropy" },
-                match (wall, ceiling) {
-                    (Some(w), Some(c)) if w == c => format!("REI {w}"),
-                    (Some(w), Some(c)) => format!("steny REI {w}, stropy REI {c}"),
-                    (Some(w), None) => format!("REI {w}"),
-                    _ => FILL.to_string(),
-                }
-            ));
+            p.push(match (wall, ceiling) {
+                (None, _) if one => format!(
+                    "{what}: nevyskytujú sa – stavba tvorí jeden požiarny úsek."
+                ),
+                (w, c) => format!(
+                    "{what}: {}{}",
+                    match (w, c) {
+                        (Some(w), Some(c)) if w == c => format!("REI {w}"),
+                        (Some(w), Some(c)) => format!("steny REI {w}, stropy REI {c}"),
+                        (Some(w), None) => format!("REI {w}"),
+                        _ => FILL.to_string(),
+                    },
+                    if one {
+                        " – stavba tvorí jeden požiarny úsek, požiarne deliace konštrukcie sa nevyskytujú"
+                    } else {
+                        ""
+                    }
+                ),
+            });
             let closure = crate::fireexposure::border_need(model, l, [Some(*g), None]);
             p.push(format!(
                 "Požiarne uzávery otvorov: {}{}",
@@ -442,7 +483,7 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             p.push(format!(
                 "{}{} – {} fasáda ({}): požiarne otvorená plocha {} × {} m, po = {} %{}, d = {} m.",
                 if s.zone.is_empty() { "" } else { "PÚ " },
-                s.zone,
+                crate::fireplan::shown_code(&s.zone, grade(&s.zone)),
                 facing(model, s.outward),
                 level_name(model, s.level),
                 num(s.lu, 2),
@@ -459,29 +500,60 @@ pub fn report(model: &Model) -> Vec<Chapter> {
     out.push(chapter("5. Odstupové vzdialenosti", p));
 
     // 6. Technické zariadenia
-    use creabim_core::viewmodes::Trade;
     let mut p = vec![];
-    let list = |t: Trade| {
-        crate::serviceslegend::equipment(model, Some(t))
-            .into_iter()
-            .map(|(m, n)| if m.is_empty() { n } else { format!("{m} {n}") })
-            .collect::<Vec<_>>()
-    };
-    for (what, t) in [
-        ("Vykurovanie", Trade::Heating),
-        ("Vetranie", Trade::Ventilation),
-        ("Elektroinštalácia", Trade::Electrical),
-    ] {
-        let found = list(t);
-        p.push(format!(
-            "{what}: {}",
-            if found.is_empty() {
-                FILL.to_string()
-            } else {
-                found.join("; ")
+    // where a thing stands: the room round it, none outdoors
+    let room_at = |level: ElementId, at: DVec2| {
+        model.iter().find_map(|e| match &e.kind {
+            ElementKind::Room(r) if r.level == level => {
+                let s = creabim_core::room::shape_of(model, r)?;
+                creabim_core::polygon::contains(&s.outline, at).then(|| e.name.clone())
             }
-        ));
+            _ => None,
+        })
+    };
+    // the heat sources and hot water cylinders, by the maker's data
+    let mut sources: Vec<String> = vec![];
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        let Some(r) = &e.of_type else { continue };
+        let Some(t) = creabim_core::objects::type_of_id(model, r.id) else {
+            continue;
+        };
+        if t.catalogue
+            .as_deref()
+            .and_then(creabim_core::catalogue::heat::of_key)
+            .is_none()
+        {
+            continue;
+        }
+        let name = model.get(r.id).map(|t| t.name.clone()).unwrap_or_default();
+        let line = match room_at(o.level, o.position) {
+            Some(room) => format!("{name} – {room}"),
+            None => format!("{name} – v exteriéri"),
+        };
+        if !sources.contains(&line) {
+            sources.push(line);
+        }
     }
+    p.push(if sources.is_empty() {
+        format!("Vykurovanie: {FILL}")
+    } else {
+        format!(
+            "Vykurovanie – zdroj tepla a príprava teplej vody (podľa modelu): {}.",
+            sources.join("; ")
+        )
+    });
+    let ducts = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Pipe(p) if p.kind().is_air()));
+    p.push(if ducts {
+        "Vetranie: nútené, vzduchotechnické rozvody podľa výkresov VZT; ich prestupy cez požiarne deliace konštrukcie sú uvedené nižšie.".to_string()
+    } else {
+        format!("Vetranie: v modeli nie sú vzduchotechnické rozvody; spôsob vetrania: {FILL}")
+    });
+    p.push(format!("Elektroinštalácia: {FILL}"));
     let yes_no = |on: bool| if on { "navrhnutá" } else { "nenavrhuje sa" };
     p.push(format!(
         "Elektrická požiarna signalizácia: {}.",
@@ -591,5 +663,19 @@ mod tests {
         assert!(r[6].paragraphs.iter().any(|p| p.contains(FILL)));
         let files = crate::summary::docx_files("E Protipožiarna bezpečnosť stavby", &r);
         assert!(files.iter().any(|f| f.0 == "word/document.xml"));
+    }
+
+    /// The storeys are counted the Slovak way.
+    #[test]
+    fn the_storeys_are_counted_in_words() {
+        assert_eq!(
+            storeys_sentence(1, 0),
+            "Stavba má jedno nadzemné podlažie, bez podzemného podlažia."
+        );
+        assert_eq!(
+            storeys_sentence(2, 1),
+            "Stavba má 2 nadzemné podlažia a jedno podzemné podlažie."
+        );
+        assert!(storeys_sentence(5, 0).contains("5 nadzemných podlaží"));
     }
 }

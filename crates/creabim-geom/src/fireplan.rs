@@ -50,6 +50,8 @@ struct Space {
     outline: Vec<DVec2>,
     zone: String,
     at: DVec2,
+    /// A balcony, loggia or terrace: the open air.
+    open: bool,
 }
 
 fn spaces(model: &Model, level: ElementId) -> Vec<Space> {
@@ -69,6 +71,7 @@ fn spaces(model: &Model, level: ElementId) -> Vec<Space> {
                         r.fire_zone.trim().to_string()
                     },
                     at: r.at,
+                    open,
                 })
             }
             _ => None,
@@ -616,19 +619,65 @@ fn doors(model: &Model, level: ElementId, spaces: &[Space]) -> Vec<Door> {
         let mid = w.start + along * (o.offset + o.width / 2.0);
         let n = along.perp();
         let off = w.thickness / 2.0 + 0.3;
+        // a balcony, loggia or terrace is the open air: its door an exit
+        let room = |p: DVec2| space_at(spaces, p).filter(|&i| !spaces[i].open);
         out.push(Door {
             id: e.id,
             width: o.width,
             mid,
             n,
             half: w.thickness / 2.0,
-            sides: [
-                space_at(spaces, mid + n * off),
-                space_at(spaces, mid - n * off),
-            ],
+            sides: [room(mid + n * off), room(mid - n * off)],
         });
     }
     out
+}
+
+/// The ways between rooms with no wall between them (a room separator,
+/// a kitchen open to the living room), as doors with no element: the
+/// middle of their shared edge and its length.
+fn passages(spaces: &[Space]) -> Vec<Door> {
+    let mut shared: BTreeMap<(usize, usize), (DVec2, usize, DVec2)> = BTreeMap::new();
+    for (i, s) in spaces.iter().enumerate() {
+        if s.open {
+            continue;
+        }
+        let o = &s.outline;
+        let n = o.len();
+        let ccw = creabim_core::polygon::signed_area2(o) > 0.0;
+        for k in 0..n {
+            let (a, b) = (o[k], o[(k + 1) % n]);
+            let len = a.distance(b);
+            if len < 1e-6 {
+                continue;
+            }
+            let dir = (b - a) / len;
+            let out = if ccw { -dir.perp() } else { dir.perp() };
+            let steps = (len / 0.2).ceil().max(1.0) as usize;
+            for st in 0..steps {
+                let p = a + (b - a) * ((st as f64 + 0.5) / steps as f64);
+                match space_at(spaces, p + out * 0.1) {
+                    Some(j) if j > i && !spaces[j].open => {
+                        let e = shared.entry((i, j)).or_insert((DVec2::ZERO, 0, out));
+                        e.0 += p;
+                        e.1 += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    shared
+        .into_iter()
+        .map(|((i, j), (sum, count, out))| Door {
+            id: ElementId::NIL,
+            width: count as f64 * 0.2,
+            mid: sum / count as f64,
+            n: -out,
+            half: 0.0,
+            sides: [Some(j), Some(i)],
+        })
+        .collect()
 }
 
 /// The rooms of a storey the stairs serve: the way out of a storey with
@@ -661,7 +710,8 @@ fn stair_rooms(model: &Model, level: ElementId, spaces: &[Space]) -> Vec<usize> 
 /// out to the one nearer (counted in doors), and out of each door to the
 /// open air.
 fn escape(items: &mut Vec<PlanItem>, model: &Model, level: ElementId, spaces: &[Space], mm: f64) {
-    let doors = doors(model, level, spaces);
+    let mut doors = doors(model, level, spaces);
+    doors.extend(passages(spaces));
     let mut far: Vec<Option<usize>> = vec![None; spaces.len()];
     let mut queue = VecDeque::new();
     for d in &doors {
@@ -700,7 +750,8 @@ fn escape(items: &mut Vec<PlanItem>, model: &Model, level: ElementId, spaces: &[
         let (Some(fa), Some(fb)) = (far[a], far[b]) else {
             continue;
         };
-        if fa == fb {
+        // marks at doors only, not across an open passage
+        if fa == fb || d.id == ElementId::NIL {
             continue;
         }
         // towards the side nearer the way out
@@ -730,7 +781,8 @@ pub struct Routes {
 /// stairs' room).
 pub fn routes(model: &Model, level: ElementId) -> Routes {
     let spaces = spaces(model, level);
-    let doors = doors(model, level, &spaces);
+    let mut doors = doors(model, level, &spaces);
+    doors.extend(passages(&spaces));
     let n = doors.len();
     let outside = |d: &Door| matches!(d.sides, [Some(_), None] | [None, Some(_)]);
     let mut out = Routes {
@@ -776,7 +828,7 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
         }
     }
     for (i, s) in spaces.iter().enumerate() {
-        if targets.contains(&i) {
+        if targets.contains(&i) || s.open {
             continue;
         }
         let own: Vec<usize> = (0..n)
@@ -798,7 +850,7 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
         out.longest = Some(out.longest.map_or(far, |l: f64| l.max(far)));
     }
     out.doors = (0..n)
-        .filter(|&k| dist[k].is_finite())
+        .filter(|&k| dist[k].is_finite() && doors[k].id != ElementId::NIL)
         .map(|k| (doors[k].id, doors[k].width))
         .collect();
     out

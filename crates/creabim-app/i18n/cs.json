@@ -10253,5 +10253,9 @@
  "worked out": "vypočtený",
  "Fire zone code": "Kód požárního úseku",
  "worked out, the drawings add it to the code": "vypočtený, výkresy jej doplní ke kódu",
- "its fire safety grade: worked out from pv once the zone's data are in": "stupeň PB: vypočte se z pv, až budou zadány údaje úseku"
+ "its fire safety grade: worked out from pv once the zone's data are in": "stupeň PB: vypočte se z pv, až budou zadány údaje úseku",
+ "Fire safety technical report (PBS) for Word (.docx)": "Technická zpráva PBS pro Word (.docx)",
+ "The fire safety design's technical report (annex E00, PBS), its seven chapters as in the sample: introduction, fire risk, constructions, escape routes, separation distances, services, access and fire equipment, filled from the model's fire calculations. What the program cannot work out is marked [doplniť].": "Technická zpráva požární bezpečnosti stavby (příloha E00, PBS) v sedmi kapitolách jako ve vzoru: úvod, požární riziko, stavební konstrukce, únikové cesty, odstupové vzdálenosti, technická zařízení, přístupy a požární vybavení, vyplněná z požárních výpočtů modelu. Co program neumí určit, je označeno [doplniť].",
+ "Exported the fire safety report to {out}": "Technická zpráva PBS exportována do {out}",
+ "Fire safety of the building – technical report": "Požární bezpečnost stavby – technická zpráva"
 }
