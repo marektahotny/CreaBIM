@@ -224,6 +224,7 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 .article("STN 92 0201-2, 2.6"),
         );
     }
+    grade_rows(model, s, out);
     match s.kind {
         Kind::Unset => out.push(
             Finding::new(Step::Setup, Verdict::NeedsInput, tr("Kind of building"))
@@ -245,6 +246,53 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 );
             }
         }
+    }
+}
+
+/// How the grades (SPB) are found, shown, and a rule of the parameter
+/// tables that does not fit the kind of building asked about: the rule
+/// is kept in the application's tables, so a family house's "grade I"
+/// would otherwise carry over to the next project unseen (audit
+/// 2026-12-04).
+fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    let Some((given, rule)) = crate::firegrade::grade_rule(model) else {
+        return;
+    };
+    let how = match (given, rule) {
+        (Some(g), _) => format!(
+            "{} {}",
+            tr("given by the designer in the parameter tables:"),
+            creabim_core::firecode::roman(g)
+        ),
+        (None, 1) => tr("grade I for every zone (dwellings and lodging of group A, single garages of group 1)"),
+        (None, 3) => tr("table 3 (dwellings and lodging of group B)"),
+        (None, _) => tr("table 2 (non-production buildings)"),
+    };
+    out.push(
+        Finding::new(Step::Setup, Verdict::Info, tr("How the fire safety grades are found"))
+            .have(how.clone())
+            .article("STN 92 0201-2, 3.3 až 3.5"),
+    );
+    let fits = match (given, rule) {
+        (Some(_), _) => true,
+        (None, 1) => matches!(s.kind, Kind::Unset | Kind::HousingA | Kind::Garage),
+        (None, 3) => matches!(
+            s.kind,
+            Kind::Unset | Kind::HousingB | Kind::Lodging | Kind::Hotel
+        ),
+        (None, _) => !matches!(s.kind, Kind::HousingA),
+    };
+    if !fits {
+        out.push(
+            Finding::new(
+                Step::Setup,
+                Verdict::NeedsInput,
+                tr("The rule for the fire safety grades does not fit the kind of building"),
+            )
+            .need(tr("set fire_grade rule in Fire calculation parameters"))
+            .have(format!("{} / {}", how, tr(s.kind.label())))
+            .article("STN 92 0201-2, 3.3 až 3.5"),
+        );
     }
 }
 
@@ -948,6 +996,34 @@ mod tests {
         info.fire_system = "N".into();
         creabim_core::set_project(&m, info).apply(&mut m).unwrap();
         assert!(!asks(&m));
+    }
+
+    /// Audit 2026-12-04: the grade rule lives in the application's
+    /// tables; "grade I" of a family house must not pass unseen into a
+    /// school.
+    #[test]
+    fn a_grade_rule_that_does_not_fit_the_kind_is_asked_about() {
+        let mut m = with_setup(FireSetup {
+            kind: Kind::School,
+            ..Default::default()
+        });
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_params = creabim_core::fireparams::parse(
+            "#table fire_grade\n#columns key\tvalue\tnote\nrule\t1\t\ngrade\t0\t\n",
+        );
+        creabim_core::set_project(&m, info.clone()).apply(&mut m).unwrap();
+        let mismatch = |m: &Model| {
+            rows(m, Step::Setup)
+                .iter()
+                .any(|f| f.verdict == Verdict::NeedsInput && f.article.starts_with("STN 92 0201-2, 3.3"))
+        };
+        assert!(mismatch(&m));
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.verdict == Verdict::Info && f.article.starts_with("STN 92 0201-2, 3.3")));
+        info.fire_setup.kind = Kind::HousingA;
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(!mismatch(&m));
     }
 
     #[test]

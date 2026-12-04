@@ -10240,5 +10240,12 @@
  "not chosen: the calculations take it as non-combustible": "nevybráno: výpočty ho berou jako nehořlavý",
  "structural system not given, taken as non-combustible": "konstrukční systém nezadán, bere se jako nehořlavý",
  "its item of the fire load table (annex A)": "jeho položka tabulky požárního zatížení (příloha A)",
- "none: taken as the remaining corridor area (4.2.5)": "žádná: bere se jako zbývající komunikační plocha (4.2.5)"
+ "none: taken as the remaining corridor area (4.2.5)": "žádná: bere se jako zbývající komunikační plocha (4.2.5)",
+ "given by the designer in the parameter tables:": "zadán projektantem v tabulkách parametrů:",
+ "grade I for every zone (dwellings and lodging of group A, single garages of group 1)": "SPB I pro každý úsek (bydlení a ubytování skupiny A, jednotlivé garáže skupiny 1)",
+ "table 3 (dwellings and lodging of group B)": "tab. 3 (bydlení a ubytování skupiny B)",
+ "table 2 (non-production buildings)": "tab. 2 (nevýrobní stavby)",
+ "How the fire safety grades are found": "Jak se určuje stupeň PB",
+ "The rule for the fire safety grades does not fit the kind of building": "Pravidlo určení stupně PB neodpovídá druhu stavby",
+ "set fire_grade rule in Fire calculation parameters": "nastavte fire_grade rule v Parametrech výpočtu PBS"
 }

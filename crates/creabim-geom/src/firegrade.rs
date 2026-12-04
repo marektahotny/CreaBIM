@@ -54,6 +54,18 @@ fn system(model: &Model) -> (char, bool) {
     }
 }
 
+/// How the project's grades are found: a grade the designer gave (1 to
+/// 5), else the rule of [`FIRE_GRADE`] (1 grade I, 2 table 2, 3 table
+/// 3; 2 where the table gives none). None without the table.
+pub fn grade_rule(model: &Model) -> Option<(Option<u32>, u32)> {
+    let t = crate::firerisk::table(model, FIRE_GRADE)?;
+    let given = value(Some(t), "grade")
+        .filter(|g| (1.0..=5.0).contains(g))
+        .map(|g| g.round() as u32);
+    let rule = value(Some(t), "rule").map_or(2, |v| v.round() as u32);
+    Some((given, rule))
+}
+
 /// The grade, 1 to 5, of a zone with design fire load `pv` and factor
 /// `a` of the speed of burning (table 2's "0a" asks a ≤ 1,1; none where
 /// it is not known, which a "0a" cell then does not take); none where
