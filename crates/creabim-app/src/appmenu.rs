@@ -1719,27 +1719,36 @@ impl CreaBimApp {
                         ("Ha", "Combustible, 2.6.5 a)"),
                         ("Hb", "Combustible, 2.6.5 b)"),
                     ];
-                    let now = if draft.fire_system.is_empty() {
-                        "N"
+                    // none chosen stays empty and shows so: the fire
+                    // calculations take N for it but the fire safety check
+                    // asks for it (George 2026-12-04: no silent defaults)
+                    let now = draft.fire_system.trim();
+                    let shown = if now.is_empty() {
+                        crate::i18n::t("not chosen").to_string()
                     } else {
-                        draft.fire_system.as_str()
+                        SYSTEMS
+                            .iter()
+                            .find(|s| s.0.eq_ignore_ascii_case(now))
+                            .map_or(now.to_string(), |s| crate::i18n::t(s.1).to_string())
                     };
-                    let shown = SYSTEMS
-                        .iter()
-                        .find(|s| s.0 == now)
-                        .map_or(now.to_string(), |s| crate::i18n::t(s.1).to_string());
                     let mut picked = None;
                     egui::ComboBox::from_id_salt("project.fire_system")
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for (code, name) in SYSTEMS {
-                                if ui.selectable_label(now == code, crate::i18n::t(name)).clicked() {
+                                if ui
+                                    .selectable_label(
+                                        now.eq_ignore_ascii_case(code),
+                                        crate::i18n::t(name),
+                                    )
+                                    .clicked()
+                                {
                                     picked = Some(code);
                                 }
                             }
                         });
                     if let Some(c) = picked {
-                        draft.fire_system = if c == "N" { String::new() } else { c.into() };
+                        draft.fire_system = c.into();
                     }
                 });
                 // the ETICS fire barriers (Weber ETICS manual s. 16-17)

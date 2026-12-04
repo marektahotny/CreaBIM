@@ -61,6 +61,12 @@ pub struct ZoneRisk {
     pub storeys_max: Option<u32>,
     /// The fire storeys it has.
     pub storeys: usize,
+    /// The area of its largest fire storey, m², the figure Smax limits
+    /// (6.1.1 a): the greatest area of a fire storey).
+    pub storey_area: f64,
+    /// The structural system was not given and is taken as
+    /// non-combustible (N): every figure that hangs on it says so.
+    pub system_assumed: bool,
     /// Rooms whose item gives no pn, counted as remaining corridor.
     pub unlisted: Vec<ElementId>,
     /// What could not be worked out: a missing table or value.
@@ -70,8 +76,7 @@ pub struct ZoneRisk {
 impl ZoneRisk {
     /// Is its area over the greatest a fire storey may have?
     pub fn too_large(&self) -> bool {
-        let per_storey = self.area / self.storeys.max(1) as f64;
-        self.smax.is_some_and(|s| per_storey > s)
+        self.smax.is_some_and(|s| self.storey_area > s)
     }
 
     /// Has it more fire storeys than it may?
@@ -278,27 +283,16 @@ fn fixed_load(model: &Model, area: f64) -> Option<f64> {
     )
 }
 
-/// Levels with rooms, above ground and below it (a level under 1 m
-/// below the zero is underground).
-fn storeys(model: &Model) -> (usize, usize) {
-    let mut above = vec![];
-    let mut below = vec![];
-    for e in model.iter() {
-        if let ElementKind::Room(r) = &e.kind {
-            let Some(l) = model.level(r.level) else {
-                continue;
-            };
-            let list = if l.elevation < -1.0 {
-                &mut below
-            } else {
-                &mut above
-            };
-            if !list.contains(&r.level) {
-                list.push(r.level);
-            }
-        }
+/// The building's storeys above and under ground and the elevation of
+/// its first storey above ground, as the fire height counts them
+/// ([`crate::firezones::fire_height`]: a storey is above ground when its
+/// floor is no more than 1,5 m under the highest ground at the building),
+/// so that npn and npp of (39) and (40) and the codes of the zones agree.
+fn storeys(model: &Model) -> (usize, usize, Option<f64>) {
+    match crate::firezones::fire_height(model) {
+        Some(h) => (h.above, h.below, model.level(h.first).map(|l| l.elevation)),
+        None => (0, 0, None),
     }
-    (above.len(), below.len())
 }
 
 /// The fire risk of every zone of the model.
@@ -310,12 +304,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         .project_info()
         .map(|p| p.1.fire_system.trim().to_string())
         .unwrap_or_default();
-    let system = if system.is_empty() {
-        "N".into()
-    } else {
-        system
-    };
-    let (above, below) = storeys(model);
+    let system_assumed = system.is_empty();
+    let system = if system_assumed { "N".into() } else { system };
+    let (above, below, first_elevation) = storeys(model);
     let walls = crate::firezones::outer_walls(model);
     let mut out = vec![];
     for z in crate::firezones::zones(model) {
@@ -333,6 +324,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         let (mut so, mut so_h, mut so_root) = (0.0, 0.0, 0.0);
         let mut unlisted = vec![];
         let mut underground = true;
+        let mut by_level: Vec<(ElementId, f64)> = vec![];
         for &id in &z.rooms {
             let Some(ElementKind::Room(r)) = model.get(id).map(|e| &e.kind) else {
                 continue;
@@ -341,8 +333,13 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                 continue;
             };
             let area = room::net_area(model, r, &shape);
-            if model.level(r.level).is_none_or(|l| l.elevation >= -1.0) {
+            let level_z = model.level(r.level).map(|l| l.elevation);
+            if first_elevation.is_none_or(|f| level_z.is_none_or(|z| z >= f - 1e-6)) {
                 underground = false;
+            }
+            match by_level.iter_mut().find(|l| l.0 == r.level) {
+                Some(l) => l.1 += area,
+                None => by_level.push((r.level, area)),
             }
             let item = auto.fire_load(r, &model.get(id).map_or(String::new(), |e| e.name.clone()));
             let row = loads.and_then(|t| t.row(&item));
@@ -481,6 +478,8 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             smax,
             storeys_max,
             storeys: storeys_here,
+            storey_area: by_level.iter().map(|l| l.1).fold(0.0, f64::max),
+            system_assumed,
             unlisted,
             missing,
         });
@@ -517,6 +516,11 @@ pub fn schedule(model: &Model) -> Schedule {
         .into_iter()
         .map(|z| {
             let mut notes: Vec<String> = vec![];
+            if z.system_assumed {
+                notes.push(creabim_core::words::tr(
+                    "structural system not given, taken as non-combustible",
+                ));
+            }
             if z.no_risk {
                 notes.push(creabim_core::words::tr("without fire risk"));
             }
@@ -628,6 +632,81 @@ mod tests {
         let s = schedule(&m);
         assert_eq!(s.rows.len(), 1);
         assert_eq!(s.rows[0].cells[0], "N1.01");
+    }
+
+    /// Audit 2026-12-04: Smax limits a fire storey, and a zone over two
+    /// storeys was held against it by its mean storey (all its area
+    /// over the number of storeys), not by its largest one.
+    #[test]
+    fn smax_is_held_against_the_largest_storey() {
+        let z = ZoneRisk {
+            code: "N01.01".into(),
+            first: ElementId::default(),
+            area: 500.0,
+            largest: 50.0,
+            pn: 40.0,
+            ps: 10.0,
+            p: 50.0,
+            a: 1.0,
+            openings: 0.0,
+            ho: 0.0,
+            hs: 2.7,
+            n: 0.005,
+            k: 0.01,
+            b: 1.0,
+            pv: 50.0,
+            no_risk: false,
+            smax: Some(350.0),
+            storeys_max: Some(3),
+            storeys: 2,
+            storey_area: 400.0,
+            system_assumed: false,
+            unlisted: vec![],
+            missing: vec![],
+        };
+        assert!(z.too_large(), "400 m² on one storey is over 350");
+        let z = ZoneRisk {
+            storey_area: 250.0,
+            ..z
+        };
+        assert!(!z.too_large());
+    }
+
+    /// Audit 2026-12-04: a structural system not given is taken as
+    /// non-combustible, and the zone says so.
+    #[test]
+    fn a_system_not_given_is_marked_as_assumed() {
+        let mut m = creabim_core::starter::starter_house();
+        let rooms: Vec<Element> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Room(_)))
+            .cloned()
+            .collect();
+        let mut tx = Transaction::new("zones");
+        for e in &rooms {
+            let mut n = e.clone();
+            if let ElementKind::Room(r) = &mut n.kind {
+                r.fire_zone = "N01.01".into();
+                r.fire_load = "T1".into();
+            }
+            tx = tx.replace(e.clone(), n);
+        }
+        tx.apply(&mut m).unwrap();
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap_or_default();
+        info.fire_params = fireparams::parse(PARAMS);
+        creabim_core::set_project(&m, info.clone()).apply(&mut m).unwrap();
+        let z = &zones(&m)[0];
+        assert!(z.system_assumed);
+        assert!(schedule(&m).rows[0].cells[8].contains(&creabim_core::words::tr(
+            "structural system not given, taken as non-combustible"
+        )));
+        info.fire_system = "N".into();
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let z2 = &zones(&m)[0];
+        assert!(!z2.system_assumed);
+        assert_eq!(z2.storeys_max, z.storeys_max);
+        // the starter house's storeys: both its rooms' storeys counted
+        assert_eq!(z2.storey_area > 0.0 && z2.storey_area <= z2.area, true);
     }
 
     #[test]

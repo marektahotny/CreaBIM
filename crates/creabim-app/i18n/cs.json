@@ -10235,5 +10235,10 @@
  "Not a fire zone code: write it like N01.01-II (N above or P under ground and the storey, a dot, the zone's number, a dash and its grade in Roman figures)": "Není to kód požárního úseku: pište jej ve tvaru N01.01-II (N nadzemní nebo P podzemní podlaží s číslem, tečka, číslo úseku, pomlčka a stupeň PB římskou číslicí)",
  "Add the zone's fire safety grade after a dash: N01.01-II": "Doplňte za pomlčku stupeň PB úseku: N01.01-II",
  "Architecture (ASR)": "Architektura (ASR)",
- "Fire safety (PBS)": "Požární bezpečnost (PBS)"
+ "Fire safety (PBS)": "Požární bezpečnost (PBS)",
+ "not chosen": "nevybráno",
+ "not chosen: the calculations take it as non-combustible": "nevybráno: výpočty ho berou jako nehořlavý",
+ "structural system not given, taken as non-combustible": "konstrukční systém nezadán, bere se jako nehořlavý",
+ "its item of the fire load table (annex A)": "jeho položka tabulky požárního zatížení (příloha A)",
+ "none: taken as the remaining corridor area (4.2.5)": "žádná: bere se jako zbývající komunikační plocha (4.2.5)"
 }

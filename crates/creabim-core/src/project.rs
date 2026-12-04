@@ -58,7 +58,8 @@ pub struct ProjectInfo {
     pub fire_params: Vec<crate::fireparams::ParamTable>,
     /// The building's structural system for fire (konštrukčný celok,
     /// STN 92 0201-2): "N" non-combustible, "Za"/"Zb" mixed, "Ha"/"Hb"
-    /// combustible; empty is non-combustible.
+    /// combustible; empty is not chosen: the fire calculations take it as
+    /// non-combustible and say so, the fire safety check asks for it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fire_system: String,
     /// What the fire safety check goes by: new building or change, the

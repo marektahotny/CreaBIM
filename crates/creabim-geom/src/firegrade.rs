@@ -54,9 +54,11 @@ fn system(model: &Model) -> (char, bool) {
     }
 }
 
-/// The grade, 1 to 5, of a zone with design fire load `pv`; none where
+/// The grade, 1 to 5, of a zone with design fire load `pv` and factor
+/// `a` of the speed of burning (table 2's "0a" asks a ≤ 1,1; none where
+/// it is not known, which a "0a" cell then does not take); none where
 /// the tables or the figures it needs are missing, or no grade allows it.
-pub fn grade(model: &Model, pv: f64) -> Option<u32> {
+pub fn grade(model: &Model, pv: f64, a: Option<f64>) -> Option<u32> {
     let t = crate::firerisk::table(model, FIRE_GRADE)?;
     if let Some(g) = value(Some(t), "grade").filter(|g| (1.0..=5.0).contains(g)) {
         return Some(g.round() as u32);
@@ -79,13 +81,27 @@ pub fn grade(model: &Model, pv: f64) -> Option<u32> {
         _ => {
             let tab = crate::firerisk::table(model, FIRE_GRADE_NONPROD)?;
             let single = fh.above <= 1 && fh.below == 0;
-            nonprod(tab, sys, b, pv, fh.height, single)
+            let low_a = a.is_some_and(|a| a <= NONPROD_LOW_A + 1e-9);
+            nonprod(tab, sys, b, pv, fh.height, single, low_a)
         }
     }
 }
 
-/// Table 2: the lowest grade whose greatest fire height takes `h`.
-fn nonprod(t: &ParamTable, sys: char, b: bool, pv: f64, h: f64, single: bool) -> Option<u32> {
+/// Table 2's "0a": a single-storey building whose zone has a ≤ 1,1
+/// (the table's own legend, as the parameter file states it).
+const NONPROD_LOW_A: f64 = 1.1;
+
+/// Table 2: the lowest grade whose greatest fire height takes `h`;
+/// "0a" only for a single storey with `low_a` (a ≤ 1,1).
+fn nonprod(
+    t: &ParamTable,
+    sys: char,
+    b: bool,
+    pv: f64,
+    h: f64,
+    single: bool,
+    low_a: bool,
+) -> Option<u32> {
     let n = |s: &str| fireparams::number(s);
     let row = t
         .rows
@@ -107,8 +123,10 @@ fn nonprod(t: &ParamTable, sys: char, b: bool, pv: f64, h: f64, single: bool) ->
             true
         } else if cell.starts_with('n') {
             false
-        } else if cell == "0" || cell == "0a" {
+        } else if cell == "0" {
             single
+        } else if cell == "0a" {
+            single && low_a
         } else {
             n(&cell).is_some_and(|max| h <= max + 1e-9)
         };
@@ -463,12 +481,24 @@ mod tests {
     #[test]
     fn table_2_gives_the_lowest_grade_that_takes_the_height() {
         let t = &fireparams::parse(TABLE)[0];
-        assert_eq!(nonprod(t, 'N', false, 10.0, 15.0, false), Some(1));
-        assert_eq!(nonprod(t, 'N', false, 10.0, 25.0, false), Some(2));
-        assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true), Some(2));
-        assert_eq!(nonprod(t, 'N', false, 200.0, 5.0, false), Some(4));
-        assert_eq!(nonprod(t, 'Z', false, 5.0, 12.0, false), Some(3));
-        assert_eq!(nonprod(t, 'Z', true, 5.0, 12.0, false), None);
+        assert_eq!(nonprod(t, 'N', false, 10.0, 15.0, false, true), Some(1));
+        assert_eq!(nonprod(t, 'N', false, 10.0, 25.0, false, true), Some(2));
+        assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true, true), Some(2));
+        assert_eq!(nonprod(t, 'N', false, 200.0, 5.0, false, true), Some(4));
+        assert_eq!(nonprod(t, 'Z', false, 5.0, 12.0, false, true), Some(3));
+        assert_eq!(nonprod(t, 'Z', true, 5.0, 12.0, false, true), None);
+    }
+
+    /// Audit 2026-12-04: "0a" (a single storey with a ≤ 1,1) was taken
+    /// for any single storey, whatever a; a zone with a over 1,1 got a
+    /// grade too low.
+    #[test]
+    fn table_2_s_0a_asks_a_low_a() {
+        let t = &fireparams::parse(TABLE)[0];
+        // single storey, a ≤ 1,1: "0a" in column II takes it
+        assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true, true), Some(2));
+        // a over 1,1: "0a" does not, "0" in column III does
+        assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true, false), Some(3));
     }
 
     #[test]

@@ -181,7 +181,7 @@ pub fn check(model: &Model) -> Vec<Finding> {
     out
 }
 
-fn setup_rows(_model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     let regime = s.regime();
     out.push(
         Finding::new(Step::Setup, Verdict::Info, tr("Rules the project follows"))
@@ -210,6 +210,18 @@ fn setup_rows(_model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 tr("A change must not lower the fire safety of the building or of its part, the safety of persons, nor hinder the fire brigade"),
             )
             .article("vyhl. 94/2004 § 98 ods. 1"),
+        );
+    }
+    let system = model
+        .project_info()
+        .map(|p| p.1.fire_system.trim().to_string())
+        .unwrap_or_default();
+    if system.is_empty() {
+        out.push(
+            Finding::new(Step::Setup, Verdict::NeedsInput, tr("Structural system for fire"))
+                .need(tr("choose it in Project information, Fire safety"))
+                .have(tr("not chosen: the calculations take it as non-combustible"))
+                .article("STN 92 0201-2, 2.6"),
         );
     }
     match s.kind {
@@ -507,6 +519,23 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
     let risks = crate::firerisk::zones(model);
     codes(model, &risks, out);
     for z in risks {
+        for &room in &z.unlisted {
+            let name = match model.get(room).map(|e| (&e.kind, &e.name)) {
+                Some((ElementKind::Room(r), n)) => room_name(r, n),
+                _ => String::new(),
+            };
+            out.push(
+                Finding::new(
+                    Step::Zones,
+                    Verdict::NeedsInput,
+                    format!("{} {}", tr("Room"), name),
+                )
+                .at(room)
+                .need(tr("its item of the fire load table (annex A)"))
+                .have(tr("none: taken as the remaining corridor area (4.2.5)"))
+                .article("STN 92 0201-1, 4.2.3"),
+            );
+        }
         for m in &z.missing {
             out.push(
                 Finding::new(
@@ -532,7 +561,7 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                     tr("fire storey at most"),
                     num(z.smax.unwrap_or(0.0), 0)
                 ))
-                .have(format!("{} m²", num(z.area / z.storeys.max(1) as f64, 1)))
+                .have(format!("{} m²", num(z.storey_area, 1)))
                 .article("STN 92 0201-1"),
             );
         }
@@ -899,6 +928,26 @@ mod tests {
         assert!(rows(&m, Step::Equipment)
             .iter()
             .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 94/2004 § 88 ods. 4"));
+    }
+
+    /// Audit 2026-12-04 (George: no silent defaults): with no structural
+    /// system chosen the check asks for it; once chosen, it does not.
+    #[test]
+    fn a_structural_system_not_chosen_is_asked_for() {
+        let mut m = with_setup(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        let asks = |m: &Model| {
+            rows(m, Step::Setup).iter().any(|f| {
+                f.verdict == Verdict::NeedsInput && f.article == "STN 92 0201-2, 2.6"
+            })
+        };
+        assert!(asks(&m));
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_system = "N".into();
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(!asks(&m));
     }
 
     #[test]
