@@ -1,5 +1,5 @@
 //! Foul drainage, as PilonDesigner's `SanitaryAnalyzer` (STN EN 12056-2,
-//! system I, STN 75 6760): the waste flow Qww = K·√ΣDU, no less than the
+//! system I, STN 73 6760): the waste flow Qww = K·√ΣDU, no less than the
 //! largest fixture's DU; a horizontal pipe carries it half full on its
 //! fall, a connecting pipe is its fixture's DN, a stack is sized by the
 //! capacity of its DN; nothing downstream of a WC under DN 100, and no
@@ -30,8 +30,99 @@ pub struct DrainSettings {
     pub min_velocity: f64,
     /// The least DN downstream of a WC.
     pub min_dn_wc: f64,
-    /// Branches swept into the stack (its greater capacity).
+    /// Branches swept into the stack (its greater capacity); files
+    /// before the fitting was chosen.
     pub swept: bool,
+    /// The fitting the branches join the stacks with.
+    pub fitting: StackFitting,
+}
+
+/// The fitting a branch joins a stack with. STN EN 12056-2 table 11
+/// knows square and swept entries; which is which, and the warnings, are
+/// after Sokol and Peráčková (STU Bratislava: Optimalizácia
+/// hydraulických pomerov v kanalizačných systémoch budov, 2025; ASB
+/// "Použitie kanalizačných tvaroviek a ich vplyv na hydraulické pomery v
+/// odpadovom potrubí", 2025; George 2026-12-04): a DN 100 stack of nine
+/// storeys simulated with six fittings at 2, 4 and 6 l/s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StackFitting {
+    /// 88,5° branch without a swept entry: a square entry.
+    #[default]
+    Square88,
+    /// 88,5° branch with a swept entry.
+    Swept88,
+    /// 45° branch.
+    Y45,
+    /// 67° branch.
+    Y67,
+    /// Ball (spherical) branch.
+    Ball,
+    /// A Sovent aerator.
+    Sovent,
+}
+
+impl StackFitting {
+    pub const ALL: [StackFitting; 6] = [
+        Self::Square88,
+        Self::Swept88,
+        Self::Y45,
+        Self::Y67,
+        Self::Ball,
+        Self::Sovent,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Square88 => "88.5° branches without a swept entry",
+            Self::Swept88 => "88.5° branches with a swept entry",
+            Self::Y45 => "45° branches",
+            Self::Y67 => "67° branches",
+            Self::Ball => "ball branches",
+            Self::Sovent => "Sovent aerators",
+        }
+    }
+    /// It counts as a swept entry of STN EN 12056-2 table 11: the two
+    /// that closed the stack's air core least (30 %) and kept the seals
+    /// to 4 l/s. The others, and a Sovent (its maker's capacity), are
+    /// taken as square entries.
+    pub fn swept(self) -> bool {
+        matches!(self, Self::Swept88 | Self::Y45)
+    }
+}
+
+impl DrainSettings {
+    /// The fitting, a file before it was chosen by its "swept".
+    pub fn fitting(&self) -> StackFitting {
+        if self.swept && self.fitting == StackFitting::Square88 {
+            StackFitting::Swept88
+        } else {
+            self.fitting
+        }
+    }
+}
+
+/// What the simulations warn of for a stack: its fitting, its flow, a WC
+/// on it and the storeys of the building.
+pub fn fitting_warning(
+    f: StackFitting,
+    flow_ls: f64,
+    wc: bool,
+    storeys: usize,
+) -> Option<&'static str> {
+    match f {
+        StackFitting::Square88 if wc && storeys > 2 => Some(
+            "88.5° branches without a swept entry with a WC above two storeys draw the trap seals (Sokol, Peráčková, STU): use 45° branches or 88.5° with a swept entry.",
+        ),
+        StackFitting::Y67 if flow_ls > 2.0 => Some(
+            "67° branches draw the trap seals above 2 l/s in the stack (Sokol, Peráčková, STU): only for low buildings.",
+        ),
+        StackFitting::Ball if flow_ls > 2.0 => Some(
+            "Ball branches draw the trap seals at 4 l/s and fill the idle branches below (Sokol, Peráčková, STU): as few as possible.",
+        ),
+        StackFitting::Sovent => Some(
+            "Sovent: the stack's capacity is its maker's; taken here as square entries.",
+        ),
+        _ => None,
+    }
 }
 
 impl Default for DrainSettings {
@@ -46,6 +137,7 @@ impl Default for DrainSettings {
             min_velocity: 0.7,
             min_dn_wc: 100.0,
             swept: false,
+            fitting: StackFitting::Square88,
         }
     }
 }
@@ -120,6 +212,8 @@ pub struct PipeResult {
     pub slow: bool,
     /// Even the largest size is too small.
     pub over: bool,
+    /// A stack: what its branch fitting warns of.
+    pub fitting_warn: Option<&'static str>,
     /// A Wavin AS+ or SiTech+ stack's installation noise at its flow,
     /// dB(A), with the sound-insulating clip and with the double one
     /// (Wavin's tests at 2 and 4 l/s, P-BA 62 to 64/2019, 9/2020).
@@ -161,7 +255,9 @@ pub struct DrainResult {
 /// Foul drainage `code` of the model, calculated.
 pub fn run(model: &Model, code: &str, fx: &Settings, s: &DrainSettings) -> Option<DrainResult> {
     let m = model::build(model, code, fx)?;
-    Some(calc(&m, s))
+    // the storeys above the ground
+    let storeys = model.levels().filter(|l| l.1.elevation > -0.5).count();
+    Some(calc(&m, s, storeys))
 }
 
 fn slope_of(p1: [f64; 3], p2: [f64; 3]) -> f64 {
@@ -173,7 +269,8 @@ fn slope_of(p1: [f64; 3], p2: [f64; 3]) -> f64 {
     }
 }
 
-fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
+fn calc(m: &ModelNetwork, s: &DrainSettings, storeys: usize) -> DrainResult {
+    let swept = s.fitting().swept();
     let net = &m.net;
     let n = net.nodes.len();
     let mut out = DrainResult {
@@ -242,7 +339,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             } else {
                 [60.0, 70.0, 80.0, 90.0, 100.0, 125.0, 150.0, 200.0]
                     .into_iter()
-                    .find(|&d| stack_capacity(d, s.swept) >= q[i])
+                    .find(|&d| stack_capacity(d, swept) >= q[i])
                     .unwrap_or_else(|| {
                         over[i] = true;
                         200.0
@@ -323,7 +420,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
         }
         let di = pick[i].map_or(node.inner_diameter_m * 1000.0, |z| z.inner_mm);
         if node.is_vertical() {
-            let cap = stack_capacity(dn_of_inner(di), s.swept);
+            let cap = stack_capacity(dn_of_inner(di), swept);
             let v = crate::hydraulics::velocity(q[i], di / 1000.0);
             res[i] = Some((cap, 0.0, v));
         } else {
@@ -380,6 +477,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             capacity_ls: cap,
             slow: !stack && count[big] > 1 && q[big] > 0.0 && v < s.min_velocity,
             over: parts.iter().any(|&p| over[p]),
+            fitting_warn: (stack && count[big] > 1)
+                .then(|| fitting_warning(s.fitting(), q[big], wc[big], storeys))
+                .flatten(),
             noise_db: stack.then(|| stack_noise(&node.material, q[big])).flatten(),
         });
     }
@@ -427,6 +527,27 @@ mod tests {
         assert_eq!(stack_capacity(100.0, false), 4.0);
         assert_eq!(stack_capacity(100.0, true), 5.2);
         assert_eq!(stack_capacity(50.0, false), 0.0);
+    }
+
+    #[test]
+    fn the_branch_fittings_warn_as_simulated() {
+        use StackFitting::*;
+        assert!(Swept88.swept() && Y45.swept());
+        assert!(!Square88.swept() && !Y67.swept() && !Ball.swept() && !Sovent.swept());
+        // a family house of two storeys: square entries are fine
+        assert_eq!(fitting_warning(Square88, 3.0, true, 2), None);
+        assert!(fitting_warning(Square88, 3.0, true, 3).is_some());
+        assert_eq!(fitting_warning(Square88, 3.0, false, 9), None);
+        assert_eq!(fitting_warning(Y67, 2.0, true, 9), None);
+        assert!(fitting_warning(Y67, 2.5, true, 2).is_some());
+        assert!(fitting_warning(Ball, 4.0, true, 2).is_some());
+        assert_eq!(fitting_warning(Y45, 6.0, true, 9), None);
+        // a file of before: swept → 88,5° with a swept entry
+        let old = DrainSettings {
+            swept: true,
+            ..DrainSettings::default()
+        };
+        assert_eq!(old.fitting(), Swept88);
     }
 
     #[test]

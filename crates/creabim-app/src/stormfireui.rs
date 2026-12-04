@@ -1305,9 +1305,21 @@ fn drain_options(ui: &mut egui::Ui, s: &mut sanitary::DrainSettings) -> bool {
                     changed |= ui.selectable_value(&mut s.k, k, t(name)).changed();
                 }
             });
-        changed |= ui
-            .checkbox(&mut s.swept, t("Swept branches into the stacks"))
-            .changed();
+    });
+    ui.horizontal(|ui| {
+        ui.label(t("Branches into the stacks"));
+        let now = s.fitting();
+        egui::ComboBox::from_id_salt("drain.fitting")
+            .selected_text(t(now.name()))
+            .show_ui(ui, |ui| {
+                for f in sanitary::StackFitting::ALL {
+                    if ui.selectable_label(now == f, t(f.name())).clicked() && now != f {
+                        s.fitting = f;
+                        s.swept = f.swept();
+                        changed = true;
+                    }
+                }
+            });
     });
     changed
 }
@@ -1392,6 +1404,15 @@ fn drain_body(
             format!("{}: {}", t("Pipes not joined to the network"), r.unreached),
         );
     }
+    let mut said: Vec<&str> = vec![];
+    for p in &r.pipes {
+        if let Some(w) = p.fitting_warn {
+            if !said.contains(&w) {
+                said.push(w);
+                warn(ui, t(w));
+            }
+        }
+    }
     let name_of = |id: ElementId| model.get(id).map_or(String::new(), |e| e.name.clone());
     egui::Grid::new("drain.pipes")
         .striped(true)
@@ -1472,8 +1493,8 @@ fn drain_body(
         ));
     }
     ui.add_space(6.0);
-    ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity, DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
-    ui.weak("STN EN 12056-2 · STN 75 6760");
+    ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
+    ui.weak("STN EN 12056-2 · STN 73 6760");
 }
 
 fn circ_body(
