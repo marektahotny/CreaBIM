@@ -18,7 +18,11 @@ impl CreaBimApp {
             return false;
         }
         if self.recuperation.is_none() {
-            self.recuperation = Some(Opts::default());
+            self.recuperation = Some(Opts {
+                // dev shots: room units only
+                central: std::env::var_os("CREABIM_SHOT_RECUP_ROOMONLY").is_none(),
+                ..Opts::default()
+            });
         }
         true
     }
@@ -54,6 +58,8 @@ impl CreaBimApp {
             .default_size(crate::app::shell::at_least(Vec2::new(760.0, 680.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
+                ui.checkbox(&mut o.central, t("Central unit for the rooms not marked for room units"))
+                    .on_hover_text(t("Off: room units only, in the rooms ticked in the column Decentral; the other rooms are aired by their windows."));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(t("Ducts laid"));
                     ui.selectable_value(&mut o.route, Route::Split, t("supply in the floor, extract above the ceiling"));

@@ -59,6 +59,12 @@ pub struct Unit {
     pub lw_case: Option<f64>,
     #[serde(rename = "zdroj", default)]
     pub source: String,
+    /// Its heat recovery efficiency and fans' power input, W, where the
+    /// maker's sheet is in the catalogue.
+    #[serde(rename = "ucinnost", default)]
+    pub efficiency: Option<f64>,
+    #[serde(rename = "prikon", default)]
+    pub power_w: Option<f64>,
 }
 
 impl Unit {
@@ -99,6 +105,16 @@ pub struct RoomUnit {
     pub source: String,
     #[serde(rename = "pozn", default)]
     pub note: String,
+    /// Its fans' power input at `q_hr`, W, from the maker's sheet.
+    #[serde(rename = "prikon", default)]
+    pub power_w: Option<f64>,
+    /// Its heat recovery efficiency at `q_hr` (a pair in reverse), from
+    /// the maker's certified data.
+    #[serde(rename = "ucinnost", default)]
+    pub efficiency: Option<f64>,
+    /// Where `power_w` and `efficiency` come from.
+    #[serde(rename = "zdrojEnergia", default)]
+    pub energy_source: String,
 }
 
 fn spigot() -> f64 {
@@ -210,6 +226,9 @@ pub struct Opts {
     /// The persons living in the house (STN 73 4301 čl. 4.2.2.2: at
     /// least 15 m³/h of fresh air a person present).
     pub persons: u32,
+    /// A central unit for the rooms not marked for room units; off: room
+    /// units only, the other rooms aired by their windows.
+    pub central: bool,
 }
 
 impl Default for Opts {
@@ -225,6 +244,7 @@ impl Default for Opts {
             room_unit: 0,
             room_unit_at: 2.0,
             persons: 4,
+            central: true,
         }
     }
 }
@@ -1058,6 +1078,18 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             terminals: vec![],
         });
     }
+    // room units only (no central unit): the other rooms are aired by
+    // their windows and get nothing from the design
+    if !o.central {
+        for r in d.rooms.iter_mut() {
+            if matches!(r.role, Role::Supply | Role::Extract) {
+                r.role = Role::Transfer;
+            }
+        }
+        d.warnings.push(
+            "Bez centrálnej jednotky: navrhujú sa len decentrálne jednotky v označených miestnostiach, ostatné miestnosti sa vetrajú prirodzene (oknami).".into(),
+        );
+    }
     if d.rooms.iter().any(|r| r.role == Role::Out) {
         d.warnings.push(
             "Garáž sa na vzduch domu nepripája (iný druh prevádzky): vetrá sa samostatne.".into(),
@@ -1728,7 +1760,10 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             if r.role != Role::Decentral {
                 continue;
             }
-            let count = (r.need / ru.q_hr).ceil().max(1.0) as usize;
+            // reversing units work in pairs in counter-cycle (DIBt
+            // Z-51.3-399 for VENTO Expert A50-1): an even number, a pair
+            // moving 2 × q_hr with heat recovery
+            let count = ((r.need / ru.q_hr / 2.0).ceil().max(1.0) * 2.0) as usize;
             let edges = outer_edges(model, &geo, i);
             let Some(&(a, b, thick, wall_id)) = edges
                 .iter()
@@ -2269,6 +2304,100 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
     tx
 }
 
+// ---------------------------------------------------------------- energy
+
+/// The heat recovery the units placed in the model give, for the energy
+/// assessment (ISOVER Fragment, energy certificate).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recovery {
+    /// Balanced air the units pass through their exchangers, m³/h.
+    pub flow: f64,
+    /// Flow-weighted heat recovery efficiency, where every unit's is in
+    /// the catalogue.
+    pub efficiency: Option<f64>,
+    /// The fans' power input, W, where every unit's is in the catalogue.
+    pub fan_w: Option<f64>,
+    /// Room units in outer walls and central units placed.
+    pub room_units: usize,
+    pub central: usize,
+    /// What is missing, and where the numbers come from.
+    pub notes: Vec<String>,
+}
+
+/// What the model's recuperation gives: each room unit its flow with
+/// heat recovery (`qRekuperacia`, a pair in reverse moving twice that),
+/// a central unit the supply air of its terminals.
+pub fn recovery(model: &Model) -> Recovery {
+    let cat = catalogue();
+    let mut r = Recovery::default();
+    let (mut eta_q, mut eta_ok, mut w, mut w_ok) = (0.0, true, 0.0, true);
+    for e in model.iter() {
+        if !matches!(e.kind, ElementKind::Object(_)) {
+            continue;
+        }
+        let Some(key) = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.clone())
+        else {
+            continue;
+        };
+        if let Some(code) = key.strip_prefix(ROOM_UNIT_KEY) {
+            let Some(u) = cat.room_units.iter().find(|u| u.code == code) else {
+                continue;
+            };
+            r.room_units += 1;
+            r.flow += u.q_hr;
+            match u.efficiency {
+                Some(eta) => eta_q += eta * u.q_hr,
+                None => eta_ok = false,
+            }
+            match u.power_w {
+                Some(p) => w += p,
+                None => w_ok = false,
+            }
+            if !u.energy_source.is_empty() && !r.notes.contains(&u.energy_source) {
+                r.notes.push(u.energy_source.clone());
+            }
+        } else if let Some(code) = key.strip_prefix(UNIT_KEY) {
+            r.central += 1;
+            let u = cat.units.iter().find(|u| u.code == code);
+            // the supply terminals of the house's one central design
+            let q: f64 = if r.central > 1 {
+                0.0
+            } else {
+                model
+                    .iter()
+                    .filter(|v| v.name.starts_with(TAG))
+                    .filter_map(|v| match &v.kind {
+                        ElementKind::Valve(v) if v.kind == "vyustP" => v.flow_m3h,
+                        _ => None,
+                    })
+                    .sum()
+            };
+            r.flow += q;
+            match u.and_then(|u| u.efficiency) {
+                Some(eta) => eta_q += eta * q,
+                None => {
+                    eta_ok = false;
+                    r.notes.push(format!(
+                        "{}: účinnosť a príkon nie sú v katalógu – doplň z technického listu výrobcu",
+                        u.map(|u| u.name.as_str()).unwrap_or(code)
+                    ));
+                }
+            }
+            match u.and_then(|u| u.power_w) {
+                Some(p) => w += p,
+                None => w_ok = false,
+            }
+        }
+    }
+    if r.flow > 0.0 && eta_ok {
+        r.efficiency = Some(eta_q / r.flow);
+    }
+    if r.room_units + r.central > 0 && w_ok {
+        r.fan_w = Some(w);
+    }
+    r
+}
+
 // ---------------------------------------------------------------- bill
 
 /// A line of the bill.
@@ -2694,6 +2823,45 @@ mod tests {
     }
 
     #[test]
+    fn room_units_alone_go_in_pairs_without_a_central_unit() {
+        let model = creabim_core::starter::starter_house();
+        let study = model
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Room(_)) && e.name.contains("Study"))
+            .map(|e| e.id)
+            .unwrap();
+        let mut doc = creabim_core::Document::from_model(model);
+        let before = doc.model().get(study).cloned().unwrap();
+        let mut after = before.clone();
+        if let ElementKind::Room(r) = &mut after.kind {
+            r.decentral_hrv = true;
+        }
+        doc.commit(Transaction::new("dec").replace(before, after))
+            .unwrap();
+        let o = Opts {
+            central: false,
+            ..Opts::default()
+        };
+        let d = design(doc.model(), &heatloss::Opts::default(), &o);
+        assert_eq!(d.unit, None);
+        assert_eq!(d.flow, 0.0);
+        assert!(d.branches.is_empty() && d.transfers.is_empty());
+        assert_eq!(d.room_units.len(), 1);
+        // a reversing pair, however small the need
+        assert_eq!(d.room_units[0].places.len() % 2, 0);
+        assert!(d.room_units[0].places.len() >= 2);
+        for c in &objects(&d, &o) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        doc.commit(apply(doc.model(), &d, &o)).unwrap();
+        let r = recovery(doc.model());
+        assert_eq!(r.central, 0);
+        assert_eq!(r.room_units, d.room_units[0].places.len());
+        assert_eq!(r.efficiency, Some(0.72));
+    }
+
+    #[test]
     fn room_units_and_outdoor_ducts_get_core_holes() {
         let mut model = creabim_core::starter::starter_house();
         let study = model
@@ -2743,6 +2911,41 @@ mod tests {
         assert_eq!(holes, again);
         let b = bill(doc.model());
         assert!(b.lines.iter().any(|l| l.group == "Decentrálna rekuperácia"));
+        // the energy assessment: the room units' recovered air, and the
+        // central unit's supply terminals; ATREA's efficiency is not in
+        // the catalogue, so no mixed efficiency is made up
+        let r = recovery(doc.model());
+        let units = d.room_units.iter().map(|u| u.places.len()).sum::<usize>();
+        assert_eq!(r.room_units, units);
+        assert_eq!(r.central, 1);
+        let supply: f64 = d.branches.iter().filter(|b| b.supply).map(|b| b.flow).sum();
+        assert!(r.flow > units as f64 * 25.0, "{r:?} {supply}");
+        assert_eq!(r.efficiency, None);
+        assert!(
+            r.notes.iter().any(|n| n.contains("nie sú v katalógu")),
+            "{r:?}"
+        );
+        // the room units alone: VENTO A50-1 W V.3, 25 m³/h, 8,5 W, η 0,72
+        let ids: Vec<ElementId> = doc
+            .model()
+            .iter()
+            .filter(|e| {
+                creabim_core::objects::type_of(doc.model(), e)
+                    .and_then(|t| t.catalogue.clone())
+                    .is_some_and(|k| k.starts_with(UNIT_KEY))
+            })
+            .map(|e| e.id)
+            .collect();
+        let only = doc.model().clone();
+        let mut only_doc = creabim_core::Document::from_model(only);
+        only_doc
+            .commit(Transaction::new("x").remove_all_cascade(only_doc.model(), &ids))
+            .unwrap();
+        let r = recovery(only_doc.model());
+        assert_eq!(r.central, 0);
+        assert_eq!(r.flow, units as f64 * 25.0);
+        assert_eq!(r.efficiency, Some(0.72));
+        assert_eq!(r.fan_w, Some(units as f64 * 8.5));
     }
 
     #[test]

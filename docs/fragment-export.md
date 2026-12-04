@@ -161,9 +161,39 @@ dvere 0. Bez neho Fragment dosadí 10 %.
 
 - výber obce (Fragment má vlastné kódy obcí),
 - Ug / Uf / Ψg a podiel zasklenia okien,
-- rekuperácia: Fragment má `pomerRekuperacia` a `ucinnostRekuperacia`
-  vo výpočtovej časti; účinnosť jednotiek nie je v katalógu CreaBIM,
+- účinnosť a príkon centrálnych jednotiek ATREA (nie sú v katalógu; doplň ich vo Fragmente z technického listu),
 - tepelné mosty (Fragment: paušálne ΔU 0,05 alebo presne).
+
+## Vetranie a rekuperácia
+
+Fragment počíta mernú tepelnú stratu vetraním
+
+H_v = n · 0,333 · bi · V_b · (i + r · (1 − η)),  i = 1 − r
+
+(n intenzita výmeny vzduchu, normatívne 0,5 1/h; bi podiel vnútorného
+vzduchu, 0,75 nové rodinné domy, 0,8 ostatné; V_b vykurovaný objem;
+r podiel výmeny rekuperáciou; η účinnosť rekuperácie). Ak sú v modeli
+osadené jednotky rekuperácie (Návrh rekuperácie), export zapíše do
+`tepelno_technicke / hodnotenie`:
+
+| pole | hodnota |
+|---|---|
+| `pomerRekuperacia_ExaktNormat` | `exaktne` |
+| `pomerRekuperacia_Exaktne`, `pomerRekuperacia` | r = prietok cez výmenníky / (n · bi · V_b), najviac 1 |
+| `pomerInfiltracia` | 1 − r |
+| `ucinnostRekuperacia` | η vážená prietokom, ak ju katalóg pozná |
+
+Prietok: lokálna jednotka v obvodovej stene `qRekuperacia` (pár
+v protichode 2 × to), centrálna jednotka súčet prívodných vyústok.
+Blauberg VENTO Expert A50-1 W V.3: 25 m³/h, 8,5 W (technický list),
+η = 0,72 pri páre 40–50 m³/h (DIBt Z-51.3-399). Bez jednotiek v modeli
+ostáva Fragmentu jeho normatívne r = 0 (prirodzené vetranie).
+
+Vyhl. 364/2012 Z. z. v znení 35/2020, príloha 1, pozn. q): v budovách
+s takmer nulovou potrebou energie sa požaduje rekuperácia s účinnosťou
+najmenej 60 %. Energiu na vetranie (ventilátory) počíta pozn. h), m)
+podľa STN EN 16798-5-1 – v pomocníkovi tabuľky 30 je to riadok
+„Chladenie a vetranie“.
 
 ## Tabuľka 30 (Potreba primárnej energie)
 
@@ -175,7 +205,16 @@ energie z Fragmentu a rozdelí ju podľa zdroja tepla:
 
 - elektrická energia = potreba / faktor transformácie,
 - pri tepelnom čerpadle energia prostredia (stĺpec „Energetický nosič n“) = potreba − elektrina,
-- ostatné stĺpce 0.
+- ostatné stĺpce 0,
+- riadok **Chladenie a vetranie**: elektrina ventilátorov rekuperácie =
+  príkon × hodiny prevádzky / A_b (príkon sa predvyplní z jednotiek v modeli),
+- **fotovoltika** vyrobená na mieste a spotrebovaná v budove (kWh/a,
+  mesačná bilancia) sa odpočíta od elektriny riadkov vykurovanie, teplá
+  voda, vetranie (vyhl. 364/2012, príloha 1, pozn. x)); prebytok do siete
+  dáva len podtriedu A0+. Vo Fragmente sa FV nezadáva aj ako „sekundárny
+  zdroj“ (Q_sek), inak by bola započítaná dvakrát,
+- pod tabuľkou je výsledná primárna energia qp = 2,2 × elektrina a pri
+  rodinnom dome porovnanie s A0 ≤ 54 kWh/(m²·a).
 
 Faktory sú z tabuľky Fragmentu „Transformačné koeficienty“ (TČ vzduch–voda
 radiátory 2,6 / nízkoteplotné 2,9, vzduch–vzduch 2,9, zem–voda 2,9 / 3,4,
