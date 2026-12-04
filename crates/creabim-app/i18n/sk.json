@@ -10437,8 +10437,12 @@
  "(0.5 mm a day; two weeks 7 mm)": "(0,5 mm za deň; dva týždne 7 mm)",
  "Negative pressure in the stacks": "Podtlak v odpadových potrubiach",
  "Height m": "Výška m",
- "Δpmax / Δpadm Pa": "Δpmax / Δpadm Pa",
- "Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet.": "Δpmax podľa Dobromyslova, Δpadm = 1,1·ρ·g·(h − h0) zápachovej uzávierky (Sokol, Peráčková 2023). Odpadové potrubie s priamym vetraním to musí splniť od výšky 70 m (červeno), nižšie s veľkým prietokom by malo (žlto); nad 100 m sa pripočítava aj Δpop prisávaného vzduchu: zatiaľ nie.",
  "88.5° branches without a swept entry for branches of DN 90 and more (a WC) draw the trap seals (Sokol, Peráčková, STU): use 88.5° with a swept entry.": "Odbočky 88,5° bez oblúkovej úpravy pri pripájacom potrubí DN 90 a väčšom (WC) odsávajú zápachové uzávierky (Sokol, Peráčková, STU): použiť 88,5° s oblúkovou úpravou.",
- "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: pripájacie potrubie sa môže zaplniť a odsať svoje zápachové uzávierky (Sokol, Peráčková 2023): na odpadové potrubie sa neodporúčajú."
+ "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: pripájacie potrubie sa môže zaplniť a odsať svoje zápachové uzávierky (Sokol, Peráčková 2023): na odpadové potrubie sa neodporúčajú.",
+ "Δpmax Pa": "Δpmax Pa",
+ "Δpop / 250 Pa": "Δpop / 250 Pa",
+ "against the traps / Δpadm Pa": "na uzávierky / Δpadm Pa",
+ "Stack filling f for the air demand": "Stupeň plnenia odpadového potrubia f pre prisávaný vzduch",
+ "(Wyly-Eaton: 1/4 to 1/3, IAPMO/ASPE 2-2024)": "(Wyly-Eaton: 1/4 až 1/3, IAPMO/ASPE 2-2024)",
+ "Δpmax after Dobromyslov; Δpop of the air drawn in after Wyly-Eaton, Qa = 1.5·Q·(1 − f)/f, over the stack's height with its vent, at most 250 Pa (STN EN 12056-1); Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). Held against the traps: Δpmax, above 100 m Δpmax + Δpop. A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow).": "Δpmax podľa Dobromyslova; Δpop prisávaného vzduchu podľa Wyly-Eatona, Qa = 1,5·Q·(1 − f)/f, na výšku odpadového potrubia s vetracím, najviac 250 Pa (STN EN 12056-1); Δpadm = 1,1·ρ·g·(h − h0) zápachovej uzávierky (Sokol, Peráčková 2023). Na uzávierky pôsobí Δpmax, nad 100 m Δpmax + Δpop. Odpadové potrubie s priamym vetraním to musí splniť od výšky 70 m (červeno), nižšie s veľkým prietokom by malo (žlto)."
 }
