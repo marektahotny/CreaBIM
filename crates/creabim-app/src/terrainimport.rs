@@ -298,10 +298,11 @@ mod tests {
 mod storeys {
     use super::*;
 
-    /// A terrain from the map, on 1. NP, shows in its own plan only: 2. NP, still empty, was drawn as 1. NP cut higher, with
-    /// the terrain in it.
+    /// A terrain from the map, on 1. NP, shows in the site plan only
+    /// (George 2026-12-04: "teren ... iba v situacii ASR"): 2. NP, still
+    /// empty, was drawn as 1. NP cut higher, with the terrain in it.
     #[test]
-    fn a_terrain_shows_on_its_own_level_and_the_site_plan_only() {
+    fn a_terrain_shows_in_the_site_plan_only() {
         let mut m = creabim_core::Document::new();
         let mut tx = Transaction::new("Levels");
         for (name, z) in [("1. NP", 0.0), ("2. NP", 3.0)] {
@@ -350,17 +351,16 @@ mod storeys {
             let name = model.get(level).unwrap().name.clone();
             seen.insert((name, view.graphics.range.from_above), shows);
         }
-        assert_eq!(seen.get(&("1. NP".to_string(), false)), Some(&true));
-        // the site plan has the map's contours, not the terrain's mesh
-        assert_eq!(seen.get(&("1. NP".to_string(), true)), Some(&false));
+        assert_eq!(seen.get(&("1. NP".to_string(), false)), Some(&false));
+        // the site plan has it (not on the map's own site level)
+        assert_eq!(seen.get(&("1. NP".to_string(), true)), Some(&true));
         assert_eq!(seen.get(&("2. NP".to_string(), false)), Some(&false));
-        // another plan traced under 2. NP (the terrain's own): its terrain,
-        // faint
+        // 1. NP's plan traced under 2. NP brings no terrain either
         let site = model
             .iter()
             .find(|e| {
                 matches!(&e.kind, ElementKind::View(v)
-                    if !v.graphics.range.from_above
+                    if v.graphics.range.is_storey()
                         && matches!(v.kind, creabim_core::ViewKind::Plan { level, .. } if level == l1))
             })
             .unwrap()
@@ -383,14 +383,7 @@ mod storeys {
             .apply(&mut model)
             .unwrap();
         let d = creabim_geom::section::view_drawing(&model, upper).unwrap();
-        assert!(d.items.iter().any(|it| it.id() == terrain
-            && matches!(
-                it,
-                creabim_geom::PlanItem::Line {
-                    pen: creabim_geom::plan::Pen::Underlay,
-                    ..
-                }
-            )));
+        assert!(!d.items.iter().any(|it| it.id() == terrain));
         // and a plan doesn't trace itself
         let mut e = model.get(site).unwrap().clone();
         if let ElementKind::View(v) = &mut e.kind {

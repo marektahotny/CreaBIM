@@ -360,18 +360,20 @@ pub fn excavation_view(model: &Model) -> Option<(String, View)> {
     if has {
         return None;
     }
-    let footings = model.iter().find_map(|e| match &e.kind {
-        ElementKind::Footing(f) => Some(f.plan_level(model)),
-        _ => None,
-    });
-    let (level, z) = footings
-        .and_then(|id| model.level(id).map(|l| (id, l.elevation)))
-        .or_else(|| {
-            model
-                .levels()
-                .map(|(e, l)| (e.id, l.elevation))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-        })?;
+    // the lowest level a footing stands on (George's "Základy")
+    let footings = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Footing(f) => model.level(f.level).map(|l| (f.level, l.elevation)),
+            _ => None,
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let (level, z) = footings.or_else(|| {
+        model
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    })?;
     let mut v = levels::plan_of(model, level, z);
     v.graphics.range.excavation = true;
     v.hidden
