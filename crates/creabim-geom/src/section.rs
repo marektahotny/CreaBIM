@@ -288,6 +288,50 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
     PlanView { items }
 }
 
+/// `d`, a section or elevation, without what lies below `h.bottom` or
+/// above `h.top`. The level lines and heads within the limits stay whole
+/// (a head reaching above the top is not cut away); those outside go.
+pub fn crop_heights(model: &Model, d: Drawing, h: creabim_core::HeightLimits) -> Drawing {
+    if h.is_none() {
+        return d;
+    }
+    let (lo, hi) = (
+        h.bottom.unwrap_or(f64::NEG_INFINITY),
+        h.top.unwrap_or(f64::INFINITY),
+    );
+    if lo >= hi {
+        return d;
+    }
+    let level_at = |id: &ElementId| match model.get(*id).map(|e| &e.kind) {
+        Some(ElementKind::Level(l)) => Some(l.elevation),
+        _ => None,
+    };
+    let (levels, rest): (Vec<_>, Vec<_>) = d.items.into_iter().partition(|it| match it {
+        PlanItem::Line {
+            id, pen: Pen::Grid, ..
+        } => level_at(id).is_some(),
+        PlanItem::Annotation { id, item } => {
+            level_at(id).is_some() && matches!(item.shape, crate::annotation::Shape::Level { .. })
+        }
+        _ => false,
+    });
+    // far enough to keep everything along the view
+    const FAR: f64 = 1e7;
+    let mut out = crate::crop::crop(
+        &Drawing { items: rest },
+        DVec2::new(-FAR, lo.max(-FAR)),
+        DVec2::new(FAR, hi.min(FAR)),
+    );
+    out.items.extend(levels.into_iter().filter(|it| {
+        let id = match it {
+            PlanItem::Line { id, .. } | PlanItem::Annotation { id, .. } => id,
+            _ => return true,
+        };
+        level_at(id).is_some_and(|z| z >= lo - 1e-6 && z <= hi + 1e-6)
+    }));
+    out
+}
+
 /// What a section or elevation puts on its sheets: without the level
 /// heads and their datum lines, unless the view asks for them there
 /// ([`View::levels_on_sheets`](creabim_core::View)). Plans are left alone.
@@ -1243,6 +1287,11 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     // a detail view shows only what is inside its callout's box
     if let Some(c) = v.callout {
         d = crate::crop::crop(&d, c.lo, c.hi);
+    }
+    // a section or elevation cut off below and above the heights the
+    // user set, such as under the terrain (George 2026-12-04)
+    if matches!(v.kind, creabim_core::ViewKind::Section { .. }) {
+        d = crop_heights(model, d, v.heights);
     }
     // tag the image with its view, so viewers can keep one texture per view
     for it in &mut d.items {
@@ -3371,6 +3420,71 @@ mod tests {
         assert!(grey.iter().all(|c| c.is_none()));
         let reno = with(&|v| v.reno = Some(creabim_core::reno::RenoView::New));
         assert!(reno.iter().all(|c| c.is_none()));
+    }
+
+    /// An elevation's height limits leave out what is below and above
+    /// them, the levels between them kept whole (George 2026-12-04).
+    #[test]
+    fn height_limits_cut_an_elevation_off_below_and_above() {
+        let m = creabim_core::starter::starter_house();
+        let (elev, _) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v)
+                    if matches!(v.kind, creabim_core::ViewKind::Section { cut: false, .. }) =>
+                {
+                    Some((e.id, v.clone()))
+                }
+                _ => None,
+            })
+            .expect("an elevation");
+        let ys = |d: &Drawing| -> Vec<f64> {
+            d.items
+                .iter()
+                .filter_map(|i| match i {
+                    PlanItem::Line { a, b, .. } => Some([a.y, b.y]),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let whole = view_drawing(&m, elev).unwrap();
+        let all = ys(&whole);
+        let lo = all.iter().cloned().fold(f64::INFINITY, f64::min);
+        let hi = all.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!(lo < 0.0, "the starter house goes below ±0.000: {lo}");
+        let (bottom, top) = (0.0, hi - 1.0);
+        let mut doc = creabim_core::document::Document::from_model(m.clone());
+        doc.edit(elev, "h", |e| {
+            if let ElementKind::View(v) = &mut e.kind {
+                v.heights = creabim_core::HeightLimits {
+                    bottom: Some(bottom),
+                    top: Some(top),
+                };
+            }
+        })
+        .unwrap();
+        let cut = view_drawing(doc.model(), elev).unwrap();
+        let level = |id: &ElementId| {
+            matches!(
+                doc.model().get(*id).map(|e| &e.kind),
+                Some(ElementKind::Level(_))
+            )
+        };
+        for it in &cut.items {
+            if let PlanItem::Line { id, a, b, .. } = it {
+                if !level(id) {
+                    assert!(a.y >= bottom - 1e-9 && b.y >= bottom - 1e-9, "{it:?}");
+                    assert!(a.y <= top + 1e-9 && b.y <= top + 1e-9, "{it:?}");
+                }
+            }
+        }
+        assert!(cut.items.len() > 10);
+        // the limits are saved with the view and read back
+        let json = serde_json::to_string(doc.model().get(elev).unwrap()).unwrap();
+        assert!(json.contains("heights"));
+        let back: creabim_core::Element = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, doc.model().get(elev).unwrap());
     }
 
     #[test]

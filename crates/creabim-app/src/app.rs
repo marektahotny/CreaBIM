@@ -11175,6 +11175,49 @@ crate::props::row(ui, "File names", |ui| {
                             if num(ui, "Depth", depth, 0.1, 500.0) {
                                 label = "View depth"
                             }
+                            // what it shows in height, set by hand: below
+                            // the bottom (the excavation, the foundations)
+                            // and above the top nothing is drawn, on its
+                            // sheets too (George 2026-12-04)
+                            let mut on_bottom = v.heights.bottom.is_some();
+                            let mut on_top = v.heights.top.is_some();
+                            let bottom_switch = crate::props::switch(ui, &mut on_bottom, "Bottom limit")
+                                .on_hover_text(crate::i18n::t(
+                                    "Leave out of this view what lies below the height set, such as the excavation and the foundations. A height from ±0.000",
+                                ))
+                                .changed();
+                            if bottom_switch {
+                                v.heights.bottom = on_bottom.then_some(0.0);
+                                label = "View height limits"
+                            }
+                            if let Some(b) = v.heights.bottom.as_mut() {
+                                if num(ui, "Bottom height", b, -100.0, 1000.0) {
+                                    label = "View height limits"
+                                }
+                            }
+                            let top_switch = crate::props::switch(ui, &mut on_top, "Top limit")
+                                .on_hover_text(crate::i18n::t(
+                                    "Leave out of this view what lies above the height set. A height from ±0.000",
+                                ))
+                                .changed();
+                            if top_switch {
+                                v.heights.top = if on_top {
+                                    // from the top of what it draws now
+                                    let hi = self
+                                        .drawing(id)
+                                        .and_then(|d| d.bounds())
+                                        .map_or(10.0, |(_, hi)| (hi.y * 100.0).ceil() / 100.0);
+                                    Some(hi)
+                                } else {
+                                    None
+                                };
+                                label = "View height limits"
+                            }
+                            if let Some(t) = v.heights.top.as_mut() {
+                                if num(ui, "Top height", t, -100.0, 1000.0) {
+                                    label = "View height limits"
+                                }
+                            }
                             if num(ui, "Start X", &mut start.x, -1e4, 1e4)
                                 | num(ui, "Start Y", &mut start.y, -1e4, 1e4)
                                 | num(ui, "End X", &mut end.x, -1e4, 1e4)

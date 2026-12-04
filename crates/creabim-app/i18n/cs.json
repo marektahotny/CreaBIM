@@ -9905,5 +9905,12 @@
  "Places for vehicles": "Počet stání",
  "Asked:": "Požadavek:",
  "In the model:": "V modelu:",
- "Building work": "Stavba"
+ "Building work": "Stavba",
+ "Bottom limit": "Spodní hranice",
+ "Top limit": "Horní hranice",
+ "Bottom height": "Výška",
+ "Top height": "Výška",
+ "View height limits": "Výškové omezení pohledu",
+ "Leave out of this view what lies below the height set, such as the excavation and the foundations. A height from ±0.000": "Z pohledu vynechá vše pod zadanou výškou, například výkop a základy. Výška od ±0,000",
+ "Leave out of this view what lies above the height set. A height from ±0.000": "Z pohledu vynechá vše nad zadanou výškou. Výška od ±0,000"
 }
