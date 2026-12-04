@@ -599,6 +599,62 @@ fn gas_options(ui: &mut egui::Ui, s: &mut gas::GasSettings) -> bool {
         changed |= ui.checkbox(&mut s.metering, t("Gas meter")).changed();
     });
     ui.horizontal_wrapped(|ui| {
+        // the gas's values, its kind's until set
+        let p = s.props();
+        let row = |ui: &mut egui::Ui, label: &str, v: f64, unit: &str, d: usize| {
+            ui.label(t(label));
+            let mut x = v;
+            let r = ui.add(
+                egui::DragValue::new(&mut x)
+                    .speed(0.01)
+                    .range(0.01..=100.0)
+                    .fixed_decimals(d)
+                    .suffix(format!(" {unit}")),
+            );
+            (r.changed() && (x - v).abs() > 1e-12).then_some(x)
+        };
+        if let Some(x) = row(ui, "Density ρ", p.rho_n, "kg/m³", 3) {
+            s.rho_n = Some(x);
+            changed = true;
+        }
+        if let Some(x) = row(ui, "Dynamic viscosity μ", p.mu * 1e6, "µPa·s", 2) {
+            s.mu_upas = Some(x);
+            changed = true;
+        }
+        if let Some(x) = row(ui, "Net calorific value", p.hi_kwh, "kWh/m³", 2) {
+            s.hi_kwh = Some(x);
+            changed = true;
+        }
+        if (s.rho_n.is_some() || s.mu_upas.is_some() || s.hi_kwh.is_some())
+            && ui.button(t("The gas's own values")).clicked()
+        {
+            s.rho_n = None;
+            s.mu_upas = None;
+            s.hi_kwh = None;
+            changed = true;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Cooking with heating, k_komb:"));
+        egui::ComboBox::from_id_salt("gas.kcomb")
+            .selected_text(if s.shared {
+                t("0,5 shared distribution")
+            } else {
+                t("1,0 inside one flat")
+            })
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(&mut s.shared, false, t("1,0 inside one flat"))
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut s.shared, true, t("0,5 shared distribution"))
+                    .changed();
+            });
+        ui.weak(t(
+            "k1 = 0,9·n^-0,6 cooking · k3 = 0,95·n^-0,32 boilers · water heaters, local heaters and industrial appliances whole",
+        ));
+    });
+    ui.horizontal_wrapped(|ui| {
         ui.label(t("Fittings ξ:"));
         egui::ComboBox::from_id_salt("gas.elbow")
             .selected_text(if s.elbow_sharp {
