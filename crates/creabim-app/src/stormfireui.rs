@@ -608,7 +608,8 @@ fn gas_options(ui: &mut egui::Ui, s: &mut gas::GasSettings) -> bool {
                 egui::DragValue::new(&mut x)
                     .speed(0.01)
                     .range(0.01..=100.0)
-                    .fixed_decimals(d)
+                    .custom_formatter(move |x, _| format!("{x:.d$}").replace('.', ","))
+                    .custom_parser(|t| t.trim().replace(',', ".").parse().ok())
                     .suffix(format!(" {unit}")),
             );
             (r.changed() && (x - v).abs() > 1e-12).then_some(x)
