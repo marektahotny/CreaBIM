@@ -92,7 +92,7 @@ impl CreaBimApp {
                         row.text(num(b.exhaust, 0));
                         row.text(b.rooms.iter().map(|r| r.terminals).sum::<u32>().to_string());
                     };
-                    sheet::show(ui, "air.balance.rooms", &cols, b.rooms.len(), 400.0, |row, i| {
+                    sheet::show(ui, "air.balance.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {

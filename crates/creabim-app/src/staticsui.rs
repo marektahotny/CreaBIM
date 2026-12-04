@@ -579,7 +579,6 @@ fn areas_page(ui: &mut egui::Ui, td: &TakeDown, pick: &mut Option<ElementId>) {
         "statics.areas",
         &cols,
         td.areas.len(),
-        260.0,
         |row, i| {
             let a = &td.areas[i];
             row.cell(|ui| {
@@ -619,7 +618,6 @@ fn areas_page(ui: &mut egui::Ui, td: &TakeDown, pick: &mut Option<ElementId>) {
             ("statics.parts", a.id),
             &cols,
             a.parts.len(),
-            200.0,
             |row, i| {
                 let p = &a.parts[i];
                 row.text(p.name.clone());
@@ -676,7 +674,6 @@ fn lines(
         id,
         &cols,
         rows.len(),
-        420.0,
         |row, i| {
             let r = &rows[i];
             row.cell(|ui| {
@@ -787,7 +784,6 @@ fn norm_page(ui: &mut egui::Ui, tables: &[ParamTable]) {
         "statics.norms",
         &cols,
         ids.len(),
-        420.0,
         |row, i| {
             let id = ids[i];
             let table = tables.iter().find(|x| x.id == id);

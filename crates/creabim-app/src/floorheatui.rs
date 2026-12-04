@@ -494,7 +494,7 @@ impl CreaBimApp {
                             std::iter::once((i, None)).chain((0..n).map(move |k| (i, Some(k))))
                         })
                         .collect();
-                    sheet::show(ui, "floor.heat.rooms", &cols, lines.len(), 400.0, |row, li| {
+                    sheet::show(ui, "floor.heat.rooms", &cols, lines.len(), |row, li| {
                         let (i, part) = lines[li];
                         let x = &d.rooms[i];
                         if let (Some(k), Some(p)) = (part, part.and_then(|k| x.parts.get(k))) {
@@ -1564,7 +1564,6 @@ fn manifold_ui(
             ("floor.heat.pipes", m.level),
             &cols,
             rows.len(),
-            200.0,
             |row, i| {
                 for c in &rows[i] {
                     row.text(c.clone());
@@ -1653,7 +1652,6 @@ fn manifold_ui(
                 ("floor.heat.circuits", m.level),
                 &cols,
                 m.circuits.len(),
-                220.0,
                 |row, i| {
                     let c = &m.circuits[i];
                     let label = if c.radiator {
@@ -1852,7 +1850,6 @@ fn balance_ui(ui: &mut egui::Ui, model: &creabim_core::Model, b: &floorheat::Bal
                 id,
                 &cols,
                 rows.len(),
-                f32::INFINITY,
                 |row, i| {
                     let (k, v, u) = &rows[i];
                     row.text(t(k));
@@ -1883,7 +1880,6 @@ fn balance_ui(ui: &mut egui::Ui, model: &creabim_core::Model, b: &floorheat::Bal
         "floor.heat.bal.m",
         &cols,
         b.manifolds.len(),
-        200.0,
         |row, i| {
             let m = &b.manifolds[i];
             row.text(format!("{} · {}", level(m.level), m.name));

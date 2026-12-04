@@ -176,37 +176,40 @@ impl CreaBimApp {
                     Col::num("Height / sill", "mm"),
                     Col::text("Result"),
                 ];
-                sheet::show(ui, "railing.check.rows", &cols, rows.len(), 420.0, |row, i| {
-                    let f = rows[i];
-                    row.cell(|ui| {
-                        if ui.link(name(f.id)).clicked() {
-                            show = Some(f.id);
-                        }
-                    });
-                    if f.wall {
-                        row.weak("–");
-                    } else {
-                        row.text(mm(f.depth));
-                    }
-                    if f.needed && !f.wall {
-                        row.text(mm(f.need));
-                    } else {
-                        row.weak("–");
-                    }
-                    row.text(mm(f.have));
-                    if !f.needed {
-                        row.weak(t("not needed (tab. 1)"));
-                    } else if f.faults.is_empty() {
-                        row.text(t("complies"));
-                    } else {
-                        let s = f.faults.iter().map(&fault_text).collect::<Vec<_>>().join("; ");
+                // only the window scrolls, never the table itself
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    sheet::show(ui, "railing.check.rows", &cols, rows.len(), |row, i| {
+                        let f = rows[i];
                         row.cell(|ui| {
-                            ui.colored_label(ui.visuals().error_fg_color, s);
+                            if ui.link(name(f.id)).clicked() {
+                                show = Some(f.id);
+                            }
                         });
-                    }
-                }, None);
-                ui.add_space(4.0);
-                ui.weak(t("The fall is measured to what lies under the railing's sides (a window's: 0,5 m in front of it): a slab, the terrain, else the ground storey's floor; a stair's railing over the stair's whole rise. The free space's width (tab. 1) and a floor sloping to the edge (tab. 2) are not judged."));
+                        if f.wall {
+                            row.weak("–");
+                        } else {
+                            row.text(mm(f.depth));
+                        }
+                        if f.needed && !f.wall {
+                            row.text(mm(f.need));
+                        } else {
+                            row.weak("–");
+                        }
+                        row.text(mm(f.have));
+                        if !f.needed {
+                            row.weak(t("not needed (tab. 1)"));
+                        } else if f.faults.is_empty() {
+                            row.text(t("complies"));
+                        } else {
+                            let s = f.faults.iter().map(&fault_text).collect::<Vec<_>>().join("; ");
+                            row.cell(|ui| {
+                                ui.colored_label(ui.visuals().error_fg_color, s);
+                            });
+                        }
+                    }, None);
+                    ui.add_space(4.0);
+                    ui.weak(t("The fall is measured to what lies under the railing's sides (a window's: 0,5 m in front of it): a slab, the terrain, else the ground storey's floor; a stair's railing over the stair's whole rise. The free space's width (tab. 1) and a floor sloping to the edge (tab. 2) are not judged."));
+                });
             });
         if let Some(id) = show {
             self.selection.only(id);

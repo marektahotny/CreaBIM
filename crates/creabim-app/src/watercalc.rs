@@ -196,41 +196,41 @@ impl CreaBimApp {
                         let name = creabim_core::mep::system(c.code)
                             .map_or(c.code.to_string(), |s| format!("{} – {}", s.code, t(s.name)));
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new(name).size(15.0).strong());
-                        ui.add_space(4.0);
-                        let r = &c.result;
-                        let fixtures = c
-                            .net
-                            .net
-                            .nodes
-                            .iter()
-                            .filter(|n| n.fixture.is_some())
-                            .count();
-                        // the figures side by side, each in its own card
-                        let short = r.shortfall_pa();
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                            let mut cards = vec![
-                                ("Fixtures", fixtures.to_string()),
-                                ("Design flow", crate::i18n::num(r.root_flow_ls, 2) + " l/s"),
-                                ("Pressure needed", kpa(r.required_pa)),
-                                ("Pressure available", kpa(r.available_pa)),
-                            ];
-                            if let Some(k) = r.reducer_setting_kpa {
-                                cards.push(("Pressure reducer", kpa(k * 1000.0)));
-                            }
-                            for (label, value) in cards {
-                                egui::Frame::group(ui.style())
-                                    .inner_margin(egui::Margin::symmetric(12, 8))
-                                    .corner_radius(6.0)
-                                    .show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.set_min_width(104.0);
-                                            ui.label(egui::RichText::new(t(label)).weak().size(11.0));
-                                            ui.label(egui::RichText::new(value).size(16.0).strong());
+                        crate::sheet::section(ui, ("water.calc.part", c.code), name, |ui| {
+                            ui.add_space(4.0);
+                            let r = &c.result;
+                            let fixtures = c
+                                .net
+                                .net
+                                .nodes
+                                .iter()
+                                .filter(|n| n.fixture.is_some())
+                                .count();
+                            // the figures side by side, each in its own card
+                            let short = r.shortfall_pa();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                let mut cards = vec![
+                                    ("Fixtures", fixtures.to_string()),
+                                    ("Design flow", crate::i18n::num(r.root_flow_ls, 2) + " l/s"),
+                                    ("Pressure needed", kpa(r.required_pa)),
+                                    ("Pressure available", kpa(r.available_pa)),
+                                ];
+                                if let Some(k) = r.reducer_setting_kpa {
+                                    cards.push(("Pressure reducer", kpa(k * 1000.0)));
+                                }
+                                for (label, value) in cards {
+                                    egui::Frame::group(ui.style())
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                        .corner_radius(6.0)
+                                        .show(ui, |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_min_width(104.0);
+                                                ui.label(egui::RichText::new(t(label)).weak().size(11.0));
+                                                ui.label(egui::RichText::new(value).size(16.0).strong());
+                                            });
                                         });
-                                    });
-                            }
+                                }
                         });
                         ui.add_space(4.0);
                         // the verdict on a line of its own, in colour
@@ -289,7 +289,7 @@ impl CreaBimApp {
                             Col::num("v", "m/s"),
                             Col::num("R", "Pa/m"),
                         ];
-                        sheet::show(ui, ("water.calc.pipes", c.code), &cols, c.pipes.len(), 420.0, |row, n| {
+                        sheet::show(ui, ("water.calc.pipes", c.code), &cols, c.pipes.len(), |row, n| {
                             let (id, p) = &c.pipes[n];
                             row.weak((n + 1).to_string());
                             let name = model.get(*id).map_or(String::new(), |e| e.name.clone());
@@ -319,7 +319,8 @@ impl CreaBimApp {
                             velocity_cell(row, p.velocity_ms, &limits);
                             row.text(crate::i18n::num(p.r_pa_per_m, 0));
                         }, None);
-                        ui.add_space(10.0);
+                        });
+                        ui.add_space(6.0);
                         ui.separator();
                     }
                     ui.add_space(6.0);

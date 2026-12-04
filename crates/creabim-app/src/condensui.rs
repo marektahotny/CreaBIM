@@ -415,7 +415,6 @@ fn summary_table(ui: &mut egui::Ui, o: &Outcome) {
         "condens.summary",
         &cols,
         rows.len(),
-        320.0,
         |row, i| {
             let r = &rows[i];
             row.text(r.0.clone());
@@ -443,7 +442,6 @@ fn rows_table(ui: &mut egui::Ui, o: &Outcome, sel: &mut usize) {
         "condens.rows",
         &cols,
         rows.len(),
-        320.0,
         |row, i| {
             let r = &rows[i];
             row.cell(|ui| {
@@ -492,7 +490,6 @@ fn layers_table(ui: &mut egui::Ui, o: &Outcome) {
         "condens.layers",
         &cols,
         o.layers.len(),
-        260.0,
         |row, i| {
             let l = &o.layers[i];
             row.text(l.name.clone());

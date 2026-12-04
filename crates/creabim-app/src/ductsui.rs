@@ -76,85 +76,86 @@ impl CreaBimApp {
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (code, name) in SYSTEMS {
-                        ui.label(egui::RichText::new(format!("{} ({code})", t(name))).strong());
-                        let Some(rows) = ductsizing::size(self.doc.model(), code, &o, limits)
-                        else {
-                            ui.weak(t("no ducts drawn"));
-                            ui.add_space(6.0);
-                            continue;
-                        };
-                        creabim_services::calcresults::ducts(&mut found, code, &rows);
-                        let change: Vec<(ElementId, f64)> = rows
-                            .iter()
-                            .filter_map(|r| {
-                                let d = r.proposed_mm?;
-                                ((d - r.drawn_mm).abs() > 0.5 && r.flow_m3h > 0.0)
-                                    .then_some((r.id, d))
-                            })
-                            .collect();
-                        use crate::sheet::{self, Col};
-                        let cols = [
-                            Col::text("Duct"),
-                            Col::num("V", "m³/h"),
-                            Col::num("L", "m"),
-                            Col::text("Drawn"),
-                            Col::num("v / limit", "m/s"),
-                            Col::text("Proposed"),
-                            Col::num("R", "Pa/m"),
-                        ];
-                        let total = |row: &mut sheet::Row| {
-                            row.text(t("Total"));
-                            row.empty();
-                            row.text(num(rows.iter().map(|r| r.length).sum::<f64>(), 1));
-                        };
-                        sheet::show(ui, ("ducts.grid", code), &cols, rows.len(), 400.0, |row, i| {
-                            let r = &rows[i];
-                            row.cell(|ui| {
-                                if ui
-                                    .link(format!(
-                                        "{} {}",
-                                        i + 1,
-                                        t(if r.branch { "branch" } else { "main run" })
-                                    ))
-                                    .clicked()
-                                {
-                                    select = Some(r.id);
-                                }
-                            });
-                            row.text(num(r.flow_m3h, 0));
-                            row.text(num(r.length, 1));
-                            row.text(match r.rect {
-                                Some((w, h)) => format!("{w:.0}×{h:.0}"),
-                                None => format!("Ø{:.0}", r.drawn_mm),
-                            });
-                            let v = format!("{} / {}", num(r.v_drawn, 1), num(r.limit, 1));
-                            if r.ok() {
-                                row.text(v);
-                            } else {
+                        crate::sheet::section(ui, ("ducts.part", code), format!("{} ({code})", t(name)), |ui| {
+                            let Some(rows) = ductsizing::size(self.doc.model(), code, &o, limits)
+                            else {
+                                ui.weak(t("no ducts drawn"));
+                                ui.add_space(6.0);
+                                return;
+                            };
+                            creabim_services::calcresults::ducts(&mut found, code, &rows);
+                            let change: Vec<(ElementId, f64)> = rows
+                                .iter()
+                                .filter_map(|r| {
+                                    let d = r.proposed_mm?;
+                                    ((d - r.drawn_mm).abs() > 0.5 && r.flow_m3h > 0.0)
+                                        .then_some((r.id, d))
+                                })
+                                .collect();
+                            use crate::sheet::{self, Col};
+                            let cols = [
+                                Col::text("Duct"),
+                                Col::num("V", "m³/h"),
+                                Col::num("L", "m"),
+                                Col::text("Drawn"),
+                                Col::num("v / limit", "m/s"),
+                                Col::text("Proposed"),
+                                Col::num("R", "Pa/m"),
+                            ];
+                            let total = |row: &mut sheet::Row| {
+                                row.text(t("Total"));
+                                row.empty();
+                                row.text(num(rows.iter().map(|r| r.length).sum::<f64>(), 1));
+                            };
+                            sheet::show(ui, ("ducts.grid", code), &cols, rows.len(), |row, i| {
+                                let r = &rows[i];
                                 row.cell(|ui| {
-                                    ui.colored_label(ui.visuals().warn_fg_color, v);
+                                    if ui
+                                        .link(format!(
+                                            "{} {}",
+                                            i + 1,
+                                            t(if r.branch { "branch" } else { "main run" })
+                                        ))
+                                        .clicked()
+                                    {
+                                        select = Some(r.id);
+                                    }
                                 });
+                                row.text(num(r.flow_m3h, 0));
+                                row.text(num(r.length, 1));
+                                row.text(match r.rect {
+                                    Some((w, h)) => format!("{w:.0}×{h:.0}"),
+                                    None => format!("Ø{:.0}", r.drawn_mm),
+                                });
+                                let v = format!("{} / {}", num(r.v_drawn, 1), num(r.limit, 1));
+                                if r.ok() {
+                                    row.text(v);
+                                } else {
+                                    row.cell(|ui| {
+                                        ui.colored_label(ui.visuals().warn_fg_color, v);
+                                    });
+                                }
+                                row.text(match r.proposed_mm {
+                                    Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
+                                    None => "—".to_string(),
+                                });
+                                row.text(num(r.r_pa_m, 2));
+                            }, Some(&total));
+                            if rows.iter().all(|r| r.flow_m3h <= 0.0) {
+                                ui.weak(t("No air on these ducts yet: put diffusers or grilles on their ends and place rooms."));
+                            } else if change.is_empty() {
+                                ui.weak(t("The round ducts already have the proposed diameters."));
+                            } else if ui
+                                .button(format!(
+                                    "{} ({})",
+                                    t("Set the proposed diameters"),
+                                    change.len()
+                                ))
+                                .clicked()
+                            {
+                                apply = Some(change);
                             }
-                            row.text(match r.proposed_mm {
-                                Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
-                                None => "—".to_string(),
-                            });
-                            row.text(num(r.r_pa_m, 2));
-                        }, Some(&total));
-                        if rows.iter().all(|r| r.flow_m3h <= 0.0) {
-                            ui.weak(t("No air on these ducts yet: put diffusers or grilles on their ends and place rooms."));
-                        } else if change.is_empty() {
-                            ui.weak(t("The round ducts already have the proposed diameters."));
-                        } else if ui
-                            .button(format!(
-                                "{} ({})",
-                                t("Set the proposed diameters"),
-                                change.len()
-                            ))
-                            .clicked()
-                        {
-                            apply = Some(change);
-                        }
+                        });
                         ui.add_space(8.0);
                     }
                     ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity allowed; rectangular ducts are checked as drawn. Friction for galvanised sheet, without fittings."));

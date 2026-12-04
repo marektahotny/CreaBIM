@@ -319,7 +319,7 @@ impl CreaBimApp {
                             1,
                         ));
                     };
-                    sheet::show(ui, "cooling.rooms", &cols, b.rooms.len(), 360.0, |row, i| {
+                    sheet::show(ui, "cooling.rooms", &cols, b.rooms.len(), |row, i| {
                         let r = &b.rooms[i];
                         let name = format!("{} {}", r.number, r.name);
                         row.cell(|ui| {
@@ -364,7 +364,7 @@ impl CreaBimApp {
                                     row.text(t("Total"));
                                     row.text(num(r.phi, 0));
                                 };
-                                sheet::show(ui, ("cooling.items", r.id), &cols, r.items.len(), 400.0, |row, k| {
+                                sheet::show(ui, ("cooling.items", r.id), &cols, r.items.len(), |row, k| {
                                     let i = &r.items[k];
                                     row.text(t(i.kind));
                                     row.text(num(i.phi, 0));
