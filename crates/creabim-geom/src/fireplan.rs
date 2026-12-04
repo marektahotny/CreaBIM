@@ -767,7 +767,11 @@ pub struct Routes {
     pub exits: Vec<ElementId>,
     /// A storey with none: its routes end at the stairs.
     pub to_stairs: bool,
-    /// The doors the routes pass, with their widths, m.
+    /// The doors on the escape routes, with their widths, m: the exits
+    /// and the doors other rooms' routes pass through. The door out of a
+    /// room only the route out of it starts at (a bathroom's, a
+    /// bedroom's) is not on an escape route (George 2026-12-04: "nie sú
+    /// to dvere na únikovej ceste").
     pub doors: Vec<(ElementId, f64)>,
     /// The longest route, m: from the farthest corner of a room through
     /// the doors' middles, straight across each room.
@@ -806,7 +810,9 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
             }
         }
     }
-    // the shortest way from each door out, through the rooms' doors
+    // the shortest way from each door out, through the rooms' doors;
+    // each door's next door on its way
+    let mut next: Vec<Option<usize>> = vec![None; n];
     let mut done = vec![false; n];
     while let Some(k) = (0..n)
         .filter(|&k| !done[k] && dist[k].is_finite())
@@ -823,6 +829,7 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
                 let via = dist[k] + doors[k].mid.distance(doors[j].mid);
                 if via < dist[j] {
                     dist[j] = via;
+                    next[j] = Some(k);
                 }
             }
         }
@@ -849,8 +856,12 @@ pub fn routes(model: &Model, level: ElementId) -> Routes {
             .fold(0.0, f64::max);
         out.longest = Some(out.longest.map_or(far, |l: f64| l.max(far)));
     }
+    // passed through: the next door of another door on the way
+    let passed: Vec<bool> = (0..n)
+        .map(|k| next.contains(&Some(k)) || dist[k] == 0.0)
+        .collect();
     out.doors = (0..n)
-        .filter(|&k| dist[k].is_finite() && doors[k].id != ElementId::NIL)
+        .filter(|&k| dist[k].is_finite() && passed[k] && doors[k].id != ElementId::NIL)
         .map(|k| (doors[k].id, doors[k].width))
         .collect();
     out
@@ -1190,5 +1201,33 @@ mod tests {
             };
             assert!(points.iter().all(|p| p.x >= -1e-9 && p.x <= 1.0 + 1e-9));
         }
+    }
+
+    /// The door out of a room only its own route starts at (a bathroom's)
+    /// is not on an escape route; the exits are.
+    #[test]
+    fn a_dead_end_rooms_door_is_not_on_the_escape_route() {
+        let m = zoned(|_| "N01.01-I");
+        let level = first_level(&m);
+        let r = routes(&m, level);
+        assert!(!r.exits.is_empty());
+        let on: Vec<ElementId> = r.doors.iter().map(|d| d.0).collect();
+        assert!(r.exits.iter().all(|e| on.contains(e)));
+        let spaces = spaces(&m, level);
+        let doors = doors(&m, level, &spaces);
+        let mut dead_ends = 0;
+        for i in 0..spaces.len() {
+            let own: Vec<&Door> = doors
+                .iter()
+                .filter(|d| d.sides.contains(&Some(i)))
+                .collect();
+            if let [d] = own[..] {
+                if d.sides.iter().all(|s| s.is_some()) {
+                    dead_ends += 1;
+                    assert!(!on.contains(&d.id), "{:?}", spaces[i].id);
+                }
+            }
+        }
+        assert!(dead_ends > 0);
     }
 }
