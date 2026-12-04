@@ -155,7 +155,7 @@
   "densityKgDm3": 1.4,
   "joint": "lisované tvarovky HERZ PipeFix (mosadz, nerezová objímka)",
   "standards": "STN EN ISO 21003, STN EN 806, STN EN 12828",
-  "note": "95 °C / 10 bar; ohyb s ohýbačkou 5·d, ručne 10·d, od 32×3 len tvarovky; uchytenie 14–16: 0,8 m, 20: 1 m, 26: 1,2 m, 32: 1,6 m, 40: 1,7 m, 50: 1,8 m, 63: 2 m; rozťažnosť 0,026 mm/m·K. Tlak: technický list HERZ PipeFix PE-RT, vydanie 08 2025, s. 2 (EN ISO 21003 triedy použitia 1, 2, 4, 5: pD 10 bar; 40 × 3,5 v triede 5: pD 8 bar).",
+  "note": "95 °C / 10 bar; ohyb s ohýbačkou 5·d, ručne 10·d, od 32×3 len tvarovky; uchytenie 14–16: 0,8 m, 20: 1 m, 26: 1,2 m, 32: 1,6 m, 40: 1,7 m, 50: 1,8 m, 63: 2 m; rozťažnosť 0,023 mm/m·K. Tlak: technický list HERZ PipeFix PE-RT, vydanie 08 2025, s. 2 (EN ISO 21003 triedy použitia 1, 2, 4, 5: pD 10 bar; 40 × 3,5 v triede 5: pD 8 bar).",
   "fittings": [
    {
     "kind": "Elbow",
