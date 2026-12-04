@@ -351,22 +351,7 @@ pub(crate) fn u_of(model: &Model, e: &Element, r_surfaces: f64) -> Option<(f64, 
         let r = r_surfaces + d / mat.lambda.filter(|x| *x > 0.0)?;
         return Some((1.0 / r, me.name.clone()));
     };
-    let mut r = r_surfaces;
-    for l in &asm.layers {
-        if l.thickness <= 0.0 {
-            continue;
-        }
-        let Some(m) = l.material else {
-            // an unventilated air gap
-            r += 0.18;
-            continue;
-        };
-        let ElementKind::Material(mat) = &model.get(m)?.kind else {
-            return None;
-        };
-        r += l.thickness / mat.lambda.filter(|x| *x > 0.0)?;
-    }
-    Some((1.0 / r, ae.name.clone()))
+    Some((1.0 / layers_r(model, asm, r_surfaces)?, ae.name.clone()))
 }
 
 /// The U of build-up `asm` with surface resistances `r_surfaces` (an
@@ -376,21 +361,38 @@ pub(crate) fn u_of_assembly(
     asm: &creabim_core::assembly::Assembly,
     r_surfaces: f64,
 ) -> Option<f64> {
+    Some(1.0 / layers_r(model, asm, r_surfaces)?)
+}
+
+/// Rsi + Σ d/λ + Rse of build-up `asm` with surface resistances
+/// `r_surfaces` (Rsi + Rse), the way the assembly editor shows its U
+/// (`creabim_core::thermal`, STN EN ISO 6946 6.9.4): a ventilated air
+/// layer (function AirGap) and every layer beyond it towards the
+/// outside are left out and the outer surface resistance becomes the
+/// inner one; a layer with no material and not ventilated is an
+/// unventilated air gap, 0,18. None while a counted layer has no λ.
+/// (Audit 2026-12-04: the heat loss counted the ventilated gap and the
+/// cladding beyond it with Rse 0,04, so its U differed from the one the
+/// assembly editor and the DSS show.)
+fn layers_r(model: &Model, asm: &creabim_core::assembly::Assembly, r_surfaces: f64) -> Option<f64> {
+    let t = creabim_core::thermal::of_assembly(model, asm, None);
     let mut r = r_surfaces;
-    for l in &asm.layers {
-        if l.thickness <= 0.0 {
+    for lr in &t.layers {
+        if lr.skipped {
             continue;
         }
-        let Some(m) = l.material else {
-            r += 0.18;
-            continue;
-        };
-        let ElementKind::Material(mat) = &model.get(m)?.kind else {
-            return None;
-        };
-        r += l.thickness / mat.lambda.filter(|x| *x > 0.0)?;
+        match lr.r {
+            Some(x) => r += x,
+            None if asm.layers[lr.index].material.is_none() => r += 0.18,
+            None => return None,
+        }
     }
-    Some(1.0 / r)
+    // past a ventilated gap the outer face is sheltered: Rse = Rsi
+    let cut = t.layers.iter().any(|l| l.skipped && l.thickness > 0.0);
+    if cut {
+        r += t.boundary.flow.rsi() - t.boundary.rse();
+    }
+    Some(r)
 }
 
 /// The face of outside wall `we` between `s` along it (from its start)
@@ -1184,6 +1186,58 @@ pub(crate) fn test_house() -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-12-04: the heat loss counted a ventilated gap and the
+    /// cladding outside it (tiles with no λ even left the roof out), so
+    /// its U was not the one the assembly editor shows.
+    #[test]
+    fn a_ventilated_gap_cuts_off_the_cladding_as_in_the_editor() {
+        use creabim_core::assembly::{Assembly, AssemblyUse, Layer, LayerFunction};
+        let mut m = Model::default();
+        let mat = |name: &str, lambda: Option<f64>| {
+            Element::new(
+                name,
+                ElementKind::Material(creabim_core::Material {
+                    lambda,
+                    ..Default::default()
+                }),
+            )
+        };
+        let (tiles, wool, board) = (
+            mat("Tiles", None),
+            mat("Wool", Some(0.04)),
+            mat("Board", Some(0.2)),
+        );
+        let ids = (tiles.id, wool.id, board.id);
+        creabim_core::Transaction::new("m")
+            .insert(tiles)
+            .insert(wool)
+            .insert(board)
+            .apply(&mut m)
+            .unwrap();
+        let a = Assembly::new(
+            AssemblyUse::Roof,
+            vec![
+                Layer::new(LayerFunction::Finish, Some(ids.0), 0.02),
+                Layer::new(LayerFunction::AirGap, None, 0.04),
+                Layer::new(LayerFunction::Insulation, Some(ids.1), 0.2),
+                Layer::new(LayerFunction::Finish, Some(ids.2), 0.02),
+            ],
+        );
+        let editor = creabim_core::thermal::of_assembly(&m, &a, None).u.unwrap();
+        let loss = u_of_assembly(&m, &a, R_ROOF).expect("U though the tiles have no λ");
+        assert!((loss - editor).abs() < 1e-12, "{loss} vs {editor}");
+        // without a ventilated gap all layers count, Rse 0,04 outside
+        let b = Assembly::new(
+            AssemblyUse::Roof,
+            vec![
+                Layer::new(LayerFunction::Insulation, Some(ids.1), 0.2),
+                Layer::new(LayerFunction::Finish, Some(ids.2), 0.02),
+            ],
+        );
+        let u = u_of_assembly(&m, &b, R_ROOF).unwrap();
+        assert!((1.0 / u - (R_ROOF + 5.0 + 0.1)).abs() < 1e-12);
+    }
 
     #[test]
     fn the_tables_of_the_standard() {
