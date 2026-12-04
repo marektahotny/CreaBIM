@@ -351,8 +351,9 @@ impl CreaBimApp {
             self.plan.tool = crate::planview::Tool::Pipe;
             self.plan.cancel();
             self.open_trade_plan();
-        } else if head != "pipe.riser" {
-            // a run goes on in what was picked from its next point
+        } else if !matches!(head, "pipe.riser" | "pipe.size" | "pipe.type") {
+            // a run goes on in the size or type picked from its next
+            // point; a new system or mode starts a new run
             self.plan.pending = None;
         }
         let d = &self.plan.members.pipe;

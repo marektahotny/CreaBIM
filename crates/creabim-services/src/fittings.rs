@@ -361,6 +361,33 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                         label,
                         it.map(|i| i.code.as_str()),
                     );
+                    // a drain that turns where it changes size: a reducer
+                    // in the larger pipe's socket and an elbow of the
+                    // smaller size (drainage makes no reducing elbow)
+                    if drain && dev > 5.0 {
+                        let angle = STD_ANGLES
+                            .iter()
+                            .copied()
+                            .find(|a| (a - dev).abs() < 3.0)
+                            .unwrap_or(dev.round());
+                        let angle = if angle == 90.0 { 87.0 } else { angle };
+                        let small = if x.pipe.outer_mm < y.pipe.outer_mm {
+                            x.pipe
+                        } else {
+                            y.pipe
+                        };
+                        let it = item(t, "Elbow", d[1], None, Some(angle));
+                        let label = match it {
+                            Some(it) => format!("{} d{}", it.name, sk(d[1])),
+                            None => format!("Koleno {}° {material} {}", sk(angle), size(small)),
+                        };
+                        push(
+                            FittingKind::Elbow,
+                            Some(angle),
+                            label,
+                            it.map(|i| i.code.as_str()),
+                        );
+                    }
                 } else if dev > 5.0 && bend(x.pipe, y.pipe, x.len, y.len, th).is_none() {
                     let angle = STD_ANGLES
                         .iter()

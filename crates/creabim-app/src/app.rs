@@ -14590,6 +14590,20 @@ impl eframe::App for CreaBimApp {
                 if let (Some(t), true) = (one.trim().strip_prefix("text:"), frame == at_frame) {
                     raw_input.events.push(egui::Event::Text(t.to_string()));
                 }
+                // "act:…" runs that action then, as from a bar or a tab
+                // ("act:pipe.size:50" mid-run)
+                if let (Some(a), true) = (one.trim().strip_prefix("act:"), frame == at_frame) {
+                    self.run_action(ctx, a);
+                }
+                // "opt:key=value" sets a number in the tool's bar
+                // ("opt:member.pipe_height=2.6")
+                if let (Some(o), true) = (one.trim().strip_prefix("opt:"), frame == at_frame) {
+                    if let Some((k, v)) = o.split_once('=') {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            crate::memberstool::set_option(&mut self.plan, k.trim(), v);
+                        }
+                    }
+                }
                 // "move:x,y" only moves the pointer there
                 if let Some(m) = one.trim().strip_prefix("move:") {
                     let v: Vec<f32> = m.split(',').filter_map(|t| t.trim().parse().ok()).collect();

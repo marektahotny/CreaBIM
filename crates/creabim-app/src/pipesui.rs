@@ -823,6 +823,11 @@ pub struct PipeDraft {
     pub mode: crate::pipeedit::PipeMode,
     /// The pipe and point of the first click of an offset or a join.
     pub edit_first: Option<(ElementId, DVec3)>,
+    /// A drain run drawn against the flow: begun on a stack or a drain
+    /// already drawn (a tee in it, or its upper end), it climbs by its
+    /// slope towards the fixture it goes to (George 2026-12-04: stacks
+    /// first, then the fixtures joined to them one by one).
+    pub upstream: bool,
 }
 
 impl Default for PipeDraft {
@@ -847,6 +852,7 @@ impl PipeDraft {
             riser_pick: RiserPick::Auto,
             mode: Default::default(),
             edit_first: None,
+            upstream: false,
         }
     }
 
@@ -910,6 +916,8 @@ impl PipeDraft {
     pub fn pipe(&self, level: ElementId, a: DVec2, b: DVec2) -> Pipe {
         let z0 = self.z_next();
         let fall = if self.falls() { self.slope_pct } else { 0.0 } / 100.0;
+        // against the flow it climbs to the fixture: it falls the other way
+        let fall = if self.upstream { -fall } else { fall };
         let z1 = z0 - fall * a.distance(b);
         let mut p = Pipe {
             level,
@@ -1176,7 +1184,13 @@ fn end_node(
     a: DVec2,
     draft: &PipeDraft,
 ) -> Option<PipeNode> {
-    let z = draft.z_now();
+    // the height the pipe arrives at: a drain's after its fall, so the
+    // tee on a stack is where the branch reaches it, not a sliver of
+    // pipe up or down at the stack (George 2026-12-04)
+    let arrive = |q: DVec2| draft.pipe(level, a, q).end.z;
+    let z = arrive(p);
+    let z = pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick)
+        .map_or(z, |n| arrive(n.at.truncate()));
     let away = |n: &PipeNode| n.at.truncate().distance(a) > 0.01;
     let own =
         pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick).filter(away);
@@ -1193,6 +1207,52 @@ fn end_node(
         }
         (x, y) => x.or(y),
     }
+}
+
+/// Where a drain run begun at `at` on a drain of `system` already drawn
+/// goes: against the flow (true) from a tee in a pipe or a stack, or from
+/// the upper end of a pipe, to a fixture higher up; with it (false) on
+/// from the lower end of a pipe, a stack's foot or a branch's end left
+/// open, falling on to the sewer.
+fn drain_goes_up(model: &creabim_core::Model, level: ElementId, at: DVec3, system: &str) -> bool {
+    let mut at_end = false;
+    for e in model.iter() {
+        let ElementKind::Pipe(q) = &e.kind else {
+            continue;
+        };
+        if q.level != level || q.system != system || creabim_core::mep::is_ufh(e) {
+            continue;
+        }
+        for (end, other) in [(q.start, q.end), (q.end, q.start)] {
+            if end.distance(at) < 0.003 {
+                at_end = true;
+                // the pipe leaves this point level or falling: the point is
+                // upstream of it, the run feeds it from higher up
+                if other.z <= end.z + 1e-4 {
+                    return true;
+                }
+            }
+        }
+    }
+    !at_end
+}
+
+/// Does `at` lie inside a pipe of `system` (not at one of its ends), so a
+/// run begun there tees into it?
+fn split_point(model: &creabim_core::Model, level: ElementId, at: DVec3, system: &str) -> bool {
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Pipe(q) if q.level == level && q.system == system => {
+            let run = q.end - q.start;
+            let len2 = run.length_squared();
+            if len2 < 1e-9 {
+                return false;
+            }
+            let s = (at - q.start).dot(run) / len2;
+            let len = len2.sqrt();
+            s * len > 0.01 && (1.0 - s) * len > 0.01 && (q.start + run * s).distance(at) <= 0.003
+        }
+        _ => false,
+    })
 }
 
 /// Is a riser's end picked in the bar (not "at the run's height") and a
@@ -1444,6 +1504,7 @@ pub fn click(
             draft.last_z = None;
             draft.height_set = false;
             draft.terminal_at = None;
+            draft.upstream = false;
             let mut p = p;
             // a connector only clicked on its fixture gives way to a pipe
             // the click is on
@@ -1471,7 +1532,16 @@ pub fn click(
             } else if let Some(n) = start_node(doc.model(), level, p, draft) {
                 // going on from a pipe of its own system: as it is, at
                 // its height (from the one it joins only at its height)
-                if n.system == draft.system {
+                // a drain begun by a tee in a stack or pipe goes up to a
+                // fixture against the flow, in the size set in the bar (the
+                // branch, smaller than the stack); one going on from a
+                // pipe's lower end falls on in its size
+                let up = draft.falls()
+                    && n.system == draft.system
+                    && drain_goes_up(doc.model(), level, n.at, &draft.system);
+                draft.upstream = up;
+                let tee = up && split_point(doc.model(), level, n.at, &draft.system);
+                if n.system == draft.system && !tee {
                     draft.pipe_type = n.pipe_type.clone();
                     draft.nominal_mm = n.nominal_mm;
                 }
@@ -1805,11 +1875,18 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
                     draft.nominal_mm = s.nominal_mm;
                 }
             }
+            return true;
         }
+        // a size or a type picked while a run is drawn: the run goes on
+        // from where it is in the new size, a reducer where it changes
+        // (George 2026-12-04: "potrebujem robiť pri kreslení aj zmeny
+        // dimenzie"); the run ended there before, and going on from its
+        // end took the old size back
         "pipe.size" => {
             if let Ok(v) = arg.parse::<f64>() {
                 draft.nominal_mm = v;
             }
+            return true;
         }
         "pipe.mode" => {
             if let Some(m) = crate::pipeedit::PipeMode::ALL
@@ -1830,6 +1907,7 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
         _ => return false,
     }
     draft.last_z = None;
+    draft.upstream = false;
     draft.height_set = false;
     true
 }
@@ -2319,5 +2397,131 @@ mod tool_tests {
         action(&mut state.members.pipe, "pipe.riser", "top");
         click(&mut doc, level, DVec2::new(3.01, 2.0), &mut state, &mut sel).unwrap();
         assert_eq!(state.members.pipe.z_now(), 1.9);
+    }
+
+    /// George's sewer, drawn stack first and the fixtures joined to it one
+    /// by one, sizes changed as he draws (George 2026-12-04).
+    #[test]
+    fn a_sewer_is_drawn_stack_first_then_fixtures_joined_with_reducers() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let basin = creabim_core::catalogue::starter("starter/washbasin").unwrap();
+        let (tx, _) =
+            creabim_core::objects::place(doc.model(), &basin, level, DVec2::new(1.0, 3.0), 0.0);
+        doc.commit(tx).unwrap();
+        let out = connector_at(doc.model(), level, DVec2::new(1.0, 3.0), Some("K")).unwrap();
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        let drains = |doc: &Document| -> Vec<Pipe> {
+            doc.model()
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) if p.system == "K" => Some(p.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // the stack: DN 100 from the floor up through the storey
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        state.members.pipe.height = -0.5;
+        let stack = DVec2::new(4.0, 3.0);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        crate::memberstool::set_option(&mut state, "member.pipe_height", 2.6);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        state.cancel();
+        assert_eq!(drains(&doc).len(), 1);
+
+        // 1) from the basin's outlet to the stack: it falls 2 % and tees
+        // into the stack where it reaches it, no sliver up or down there
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        click(&mut doc, level, out.at.truncate(), &mut state, &mut sel).unwrap();
+        assert_eq!(
+            state.members.pipe.nominal_mm, out.dn,
+            "as big as the outlet"
+        );
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.03, 0.02),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_none(), "joined to the stack: the run ends");
+        let all = drains(&doc);
+        assert_eq!(all.len(), 3, "the branch and the stack cut in two: {all:?}");
+        let branch = all.iter().find(|p| !p.is_vertical()).unwrap();
+        let fall = out.at.truncate().distance(stack) * 0.02;
+        assert!((branch.start.z - out.at.z).abs() < 1e-9);
+        assert!((branch.end.z - (out.at.z - fall)).abs() < 1e-9);
+        assert!(all
+            .iter()
+            .filter(|p| p.is_vertical())
+            .all(|p| p.start.z.min(p.end.z) == -0.5
+                || (p.start.z.min(p.end.z) - branch.end.z).abs() < 1e-9));
+        let fittings = creabim_services::fittings::derive(doc.model());
+        let tee = fittings
+            .iter()
+            .find(|f| f.system == "K" && f.kind == creabim_services::fittings::FittingKind::Branch)
+            .unwrap();
+        assert_eq!(tee.angle, Some(87.0));
+        assert!(tee.label.contains("110/40"), "{}", tee.label);
+
+        // 2) from the stack to a fixture: a tee in the stack in the size
+        // picked in the bar, climbing by its slope to the outlet; the size
+        // changed on the way: a reducer there, the run going on
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        action(&mut state.members.pipe, "pipe.size", "70");
+        state.members.pipe.height = -0.25;
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.02, -0.03),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        let d = &state.members.pipe;
+        assert!(
+            d.upstream,
+            "from a tee in the stack it goes up to a fixture"
+        );
+        assert_eq!((d.nominal_mm, d.z_now()), (70.0, -0.25));
+        click(&mut doc, level, DVec2::new(4.0, 1.0), &mut state, &mut sel).unwrap();
+        // the size changed in the bar: the run goes on from its point
+        action(&mut state.members.pipe, "pipe.size", "50");
+        assert!(state.pending.is_some() && state.members.pipe.last_z.is_some());
+        click(&mut doc, level, DVec2::new(2.0, 1.0), &mut state, &mut sel).unwrap();
+        let all = drains(&doc);
+        let first = all
+            .iter()
+            .find(|p| p.end.truncate() == DVec2::new(4.0, 1.0))
+            .unwrap();
+        let second = all
+            .iter()
+            .find(|p| p.start.truncate() == DVec2::new(4.0, 1.0))
+            .unwrap();
+        assert_eq!((first.nominal_mm, second.nominal_mm), (70.0, 50.0));
+        assert!((first.end.z - (-0.25 + 0.04)).abs() < 1e-9, "climbs 2 %");
+        assert!((second.start - first.end).length() < 1e-12, "joined");
+        assert!(second.end.z > second.start.z);
+        let fittings = creabim_services::fittings::derive(doc.model());
+        let at = |f: &creabim_services::fittings::Fitting| {
+            (f.pos.truncate() - DVec2::new(4.0, 1.0)).length() < 1e-6
+        };
+        use creabim_services::fittings::FittingKind as K;
+        assert!(fittings
+            .iter()
+            .any(|f| at(f) && f.kind == K::Reducer && f.label.contains("75/50")));
+        assert!(fittings
+            .iter()
+            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.0)));
+        // a run from the open end it left goes on climbing (that end is its
+        // upper one), from the stack's foot it falls on to the sewer
+        state.cancel();
+        assert!(drain_goes_up(doc.model(), level, second.end, "K"));
+        let foot = stack.extend(-0.5);
+        assert!(!drain_goes_up(doc.model(), level, foot, "K"));
     }
 }
