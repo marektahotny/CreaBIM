@@ -59,6 +59,10 @@ impl Prop {
         if small && self.units.contains(&"mm") {
             return "mm";
         }
+        // a pipe's pressure in bar, as its maker gives it
+        if self.name == "menovitý tlak" && self.units.contains(&"bar") {
+            return "bar";
+        }
         ["m", "m²", "m³"]
             .into_iter()
             .find(|u| self.units.contains(u))
@@ -836,6 +840,19 @@ fn volume_in(prop: &Prop, m3: f64) -> f64 {
     }
 }
 
+/// A pipe type's permissible operating pressure, bar, and its stage as
+/// the maker states it: the pipe types are the services' data, which
+/// register this once.
+pub type PipePressure =
+    fn(&str, f64, crate::mep::SystemKind) -> Option<(f64, Option<String>)>;
+
+static PIPE_PRESSURE: OnceLock<PipePressure> = OnceLock::new();
+
+/// Register the pipes' pressures; the first call wins.
+pub fn set_pipe_pressure(f: PipePressure) {
+    let _ = PIPE_PRESSURE.set(f);
+}
+
 /// What the model knows of an element, by property name: (name, value in
 /// SI or as text, what it is).
 enum Known {
@@ -1049,6 +1066,15 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                     "prietok vzduchu",
                     Known::NotApplicable("rúra nevedie vzduch"),
                 );
+            }
+            if let Some((bar, stage)) = PIPE_PRESSURE
+                .get()
+                .and_then(|f| f(&p.pipe_type, p.nominal_mm, p.kind()))
+            {
+                put(&mut out, "menovitý tlak", Known::Raw(bar));
+                if let Some(stage) = stage {
+                    put(&mut out, "tlakový stupeň", Known::Text(stage));
+                }
             }
             let ins = p.insulation();
             put(&mut out, "tepelná izolácia", Known::Bool(ins > 0.0));
