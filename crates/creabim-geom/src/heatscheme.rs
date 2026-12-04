@@ -57,6 +57,7 @@ const RED: [f32; 3] = [0.79, 0.16, 0.16];
 const BLUE: [f32; 3] = [0.30, 0.43, 0.96];
 const GREEN: [f32; 3] = [0.10, 0.62, 0.20];
 const BROWN: [f32; 3] = [0.55, 0.35, 0.17];
+const ELEC: [f32; 3] = [0.15, 0.15, 0.15];
 const INK: [f32; 3] = [0.0, 0.0, 0.0];
 
 fn rgb_of(c: u32) -> [f32; 3] {
@@ -899,6 +900,75 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             "Guľový uzáver na výstupe a vstupe vykurovacej vody zdroja (Midea: stop valve, dodávka stavby)".into(),
             "2".into(),
         ));
+        // filling and draining the heating at the source: the filling
+        // unit off the return, fed from the cold water, with a ball valve
+        // before it and a drain cock on the way
+        {
+            let xf = x_ret + 10.0;
+            let jn = p(xf, y_ret);
+            d.fill(
+                (0..12)
+                    .map(|i| {
+                        let a = i as f64 / 12.0 * std::f64::consts::TAU;
+                        jn + DVec2::new(a.cos(), a.sin()) * 0.7
+                    })
+                    .collect(),
+                INK,
+            );
+            let yb = y_ret + 34.0;
+            d.pipe(jn, p(xf, yb), BLUE, Some(ret_pat));
+            let gv = p(xf, y_ret + 7.0);
+            d.blank(gv, DVec2::Y, SYM);
+            d.symbol("uzaver", gv, DVec2::Y);
+            // the drain cock on a short stub to the right
+            let yd = y_ret + 13.0;
+            d.ink(p(xf, yd), p(xf + 6.0, yd));
+            d.ink(p(xf + 6.0, yd), p(xf + 6.0, yd + 3.0));
+            d.symbol("vypustenie", p(xf + 6.0, yd + 3.0 + SYM), -DVec2::Y);
+            d.text(p(xf + 8.5, yd + 5.0), "V1", TINY, Anchor::Start);
+            // the filling unit: reducing valve and backflow preventer
+            let rv = p(xf, y_ret + 21.0);
+            d.blank(rv, DVec2::Y, SYM);
+            d.symbol("redukcny", rv, -DVec2::Y);
+            let bf = p(xf, y_ret + 28.0);
+            d.blank(bf, DVec2::Y, SYM);
+            d.symbol("spatna", bf, -DVec2::Y);
+            d.text(p(xf - 3.0, y_ret + 25.0), "NZ", TINY, Anchor::End);
+            // fed from the cold water
+            let sv = sys_rgb("SV");
+            let pat_sv = creabim_core::mep::system("SV").and_then(|x| x.dashes());
+            d.pipe(p(xf, yb), p(xf + 26.0, yb), sv, pat_sv.as_deref());
+            d.arrow(p(xf + 6.0, yb), -DVec2::X, sv);
+            d.text_rgb(
+                p(xf + 28.0, yb + 0.8),
+                "SV ← zo studenej vody",
+                TINY,
+                Anchor::Start,
+                Some(sv),
+            );
+            let fill = s
+                .vessel
+                .as_ref()
+                .map(|v| {
+                    format!(
+                        ", nastaviť na plniaci tlak {} bar",
+                        num(v.p_fil.max(v.p_ini), 2)
+                    )
+                })
+                .unwrap_or_default();
+            rows.push((
+                "NZ".into(),
+                format!(
+                    "Napúšťacia zostava Caleffi 573001 G 1/2\" – automatická napúšťacia jednotka s oddeľovačom CAa (EN 14367) a uzáverom, rozsah 0,2–4 bar, max. 10 bar, 5–65 °C{fill}; pred ňou guľový uzáver. Pri vode s prísadami (inhibítor, nemrznúca zmes) oddeľovač typu BA, napr. Resideo NK300S-1/2A"
+                ),
+                "1".into(),
+            ));
+            rows.push((
+                "V1".into(),
+                "Vypúšťací guľový kohút s hadicovou prípojkou HERZ 2512 01, DN 15, PN 10, max. 110 °C – vypúšťanie okruhu zdroja".into(),
+                "1".into(),
+            ));
+        }
         // a heating pump on the supply
         for pm in s.pumps.iter().filter(|x| x.system == "UKP") {
             let c = p(field_x + 32.0, y_sup);
@@ -1087,6 +1157,87 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         dhw(&mut d, &s, cx1, dhw_y, Some(c), &mut rows);
     }
 
+    // the power supplies from the building's board, as Midea's manuals
+    // ask for them (the cables themselves are the electrical design's)
+    let supply_of = |u: &Unit| match u.kind {
+        HeatKind::HpOutdoorMidea => Some(creabim_core::catalogue::midea::outdoor_supply(u.size)),
+        HeatKind::HpIndoorMidea => Some(creabim_core::catalogue::midea::indoor_supply(false)),
+        HeatKind::HpIndoorMideaTank190 | HeatKind::HpIndoorMideaTank240 => {
+            Some(creabim_core::catalogue::midea::indoor_supply(true))
+        }
+        _ => None,
+    };
+    let src_supply = s.source.as_ref().and_then(|u| supply_of(u).map(|x| (u, x)));
+    let out_supply = s
+        .outdoor
+        .as_ref()
+        .and_then(|u| supply_of(u).map(|x| (u, x)));
+    let elec = src_supply.is_some() || out_supply.is_some();
+    if elec {
+        use creabim_core::catalogue::midea::{breaker, Supply};
+        let (rx0, ry0, rx1, ry1) = (2.0, uy0 - 2.0, 30.0, uy0 + 10.0);
+        d.rect(p(rx0, ry0), p(rx1, ry1));
+        d.bold(p(rx0 + 2.0, ry0 + 7.0), "RE", TEXT + 0.4);
+        d.text(
+            p(rx0, ry1 + 3.5),
+            "rozvádzač objektu (projekt ELI)",
+            TINY,
+            Anchor::Start,
+        );
+        let cable = |x: &Supply| format!("{}, {}×{} mm²", x.mains, x.cores, num(x.mm2, 1));
+        let guard = |x: &Supply| match breaker(x) {
+            Some(a) => format!("istič {a} A, chránič 30 mA"),
+            None => "chránič 30 mA".to_string(),
+        };
+        let mut what = vec![];
+        if let Some((u, x)) = &src_supply {
+            let y = ry0 + 4.0;
+            d.pipe(p(rx1, y), p(ux0, y), ELEC, None);
+            d.text(p(rx1 + 3.0, y - 4.6), &cable(x), TINY, Anchor::Start);
+            d.text(p(rx1 + 3.0, y - 1.4), &guard(x), TINY, Anchor::Start);
+            what.push(format!(
+                "{}: {} (MCA {} A{}), {}",
+                u.pos,
+                cable(x),
+                num(x.mca, 1),
+                x.mfa
+                    .map(|m| format!(", MFA {} A", num(m, 0)))
+                    .unwrap_or_default(),
+                guard(x)
+            ));
+        }
+        if let (Some((u, x)), Some(_)) = (&out_supply, &s.outdoor) {
+            // down beside the outdoor unit and into its right side
+            let (xo, oy0) = (56.0, uy0 + 44.0);
+            let y = ry0 + 9.0;
+            d.run(
+                &[p(rx1, y), p(xo, y), p(xo, oy0 + 4.0), p(50.0, oy0 + 4.0)],
+                ELEC,
+                None,
+            );
+            d.text(p(xo + 2.0, y + 10.0), &cable(x), TINY, Anchor::Start);
+            d.text(p(xo + 2.0, y + 13.2), &guard(x), TINY, Anchor::Start);
+            what.push(format!(
+                "{}: {} (MCA {} A{}), {}",
+                u.pos,
+                cable(x),
+                num(x.mca, 1),
+                x.mfa
+                    .map(|m| format!(", MFA {} A", num(m, 0)))
+                    .unwrap_or_default(),
+                guard(x)
+            ));
+        }
+        rows.push((
+            "RE".into(),
+            format!(
+                "Elektrický rozvádzač objektu (projekt ELI) – napájanie tepelného čerpadla podľa návodov Midea: {}; prúdový chránič rýchly 30 mA (< 0,1 s), napájací kábel H07RN-F (vnútorná jednotka), tienený 3-žilový (vonkajšia jednotka)",
+                what.join("; ")
+            ),
+            "1".into(),
+        ));
+    }
+
     // the legend stands clear of everything drawn so far (not the notes
     // under it, which run long)
     let drawn_right = d
@@ -1155,7 +1306,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
 
     // the legend of the equipment, beside it all
     let lx = (mx + 60.0).max(drawn_right + 10.0);
-    legend(&mut d, lx, top - 6.0, &rows);
+    legend(&mut d, lx, top - 6.0, &rows, elec);
     let _ = legend_y;
     PlanView {
         items: scaled(d.items, GROW),
@@ -1553,7 +1704,7 @@ fn dhw(d: &mut Draw, s: &Scheme, x: f64, y: f64, cyl: Option<&Unit>, rows: &mut 
         "P1".into(),
         format!(
             "Poistný ventil so spätnou klapkou na prívode SV, otvárací tlak {}, odtok do K cez lievik (Dražice)",
-            pressure.unwrap_or_else(|| "podľa výrobcu zásobníka – doplní projektant".into())
+            pressure.unwrap_or_else(|| "podľa údajov výrobcu".into())
         ),
         "1".into(),
     ));
@@ -1573,7 +1724,7 @@ fn dhw(d: &mut Draw, s: &Scheme, x: f64, y: f64, cyl: Option<&Unit>, rows: &mut 
 }
 
 /// The legend of the equipment: position, name and data, pieces.
-fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row]) {
+fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row], elec: bool) {
     let w = (12.0, 116.0, 12.0);
     let wrap = 84;
     d.bold(p(x, y), "LEGENDA ZARIADENÍ:", TEXT + 0.6);
@@ -1644,6 +1795,10 @@ fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row]) {
             Some(ret.to_vec()),
         ),
     ];
+    let mut samples = samples;
+    if elec {
+        samples.push(("E – elektrické napájanie (projekt ELI)", ELEC, None));
+    }
     for (t, rgb, pat) in samples {
         d.pipe(p(x, yy), p(x + 14.0, yy), rgb, pat.as_deref());
         d.text(p(x + 17.0, yy + 0.8), t, TINY, Anchor::Start);
@@ -1653,8 +1808,9 @@ fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row]) {
     d.bold(p(x, yy), "ZNAČKY:", TEXT);
     yy += 8.0;
     let mut col = 0.0;
-    let kinds: [(&str, &str); 8] = [
+    let kinds: [(&str, &str); 9] = [
         ("uzaver", "guľový uzáver / uzatvárací ventil"),
+        ("redukcny", "redukčný ventil (napúšťacia jednotka)"),
         ("spatna", "spätná klapka"),
         ("cerpadlo", "obehové čerpadlo"),
         ("odvzdusnenie", "automatický odvzdušňovací ventil"),

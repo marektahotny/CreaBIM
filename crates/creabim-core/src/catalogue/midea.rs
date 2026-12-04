@@ -1560,6 +1560,88 @@ pub fn esp_at(curve: &[(f64, f64)], q_m3h: f64) -> Option<f64> {
     })
 }
 
+/// A unit's power supply as Midea's installation manuals give it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Supply {
+    /// "230 V / 1N" or "400 V / 3N".
+    pub mains: &'static str,
+    /// MCA (A), and MFA (A) where the manual prints one.
+    pub mca: f64,
+    pub mfa: Option<f64>,
+    /// The wiring size the manual states (a maximum value), mm².
+    pub mm2: f64,
+    /// Cores with earth: 3 (L, N, PE) or 5.
+    pub cores: u32,
+    /// Where the values come from.
+    pub source: &'static str,
+}
+
+/// The outdoor unit MHA-V`size`W/D2N8 (single phase): MCA and MFA from
+/// "M-thermal Split Outdoor Unit Installation and Owner's Manual"
+/// table 8-2 (the same in data book V13, p. 27), wiring size from its
+/// table in 8.4 ("Stated values are maximum values"). Residual current
+/// device 30 mA, < 0,1 s; 3-core shielded wire (8.4 note).
+pub fn outdoor_supply(size: u32) -> Supply {
+    let (mca, mfa, mm2) = match arctic(size).size {
+        4 => (12.0, 25.0, 4.0),
+        6 => (14.0, 25.0, 4.0),
+        8 => (16.0, 25.0, 4.0),
+        10 => (17.0, 25.0, 4.0),
+        12 => (25.0, 35.0, 6.0),
+        14 => (26.0, 35.0, 6.0),
+        _ => (27.0, 35.0, 6.0),
+    };
+    Supply {
+        mains: "230 V / 1N",
+        mca,
+        mfa: Some(mfa),
+        mm2,
+        cores: 3,
+        source: "Midea, návod vonkajšej jednotky, tab. 8-2 a 8.4",
+    }
+}
+
+/// The indoor unit: "M-thermal split Indoor unit Installation and Owner's
+/// Manual" (HB-A60/100/160) 8.8.4 and 8.8.5: without backup heater MCA
+/// 1,20 A, 1,5 mm²; with the 3 kW single phase backup heater (the
+/// …CD30GN8 models, HBT among them: 3 kW, 220–240 V/1, rated current
+/// 13,5 A in the data book) MCA 14,30 A, 4,0 mm². No MFA printed. Power
+/// wire H07RN-F, residual current device 30 mA, < 0,1 s.
+pub fn indoor_supply(heater_3kw: bool) -> Supply {
+    let (mca, mm2) = if heater_3kw { (14.3, 4.0) } else { (1.2, 1.5) };
+    Supply {
+        mains: "230 V / 1N",
+        mca,
+        mfa: None,
+        mm2,
+        cores: 3,
+        source: "Midea, návod vnútornej jednotky, 8.8.4 a 8.8.5",
+    }
+}
+
+/// The circuit breaker: the smallest usual rating that carries the MCA
+/// and stays within the MFA where there is one.
+pub fn breaker(s: &Supply) -> Option<u32> {
+    [6u32, 10, 16, 20, 25, 32, 40, 50, 63]
+        .into_iter()
+        .find(|&a| f64::from(a) >= s.mca && s.mfa.is_none_or(|m| f64::from(a) <= m))
+}
+
+#[cfg(test)]
+mod supply_tests {
+    use super::*;
+
+    #[test]
+    fn breakers_carry_the_mca_within_the_mfa() {
+        assert_eq!(breaker(&outdoor_supply(10)), Some(20));
+        assert_eq!(breaker(&outdoor_supply(4)), Some(16));
+        assert_eq!(breaker(&outdoor_supply(16)), Some(32));
+        assert_eq!(breaker(&indoor_supply(true)), Some(16));
+        assert_eq!(breaker(&indoor_supply(false)), Some(6));
+        assert_eq!(outdoor_supply(12).mm2, 6.0);
+    }
+}
+
 #[cfg(test)]
 mod esp_tests {
     use super::*;
