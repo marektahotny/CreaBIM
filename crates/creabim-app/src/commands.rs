@@ -145,7 +145,7 @@ impl Command {
         let enabled = selected || !self.needs_selection();
         ui.add_enabled(
             enabled,
-            egui::Button::new(self.label()).shortcut_text(self.shortcut()),
+            egui::Button::new(crate::i18n::tr(self.label())).shortcut_text(self.shortcut()),
         )
         .clicked()
     }
@@ -164,10 +164,10 @@ pub fn context_menu(ui: &mut egui::Ui, selected: usize) -> Option<Command> {
     };
     if some {
         ui.label(
-            egui::RichText::new(match selected {
+            egui::RichText::new(crate::i18n::tr(&match selected {
                 1 => "1 selected".to_string(),
                 n => format!("{n} selected"),
-            })
+            }))
             .weak(),
         );
         for c in [

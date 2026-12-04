@@ -10167,5 +10167,15 @@
  "{} footings": "{} základov",
  "{} roofs": "{} striech",
  "{} stairs": "{} schodísk",
- "{} railings": "{} zábradlí"
+ "{} railings": "{} zábradlí",
+ "This view has pens by category of its own.": "Tento pohľad má vlastné perá podľa kategórií.",
+ "Use the style pack's": "Použiť zo sady štýlov",
+ "What points and drags round to: 25 mm, 1/4\", 2 cm.": "Na čo sa zaokrúhľujú body a ťahanie: 25 mm, 1/4\", 2 cm.",
+ "{} has no grips to edit: change it in Properties.": "{} nemá body na úpravu: zmeňte ho vo Vlastnostiach.",
+ "Footings are hidden in this view, so the view depth can't show them.": "Základy sú v tomto pohľade skryté, takže ich hĺbka pohľadu nemôže ukázať.",
+ "Footings under the floor draw dashed, as the slab hides them.": "Základy pod podlahou sa kreslia čiarkovane, lebo ich doska zakrýva.",
+ "Grey, not the materials' colours": "Sivá, nie farby materiálov",
+ "How far below its floor the plan looks, through holes in the floor such as a stair well.": "Ako hlboko pod svoju podlahu pôdorys vidí, cez otvory v podlahe, napríklad schodiskový priestor.",
+ "The style pack's pens for the view's scale: in the Standard pack the same at every scale, hatching in the thinnest pen.": "Perá zo sady štýlov pre mierku pohľadu: v sade Štandard rovnaké pri každej mierke, šrafy najtenším perom.",
+ "Object styles in File, Graphic styles set each category's pens for every view": "Štýly objektov v ponuke Súbor › Grafické štýly nastavujú perá každej kategórie pre všetky pohľady"
 }
