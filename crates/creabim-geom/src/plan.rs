@@ -49,6 +49,14 @@ fn is_footing(model: &Model, id: ElementId) -> bool {
     )
 }
 
+/// A pipe, a duct or a valve: a trade's, drawn over the building's cuts.
+fn is_service(model: &Model, id: ElementId) -> bool {
+    matches!(
+        model.get(id).map(|e| &e.kind),
+        Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
+    )
+}
+
 /// Ground, paving or a plant: what everything built cuts through.
 fn is_site(model: &Model, id: ElementId) -> bool {
     matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::Site(_)))
@@ -422,6 +430,12 @@ fn clip_half(poly: &[DVec2], a: DVec2, b: DVec2, left: bool) -> Vec<DVec2> {
 
 /// `subject` minus the convex polygon `hole`, as convex-ish pieces.
 pub fn subtract_convex(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
+    subtract_convex_along_run(subject, hole).unwrap_or_else(|| subtract_convex_fan(subject, hole))
+}
+
+/// `subject` minus the convex polygon `hole`, cut by each of the hole's
+/// sides in turn.
+fn subtract_convex_fan(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
     let ccw = signed_area(hole) > 0.0;
     let n = hole.len();
     let mut rest = subject.to_vec();
@@ -439,6 +453,58 @@ pub fn subtract_convex(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
         }
     }
     pieces
+}
+
+/// `subject` minus a convex `hole`, the subject first cut square to its
+/// run (its longest side) where the hole begins and ends: the parts
+/// before and after the hole stay whole and only the band across the
+/// hole is cut by the hole's sides. Cut by every side of the hole over
+/// its whole length, a round hole (a pipe through a floor's insulation in
+/// a section) left a fan of long thin wedges round it, each hatched on
+/// its own, its loops dense and askew (George 2026-12-04). None when the
+/// subject has no run, or the hole spans it.
+fn subtract_convex_along_run(subject: &[DVec2], hole: &[DVec2]) -> Option<Vec<Vec<DVec2>>> {
+    let n = subject.len();
+    if n < 3 || hole.len() < 3 {
+        return None;
+    }
+    let run = (0..n)
+        .map(|i| subject[(i + 1) % n] - subject[i])
+        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?
+        .normalize_or_zero();
+    if run == DVec2::ZERO {
+        return None;
+    }
+    let along = |p: &DVec2| p.dot(run);
+    let span = |ps: &[DVec2]| {
+        ps.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+            (lo.min(along(p)), hi.max(along(p)))
+        })
+    };
+    let (slo, shi) = span(subject);
+    let (hlo, hhi) = span(hole);
+    let eps = 1e-6 * (shi - slo).max(1e-3);
+    // nothing of the subject before or after the hole: as before
+    if hlo <= slo + eps && hhi >= shi - eps {
+        return None;
+    }
+    let across = run.perp();
+    let (l0, l1) = (run * hlo, run * hhi);
+    // left of a line going `across` lies before it along the run
+    let before = clip_half(subject, l0, l0 + across, true);
+    let rest = clip_half(subject, l0, l0 + across, false);
+    let after = clip_half(&rest, l1, l1 + across, false);
+    let band = clip_half(&rest, l1, l1 + across, true);
+    let mut out = vec![];
+    for p in [before, after] {
+        if p.len() >= 3 && signed_area(&p).abs() > 1e-9 {
+            out.push(p);
+        }
+    }
+    if band.len() >= 3 && signed_area(&band).abs() > 1e-9 {
+        out.extend(subtract_convex_fan(&band, hole));
+    }
+    Some(out)
 }
 
 /// [`subtract_convex`] for a long, not convex subject such as the ground
@@ -464,7 +530,7 @@ pub fn subtract_convex_banded(subject: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec
         }
     }
     if band.len() >= 3 && signed_area(&band).abs() > 1e-9 {
-        out.extend(subtract_convex(&band, hole));
+        out.extend(subtract_convex_fan(&band, hole));
     }
     out
 }
@@ -545,6 +611,14 @@ pub fn resolve_cuts(model: &Model, cuts: Vec<CutPiece>, section: bool) -> Vec<Cu
         // (in sections: plans keep their own rules)
         let ground = section && is_site(model, c.id);
         for (oi, other) in cuts.iter().enumerate() {
+            // a pipe in a floor's layers is drawn over them (a trade's
+            // section) or not at all (the architect's): it never cuts the
+            // layer it lies in, whose pattern runs on unbroken (George
+            // 2026-12-04: the pipes in the insulation left wedges of
+            // dense loops in it)
+            if section && is_service(model, other.id) && !is_service(model, c.id) {
+                continue;
+            }
             let built = !is_site(model, other.id);
             let cuts_it = if ground && built {
                 true
@@ -5156,5 +5230,50 @@ mod wrap_frame_tests {
         let short = [b[0].clone(), b[1].clone(), rect(0.25, 0.0, 0.3, 0.2)];
         let parts: Vec<&[DVec2]> = short.iter().map(|p| &p[..]).collect();
         assert!(wrap_frame(&parts).is_none());
+    }
+
+    /// George 2026-12-04: a floor's insulation in a section, pipes
+    /// through it: the layer before and after each pipe stays whole (one
+    /// pattern along the layer), only the pipe's own width is cut round
+    /// it, not a fan of long wedges hatched one by one.
+    #[test]
+    fn a_pipe_through_a_layer_leaves_no_long_wedges() {
+        let layer = vec![
+            DVec2::new(2.78, -0.195),
+            DVec2::new(5.655, -0.195),
+            DVec2::new(5.655, -0.075),
+            DVec2::new(2.78, -0.075),
+        ];
+        let pipe = |c: DVec2, r: f64| -> Vec<DVec2> {
+            (0..16)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / 16.0;
+                    c + DVec2::new(a.cos(), a.sin()) * r
+                })
+                .collect()
+        };
+        // one inside the layer, one through its top face
+        for hole in [
+            pipe(DVec2::new(4.36, -0.09), 0.008),
+            pipe(DVec2::new(4.2, -0.075), 0.01),
+        ] {
+            let pieces = subtract_convex(&layer, &hole);
+            let area: f64 = pieces.iter().map(|p| signed_area(p).abs()).sum();
+            let cut = pieces.iter().fold(signed_area(&layer).abs(), |a, _| a);
+            assert!(area < cut && area > cut - 0.001, "{area} {cut}");
+            let (hlo, hhi) = boxes_of(&hole);
+            let mut whole = 0;
+            for p in &pieces {
+                let (lo, hi) = boxes_of(p);
+                if hi.x - lo.x > 1.0 {
+                    // before or after the pipe: the layer's full height
+                    assert!((lo.y + 0.195).abs() < 1e-9 && (hi.y + 0.075).abs() < 1e-9);
+                    whole += 1;
+                } else {
+                    assert!(lo.x >= hlo.x - 1e-9 && hi.x <= hhi.x + 1e-9, "{p:?}");
+                }
+            }
+            assert_eq!(whole, 2);
+        }
     }
 }
