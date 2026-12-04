@@ -1354,6 +1354,7 @@ fn floor_ui(ui: &mut egui::Ui, f: &floorheat::FloorBuild, rooms: &[&str]) {
 /// and mixing set, placing it) and the pipes of each role: the loops,
 /// from the source to the manifold, from the manifold to the radiators
 /// picked on it, with their sizes, flows and insulation.
+#[allow(clippy::too_many_arguments)]
 fn manifold_ui(
     ui: &mut egui::Ui,
     model: &creabim_core::Model,
