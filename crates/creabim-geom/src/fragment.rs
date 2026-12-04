@@ -1487,9 +1487,11 @@ pub fn generators(model: &Model) -> (Option<Generator>, Option<Generator>) {
         .filter(|e| matches!(e.kind, ElementKind::Object(_)))
         .map(|e| e.name.as_str())
         .collect();
-    let hp = names
-        .iter()
-        .any(|n| n.contains("Tepelné čerpadlo vzduch–voda"));
+    // the generic outdoor unit, or a Midea M thermal Arctic one
+    let hp = names.iter().any(|n| {
+        n.contains("Tepelné čerpadlo vzduch–voda")
+            || (n.contains("Midea") && n.contains("vonkajšia jednotka"))
+    });
     if !hp {
         return (None, None);
     }

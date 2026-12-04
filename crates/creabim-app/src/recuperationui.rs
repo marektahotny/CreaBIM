@@ -115,7 +115,7 @@ impl CreaBimApp {
                         t("Unit"),
                         unit.map_or("–".to_string(), |u| u.name.clone()),
                         t("balanced flow"),
-                        num(d.flow, 0),
+                        num(d.flow + 0.0, 0),
                         t("supply needed"),
                         num(d.need_supply, 0),
                         t("extract needed"),
@@ -161,7 +161,7 @@ impl CreaBimApp {
                     let total = |row: &mut sheet::Row| {
                         // per side: supply and extract are separate sums
                         let side = |role: Role, f: &dyn Fn(&rec::RoomAir) -> f64| -> f64 {
-                            d.rooms.iter().filter(|r| r.role == role).map(f).sum()
+                            d.rooms.iter().filter(|r| r.role == role).map(f).sum::<f64>() + 0.0
                         };
                         row.text(t("Total supply / extract"));
                         row.empty();
@@ -426,7 +426,7 @@ impl CreaBimApp {
                             t("Recuperation placed"),
                             d.branches.len(),
                             t("ducts"),
-                            num(d.flow, 0)
+                            num(d.flow + 0.0, 0)
                         )
                     }
                     Err(e) => self.status = format!("Couldn't do that: {e}"),

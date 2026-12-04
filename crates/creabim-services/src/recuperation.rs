@@ -1100,13 +1100,15 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
         .iter()
         .filter(|r| r.role == Role::Supply)
         .map(|r| r.need)
-        .sum();
+        .sum::<f64>()
+        + 0.0;
     d.need_extract = d
         .rooms
         .iter()
         .filter(|r| r.role == Role::Extract)
         .map(|r| r.need)
-        .sum();
+        .sum::<f64>()
+        + 0.0;
 
     // the balance: the smaller side raised to the larger, both sides
     // summing to the same flow in steps of 5 m³/h
@@ -1156,7 +1158,9 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             .iter()
             .filter(|r| r.role == role)
             .map(|r| r.design)
-            .sum()
+            .sum::<f64>()
+            // an empty sum is −0
+            + 0.0
     };
     d.flow = sum(Role::Supply).max(sum(Role::Extract));
     let central = d.flow > 0.0;
@@ -1755,6 +1759,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     }
 
     // room units in the outer walls of the rooms marked so
+    let mut design_of: Vec<(usize, f64)> = vec![];
     if let Some(ru) = cat.room_units.get(o.room_unit) {
         for (i, r) in d.rooms.iter().enumerate() {
             if r.role != Role::Decentral {
@@ -1789,19 +1794,11 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let n = outward(&geo[i].outline, a, b);
             let windows = window_spans(model, a, b);
             let len = a.distance(b);
-            let mut places = vec![];
-            for k in 0..count {
-                let mut t = len * (k as f64 + 1.0) / (count as f64 + 1.0);
-                // off the windows, and 0.3 m clear of the corners
-                for _ in 0..8 {
-                    match windows.iter().find(|(p, q)| t > p - 0.25 && t < q + 0.25) {
-                        Some((_, q)) => t = q + 0.35,
-                        None => break,
-                    }
-                }
-                let t = t.clamp(0.3, (len - 0.3).max(0.3));
-                places.push((a + (b - a) / len * t, turn_to(n)));
-            }
+            let places: Vec<(DVec2, f64)> = spread(len, &windows, count)
+                .into_iter()
+                .map(|t| (a + (b - a) / len * t, turn_to(n)))
+                .collect();
+            design_of.push((i, count as f64 * ru.q_hr));
             d.room_units.push(RoomUnits {
                 room: i,
                 places,
@@ -1809,6 +1806,10 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 wall_id,
             });
         }
+    }
+    // what the room units give with heat recovery (a pair 2 × q_hr)
+    for (i, q) in design_of {
+        d.rooms[i].design = q;
     }
     // noise in the protected rooms: the ventilation runs at night too,
     // so the night limit governs
@@ -1856,6 +1857,48 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
         "Nebytová budova: najmenšia výmena vzduchu podľa vyhlášky 259/2008 Z. z., príl. 2, tab. 4 (chodby, schodiská 2, kúpeľne 10, WC 5, sklady a šatne 10 1/h; dolná hranica rozsahu).".into()
     });
     d
+}
+
+/// `count` points spread evenly over the stretches of a wall `len` long
+/// that are clear of its windows (0,35 m from a window's edge) and of
+/// its corners (0,3 m), as distances from its start: no two at one
+/// place. A wall with no clear stretch spreads them over its length.
+fn spread(len: f64, windows: &[(f64, f64)], count: usize) -> Vec<f64> {
+    let mut free = vec![(0.3_f64.min(len / 2.0), (len - 0.3).max(len / 2.0))];
+    for (p, q) in windows {
+        let (p, q) = (p - 0.35, q + 0.35);
+        free = free
+            .into_iter()
+            .flat_map(|(s, e)| {
+                if q <= s || p >= e {
+                    vec![(s, e)]
+                } else {
+                    [(s, p.min(e)), (q.max(s), e)]
+                        .into_iter()
+                        .filter(|(s, e)| e - s > 1e-6)
+                        .collect()
+                }
+            })
+            .collect();
+    }
+    let total: f64 = free.iter().map(|(s, e)| e - s).sum();
+    if total <= 1e-6 {
+        return (0..count)
+            .map(|k| len * (k as f64 + 1.0) / (count as f64 + 1.0))
+            .collect();
+    }
+    (0..count)
+        .map(|k| {
+            let mut at = total * (k as f64 + 0.5) / count as f64;
+            for (s, e) in &free {
+                if at <= e - s + 1e-9 {
+                    return s + at;
+                }
+                at -= e - s;
+            }
+            free.last().map_or(len / 2.0, |f| f.1)
+        })
+        .collect()
 }
 
 /// The windows along the edge `a`–`b`, as distances from `a`.
@@ -2820,6 +2863,27 @@ mod tests {
             // every branch within ATREA's 50 m³/h per GP run
             assert!(d.branches.iter().all(|b| b.flow <= 50.0 + 1e-9));
         }
+    }
+
+    #[test]
+    fn room_units_spread_clear_of_windows_never_at_one_place() {
+        // RD Baláž living room: 4 units on a 10,3 m wall with windows
+        let t = spread(10.3, &[(1.0, 2.5), (4.0, 7.0), (8.0, 9.6)], 4);
+        assert_eq!(t.len(), 4);
+        for w in t.windows(2) {
+            assert!(w[1] - w[0] > 0.1, "{t:?}");
+        }
+        for x in &t {
+            assert!(*x >= 0.3 && *x <= 10.0, "{t:?}");
+            assert!(
+                ![(1.0, 2.5), (4.0, 7.0), (8.0, 9.6)]
+                    .iter()
+                    .any(|(p, q)| *x > p - 0.35 && *x < q + 0.35),
+                "{t:?}"
+            );
+        }
+        // no window: evenly over the wall
+        assert_eq!(spread(4.6, &[], 2), vec![1.3, 3.3]);
     }
 
     #[test]
