@@ -3758,8 +3758,13 @@ pub fn interact(
             .map(|(h, _)| *h)
     };
     let element = doc.model().get(id).cloned();
-    if let (true, Some(e)) = (edit, &element) {
+    // a dragged corner or edge only previewed: its outline where it goes
+    let preview = crate::modal::preview_of(id);
+    if let (true, Some(e)) = (edit, preview.as_ref().or(element.as_ref())) {
         draw_rings(doc.model(), e, painter, input, grips, interaction_ink());
+    }
+    if !edit && preview.is_some() {
+        crate::modal::draw_preview(painter, doc.model(), input.project);
     }
     if let Some(ElementKind::View(v)) = element.as_ref().map(|e| &e.kind) {
         if let ViewKind::Section {
@@ -4370,10 +4375,24 @@ pub fn interact(
                 crate::actlog::mm(crate::snaps::current_step()),
                 kind,
             ));
+            // an outline's corner, edge or hole is only previewed while it
+            // is dragged, made at the release: nothing else is redrawn or
+            // recounted until then (George 2026-12-04)
+            let deferred = matches!(
+                kind,
+                Some(
+                    HandleKind::Vertex { .. }
+                        | HandleKind::AddVertex { .. }
+                        | HandleKind::Edge { .. }
+                        | HandleKind::Ring { .. }
+                )
+            ) && crate::modal::can_preview(doc.model(), &originals);
             *drag = Some(Drag {
                 kind,
                 constraint,
-                edit: LiveEdit::new(label, originals).free(free),
+                edit: LiveEdit::new(label, originals)
+                    .free(free)
+                    .deferred(deferred),
                 joined,
                 grab,
                 press,
@@ -4430,6 +4449,10 @@ pub fn interact(
     }
     if response.drag_stopped() || !response.dragged() {
         let kind = d.kind;
+        // what was only previewed is made now, as one undo step
+        if let Err(e) = d.edit.settle(doc) {
+            *status = Some(format!("Can't go there: {e}"));
+        }
         let applied = d.edit.applied();
         if applied {
             // the full summary in the status bar; by the grip, for a
@@ -5233,10 +5256,12 @@ fn follow(
     pointer: Option<Pos2>,
     status: &mut Option<String>,
 ) {
-    let model = doc.model().clone();
+    // borrowed, not cloned: a full project's copy every frame cost more
+    // than the drag itself
+    let model = doc.model();
     let result = match d.kind {
         Some(k) => apply(
-            &model,
+            model,
             d.edit.originals(),
             &d.joined,
             k,
@@ -5259,7 +5284,7 @@ fn follow(
             d.edit.originals()[..1]
                 .iter()
                 .map(|e| {
-                    transform::transformed(&model, e, &Xform::Move(delta))
+                    transform::transformed(model, e, &Xform::Move(delta))
                         .ok_or_else(|| "this can't move that way".to_string())
                 })
                 .collect()
@@ -5290,7 +5315,7 @@ fn follow(
                 crate::actlog::mm(crate::snaps::current_step())
             ));
             if let Some(ElementKind::Shaft(s)) = changed.first().map(|e| &e.kind) {
-                let missed: Vec<String> = creabim_core::slab::shaft_misses(&model, s)
+                let missed: Vec<String> = creabim_core::slab::shaft_misses(model, s)
                     .into_iter()
                     .filter_map(|m| model.get(m).map(|e| e.name.clone()))
                     .collect();
@@ -5305,7 +5330,7 @@ fn follow(
                 note(
                     painter,
                     p,
-                    &live_lengths(&model, e, k, d.grab, now),
+                    &live_lengths(model, e, k, d.grab, now),
                     interaction_ink(),
                 );
             }
@@ -5342,7 +5367,7 @@ fn follow(
             if let (true, Some(k), Some(orig)) = (outline, d.kind, d.edit.originals().first()) {
                 let mut broken = orig.clone();
                 if crate::editmode::reshape_unchecked(
-                    &model,
+                    model,
                     &mut broken,
                     k,
                     d.grab,
@@ -5351,14 +5376,7 @@ fn follow(
                 )
                 .is_ok()
                 {
-                    draw_rings(
-                        &model,
-                        &broken,
-                        painter,
-                        input,
-                        &GripSel::default(),
-                        INVALID,
-                    );
+                    draw_rings(model, &broken, painter, input, &GripSel::default(), INVALID);
                 }
                 if let Some(p) = pointer {
                     note(painter, p, &format!("Not allowed: {e}"), INVALID);
@@ -5459,6 +5477,9 @@ fn typed_length(
     }
     let now = d.grab + dir * v;
     follow(doc, painter, d, input, now, false, None, status);
+    if let Err(e) = d.edit.settle(doc) {
+        *status = Some(format!("Can't go there: {e}"));
+    }
     if d.edit.applied() {
         *status = doc.undo_label().map(|l| format!("{l}. Ctrl+Z to undo."));
     }
