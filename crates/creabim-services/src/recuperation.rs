@@ -231,6 +231,24 @@ pub struct Opts {
     pub central: bool,
 }
 
+/// Whether a new design should have a central unit: yes where one is
+/// already placed or no room is marked for room units; rooms marked
+/// for room units with no central unit placed mean room units only
+/// (George 2026-12-05: he marked the living rooms and got a central
+/// unit for the kitchen and bathrooms too).
+pub fn wants_central(model: &Model) -> bool {
+    let placed = model.iter().any(|e| {
+        matches!(e.kind, ElementKind::Object(_))
+            && creabim_core::objects::type_of(model, e)
+                .and_then(|t| t.catalogue.as_deref())
+                .is_some_and(|k| k.starts_with(UNIT_KEY))
+    });
+    let marked = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.decentral_hrv));
+    placed || !marked
+}
+
 impl Default for Opts {
     fn default() -> Self {
         Self {
@@ -2889,6 +2907,7 @@ mod tests {
     #[test]
     fn room_units_alone_go_in_pairs_without_a_central_unit() {
         let model = creabim_core::starter::starter_house();
+        assert!(wants_central(&model));
         let study = model
             .iter()
             .find(|e| matches!(&e.kind, ElementKind::Room(_)) && e.name.contains("Study"))
@@ -2902,6 +2921,8 @@ mod tests {
         }
         doc.commit(Transaction::new("dec").replace(before, after))
             .unwrap();
+        // rooms marked, no central unit placed: room units only
+        assert!(!wants_central(doc.model()));
         let o = Opts {
             central: false,
             ..Opts::default()
