@@ -379,14 +379,15 @@ pub fn heating_scheme_sheet(model: &Model) -> Option<(Option<Transaction>, Eleme
         }
         _ => None,
     });
-    // already on a sheet: that one
+    // already on a sheet: that one, on the paper the scheme fits now
+    // (George 2026-12-05: a 3×A4, not the 9×A4 it was first put on)
     if let Some(v) = view {
         let on = model.iter().find_map(|e| match &e.kind {
-            ElementKind::Viewport(vp) if vp.view == v => Some(vp.sheet),
+            ElementKind::Viewport(vp) if vp.view == v => Some((e.id, vp.sheet)),
             _ => None,
         });
-        if let Some(sheet) = on {
-            return Some((None, sheet));
+        if let Some((vp_id, sheet)) = on {
+            return Some((refit_scheme_sheet(model, sheet, vp_id, v), sheet));
         }
     }
     let mut b = Builder {
@@ -419,12 +420,108 @@ pub fn heating_scheme_sheet(model: &Model) -> Option<(Option<Transaction>, Eleme
     };
     let k = (1..1000).find(|k| !taken(*k)).unwrap_or(999);
     let number = format!("{part}_{k:03}_SCH");
-    b.sheet(number.clone(), tr("Plant room connection scheme"), &[v]);
-    let sheet = b.m.iter().find_map(|e| match &e.kind {
-        ElementKind::Sheet(s) if s.number == number => Some(e.id),
-        _ => None,
-    })?;
+    let (size, at) = scheme_paper(&b.m, v, &Sheet::a(number.clone(), "A3"))?;
+    let sheet = b.add(Element::new(
+        tr("Plant room connection scheme"),
+        ElementKind::Sheet(Sheet::a(number, size)),
+    ));
+    b.made.sheets += 1;
+    let vp = crate::sheet::new_viewport(&b.m, sheet, v, at);
+    b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
     Some((Some(b.tx), sheet))
+}
+
+/// The smallest paper the plant room's scheme `view` goes on whole, in
+/// the frame's top left corner and clear of the title block (George
+/// 2026-12-05: on a 3×A4), like `sheet`; with the spot its middle goes
+/// on.
+fn scheme_paper(model: &Model, view: ElementId, like: &Sheet) -> Option<(&'static str, DVec2)> {
+    use crate::sheet::{BINDING, LIST_INSET, MARGIN};
+    let scale = match model.get(view).map(|e| &e.kind) {
+        Some(ElementKind::View(v)) => v.paper_scale(),
+        _ => return None,
+    };
+    let k = 1000.0 / scale;
+    let d = view_drawing(model, view)?;
+    let (lo, hi) = d.bounds()?;
+    let target = (lo + hi) / 2.0;
+    let half = (hi - lo) * k / 2.0;
+    let points: Vec<DVec2> = crate::heatscheme::drawing(view, &model.get(view)?.name, model)
+        .items
+        .iter()
+        .flat_map(|i| i.extent())
+        .collect();
+    let mut sizes: Vec<_> = Sheet::SIZES.to_vec();
+    sizes.sort_by(|a, b| (a.1 * a.2).total_cmp(&(b.1 * b.2)));
+    let mut last = None;
+    for (name, w, h) in sizes {
+        let at = DVec2::new(
+            BINDING + LIST_INSET + half.x,
+            h - MARGIN - LIST_INSET - half.y,
+        );
+        last = Some((name, at));
+        if half.x * 2.0 > w - BINDING - MARGIN - 2.0 * LIST_INSET
+            || half.y * 2.0 > h - 2.0 * MARGIN - 2.0 * LIST_INSET
+        {
+            continue;
+        }
+        let mut s = like.clone();
+        s.width = w;
+        s.height = h;
+        let (blo, bhi) = crate::sheet::title_block_bounds(model, &s);
+        let hit = points.iter().any(|q| {
+            let on = at + (*q - target) * k;
+            on.x > blo.x - 1.0 && on.x < bhi.x + 1.0 && on.y > blo.y - 1.0 && on.y < bhi.y + 1.0
+        });
+        if !hit {
+            return Some((name, at));
+        }
+    }
+    last
+}
+
+/// The change that puts the scheme's sheet `sheet` on the paper the
+/// scheme fits now with its viewport `vp` in the top left corner; none
+/// when it is so already, or the sheet holds other views too.
+fn refit_scheme_sheet(
+    model: &Model,
+    sheet: ElementId,
+    vp: ElementId,
+    view: ElementId,
+) -> Option<Transaction> {
+    let others = model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::Viewport(x) if x.sheet == sheet && e.id != vp));
+    if others {
+        return None;
+    }
+    let (se, ve) = (model.get(sheet)?.clone(), model.get(vp)?.clone());
+    let (ElementKind::Sheet(s), ElementKind::Viewport(v)) = (&se.kind, &ve.kind) else {
+        return None;
+    };
+    let (size, at) = scheme_paper(model, view, s)?;
+    let fresh = Sheet::a(s.number.clone(), size);
+    let target = crate::sheet::new_viewport(model, sheet, view, at).target;
+    let same_paper = (fresh.width - s.width).abs() < 0.5 && (fresh.height - s.height).abs() < 0.5;
+    if same_paper && v.center.distance(at) < 0.5 && v.target.distance(target) < 1e-6 {
+        return None;
+    }
+    let mut s2 = se.clone();
+    if let ElementKind::Sheet(x) = &mut s2.kind {
+        x.width = fresh.width;
+        x.height = fresh.height;
+    }
+    let mut v2 = ve.clone();
+    if let ElementKind::Viewport(x) = &mut v2.kind {
+        x.center = at;
+        x.target = target;
+        x.crop = None;
+    }
+    let mut tx = Transaction::new("Plant room connection scheme on its paper");
+    if !same_paper {
+        tx = tx.replace(se, s2);
+    }
+    Some(tx.replace(ve, v2))
 }
 
 /// The views and sheets still missing from the drawing set of `model`;

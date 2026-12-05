@@ -560,6 +560,39 @@ fn heating_rows(model: &Model, rows: &mut Vec<Row>) {
             ],
         ));
     }
+    // the control the plant room's scheme draws (George 2026-12-05):
+    // the room thermostat on a Midea unit's HT/COM, the outdoor sensor
+    // T4 its outdoor unit holds
+    let scheme = crate::heatscheme::scheme(model);
+    let control = tr("Heating control");
+    if let Some(u) = scheme.source.as_ref().filter(|u| u.kind.is_midea()) {
+        rows.push(row(
+            u.id,
+            [
+                control.clone(),
+                format!("Priestorový termostat (PT), dodávka stavby, na svorky HT/COM (CN31) jednotky {}", u.pos),
+                String::new(),
+                "1".into(),
+                tr("pcs"),
+            ],
+        ));
+    }
+    if let Some(o) = scheme
+        .outdoor
+        .as_ref()
+        .filter(|o| o.kind == creabim_core::catalogue::heat::HeatKind::HpOutdoorMidea)
+    {
+        rows.push(row(
+            o.id,
+            [
+                control,
+                format!("Snímač vonkajšej teploty T4 – súčasť vonkajšej jednotky {} (nedodáva sa samostatne)", o.pos),
+                String::new(),
+                "1".into(),
+                tr("pcs"),
+            ],
+        ));
+    }
     // the underfloor heating as designed
     let ufh = tr("Underfloor heating");
     for l in bill

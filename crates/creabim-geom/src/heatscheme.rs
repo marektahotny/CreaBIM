@@ -746,6 +746,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         serves.push("PRÍPRAVA TV");
     }
     d.text(p(0.0, 8.0), &serves.join(" – "), TEXT, Anchor::Start);
+    // the heading runs long: the legend may stand under its end
+    let heading = d.items.len();
 
     // where things stand on the paper (mm, down from the top)
     let top = 26.0;
@@ -760,6 +762,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     let x_ret = ux1 - 8.0;
     let ret_pat: &[f64] = &[3.0, 1.5];
 
+    // its row goes after the units' and the pipes' equipment
+    let mut thermostat: Option<Row> = None;
     if let Some(u) = &s.source {
         d.rect(p(ux0, uy0), p(ux1, uy1));
         d.bold(p(ux0 + 1.5, uy0 + 5.0), &u.pos, TEXT + 0.6);
@@ -783,8 +787,31 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 d.text(p(ux0 + 2.0, y), &format!("{k}: {v}"), TINY, Anchor::Start);
                 y += 3.2;
             }
-            d.run(&[p(x_sup, uy0), p(x_sup, y_sup)], RED, None);
-            d.run(&[p(x_ret, uy0), p(x_ret, y_ret)], BLUE, Some(ret_pat));
+        }
+        // out of the unit's top up to the field pipes (George
+        // 2026-12-05: the supply and the return were not joined)
+        d.run(&[p(x_sup, uy0), p(x_sup, y_sup)], RED, None);
+        d.run(&[p(x_ret, uy0), p(x_ret, y_ret)], BLUE, Some(ret_pat));
+        // the room thermostat on the unit's terminals HT/COM (CN31,
+        // Midea service manual, part 4, 2.2: "Control port for room
+        // thermostat"), in the reference room (George 2026-12-05)
+        if u.kind.is_midea() {
+            let (tx0, ty0) = (ux0 - 36.0, uy0 + 26.0);
+            d.rect(p(tx0, ty0), p(tx0 + 14.0, ty0 + 8.0));
+            d.bold(p(tx0 + 3.6, ty0 + 5.6), "PT", TEXT);
+            d.pipe(p(tx0 + 14.0, ty0 + 4.0), p(ux0, ty0 + 4.0), ELEC, None);
+            d.text(p(tx0 + 16.0, ty0 + 2.6), "HT/COM", TINY, Anchor::Start);
+            d.text(
+                p(tx0, ty0 + 11.5),
+                "priestorový termostat",
+                TINY,
+                Anchor::Start,
+            );
+            thermostat = Some((
+                "PT".into(),
+                format!("Priestorový termostat v referenčnej miestnosti (dodávka stavby), pripojený na svorky HT/COM (CN31) vnútornej jednotky {} (Midea, servisný manuál, časť 4, 2.2)", u.pos),
+                "1".into(),
+            ));
         }
     }
 
@@ -804,6 +831,19 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             .replace("Midea M thermal Arctic ", "Midea ");
         d.text(p(ox0, oy0 - 4.0), &short, TEXT, Anchor::Start);
         rows.push(unit_row(o));
+        // its outdoor temperature sensor, built in (Midea service manual,
+        // part 2, 2.1, legend 12): the weather the control follows
+        if o.kind == HeatKind::HpOutdoorMidea {
+            let c = p(ox1 - 6.0, oy0 + 30.0);
+            d.circle(c, 1.6);
+            d.ink(c + DVec2::new(0.0, 1.6), c + DVec2::new(0.0, 4.0));
+            d.text(c + DVec2::new(0.0, 8.0), "T4", TINY, Anchor::Middle);
+            rows.push((
+                "T4".into(),
+                format!("Snímač vonkajšej teploty T4 – súčasť vonkajšej jednotky {} (Midea, servisný manuál, časť 2, 2.1, poz. 12), regulácia podľa vonkajšej teploty", o.pos),
+                "–".into(),
+            ));
+        }
         // the set: gas and liquid tube to the indoor unit's left side
         let ch = sys_rgb("CH");
         let ya = oy0 + 12.0;
@@ -1228,6 +1268,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 guard(x)
             ));
         }
+        rows.extend(thermostat.take());
         rows.push((
             "RE".into(),
             format!(
@@ -1237,18 +1278,25 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             "1".into(),
         ));
     }
+    rows.extend(thermostat);
 
     // the legend stands clear of everything drawn so far (not the notes
     // under it, which run long)
-    let drawn_right = d
-        .items
+    let drawn_right = d.items[heading..]
         .iter()
         .flat_map(|i| i.extent())
         .map(|q| q.x)
         .fold(f64::MIN, f64::max);
 
-    // the expansion vessel's calculation
+    // the kinds of line under the outdoor unit, where the paper is free
+    // (George 2026-12-05: everything on a 3×A4); else under the legend
     let mut note_y = uy1 + 14.0;
+    let pipes_left = s.outdoor.is_some();
+    if pipes_left {
+        let end = pipe_key(&mut d, 0.0, uy0 + 106.0, elec);
+        note_y = note_y.max(end + 4.0);
+    }
+    // the expansion vessel's calculation
     if !s.cylinders.is_empty() {
         note_y = note_y.max(uy1 + 95.0);
     }
@@ -1306,12 +1354,27 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
 
     // the legend of the equipment, beside it all
     let lx = (mx + 60.0).max(drawn_right + 10.0);
-    legend(&mut d, lx, top - 6.0, &rows, elec);
+    // as wide as a 3×A4's frame leaves beside the scheme
+    let lw = (FRAME_3A4 - lx).clamp(130.0, 175.0);
+    legend(&mut d, lx, top - 6.0, lw, &rows, elec, !pipes_left);
     let _ = legend_y;
     PlanView {
         items: scaled(d.items, GROW),
     }
 }
+
+/// The width a 3×A4's frame holds, in the scheme's units (before
+/// [`GROW`]): 630 mm less the binding, the margin and the insets.
+const FRAME_3A4: f64 = (630.0 - 20.0 - 10.0 - 6.0) / GROW;
+
+/// Where a 3×A4's title block begins, left and top, in the scheme's
+/// units, the scheme set in the frame's top left corner (its heading's
+/// top 10,8 above 0): 630 − 5 − 160,6 mm across, 297 − 7 − 54,2 − 5 mm
+/// down, less 3 mm to keep clear.
+const BLOCK_3A4: DVec2 = DVec2::new(
+    (630.0 - 5.0 - 160.6 - 3.0 - 23.0) / GROW,
+    (297.0 - 7.0 - 54.2 - 5.0 - 3.0 - 13.0) / GROW - 10.8,
+);
 
 /// How much larger than drawn the scheme goes on paper: its texts as
 /// large as the samples' (2,5 mm and more).
@@ -1723,10 +1786,15 @@ fn dhw(d: &mut Draw, s: &Scheme, x: f64, y: f64, cyl: Option<&Unit>, rows: &mut 
     }
 }
 
-/// The legend of the equipment: position, name and data, pieces.
-fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row], elec: bool) {
-    let w = (12.0, 116.0, 12.0);
-    let wrap = 84;
+/// The legend of the equipment: position, name and data, pieces, `w`
+/// wide. A row with no position goes on with the one before it, and
+/// the data run on in lines as wide as the column, so the table stays
+/// low (George 2026-12-05: the sheet on 3×A4). The kinds of line go
+/// under it unless `pipes` is false (they stand elsewhere), then the
+/// symbols, in as many columns as fit.
+fn legend(d: &mut Draw, x: f64, y: f64, w: f64, rows: &[Row], elec: bool, pipes: bool) {
+    let w = (11.0, w - 21.0, 10.0);
+    let pitch = 2.7;
     d.bold(p(x, y), "LEGENDA ZARIADENÍ:", TEXT + 0.6);
     let mut yy = y + 4.0;
     let head = |d: &mut Draw, yy: f64| {
@@ -1743,13 +1811,25 @@ fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row], elec: bool) {
     head(d, yy);
     yy += 5.0;
     let top = yy;
-    for (pos, name, n) in rows {
-        let lines = wrap_text(name, wrap);
-        let h = 3.0 * lines.len() as f64 + 1.2;
+    // a row without its position joins the one before it
+    let mut joined: Vec<Row> = vec![];
+    for r in rows {
+        match joined.last_mut() {
+            Some(last) if r.0.is_empty() => {
+                let more = r.1.trim_start_matches(['–', ' ']);
+                last.1 = format!("{}; {more}", last.1);
+            }
+            _ => joined.push(r.clone()),
+        }
+    }
+    let room = w.1 - 2.0;
+    for (pos, name, n) in &joined {
+        let lines = wrap_width(name, room, TINY);
+        let h = pitch * lines.len() as f64 + 1.2;
         d.text(p(x + 1.0, yy + 2.8), pos, TINY, Anchor::Start);
         for (i, l) in lines.iter().enumerate() {
             d.text(
-                p(x + w.0 + 1.0, yy + 2.8 + 3.0 * i as f64),
+                p(x + w.0 + 1.0, yy + 2.8 + pitch * i as f64),
                 l,
                 TINY,
                 Anchor::Start,
@@ -1764,13 +1844,73 @@ fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row], elec: bool) {
     d.ink(p(x + w.0 + w.1, top - 5.0), p(x + w.0 + w.1, yy));
     d.ink(p(x + w.0 + w.1 + w.2, top), p(x + w.0 + w.1 + w.2, yy));
     d.ink(p(x, yy), p(x + w.0 + w.1 + w.2, yy));
-    // the lines' kinds, as the drawing draws them
+    let width = w.0 + w.1 + w.2;
+    yy += 6.0;
+    if pipes {
+        yy = pipe_key(d, x, yy, elec) + 3.0;
+    }
+    d.bold(p(x, yy), "ZNAČKY:", TEXT);
     yy += 7.0;
+    let kinds: [(&str, &str); 9] = [
+        ("uzaver", "guľový uzáver / uzatvárací ventil"),
+        ("redukcny", "redukčný ventil (napúšťacia jednotka)"),
+        ("spatna", "spätná klapka"),
+        ("cerpadlo", "obehové čerpadlo"),
+        ("odvzdusnenie", "automatický odvzdušňovací ventil"),
+        ("vypustenie", "vypúšťací ventil"),
+        ("safety", "poistný ventil"),
+        ("three", "trojcestný ventil"),
+        ("gauge", "manometer (M), teplomer (T)"),
+    ];
+    // as many columns as their texts allow, clear of a 3×A4's title
+    // block: one column left of it when they would run into it
+    let widest = kinds
+        .iter()
+        .map(|(_, t)| crate::paper::text_width(t, TINY))
+        .fold(0.0, f64::max)
+        + 9.0;
+    let most = ((width / widest).floor() as usize).clamp(1, 3);
+    let clear = |cols: usize, w: f64| {
+        let rows = kinds.len().div_ceil(cols) as f64;
+        yy + rows * 8.0 <= BLOCK_3A4.y || x + w <= BLOCK_3A4.x
+    };
+    let (cols, width) = if clear(most, width) {
+        (most, width)
+    } else if most > 1 && clear(most - 1, width) {
+        (most - 1, width)
+    } else if x + widest <= BLOCK_3A4.x {
+        (1, BLOCK_3A4.x - x)
+    } else {
+        (most, width)
+    };
+    let step = width / cols as f64;
+    for (i, (k, t)) in kinds.iter().enumerate() {
+        let col = (i % cols) as f64 * step;
+        let c = p(x + 3.0 + col, yy);
+        match *k {
+            "safety" => {
+                d.safety(c - DVec2::new(0.0, 3.0), DVec2::Y);
+            }
+            "three" => d.three_way(c, DVec2::X, DVec2::new(0.0, -1.0)),
+            "gauge" => d.gauge(c - DVec2::new(0.0, 3.0), DVec2::Y, "M"),
+            _ => d.symbol(k, c, DVec2::X),
+        }
+        d.text(c + DVec2::new(6.0, -0.8), t, TINY, Anchor::Start);
+        if i % cols == cols - 1 {
+            yy += 8.0;
+        }
+    }
+}
+
+/// The kinds of line as the drawing draws them, from `y` down; where
+/// they end.
+fn pipe_key(d: &mut Draw, x: f64, y: f64, elec: bool) -> f64 {
+    let mut yy = y;
     d.bold(p(x, yy), "POTRUBIA:", TEXT);
     yy += 4.0;
     let ret: &[f64] = &[3.0, 1.5];
     type Sample<'a> = (&'a str, [f32; 3], Option<Vec<f64>>);
-    let samples: Vec<Sample> = vec![
+    let mut samples: Vec<Sample> = vec![
         ("UKP – vykurovacia voda prívod", RED, None),
         ("UKS – vykurovacia voda spiatočka", BLUE, Some(ret.to_vec())),
         (
@@ -1795,68 +1935,39 @@ fn legend(d: &mut Draw, x: f64, y: f64, rows: &[Row], elec: bool) {
             Some(ret.to_vec()),
         ),
     ];
-    let mut samples = samples;
     if elec {
-        samples.push(("E – elektrické napájanie (projekt ELI)", ELEC, None));
+        samples.push((
+            "E – elektrické napájanie a ovládanie (projekt ELI)",
+            ELEC,
+            None,
+        ));
     }
     for (t, rgb, pat) in samples {
         d.pipe(p(x, yy), p(x + 14.0, yy), rgb, pat.as_deref());
         d.text(p(x + 17.0, yy + 0.8), t, TINY, Anchor::Start);
-        yy += 3.6;
+        yy += 3.4;
     }
-    yy += 3.0;
-    d.bold(p(x, yy), "ZNAČKY:", TEXT);
-    yy += 8.0;
-    let mut col = 0.0;
-    let kinds: [(&str, &str); 9] = [
-        ("uzaver", "guľový uzáver / uzatvárací ventil"),
-        ("redukcny", "redukčný ventil (napúšťacia jednotka)"),
-        ("spatna", "spätná klapka"),
-        ("cerpadlo", "obehové čerpadlo"),
-        ("odvzdusnenie", "automatický odvzdušňovací ventil"),
-        ("vypustenie", "vypúšťací ventil"),
-        ("safety", "poistný ventil"),
-        ("three", "trojcestný ventil"),
-        ("gauge", "manometer (M), teplomer (T)"),
-    ];
-    for (i, (k, t)) in kinds.iter().enumerate() {
-        let c = p(x + 4.0 + col, yy);
-        match *k {
-            "safety" => {
-                d.safety(c - DVec2::new(0.0, 4.0), DVec2::Y);
-            }
-            "three" => d.three_way(c, DVec2::X, DVec2::new(0.0, -1.0)),
-            "gauge" => d.gauge(c - DVec2::new(0.0, 4.0), DVec2::Y, "M"),
-            _ => d.symbol(k, c, DVec2::X),
-        }
-        d.text(c + DVec2::new(6.0, -0.8), t, TINY, Anchor::Start);
-        if i % 2 == 1 {
-            col = 0.0;
-            yy += 10.0;
-        } else {
-            col = 64.0;
-        }
-    }
+    yy
 }
 
-/// `t` broken into lines of at most `n` characters at spaces.
-fn wrap_text(t: &str, n: usize) -> Vec<String> {
+/// `t` broken at spaces into lines no wider than `room` at `size`.
+fn wrap_width(t: &str, room: f64, size: f64) -> Vec<String> {
     let mut out = vec![];
     let mut line = String::new();
     for w in t.split(' ') {
-        if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > n {
-            out.push(std::mem::take(&mut line));
+        let next = if line.is_empty() {
+            w.to_string()
+        } else {
+            format!("{line} {w}")
+        };
+        if !line.is_empty() && crate::paper::text_width(&next, size) > room {
+            out.push(std::mem::replace(&mut line, w.to_string()));
+        } else {
+            line = next;
         }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(w);
     }
-    if !line.is_empty() {
+    if !line.is_empty() || out.is_empty() {
         out.push(line);
-    }
-    if out.is_empty() {
-        out.push(String::new());
     }
     out
 }
@@ -1988,7 +2099,8 @@ mod tests {
 
     #[test]
     fn long_names_wrap_at_spaces() {
-        let w = wrap_text("a bb ccc dddd eeeee", 8);
+        let room = crate::paper::text_width("a bb ccc", 2.0) + 0.01;
+        let w = wrap_width("a bb ccc dddd eeeee", room, 2.0);
         assert_eq!(w, vec!["a bb ccc", "dddd", "eeeee"]);
     }
 }
