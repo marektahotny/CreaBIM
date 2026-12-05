@@ -144,6 +144,14 @@ pub fn tr(english: &str) -> String {
         .unwrap_or_else(|| plain(english).to_string())
 }
 
+/// `english` in Slovak whatever the interface's language: the reports
+/// of the decree are Slovak.
+pub fn to_slovak(english: &str) -> String {
+    translated(Lang::Sk, english)
+        .or_else(|| translated(Lang::Sk, plain(english)))
+        .unwrap_or_else(|| plain(english).to_string())
+}
+
 fn translated(l: Lang, english: &str) -> Option<String> {
     if let Some(s) = lookup(l, english) {
         return Some(s.to_string());

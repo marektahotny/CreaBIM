@@ -144,6 +144,8 @@ mod radiatorsui;
 mod railcheckui;
 #[path = "recuperationui.rs"]
 mod recuperationui;
+#[path = "reportsui.rs"]
+mod reportsui;
 #[path = "reportui.rs"]
 mod reportui;
 #[path = "routecheckui.rs"]
@@ -565,6 +567,7 @@ pub struct CreaBimApp {
     midea_in: Option<creabim_core::catalogue::heat::HeatKind>,
     /// The window for ISOVER Fragment's table 30, while it is open.
     table30: Option<fragmentui::Table30>,
+    reports_ui: reportsui::ReportsUi,
     /// The Sun and shadows window is open.
     sun_open: bool,
     /// The graphics card drawing, for the Sun and shadows window.
@@ -609,6 +612,7 @@ impl CreaBimApp {
         crate::files::load_app_tables();
         // drawings write their own words (a window list's headings) in it too
         creabim_core::words::set_translator(crate::i18n::tr);
+        creabim_core::words::set_slovak(crate::i18n::to_slovak);
         // the data standard reads the pipes' pressures from their types
         creabim_services::pipe_types::register_dss();
         // sheets show the maps and plot plans their views are drawn over
@@ -789,6 +793,7 @@ impl CreaBimApp {
             midea_out: None,
             midea_in: None,
             table30: None,
+            reports_ui: reportsui::ReportsUi::new(),
             floor_heat: None,
             floor_heat_design: None,
             ufh_edge: None,
@@ -15258,6 +15263,7 @@ impl eframe::App for CreaBimApp {
             ctx,
             calibrate_window,
             sheets_export_window,
+            reports_window,
             print_window,
             new_project_window,
             marks_window,

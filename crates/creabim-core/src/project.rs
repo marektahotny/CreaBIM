@@ -160,6 +160,36 @@ pub struct ProjectInfo {
     pub land_owner: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ownership_sheet: String,
+    /// The identification the reports (A, B, technical reports) open
+    /// with, as the office's samples (George 2026-12-05): the ID stavby
+    /// the information system gives (decree 60/2025 § 7 i)), the kind of
+    /// building by the classification of decree 59/2025 ("1111 –
+    /// Jednobytové budovy"), its type ("Jednoduchá stavba"), character
+    /// ("Nová stavba"), permanence ("Trvalá stavba") and the client's
+    /// rights to the plot ("Vlastník") and to the building.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub building_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub building_kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub building_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub building_character: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub permanence: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub land_relation: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub building_relation: String,
+    /// The design team: who designed which profession, with the number
+    /// of their licence (the summary report's "Projektový tím").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team: Vec<TeamMember>,
+    /// The reports' paragraphs the designer wrote himself, by their key
+    /// (see `creabim_geom::reports`): they replace the paragraph the
+    /// program would write.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub report_texts: std::collections::BTreeMap<String, String>,
     /// The project's notepad (MU26): notes and to-dos, markdown, kept with
     /// the project and never printed. Read into [`ProjectInfo::pad`] once.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -188,6 +218,46 @@ pub struct Logo {
     pub width: u32,
     pub height: u32,
     pub rgba: String,
+}
+
+/// One designer of the project's team.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamMember {
+    /// The first name with titles ("Ing. Juraj").
+    pub first: String,
+    pub last: String,
+    /// The profession's code: "ASR", "STA", "ZTI", "VYK", "ELI", "VZT",
+    /// "PLY", "PBS", "EHB"…
+    pub profession: String,
+    /// The number of the licence ("4891*SP*13").
+    pub licence: String,
+    /// Address, for the technical reports' identification.
+    pub address: String,
+}
+
+/// The professions of a design team: code and name, as the summary
+/// report lists them ("ASR – Architektonicko-stavebné riešenie").
+pub const PROFESSIONS: [(&str, &str); 11] = [
+    ("ASR", "Architektonicko-stavebné riešenie"),
+    ("STA", "Statika"),
+    ("ZTI", "Zdravotechnická inštalácia"),
+    ("VYK", "Vykurovanie"),
+    ("ELI", "Elektroinštalácia"),
+    ("VZT", "Vzduchotechnika"),
+    ("PLY", "Plynoinštalácia"),
+    ("MPL", "Medicinálne plyny"),
+    ("PBS", "Protipožiarna bezpečnosť stavby"),
+    ("EHB", "Energetické hodnotenie budovy"),
+    ("SIT", "Situácia a prípojky"),
+];
+
+/// "ASR – Architektonicko-stavebné riešenie", or the code as it is.
+pub fn profession_name(code: &str) -> String {
+    match PROFESSIONS.iter().find(|p| p.0 == code.trim()) {
+        Some((c, n)) => format!("{c} – {n}"),
+        None => code.trim().to_string(),
+    }
 }
 
 /// One item of the project's notepad.
