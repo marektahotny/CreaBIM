@@ -44,7 +44,7 @@ impl CreaBimApp {
                     if ui.button(t("Copy as text")).clicked() {
                         copy = true;
                     }
-                    ui.weak(t("The usual descriptions of plumbing drawings; a click on a mark picks its fixtures."));
+                    ui.weak(t("Taken from the plan: valves and pipe sizes drawn at each fixture; a click on a mark picks its fixtures."));
                 });
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     egui::Grid::new("fixtures.legend.grid")
