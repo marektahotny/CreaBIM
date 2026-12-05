@@ -31,6 +31,8 @@ pub enum Medium {
     Dym,
     /// Ventilation ducts.
     Vzt,
+    /// A split heat pump's refrigerant set.
+    Chladivo,
 }
 
 /// One size in a series, mm.
@@ -62,6 +64,10 @@ pub struct Size {
     pub code_bar: Option<String>,
     /// Spacing of its fixings, m.
     pub fix_m: Option<f64>,
+    /// Its permissible operating pressure in application class 5 of EN
+    /// ISO 21003 (radiator heating, 90 °C), bar, where lower than the
+    /// type's: HERZ PipeFix 40 × 3,5, 8 bar (technical sheet 08 2025, p. 2).
+    pub max_bar_class5: Option<f64>,
 }
 
 /// A fitting or adaptor from a manufacturer's catalogue: `d1` the size it
@@ -143,6 +149,12 @@ pub struct PipeType {
     pub bar_m: Option<f64>,
     pub max_temp_c: Option<f64>,
     pub max_bar: Option<f64>,
+    /// Its pressure stage as the maker states it ("PN 16", "pD 10 bar
+    /// (EN ISO 21003, ...)"), for the data standard.
+    pub pressure_stage: Option<String>,
+    /// Laid in the ground (a water service pipe): checked for its depth
+    /// and fall, sleeved through foundations.
+    pub in_ground: bool,
 }
 
 /// Every type, in PilonDesigner's order: the first for a medium is its
@@ -158,6 +170,39 @@ pub fn all() -> &'static [PipeType] {
 /// The type with this id ("Cu", "HERZ", "PPHT"...).
 pub fn by_id(id: &str) -> Option<&'static PipeType> {
     all().iter().find(|t| t.id == id)
+}
+
+/// A pipe's permissible operating pressure, bar, and its stage, for the
+/// data standard: the type's maker data, the lower class-5 pressure of a
+/// size where it carries heating water.
+pub fn pressure(
+    type_id: &str,
+    nominal_mm: f64,
+    system: creabim_core::mep::SystemKind,
+) -> Option<(f64, Option<String>)> {
+    use creabim_core::mep::SystemKind as K;
+    let t = by_id(type_id)?;
+    let bar = t.max_bar?;
+    let heating = matches!(system, K::HeatingSupply | K::HeatingReturn);
+    let class5 = t
+        .size(nominal_mm)
+        .filter(|s| (s.nominal_mm - nominal_mm).abs() < 0.5)
+        .and_then(|s| s.max_bar_class5);
+    match class5 {
+        Some(b) if heating && b < bar => Some((
+            b,
+            Some(format!(
+                "pD {} bar (EN ISO 21003, trieda použitia 5)",
+                sk(b)
+            )),
+        )),
+        _ => Some((bar, t.pressure_stage.clone())),
+    }
+}
+
+/// Give the data standard's check the pipes' pressures.
+pub fn register_dss() {
+    creabim_core::dss::set_pipe_pressure(pressure);
 }
 
 /// The types for a medium, the default first.
@@ -267,11 +312,11 @@ mod tests {
     #[test]
     fn the_catalogue_reads_whole() {
         let all = all();
-        assert_eq!(all.len(), 20);
+        assert_eq!(all.len(), 32);
         let mut ids: Vec<_> = all.iter().map(|t| t.id.as_str()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 20, "ids are unique");
+        assert_eq!(ids.len(), 32, "ids are unique");
         for t in all {
             assert!(!t.sizes.is_empty() && !t.media.is_empty(), "{}", t.id);
             assert!(t.roughness_mm > 0.0, "{}", t.id);
@@ -288,6 +333,26 @@ mod tests {
         }
         // manufacturers' fittings come with them
         assert!(by_id("HERZ").unwrap().fittings.len() > 50);
+        // Wavin's water and heating: PP-R welded, Tigris multilayer pressed
+        for id in ["WPPR", "WPPRCT", "WPPRB", "WTIGK", "WTIGM"] {
+            let t = by_id(id).unwrap();
+            assert!(t.sizes.len() >= 8, "{id}");
+            for k in ["Elbow", "Tee", "Reducer", "Coupling"] {
+                assert!(t.fittings.iter().any(|f| f.kind == k), "{id} {k}");
+            }
+        }
+        // Wavin's drainage: pipes and the fittings it is built from
+        for id in ["WAS", "WSI", "WHDPE"] {
+            let t = by_id(id).unwrap();
+            assert!(t.media.contains(&Medium::Kanal), "{id}");
+            for k in ["Elbow", "Tee", "Reducer", "Coupling"] {
+                assert!(t.fittings.iter().any(|f| f.kind == k), "{id} {k}");
+            }
+            assert!(t
+                .sizes
+                .iter()
+                .all(|s| s.inner_mm < s.outer_mm && s.dn.is_some()));
+        }
         assert!(by_id("CUMED")
             .unwrap()
             .fittings
@@ -335,5 +400,45 @@ mod tests {
         assert_eq!(s[1].inner_mm, 13.2);
         assert!((t.roughness_m() - 7e-6).abs() < 1e-12);
         assert!(t.kg_per_m(20.0).unwrap() > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+    use creabim_core::mep::SystemKind;
+
+    #[test]
+    fn herz_pipefix_pressures_follow_the_technical_sheet() {
+        // technical sheet HERZ PipeFix PE-RT 08 2025, p. 2
+        let (bar, stage) = pressure("HERZ", 16.0, SystemKind::ColdWater).unwrap();
+        assert_eq!(bar, 10.0);
+        assert!(stage.unwrap().starts_with("pD 10 bar"));
+        assert_eq!(
+            pressure("HERZ", 40.0, SystemKind::HotWater).unwrap().0,
+            10.0
+        );
+        let (bar, stage) = pressure("HERZT", 40.0, SystemKind::HeatingSupply).unwrap();
+        assert_eq!(bar, 8.0);
+        assert_eq!(stage.unwrap(), "pD 8 bar (EN ISO 21003, trieda použitia 5)");
+        assert_eq!(
+            pressure("HERZ", 32.0, SystemKind::HeatingReturn).unwrap().0,
+            10.0
+        );
+        assert_eq!(
+            pressure("HERZFH", 16.0, SystemKind::HeatingSupply)
+                .unwrap()
+                .0,
+            10.0
+        );
+        assert_eq!(
+            pressure("PE100V", 32.0, SystemKind::ColdWater)
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("PN 16")
+        );
+        // no maker's pressure, none given
+        assert!(pressure("KG", 110.0, SystemKind::Sanitary).is_none());
     }
 }

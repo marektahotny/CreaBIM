@@ -54,6 +54,9 @@ pub enum AccessoryRole {
     GasCabinet,
     GasRegulator,
     GasThermal,
+    /// An air vent or a drain cock on a tee the water runs straight
+    /// through: the tee's ζ straight through.
+    TeeTap,
 }
 
 /// A size a pipe can take: nominal (DN, or the outside diameter of
@@ -128,6 +131,11 @@ pub struct Node {
     pub fixture: Option<FixtureData>,
     /// Equipment with its own demand, linked in (not a fixture).
     pub is_linked_equipment: bool,
+    /// A water heater's inlet: the hot water's design flow; up the tree
+    /// the largest one below (STN 73 6655, 5.1.3: before the branch to
+    /// the heater the pipe takes the larger of the cold and the hot flow,
+    /// not their sum).
+    pub linked_flow_ls: f64,
     pub leaf_required_pa: f64,
     pub setpoint_kpa: Option<f64>,
     pub manual_size: Option<PipeSize>,
@@ -140,6 +148,8 @@ pub struct Node {
     pub sum_qa_stn_sq: f64,
     pub sum_qa_phi: f64,
     pub max_qa_stn: f64,
+    /// The fixtures under it by kind, for STN 73 6655.
+    pub stn_kinds: Vec<crate::peak_flow::Kind>,
     pub min_nominal_mm: f64,
     pub fixture_count: usize,
     pub flow_ls: f64,

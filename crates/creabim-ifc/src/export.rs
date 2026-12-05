@@ -3,6 +3,10 @@ use crate::params::{
     CURTAIN_PSET, FOOTING_PSET, ROOM_PSET, TYPE_PSET,
 };
 use crate::step::{list, point2, point3, real, string, Ref, StepWriter};
+
+mod dss;
+mod results;
+mod ufh;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind};
 use glam::{DVec2, DVec3};
 use std::collections::HashMap;
@@ -142,13 +146,13 @@ impl Ctx {
     }
 
     /// A property set of single values.
-    fn pset(&mut self, name: &str, props: &[(&'static str, Prop)]) -> Ref {
+    fn pset<K: AsRef<str>>(&mut self, name: &str, props: &[(K, Prop)]) -> Ref {
         let refs: Vec<Ref> = props
             .iter()
             .map(|(k, v)| {
                 self.w.add(
                     "IFCPROPERTYSINGLEVALUE",
-                    format!("{},$,{},$", string(k), v.step()),
+                    format!("{},$,{},$", string(k.as_ref()), v.step()),
                 )
             })
             .collect();
@@ -160,7 +164,7 @@ impl Ctx {
     }
 
     /// A property set, given to `objects`.
-    fn pset_on(&mut self, objects: &[Ref], name: &str, props: &[(&'static str, Prop)]) {
+    fn pset_on<K: AsRef<str>>(&mut self, objects: &[Ref], name: &str, props: &[(K, Prop)]) {
         let set = self.pset(name, props);
         let g = self.guid();
         self.w.add(
@@ -264,6 +268,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         c.w.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE."),
         c.w.add("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN."),
     ];
+    // what the calculations' results are measured in
+    let units: Vec<Ref> = units.into_iter().chain(results::units(&mut c)).collect();
     let unit_assignment = c.w.add("IFCUNITASSIGNMENT", list(units));
     let project = c.w.add(
         "IFCPROJECT",
@@ -296,7 +302,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     // Storeys, one per level.
     let mut storeys: HashMap<ElementId, (Ref, Ref)> = HashMap::new();
     let mut storey_order = Vec::new();
-    for (e, l) in model.levels() {
+    for (e, l) in model.all_levels() {
         let pl = c.local_placement(Some(bldg_pl), DVec3::new(0.0, 0.0, l.elevation), None);
         let s = c.w.add(
             "IFCBUILDINGSTOREY",
@@ -316,6 +322,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                                                                         // how far each wall's axis (its location line) is from its centreline
     let mut wall_axes: HashMap<ElementId, f64> = HashMap::new();
     let joins = creabim_core::wall_joins(model);
+    let masonry_rules = creabim_core::masonry::rules(model);
     let mut by_material: HashMap<ElementId, Vec<Ref>> = HashMap::new();
     // layered elements, associated with their assembly's layer set instead
     let mut layered: Vec<(Ref, ElementId, LayerUse)> = Vec::new();
@@ -566,7 +573,14 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     "IFCPRODUCTDEFINITIONSHAPE",
                     format!("$,$,({body_rep},{axis_rep})"),
                 );
-                let r = product(&mut c, "IFCWALL", e, pl, shape, ",$,.STANDARD.");
+                // a wall that carries nothing is a partition, as the data
+                // standard has it (DSS NAB003)
+                let tail = if creabim_core::masonry::is_bearing(model, wall, &masonry_rules) {
+                    ",$,.STANDARD."
+                } else {
+                    ",$,.PARTITIONING."
+                };
+                let r = product(&mut c, "IFCWALL", e, pl, shape, tail);
                 of_type(e, r);
                 wall_refs.insert(e.id, (r, pl));
                 contained.entry(Some(wall.level)).or_default().push(r);
@@ -629,7 +643,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     }
                     None => c.shape("SweptSolid", &[solid]),
                 };
-                let r = product(&mut c, "IFCSLAB", e, pl, shape, ",$,.FLOOR.");
+                let tail = match creabim_core::slab::kind_of(model, slab) {
+                    creabim_core::SlabKind::Foundation | creabim_core::SlabKind::Base => {
+                        ",$,.BASESLAB."
+                    }
+                    creabim_core::SlabKind::Floor => ",$,.FLOOR.",
+                };
+                let r = product(&mut c, "IFCSLAB", e, pl, shape, tail);
                 of_type(e, r);
                 contained.entry(Some(slab.level)).or_default().push(r);
                 if cut.is_none() || layers_mode {
@@ -727,6 +747,43 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             }
             // a void is an opening in what it cuts, written below
             ElementKind::Part(p) if p.void => {}
+            // a valve or a terminal on a pipe: its body, with the class
+            // and predefined type of its kind
+            ElementKind::Valve(v) => {
+                let Some(pipe) = v.host(model) else { continue };
+                let level = pipe.level;
+                let Some(&(_, spl)) = storeys.get(&level) else {
+                    continue;
+                };
+                let Some((mesh, _)) = creabim_geom::valves::valve_mesh(model, v) else {
+                    continue;
+                };
+                let pl = c.local_placement(Some(spl), DVec3::ZERO, None);
+                let z0 = elevation(Some(level));
+                let fs = tessellate(&mut c, &mesh, |p| p - DVec3::Z * z0);
+                let shape = c.shape("Tessellation", &[fs]);
+                let kind = v.kind_def();
+                let (class, tail) = match kind {
+                    Some(k) if crate::classes::ifc4_element_tail(k.ifc.0).is_some() => {
+                        (k.ifc.0.to_ascii_uppercase(), format!(",$,.{}.", k.ifc.1))
+                    }
+                    _ => free_mesh_entity("IfcValve"),
+                };
+                let r = product(&mut c, &class, e, pl, shape, &tail);
+                let mut props = vec![
+                    ("Kind", Prop::Label(v.kind.clone())),
+                    ("System", Prop::Label(pipe.system.clone())),
+                    ("NominalDiameter", Prop::Length(pipe.nominal_mm / 1000.0)),
+                ];
+                if let Some(k) = kind {
+                    props.push(("Description", Prop::Label(k.name.to_string())));
+                    if !k.norm.is_empty() {
+                        props.push(("Standard", Prop::Label(k.norm.to_string())));
+                    }
+                }
+                c.pset_on(&[r], "CreaBIM_Valve", &props);
+                contained.entry(Some(level)).or_default().push(r);
+            }
             k if creabim_core::members::is_member(k) => {
                 let level = creabim_core::members::level_of(k);
                 let Some(&(_, spl)) = level.and_then(|l| storeys.get(&l)) else {
@@ -842,7 +899,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         let loc = wall_axes.get(&o.host).copied().unwrap_or(0.0);
         let (pl, shape) = opening_body(&mut c, wall_pl, loc, wall, o);
         // a bare hole is the opening itself, under its own id
-        let hole = o.kind == OpeningKind::Hole;
+        // a niche too: an opening into the wall's face (RECESS)
+        let hole = matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche);
         let (guid, name) = if hole {
             (string(&e.id.ifc_guid()), e.name.clone())
         } else {
@@ -850,7 +908,15 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         };
         let opening = c.w.add(
             "IFCOPENINGELEMENT",
-            format!("{guid},$,{},$,$,{pl},{shape},$,.OPENING.", string(&name)),
+            format!(
+                "{guid},$,{},$,$,{pl},{shape},$,{}",
+                string(&name),
+                if o.is_niche() {
+                    ".RECESS."
+                } else {
+                    ".OPENING."
+                }
+            ),
         );
         let g = c.guid();
         c.w.add(
@@ -877,7 +943,11 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             c.local_placement(Some(pl), start, None)
         };
         let mut parts = Vec::new();
-        for b in creabim_geom::opening::opening_boxes(o, wall) {
+        let asm = model
+            .get(o.host)
+            .and_then(|h| creabim_core::assembly_of(model, h))
+            .map(|x| x.1);
+        for b in creabim_geom::opening::opening_boxes(o, wall, asm) {
             let size = b.hi - b.lo;
             let lo = if turned {
                 DVec3::new(width - b.hi.x, -b.hi.y, b.lo.z)
@@ -915,7 +985,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     real(o.width)
                 ),
             ),
-            OpeningKind::Hole => continue,
+            OpeningKind::Hole | OpeningKind::Niche => continue,
         };
         let fill = product(&mut c, class, e, fill_pl, fill_shape, &tail);
         of_type(e, fill);
@@ -1137,6 +1207,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             P::Footing(f) => match f.kind {
                 creabim_core::FootingKind::Strip => ("IFCFOOTINGTYPE", ",.STRIP_FOOTING."),
                 creabim_core::FootingKind::Pad => ("IFCFOOTINGTYPE", ",.PAD_FOOTING."),
+                creabim_core::FootingKind::Pile => ("IFCPILETYPE", ",.BORED."),
             },
             P::Object(_) => unreachable!("object types are written above"),
         };
@@ -1171,6 +1242,14 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             format!("{g},$,$,$,{building},{}", list(&storey_order)),
         );
     }
+    // the underfloor heating's loops, as heating surfaces (George
+    // 2026-11-30)
+    let coils = ufh::write(&mut c, model, &storeys);
+    for (level, r, _) in &coils {
+        contained.entry(Some(*level)).or_default().push(*r);
+    }
+    let coils: Vec<(Ref, Vec<creabim_core::dss::Filled>)> =
+        coils.into_iter().map(|(_, r, p)| (r, p)).collect();
     let mut keys: Vec<_> = contained.keys().copied().collect();
     keys.sort_by_key(|k| {
         k.map(|id| storeys.get(&id).map(|s| s.0 .0))
@@ -1188,6 +1267,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             format!("{g},$,$,$,{},{container}", list(items)),
         );
     }
+
+    // the services' systems and circuits, and what the calculations found
+    let systems = results::write(&mut c, model, building);
+    // the walls', slabs' and roofs' U
+    results::thermal(&mut c, model);
+    // the classes of the data standard and their values
+    dss::write(&mut c, model, building, &systems, &coils);
 
     let header = format!(
         "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');\n\
@@ -1256,13 +1342,15 @@ fn object_type(
     let mut curves = vec![];
     for s in o.plan_symbol() {
         let pts: Vec<DVec2> = match s {
-            creabim_core::objects::SymbolItem::Loop(mut p) => {
+            creabim_core::objects::SymbolItem::Loop(mut p)
+            | creabim_core::objects::SymbolItem::Net { points: mut p, .. } => {
                 if let Some(first) = p.first().copied() {
                     p.push(first);
                 }
                 p
             }
             creabim_core::objects::SymbolItem::Line(a, b) => vec![a, b],
+            creabim_core::objects::SymbolItem::Text { .. } => continue,
         };
         if pts.len() < 2 {
             continue;
@@ -1381,6 +1469,7 @@ fn object_type(
                 kind.predefined
             ),
         );
+        c.products.insert(oe.id, r);
         out.push((ob.level, r));
     }
     if !out.is_empty() {
@@ -1635,18 +1724,17 @@ fn opening_body(
 ) -> (Ref, Ref) {
     let eps = 0.05;
     let pl = c.local_placement(Some(wall_pl), DVec3::new(o.offset, -loc, o.sill), None);
+    // through the wall, or a niche's depth in from its face
+    let t = wall.thickness / 2.0;
+    let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
+    let top = if s1 >= t - 1e-9 { s1 + eps } else { s1 };
+    let bottom = if s0 <= -t + 1e-9 { s0 - eps } else { s0 };
     let pos = c.placement3d(
-        DVec3::new(o.width / 2.0, wall.thickness / 2.0 + eps, o.height / 2.0),
+        DVec3::new(o.width / 2.0, top, o.height / 2.0),
         Some(-DVec3::Y),
         Some(DVec3::X),
     );
-    let solid = c.rect_extrusion(
-        DVec2::ZERO,
-        o.width,
-        o.height,
-        pos,
-        wall.thickness + 2.0 * eps,
-    );
+    let solid = c.rect_extrusion(DVec2::ZERO, o.width, o.height, pos, top - bottom);
     (pl, c.shape("SweptSolid", &[solid]))
 }
 
@@ -1736,6 +1824,7 @@ fn spaces(
             ),
         );
         by_storey.entry(r.level).or_default().push(space);
+        c.products.insert(e.id, space);
         let outdoor = [&r.occupancy, &r.department]
             .iter()
             .any(|s| s.eq_ignore_ascii_case("outdoor"));
@@ -1903,11 +1992,14 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
                 creabim_core::RoofShape::Hip => ",$,.HIP_ROOF.",
             },
         ),
+        ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),
             creabim_core::FootingKind::Pad => ("IFCFOOTING", ",$,.PAD_FOOTING."),
+            // IFC4 IfcPile: Tag, PredefinedType, ConstructionType
+            creabim_core::FootingKind::Pile => ("IFCPILE", ",$,.BORED.,$"),
         },
         ElementKind::Pipe(p) if p.kind().is_air() => ("IFCDUCTSEGMENT", ",$,.RIGIDSEGMENT."),
         ElementKind::Pipe(_) => ("IFCPIPESEGMENT", ",$,.RIGIDSEGMENT."),

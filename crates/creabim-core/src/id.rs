@@ -11,6 +11,11 @@ impl ElementId {
     /// The id of no element, for drawing items that belong to none.
     pub const NIL: ElementId = ElementId(Uuid::nil());
 
+    /// The id of these 128 bits: a key's, stable between runs.
+    pub fn from_u128(v: u128) -> Self {
+        ElementId(Uuid::from_u128(v))
+    }
+
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }

@@ -31,6 +31,10 @@ fn wall(level: ElementId) -> Element {
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,
+            bearing: None,
+            fire_partial: false,
+            no_fire_barriers: false,
+            plinth_steps: Vec::new(),
         }),
     )
 }
@@ -39,6 +43,7 @@ fn door(host: ElementId) -> Element {
     Element::new(
         "Door",
         ElementKind::Opening(Opening {
+            niche_depth: None,
             host,
             kind: OpeningKind::Door,
             offset: 1.0,
@@ -49,6 +54,17 @@ fn door(host: ElementId) -> Element {
             frame: Default::default(),
             flip_hand: false,
             flip_facing: false,
+            no_outer_sill: false,
+            no_inner_sill: false,
+            threshold: false,
+            threshold_material: None,
+            penetration: None,
+            setback: None,
+            reveal: None,
+            division: None,
+            door: None,
+            texts: None,
+            performance: None,
         }),
     )
 }

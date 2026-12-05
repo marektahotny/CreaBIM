@@ -1,6 +1,20 @@
 use crate::{Element, ElementId, Model, ModelError, Transaction};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// What an edit brings with it that the core cannot work out itself: the
+/// app sets it once (the underfloor heating's pipes and valves laid by
+/// its design, kept in step with every edit; see `creabim_geom`). It
+/// returns the ops to add to the edit, none when nothing changes.
+pub type Settler = fn(&Model, &Transaction) -> Transaction;
+
+static SETTLER: std::sync::OnceLock<Settler> = std::sync::OnceLock::new();
+
+/// Set the [`Settler`] every edit runs last (once; later calls are
+/// ignored).
+pub fn set_settler(f: Settler) {
+    let _ = SETTLER.set(f);
+}
+
 /// Identity of one undo step's content. A new id is issued whenever a step is
 /// committed or amended, so a persistence layer can tell which steps changed
 /// since it last looked by comparing ids instead of whole transactions.
@@ -38,6 +52,12 @@ pub struct Document {
     model: Model,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// An element whose parameters new elements of its kind take (Alt+click
+    /// picks one up; see [`crate::pickup`]).
+    pickup: Option<Element>,
+    /// The renovation state elements drawn now take (see
+    /// [`Document::set_new_reno`]); none leaves them new.
+    new_reno: Option<crate::reno::Reno>,
 }
 
 impl Document {
@@ -73,7 +93,40 @@ impl Document {
             model,
             undo: undo.into_iter().map(Step::new).collect(),
             redo: redo.into_iter().map(Step::new).collect(),
+            pickup: None,
+            new_reno: None,
         })
+    }
+
+    /// Like [`Document::from_parts`], but a history that doesn't fit the
+    /// model is cut rather than refused: the model is what the project is,
+    /// the history only how it got there. The undo steps kept are the
+    /// newest ones that still unwind cleanly; the redo steps go when they
+    /// don't fit. Returns how many undo and redo steps were dropped.
+    pub fn from_parts_mended(
+        model: Model,
+        undo: Vec<Transaction>,
+        redo: Vec<Transaction>,
+    ) -> (Self, usize, usize) {
+        if let Ok(doc) = Self::from_parts(model.clone(), undo.clone(), redo.clone()) {
+            return (doc, 0, 0);
+        }
+        // how far back the newest steps unwind (a step applies all or
+        // nothing, so the scratch copy stays whole where it stops)
+        let mut scratch = model.clone();
+        let mut keep_from = undo.len();
+        while keep_from > 0 && undo[keep_from - 1].inverse().apply(&mut scratch).is_ok() {
+            keep_from -= 1;
+        }
+        let (n_undo, n_redo) = (undo.len(), redo.len());
+        let kept: Vec<Transaction> = undo.into_iter().skip(keep_from).collect();
+        if let Ok(doc) = Self::from_parts(model.clone(), kept.clone(), redo) {
+            return (doc, keep_from, 0);
+        }
+        if let Ok(doc) = Self::from_parts(model.clone(), kept, vec![]) {
+            return (doc, keep_from, n_redo);
+        }
+        (Self::from_model(model), n_undo, n_redo)
     }
 
     /// Take the document apart into what [`Document::from_parts`] accepts.
@@ -96,11 +149,49 @@ impl Document {
         &self.redo
     }
 
+    /// New elements of the kind of `template` take its parameters until
+    /// it is set to none (see [`crate::pickup`]).
+    pub fn set_pickup(&mut self, template: Option<Element>) {
+        self.pickup = template;
+    }
+
+    pub fn pickup(&self) -> Option<&Element> {
+        self.pickup.as_ref()
+    }
+
+    /// What drawing in a view of a renovation stage makes new elements: in
+    /// an existing-state or demolition view they are existing, so they
+    /// show there (a wall drawn in such a plan vanished as it was drawn,
+    /// George 2026-12-02); elsewhere they stay new.
+    pub fn set_new_reno(&mut self, view: Option<crate::reno::RenoView>) {
+        use crate::reno::{Reno, RenoView};
+        self.new_reno = match view {
+            Some(RenoView::Existing | RenoView::Demolition) => Some(Reno::Existing),
+            _ => None,
+        };
+    }
+
     pub fn commit(&mut self, tx: Transaction) -> Result<(), ModelError> {
         if tx.ops.is_empty() {
             return Ok(());
         }
         let mut tx = tx;
+        if let Some(t) = &self.pickup {
+            for op in &mut tx.ops {
+                if let crate::Op::Insert(e) = op {
+                    crate::pickup::adopt(&self.model, t, e);
+                }
+            }
+        }
+        if let Some(r) = self.new_reno {
+            for op in &mut tx.ops {
+                if let crate::Op::Insert(e) = op {
+                    if e.reno.is_none() && crate::reno::has_state(&e.kind) {
+                        e.reno = Some(r);
+                    }
+                }
+            }
+        }
         self.apply_settled(&mut tx)?;
         self.undo.push(Step::new(tx));
         self.redo.clear();
@@ -111,6 +202,19 @@ impl Document {
     /// lines, heights tied to levels; see [`crate::walls`]), added to `tx`
     /// so it all undoes as one step.
     fn apply_settled(&mut self, tx: &mut Transaction) -> Result<(), ModelError> {
+        let locked = crate::lock::before(&self.model);
+        self.apply_settled_free(tx)?;
+        // nothing moves what is locked (crate::lock): the whole edit goes
+        if let Some(id) = crate::lock::moved(&self.model, &locked) {
+            tx.inverse()
+                .apply(&mut self.model)
+                .expect("an edit just applied undoes");
+            return Err(ModelError::Locked(id));
+        }
+        Ok(())
+    }
+
+    fn apply_settled_free(&mut self, tx: &mut Transaction) -> Result<(), ModelError> {
         let kept = crate::walls::lines_kept(&self.model, tx);
         tx.apply(&mut self.model)?;
         let levels = crate::walls::touches_walls(tx);
@@ -127,10 +231,43 @@ impl Document {
                 tx.ops.extend(extra.ops);
             }
         }
+        // what came down from the map moves as one, S-JTSK with it
+        let extra = crate::mapgroup::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
+        // doors and windows stay at their height over the floor when
+        // their wall's base is sunk or raised
+        let extra = crate::walls::keep_openings(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
+        // system lintels follow their doors and windows
+        let extra = crate::masonry::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
+        // insulation and render follow the columns and beams they wrap
+        let extra = crate::wrap::settle(&self.model);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
+        // downpipes sized by their gutters follow them
+        let extra = crate::flashing::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
         // held dimensions move the other end of what moved (the padlock)
         for round in crate::holds::settle(&self.model, tx) {
             if round.apply(&mut self.model).is_ok() {
                 tx.ops.extend(round.ops);
+            }
+        }
+        // what the app keeps in step (the underfloor heating's pipes)
+        if let Some(f) = SETTLER.get() {
+            let extra = f(&self.model, tx);
+            if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+                tx.ops.extend(extra.ops);
             }
         }
         Ok(())
@@ -195,6 +332,15 @@ impl Document {
         }
         let mut tx = tx;
         self.apply_settled(&mut tx)?;
+        // what followed the edit added or removed elements (insulation
+        // round a column, a lintel over a door): a step of its own, or
+        // the merge below, which keeps only replaces, would lose them and
+        // the history would no longer fit the model
+        if !replaces(&tx) {
+            self.undo.push(Step::new(tx));
+            self.redo.clear();
+            return Ok(());
+        }
         let step = self.undo.last_mut().expect("a step to merge into");
         // what each element was before the first edit, and is now
         let mut befores: Vec<Element> = vec![];
@@ -235,6 +381,22 @@ impl Document {
         self.redo.last().map(|s| s.tx.label.as_str())
     }
 
+    /// Apply `tx` and fold it into the last undo step, as what that edit
+    /// brought with it (labels made for what it drew), so undo takes both
+    /// back at once. Without a step to fold into, or while there is
+    /// something to redo, nothing happens.
+    pub fn amend(&mut self, tx: Transaction) -> Result<(), ModelError> {
+        if tx.ops.is_empty() || self.undo.is_empty() || !self.redo.is_empty() {
+            return Ok(());
+        }
+        let mut tx = tx;
+        self.apply_settled(&mut tx)?;
+        let step = self.undo.last_mut().expect("a step to amend");
+        step.tx.ops.extend(tx.ops);
+        step.id = StepId::next();
+        Ok(())
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(step) = self.undo.pop() else {
             return false;
@@ -269,5 +431,44 @@ impl Document {
             .expect("redoing an undone transaction cannot fail");
         self.undo.push(step);
         true
+    }
+}
+
+#[cfg(test)]
+mod new_reno {
+    use super::*;
+    use crate::reno::{Reno, RenoView};
+    use crate::{ElementKind, Wall};
+    use glam::DVec2;
+
+    /// George 2026-12-02: a wall drawn in an existing-state plan was new
+    /// and so vanished from that plan as it was drawn.
+    #[test]
+    fn what_is_drawn_in_an_existing_state_view_is_existing() {
+        let mut doc = Document::from_model(crate::sample::sample_house());
+        let lvl = doc.model().levels().next().unwrap().0.id;
+        let wall = |x: f64| {
+            Element::new(
+                "Wall",
+                ElementKind::Wall(Wall::new(
+                    lvl,
+                    DVec2::new(x, 0.0),
+                    DVec2::new(x, 3.0),
+                    0.3,
+                    3.0,
+                )),
+            )
+        };
+        let insert = |e: Element| Transaction::new("draw").insert(e);
+        doc.set_new_reno(Some(RenoView::Existing));
+        let a = wall(0.0);
+        let a_id = a.id;
+        doc.commit(insert(a)).unwrap();
+        assert_eq!(doc.model().get(a_id).unwrap().reno, Some(Reno::Existing));
+        doc.set_new_reno(Some(RenoView::New));
+        let b = wall(2.0);
+        let b_id = b.id;
+        doc.commit(insert(b)).unwrap();
+        assert_eq!(doc.model().get(b_id).unwrap().reno, None);
     }
 }

@@ -107,3 +107,63 @@ fn a_tag_on_the_roof_shows_in_a_section() {
         .iter()
         .any(|i| matches!(i, PlanItem::Tag { id: t, .. } if *t == id)));
 }
+
+#[test]
+fn a_radiator_reads_its_kind_size_and_valves() {
+    use creabim_core::catalogue::towels::TowelRail;
+    use creabim_core::mep::{Pipe, Valve};
+    let mut doc = Document::from_model(sample::sample_house());
+    let level = doc.model().levels().next().unwrap().0.id;
+    let rail = TowelRail {
+        height: 1220,
+        length: 500,
+    };
+    let (tx, type_id) = objects::add_to_model(doc.model(), &rail.object());
+    doc.commit(tx).unwrap();
+    let r = objects::instance(type_id, "Rebrík", level, glam::DVec2::new(2.0, 2.0), 0.0);
+    let rid = r.id;
+    let pipe = |x: f64| {
+        Element::new(
+            "UK",
+            ElementKind::Pipe(Pipe {
+                level,
+                system: "UKP".into(),
+                start: glam::DVec3::new(x, 1.0, 0.1),
+                end: glam::DVec3::new(x, 2.0, 0.1),
+                pipe_type: "HERZ".into(),
+                nominal_mm: 16.0,
+                outer_mm: 16.0,
+                inner_mm: 12.0,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: false,
+                mark: None,
+                marks: Vec::new(),
+            }),
+        )
+    };
+    let (a, b) = (pipe(1.8), pipe(2.2));
+    let mut trv = Valve::new(a.id, 0.9, "termostaticky");
+    trv.preset = Some("1".into());
+    let mut rv = Valve::new(b.id, 0.9, "spiatocka");
+    rv.preset = Some("10".into());
+    let tx = Transaction::new("rad")
+        .insert(r)
+        .insert(a)
+        .insert(b)
+        .insert(Element::new("TRV", ElementKind::Valve(trv)))
+        .insert(Element::new("RV", ElementKind::Valve(rv)));
+    doc.commit(tx).unwrap();
+    let (text, _) = tag_text(doc.model(), rid);
+    // the office's sample (George 2026-11-29): the type code, then each
+    // valve's type/DN/presetting, wide open written without one, the
+    // valves side by side (George 2026-11-30)
+    assert_eq!(text, "KLCM/122/50\nTS-90-V/10/1,0  RL-5/10", "{text}");
+    // the legend explains them
+    let legend = creabim_geom::serviceslegend::equipment(doc.model(), None);
+    assert!(legend.iter().any(|r| r.0 == "KLCM/122/50"), "{legend:?}");
+    assert!(legend
+        .iter()
+        .any(|r| r.1.contains("šírka vykurovacieho telesa (cm)")));
+    assert!(legend.iter().any(|r| r.0.starts_with("TS-90-V/10")));
+}

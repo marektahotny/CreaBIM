@@ -18,6 +18,7 @@ pub fn medium(kind: SystemKind) -> Medium {
         SystemKind::MedGas => Medium::Medplyn,
         SystemKind::Flue => Medium::Dym,
         SystemKind::AirSupply | SystemKind::AirExhaust => Medium::Vzt,
+        SystemKind::Refrigerant => Medium::Chladivo,
         SystemKind::Other => Medium::Voda,
     }
 }
@@ -167,7 +168,7 @@ pub fn valve_fields(
                 egui::DragValue::new(&mut c).range(0.0..=1.0).speed(0.05),
             )
             .on_hover_text(crate::i18n::tr(
-                "0 takes it from the roof's pitch: 1.0 over 5 %, else 0.8",
+                "0 takes the roof's 1.0; a roof with a permeable top over 100 mm: type 0.5",
             ))
             .changed()
         });
@@ -195,6 +196,323 @@ pub fn valve_fields(
             v.flow_m3h = (q > 0.0).then_some(q);
             label = "Air flow";
         }
+        // a ceiling diffuser or valve: its duct goes up or down to the
+        // ceiling's underside and follows it (George 2026-11-25)
+        let mut under = v.under_ceiling;
+        let changed = crate::props::row(ui, "Under the ceiling", |ui| {
+            ui.checkbox(&mut under, "")
+                .on_hover_text(crate::i18n::tr(
+                    "The terminal sits at the underside of the ceiling over it (the suspended ceiling, else the slab) and follows it; its duct rises or drops to it, the run keeps its own height",
+                ))
+                .changed()
+        });
+        if changed {
+            v.under_ceiling = under;
+            label = "Under the ceiling";
+        }
+    }
+    // a circulation pump: the maker's pump, and the way it pumps
+    // (George 2026-12-04)
+    if v.kind == "cerpadlo" {
+        use creabim_services::circpump;
+        let tr = crate::i18n::tr;
+        let shown = v
+            .product
+            .as_deref()
+            .and_then(circpump::by_id)
+            .map_or(tr("Generic"), |p| p.full_name());
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(v.product.is_none(), tr("Generic"))
+                    .clicked()
+                    && v.product.is_some()
+                {
+                    v.product = None;
+                    label = "Product";
+                }
+                let duty = if matches!(
+                    pipe.kind(),
+                    creabim_core::mep::SystemKind::HeatingSupply
+                        | creabim_core::mep::SystemKind::HeatingReturn
+                ) {
+                    circpump::Duty::Heating
+                } else {
+                    circpump::Duty::HotWater
+                };
+                for p in circpump::PUMPS.iter().filter(|p| p.duty == duty) {
+                    let on = v.product.as_deref() == Some(p.id);
+                    let fits = match (v.flow_m3h, v.head_m) {
+                        (Some(q), Some(h)) if !p.fits(q, h) => " ✘",
+                        _ => "",
+                    };
+                    if ui
+                        .selectable_label(on, format!("{}{fits}", p.full_name()))
+                        .on_hover_text(format!("{} · {} · {}", p.article, p.connection, p.about))
+                        .clicked()
+                        && !on
+                    {
+                        v.product = Some(p.id.to_string());
+                        label = "Product";
+                    }
+                }
+            });
+        if let (Some(q), Some(h)) = (v.flow_m3h, v.head_m) {
+            crate::props::row(ui, "Duty point", |ui| {
+                ui.label(format!(
+                    "Q = {} l/h, H = {} m",
+                    crate::i18n::num(q * 1000.0, 0),
+                    crate::i18n::num(h, 2)
+                ))
+            });
+        }
+        let mut back = v.flow_back;
+        let changed = crate::props::row(ui, "Reverse the flow", |ui| {
+            ui.checkbox(&mut back, "").changed()
+        });
+        if changed {
+            v.flow_back = back;
+            label = "Reverse the flow";
+        }
+    }
+    if matches!(v.kind.as_str(), "ventilator" | "vyustO" | "vyfukVzt") {
+        use creabim_services::extractfans as xf;
+        let tr = crate::i18n::tr;
+        let list: Vec<(&str, String, &str)> = if v.kind == "ventilator" {
+            xf::FANS
+                .iter()
+                .map(|f| (f.id, format!("{} {}", f.maker, f.name), f.about))
+                .collect()
+        } else {
+            let of = if v.kind == "vyustO" {
+                xf::VALVES
+            } else {
+                xf::OUTLETS
+            };
+            // a product sold in sizes listed once, its size picked below
+            // (George 2026-11-25)
+            let mut seen: Vec<(&str, &str)> = vec![];
+            of.iter()
+                .filter(|a| {
+                    let key = (a.maker, a.name);
+                    let first = !seen.contains(&key);
+                    seen.push(key);
+                    first
+                })
+                .map(|a| (a.id, format!("{} {}", a.maker, a.name), a.about))
+                .collect()
+        };
+        let chosen = v.product.as_deref().and_then(xf::valve);
+        let family = |id: &str| {
+            xf::valve(id).map(|a| (a.maker, a.name)) == chosen.map(|c| (c.maker, c.name))
+        };
+        let shown = list
+            .iter()
+            .find(|x| Some(x.0) == v.product.as_deref() || (chosen.is_some() && family(x.0)))
+            .map_or(tr("Generic"), |x| x.1.clone());
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(v.product.is_none(), tr("Generic"))
+                    .clicked()
+                    && v.product.is_some()
+                {
+                    v.product = None;
+                    v.preset = None;
+                    label = "Product";
+                }
+                for (id, name, about) in &list {
+                    let on = v.product.as_deref() == Some(*id)
+                        || (v.kind != "ventilator" && chosen.is_some() && family(id));
+                    if ui
+                        .selectable_label(on, name)
+                        .on_hover_text(*about)
+                        .clicked()
+                        && !on
+                    {
+                        v.product = Some(id.to_string());
+                        v.preset = None;
+                        label = "Product";
+                    }
+                }
+            });
+        // the size of a product sold in several
+        if let Some(a) = chosen.filter(|a| v.kind != "ventilator" && a.sizes().len() > 1) {
+            crate::app::helpui::combo(ui, "Size")
+                .selected_text(format!("Ø{:.0}", a.dn))
+                .width(width)
+                .show_ui(ui, |ui| {
+                    for s in a.sizes() {
+                        let on = s.id == a.id;
+                        if ui
+                            .selectable_label(on, format!("Ø{:.0}", s.dn))
+                            .on_hover_text(s.about)
+                            .clicked()
+                            && !on
+                        {
+                            v.product = Some(s.id.to_string());
+                            label = "Product";
+                        }
+                    }
+                });
+        }
+        if let Some(f) = v
+            .product
+            .as_deref()
+            .and_then(xf::fan)
+            .filter(|f| f.speeds.len() > 1)
+        {
+            let now = f.speed(v.preset.as_deref()).name;
+            crate::app::helpui::combo(ui, "Speed")
+                .selected_text(now)
+                .width(width)
+                .show_ui(ui, |ui| {
+                    for sp in f.speeds {
+                        let text = format!("{} ({} m³/h, {} W)", sp.name, sp.q_free, sp.watts);
+                        if ui.selectable_label(now == sp.name, text).clicked() && now != sp.name {
+                            v.preset = Some(sp.name.to_string());
+                            label = "Speed";
+                        }
+                    }
+                });
+        }
+    }
+    let products: Vec<&creabim_services::herzvalves::HerzValve> =
+        creabim_services::herzvalves::HERZ_VALVES
+            .iter()
+            .filter(|h| h.kind == v.kind)
+            .collect();
+    if !products.is_empty() {
+        use creabim_services::herzvalves;
+        let tr = crate::i18n::tr;
+        let dn = herzvalves::dn_for(pipe.outer_mm, pipe.inner_mm);
+        let shown = match v.product.as_deref() {
+            None => tr("HERZ default on HERZ pipes"),
+            Some("") => tr("Generic valve"),
+            Some(id) => herzvalves::by_id(id).map_or(id.to_string(), |h| h.name.to_string()),
+        };
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                let mut set = |ui: &mut egui::Ui, p: Option<String>, text: String| {
+                    if ui.selectable_label(v.product == p, text).clicked() && v.product != p {
+                        v.product = p;
+                        v.preset = None;
+                        label = "Product";
+                    }
+                };
+                set(ui, None, tr("HERZ default on HERZ pipes"));
+                set(ui, Some(String::new()), tr("Generic valve"));
+                for h in &products {
+                    let z = h.size_for(dn);
+                    set(
+                        ui,
+                        Some(h.id.to_string()),
+                        format!("{} DN {} ({})", h.name, z.dn, z.code),
+                    );
+                }
+            });
+        let chosen = match v.product.as_deref() {
+            Some("") => None,
+            Some(id) => herzvalves::by_id(id),
+            None => products.first().copied().filter(|_| {
+                creabim_services::pipe_types::by_id(&pipe.pipe_type)
+                    .and_then(|t| t.manufacturer.as_deref())
+                    .is_some_and(|m| m.starts_with("HERZ"))
+            }),
+        };
+        let chosen = match (v.product.as_deref(), chosen) {
+            (None, Some(_)) => {
+                let medium = match pipe.kind() {
+                    creabim_core::mep::SystemKind::CoolingSupply
+                    | creabim_core::mep::SystemKind::CoolingReturn => "chlad",
+                    creabim_core::mep::SystemKind::HeatingSupply
+                    | creabim_core::mep::SystemKind::HeatingReturn => "ukur",
+                    _ => "voda",
+                };
+                herzvalves::default_for(&v.kind, medium, dn)
+            }
+            (_, c) => c,
+        };
+        if let Some(h) = chosen {
+            let z = h.size_for(dn);
+            let pre = h.presets_of(z);
+            if !pre.is_empty() {
+                let now = v.preset.clone().unwrap_or_default();
+                crate::app::helpui::combo(ui, "Presetting")
+                    .selected_text(if now.is_empty() {
+                        tr("wide open")
+                    } else {
+                        now.clone()
+                    })
+                    .width(width)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(now.is_empty(), tr("wide open"))
+                            .clicked()
+                            && !now.is_empty()
+                        {
+                            v.preset = None;
+                            label = "Presetting";
+                        }
+                        for (p, kv) in pre {
+                            let text = format!("{p} (kv {})", crate::i18n::num(*kv, 3));
+                            if ui.selectable_label(now == *p, text).clicked() && now != *p {
+                                v.preset = Some(p.to_string());
+                                label = "Presetting";
+                            }
+                        }
+                    });
+            } else if z.kvs > 0.0 {
+                crate::props::row(ui, "kvs", |ui| {
+                    ui.label(format!("{} m³/h", crate::i18n::num(z.kvs, 2)))
+                });
+            }
+        }
+    }
+    if v.kind == "spotrebic" {
+        let mut q = v.power_kw.unwrap_or(0.0);
+        let changed = crate::props::row(ui, "Heat input", |ui| {
+            crate::props::fill(
+                ui,
+                egui::DragValue::new(&mut q)
+                    .range(0.0..=2000.0)
+                    .speed(0.5)
+                    .suffix(" kW"),
+            )
+            .on_hover_text(crate::i18n::tr(
+                "0 takes it from the appliance's name: a boiler 25 kW, a cooker 8 kW...",
+            ))
+            .changed()
+        });
+        if changed {
+            v.power_kw = (q > 0.0).then_some(q);
+            label = "Heat input";
+        }
+        const CATS: [&str; 5] = [
+            "by its name",
+            "Cooking (k1)",
+            "Water heater, local heater (whole)",
+            "Heating boiler (k3)",
+            "Industrial (whole)",
+        ];
+        let now = v.gas_cat.unwrap_or(0).min(4) as usize;
+        crate::app::helpui::combo(ui, "Diversity category")
+            .selected_text(crate::i18n::tr(CATS[now]))
+            .width(width)
+            .show_ui(ui, |ui| {
+                for (i, c) in CATS.iter().enumerate() {
+                    if ui.selectable_label(now == i, crate::i18n::tr(c)).clicked() && now != i {
+                        v.gas_cat = (i > 0).then_some(i as u8);
+                        label = "Diversity category";
+                    }
+                }
+            });
     }
     if v.kind == "hydrant" {
         let now = v.hydrant_def();
@@ -265,7 +583,7 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
         .show_ui(ui, |ui| {
             for t in &types {
                 let r = ui.selectable_label(p.pipe_type == t.id, crate::i18n::tw(t.name.clone()));
-                let r = r.on_hover_text(format!("{}\n{}", t.joint, t.standards));
+                let r = r.on_hover_text(crate::i18n::tr(&format!("{}\n{}", t.joint, t.standards)));
                 if r.clicked() && p.pipe_type != t.id {
                     set_type(p, t);
                     label = "Pipe type";
@@ -296,32 +614,90 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
             }
         }
     }
-    let mut ins = p.insulation_mm / 1000.0;
-    if num(ui, "Insulation", &mut ins, 0.0, 0.2) {
-        p.insulation_mm = (ins * 1000.0).round();
-        label = "Pipe insulation";
+    // insulation: its system's (for the schedule), or a thickness picked
+    if p.height_mm.is_none() {
+        let auto = creabim_core::mep::default_insulation_mm(
+            p.kind(),
+            &p.pipe_type,
+            p.outer_mm,
+            p.inner_mm,
+        );
+        let mm = |v: f64| {
+            if v > 0.0 {
+                format!("{v:.0} mm")
+            } else {
+                crate::i18n::tr("none")
+            }
+        };
+        let shown = if p.insulation_is_auto() {
+            format!("{} ({})", crate::i18n::tr("by its system"), mm(auto))
+        } else {
+            mm(p.insulation_mm)
+        };
+        // one row, its label at the left (George 2026-12-03 saw the
+        // combo's key "pipe.insulation" written beside it)
+        crate::app::helpui::combo(ui, "Insulation")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(
+                        p.insulation_is_auto(),
+                        format!("{} ({})", crate::i18n::tr("by its system"), mm(auto)),
+                    )
+                    .on_hover_text(crate::i18n::tr("Hot water, circulation and heating: heat insulation; cold water and cooling: against condensation; drainage, gas and underfloor heating: none. Counted in the fittings schedule."))
+                    .clicked()
+                {
+                    p.insulation_mm = 0.0;
+                    p.insulation_set = false;
+                    label = "Pipe insulation";
+                }
+                for v in creabim_core::mep::INSULATION_CHOICES {
+                    let on = !p.insulation_is_auto() && p.insulation_mm == v;
+                    if ui.selectable_label(on, mm(v)).clicked() {
+                        p.insulation_mm = v;
+                        p.insulation_set = true;
+                        label = "Pipe insulation";
+                    }
+                }
+            });
+    } else {
+        let mut ins = p.insulation_mm / 1000.0;
+        if num(ui, "Insulation", &mut ins, 0.0, 0.2) {
+            p.insulation_mm = (ins * 1000.0).round();
+            p.insulation_set = true;
+            label = "Pipe insulation";
+        }
     }
     if num(ui, "Start height", &mut p.start.z, -20.0, 50.0)
         | num(ui, "End height", &mut p.end.z, -20.0, 50.0)
     {
         label = "Pipe height";
     }
-    if p.kind().is_gravity() {
-        ui.label(
-            egui::RichText::new(format!(
-                "{}: {} %",
-                crate::i18n::tr("Fall"),
-                crate::i18n::num(p.fall_pct(), 1)
-            ))
-            .weak(),
-        );
+    // a drain's fall in per cent: typed, its end drops or rises to it
+    let run = p.start.truncate().distance(p.end.truncate());
+    if p.kind().is_gravity() && run > 1e-6 {
+        let mut pct = (p.fall_pct() * 100.0).round() / 100.0;
+        crate::props::row(ui, "Slope", |ui| {
+            if ui
+                .add(
+                    egui::DragValue::new(&mut pct)
+                        .speed(0.1)
+                        .range(-100.0..=100.0)
+                        .suffix(" %"),
+                )
+                .changed()
+            {
+                p.end.z = p.start.z - run * pct / 100.0;
+                label = "Pipe slope";
+            }
+        });
     }
     ui.label(
-        egui::RichText::new(format!(
+        egui::RichText::new(crate::i18n::tr(&format!(
             "{}: {:.2} m",
             crate::i18n::tr("Length"),
             p.length()
-        ))
+        )))
         .weak(),
     );
     label
@@ -344,6 +720,9 @@ mod tests {
             inner_mm: 16.0,
             height_mm: None,
             insulation_mm: 0.0,
+            insulation_set: false,
+            mark: None,
+            marks: Vec::new(),
         }
     }
 
@@ -368,6 +747,52 @@ mod tests {
     }
 }
 
+/// Which point of a vertical pipe (a riser, a drop) a click on it in
+/// plan takes, where both its ends fall on one point (George 2026-11-30).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RiserPick {
+    /// At the height the run is at (or the bar's, starting): a tee there
+    /// when it lies within the riser, else its nearer end.
+    #[default]
+    Auto,
+    /// Its bottom end: on into the floor from there.
+    Bottom,
+    /// Its top end.
+    Top,
+}
+
+impl RiserPick {
+    pub const ALL: [RiserPick; 3] = [RiserPick::Auto, RiserPick::Bottom, RiserPick::Top];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            RiserPick::Auto => "auto",
+            RiserPick::Bottom => "bottom",
+            RiserPick::Top => "top",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RiserPick::Auto => "At the run's height",
+            RiserPick::Bottom => "Bottom end",
+            RiserPick::Top => "Top end",
+        }
+    }
+
+    /// The point of a riser from `lo` to `hi` (heights) this takes for a
+    /// run at `z`, and whether it is in the riser's middle (a tee).
+    pub fn height(self, lo: f64, hi: f64, z: f64) -> (f64, bool) {
+        match self {
+            RiserPick::Bottom => (lo, false),
+            RiserPick::Top => (hi, false),
+            RiserPick::Auto if z > lo + 0.01 && z < hi - 0.01 => (z, true),
+            RiserPick::Auto if (z - lo).abs() <= (z - hi).abs() => (lo, false),
+            RiserPick::Auto => (hi, false),
+        }
+    }
+}
+
 /// What the Pipe tool draws next, set in its bar.
 #[derive(Clone, Debug)]
 pub struct PipeDraft {
@@ -383,6 +808,26 @@ pub struct PipeDraft {
     /// The height was changed while a run is being drawn: the next click
     /// first rises or drops to it where the run is.
     pub height_set: bool,
+    /// A duct's run started on nothing begins at an air terminal under
+    /// the ceiling there: the run rises or drops from it to the height
+    /// set (George 2026-11-25).
+    pub terminal_start: bool,
+    /// Where the run being drawn began at such a terminal.
+    pub terminal_at: Option<DVec2>,
+    /// How much a drain falls along its run, per cent; nothing for the
+    /// systems under pressure.
+    pub slope_pct: f64,
+    /// Which point of a riser a click on it takes.
+    pub riser_pick: RiserPick,
+    /// Draw new pipes, or offset or join ones drawn.
+    pub mode: crate::pipeedit::PipeMode,
+    /// The pipe and point of the first click of an offset or a join.
+    pub edit_first: Option<(ElementId, DVec3)>,
+    /// A drain run drawn against the flow: begun on a stack or a drain
+    /// already drawn (a tee in it, or its upper end), it climbs by its
+    /// slope towards the fixture it goes to (George 2026-12-04: stacks
+    /// first, then the fixtures joined to them one by one).
+    pub upstream: bool,
 }
 
 impl Default for PipeDraft {
@@ -401,7 +846,23 @@ impl PipeDraft {
             height: s.height,
             last_z: None,
             height_set: false,
+            terminal_start: true,
+            terminal_at: None,
+            slope_pct: s.slope_pct,
+            riser_pick: RiserPick::Auto,
+            mode: Default::default(),
+            edit_first: None,
+            upstream: false,
         }
+    }
+
+    /// Does the system run by gravity, so its pipes are drawn falling?
+    pub fn is_air(&self) -> bool {
+        matches!(self.kind(), SystemKind::AirSupply | SystemKind::AirExhaust)
+    }
+
+    pub fn falls(&self) -> bool {
+        self.system_def().is_some_and(|s| s.slope_pct > 0.0)
     }
 
     pub fn system_def(&self) -> Option<&'static creabim_core::mep::SystemDef> {
@@ -454,7 +915,9 @@ impl PipeDraft {
     /// drain falling by its system's slope from where the run is.
     pub fn pipe(&self, level: ElementId, a: DVec2, b: DVec2) -> Pipe {
         let z0 = self.z_next();
-        let fall = self.system_def().map_or(0.0, |s| s.slope_pct) / 100.0;
+        let fall = if self.falls() { self.slope_pct } else { 0.0 } / 100.0;
+        // against the flow it climbs to the fixture: it falls the other way
+        let fall = if self.upstream { -fall } else { fall };
         let z1 = z0 - fall * a.distance(b);
         let mut p = Pipe {
             level,
@@ -467,6 +930,9 @@ impl PipeDraft {
             inner_mm: self.nominal_mm,
             height_mm: None,
             insulation_mm: 0.0,
+            insulation_set: false,
+            mark: None,
+            marks: Vec::new(),
         };
         if let Some(t) = self.pipe_type() {
             set_size(&mut p, t, self.nominal_mm);
@@ -481,20 +947,67 @@ use glam::{DVec2, DVec3};
 /// How near a click must be to a fixture's connector to join it, m.
 const CONNECTOR_REACH: f64 = 0.05;
 
-/// The fixture connector on `level` nearest `p`, within reach.
+/// The fixture connector on `level` a click at `p` joins: one of the
+/// `system` the tool draws within reach first, then that system's on the
+/// object clicked anywhere on (a click on a basin with cold water set
+/// takes its cold water, at its height, George 2026-11-23), then any
+/// other within reach.
 pub fn connector_at(
     model: &creabim_core::Model,
     level: ElementId,
     p: DVec2,
+    system: Option<&str>,
 ) -> Option<creabim_core::fixture::Connector> {
-    model
-        .iter()
-        .filter(|e| matches!(&e.kind, ElementKind::Object(o) if o.level == level))
-        .flat_map(|e| creabim_core::fixture::connectors(model, e))
-        .map(|c| (c.at.truncate().distance(p), c))
-        .filter(|(d, _)| *d <= CONNECTOR_REACH)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c)
+    let mut best: Option<(f64, creabim_core::fixture::Connector)> = None;
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        if o.level != level {
+            continue;
+        }
+        let conns = creabim_core::fixture::connectors(model, e);
+        if conns.is_empty() {
+            continue;
+        }
+        // on the object: inside its outline in plan
+        let on = creabim_core::objects::type_of(model, e).is_some_and(|t| {
+            let (lo, hi) = t.bounds();
+            let d = p - o.position;
+            let (s, c) = (-o.rotation.to_radians()).sin_cos();
+            let q = DVec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
+            q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y
+        });
+        for c in conns {
+            let d = c.at.truncate().distance(p);
+            let fits = system.is_none_or(|s| c.kind.code() == s);
+            let key = match (d <= CONNECTOR_REACH, fits, on) {
+                (true, true, _) => d,
+                (false, true, true) if system.is_some() => 1.0 + d,
+                (true, false, _) => 2.0 + d,
+                _ => continue,
+            };
+            if best.as_ref().is_none_or(|b| key < b.0) {
+                best = Some((key, c));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Does an air terminal sit at the duct end `at` (heights above its
+/// level)?
+fn terminal_end(model: &creabim_core::Model, at: DVec3) -> bool {
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Valve(v) if v.is_air_terminal() => match model.get(v.pipe).map(|x| &x.kind) {
+            Some(ElementKind::Pipe(p)) => {
+                let end = if v.t < 0.5 { p.start } else { p.end };
+                end.distance(at) < 0.01
+            }
+            _ => false,
+        },
+        _ => false,
+    })
 }
 
 /// How near a click must be to a pipe's end or axis to join it, m.
@@ -514,6 +1027,7 @@ pub struct PipeNode {
 /// reach first, else the nearest point of an axis. Of ends one over the
 /// other (a riser's) the one nearest the height `z`. Only pipes of
 /// `system`, where one is given.
+#[cfg(test)]
 pub fn pipe_node_at(
     model: &creabim_core::Model,
     level: ElementId,
@@ -521,12 +1035,59 @@ pub fn pipe_node_at(
     z: f64,
     system: Option<&str>,
 ) -> Option<PipeNode> {
+    pipe_node_picking(model, level, p, z, system, RiserPick::Auto)
+}
+
+/// [`pipe_node_at`], a vertical pipe within reach taking the point `pick`
+/// says: in plan both its ends and every point between are one point,
+/// so the riser itself goes first there, at the height picked (a tee in
+/// its middle, its bottom to go on into the floor), before the ends of
+/// the pipes joined to it (George 2026-11-30).
+pub fn pipe_node_picking(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    z: f64,
+    system: Option<&str>,
+    pick: RiserPick,
+) -> Option<PipeNode> {
+    // the riser's stack, its pieces one over another taken as one
+    let riser = stack_at(model, level, p, system).map(|st| {
+        let (h, _) = pick.height(st.lo, st.hi, z);
+        // within 2 cm of the stack's end: at the end (its bend takes the
+        // tee), not a sliver of riser below it (George 2026-12-02: his
+        // circulation at −0,08 by a hot water riser bent at −0,09)
+        let h = if (h - st.lo).abs() < 0.02 {
+            st.lo
+        } else if (st.hi - h).abs() < 0.02 {
+            st.hi
+        } else {
+            h
+        };
+        let piece = st
+            .pieces
+            .iter()
+            .find(|q| h >= q.start.z.min(q.end.z) - 1e-6 && h <= q.start.z.max(q.end.z) + 1e-6)
+            .unwrap_or(&st.pieces[0]);
+        (
+            st.at.distance(p),
+            PipeNode {
+                at: st.at.extend(h),
+                system: piece.system.clone(),
+                pipe_type: piece.pipe_type.clone(),
+                nominal_mm: piece.nominal_mm,
+            },
+        )
+    });
     let mut best: Option<(bool, f64, PipeNode)> = None;
     for e in model.iter() {
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
-        if q.level != level || system.is_some_and(|s| s != q.system) {
+        // the underfloor heating's own pipes are laid by its design:
+        // nothing joins onto them
+        if q.level != level || system.is_some_and(|s| s != q.system) || creabim_core::mep::is_ufh(e)
+        {
             continue;
         }
         let node = |at: DVec3| PipeNode {
@@ -535,6 +1096,10 @@ pub fn pipe_node_at(
             pipe_type: q.pipe_type.clone(),
             nominal_mm: q.nominal_mm,
         };
+        let (a, b) = (q.start.truncate(), q.end.truncate());
+        if a.distance(b) < 1e-6 {
+            continue;
+        }
         let mut offer = |end: bool, d: f64, at: DVec3| {
             if d > PIPE_REACH {
                 return;
@@ -548,23 +1113,358 @@ pub fn pipe_node_at(
         for at in [q.start, q.end] {
             offer(true, at.truncate().distance(p), at);
         }
-        let (a, b) = (q.start.truncate(), q.end.truncate());
         let run = b - a;
         let len2 = run.length_squared();
-        if len2 < 1e-9 {
-            // a riser: the height asked for, within it
-            let (lo, hi) = (q.start.z.min(q.end.z), q.start.z.max(q.end.z));
-            offer(false, a.distance(p), a.extend(z.clamp(lo, hi)));
-            continue;
-        }
         let t = ((p - a).dot(run) / len2).clamp(0.0, 1.0);
         let on = q.start + (q.end - q.start) * t;
         offer(false, on.truncate().distance(p), on);
     }
-    best.map(|b| b.2)
+    // the riser, unless another pipe's point is plainly nearer in plan
+    match (riser, best) {
+        (Some(r), Some(b)) if b.1 < r.0 - 0.01 => Some(b.2),
+        (Some(r), _) => Some(r.1),
+        (None, b) => b.map(|b| b.2),
+    }
 }
 
-fn insert(tx: Transaction, pipe: Pipe) -> (Transaction, ElementId) {
+/// The pipe a run started at `p` goes on from: one of the system set,
+/// else (the circulation) one of the system it joins, where it starts
+/// with a tee. Never one of another system: the run keeps the system in
+/// the bar. A water run begun by a heating pipe turned into heating
+/// (George 2026-11-30), a sewer stack begun by a water riser into water
+/// (George 2026-12-04: "pri kreslení kanalizácie nemôže prepnúť na
+/// vodu").
+fn start_node(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> Option<PipeNode> {
+    pipe_node_picking(
+        model,
+        level,
+        p,
+        draft.height,
+        Some(&draft.system),
+        draft.riser_pick,
+    )
+    .or_else(|| {
+        joins_onto(&draft.system).and_then(|o| {
+            pipe_node_picking(model, level, p, draft.height, Some(o), draft.riser_pick)
+        })
+    })
+}
+
+/// May a run of `system` meet a pipe of `other` at a fitting: its own,
+/// or the one it joins (the circulation the hot water)?
+pub fn may_join(system: &str, other: &str) -> bool {
+    system == other || joins_onto(system) == Some(other) || joins_onto(other) == Some(system)
+}
+
+/// The system a run of `system` may also end on, besides its own: the
+/// circulation (C) ends on the hot water (TV) it keeps hot, with a tee
+/// there (George 2026-12-01: his circulation stopped by the hot water,
+/// not joined to it).
+pub fn joins_onto(system: &str) -> Option<&'static str> {
+    match system {
+        "C" => Some("TV"),
+        _ => None,
+    }
+}
+
+/// The pipe a run from `a` ends on: one of its own system, or one it may
+/// join (the circulation the hot water), the nearer to the click; never
+/// the point the run comes from (George 2026-12-02: a circulation run
+/// from its old end to the hot water 10 cm away took that end, not the
+/// hot water, and stayed open).
+fn end_node(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    a: DVec2,
+    draft: &PipeDraft,
+) -> Option<PipeNode> {
+    // the height the pipe arrives at: a drain's after its fall, so the
+    // tee on a stack is where the branch reaches it, not a sliver of
+    // pipe up or down at the stack (George 2026-12-04)
+    let arrive = |q: DVec2| draft.pipe(level, a, q).end.z;
+    let z = arrive(p);
+    let z = pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick)
+        .map_or(z, |n| arrive(n.at.truncate()));
+    let away = |n: &PipeNode| n.at.truncate().distance(a) > 0.01;
+    let own =
+        pipe_node_picking(model, level, p, z, Some(&draft.system), draft.riser_pick).filter(away);
+    let other = joins_onto(&draft.system)
+        .and_then(|o| pipe_node_picking(model, level, p, z, Some(o), draft.riser_pick))
+        .filter(away);
+    match (own, other) {
+        (Some(x), Some(y)) => {
+            if y.at.truncate().distance(p) <= x.at.truncate().distance(p) {
+                Some(y)
+            } else {
+                Some(x)
+            }
+        }
+        (x, y) => x.or(y),
+    }
+}
+
+/// Where a drain run begun at `at` on a drain of `system` already drawn
+/// goes: against the flow (true) from a tee in a pipe or a stack, or from
+/// the upper end of a pipe, to a fixture higher up; with it (false) on
+/// from the lower end of a pipe, a stack's foot or a branch's end left
+/// open, falling on to the sewer.
+fn drain_goes_up(model: &creabim_core::Model, level: ElementId, at: DVec3, system: &str) -> bool {
+    let mut at_end = false;
+    for e in model.iter() {
+        let ElementKind::Pipe(q) = &e.kind else {
+            continue;
+        };
+        if q.level != level || q.system != system || creabim_core::mep::is_ufh(e) {
+            continue;
+        }
+        for (end, other) in [(q.start, q.end), (q.end, q.start)] {
+            if end.distance(at) < 0.003 {
+                at_end = true;
+                // the pipe leaves this point level or falling: the point is
+                // upstream of it, the run feeds it from higher up
+                if other.z <= end.z + 1e-4 {
+                    return true;
+                }
+            }
+        }
+    }
+    !at_end
+}
+
+/// Does `at` lie inside a pipe of `system` (not at one of its ends), so a
+/// run begun there tees into it?
+fn split_point(model: &creabim_core::Model, level: ElementId, at: DVec3, system: &str) -> bool {
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Pipe(q) if q.level == level && q.system == system => {
+            let run = q.end - q.start;
+            let len2 = run.length_squared();
+            if len2 < 1e-9 {
+                return false;
+            }
+            let s = (at - q.start).dot(run) / len2;
+            let len = len2.sqrt();
+            s * len > 0.01 && (1.0 - s) * len > 0.01 && (q.start + run * s).distance(at) <= 0.003
+        }
+        _ => false,
+    })
+}
+
+/// Is a riser's end picked in the bar (not "at the run's height") and a
+/// riser under the click? Then the riser is taken, not a fixture's
+/// connection at its top.
+fn picked_riser(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> bool {
+    draft.riser_pick != RiserPick::Auto && stack_at(model, level, p, None).is_some()
+}
+
+/// The vertical pipes standing on one point in plan, one over another.
+pub struct Stack<'a> {
+    pub at: DVec2,
+    pub lo: f64,
+    pub hi: f64,
+    pub pieces: Vec<&'a Pipe>,
+}
+
+/// The vertical pipes of `level` nearest `p` in plan within reach (of
+/// `system`, where one is given), as one stack from its lowest end to
+/// its highest.
+pub fn stack_at<'a>(
+    model: &'a creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    system: Option<&str>,
+) -> Option<Stack<'a>> {
+    let upright: Vec<&Pipe> = model
+        .iter()
+        .filter(|e| !creabim_core::mep::is_ufh(e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(q)
+                if q.level == level
+                    && system.is_none_or(|s| s == q.system)
+                    && q.start.truncate().distance(q.end.truncate()) < 1e-6
+                    && q.start.truncate().distance(p) <= PIPE_REACH =>
+            {
+                Some(q)
+            }
+            _ => None,
+        })
+        .collect();
+    let at = upright
+        .iter()
+        .map(|q| q.start.truncate())
+        .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))?;
+    let pieces: Vec<&Pipe> = upright
+        .into_iter()
+        .filter(|q| q.start.truncate().distance(at) < 0.002)
+        .collect();
+    let lo = pieces
+        .iter()
+        .map(|q| q.start.z.min(q.end.z))
+        .fold(f64::MAX, f64::min);
+    let hi = pieces
+        .iter()
+        .map(|q| q.start.z.max(q.end.z))
+        .fold(f64::MIN, f64::max);
+    Some(Stack { at, lo, hi, pieces })
+}
+
+/// What the Pipe tool shows by the pointer over a riser: the riser's
+/// heights and the point a click takes on it, before the click
+/// (George 2026-11-30): "Stúpačka Z -0,250 … 1,900 → dole Z -0,250".
+pub fn hover_text(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+    drawing: bool,
+) -> Option<String> {
+    let num = |v: f64| crate::i18n::num(v, 3);
+    // a fixture's or device's connection right under the pointer: its
+    // medium, size and height, the height the pipe ends or starts at
+    // only the run's own system's: a click takes no other (George
+    // 2026-12-04)
+    let conn = connector_at(model, level, p, Some(draft.system.as_str()))
+        .filter(|c| c.kind.code() == draft.system)
+        .filter(|c| c.at.truncate().distance(p) <= CONNECTOR_REACH);
+    if let Some(c) = conn {
+        let dn = if c.dn > 0.0 {
+            format!(" DN {:.0}", c.dn)
+        } else {
+            String::new()
+        };
+        return Some(format!(
+            "{} {}{dn}  Z {}",
+            crate::i18n::tr("Outlet"),
+            c.kind.code(),
+            num(c.at.z)
+        ));
+    }
+    let st = stack_at(model, level, p, Some(draft.system.as_str()))?;
+    let (lo, hi) = (st.lo, st.hi);
+    let z = if drawing { draft.z_now() } else { draft.height };
+    let (h, tee) = draft.riser_pick.height(lo, hi, z);
+    let what = if tee {
+        crate::i18n::tr("tee at")
+    } else if (h - lo).abs() < 1e-6 {
+        crate::i18n::tr("bottom end")
+    } else {
+        crate::i18n::tr("top end")
+    };
+    Some(format!(
+        "{} Z {} … {}:  {} Z {}",
+        crate::i18n::tr("Riser"),
+        num(lo),
+        num(hi),
+        what,
+        num(h)
+    ))
+}
+
+/// Splits the pipe of `level` whose axis passes through `at` (not at its
+/// ends) into two there, so that a run joined to its middle meets it at
+/// a node and the tee or branch is found and drawn. Valves keep their
+/// place, on whichever part they fall.
+pub fn split_at(
+    model: &creabim_core::Model,
+    mut tx: Transaction,
+    level: ElementId,
+    at: DVec3,
+    system: &str,
+) -> Transaction {
+    for e in model.iter() {
+        let ElementKind::Pipe(q) = &e.kind else {
+            continue;
+        };
+        // only a pipe the run may join: a sewer pipe begun on a water
+        // pipe's line is not teed into it (George 2026-12-04)
+        if !may_join(system, &q.system) {
+            continue;
+        }
+        // the underfloor heating's own pipes are its design's: never cut
+        // (George 2026-12-02: a cut piece lost its design mark, stayed
+        // when the design laid the pipe anew, and the heating calc
+        // reported it as not joined to the network)
+        if q.level != level || creabim_core::mep::is_ufh(e) {
+            continue;
+        }
+        let run = q.end - q.start;
+        let len2 = run.length_squared();
+        if len2 < 1e-9 {
+            continue;
+        }
+        let s = (at - q.start).dot(run) / len2;
+        let len = len2.sqrt();
+        // well inside it: not within 1 cm of an end
+        if s * len < 0.01 || (1.0 - s) * len < 0.01 {
+            continue;
+        }
+        if (q.start + run * s).distance(at) > 0.003 {
+            continue;
+        }
+        let (first, second, valves) = halves(model, e, s, at);
+        tx = tx.replace(e.clone(), first).insert(second);
+        for (o, n) in valves {
+            tx = tx.replace(o, n);
+        }
+        return tx;
+    }
+    tx
+}
+
+/// The pipe `e` cut in two at `at`, `s` of the way along it: itself up
+/// to there and a new one on from there, with its valves moved onto the
+/// part they fall on (as (before, after)).
+pub fn halves(
+    model: &creabim_core::Model,
+    e: &Element,
+    s: f64,
+    at: DVec3,
+) -> (Element, Element, Vec<(Element, Element)>) {
+    let ElementKind::Pipe(q) = &e.kind else {
+        return (e.clone(), e.clone(), vec![]);
+    };
+    let mut first = e.clone();
+    let mut second = Element::new(e.name.clone(), ElementKind::Pipe(q.clone()));
+    // the cut-off part is of where the pipe came from too
+    second.source = e.source.clone();
+    if let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&mut first.kind, &mut second.kind) {
+        a.end = at;
+        b.start = at;
+    }
+    let second_id = second.id;
+    let mut valves = vec![];
+    for v in model.iter() {
+        let ElementKind::Valve(x) = &v.kind else {
+            continue;
+        };
+        if x.pipe != e.id {
+            continue;
+        }
+        let mut n = v.clone();
+        if let ElementKind::Valve(y) = &mut n.kind {
+            if x.t <= s {
+                y.t = x.t / s;
+            } else {
+                y.pipe = second_id;
+                y.t = (x.t - s) / (1.0 - s);
+            }
+        }
+        valves.push((v.clone(), n));
+    }
+    (first, second, valves)
+}
+
+pub(crate) fn insert(tx: Transaction, pipe: Pipe) -> (Transaction, ElementId) {
     let name = format!("{} {}", pipe.system, size_label(&pipe));
     let e = Element::new(name, ElementKind::Pipe(pipe));
     let id = e.id;
@@ -585,32 +1485,83 @@ pub fn click(
     state: &mut crate::planview::PlanState,
     selection: &mut crate::selection::Selection,
 ) -> Result<(), ModelError> {
-    let conn = connector_at(doc.model(), level, p);
+    if state.members.pipe.mode != crate::pipeedit::PipeMode::Draw {
+        state.pending = None;
+        return crate::pipeedit::click(
+            doc,
+            level,
+            p,
+            &mut state.members.pipe,
+            &mut state.status,
+            selection,
+        );
+    }
+    let system = state.members.pipe.system.clone();
+    let conn = connector_at(doc.model(), level, p, Some(&system));
     let draft = &mut state.members.pipe;
     match state.pending {
         None => {
             draft.last_z = None;
             draft.height_set = false;
+            draft.terminal_at = None;
+            draft.upstream = false;
             let mut p = p;
+            // a connector only clicked on its fixture gives way to a pipe
+            // the click is on
+            // and to a riser's end picked in the bar
+            // and a connector of another system to a pipe of the run's own
+            // nearer the click (George 2026-12-02: his circulation's end
+            // lies 4 cm from a basin's hot water outlet; going on from it
+            // drew hot water)
+            // and only an outlet of the run's own system: the system in
+            // the bar never changes by a click (George 2026-12-04: a sewer
+            // run begun by a basin's water outlet turned into water)
+            let conn = conn.filter(|c| {
+                c.kind.code() == draft.system
+                    && (c.at.truncate().distance(p) <= CONNECTOR_REACH
+                        || start_node(doc.model(), level, p, draft).is_none())
+                    && !picked_riser(doc.model(), level, p, draft)
+            });
             if let Some(c) = conn {
-                if let Some(def) = creabim_core::mep::system(c.kind.code()) {
-                    if draft.system != def.code {
-                        *draft = PipeDraft::for_system(def);
-                    }
-                }
                 draft.last_z = Some(c.at.z);
-                p = c.at.truncate();
-            } else if let Some(n) = pipe_node_at(doc.model(), level, p, draft.height, None) {
-                // going on from a pipe: as it is, at its height
-                if draft.system != n.system {
-                    if let Some(def) = creabim_core::mep::system(&n.system) {
-                        *draft = PipeDraft::for_system(def);
-                    }
+                // the pipe as big as the fixture's connection
+                if c.dn > 0.0 {
+                    draft.nominal_mm = c.dn;
                 }
-                draft.pipe_type = n.pipe_type.clone();
-                draft.nominal_mm = n.nominal_mm;
+                p = c.at.truncate();
+            } else if let Some(n) = start_node(doc.model(), level, p, draft) {
+                // going on from a pipe of its own system: as it is, at
+                // its height (from the one it joins only at its height)
+                // a drain begun by a tee in a stack or pipe goes up to a
+                // fixture against the flow, in the size set in the bar (the
+                // branch, smaller than the stack); one going on from a
+                // pipe's lower end falls on in its size
+                let up = draft.falls()
+                    && n.system == draft.system
+                    && drain_goes_up(doc.model(), level, n.at, &draft.system);
+                draft.upstream = up;
+                let tee = up && split_point(doc.model(), level, n.at, &draft.system);
+                if n.system == draft.system && !tee {
+                    draft.pipe_type = n.pipe_type.clone();
+                    draft.nominal_mm = n.nominal_mm;
+                }
                 draft.last_z = Some(n.at.z);
+                // from a terminal's duct end: on at the height set
+                draft.height_set = draft.is_air() && terminal_end(doc.model(), n.at);
                 p = n.at.truncate();
+            } else if draft.is_air() && draft.terminal_start {
+                // on nothing: a terminal under the ceiling there, the
+                // run then rising or dropping to the height set
+                let floor = doc.model().level(level).map_or(0.0, |l| l.elevation);
+                let z = creabim_core::objects::ceiling_at(doc.model(), level, p) - floor;
+                draft.last_z = Some(z);
+                draft.height_set = true;
+                draft.terminal_at = Some(p);
+            }
+            // started on nothing: at the height set, so a height changed
+            // now rises or drops right here first
+            if draft.last_z.is_none() {
+                draft.last_z = Some(draft.height);
             }
             state.pending = Some(p);
             state.status = Some(format!(
@@ -626,39 +1577,76 @@ pub fn click(
             let mut tx = Transaction::new("Draw pipe");
             let mut last = None;
             // the height was changed: rise or drop to it where the run is
+            let mut first = None;
             if let Some((z0, z1)) = draft.rise() {
                 let (t, id) = insert(tx, draft.riser(level, a, z0, z1));
                 tx = t;
                 last = Some(id);
+                first = Some(id);
                 draft.last_z = Some(z1);
             }
             draft.height_set = false;
+            // the run began at a terminal under the ceiling: it sits on
+            // the start of the first duct, held there
+            let terminal = draft.terminal_at.take().map(|_| {
+                let code = if draft.kind() == SystemKind::AirSupply {
+                    "vyustP"
+                } else {
+                    "vyustO"
+                };
+                let name = creabim_core::mep::valve_kind(code).map_or(code, |k| k.name);
+                (code, crate::i18n::tr(name))
+            });
             if a.distance(p) <= 0.01 {
                 // on the run's own point: the riser alone
                 let Some(id) = last else {
                     return Ok(());
                 };
+                if let Some((code, name)) = terminal {
+                    let mut v = creabim_core::mep::Valve::new(id, 0.0, code);
+                    v.under_ceiling = true;
+                    tx = tx.insert(Element::new(name, ElementKind::Valve(v)));
+                }
                 selection.only(id);
                 state.status = Some(format!("Z {} m", crate::i18n::num(draft.z_now(), 3)));
                 return doc.commit(tx);
             }
-            let conn = conn.filter(|c| c.kind.code() == draft.system);
-            // what the run ends on: a connector, else a pipe of its system
-            // (not the pipe it has just come from)
-            let join: Option<DVec3> = conn.map(|c| c.at).or_else(|| {
-                pipe_node_at(doc.model(), level, p, draft.z_now(), Some(&draft.system))
-                    .map(|n| n.at)
-                    .filter(|at| at.truncate().distance(a) > 0.01)
+            let node = end_node(doc.model(), level, p, a, draft).map(|n| n.at);
+            // a connector only clicked on its fixture, not at it, gives way
+            // to a pipe the click is on: a drop under a basin joined to the
+            // pipe in the floor under it must not climb back to the basin
+            // (George 2026-11-30)
+            let conn = conn.filter(|c| {
+                c.kind.code() == draft.system
+                    && (c.at.truncate().distance(p) <= CONNECTOR_REACH || node.is_none())
+                    && c.at.truncate().distance(a) > 0.01
+                    && !picked_riser(doc.model(), level, p, draft)
             });
+            // what the run ends on: a connector, else a pipe of its system
+            // or one it joins (not the pipe it has just come from)
+            let join: Option<DVec3> = conn.map(|c| c.at).or(node);
             let b = join.map_or(p, |at| at.truncate());
             let pipe = draft.pipe(level, a, b);
+            // started or ended on the middle of a pipe: that pipe is
+            // split there, so the branch meets it at a fitting
+            tx = split_at(doc.model(), tx, level, pipe.start, &draft.system);
+            if let Some(at) = join {
+                tx = split_at(doc.model(), tx, level, at, &draft.system);
+            }
             let end = pipe.end;
             let (t, id) = insert(tx, pipe);
             tx = t;
             last = Some(id);
+            if let Some((code, name)) = terminal {
+                let mut v = creabim_core::mep::Valve::new(first.unwrap_or(id), 0.0, code);
+                v.under_ceiling = true;
+                tx = tx.insert(Element::new(name, ElementKind::Valve(v)));
+            }
             draft.last_z = Some(end.z);
             if let Some(at) = join {
-                if (at.z - end.z).abs() > 0.01 {
+                // any step in height gets its vertical piece: a 1 cm one
+                // left out kept the circulation off the hot water's bend
+                if (at.z - end.z).abs() > 0.001 {
                     let (t, id) = insert(tx, draft.riser(level, b, end.z, at.z));
                     tx = t;
                     last = Some(id);
@@ -714,14 +1702,22 @@ pub fn preview(
         text = format!("↕ {} → {}   ", num(z0), num(z1));
     }
     if (p.start.z - p.end.z).abs() > 5e-4 {
-        text += &format!("Z {} → {} m", num(p.start.z), num(p.end.z));
+        text += &format!(
+            "Z {} → {} m   {} %",
+            num(p.start.z),
+            num(p.end.z),
+            crate::i18n::num(draft.slope_pct, 2)
+        );
     } else {
         text += &format!("Z {} m", num(p.start.z));
     }
     if let Some(at) = project(b.truncate().extend(a.z)) {
         let font = egui::FontId::proportional(12.0);
         let galley = painter.layout_no_wrap(text, font, egui::Color32::BLACK);
-        let pos = at + egui::vec2(14.0, 10.0);
+        // left of the cursor and under it: the snap's name, the length
+        // along the run and the readout of length and angle are on its
+        // right, and wrote over it there
+        let pos = at + egui::vec2(-14.0 - galley.size().x, 30.0);
         let back = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
         painter.rect_filled(back, 3.0, egui::Color32::from_white_alpha(230));
         painter.galley(pos, galley, egui::Color32::BLACK);
@@ -734,7 +1730,12 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
     let sys = draft.system_def().map_or(draft.system.clone(), |s| {
         format!("{} – {}", s.code, crate::i18n::tr(s.name))
     });
-    vec![
+    let mut out = vec![
+        json!({
+            "kind": "menu", "key": "pipe.mode", "label": "Do",
+            "value": crate::i18n::tr(draft.mode.name()),
+            "hint": "Draw new pipes; or offset part of a pipe drawn to the Height set (click the point, then the part that moves), with a vertical piece; or join two pipes where their lines meet (a corner or a tee, a vertical piece where heights differ). Sloped pipes keep their slope",
+        }),
         json!({
             "kind": "menu", "key": "pipe.system", "label": "System", "value": sys, "icon": "pipe",
             "hint": "The system new pipes are in: cold and hot water, drainage, gas, heating, medical gases, ventilation",
@@ -749,11 +1750,31 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "hint": "Size of new pipes",
         }),
         json!({
-            "kind": "number", "key": "member.pipe_height", "label": "Height", "value": draft.height,
+            "kind": "number", "key": "member.pipe_height", "label": "Height", "value": draft.rise().map_or(draft.z_now(), |r| r.1),
             "unit": "m", "step": 0.05, "min": -5.0, "max": 20.0,
-            "hint": "Height of the pipe's axis above the floor (Z). Changed while a run is drawn, the next click rises or drops to it where the run is; a click on the same point draws the riser alone",
+            "hint": "Height of the pipe's axis above the floor (Z): where the run is now, also after it caught a connection's height. Changed while a run is drawn, the next click rises or drops to it where the run is; a click on the same point draws the riser alone",
         }),
-    ]
+        json!({
+            "kind": "menu", "key": "pipe.riser", "label": "On a riser",
+            "value": crate::i18n::tr(draft.riser_pick.name()),
+            "hint": "Which point of a vertical pipe a click on it takes in plan, where its top and bottom are one point: at the run's height (a tee in its middle), its bottom end (to go on into the floor) or its top end. The height it takes is shown by the pointer",
+        }),
+    ];
+    if draft.is_air() {
+        out.push(json!({
+            "kind": "toggle", "id": "reach:pipe_terminal", "label": "Terminal at the start", "on": draft.terminal_start,
+            "icon": "fan",
+            "hint": "A run started on nothing begins at a diffuser or valve under the ceiling there; the duct rises or drops from it to the Height set",
+        }));
+    }
+    if draft.falls() {
+        out.push(json!({
+            "kind": "number", "key": "member.pipe_slope", "label": "Slope", "value": draft.slope_pct,
+            "unit": "%", "step": 0.5, "min": 0.0, "max": 100.0,
+            "hint": "How much the drain falls along its run, in per cent: each pipe starts where the last one ended and falls on from there",
+        }));
+    }
+    out
 }
 
 /// The items of the Pipe tool's menus, as (action, text, checked).
@@ -793,6 +1814,26 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
                     .collect()
             })
             .unwrap_or_default(),
+        "pipe.mode" => crate::pipeedit::PipeMode::ALL
+            .iter()
+            .map(|m| {
+                (
+                    format!("pipe.mode:{}", m.code()),
+                    crate::i18n::tr(m.name()),
+                    *m == draft.mode,
+                )
+            })
+            .collect(),
+        "pipe.riser" => RiserPick::ALL
+            .iter()
+            .map(|r| {
+                (
+                    format!("pipe.riser:{}", r.code()),
+                    crate::i18n::tr(r.name()),
+                    *r == draft.riser_pick,
+                )
+            })
+            .collect(),
         _ => return None,
     })
 }
@@ -803,11 +1844,23 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
     match head {
         "pipe" | "pipe.system" => {
             if let Some(s) = creabim_core::mep::system(arg) {
-                let height = draft.height;
+                let (height, slope, pick) = (draft.height, draft.slope_pct, draft.riser_pick);
+                let mode = draft.mode;
+                let same = draft.system == s.code;
                 let keep_height = head == "pipe.system" && s.kind == draft.kind();
                 *draft = PipeDraft::for_system(s);
+                draft.riser_pick = pick;
+                // a tab's pipe button starts drawing; the bar's system
+                // keeps what the tool does
+                if head == "pipe.system" {
+                    draft.mode = mode;
+                }
                 if keep_height {
                     draft.height = height;
+                }
+                // the slope typed stays while the system does
+                if same {
+                    draft.slope_pct = slope;
                 }
             }
         }
@@ -822,15 +1875,39 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
                     draft.nominal_mm = s.nominal_mm;
                 }
             }
+            return true;
         }
+        // a size or a type picked while a run is drawn: the run goes on
+        // from where it is in the new size, a reducer where it changes
+        // (George 2026-12-04: "potrebujem robiť pri kreslení aj zmeny
+        // dimenzie"); the run ended there before, and going on from its
+        // end took the old size back
         "pipe.size" => {
             if let Ok(v) = arg.parse::<f64>() {
                 draft.nominal_mm = v;
             }
+            return true;
+        }
+        "pipe.mode" => {
+            if let Some(m) = crate::pipeedit::PipeMode::ALL
+                .iter()
+                .find(|m| m.code() == arg)
+            {
+                draft.mode = *m;
+                draft.edit_first = None;
+            }
+        }
+        // the run being drawn goes on as it is
+        "pipe.riser" => {
+            if let Some(r) = RiserPick::ALL.iter().find(|r| r.code() == arg) {
+                draft.riser_pick = *r;
+            }
+            return true;
         }
         _ => return false,
     }
     draft.last_z = None;
+    draft.upstream = false;
     draft.height_set = false;
     true
 }
@@ -840,10 +1917,30 @@ mod tool_tests {
     use super::*;
 
     #[test]
+    fn a_drain_falls_by_the_slope_set_for_it() {
+        let mut d = PipeDraft::for_system(creabim_core::mep::system("K").unwrap());
+        assert!(d.falls() && d.slope_pct == 2.0);
+        d.slope_pct = 3.5;
+        let p = d.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(4.0, 0.0));
+        assert!((p.start.z - p.end.z - 0.14).abs() < 1e-9);
+        // the bar offers the slope for drains only
+        let has = |d: &PipeDraft| {
+            tool_options(d)
+                .iter()
+                .any(|o| o["key"] == "member.pipe_slope")
+        };
+        assert!(has(&d));
+        let w = PipeDraft::for_system(creabim_core::mep::system("SV").unwrap());
+        assert!(!w.falls() && !has(&w));
+        let p = w.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(4.0, 0.0));
+        assert_eq!(p.start.z, p.end.z);
+    }
+
+    #[test]
     fn a_drain_falls_along_its_run_and_goes_on_from_its_end() {
         let mut d = PipeDraft::default();
         assert!(action(&mut d, "pipe", "K"));
-        assert_eq!((d.pipe_type.as_str(), d.nominal_mm), ("PPHT", 100.0));
+        assert_eq!((d.pipe_type.as_str(), d.nominal_mm), ("WSI", 100.0));
         let l = ElementId::new();
         let p = d.pipe(l, DVec2::ZERO, DVec2::new(5.0, 0.0));
         assert!((p.start.z + 0.25).abs() < 1e-9 && (p.end.z + 0.35).abs() < 1e-9);
@@ -884,13 +1981,18 @@ mod tool_tests {
         place(4.0);
         let model = doc.model();
         let hot = |x: f64| {
-            let c = connector_at(model, level, DVec2::new(x - 0.08, 2.98)).unwrap();
+            let c = connector_at(model, level, DVec2::new(x - 0.08, 2.98), None).unwrap();
             assert_eq!(c.kind, creabim_core::fixture::ConnKind::TV);
             c
         };
         let (a, b) = (hot(1.0), hot(4.0));
+        // the tool on cold water, a click on the basin by its hot tap
+        // takes its cold one (George 2026-11-23)
+        let cold = connector_at(model, level, DVec2::new(1.0 - 0.08, 2.98), Some("SV")).unwrap();
+        assert_eq!(cold.kind, creabim_core::fixture::ConnKind::SV);
         let mut state = crate::planview::PlanState::default();
         let mut sel = crate::selection::Selection::default();
+        assert!(action(&mut state.members.pipe, "pipe", "TV"));
         click(
             &mut doc,
             level,
@@ -918,6 +2020,40 @@ mod tool_tests {
             .next()
             .unwrap();
         assert!((rise.end - b.at).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_duct_run_begins_at_a_terminal_under_the_ceiling_then_goes_at_its_height() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        assert!(action(&mut state.members.pipe, "pipe", "VZP"));
+        state.members.pipe.height = 2.0;
+        let at = DVec2::new(3.0, 3.0);
+        let floor = doc.model().level(level).unwrap().elevation;
+        let ceiling = creabim_core::objects::ceiling_at(doc.model(), level, at) - floor;
+        click(&mut doc, level, at, &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(5.0, 3.0), &mut state, &mut sel).unwrap();
+        let model = doc.model();
+        let (v, riser) = model
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Valve(v) if v.is_air_terminal() => match model.get(v.pipe)?.kind {
+                    ElementKind::Pipe(ref p) => Some((v.clone(), p.clone())),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        assert!(v.under_ceiling && v.kind == "vyustP" && v.t == 0.0);
+        // from the terminal at the ceiling down to the run's 2.0 m
+        assert_eq!(riser.start, at.extend(ceiling));
+        assert_eq!(riser.end, at.extend(2.0));
+        assert!(model.iter().any(|e| matches!(&e.kind,
+            ElementKind::Pipe(p) if p.end == DVec3::new(5.0, 3.0, 2.0) && p.start == at.extend(2.0))));
+        assert!(creabim_core::mep::settle_under_ceiling(model).is_none());
     }
 
     #[test]
@@ -991,9 +2127,12 @@ mod tool_tests {
         assert!(pipe_node_at(doc.model(), level, DVec2::new(3.0, 1.5), 0.0, None).is_none());
         assert!(pipe_node_at(doc.model(), level, DVec2::new(3.0, 1.0), 0.0, Some("TV")).is_none());
 
-        // another system and height in the bar; started on the pipe, the
-        // run takes the pipe's system, size and height
-        assert!(action(&mut state.members.pipe, "pipe", "TV"));
+        // another system in the bar: started or ended on the water pipe,
+        // a sewer run stays sewer, its own size and height, joins nothing
+        // and cuts nothing (George 2026-12-04)
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        let k = state.members.pipe.clone();
+        let count = doc.model().len();
         click(
             &mut doc,
             level,
@@ -1005,11 +2144,30 @@ mod tool_tests {
         let d = &state.members.pipe;
         assert_eq!(
             (d.system.as_str(), d.nominal_mm, d.z_now()),
-            ("SV", 32.0, 2.5)
+            ("K", k.nominal_mm, k.height)
         );
-        assert_eq!(state.pending, Some(DVec2::new(5.0, 1.0)));
+        assert_eq!(state.pending, Some(DVec2::new(5.03, 1.02)));
         click(&mut doc, level, DVec2::new(5.0, 3.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(3.0, 1.03), &mut state, &mut sel).unwrap();
+        assert!(
+            state.pending.is_some(),
+            "not joined to the water: the run goes on"
+        );
         state.cancel();
+        assert_eq!(
+            doc.model().len(),
+            count + 2,
+            "two sewer pipes, the water pipe not split"
+        );
+        let water: Vec<(f64, f64)> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "SV" => Some((p.start.x, p.end.x)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(water, vec![(1.0, 5.0)]);
 
         // a low run ended on the high pipe rises to it there, and ends
         assert!(action(&mut state.members.pipe, "pipe", "SV"));
@@ -1024,7 +2182,11 @@ mod tool_tests {
             &mut sel,
         )
         .unwrap();
-        assert_eq!(doc.model().len(), before + 2, "the pipe and its rise");
+        assert_eq!(
+            doc.model().len(),
+            before + 3,
+            "the pipe, its rise and the high pipe split where it joins"
+        );
         assert!(state.pending.is_none());
         let rise = doc
             .model()
@@ -1040,5 +2202,326 @@ mod tool_tests {
             "{rise:?}"
         );
         assert!((rise.end - DVec3::new(2.03, 1.0, 2.5)).length() < 1e-9);
+    }
+
+    #[test]
+    fn the_circulation_ends_on_the_hot_water_with_a_tee() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        // the hot water along at -0,09
+        assert!(action(&mut state.members.pipe, "pipe", "TV"));
+        state.members.pipe.height = -0.09;
+        click(&mut doc, level, DVec2::new(1.0, 1.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(5.0, 1.0), &mut state, &mut sel).unwrap();
+        state.cancel();
+        // the circulation at 0,2 ended on its middle
+        assert!(action(&mut state.members.pipe, "pipe", "C"));
+        state.members.pipe.height = 0.2;
+        click(&mut doc, level, DVec2::new(3.0, 3.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(3.0, 1.03), &mut state, &mut sel).unwrap();
+        assert!(state.pending.is_none(), "joined: the run ends");
+        let of = |code: &str| -> Vec<Pipe> {
+            doc.model()
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) if p.system == code => Some(p.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(of("TV").len(), 2, "the hot water split at the tee");
+        let c = of("C");
+        let along = c.iter().find(|p| !p.is_vertical()).unwrap();
+        assert!((along.end - DVec3::new(3.0, 1.0, 0.2)).length() < 1e-9);
+        // down to the hot water's axis
+        assert!(c
+            .iter()
+            .any(|p| p.is_vertical() && (p.start.z.min(p.end.z) + 0.09).abs() < 1e-9));
+        // the cold water still does not end on the hot water
+        assert!(action(&mut state.members.pipe, "pipe", "SV"));
+        state.members.pipe.height = -0.09;
+        click(&mut doc, level, DVec2::new(4.0, 3.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(4.0, 1.0), &mut state, &mut sel).unwrap();
+        assert!(state.pending.is_some(), "not joined to another medium");
+    }
+
+    #[test]
+    fn a_circulation_run_from_its_old_end_joins_the_hot_water_beside_it() {
+        // George's drawing: the hot water drops by a riser at (2,09; 0,265)
+        // and runs on at -0,09; his circulation stops 10 cm from the riser
+        use creabim_core::{Document, Element, Transaction};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        let mut tx = Transaction::new("drawn");
+        for (sys, a, b) in [
+            ("TV", [2.09, 0.33, 0.5], [2.09, 0.265, 0.5]),
+            ("TV", [2.09, 0.265, 0.5], [2.09, 0.265, -0.09]),
+            ("TV", [2.09, 0.265, -0.09], [2.09, 0.41, -0.09]),
+            ("TV", [2.09, 0.41, -0.09], [4.198, 0.41, -0.09]),
+            ("C", [4.26, 0.367, -0.08], [2.09, 0.367, -0.08]),
+        ] {
+            let mut d = PipeDraft {
+                system: sys.into(),
+                ..PipeDraft::default()
+            };
+            d.system = sys.into();
+            let mut p = d.pipe(level, DVec2::new(a[0], a[1]), DVec2::new(b[0], b[1]));
+            p.start = DVec3::from(a);
+            p.end = DVec3::from(b);
+            tx = tx.insert(Element::new("p", ElementKind::Pipe(p)));
+        }
+        doc.commit(tx).unwrap();
+        assert!(action(&mut state.members.pipe, "pipe", "C"));
+        state.members.pipe.height = -0.08;
+        // on from the circulation's end to the riser 10 cm away
+        click(
+            &mut doc,
+            level,
+            DVec2::new(2.09, 0.367),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_some(), "started");
+        click(
+            &mut doc,
+            level,
+            DVec2::new(2.09, 0.27),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(
+            state.pending.is_none(),
+            "joined to the hot water: the run ends"
+        );
+        // its last piece ends on the hot water
+        let pipes: Vec<Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        let on_tv = |at: DVec3| {
+            pipes.iter().filter(|p| p.system == "TV").any(|p| {
+                let run = p.end - p.start;
+                let t = ((at - p.start).dot(run) / run.length_squared()).clamp(0.0, 1.0);
+                (p.start + run * t).distance(at) < 1e-6
+            })
+        };
+        assert!(
+            pipes
+                .iter()
+                .filter(|p| p.system == "C")
+                .any(|p| on_tv(p.start) || on_tv(p.end)),
+            "{pipes:?}"
+        );
+        // at the riser's bend, where the elbow becomes a tee
+        let bend = DVec3::new(2.09, 0.265, -0.09);
+        assert!(
+            pipes
+                .iter()
+                .filter(|p| p.system == "C")
+                .any(|p| p.start.distance(bend) < 1e-6 || p.end.distance(bend) < 1e-6),
+            "{pipes:?}"
+        );
+    }
+
+    #[test]
+    fn a_riser_takes_a_tee_at_the_runs_height_or_the_end_picked() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        assert!(action(&mut state.members.pipe, "pipe", "SV"));
+        // a riser from the floor's inside (-0,25) up to 1,9
+        state.members.pipe.height = -0.25;
+        click(&mut doc, level, DVec2::new(3.0, 2.0), &mut state, &mut sel).unwrap();
+        crate::memberstool::set_option(&mut state, "member.pipe_height", 1.9);
+        click(&mut doc, level, DVec2::new(3.0, 2.0), &mut state, &mut sel).unwrap();
+        state.cancel();
+        let risers = |doc: &Document| {
+            doc.model()
+                .iter()
+                .filter(|e| matches!(&e.kind, ElementKind::Pipe(p) if p.is_vertical()))
+                .count()
+        };
+        assert_eq!(risers(&doc), 1);
+
+        // a run at 1,2 ended on it: a tee there, the riser split in two
+        state.members.pipe.height = 1.2;
+        click(&mut doc, level, DVec2::new(1.0, 2.0), &mut state, &mut sel).unwrap();
+        click(
+            &mut doc,
+            level,
+            DVec2::new(3.02, 2.03),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_none(), "joined: the run ends");
+        assert_eq!(risers(&doc), 2, "split at the tee, no riser added");
+        let hz = doc.model().iter().find_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if !p.is_vertical() && p.start.x == 1.0 => Some(p.clone()),
+            _ => None,
+        });
+        assert!((hz.unwrap().end - DVec3::new(3.0, 2.0, 1.2)).length() < 1e-9);
+
+        // started on it with "bottom end": on from -0,25 into the floor
+        action(&mut state.members.pipe, "pipe.riser", "bottom");
+        state.members.pipe.height = 1.2;
+        let text = hover_text(
+            doc.model(),
+            level,
+            DVec2::new(3.0, 2.0),
+            &state.members.pipe,
+            false,
+        );
+        let text = text.unwrap();
+        assert!(
+            text.ends_with("-0,250") || text.ends_with("-0.250"),
+            "{text}"
+        );
+        click(&mut doc, level, DVec2::new(3.01, 2.0), &mut state, &mut sel).unwrap();
+        assert_eq!(state.members.pipe.z_now(), -0.25);
+        // and "top end": from 1,9
+        state.cancel();
+        action(&mut state.members.pipe, "pipe.riser", "top");
+        click(&mut doc, level, DVec2::new(3.01, 2.0), &mut state, &mut sel).unwrap();
+        assert_eq!(state.members.pipe.z_now(), 1.9);
+    }
+
+    /// George's sewer, drawn stack first and the fixtures joined to it one
+    /// by one, sizes changed as he draws (George 2026-12-04).
+    #[test]
+    fn a_sewer_is_drawn_stack_first_then_fixtures_joined_with_reducers() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let basin = creabim_core::catalogue::starter("starter/washbasin").unwrap();
+        let (tx, _) =
+            creabim_core::objects::place(doc.model(), &basin, level, DVec2::new(1.0, 3.0), 0.0);
+        doc.commit(tx).unwrap();
+        let out = connector_at(doc.model(), level, DVec2::new(1.0, 3.0), Some("K")).unwrap();
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        let drains = |doc: &Document| -> Vec<Pipe> {
+            doc.model()
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) if p.system == "K" => Some(p.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // the stack: DN 100 from the floor up through the storey
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        state.members.pipe.height = -0.5;
+        let stack = DVec2::new(4.0, 3.0);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        crate::memberstool::set_option(&mut state, "member.pipe_height", 2.6);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        state.cancel();
+        assert_eq!(drains(&doc).len(), 1);
+
+        // 1) from the basin's outlet to the stack: it falls 2 % and tees
+        // into the stack where it reaches it, no sliver up or down there
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        click(&mut doc, level, out.at.truncate(), &mut state, &mut sel).unwrap();
+        assert_eq!(
+            state.members.pipe.nominal_mm, out.dn,
+            "as big as the outlet"
+        );
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.03, 0.02),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(state.pending.is_none(), "joined to the stack: the run ends");
+        let all = drains(&doc);
+        assert_eq!(all.len(), 3, "the branch and the stack cut in two: {all:?}");
+        let branch = all.iter().find(|p| !p.is_vertical()).unwrap();
+        let fall = out.at.truncate().distance(stack) * 0.02;
+        assert!((branch.start.z - out.at.z).abs() < 1e-9);
+        assert!((branch.end.z - (out.at.z - fall)).abs() < 1e-9);
+        assert!(all
+            .iter()
+            .filter(|p| p.is_vertical())
+            .all(|p| p.start.z.min(p.end.z) == -0.5
+                || (p.start.z.min(p.end.z) - branch.end.z).abs() < 1e-9));
+        let fittings = creabim_services::fittings::derive(doc.model());
+        let tee = fittings
+            .iter()
+            .find(|f| f.system == "K" && f.kind == creabim_services::fittings::FittingKind::Branch)
+            .unwrap();
+        assert_eq!(tee.angle, Some(87.0));
+        assert!(tee.label.contains("110/40"), "{}", tee.label);
+
+        // 2) from the stack to a fixture: a tee in the stack in the size
+        // picked in the bar, climbing by its slope to the outlet; the size
+        // changed on the way: a reducer there, the run going on
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        action(&mut state.members.pipe, "pipe.size", "70");
+        state.members.pipe.height = -0.25;
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.02, -0.03),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        let d = &state.members.pipe;
+        assert!(
+            d.upstream,
+            "from a tee in the stack it goes up to a fixture"
+        );
+        assert_eq!((d.nominal_mm, d.z_now()), (70.0, -0.25));
+        click(&mut doc, level, DVec2::new(4.0, 1.0), &mut state, &mut sel).unwrap();
+        // the size changed in the bar: the run goes on from its point
+        action(&mut state.members.pipe, "pipe.size", "50");
+        assert!(state.pending.is_some() && state.members.pipe.last_z.is_some());
+        click(&mut doc, level, DVec2::new(2.0, 1.0), &mut state, &mut sel).unwrap();
+        let all = drains(&doc);
+        let first = all
+            .iter()
+            .find(|p| p.end.truncate() == DVec2::new(4.0, 1.0))
+            .unwrap();
+        let second = all
+            .iter()
+            .find(|p| p.start.truncate() == DVec2::new(4.0, 1.0))
+            .unwrap();
+        assert_eq!((first.nominal_mm, second.nominal_mm), (70.0, 50.0));
+        assert!((first.end.z - (-0.25 + 0.04)).abs() < 1e-9, "climbs 2 %");
+        assert!((second.start - first.end).length() < 1e-12, "joined");
+        assert!(second.end.z > second.start.z);
+        let fittings = creabim_services::fittings::derive(doc.model());
+        let at = |f: &creabim_services::fittings::Fitting| {
+            (f.pos.truncate() - DVec2::new(4.0, 1.0)).length() < 1e-6
+        };
+        use creabim_services::fittings::FittingKind as K;
+        assert!(fittings
+            .iter()
+            .any(|f| at(f) && f.kind == K::Reducer && f.label.contains("75/50")));
+        assert!(fittings
+            .iter()
+            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.0)));
+        // a run from the open end it left goes on climbing (that end is its
+        // upper one), from the stack's foot it falls on to the sewer
+        state.cancel();
+        assert!(drain_goes_up(doc.model(), level, second.end, "K"));
+        let foot = stack.extend(-0.5);
+        assert!(!drain_goes_up(doc.model(), level, foot, "K"));
     }
 }
