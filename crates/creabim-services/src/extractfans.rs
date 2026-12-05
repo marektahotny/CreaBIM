@@ -430,6 +430,8 @@ struct Seg {
     a: usize,
     b: usize,
     d_mm: f64,
+    /// The duct's nominal size (what it is sold as), mm.
+    dn: f64,
     len: f64,
     /// The duct (pipe element) it is a stretch of.
     pipe: ElementId,
@@ -515,6 +517,11 @@ fn graph(model: &Model) -> Graph {
                     a: point(at),
                     b: point(to),
                     d_mm: diameter(p),
+                    dn: if p.height_mm.is_none() && p.nominal_mm > 1.0 {
+                        p.nominal_mm
+                    } else {
+                        diameter(p)
+                    },
                     len: at.distance(to),
                     pipe: *pid,
                 });
@@ -1507,6 +1514,29 @@ pub fn duct_key(d: f64) -> String {
     format!("spiro-{d:.0}")
 }
 
+/// Where the Spiro duct prices are from.
+pub const SPIRO_SOURCE: &str = "klimatizacia-vetranie.sk, Spiro potrubie 1 m (vzduchotechnické potrubie z pozinkovaného plechu), cena za 1 m rúry bez tvaroviek, 12/2026";
+
+/// Price of 1 m of galvanised Spiro duct by Ø mm, € bez DPH as the shop
+/// shows it next to the price with DPH (8,61 / 10,21 / 12,30 / 17,40 /
+/// 20,66 / 24,78 € s DPH).
+pub const SPIRO_PRICES: &[(f64, f64)] = &[
+    (100.0, 7.00),
+    (125.0, 8.30),
+    (160.0, 10.00),
+    (200.0, 14.15),
+    (250.0, 16.80),
+    (315.0, 20.15),
+];
+
+/// The catalogue price of 1 m of Spiro duct `d` mm, if the shop sells it.
+pub fn spiro_price(d: f64) -> Option<(f64, &'static str)> {
+    SPIRO_PRICES
+        .iter()
+        .find(|(dn, _)| (dn - d).abs() < 0.5)
+        .map(|&(_, p)| (p, "€ bez DPH"))
+}
+
 /// The bill of the extracts, read from the model: fans, valves and
 /// outlets by their product, and the ducts the fans are on.
 pub fn bill(model: &Model) -> Vec<BillLine> {
@@ -1563,9 +1593,9 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
     let mut by_dn: Vec<(f64, f64)> = vec![];
     for s in &g.segs {
         if on[s.a] {
-            match by_dn.iter_mut().find(|x| (x.0 - s.d_mm).abs() < 0.5) {
+            match by_dn.iter_mut().find(|x| (x.0 - s.dn).abs() < 0.5) {
                 Some(x) => x.1 += s.len,
-                None => by_dn.push((s.d_mm, s.len)),
+                None => by_dn.push((s.dn, s.len)),
             }
         }
     }
@@ -1573,11 +1603,11 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
     for (d, l) in by_dn {
         add(
             &duct_key(d),
-            format!("Potrubie Spiro Ø{d:.0} (pozink, STN EN 1506) vrátane tvaroviek"),
+            format!("Potrubie Spiro Ø{d:.0} (pozink, STN EN 1506), bez tvaroviek"),
             "m",
             l,
-            None,
-            "dĺžka z modelu",
+            spiro_price(d),
+            &format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
         );
     }
     lines
@@ -2571,6 +2601,12 @@ mod tests {
         assert!(l.own);
         assert_eq!(l.price, Some((199.0, OWN_PRICE)));
         assert_eq!(l.catalogue, fan(fan_id).unwrap().price);
+        let d = bill(doc.model())
+            .into_iter()
+            .find(|l| l.key == duct_key(100.0))
+            .unwrap();
+        assert!(d.own && d.price == Some((12.5, OWN_PRICE)));
+        assert_eq!(d.catalogue, Some((7.00, "€ bez DPH")));
         // kept with the project
         let text = serde_json::to_string(doc.model().project_info().unwrap().1).unwrap();
         let back: creabim_core::ProjectInfo = serde_json::from_str(&text).unwrap();
