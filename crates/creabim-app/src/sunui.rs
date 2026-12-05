@@ -49,6 +49,12 @@ impl CreaBimApp {
             .map_or(0.0, |(_, p)| p.true_north)
     }
 
+    /// The direction toward the 3D view's sun, model axes.
+    pub(super) fn sun_toward_3d(&self) -> [f32; 3] {
+        let (place, _) = self.sun_place();
+        self.shell.settings.sun.direction(place, self.true_north())
+    }
+
     /// The light the 3D view draws this frame with.
     pub(super) fn lighting_3d(&self) -> Lighting {
         let s = &self.shell.settings.sun;
