@@ -1,0 +1,530 @@
+//! The text parts of the documentation as Word documents, in the form
+//! and wording of the office's own (George 2026-12-05, samples kept in
+//! the project files, `creabim/sprava-vzory/`):
+//! - A Zoznam dokumentácie ([`list`]),
+//! - B Súhrnná správa ([`summary`]),
+//! - the technical reports of plumbing ([`zti`]) and heating ([`vyk`]),
+//! - E.1 the fire safety report (`crate::firereport`, set in this look).
+//!
+//! The wording is the samples'; every figure, product and size comes
+//! from the model and its written calculations. What neither gives is
+//! left as `[doplniť…]` (highlighted in Word), never guessed. A
+//! paragraph the designer writes himself replaces the program's: it is
+//! kept in the project ([`creabim_core::ProjectInfo::report_texts`]) by
+//! its key, and [`texts`] lists them with what the program would write.
+
+pub mod docx;
+pub mod list;
+pub mod summary;
+pub mod tzb;
+pub mod vyk;
+pub mod zti;
+
+use creabim_core::{Model, ProjectInfo};
+use docx::{Block, Doc, Look, Run};
+use std::cell::RefCell;
+
+/// What the designer still has to write.
+pub const FILL: &str = "[doplniť]";
+
+/// "[doplniť: what]".
+pub fn fill(what: &str) -> String {
+    format!("[doplniť: {what}]")
+}
+
+/// The reports there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Report {
+    /// A Zoznam dokumentácie.
+    List,
+    /// B Súhrnná správa.
+    Summary,
+    /// D.3 Technická správa, zdravotechnika.
+    Zti,
+    /// D.4 Technická správa, vykurovanie.
+    Vyk,
+    /// E.1 Protipožiarna bezpečnosť stavby, technická správa.
+    Fire,
+}
+
+impl Report {
+    pub const ALL: [Report; 5] = [
+        Report::List,
+        Report::Summary,
+        Report::Zti,
+        Report::Vyk,
+        Report::Fire,
+    ];
+
+    /// Its number in the documentation, as annex 24 of decree 60/2025
+    /// names the files: the technical reports are number 000 of their
+    /// part, before its drawings.
+    pub fn number(self) -> &'static str {
+        match self {
+            Report::List => "A00_TXT_001",
+            Report::Summary => crate::doclist::SUMMARY_NUMBER,
+            Report::Zti => "S01_ZTI_000_TXT",
+            Report::Vyk => "S01_VYK_000_TXT",
+            Report::Fire => crate::firereport::NUMBER,
+        }
+    }
+
+    /// Its name, Slovak, as the documentation lists it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Report::List => "A. Zoznam dokumentácie",
+            Report::Summary => "B. Súhrnná správa",
+            Report::Zti => "Technická správa – zdravotechnika (ZTI)",
+            Report::Vyk => "Technická správa – vykurovanie (VYK)",
+            Report::Fire => "Technická správa – protipožiarna bezpečnosť stavby (PBS)",
+        }
+    }
+
+    /// A short key, for the command line.
+    pub fn key(self) -> &'static str {
+        match self {
+            Report::List => "list",
+            Report::Summary => "summary",
+            Report::Zti => "zti",
+            Report::Vyk => "vyk",
+            Report::Fire => "fire",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Report> {
+        Report::ALL.into_iter().find(|r| r.key() == key)
+    }
+
+    /// The report of `model` as a document.
+    pub fn doc(self, model: &Model) -> Doc {
+        let cx = Ctx::new(model);
+        self.build(&cx)
+    }
+
+    fn build(self, cx: &Ctx) -> Doc {
+        match self {
+            Report::List => list::doc(cx),
+            Report::Summary => summary::doc(cx),
+            Report::Zti => zti::doc(cx),
+            Report::Vyk => vyk::doc(cx),
+            Report::Fire => fire_doc(cx),
+        }
+    }
+
+    /// The report as the bytes of a .docx file.
+    pub fn docx(self, model: &Model) -> Vec<u8> {
+        self.doc(model).bytes()
+    }
+}
+
+/// A paragraph the designer may write himself: its key, what it is
+/// about, and what the program writes in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Editable {
+    pub key: String,
+    pub label: String,
+    pub default: String,
+}
+
+/// The paragraphs of `report` the designer may write himself, in the
+/// order of the report.
+pub fn texts(model: &Model, report: Report) -> Vec<Editable> {
+    let cx = Ctx::new(model);
+    let _ = report.build(&cx);
+    cx.seen.into_inner()
+}
+
+/// What a report is written with: the model, its project information,
+/// and the paragraphs asked for so far (for [`texts`]).
+pub struct Ctx<'a> {
+    pub model: &'a Model,
+    pub info: ProjectInfo,
+    seen: RefCell<Vec<Editable>>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(model: &'a Model) -> Self {
+        Ctx {
+            model,
+            info: model
+                .project_info()
+                .map(|p| p.1.clone())
+                .unwrap_or_default(),
+            seen: RefCell::new(vec![]),
+        }
+    }
+
+    /// The paragraph `key`: the designer's own where he wrote it, else
+    /// `default`.
+    pub fn text(&self, key: &str, label: &str, default: String) -> String {
+        let mut seen = self.seen.borrow_mut();
+        if !seen.iter().any(|e| e.key == key) {
+            seen.push(Editable {
+                key: key.into(),
+                label: label.into(),
+                default: default.clone(),
+            });
+        }
+        match self.info.report_texts.get(key).map(|s| s.trim()) {
+            Some(own) if !own.is_empty() => own.to_string(),
+            _ => default,
+        }
+    }
+
+    /// The paragraph `key` as blocks: paragraphs split at empty lines,
+    /// lines starting "- " as a list.
+    pub fn blocks(&self, key: &str, label: &str, default: String) -> Vec<Block> {
+        blocks_of(&self.text(key, label, default))
+    }
+
+    /// A value of the project information, or what is to be filled.
+    pub fn or_fill(&self, v: &str) -> String {
+        or_fill(v)
+    }
+
+    /// The construction's name.
+    pub fn name(&self) -> String {
+        let n = if self.info.name.trim().is_empty() {
+            self.info.building_name.trim()
+        } else {
+            self.info.name.trim()
+        };
+        or_fill(n)
+    }
+
+    /// The client without his address, where the address is written
+    /// after the name as well.
+    pub fn client_name(&self) -> String {
+        let c = self.info.client.trim();
+        let a = self.info.client_address.trim();
+        if !a.is_empty() {
+            if let Some(n) = c.strip_suffix(a) {
+                let n = n.trim().trim_end_matches(',').trim();
+                if !n.is_empty() {
+                    return n.to_string();
+                }
+            }
+        }
+        or_fill(c)
+    }
+
+    /// The client and his address, once.
+    pub fn client_full(&self) -> String {
+        let c = self.client_name();
+        let a = self.info.client_address.trim();
+        if a.is_empty() || self.info.client.contains(a) && c == self.info.client.trim() {
+            c
+        } else {
+            format!("{c}, {a}")
+        }
+    }
+
+    /// The modern look's page header: "name — zákazka č. 14/2026".
+    pub fn modern_header(&self) -> Vec<String> {
+        let mut h = vec![self.name()];
+        if !self.info.number.trim().is_empty() {
+            h.push(format!("zákazka č. {}", self.info.number.trim()));
+        }
+        h
+    }
+
+    /// The classic look's band: the project and the stage in capitals.
+    pub fn classic_header(&self) -> Vec<String> {
+        vec![
+            format!("Projektová dokumentácia – {}", self.name()),
+            self.info.status.trim().to_uppercase(),
+        ]
+    }
+
+    /// The office at the top of the first page.
+    pub fn office(&self) -> Block {
+        Block::Office {
+            name: or_fill(&self.info.office),
+            contact: or_fill(&self.info.office_contact),
+        }
+    }
+
+    /// Who signs a report of `profession` ("ZTI"): its designer from the
+    /// team, else the responsible designer.
+    pub fn signer(&self, profession: Option<&str>) -> String {
+        if let Some(p) = profession {
+            if let Some(m) = self.info.team.iter().find(|m| m.profession.trim() == p) {
+                let n = format!("{} {}", m.first.trim(), m.last.trim());
+                if !n.trim().is_empty() {
+                    return n.trim().to_string();
+                }
+            }
+        }
+        for n in [
+            &self.info.designer,
+            &self.info.architect,
+            &self.info.drawn_by,
+        ] {
+            if !n.trim().is_empty() {
+                return n.trim().to_string();
+            }
+        }
+        FILL.into()
+    }
+
+    /// Where and when: "V Trnave 12/2025".
+    pub fn place_date(&self) -> String {
+        let place = self.text(
+            "podpis.miesto",
+            "Miesto podpisu (\"V Trnave\")",
+            fill("V …"),
+        );
+        format!("{place} {}", or_fill(&self.info.issue_date))
+    }
+
+    /// The identification as the new A and B have it.
+    pub fn identification(&self) -> Vec<(String, String)> {
+        let i = &self.info;
+        let place = if i.town.trim().is_empty() {
+            &i.address
+        } else {
+            &i.town
+        };
+        vec![
+            ("Číslo zákazky".into(), or_fill(&i.number)),
+            ("ID stavby".into(), or_fill(&i.building_id)),
+            ("Názov stavby".into(), self.name()),
+            ("Druh stavby".into(), or_fill(&i.building_kind)),
+            ("Typ stavby".into(), or_fill(&i.building_type)),
+            ("Charakter stavby".into(), or_fill(&i.building_character)),
+            ("Trvalosť stavby".into(), or_fill(&i.permanence)),
+            ("Miesto stavby".into(), or_fill(place)),
+            ("Okres".into(), or_fill(&i.district)),
+            ("Katastrálne územie".into(), or_fill(&i.cadastre)),
+            ("Číslo parcely".into(), or_fill(&i.parcels)),
+            (
+                "Číslo listu vlastníctva".into(),
+                or_fill(&i.ownership_sheet),
+            ),
+            ("Stupeň dokumentácie".into(), or_fill(&i.status)),
+            ("Investor".into(), self.client_name()),
+            ("Adresa investora".into(), or_fill(&i.client_address)),
+            ("Právny vzťah k pozemku".into(), or_fill(&i.land_relation)),
+            ("Vlastník pozemku".into(), or_fill(&i.land_owner)),
+        ]
+    }
+
+    /// The identification of the classic reports: of the construction
+    /// (1.1) and of the client (1.2).
+    pub fn classic_identification(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        let i = &self.info;
+        let lower = |s: &str| {
+            let mut c = s.trim().chars();
+            match c.next() {
+                Some(f) => f.to_lowercase().chain(c).collect::<String>(),
+                None => String::new(),
+            }
+        };
+        let kind = [lower(&i.building_type), lower(&i.permanence)]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let place = [i.site_name.trim(), i.address.trim()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let building = vec![
+            ("ID Stavby".into(), or_fill(&i.building_id)),
+            ("Názov stavby".into(), self.name()),
+            ("Druh stavby".into(), or_fill(&i.building_kind)),
+            ("Typ stavby".into(), or_fill(&kind)),
+            ("Miesto stavby".into(), or_fill(&place)),
+            ("Okres".into(), or_fill(&i.district)),
+            ("Kraj".into(), or_fill(&i.region)),
+            ("Katastrálne úz.".into(), or_fill(&i.cadastre)),
+            ("Číslo parcely".into(), or_fill(&i.parcels)),
+            ("List vlastníctva č.".into(), or_fill(&i.ownership_sheet)),
+            ("Stupeň PD".into(), or_fill(&i.status.to_uppercase())),
+        ];
+        let client = vec![
+            ("Stavebník".into(), self.client_full()),
+            ("Právny vzťah k pozemku".into(), or_fill(&i.land_relation)),
+            (
+                "Právny vzťah k stavbe".into(),
+                or_fill(&i.building_relation),
+            ),
+            ("Vlastník pozemku".into(), or_fill(&i.land_owner)),
+        ];
+        (building, client)
+    }
+
+    /// The classic reports' head: band, office, title, the part, and
+    /// the identification.
+    pub fn classic_head(&self, part: &str) -> Vec<Block> {
+        let (building, client) = self.classic_identification();
+        vec![
+            self.office(),
+            Block::Title("TECHNICKÁ  SPRÁVA".into()),
+            Block::Subtitle(format!("( časť {part} )")),
+            Block::Heading("1) Identifikačné údaje".into()),
+            Block::Heading("1.1    Identifikačné údaje stavby".into()),
+            Block::KeyValues(building),
+            Block::Heading("1.2    Identifikačné údaje stavebníka".into()),
+            Block::KeyValues(client),
+            Block::Gap,
+        ]
+    }
+
+    /// "„RODINNÝ DOM – NOVOSTAVBA, p. č. 1838/116, Voderady pre
+    /// stavebníka …“" of the classic reports' first paragraph.
+    pub fn quoted_object(&self) -> String {
+        let i = &self.info;
+        let mut s = self.name().to_uppercase();
+        if !i.parcels.trim().is_empty() {
+            s += &format!(", p. č. {}", i.parcels.trim());
+        }
+        let town = if i.address.trim().is_empty() {
+            i.town.trim()
+        } else {
+            i.address.trim()
+        };
+        if !town.is_empty() {
+            s += &format!(", {town}");
+        }
+        format!("„{s} pre stavebníka {}“", self.client_full())
+    }
+}
+
+fn or_fill(v: &str) -> String {
+    if v.trim().is_empty() {
+        FILL.to_string()
+    } else {
+        v.trim().to_string()
+    }
+}
+
+/// Text as blocks: paragraphs at empty lines, "- " lines a list.
+pub fn blocks_of(text: &str) -> Vec<Block> {
+    let mut out = vec![];
+    for chunk in text.split("\n\n") {
+        let chunk = chunk.trim_matches('\n');
+        if chunk.trim().is_empty() {
+            continue;
+        }
+        let lines: Vec<&str> = chunk.lines().collect();
+        if lines.iter().all(|l| l.trim_start().starts_with("- ")) {
+            out.push(Block::Bullets(
+                lines
+                    .iter()
+                    .map(|l| vec![Run::plain(l.trim_start()[2..].trim())])
+                    .collect(),
+            ));
+        } else {
+            out.push(Block::Para(vec![Run::plain(chunk)]));
+        }
+    }
+    out
+}
+
+/// `v` to `d` places with a decimal comma.
+pub fn n(v: f64, d: usize) -> String {
+    format!("{v:.d$}").replace('.', ",")
+}
+
+/// A number in thousands with a space ("73 000").
+pub fn thousands(v: f64) -> String {
+    let s = format!("{:.0}", v.round());
+    let (sign, digits) = match s.strip_prefix('-') {
+        Some(d) => ("-", d),
+        None => ("", s.as_str()),
+    };
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    format!("{sign}{out}")
+}
+
+/// The fire safety report, its chapters set in the modern look.
+fn fire_doc(cx: &Ctx) -> Doc {
+    let mut blocks = vec![
+        cx.office(),
+        Block::Title("E.1 Protipožiarna bezpečnosť stavby".into()),
+        Block::Subtitle("Technická správa".into()),
+        Block::Heading("Identifikačné údaje".into()),
+        Block::KeyValues(cx.identification()),
+    ];
+    for c in crate::firereport::report(cx.model) {
+        blocks.push(Block::Chapter(c.heading.clone()));
+        for p in &c.paragraphs {
+            match p.strip_prefix("## ") {
+                Some(h) => blocks.push(Block::Sub(h.to_string())),
+                None => blocks.push(docx::para(p.clone())),
+            }
+        }
+    }
+    let signer = cx
+        .info
+        .team
+        .iter()
+        .find(|m| m.profession.trim() == "PBS")
+        .map(|m| format!("{} {}", m.first.trim(), m.last.trim()))
+        .unwrap_or_else(|| cx.signer(None));
+    blocks.push(Block::Signature {
+        place_date: cx.place_date(),
+        name: signer,
+    });
+    Doc {
+        look: Look::Modern,
+        header: cx.modern_header(),
+        blocks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_report_is_a_word_document_of_the_house() {
+        let m = creabim_core::starter::starter_house();
+        for r in Report::ALL {
+            let bytes = r.docx(&m);
+            assert!(bytes.starts_with(b"PK\x03\x04"), "{r:?}");
+            let text = r.doc(&m).text();
+            assert!(text.len() > 200, "{r:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn the_designers_own_paragraph_replaces_the_programs() {
+        let mut m = creabim_core::starter::starter_house();
+        let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
+        info.report_texts
+            .insert("b.2".into(), "Vlastný popis stavby.".into());
+        let tx = match m.project_info().map(|x| x.0) {
+            Some(id) => {
+                let old = m.get(id).unwrap().clone();
+                let mut e = old.clone();
+                e.kind = creabim_core::ElementKind::Project(info);
+                creabim_core::Transaction::new("i").replace(old, e)
+            }
+            None => creabim_core::Transaction::new("i").insert(creabim_core::Element::new(
+                "Project",
+                creabim_core::ElementKind::Project(info),
+            )),
+        };
+        tx.apply(&mut m).unwrap();
+        let t = Report::Summary.doc(&m).text();
+        assert!(t.contains("Vlastný popis stavby."), "{t}");
+        let keys = texts(&m, Report::Summary);
+        assert!(keys.iter().any(|e| e.key == "b.2" && !e.default.is_empty()));
+    }
+
+    #[test]
+    fn thousands_are_spaced() {
+        assert_eq!(thousands(73000.0), "73 000");
+        assert_eq!(thousands(197100.4), "197 100");
+        assert_eq!(thousands(540.0), "540");
+    }
+}

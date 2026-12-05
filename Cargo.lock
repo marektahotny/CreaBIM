@@ -913,6 +913,7 @@ dependencies = [
  "creabim-spec",
  "creabim-store",
  "glam",
+ "serde_json",
 ]
 
 [[package]]

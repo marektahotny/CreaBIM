@@ -325,9 +325,25 @@ pub fn figures(model: &Model) -> Figures {
             _ => None,
         })
         .collect();
+    // the storeys are the levels with rooms: a level of foundations
+    // with only its plinth walls is no storey below ground (RD Baláž,
+    // 2026-12-05); a model without rooms counts the levels with walls
+    let with_rooms: Vec<creabim_core::ElementId> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) => Some(r.level),
+            _ => None,
+        })
+        .collect();
     let storeys: Vec<_> = levels::sorted(model)
         .into_iter()
-        .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
+        .filter(|(id, ..)| {
+            if with_rooms.is_empty() {
+                walls.iter().any(|w| w.level == *id)
+            } else {
+                with_rooms.contains(id)
+            }
+        })
         .collect();
     for (id, name, l) in &storeys {
         if l.elevation < -0.8 {
@@ -975,6 +991,35 @@ pub fn figures_schedule(model: &Model) -> crate::schedule::Schedule {
 
 /// The built-up area: what the walls of the first storey above ground
 /// (1. NP) enclose, the walls with it, m².
+/// The outer size of the first storey above ground, m: the width and
+/// depth of what its walls enclose, at their outer faces, along the
+/// plan's axes.
+pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
+    let walls: Vec<&creabim_core::Wall> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Wall(w) => Some(w),
+            _ => None,
+        })
+        .collect();
+    let first = levels::sorted(model)
+        .into_iter()
+        .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
+        .find(|(id, ..)| room::storey_number(model, *id) >= 1)?;
+    let here: Vec<&creabim_core::Wall> = walls
+        .iter()
+        .filter(|w| w.level == first.0)
+        .copied()
+        .collect();
+    let fp = Footprint::of(&here)?;
+    let half = fp.cell / 2.0;
+    let (lo, hi) = fp.cells().fold(
+        (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    );
+    (hi.x >= lo.x).then(|| (hi.x - lo.x + 2.0 * half, hi.y - lo.y + 2.0 * half))
+}
+
 fn figures_built_up(model: &Model) -> f64 {
     let walls: Vec<&creabim_core::Wall> = model
         .iter()
