@@ -349,6 +349,52 @@ pub(crate) fn taper(m: &mut TriMesh, path: &[(DVec3, f64)]) {
     }
 }
 
+/// A solid turned about the axis `d` (a unit vector): rings square to it
+/// at each (centre, radius), one after another, a flat ring where two
+/// centres coincide (a step, a face), each piece shaded as its slope.
+pub(crate) fn lathe(m: &mut TriMesh, rings: &[(DVec3, f64)], d: DVec3) {
+    let (Some(first), Some(last)) = (rings.first(), rings.last()) else {
+        return;
+    };
+    // the way the rings run, so the faces look outwards
+    let d = if (last.0 - first.0).dot(d) < 0.0 {
+        -d
+    } else {
+        d
+    };
+    let (u, v) = across(d);
+    let s = SIDES as u32;
+    for w in rings.windows(2) {
+        let ((c0, r0), (c1, r1)) = (w[0], w[1]);
+        let along = (c1 - c0).dot(d);
+        if along.abs() < 1e-9 && (r1 - r0).abs() < 1e-9 {
+            continue;
+        }
+        let base = m.positions.len() as u32;
+        for k in 0..SIDES {
+            let t = k as f64 / SIDES as f64 * std::f64::consts::TAU;
+            let radial = u * t.cos() + v * t.sin();
+            // square to the piece's slope, outwards
+            let n = (radial * along - d * (r1 - r0)).normalize_or(radial);
+            for (c, r) in [(c0, r0), (c1, r1)] {
+                m.positions.push((c + radial * r).as_vec3().to_array());
+                m.normals.push(n.as_vec3().to_array());
+            }
+        }
+        for k in 0..s {
+            let j = (k + 1) % s;
+            let (a0, a1, b0, b1) = (
+                base + 2 * k,
+                base + 2 * k + 1,
+                base + 2 * j,
+                base + 2 * j + 1,
+            );
+            // wound as the normal faces
+            m.indices.extend([a0, b0, b1, a0, b1, a1]);
+        }
+    }
+}
+
 /// A ball of radius `r` at `c`: what an elbow or a tee is in 3D.
 pub(crate) fn ball(m: &mut TriMesh, c: DVec3, r: f64) {
     const RINGS: usize = 8;
@@ -430,6 +476,7 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
     let ins = p.insulation_mm / 1000.0;
     let (w, h) = p.section_m();
     let round = p.height_mm.is_none();
+    let air = p.kind().is_air();
     let js = joints(model, p);
     if round {
         let r = w / 2.0 + ins;
@@ -458,7 +505,9 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                         b = *at;
                     }
                 }
-                Joint::Elbow { owner: true, .. } | Joint::Node { owner: true } => {
+                // a duct has no ball: its elbows are mitred, its tees
+                // open into the main (George 2026-12-05)
+                Joint::Elbow { owner: true, .. } | Joint::Node { owner: true } if !air => {
                     ball(&mut m, node, socket(p).map_or(r, |s| s.0))
                 }
                 _ => {}
@@ -510,32 +559,108 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                     (u * t.cos() + v * t.sin()) * r
                 })
                 .collect();
-            // smooth sides: a normal at each vertex
-            let base = m.positions.len() as u32;
-            for c in &ring {
-                let n = c.normalize().as_vec3().to_array();
-                for end in [a, b] {
-                    m.positions.push((end + *c).as_vec3().to_array());
-                    m.normals.push(n);
+            // a duct's elbow: each piece cut square to the bisector of the
+            // two, so they meet in one plane (a mitre)
+            let mitre = |i: usize| match (&js[i], air) {
+                (Joint::Elbow { to, .. }, true) => {
+                    let ua = if i == 0 { d } else { -d };
+                    let n = (ua - *to).try_normalize()?;
+                    let k = ua.dot(n);
+                    (k > 0.2).then_some((ua, n, k))
+                }
+                _ => None,
+            };
+            let mitres = [mitre(0), mitre(1)];
+            let at = |end: DVec3, i: usize, c: DVec3| match mitres[i] {
+                Some((ua, n, k)) => end + ua * (-c.dot(n) / k) + c,
+                None => end + c,
+            };
+            // the pieces the duct is drawn in: broken where a device sits in
+            // it (a fan, a silencer), which stands in for it there
+            let len = a.distance(b);
+            let mut pieces = vec![(0.0, len)];
+            if air {
+                for (g0, g1) in air_gaps(model, p, a, d) {
+                    pieces = pieces
+                        .into_iter()
+                        .flat_map(|(s0, s1): (f64, f64)| {
+                            [(s0, g0.min(s1)), (g1.max(s0), s1)]
+                                .into_iter()
+                                .filter(|(x, y)| y - x > 1e-4)
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
                 }
             }
-            for i in 0..SIDES as u32 {
-                let j = (i + 1) % SIDES as u32;
-                let (a0, b0, a1, b1) = (
-                    base + 2 * i,
-                    base + 2 * i + 1,
-                    base + 2 * j,
-                    base + 2 * j + 1,
-                );
-                m.indices.extend([a0, a1, b1, a0, b1, b0]);
-            }
             let fan: Vec<[usize; 3]> = (1..SIDES - 1).map(|i| [0, i, i + 1]).collect();
-            let cap = |end: DVec3| ring.iter().map(|c| end + *c).collect::<Vec<_>>();
-            m.add_polygon(&cap(a), &fan, -d);
-            m.add_polygon(&cap(b), &fan, d);
+            for (s0, s1) in pieces {
+                let ends = [(a + d * s0, s0 < 1e-9), (a + d * s1, s1 > len - 1e-9)];
+                // smooth sides: a normal at each vertex
+                let base = m.positions.len() as u32;
+                for c in &ring {
+                    let n = c.normalize().as_vec3().to_array();
+                    for (i, (end, whole)) in ends.into_iter().enumerate() {
+                        let q = if whole { at(end, i, *c) } else { end + *c };
+                        m.positions.push(q.as_vec3().to_array());
+                        m.normals.push(n);
+                    }
+                }
+                for i in 0..SIDES as u32 {
+                    let j = (i + 1) % SIDES as u32;
+                    let (a0, b0, a1, b1) = (
+                        base + 2 * i,
+                        base + 2 * i + 1,
+                        base + 2 * j,
+                        base + 2 * j + 1,
+                    );
+                    m.indices.extend([a0, a1, b1, a0, b1, b0]);
+                }
+                let cap = |end: DVec3| ring.iter().map(|c| end + *c).collect::<Vec<_>>();
+                if !(ends[0].1 && mitres[0].is_some()) {
+                    m.add_polygon(&cap(ends[0].0), &fan, -d);
+                }
+                if !(ends[1].1 && mitres[1].is_some()) {
+                    m.add_polygon(&cap(ends[1].0), &fan, d);
+                }
+            }
         }
     }
     m
+}
+
+/// Where along a duct (m from `a`, the way `d`) a device sits in it in
+/// place of the duct, a fan, a silencer, a damper: the stretch its body
+/// takes ([`crate::valves::air_body`]), where it is wider than the duct. Plate valves and roof caps sit on
+/// its ends and take none.
+pub fn air_gaps(model: &Model, p: &Pipe, a: DVec3, d: DVec3) -> Vec<(f64, f64)> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let creabim_core::ElementKind::Valve(v) = &e.kind else {
+            continue;
+        };
+        if !v.host(model).is_some_and(|q| std::ptr::eq(q, p)) {
+            continue;
+        }
+        if v.kind_def().is_some_and(|k| k.terminal) || v.kind == "vyfukVzt" {
+            continue;
+        }
+        let Some((rings, _)) = crate::valves::air_body(model, v) else {
+            continue;
+        };
+        // what is wider than the duct: a fan's spigots go into it
+        let half = p.section_m().0 / 2.0;
+        let along = rings
+            .iter()
+            .filter(|(_, r)| *r > half + 1e-6)
+            .map(|(c, _)| (*c - a).dot(d));
+        let (lo, hi) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| {
+            (l.min(x), h.max(x))
+        });
+        if lo < hi {
+            out.push((lo, hi));
+        }
+    }
+    out
 }
 
 /// The least radius a riser's circle is drawn with in plan, m.
