@@ -613,8 +613,12 @@ pub fn scheme_symbols(
 ///   Weights"): neck Ø A = DN, 45 mm into the duct, face Ø C (100: 135,
 ///   125: 160, 150: 191, 160: 195, 200: 238 mm), 15 mm proud of the
 ///   ceiling (18 mm for DN 200);
-/// - S&P TD-350/125 SILENT (S&P TD-SILENT sheet, tdsilent160-1000.pdf):
-///   A 462 overall, spigots Ø B 123, body Ø D 204 × C 252 mm;
+/// - S&P TD-350/125 SILENT (Elektrodesign "Návod TD-SILENT" 16.3.2011,
+///   p. 2, table "TD-SILENT 250-1000"): A 462 overall, spigots Ø B 123,
+///   body Ø D 204; the table gives no body length (C 252 is its width
+///   across with the terminal box, F 250 the mounting holes along it):
+///   the body drawn as long as F;
+/// - Dalap PS 160 roof cap: spigot Ø 159, hood Ø 290, rim 60, 148 tall;
 /// - other plate valves: a face 1.35 × the neck (EFF's own ratio), 15 mm
 ///   thick; a roof cap: a hood twice the duct wide over its end; other
 ///   accessories: a sleeve 1.5 × the duct, as the scheme draws them.
@@ -649,7 +653,7 @@ pub fn air_body(model: &Model, v: &Valve) -> Option<(Vec<(DVec3, f64)>, DVec3)> 
             ]
         }
         "ventilator" if v.product.as_deref() == Some("SP-TD350-125-SILENT") => {
-            let (a, b, cc, dd) = (0.462, 0.123 / 2.0, 0.252, 0.204 / 2.0);
+            let (a, b, cc, dd) = (0.462, 0.123 / 2.0, 0.250, 0.204 / 2.0);
             vec![
                 (c - d * a / 2.0, TINY),
                 (c - d * a / 2.0, b),
@@ -659,6 +663,25 @@ pub fn air_body(model: &Model, v: &Valve) -> Option<(Vec<(DVec3, f64)>, DVec3)> 
                 (c + d * cc / 2.0, b),
                 (c + d * a / 2.0, b),
                 (c + d * a / 2.0, TINY),
+            ]
+        }
+        // Dalap PS 160 as its maker draws it (sheet George sent
+        // 2026-12-05): spigot Ø 159, 30 mm of it in the duct up to the
+        // bead, 148 mm from its foot to the top, the hood Ø 290 with a rim
+        // 60 mm deep under its cone; the cone's height is not dimensioned:
+        // as drawn, 0.87 of the rim's
+        "vyfukVzt" if v.product.as_deref() == Some("DALAP-PS-160") => {
+            let (spigot, hood, total, rim) = (0.159 / 2.0, 0.290 / 2.0, 0.148, 0.060);
+            let cone = rim * 0.87;
+            let foot = c - out * 0.030;
+            let rim0 = foot + out * (total - cone - rim);
+            vec![
+                (foot, TINY),
+                (foot, spigot),
+                (rim0, spigot),
+                (rim0, hood),
+                (rim0 + out * rim, hood),
+                (foot + out * total, TINY),
             ]
         }
         "vyfukVzt" => {
