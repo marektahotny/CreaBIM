@@ -48,6 +48,73 @@ pub fn triangulate(poly: &[DVec2]) -> Vec<[usize; 3]> {
     tris.concat()
 }
 
+/// The triangles that fill `poly`, for drawing it: [`triangulate`]'s,
+/// unless they leave part of it empty (an outline whose holes' bridges
+/// cross it, or that runs over itself after straightening: ear clipping
+/// then stops short, and a wedge of a roof's colour went missing in an
+/// elevation, George 2026-12-05); then the polygon cut in bands at its
+/// corners' heights, each band filled between its edges taken in pairs
+/// (even-odd, so a hole's bridge, passed both ways, leaves no trace).
+pub fn fill_triangles(poly: &[DVec2]) -> Vec<[DVec2; 3]> {
+    let tris = triangulate(poly);
+    if covers(poly, &tris) {
+        return tris
+            .into_iter()
+            .map(|t| [poly[t[0]], poly[t[1]], poly[t[2]]])
+            .collect();
+    }
+    banded(poly)
+}
+
+/// Do the triangles `tris` of `poly` (as [`triangulate`] gives them) fill
+/// all of it?
+pub fn covers(poly: &[DVec2], tris: &[[usize; 3]]) -> bool {
+    let want = signed_area2(poly).abs();
+    let got: f64 = tris
+        .iter()
+        .map(|t| signed_area2(&[poly[t[0]], poly[t[1]], poly[t[2]]]).abs())
+        .sum();
+    (want - got).abs() <= want * 1e-3
+}
+
+/// [`fill_triangles`]' bands: trapezoids between the corners' heights.
+pub fn banded(poly: &[DVec2]) -> Vec<[DVec2; 3]> {
+    let n = poly.len();
+    if n < 3 {
+        return vec![];
+    }
+    let mut ys: Vec<f64> = poly.iter().map(|p| p.y).collect();
+    ys.sort_by(f64::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+    let mut out = vec![];
+    let mut cut: Vec<(f64, f64, f64)> = vec![];
+    for w in ys.windows(2) {
+        let (y0, y1) = (w[0], w[1]);
+        let ym = (y0 + y1) / 2.0;
+        cut.clear();
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            if (a.y > ym) == (b.y > ym) {
+                continue;
+            }
+            let x = |y: f64| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+            cut.push((x(ym), x(y0), x(y1)));
+        }
+        cut.sort_by(|p, q| p.0.total_cmp(&q.0));
+        for pair in cut.chunks_exact(2) {
+            let (l, r) = (pair[0], pair[1]);
+            let (a, b) = (DVec2::new(l.1, y0), DVec2::new(r.1, y0));
+            let (c, d) = (DVec2::new(r.2, y1), DVec2::new(l.2, y1));
+            for t in [[a, b, c], [a, c, d]] {
+                if signed_area2(&t).abs() > 1e-18 {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A ring of `poly`'s corners split where it passes the same point twice,
 /// into loops that each pass every point once; loops with no area left
 /// out.
@@ -282,6 +349,33 @@ pub fn rectangle(a: DVec2, b: DVec2) -> Vec<DVec2> {
 #[cfg(test)]
 mod hole_tests {
     use super::*;
+
+    #[test]
+    fn a_hole_bridged_across_itself_is_still_filled_whole() {
+        let p = |x: f64, y: f64| DVec2::new(x, y);
+        // a square of 10 round a hole of 2, the bridge from the corner
+        // (10, 0) to the hole's far corner (4, 6), across the hole
+        let poly = [
+            p(0.0, 0.0),
+            p(10.0, 0.0),
+            p(4.0, 6.0),
+            p(6.0, 6.0),
+            p(6.0, 4.0),
+            p(4.0, 4.0),
+            p(4.0, 6.0),
+            p(10.0, 0.0),
+            p(10.0, 10.0),
+            p(0.0, 10.0),
+        ];
+        let area: f64 = fill_triangles(&poly)
+            .iter()
+            .map(|t| signed_area2(t).abs() / 2.0)
+            .sum();
+        assert!((area - 96.0).abs() < 1e-9, "{area}");
+        // a plain one keeps its ear clipping
+        let sq = [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)];
+        assert_eq!(fill_triangles(&sq).len(), 2);
+    }
 
     #[test]
     fn crossings_and_containment_are_found() {

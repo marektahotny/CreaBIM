@@ -9815,12 +9815,25 @@ fn slab_at(slabs: &[(ElementId, Vec<DVec2>)], p: DVec2) -> Option<ElementId> {
 }
 
 pub fn fill_polygon(painter: &egui::Painter, xf: &Xf, points: &[DVec2], fill: Color32) {
+    // filled whole even where its outline crosses itself (an elevation's
+    // roof round a hood, George 2026-12-05)
     let mut mesh = egui::Mesh::default();
-    for p in points {
-        mesh.colored_vertex(xf.to_screen(*p), fill);
-    }
-    for [a, b, c] in triangulate(points) {
-        mesh.add_triangle(a as u32, b as u32, c as u32);
+    let tris = triangulate(points);
+    if creabim_core::polygon::covers(points, &tris) {
+        for p in points {
+            mesh.colored_vertex(xf.to_screen(*p), fill);
+        }
+        for [a, b, c] in tris {
+            mesh.add_triangle(a as u32, b as u32, c as u32);
+        }
+    } else {
+        for t in creabim_core::polygon::banded(points) {
+            let at = mesh.vertices.len() as u32;
+            for p in t {
+                mesh.colored_vertex(xf.to_screen(p), fill);
+            }
+            mesh.add_triangle(at, at + 1, at + 2);
+        }
     }
     painter.add(egui::Shape::mesh(mesh));
 }

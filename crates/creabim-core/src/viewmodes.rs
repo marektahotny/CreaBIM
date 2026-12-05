@@ -625,6 +625,29 @@ impl Trade {
     }
 }
 
+/// The pipes' outlets to the open air, as anyone sees them on the building
+/// from outside: an exhaust hood on the roof or a wall, a sewer stack's
+/// vent head, each with the pipe it ends. The architect's elevations and
+/// every roof plan show them, whoever's they are (George 2026-12-05: the
+/// exhaust hood in the elevations and in the ASR and ZTI roofs).
+pub fn outside_outlets(model: &crate::Model) -> std::collections::HashSet<crate::ElementId> {
+    let mut out = std::collections::HashSet::new();
+    for e in model.iter() {
+        if let crate::ElementKind::Valve(v) = &e.kind {
+            if is_outside_outlet(&v.kind) {
+                out.insert(e.id);
+                out.insert(v.pipe);
+            }
+        }
+    }
+    out
+}
+
+/// Is a valve of this kind an outlet to the open air ([`outside_outlets`])?
+pub fn is_outside_outlet(kind: &str) -> bool {
+    matches!(kind, "vyfukVzt" | "hlavica")
+}
+
 /// Whose drawings an element is drawn in (George 2026-11-27: "väčšina
 /// nakresleného patrí iba pre tú profesiu, v ktorej je to kreslené; iba
 /// koordinačný výkres zobrazí všetky profesie pokope; technologické

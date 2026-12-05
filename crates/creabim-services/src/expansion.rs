@@ -323,6 +323,129 @@ pub struct Run {
     /// Support spacing, m, and supports along the run.
     pub spacing: Option<f64>,
     pub supports: usize,
+    /// Of them fixed, where the maker says which (Wavin AS+); the rest
+    /// slide.
+    pub fixed: Option<usize>,
+}
+
+/// Wavin AS+ (technical manual 2019, p. 12): a fixed clip on every piece
+/// of a riser between two floors and on every horizontal piece of pipe;
+/// the others slide. Its pipes come at most 3 m long (catalogue, p. 22).
+pub const AS_PIPE_MAX_M: f64 = 3.0;
+
+/// How many of a run's clips are fixed, where the maker says: a riser
+/// one between each two floors it passes, a horizontal run one on each
+/// pipe of at most 3 m.
+fn fixed_clips(
+    pipe_type: &str,
+    riser: bool,
+    lo: f64,
+    hi: f64,
+    length: f64,
+    floors: &[f64],
+) -> Option<usize> {
+    if pipe_type != "WAS" {
+        return None;
+    }
+    Some(if riser {
+        floors
+            .iter()
+            .filter(|&&f| f > lo + 0.05 && f < hi - 0.05)
+            .count()
+            + 1
+    } else {
+        ((length - 1e-6) / AS_PIPE_MAX_M).ceil().max(1.0) as usize
+    })
+}
+
+/// The longest M10 threaded rod a Wavin AS+ clip may hang on, mm, by the
+/// pipe's outer diameter, for the strength classes 4.6, 4.8 and 8.8
+/// (technical manual 2019, p. 14; 4.6 where the class is not known).
+pub const AS_RODS: [(f64, [f64; 3]); 7] = [
+    (50.0, [85.0, 115.0, 150.0]),
+    (75.0, [60.0, 80.0, 150.0]),
+    (90.0, [50.0, 70.0, 125.0]),
+    (110.0, [35.0, 45.0, 90.0]),
+    (125.0, [30.0, 40.0, 85.0]),
+    (160.0, [30.0, 40.0, 80.0]),
+    (200.0, [30.0, 40.0, 75.0]),
+];
+
+/// The strength classes of [`AS_RODS`].
+pub const ROD_CLASSES: [&str; 3] = ["4.6", "4.8", "8.8"];
+
+/// A horizontal run hung from a slab is taken to lie no further under
+/// it than this, m; lower it is held otherwise (on a wall, in the floor).
+pub const HUNG_WITHIN_M: f64 = 1.0;
+
+/// A horizontal Wavin AS+ run hung from the slab over it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hanger {
+    pub pipes: Vec<ElementId>,
+    pub system: String,
+    pub outer_mm: f64,
+    /// From the slab's underside to the pipe's top, mm: what the rod and
+    /// clip must bridge, so the rod is no longer.
+    pub gap_mm: f64,
+    /// The longest rod by class, mm.
+    pub max_mm: [f64; 3],
+}
+
+impl Hanger {
+    /// The weakest class whose rod reaches; none where none does.
+    pub fn class(&self) -> Option<usize> {
+        self.max_mm.iter().position(|&m| self.gap_mm <= m)
+    }
+}
+
+/// The horizontal Wavin AS+ runs hung from a slab and the rods they need.
+pub fn hangers(model: &Model, runs: &[Run]) -> Vec<Hanger> {
+    let mut out = vec![];
+    for r in runs.iter().filter(|r| r.pipe_type == "WAS" && !r.riser) {
+        let Some(max) = AS_RODS
+            .iter()
+            .find(|x| r.outer_mm <= x.0 + 0.5)
+            .map(|x| x.1)
+        else {
+            continue;
+        };
+        let Some(p) = r.pipes.first().and_then(|id| match &model.get(*id)?.kind {
+            ElementKind::Pipe(p) => Some(p),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let (a, b) = crate::fittings::ends(model, p);
+        let mid = (a + b) / 2.0;
+        let top = a.z.max(b.z) + r.outer_mm / 2000.0;
+        let under = model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Slab(s) => Some(s),
+                _ => None,
+            })
+            .filter(|s| {
+                creabim_core::polygon::contains(&s.boundary, mid.truncate())
+                    && !s
+                        .holes
+                        .iter()
+                        .any(|h| creabim_core::polygon::contains(h, mid.truncate()))
+            })
+            .map(|s| model.level(s.level).map_or(0.0, |l| l.elevation) + s.top_offset - s.thickness)
+            .filter(|&u| u >= top - 1e-6)
+            .fold(f64::INFINITY, f64::min);
+        if !under.is_finite() || under - top > HUNG_WITHIN_M {
+            continue;
+        }
+        out.push(Hanger {
+            pipes: r.pipes.clone(),
+            system: r.system.clone(),
+            outer_mm: r.outer_mm,
+            gap_mm: (under - top) * 1000.0,
+            max_mm: max,
+        });
+    }
+    out
 }
 
 impl Run {
@@ -349,6 +472,7 @@ fn key(p: DVec3) -> [i64; 3] {
 
 /// The runs of the model with their expansion and supports.
 pub fn runs(model: &Model, temps: &Temps) -> Vec<Run> {
+    let floors: Vec<f64> = model.levels().map(|(_, l)| l.elevation).collect();
     let segs: Vec<Seg> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -446,7 +570,18 @@ pub fn runs(model: &Model, temps: &Temps) -> Vec<Run> {
             _ => None,
         };
         let spacing = spacing(&m, p.outer_mm, temp, riser);
-        let supports = spacing.map_or(0, |s| (length / s).ceil() as usize + 1);
+        let mut supports = spacing.map_or(0, |s| (length / s).ceil() as usize + 1);
+        let fixed = fixed_clips(
+            &p.pipe_type,
+            riser,
+            ends[0].z.min(ends[1].z),
+            ends[0].z.max(ends[1].z),
+            length,
+            &floors,
+        );
+        if let Some(f) = fixed {
+            supports = supports.max(f);
+        }
         out.push(Run {
             pipes: chain.iter().map(|&i| segs[i].id).collect(),
             system: p.system.clone(),
@@ -462,26 +597,33 @@ pub fn runs(model: &Model, temps: &Temps) -> Vec<Run> {
             compensator,
             spacing,
             supports,
+            fixed,
         });
     }
     out
 }
 
 /// Supports by system, type and size, for the bill of materials.
-pub fn supports(runs: &[Run]) -> Vec<(String, String, f64, usize)> {
-    let mut map: std::collections::BTreeMap<(String, String, i64), usize> = Default::default();
+pub fn supports(runs: &[Run]) -> Vec<(String, String, f64, usize, Option<usize>)> {
+    type Key = (String, String, i64);
+    let mut map: std::collections::BTreeMap<Key, (usize, Option<usize>)> = Default::default();
     for r in runs {
-        *map.entry((
-            r.system.clone(),
-            r.pipe_type.clone(),
-            (r.outer_mm * 10.0) as i64,
-        ))
-        .or_default() += r.supports;
+        let e = map
+            .entry((
+                r.system.clone(),
+                r.pipe_type.clone(),
+                (r.outer_mm * 10.0) as i64,
+            ))
+            .or_default();
+        e.0 += r.supports;
+        if let Some(f) = r.fixed {
+            e.1 = Some(e.1.unwrap_or(0) + f);
+        }
     }
     map.into_iter()
-        .map(|((s, t, d), n)| {
+        .map(|((s, t, d), (n, f))| {
             let name = pipe_types::by_id(&t).map_or(t.clone(), |x| x.name.clone());
-            (s, name, d as f64 / 10.0, n)
+            (s, name, d as f64 / 10.0, n, f)
         })
         .collect()
 }
@@ -572,5 +714,71 @@ mod tests {
         assert_eq!((r.spacing, r.supports), (Some(2.0), 4));
         let s = supports(&runs(&m, &Temps::default()));
         assert_eq!(s[0].3, 4);
+        // one storey: one fixed clip, the other three slide
+        assert_eq!((r.fixed, s[0].4), (Some(1), Some(1)));
+    }
+
+    #[test]
+    fn wavin_as_clips_are_fixed_per_storey_and_per_pipe() {
+        // a riser through three storeys of 3 m: one fixed in each
+        let mut m = model(&[
+            ("K", "WAS", 110.0, [0.0, 0.0, 0.0], [0.0, 0.0, 8.5]),
+            ("K", "WAS", 110.0, [5.0, 0.0, 2.5], [12.0, 0.0, 2.5]),
+        ]);
+        let mut tx = Transaction::new("levels");
+        for z in [3.0, 6.0] {
+            tx = tx.insert(Element::new(
+                "Floor",
+                ElementKind::Level(Level {
+                    elevation: z,
+                    height: 3.0,
+                }),
+            ));
+        }
+        tx.apply(&mut m).unwrap();
+        let r = runs(&m, &Temps::default());
+        let riser = r.iter().find(|r| r.riser).unwrap();
+        assert_eq!(riser.fixed, Some(3));
+        // a horizontal run of 7 m: three pipes of at most 3 m
+        let flat = r.iter().find(|r| !r.riser).unwrap();
+        assert_eq!(flat.fixed, Some(3));
+        assert!(flat.supports >= 3);
+    }
+
+    #[test]
+    fn a_hung_as_pipe_needs_its_rod() {
+        let mut m = model(&[("K", "WAS", 110.0, [0.0, 0.0, 2.6], [4.0, 0.0, 2.6])]);
+        let level = m.levels().next().unwrap().0.id;
+        let slab = creabim_core::Slab {
+            level,
+            boundary: vec![
+                glam::DVec2::new(-1.0, -1.0),
+                glam::DVec2::new(5.0, -1.0),
+                glam::DVec2::new(5.0, 1.0),
+                glam::DVec2::new(-1.0, 1.0),
+            ],
+            top_offset: 3.0,
+            thickness: 0.25,
+            material: None,
+            bulges: vec![],
+            assembly: None,
+            holes: vec![],
+            layer_edges: vec![],
+            kind: None,
+            reinforcement: None,
+        };
+        Transaction::new("slab")
+            .insert(Element::new("Slab", ElementKind::Slab(slab)))
+            .apply(&mut m)
+            .unwrap();
+        let h = hangers(&m, &runs(&m, &Temps::default()));
+        // underside 2,75, pipe top 2,655: 95 mm, past 4.6 (35) and 4.8
+        // (45), within 8.8 (90)? no: 95 > 90, so none reaches
+        assert_eq!(h.len(), 1);
+        assert!((h[0].gap_mm - 95.0).abs() < 1e-6, "{}", h[0].gap_mm);
+        assert_eq!(h[0].class(), None);
+        // a pipe lower than a metre under the slab is not hung
+        let low = model(&[("K", "WAS", 110.0, [0.0, 0.0, 0.5], [4.0, 0.0, 0.5])]);
+        assert!(hangers(&low, &runs(&low, &Temps::default())).is_empty());
     }
 }

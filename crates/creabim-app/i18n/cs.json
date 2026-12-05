@@ -10510,5 +10510,15 @@
  "Auto: data missing": "Automaticky – chybí údaj",
  "Auto: partly fire-open": "Automaticky – ano",
  "Auto: not fire-open": "Automaticky – ne",
- "Grey values are worked out from the project and printed as they are; type to replace them.": "Šedé hodnoty jsou odvozené z projektu a takto se vytisknou; přepíšete je zadáním vlastní."
+ "Grey values are worked out from the project and printed as they are; type to replace them.": "Šedé hodnoty jsou odvozené z projektu a takto se vytisknou; přepíšete je zadáním vlastní.",
+ "fixed / sliding": "pevné / posuvné",
+ "Wavin AS+: a fixed clip on every piece of a riser between two floors (in buildings over 3 storeys right over the fitting at its foot, a sliding one at most 2 m above it) and on every horizontal pipe of at most 3 m; the others slide (technical manual 2019, p. 12, 22).": "Wavin AS+: pevná objímka na každém úseku stoupačky mezi dvěma podlažími (v budovách nad 3 podlaží přímo nad tvarovkou u paty, posuvná nejvýše 2 m nad ní) a na každé vodorovné trubce dlouhé nejvýše 3 m; ostatní posuvné (technický manuál 2019, s. 12, 22).",
+ "Threaded rods of the hung Wavin AS+ pipes": "Závitové tyče zavěšeného potrubí Wavin AS+",
+ "under the slab, mm": "pod stropem, mm",
+ "M10 at most 4.6 / 4.8 / 8.8, mm": "M10 nejvýše 4.6 / 4.8 / 8.8, mm",
+ "Rod": "Tyč",
+ "too long even for 8.8: a bracket or the pipe higher": "příliš dlouhá i pro 8.8: konzola nebo potrubí výše",
+ "The longest M10 rod by its strength class (Wavin AS+ technical manual 2019, p. 14); with the class not known 4.6. The distance is from the slab's underside to the pipe's top, so the rod itself is shorter. A horizontal run counts as hung when it lies within 1 m under a slab.": "Nejdelší tyč M10 podle třídy pevnosti (technický manuál Wavin AS+ 2019, s. 14); není-li třída známa, 4.6. Vzdálenost je od spodku stropu po vrch trubky, samotná tyč je tedy kratší. Vodorovný úsek se bere jako zavěšený, leží-li nejvýše 1 m pod stropem.",
+ "Pipe run": "Úsek",
+ "Pipe clip": "Objímka"
 }

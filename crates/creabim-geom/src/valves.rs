@@ -604,10 +604,142 @@ pub fn scheme_symbols(
     out
 }
 
+/// The body of what sits on a duct, as rings along its pipe's axis
+/// (centre, radius), m in the world, closed at both ends: the solid the
+/// 3D model shows and the outline a section draws (George 2026-12-05:
+/// "skús to spraviť reálnejšie krajšie 3D modely", no balls). Sizes from
+/// the makers' sheets where the product is known:
+/// - Systemair EFF-…-SW plate valve (EFF handbook 2023-08, "Dimensions &
+///   Weights"): neck Ø A = DN, 45 mm into the duct, face Ø C (100: 135,
+///   125: 160, 150: 191, 160: 195, 200: 238 mm), 15 mm proud of the
+///   ceiling (18 mm for DN 200);
+/// - S&P TD-350/125 SILENT (Elektrodesign "Návod TD-SILENT" 16.3.2011,
+///   p. 2, table "TD-SILENT 250-1000"): A 462 overall, spigots Ø B 123,
+///   body Ø D 204; the table gives no body length (C 252 is its width
+///   across with the terminal box, F 250 the mounting holes along it):
+///   the body drawn as long as F;
+/// - Dalap PS 160 roof cap: spigot Ø 159, hood Ø 290, rim 60, 148 tall;
+/// - other plate valves: a face 1.35 × the neck (EFF's own ratio), 15 mm
+///   thick; a roof cap: a hood twice the duct wide over its end; other
+///   accessories: a sleeve 1.5 × the duct, as the scheme draws them.
+pub fn air_body(model: &Model, v: &Valve) -> Option<(Vec<(DVec3, f64)>, DVec3)> {
+    let pipe = v.host(model)?;
+    if !pipe.kind().is_air() {
+        return None;
+    }
+    let z = DVec3::Z * model.level(pipe.level).map_or(0.0, |l| l.elevation);
+    let c = v.at(pipe) + z;
+    let d = (pipe.end - pipe.start).try_normalize().unwrap_or(DVec3::Z);
+    let (w, _) = pipe.section_m();
+    let ins = pipe.insulation_mm.max(0.0) / 1000.0;
+    let r = w / 2.0;
+    let dn = pipe.nominal_mm.max(1.0);
+    // from the pipe's end outwards
+    let out = if v.t >= 0.5 { d } else { -d };
+    const TINY: f64 = 1e-4;
+    let rings = match v.kind.as_str() {
+        "vyustP" | "vyustO" => {
+            let eff = v.product.as_deref().and_then(eff_face);
+            let (face, proud) = eff.unwrap_or((dn * 1.35 / 1000.0, 0.015));
+            let neck = (dn / 1000.0 / 2.0).min(r);
+            vec![
+                (c - out * 0.045, TINY),
+                (c - out * 0.045, neck),
+                (c, neck),
+                (c, face / 2.0),
+                (c + out * proud * 0.4, face / 2.0),
+                (c + out * proud, face / 2.0 * 0.85),
+                (c + out * proud, TINY),
+            ]
+        }
+        "ventilator" if v.product.as_deref() == Some("SP-TD350-125-SILENT") => {
+            let (a, b, cc, dd) = (0.462, 0.123 / 2.0, 0.250, 0.204 / 2.0);
+            vec![
+                (c - d * a / 2.0, TINY),
+                (c - d * a / 2.0, b),
+                (c - d * cc / 2.0, b),
+                (c - d * cc / 2.0, dd),
+                (c + d * cc / 2.0, dd),
+                (c + d * cc / 2.0, b),
+                (c + d * a / 2.0, b),
+                (c + d * a / 2.0, TINY),
+            ]
+        }
+        // Dalap PS 160 as its maker draws it (sheet George sent
+        // 2026-12-05): spigot Ø 159, 30 mm of it in the duct up to the
+        // bead, 148 mm from its foot to the top, the hood Ø 290 with a rim
+        // 60 mm deep under its cone; the cone's height is not dimensioned:
+        // as drawn, 0.87 of the rim's
+        "vyfukVzt" if v.product.as_deref() == Some("DALAP-PS-160") => {
+            let (spigot, hood, total, rim) = (0.159 / 2.0, 0.290 / 2.0, 0.148, 0.060);
+            let cone = rim * 0.87;
+            let foot = c - out * 0.030;
+            let rim0 = foot + out * (total - cone - rim);
+            vec![
+                (foot, TINY),
+                (foot, spigot),
+                (rim0, spigot),
+                (rim0, hood),
+                (rim0 + out * rim, hood),
+                (foot + out * total, TINY),
+            ]
+        }
+        "vyfukVzt" => {
+            // a hood over the open end, a gap under it for the air
+            let rr = r + ins;
+            let gap = (w * 0.5).max(0.04);
+            vec![
+                (c + out * gap, TINY),
+                (c + out * gap, rr * 2.0),
+                (c + out * (gap + 0.01), rr * 2.0),
+                (c + out * (gap + 0.01 + rr), TINY),
+            ]
+        }
+        _ => {
+            let rr = r + ins;
+            let l = (w * 1.6).max(0.05);
+            vec![
+                (c - d * l, TINY),
+                (c - d * l, rr * 1.5),
+                (c + d * l, rr * 1.5),
+                (c + d * l, TINY),
+            ]
+        }
+    };
+    Some((rings, d))
+}
+
+/// A Systemair EFF plate valve's face: (Ø C, how far proud), m.
+fn eff_face(product: &str) -> Option<(f64, f64)> {
+    let dn: u32 = product
+        .strip_prefix("SA-EFF-")?
+        .split('-')
+        .next()?
+        .parse()
+        .ok()?;
+    let c = match dn {
+        80 => 106.0,
+        100 => 135.0,
+        125 => 160.0,
+        150 => 191.0,
+        160 => 195.0,
+        200 => 238.0,
+        _ => return None,
+    };
+    Some((c / 1000.0, if dn >= 200 { 0.018 } else { 0.015 }))
+}
+
 /// A valve's body in 3D: a thicker piece of its pipe with a ball in the
-/// middle, darker than the pipe.
+/// middle, darker than the pipe; on a duct its body as [`air_body`] has
+/// it.
 pub fn valve_mesh(model: &Model, v: &Valve) -> Option<(TriMesh, [f32; 3])> {
     let pipe = v.host(model)?;
+    if let Some((rings, d)) = air_body(model, v) {
+        let mut m = TriMesh::default();
+        crate::mep::lathe(&mut m, &rings, d);
+        let col = crate::mep::color(pipe).map(|x| x * 0.6);
+        return Some((m, col));
+    }
     let z = DVec3::Z * model.level(pipe.level).map_or(0.0, |l| l.elevation);
     let c = v.at(pipe) + z;
     let d = (pipe.end - pipe.start).try_normalize().unwrap_or(DVec3::Z);
