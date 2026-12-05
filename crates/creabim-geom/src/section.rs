@@ -690,7 +690,7 @@ pub fn shaft_edges(model: &Model) -> Vec<(ElementId, DVec3, DVec3)> {
     out
 }
 
-type Faces = Vec<(ElementId, [f32; 3], Vec<[DVec3; 3]>)>;
+pub(crate) type Faces = Vec<(ElementId, [f32; 3], Vec<[DVec3; 3]>)>;
 
 /// The elements a view showing hidden elements draws dashed when they are
 /// inside another: everything but doors and windows, which sit in their
@@ -1407,6 +1407,31 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                     .partition(|it| !matches!(it, PlanItem::Image { .. }) && is_service(it.id()));
                 d.items = rest;
                 d.items.extend(pipes);
+            }
+            // an elevation: its sun shadows and the surfaces its drawing
+            // style colours, under everything else (George 2026-12-04:
+            // the view's settings working in elevations); nothing of
+            // either unless the view asks
+            if !*cut {
+                let under = elevation_surfaces(
+                    model,
+                    &items,
+                    *start,
+                    *end,
+                    *depth,
+                    &v.line.stretches(start.distance(*end)),
+                    v.look.cues.shadows,
+                    v.graphics.drawing_style,
+                );
+                if !under.is_empty() {
+                    // over a shaded view's image, under its lines
+                    let at = d
+                        .items
+                        .iter()
+                        .take_while(|it| matches!(it, PlanItem::Image { .. }))
+                        .count();
+                    d.items.splice(at..at, under);
+                }
             }
             // an elevation: the ETICS fire barriers under the render, their
             // edges a thin dashed line (George 2026-11-20)
@@ -2238,6 +2263,59 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     Some(d)
 }
 
+/// What an elevation fills under its lines: the surfaces as its drawing
+/// style colours them (the colour styles in their materials' colours,
+/// the grey wash in an even light grey; the others leave the paper
+/// white, as before) and the sun's shadows on them when its cues have
+/// shadows. Nothing at all for an elevation asking for neither.
+#[allow(clippy::too_many_arguments)]
+pub fn elevation_surfaces<S: std::borrow::Borrow<SceneItem> + Sync>(
+    model: &Model,
+    scene: &[S],
+    start: DVec2,
+    end: DVec2,
+    depth: f64,
+    stretches: &[(f64, f64, f64)],
+    shadows: Option<creabim_core::styles::Shadows>,
+    style: creabim_core::graphics::DrawingStyle,
+) -> Vec<PlanItem> {
+    use crate::sunshade::{SunLight, SurfaceFill};
+    use creabim_core::graphics::DrawingStyle as S;
+    // as the plans' roofs seen from above wash them (MU33)
+    let fill = match style {
+        S::MaterialColour | S::ColourHatch => SurfaceFill::Material { wash: 0.25 },
+        S::ColourWash => SurfaceFill::Material { wash: 0.55 },
+        S::GreyWash => SurfaceFill::Even([0.86, 0.86, 0.85]),
+        S::Technical | S::Poche | S::Clean => SurfaceFill::None,
+    };
+    let sun = shadows.map(|s| SunLight::of(&s));
+    if sun.is_none() && fill == SurfaceFill::None {
+        return vec![];
+    }
+    // the terrain casts no shadow, and none falls under it
+    let ground =
+        |id: ElementId| matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::Site(_)));
+    let frame = SectionFrame::new(start, end, depth);
+    let mut out = vec![];
+    for &(from, to, aside) in stretches {
+        let frame = SectionFrame {
+            origin: frame.origin + frame.look * aside,
+            ..frame
+        };
+        let project = |p: DVec3| frame.project(p);
+        out.extend(crate::sunshade::surfaces(
+            scene,
+            &ground,
+            &project,
+            frame.depth,
+            Some((from, to)),
+            sun,
+            fill,
+        ));
+    }
+    out
+}
+
 /// The ground under the hatches of what is cut (George 2026-11-20: very
 /// light grey or the paper's colour in an ordinary drawing): fills with a
 /// pattern and no colour of their own get `ground`'s, solid and empty ones
@@ -2478,7 +2556,7 @@ fn view_key(view: ElementId) -> u64 {
     h.finish()
 }
 
-fn extents(faces: &Faces, crop: Option<(f64, f64)>) -> (DVec2, DVec2) {
+pub(crate) fn extents(faces: &Faces, crop: Option<(f64, f64)>) -> (DVec2, DVec2) {
     let mut lo = DVec2::splat(f64::MAX);
     let mut hi = DVec2::splat(f64::MIN);
     for (_, _, tris) in faces {
@@ -2931,7 +3009,7 @@ fn simplify(pts: Vec<DVec2>) -> Vec<DVec2> {
 
 /// Every scene item's triangles seen through `project`, clipped to the
 /// view's depth.
-fn project_faces<S: std::borrow::Borrow<SceneItem> + Sync>(
+pub(crate) fn project_faces<S: std::borrow::Borrow<SceneItem> + Sync>(
     scene: &[S],
     project: &(dyn Fn(DVec3) -> DVec3 + Sync),
     depth: f64,
@@ -2982,7 +3060,7 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> 
 
 /// How many rows each band of a depth buffer `h` rows high gets: one band
 /// per core, up to 16.
-fn band_rows(h: usize) -> usize {
+pub(crate) fn band_rows(h: usize) -> usize {
     let n = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 16);
@@ -3031,7 +3109,7 @@ impl Round for f64 {
 /// there. Each cell is tested exactly as a scan of the triangle's whole
 /// box would; a row is only walked over the span the triangle can reach
 /// on it (worked out with two cells to spare).
-fn cover_rows(
+pub(crate) fn cover_rows(
     t: &[DVec3; 3],
     w: usize,
     h: usize,
@@ -3858,6 +3936,78 @@ mod tests {
         assert!(json.contains("heights"));
         let back: creabim_core::Element = serde_json::from_str(&json).unwrap();
         assert_eq!(&back, doc.model().get(elev).unwrap());
+    }
+
+    #[test]
+    fn an_elevation_shows_sun_shadows_and_colours_only_when_asked() {
+        use creabim_core::graphics::DrawingStyle;
+        let m = creabim_core::starter::starter_house();
+        let elevation = m
+            .iter()
+            .find(|e| {
+                matches!(&e.kind, ElementKind::View(v)
+                    if matches!(v.kind, creabim_core::ViewKind::Section { cut: false, .. }))
+            })
+            .expect("the starter house has elevations")
+            .id;
+        let shades = |d: &Drawing| -> Vec<[f32; 3]> {
+            d.items
+                .iter()
+                .filter_map(|i| match i {
+                    PlanItem::Shade { id, rgb, .. } if *id == ElementId::NIL => Some(*rgb),
+                    _ => None,
+                })
+                .collect()
+        };
+        // as before: nothing filled
+        let base = view_drawing(&m, elevation).unwrap();
+        assert!(shades(&base).is_empty());
+        let with = |shadows: bool, style: DrawingStyle| {
+            let mut doc = creabim_core::document::Document::from_model(m.clone());
+            doc.edit(elevation, "look", |e| {
+                if let ElementKind::View(v) = &mut e.kind {
+                    v.graphics.drawing_style = style;
+                    v.look.cues.shadows = shadows.then_some(creabim_core::styles::Shadows {
+                        direction: 45.0,
+                        length: 2f64.sqrt(),
+                        opacity: 0.3,
+                    });
+                }
+            })
+            .unwrap();
+            view_drawing(doc.model(), elevation).unwrap()
+        };
+        // shadows: grey on white, the cast ones darker than the own
+        let sun = shades(&with(true, DrawingStyle::Technical));
+        assert!(!sun.is_empty());
+        assert!(sun
+            .iter()
+            .all(|c| c[0] < 1.0 && c[0] == c[1] && c[1] == c[2]));
+        // a colour style fills the surfaces in their colours, without
+        // shadows too
+        let colours = shades(&with(false, DrawingStyle::MaterialColour));
+        assert!(colours.iter().any(|c| c[0] != c[2]));
+        // a cut section stays as it was
+        let section = m
+            .iter()
+            .find(|e| {
+                matches!(&e.kind, ElementKind::View(v)
+                    if matches!(v.kind, creabim_core::ViewKind::Section { cut: true, .. }))
+            })
+            .unwrap()
+            .id;
+        let mut doc = creabim_core::document::Document::from_model(m.clone());
+        doc.edit(section, "look", |e| {
+            if let ElementKind::View(v) = &mut e.kind {
+                v.look.cues.shadows = Some(creabim_core::styles::Shadows {
+                    direction: 45.0,
+                    length: 1.0,
+                    opacity: 0.3,
+                });
+            }
+        })
+        .unwrap();
+        assert!(shades(&view_drawing(doc.model(), section).unwrap()).is_empty());
     }
 
     #[test]

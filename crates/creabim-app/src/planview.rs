@@ -9953,7 +9953,8 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
             PlanItem::Fill { id, points, .. }
             | PlanItem::Tint { id, points, .. }
             | PlanItem::Shade { id, points, .. }
-                if point_in_polygon(p, points) =>
+                // (an elevation's shadows belong to nothing)
+                if *id != ElementId::NIL && point_in_polygon(p, points) =>
             {
                 found(*id)
             }

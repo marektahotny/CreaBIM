@@ -83,6 +83,7 @@ pub mod stairsteps;
 pub mod statics;
 pub mod structural;
 pub mod summary;
+pub mod sunshade;
 pub mod takeoff;
 pub mod thermalcut;
 pub mod titleblock;

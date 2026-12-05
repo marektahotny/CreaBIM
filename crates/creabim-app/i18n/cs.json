@@ -10440,5 +10440,10 @@
  "Δpmax / Δpadm Pa": "Δpmax / Δpadm Pa",
  "Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet.": "Δpmax podle Dobromyslova, Δpadm = 1,1·ρ·g·(h − h0) zápachové uzávěrky (Sokol, Peráčková 2023). Odpadní potrubí s přímým větráním to musí splnit od výšky 70 m (červeně), nižší s velkým průtokem by mělo (žlutě); nad 100 m se připočítává i Δpop přisávaného vzduchu: zatím ne.",
  "88.5° branches without a swept entry for branches of DN 90 and more (a WC) draw the trap seals (Sokol, Peráčková, STU): use 88.5° with a swept entry.": "Odbočky 88,5° bez obloukové úpravy u připojovacího potrubí DN 90 a většího (WC) odsávají zápachové uzávěrky (Sokol, Peráčková, STU): použít 88,5° s obloukovou úpravou.",
- "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: připojovací potrubí se může zaplnit a odsát své zápachové uzávěrky (Sokol, Peráčková 2023): na odpadní potrubí se nedoporučují."
+ "45° branches: the branch pipe may fill and draw its traps (Sokol, Peráčková 2023): not recommended on stacks.": "Odbočky 45°: připojovací potrubí se může zaplnit a odsát své zápachové uzávěrky (Sokol, Peráčková 2023): na odpadní potrubí se nedoporučují.",
+ "Sun shadows on the facades: lighter where a face is turned from the sun, darker where something casts its shadow on it": "Stíny od slunce na fasádách: světlejší, kde je plocha odvrácená od slunce (vlastní stín), tmavší, kde na ni něco vrhá stín (vržený stín)",
+ "45° from the left": "45° zleva",
+ "As elevations are drawn: light from the upper left over the viewer's shoulder at 45° to the facade, a shadow as deep as what casts it stands out": "Jak se kreslí pohledy: světlo zleva shora za pozorovatelem pod 45° k fasádě, stín je tak hluboký, jak daleko vystupuje to, co ho vrhá",
+ "As in 3D": "Jako ve 3D",
+ "The sun of the 3D view: the date, time and place in Sun and shadows, turned by the project's true north": "Slunce 3D pohledu: datum, čas a místo z okna Slunce a stíny, otočené podle skutečného severu projektu"
 }

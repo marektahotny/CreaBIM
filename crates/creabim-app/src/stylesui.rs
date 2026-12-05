@@ -422,6 +422,36 @@ pub(super) fn range_ui(
     label
 }
 
+/// The sun elevations are drawn with: from the upper left over the
+/// viewer's shoulder, its rays at 45° to the facade both across and down
+/// (the cube's diagonal), so a shadow falls as far down and aside as what
+/// casts it stands out. For the elevation looking from `start` to `end`'s
+/// left.
+fn elevation_sun(start: glam::DVec2, end: glam::DVec2) -> Shadows {
+    let along = (end - start).normalize_or_zero();
+    let look = along.perp();
+    let toward = along + look;
+    Shadows {
+        direction: toward.y.atan2(toward.x).to_degrees(),
+        length: toward.length(),
+        opacity: 0.3,
+    }
+}
+
+/// A shadow cue from the direction toward a sun above the horizon (model
+/// axes), as the 3D view's: none for a sun at or under it.
+fn shadow_of_sun(toward: [f32; 3]) -> Option<Shadows> {
+    let [x, y, z] = toward.map(f64::from);
+    if z < 0.05 {
+        return None;
+    }
+    Some(Shadows {
+        direction: (-y).atan2(-x).to_degrees(),
+        length: x.hypot(y) / z,
+        opacity: 0.3,
+    })
+}
+
 /// A view's template, depth cues and overrides. Returns the undo label of
 /// a change.
 pub(super) fn look_ui(
@@ -429,6 +459,7 @@ pub(super) fn look_ui(
     model: &creabim_core::Model,
     v: &mut View,
     edit_styles: &mut bool,
+    sun3d: [f32; 3],
 ) -> Option<&'static str> {
     let mut label = None;
     let pack = styles::active_pack(model);
@@ -482,19 +513,66 @@ pub(super) fn look_ui(
             label = Some("Depth cues");
         }
     });
+    // an elevation: the sun on its facades (George 2026-12-04)
+    let elevation = match v.kind {
+        ViewKind::Section {
+            start,
+            end,
+            cut: false,
+            ..
+        } => Some((start, end)),
+        _ => None,
+    };
     let mut sun = c.shadows.is_some();
     if crate::props::check(ui, "Shadows", &mut sun, "Sun")
-        .on_hover_text(crate::i18n::t(
-            "Shadows cast on the ground, in plans from above",
-        ))
+        .on_hover_text(crate::i18n::t(if elevation.is_some() {
+            "Sun shadows on the facades: lighter where a face is turned from the sun, darker where something casts its shadow on it"
+        } else {
+            "Shadows cast on the ground, in plans from above"
+        }))
         .changed()
     {
-        c.shadows = sun.then_some(Shadows {
-            direction: -50.0,
-            length: 0.6,
-            opacity: 0.35,
+        c.shadows = sun.then(|| match elevation {
+            Some((a, b)) => elevation_sun(a, b),
+            None => Shadows {
+                direction: -50.0,
+                length: 0.6,
+                opacity: 0.35,
+            },
         });
         label = Some("Depth cues");
+    }
+    if let (Some((a, b)), Some(s)) = (elevation, &mut c.shadows) {
+        let (conv, real) = crate::props::actions2(
+            ui,
+            "Sun",
+            (
+                "45° from the left",
+                "As elevations are drawn: light from the upper left over the viewer's shoulder at 45° to the facade, a shadow as deep as what casts it stands out",
+                true,
+            ),
+            (
+                "As in 3D",
+                "The sun of the 3D view: the date, time and place in Sun and shadows, turned by the project's true north",
+                sun3d[2] > 0.0,
+            ),
+        );
+        if conv {
+            *s = Shadows {
+                opacity: s.opacity,
+                ..elevation_sun(a, b)
+            };
+            label = Some("Depth cues");
+        }
+        if real {
+            if let Some(t) = shadow_of_sun(sun3d) {
+                *s = Shadows {
+                    opacity: s.opacity,
+                    ..t
+                };
+                label = Some("Depth cues");
+            }
+        }
     }
     if let Some(s) = &mut c.shadows {
         crate::props::row(ui, "Toward", |ui| {
@@ -748,7 +826,8 @@ impl CreaBimApp {
             Some("graphic-styles#view-templates"),
         ) {
             let mut edit = false;
-            if let Some(l) = look_ui(ui, self.doc.model(), &mut v, &mut edit) {
+            let sun3d = self.sun_toward_3d();
+            if let Some(l) = look_ui(ui, self.doc.model(), &mut v, &mut edit, sun3d) {
                 label = Some(l);
             }
             if edit {
