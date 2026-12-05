@@ -649,8 +649,7 @@ impl Ctx<'_> {
         // 4.1.2 and 4.1.3 (Z3), STN 92 0201-2 5.4.4 and table 5 note 3):
         // an outer wall short of the fire resistance table 5 items 2/14
         // ask for the zone's grade is wholly open; one that meets it but
-        // the designer marks as having a combustible face is partly
-        // open; either its face less its openings (the wall's piece in
+        // has a combustible face (fireface) is partly open; either its face less its openings (the wall's piece in
         // each stretch)
         let pieces: Vec<(ElementId, f64, f64)> = members
             .iter()
@@ -674,7 +673,9 @@ impl Ctx<'_> {
                     crate::firegrade::WallVerdict::KindUnstated => reader.kind_unstated_open,
                     crate::firegrade::WallVerdict::Short(_) => true,
                 });
-            if !short && !wall.fire_partial {
+            // 4.1.3: a combustible outer face giving off more than the
+            // limit, as reckoned from its layers or marked by the designer
+            if !short && !crate::fireface::face(model, wall, Some(p0.outward)).partial() {
                 continue;
             }
             let (x, y) = (along(wall.start), along(wall.end));

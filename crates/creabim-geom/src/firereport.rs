@@ -474,6 +474,53 @@ pub fn report(model: &Model) -> Vec<Chapter> {
 
     // 5. Odstupové vzdialenosti
     let mut p = vec![];
+    // 4.1.3: the combustible outer side of each build-up, as the sample
+    // report weighs its ETICS
+    let mut builds: Vec<(Option<ElementId>, bool, bool)> = vec![];
+    for w in crate::firezones::outer_walls(model) {
+        use crate::fireface::Face;
+        let face = crate::fireface::face(model, w.wall, Some(w.outward));
+        // a face marked by hand with nothing combustible to reckon shows
+        // in the distances below
+        let Some(load) = face.load() else {
+            continue;
+        };
+        let marked = matches!(face, Face::Marked(..));
+        let key = (w.wall.assembly, marked, face.partial());
+        if builds.contains(&key) {
+            continue;
+        }
+        builds.push(key);
+        let build = w
+            .wall
+            .assembly
+            .and_then(|a| model.get(a))
+            .map_or(String::new(), |e| e.name.clone());
+        let limit = load.limit.map_or(FILL.to_string(), |l| num(l, 0));
+        let verdict = if marked {
+            format!(
+                "projektant ju určil ako {}",
+                if face.partial() {
+                    "čiastočne požiarne otvorenú plochu"
+                } else {
+                    "plochu, ktorá nie je požiarne otvorená"
+                }
+            )
+        } else if !load.complete() && !load.exceeds() {
+            format!(
+                "chýba výhrevnosť alebo objemová hmotnosť ({}): {FILL}",
+                load.missing().join(", ")
+            )
+        } else if load.exceeds() {
+            format!("Q > {limit} MJ·m⁻², plocha steny bez otvorov je čiastočne požiarne otvorená plocha")
+        } else {
+            format!("Q ≤ {limit} MJ·m⁻², stena nie je požiarne otvorená plocha")
+        };
+        p.push(format!(
+            "Posúdenie obvodovej steny „{build}“ na čiastočne požiarne otvorenú plochu podľa STN 92 0201-4, čl. 4.1.3 – vonkajšia strana obvodovej steny má horľavý povrch, množstvo tepla uvoľnené pri požiari z 1 m² (Q = M·H, výhrevnosť podľa ČSN 73 0824): {}; {verdict}.",
+            load.formula()
+        ));
+    }
     let pnps = crate::firedistance::spaces(model, None, None);
     if pnps.is_empty() {
         p.push(format!("Odstupové vzdialenosti: {FILL} (v modeli nie sú požiarne otvorené plochy s požiarnymi úsekmi)."));

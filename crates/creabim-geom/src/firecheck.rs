@@ -175,6 +175,7 @@ pub fn check(model: &Model) -> Vec<Finding> {
     equipment(model, &s, &mut out);
     zones(model, &mut out);
     walls(model, &mut out);
+    faces(model, &mut out);
     distances(model, &mut out);
     doors(model, &mut out);
     penetrations(model, &mut out);
@@ -865,6 +866,84 @@ fn walls(model: &Model, out: &mut Vec<Finding>) {
                 .need(w.need.text())
                 .have(have)
                 .article("STN 92 0201-2, tab. 5"),
+        );
+    }
+}
+
+/// 4.1.3 of STN 92 0201-4 (Z3, Z3/Oa): the heat the combustible outer
+/// side of each outer wall build-up gives off, and whether that makes it
+/// a partly fire-open area; one row per build-up (and mark).
+fn faces(model: &Model, out: &mut Vec<Finding>) {
+    use crate::fireface::{Face, FIRE_FACE, FIRE_HEAT_VALUE};
+    let mut seen: Vec<(Option<ElementId>, u8)> = vec![];
+    for w in crate::firezones::outer_walls(model) {
+        let face = crate::fireface::face(model, w.wall, Some(w.outward));
+        let mark = match &face {
+            Face::NotCombustible => continue,
+            Face::Marked(true, _) => 1,
+            Face::Marked(false, _) => 2,
+            Face::Reckoned(_) => 0,
+        };
+        let key = (w.wall.assembly, mark);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let build = w
+            .wall
+            .assembly
+            .and_then(|a| model.get(a))
+            .map_or(String::new(), |e| e.name.clone());
+        let load = face.load();
+        let formula = load.map_or(String::new(), |l| l.formula());
+        let open = |yes: bool| {
+            tr(if yes {
+                "a partly fire-open area"
+            } else {
+                "not a fire-open area"
+            })
+        };
+        let (verdict, have) = match &face {
+            Face::Marked(on, _) => (
+                Verdict::Info,
+                format!(
+                    "{}: {}{}",
+                    tr("marked by the designer"),
+                    open(*on),
+                    if formula.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({} {formula})", tr("reckoned"))
+                    }
+                ),
+            ),
+            Face::Reckoned(l) if l.limit.is_none() => (
+                Verdict::NeedsNorm,
+                format!("{} {FIRE_FACE}", tr("the program's table is missing:")),
+            ),
+            Face::Reckoned(l) if !l.complete() && !l.exceeds() => (
+                Verdict::NeedsInput,
+                format!(
+                    "{formula}; {} {} ({FIRE_HEAT_VALUE})",
+                    tr("no heat value or density for:"),
+                    l.missing().join(", ")
+                ),
+            ),
+            Face::Reckoned(l) => (Verdict::Info, format!("{formula} → {}", open(l.exceeds()))),
+            Face::NotCombustible => continue,
+        };
+        out.push(
+            Finding::new(
+                Step::Walls,
+                verdict,
+                format!("{} {build}", tr("Combustible outer face of")),
+            )
+            .at(w.id)
+            .need(tr(
+                "more than 100 MJ/m² from its outer side: a partly fire-open area (Q = thickness × density × heat value)",
+            ))
+            .have(have)
+            .article("STN 92 0201-4, 4.1.3 (Z3, Z3/Oa); ČSN 73 0824, tab. 1"),
         );
     }
 }

@@ -212,14 +212,62 @@ pub(super) fn wall_fields(
             });
     });
 
-    // 4.1.3 of STN 92 0201-4 (Z3): an outer wall with a combustible face
-    if crate::props::switch(ui, &mut w.fire_partial, "Combustible outer face")
-        .on_hover_text(crate::i18n::t(
-            "The wall meets its fire resistance, but its outer face can give off more than 100 MJ/m² in a fire: a partly fire-open area in the separation distance (STN 92 0201-4, 4.1.3)",
-        ))
-        .changed()
-    {
-        label = "Wall fire-open face";
+    // 4.1.3 of STN 92 0201-4 (Z3, Z3/Oa): an outer wall with a
+    // combustible face, reckoned from the layers outside its core
+    // (creabim_geom::fireface) unless the designer marks it
+    let load = creabim_geom::fireface::load(model, w, None);
+    let t = crate::i18n::tr;
+    let auto = t(match &load {
+        Some(l) if l.limit.is_none() || (!l.complete() && !l.exceeds()) => "Auto: data missing",
+        Some(l) if l.exceeds() => "Auto: partly fire-open",
+        Some(_) => "Auto: not fire-open",
+        None => "Auto: no combustible outer layer",
+    });
+    let state = match (w.fire_partial, w.fire_partial_off) {
+        (true, _) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    };
+    crate::props::row(ui, "Combustible outer face", |ui| {
+        let says = |s: Option<bool>| match s {
+            None => auto.clone(),
+            Some(true) => t("Partly fire-open (set by hand)"),
+            Some(false) => t("Not fire-open (set by hand)"),
+        };
+        egui::ComboBox::from_id_salt(("wall.fire_face", id))
+            .icon(crate::props::combo_icon)
+            .selected_text(says(state))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for s in [None, Some(true), Some(false)] {
+                    if ui.selectable_label(state == s, says(s)).clicked() && state != s {
+                        w.fire_partial = s == Some(true);
+                        w.fire_partial_off = s == Some(false);
+                        label = "Wall fire-open face";
+                    }
+                }
+            })
+            .response
+            .on_hover_text(crate::i18n::t(
+                "The wall meets its fire resistance, but its outer face can give off more than 100 MJ/m² in a fire: a partly fire-open area in the separation distance (STN 92 0201-4, 4.1.3). Auto reckons Q = thickness × density × heat value of the combustible layers outside the core (tables fire_heat_value, fire_face)",
+            ));
+    });
+    // the reckoning itself, as the fire check and the report give it
+    if let Some(l) = &load {
+        let mut text = l.formula();
+        if l.limit.is_none() {
+            text = format!(
+                "{text} · {} fire_face",
+                t("the program's table is missing:")
+            );
+        } else if !l.complete() {
+            text = format!(
+                "{text} · {} {}",
+                t("no heat value or density for:"),
+                l.missing().join(", ")
+            );
+        }
+        ui.label(egui::RichText::new(text).weak());
     }
 
     // no ETICS fire barriers in this wall (a gable without openings)
