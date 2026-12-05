@@ -4939,6 +4939,11 @@ impl CreaBimApp {
             let root_key = format!("sheets:{ROOT}");
             let d_key = "sheets:D".to_string();
             let mut d_made = false;
+            // the parts D listed take D.1, D.2… one after another
+            let listed: Vec<&'static str> = parts
+                .iter()
+                .filter_map(|p| creabim_geom::docset::part_key(p.1))
+                .collect();
             for (i, (_, title, rows)) in parts.into_iter().enumerate() {
                 if i == 0 {
                     out.push(json!({
@@ -4968,7 +4973,12 @@ impl CreaBimApp {
                     let code = title.split(' ').next().unwrap_or("");
                     let name = crate::i18n::tr(title);
                     let name = name.strip_prefix("D S01 ").unwrap_or(&name).to_string();
-                    format!("{code} {name}")
+                    creabim_geom::docset::shown_part(
+                        model,
+                        title,
+                        &format!("{code} {name}"),
+                        Some(&listed),
+                    )
                 } else {
                     crate::i18n::tr(title)
                 };

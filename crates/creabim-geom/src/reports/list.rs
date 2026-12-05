@@ -87,8 +87,15 @@ pub fn rows(cx: &Ctx) -> Vec<TableRow> {
     if !parts.is_empty() {
         rows.push(head("D. Dokumentácia stavebných objektov", "D"));
         rows.push(head(&cx.name(), "S01"));
-        for (key, mark, name) in parts {
-            rows.push(head(&format!("{mark} {name}"), mark));
+        let keys: Vec<&str> = parts.iter().map(|p| p.0).collect();
+        let marks = crate::coverpage::marks(&keys);
+        for (key, _, name) in parts {
+            let mark = marks
+                .iter()
+                .find(|m| m.0 == *key)
+                .map(|m| m.1.clone())
+                .unwrap_or_default();
+            rows.push(head(&format!("{mark} {name}"), &mark));
             let code = key.trim_matches('_');
             doc(
                 &mut rows,
@@ -102,18 +109,23 @@ pub fn rows(cx: &Ctx) -> Vec<TableRow> {
         }
     }
     rows.push(head("E. Prílohy", "E"));
-    rows.push(head("E.1 Protipožiarna bezpečnosť stavby", "E.1"));
-    doc(
-        &mut rows,
-        "Technická správa",
-        crate::firereport::NUMBER,
-        "---",
-    );
-    for (number, name, id) in all
-        .iter()
-        .filter(|s| s.0.starts_with("E00_") && s.0 != crate::firereport::NUMBER)
-    {
-        doc(&mut rows, name, number, &scale_of(cx, *id));
+    // the annexes the project has, E.1, E.2… in the portal's order
+    for (code, name, mark) in creabim_core::project::annex_marks(&cx.info) {
+        rows.push(head(&format!("{mark} {name}"), &mark));
+        if code == "PBS" {
+            doc(
+                &mut rows,
+                "Technická správa",
+                crate::firereport::NUMBER,
+                "---",
+            );
+            for (number, name, id) in all
+                .iter()
+                .filter(|s| s.0.starts_with("E00_") && s.0 != crate::firereport::NUMBER)
+            {
+                doc(&mut rows, name, number, &scale_of(cx, *id));
+            }
+        }
     }
     // sheets of no part, at the end of E
     for (number, name, id) in all

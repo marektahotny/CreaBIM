@@ -225,6 +225,9 @@ impl CreaBimApp {
                         egui::CollapsingHeader::new(t("Design team"))
                             .id_salt("reports.team")
                             .show(ui, |ui| team_rows(ui, &mut draft.team));
+                        egui::CollapsingHeader::new(t("Annexes (part E)"))
+                            .id_salt("reports.annexes")
+                            .show(ui, |ui| annex_rows(ui, &mut draft));
                         egui::CollapsingHeader::new(t("Own paragraphs"))
                             .id_salt("reports.texts")
                             .show(ui, |ui| {
@@ -269,6 +272,57 @@ impl CreaBimApp {
             self.reports_ui.draft = None;
         } else {
             self.reports_ui.draft = Some(draft);
+        }
+    }
+}
+
+/// The annexes the documentation has, ticked in the construction
+/// portal's order and numbered E.1, E.2… as ticked.
+fn annex_rows(ui: &mut egui::Ui, draft: &mut ProjectInfo) {
+    use creabim_core::project::{annex_marks, ANNEXES, DEFAULT_ANNEXES};
+    ui.label(
+        egui::RichText::new(crate::i18n::t(
+            "As the construction portal lists the folders: those ticked are numbered E.1, E.2… one after another.",
+        ))
+        .weak(),
+    );
+    let marks = annex_marks(draft);
+    let mut chosen: Vec<String> = if draft.annexes.is_empty() {
+        DEFAULT_ANNEXES.iter().map(|s| s.to_string()).collect()
+    } else {
+        draft.annexes.clone()
+    };
+    let mut changed = false;
+    for (code, name) in ANNEXES {
+        let mut on = chosen.iter().any(|c| c == code);
+        let mark = marks
+            .iter()
+            .find(|m| m.0 == code)
+            .map(|m| m.2.clone())
+            .unwrap_or_default();
+        let label = if mark.is_empty() {
+            name.to_string()
+        } else {
+            format!("{mark}  {name}")
+        };
+        if ui.checkbox(&mut on, label).changed() {
+            changed = true;
+            chosen.retain(|c| c != code);
+            if on {
+                chosen.push(code.to_string());
+            }
+        }
+    }
+    if changed {
+        // kept in the portal's order
+        draft.annexes = ANNEXES
+            .iter()
+            .filter(|a| chosen.iter().any(|c| c == a.0))
+            .map(|a| a.0.to_string())
+            .collect();
+        if draft.annexes.is_empty() {
+            // none ticked is kept as none, not the default
+            draft.annexes.push(String::new());
         }
     }
 }

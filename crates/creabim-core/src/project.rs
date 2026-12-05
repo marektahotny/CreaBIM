@@ -190,6 +190,10 @@ pub struct ProjectInfo {
     /// program would write.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub report_texts: std::collections::BTreeMap<String, String>,
+    /// The annexes (part E) the documentation has, by their codes in
+    /// [`ANNEXES`]; empty: [`DEFAULT_ANNEXES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annexes: Vec<String>,
     /// The project's notepad (MU26): notes and to-dos, markdown, kept with
     /// the project and never printed. Read into [`ProjectInfo::pad`] once.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -258,6 +262,59 @@ pub fn profession_name(code: &str) -> String {
         Some((c, n)) => format!("{c} – {n}"),
         None => code.trim().to_string(),
     }
+}
+
+/// The annexes of part E, as the construction portal lists their
+/// folders, in its order (George 2026-12-05): a code of our own and the
+/// portal's name. A project numbers those it has E.1, E.2… one after
+/// another ([`annex_marks`]).
+pub const ANNEXES: [(&str, &str); 18] = [
+    ("PBS", "Požiarna bezpečnosť stavby"),
+    ("POV", "Plán organizácie výstavby"),
+    ("KSP", "Protokol z kontrolného statického posúdenia"),
+    ("GEO", "Geodetické podklady"),
+    ("PAM", "Pamiatkový výskum"),
+    ("EIA", "Posúdenie vplyvov na životné prostredie"),
+    ("EHB", "Energetické hodnotenie budovy"),
+    ("DEN", "Dendrologické posúdenie"),
+    ("NVD", "Náhradná výsadba drevín"),
+    ("SVT", "Svetelno-technické posúdenie"),
+    ("HGP", "Hydrogeologické posúdenie"),
+    ("IGP", "Inžinierskogeologické posúdenie"),
+    ("HLS", "Hluková štúdia"),
+    ("ROZ", "Imisno-prenosové (rozptylová štúdia) posúdenie"),
+    ("ECB", "Energetický certifikát budovy"),
+    ("ENV", "Prieskum environmentálnej záťaže"),
+    ("UOS", "Svetelno-technické riešenie umelého osvetlenia"),
+    ("INE", "Iné posúdenie"),
+];
+
+/// The annexes a project has when none are chosen: those the office
+/// ticks for a house (George's portal, 2026-12-05).
+pub const DEFAULT_ANNEXES: [&str; 2] = ["PBS", "EHB"];
+
+/// The annexes of `info`, in the portal's order, each with its mark:
+/// (code, name, "E.1").
+pub fn annex_marks(info: &ProjectInfo) -> Vec<(&'static str, &'static str, String)> {
+    let chosen: Vec<&str> = if info.annexes.is_empty() {
+        DEFAULT_ANNEXES.to_vec()
+    } else {
+        info.annexes.iter().map(|s| s.as_str()).collect()
+    };
+    ANNEXES
+        .iter()
+        .filter(|a| chosen.contains(&a.0))
+        .enumerate()
+        .map(|(i, (code, name))| (*code, *name, format!("E.{}", i + 1)))
+        .collect()
+}
+
+/// The mark of annex `code` in `info`'s documentation: "E.1".
+pub fn annex_mark(info: &ProjectInfo, code: &str) -> Option<String> {
+    annex_marks(info)
+        .into_iter()
+        .find(|a| a.0 == code)
+        .map(|a| a.2)
 }
 
 /// One item of the project's notepad.

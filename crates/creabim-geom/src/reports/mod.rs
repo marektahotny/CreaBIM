@@ -452,7 +452,10 @@ pub fn thousands(v: f64) -> String {
 fn fire_doc(cx: &Ctx) -> Doc {
     let mut blocks = vec![
         cx.office(),
-        Block::Title("E.1 Protipožiarna bezpečnosť stavby".into()),
+        Block::Title(format!(
+            "{} Požiarna bezpečnosť stavby",
+            creabim_core::project::annex_mark(&cx.info, "PBS").unwrap_or_else(|| "E".into())
+        )),
         Block::Subtitle("Technická správa".into()),
         Block::Heading("Identifikačné údaje".into()),
         Block::KeyValues(cx.identification()),

@@ -712,8 +712,9 @@ pub fn doc(cx: &Ctx) -> Doc {
     ));
     b.push(Block::Sub("Protipožiarna bezpečnosť".into()));
     let mut fire = vec![format!(
-        "Protipožiarna bezpečnosť stavby je riešená v samostatnej časti E.1 Protipožiarna \
+        "Protipožiarna bezpečnosť stavby je riešená v samostatnej časti {} Požiarna \
          bezpečnosť stavby (technická správa {} a výkresy).",
+        creabim_core::project::annex_mark(&cx.info, "PBS").unwrap_or_else(|| "E".into()),
         crate::firereport::NUMBER
     )];
     if let Some(h) = crate::firezones::fire_height(m) {

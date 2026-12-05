@@ -154,13 +154,38 @@ pub fn rain(cx: &Ctx, numbered: bool) -> Vec<Block> {
     if numbered {
         out.push(Block::Sub("1.3 Likvidácia dažďových vôd :".into()));
     }
+    // a soakaway or a retention tank placed: the water goes there, and
+    // it was sized by the place's rain series (George 2026-12-05)
+    let placed: Vec<&creabim_core::Element> = tzb::objects(cx.model)
+        .into_iter()
+        .filter(|(_, _, t)| {
+            let k = tzb::catalogue_key(*t);
+            k.starts_with("site-soakaway") || k.starts_with("site-retention")
+        })
+        .map(|(e, ..)| e)
+        .collect();
+    let sizing: Option<creabim_core::catalogue::soakaway::Sizing> =
+        creabim_core::results::settings_of(cx.model, "soakaway");
+    let into = match (&sizing, placed.is_empty()) {
+        (Some(s), false) if s.retention => format!(
+            "do retenčnej nádrže {} s regulovaným odtokom {} l/s do recipientu {}",
+            s.code.replace(" pcs)", " ks)"),
+            n(s.outflow, 1),
+            fill("recipient")
+        ),
+        (Some(s), false) => format!(
+            "do vsakovacieho systému {}",
+            s.code.replace(" pcs)", " ks)")
+        ),
+        (None, false) => "do vsakovacieho systému".to_string(),
+        _ => fill("kam: na terén / do vsakovacieho systému / do dažďovej kanalizácie"),
+    };
     out.extend(cx.blocks(
         "zti.dazd",
         "Likvidácia dažďových vôd",
         format!(
             "Na likvidáciu dažďových vôd zo strešných plôch sú navrhnuté dažďové zvody, ktoré \
-             budú zaústené {}.",
-            fill("kam: na terén / do vsakovacieho systému / do dažďovej kanalizácie")
+             budú zaústené {into}."
         ),
     ));
     match tzb::roof_runoff(cx.model) {
@@ -186,6 +211,89 @@ pub fn rain(cx: &Ctx, numbered: bool) -> Vec<Block> {
         }
         None => out.push(p(fill("odvodňovaná plocha – v modeli nie je strecha"))),
     }
+    if let (Some(s), false) = (sizing, placed.is_empty()) {
+        out.extend(soakaway_lines(&s));
+    }
+    out
+}
+
+/// How the soakaway (DWA-A 138) or the retention tank (DWA-A 117) was
+/// sized, from the rain series of the place.
+fn soakaway_lines(s: &creabim_core::catalogue::soakaway::Sizing) -> Vec<Block> {
+    let code = s.code.replace(" pcs)", " ks)");
+    let mut out = vec![Block::Para(vec![Run::bold(if s.retention {
+        "Návrh retenčnej nádrže (DWA-A 117, zjednodušená metóda):"
+    } else {
+        "Návrh vsakovacieho systému (DWA-A 138, vsakovacia ryha z blokov):"
+    })])];
+    let mut b: Vec<Vec<Run>> = vec![];
+    let station = if s.station.trim().is_empty() {
+        fill("zrážková stanica")
+    } else {
+        s.station.trim().to_string()
+    };
+    let years = if s.n > 0.0 { (1.0 / s.n).round() } else { 0.0 };
+    b.push(vec![Run::plain(format!(
+        "zrážkové údaje: {station}, periodicita n = {} ({}-ročný dážď)",
+        n(s.n, 1),
+        n(years, 0)
+    ))]);
+    let mut area = format!(
+        "pripojená plocha A_u = {} m² (strechy {} m² × {}",
+        n(s.area_u, 2),
+        n(s.roof, 2),
+        n(s.roof_psi, 1)
+    );
+    if s.paved > 0.0 {
+        area += &format!(
+            ", spevnené plochy {} m² × {}",
+            n(s.paved, 2),
+            n(s.paved_psi, 1)
+        );
+    }
+    area += ")";
+    b.push(vec![Run::plain(area)]);
+    if !s.retention {
+        b.push(vec![Run::plain(format!(
+            "koeficient vsaku zeminy kf = {} m/s, súčiniteľ bezpečnosti fz = {}",
+            format!("{:.1e}", s.kf).replace('.', ","),
+            n(s.fz, 1)
+        ))]);
+    }
+    match s.rain {
+        Some(r) => b.push(vec![Run::plain(format!(
+            "rozhodujúci dážď: {} min, {} l/(s·ha)",
+            n(r.minutes, 0),
+            n(r.intensity, 0)
+        ))]),
+        None => b.push(vec![Run::plain(fill("zrážkový rad lokality"))]),
+    }
+    if s.retention {
+        b.push(vec![
+            Run::plain("potrebný objem "),
+            Run::bold(format!("V = {} m³", n(s.needed, 2))),
+            Run::plain(format!(
+                ", navrhnutá nádrž {} s užitočným objemom {} m³, regulovaný odtok {} l/s, \
+                 doba vyprázdnenia {} h",
+                code,
+                n(s.storage, 2),
+                n(s.outflow, 1),
+                n(s.hours, 1)
+            )),
+        ]);
+    } else {
+        b.push(vec![
+            Run::plain("potrebná dĺžka vsakovacej ryhy "),
+            Run::bold(format!("L = {} m", n(s.needed, 2))),
+            Run::plain(format!(
+                ", navrhnuté {} s akumulačným objemom {} m³, doba vyprázdnenia {} h",
+                code,
+                n(s.storage, 2),
+                n(s.hours, 1)
+            )),
+        ]);
+    }
+    out.push(Block::Bullets(b));
     out
 }
 
@@ -442,5 +550,49 @@ pub fn stage_words(stage: &str) -> String {
         Some("PSO") => "projekt stavby na ohlásenie".into(),
         Some("VPP") => "vykonávací projekt".into(),
         _ => fill("stupeň dokumentácie"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use creabim_core::catalogue::soakaway::{Rain, Sizing};
+
+    #[test]
+    fn a_soakaway_is_written_with_the_place_s_rain() {
+        let s = Sizing {
+            code: "DRENBLOK DB60-NEW 10 × 2 × 1 (20 pcs)".into(),
+            station: "Trnava".into(),
+            n: 0.2,
+            roof: 177.14,
+            roof_psi: 1.0,
+            area_u: 177.14,
+            kf: 1e-5,
+            fz: 1.2,
+            rain: Some(Rain {
+                minutes: 15.0,
+                intensity: 160.0,
+            }),
+            needed: 5.43,
+            storage: 4.1,
+            hours: 16.7,
+            ..Default::default()
+        };
+        let doc = Doc {
+            look: Look::Classic,
+            header: vec![],
+            blocks: soakaway_lines(&s),
+        };
+        let t = doc.text();
+        for want in [
+            "DWA-A 138",
+            "Trnava",
+            "n = 0,2",
+            "15 min, 160 l/(s·ha)",
+            "L = 5,43 m",
+            "(20 ks)",
+        ] {
+            assert!(t.contains(want), "{want}: {t}");
+        }
     }
 }
