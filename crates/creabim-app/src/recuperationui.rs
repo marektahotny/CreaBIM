@@ -18,7 +18,11 @@ impl CreaBimApp {
             return false;
         }
         if self.recuperation.is_none() {
-            self.recuperation = Some(Opts::default());
+            self.recuperation = Some(Opts {
+                // dev shots: room units only
+                central: std::env::var_os("CREABIM_SHOT_RECUP_ROOMONLY").is_none(),
+                ..Opts::default()
+            });
         }
         true
     }
@@ -54,6 +58,8 @@ impl CreaBimApp {
             .default_size(crate::app::shell::at_least(Vec2::new(760.0, 680.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
+                ui.checkbox(&mut o.central, t("Central unit for the rooms not marked for room units"))
+                    .on_hover_text(t("Off: room units only, in the rooms ticked in the column Decentral; the other rooms are aired by their windows."));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(t("Ducts laid"));
                     ui.selectable_value(&mut o.route, Route::Split, t("supply in the floor, extract above the ceiling"));
@@ -109,7 +115,7 @@ impl CreaBimApp {
                         t("Unit"),
                         unit.map_or("–".to_string(), |u| u.name.clone()),
                         t("balanced flow"),
-                        num(d.flow, 0),
+                        num(d.flow + 0.0, 0),
                         t("supply needed"),
                         num(d.need_supply, 0),
                         t("extract needed"),
@@ -155,7 +161,7 @@ impl CreaBimApp {
                     let total = |row: &mut sheet::Row| {
                         // per side: supply and extract are separate sums
                         let side = |role: Role, f: &dyn Fn(&rec::RoomAir) -> f64| -> f64 {
-                            d.rooms.iter().filter(|r| r.role == role).map(f).sum()
+                            d.rooms.iter().filter(|r| r.role == role).map(f).sum::<f64>() + 0.0
                         };
                         row.text(t("Total supply / extract"));
                         row.empty();
@@ -420,7 +426,7 @@ impl CreaBimApp {
                             t("Recuperation placed"),
                             d.branches.len(),
                             t("ducts"),
-                            num(d.flow, 0)
+                            num(d.flow + 0.0, 0)
                         )
                     }
                     Err(e) => self.status = format!("Couldn't do that: {e}"),

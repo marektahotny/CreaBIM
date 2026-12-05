@@ -37,7 +37,7 @@
 use creabim_core::assembly::assembly_of;
 use creabim_core::roomtype::RoomType;
 use creabim_core::{levels, polygon, room, thermal, ElementId, ElementKind, Model, OpeningKind};
-use creabim_services::heatloss;
+use creabim_services::{heatloss, recuperation};
 use glam::DVec2;
 use serde_json::{json, Value};
 
@@ -1068,7 +1068,7 @@ fn orientation(az: Option<f64>) -> Ordered {
 /// Fragment's "Druh budovy" by the project's building use: rodinné domy,
 /// bytové domy, administratívne budovy, školy, nemocnice, hotely a
 /// reštaurácie, športové haly, obchody, in the order of its list.
-fn building_kind(use_: &str) -> i64 {
+pub fn building_kind(use_: &str) -> i64 {
     let u = use_.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| u.contains(x));
     if has(&["bytov", "apartment", "flats"]) {
@@ -1301,7 +1301,10 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         .with("Skladba", Ordered::new().with("stavby", st))
         .with(
             "tepelno_technicke",
-            Ordered::new().with("hodnotenie", Ordered::new()),
+            Ordered::new().with(
+                "hodnotenie",
+                ventilation(volume, kind, &recuperation::recovery(model)).0,
+            ),
         )
         .with(
             "cenove_hodnotenie",
@@ -1310,10 +1313,86 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         .with("__setup", json!({"absoluteKompasAngle": 0}))
 }
 
+/// Fragment's primary energy factor of electricity (its table
+/// "Transformačné koeficienty").
+pub const PRIMARY_ELECTRICITY: f64 = 2.2;
+
+/// Fragment's normative air change rate n, 1/h ("normatívna z
+/// hygienického kritéria"; vyhl. 364/2012 Z. z. v znení 35/2020,
+/// pozn. q): at least 0,5 an hour).
+pub const AIR_CHANGE: f64 = 0.5;
+
+/// Fragment's normative share of inside air bi in the gross heated
+/// volume: 0,75 new family houses, 0,8 other buildings.
+pub fn inside_air(kind: i64) -> f64 {
+    if kind == 0 {
+        0.75
+    } else {
+        0.8
+    }
+}
+
+/// Fragment's ventilation inputs for the heat recovery the model holds,
+/// and what it says of them. Fragment takes the heat loss by ventilation
+/// as H_v = n · 0,333 · bi · V_b · (i + r · (1 − η)), i = 1 − r: r is
+/// the share of the air change that passes the units' exchangers (their
+/// balanced flow over n · bi · V_b), η their efficiency.
+pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ordered, Vec<String>) {
+    let mut o = Ordered::new();
+    let mut notes = vec![];
+    let air = AIR_CHANGE * inside_air(kind) * volume;
+    if rec.flow <= 0.0 || air <= 0.0 {
+        if rec.room_units + rec.central > 0 {
+            notes.push(
+                "Rekuperácia: jednotky v modeli nemajú prietok – podiel výmeny rekuperáciou ostáva 0."
+                    .to_string(),
+            );
+        }
+        return (o, notes);
+    }
+    let r = (rec.flow / air).min(1.0);
+    o.insert(
+        "pomerRekuperacia_ExaktNormat",
+        field("radio").with("value", Value::from("exaktne")),
+    );
+    o.insert("pomerRekuperacia_Exaktne", number(r));
+    o.insert("pomerRekuperacia", number(r));
+    o.insert("pomerInfiltracia", number(1.0 - round3(r)));
+    match rec.efficiency {
+        Some(eta) => {
+            o.insert("ucinnostRekuperacia", number(eta));
+            let fmt = |v: f64| fmt(v).replace('.', ",");
+            notes.push(format!(
+                "Rekuperácia: {} m³/h z {} m³/h výmeny vzduchu (n {} · bi {} · Vb {} m³) → podiel r = {}, účinnosť η = {}.",
+                fmt(rec.flow),
+                fmt(air),
+                fmt(AIR_CHANGE),
+                fmt(inside_air(kind)),
+                fmt(volume),
+                fmt(r),
+                fmt(eta)
+            ));
+        }
+        None => notes.push(format!(
+            "Rekuperácia: podiel r = {} zapísaný; účinnosť η jednotky nie je v katalógu – zadaj ju vo Fragmente.",
+            fmt(r).replace('.', ",")
+        )),
+    }
+    notes.extend(rec.notes.iter().cloned());
+    (o, notes)
+}
+
 /// The project file, as text, and what it could not tell.
 pub fn export(model: &Model) -> (String, Vec<String>) {
     let env = envelope(model);
-    (project_json(model, &env).to_json(), env.warnings)
+    let mut warnings = env.warnings.clone();
+    let volume: f64 = env.storeys.iter().map(|s| s.volume).sum();
+    let use_ = model
+        .project_info()
+        .map(|(_, p)| p.building_use.clone())
+        .unwrap_or_default();
+    warnings.extend(ventilation(volume, building_kind(&use_), &recuperation::recovery(model)).1);
+    (project_json(model, &env).to_json(), warnings)
 }
 
 /// How heat or hot water is made, by the rows of Fragment's own table
@@ -1408,9 +1487,11 @@ pub fn generators(model: &Model) -> (Option<Generator>, Option<Generator>) {
         .filter(|e| matches!(e.kind, ElementKind::Object(_)))
         .map(|e| e.name.as_str())
         .collect();
-    let hp = names
-        .iter()
-        .any(|n| n.contains("Tepelné čerpadlo vzduch–voda"));
+    // the generic outdoor unit, or a Midea M thermal Arctic one
+    let hp = names.iter().any(|n| {
+        n.contains("Tepelné čerpadlo vzduch–voda")
+            || (n.contains("Midea") && n.contains("vonkajšia jednotka"))
+    });
     if !hp {
         return (None, None);
     }
@@ -1592,6 +1673,53 @@ mod tests {
         // numbers of the form are text, of the table numbers
         assert!(v["vyhrievane_plochy"]["podlazia"]["pocet_podlazi"]["value"].is_string());
         assert!(st["dlzka_1"]["value"].is_number());
+    }
+
+    #[test]
+    fn heat_recovery_goes_into_fragments_ventilation_inputs() {
+        // a pair of room units in the living room, 2 × 25 m³/h at η 0,72,
+        // in a family house of 406,234 m³: n · bi · Vb = 0,5 · 0,75 · 406,234
+        let rec = recuperation::Recovery {
+            flow: 50.0,
+            efficiency: Some(0.72),
+            fan_w: Some(17.0),
+            room_units: 2,
+            ..Default::default()
+        };
+        let (o, notes) = ventilation(406.234, 0, &rec);
+        let text = o.to_json();
+        let r: f64 = 50.0 / (0.5 * 0.75 * 406.234);
+        assert!((r - 0.3282).abs() < 1e-4);
+        assert!(
+            text.contains(r#""pomerRekuperacia_ExaktNormat":{"type":"radio","value":"exaktne"}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#""pomerRekuperacia":{"type":"number","value":"0.328"}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#""pomerInfiltracia":{"type":"number","value":"0.672"}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#""ucinnostRekuperacia":{"type":"number","value":"0.72"}"#),
+            "{text}"
+        );
+        assert!(notes[0].contains("r = 0,328"), "{notes:?}");
+        // no units: Fragment's own (natural ventilation, r 0) stays
+        let (o, notes) = ventilation(406.234, 0, &recuperation::Recovery::default());
+        assert_eq!(o.to_json(), "{}");
+        assert!(notes.is_empty());
+        // efficiency unknown: the share goes, η is left to the user
+        let rec = recuperation::Recovery {
+            flow: 120.0,
+            central: 1,
+            ..Default::default()
+        };
+        let (o, notes) = ventilation(406.234, 0, &rec);
+        assert!(!o.to_json().contains("ucinnostRekuperacia"));
+        assert!(notes[0].contains("zadaj ju vo Fragmente"), "{notes:?}");
     }
 
     #[test]
