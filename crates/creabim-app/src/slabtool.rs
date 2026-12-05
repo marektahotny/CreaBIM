@@ -306,7 +306,9 @@ pub fn click(
     if state.tool == crate::planview::Tool::UfhZone
         && matches!(
             state.ufh_zone,
-            crate::roomtool::UfhZone::Edge | crate::roomtool::UfhZone::Route
+            crate::roomtool::UfhZone::Edge
+                | crate::roomtool::UfhZone::Route
+                | crate::roomtool::UfhZone::AirRoute
         )
     {
         state.slab_mode = SlabMode::Polygon;
