@@ -12,7 +12,9 @@ use eframe::egui::{self, Vec2};
 const SYSTEMS: [(&str, &str); 2] = [("VZP", "Supply air"), ("VZO", "Exhaust air")];
 
 /// The user's table of duct velocities, when loaded.
-fn velocity_tables(model: &creabim_core::Model) -> Vec<creabim_core::fireparams::ParamTable> {
+pub(super) fn velocity_tables(
+    model: &creabim_core::Model,
+) -> Vec<creabim_core::fireparams::ParamTable> {
     let own = model
         .project_info()
         .map(|(_, p)| p.fire_params.as_slice())

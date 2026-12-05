@@ -33,6 +33,9 @@ pub enum UfhZone {
     /// A manifold's main route of the connecting pipes (George
     /// 2026-11-28), an open line like an edge zone's.
     Route,
+    /// The main route of an extract's collecting duct (George
+    /// 2026-12-05): the ducts are laid along it.
+    AirRoute,
 }
 
 impl UfhZone {
@@ -42,6 +45,7 @@ impl UfhZone {
             UfhZone::Reduced => "Place of reduced output",
             UfhZone::Hole => "Hole with no pipe",
             UfhZone::Route => "Main route",
+            UfhZone::AirRoute => "Main duct route",
         }
     }
 }
@@ -249,7 +253,7 @@ fn ufh_zone(
         }
         UfhZone::Reduced => ZoneKind::Reduced { percent: 50.0 },
         UfhZone::Hole => ZoneKind::Hole,
-        UfhZone::Route => return Ok(String::new()),
+        UfhZone::Route | UfhZone::AirRoute => return Ok(String::new()),
     };
     let mut after = before.clone();
     if let ElementKind::Room(r) = &mut after.kind {

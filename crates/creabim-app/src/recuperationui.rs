@@ -19,8 +19,10 @@ impl CreaBimApp {
         }
         if self.recuperation.is_none() {
             self.recuperation = Some(Opts {
-                // dev shots: room units only
-                central: std::env::var_os("CREABIM_SHOT_RECUP_ROOMONLY").is_none(),
+                // rooms marked for room units and no central unit yet:
+                // room units only (dev shots: CREABIM_SHOT_RECUP_ROOMONLY)
+                central: std::env::var_os("CREABIM_SHOT_RECUP_ROOMONLY").is_none()
+                    && rec::wants_central(self.doc.model()),
                 ..Opts::default()
             });
         }

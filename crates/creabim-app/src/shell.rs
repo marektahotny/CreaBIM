@@ -2360,7 +2360,10 @@ impl CreaBimApp {
             "new.empty" => self.new_empty_project(),
             "new.project" => self.open_new_project(ctx),
             "new.sheet" => self.new_sheet(),
-            a if a.starts_with("sheet.in:") => self.new_sheet_in(&a["sheet.in:".len()..]),
+            // the "+" of a part of Drawings to print ("sheet.in:D.4 Heating
+            // (VYK)"): matched on the head, since the part's title follows
+            // the colon
+            "sheet.in" => self.new_sheet_in(arg),
             "levels" => self.open_levels(),
             "project.info" => self.project_open = true,
             "level.add" => self.add_level_above(),

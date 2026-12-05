@@ -133,7 +133,7 @@ impl CreaBimApp {
     }
 
     /// The zone tool, drawing `kind` as a polygon or a rectangle.
-    fn start_ufh_zone(&mut self, kind: UfhZone) {
+    pub(super) fn start_ufh_zone(&mut self, kind: UfhZone) {
         self.plan.tool = Tool::UfhZone;
         self.plan.cancel();
         self.plan.ufh_zone = kind;
@@ -142,6 +142,15 @@ impl CreaBimApp {
             crate::slabtool::SlabMode::Polygon | crate::slabtool::SlabMode::Rectangle
         ) {
             self.plan.slab_mode = crate::slabtool::SlabMode::Polygon;
+        }
+        if kind == UfhZone::AirRoute {
+            self.plan.slab_mode = crate::slabtool::SlabMode::Polygon;
+            self.status = format!(
+                "{}: {}",
+                crate::i18n::tr(kind.label()),
+                crate::i18n::tr("click from the farthest room along where the collecting duct goes; the last point is where it goes out through the roof. Enter finishes it.")
+            );
+            return;
         }
         if kind == UfhZone::Route {
             self.plan.slab_mode = crate::slabtool::SlabMode::Polygon;
@@ -2047,6 +2056,10 @@ impl CreaBimApp {
         let Some(line) = crate::outline::take_edge() else {
             return;
         };
+        if line.air {
+            self.extract_route_drawn(&line);
+            return;
+        }
         if line.route {
             self.status = match self.commit_ufh_route(&line) {
                 Ok(m) => m,

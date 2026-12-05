@@ -213,6 +213,11 @@ pub struct ProjectInfo {
     /// in them (see [`crate::masonry`]).
     #[serde(skip_serializing_if = "crate::masonry::MasonryRules::boxed_default")]
     pub masonry: Box<crate::masonry::MasonryRules>,
+    /// Prices the designer typed for products (George 2026-12-05), kept
+    /// with the project: a product's id (a duct's "spiro-100" per metre)
+    /// and its price in € without VAT, in place of the catalogue's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub prices: std::collections::BTreeMap<String, f64>,
 }
 
 /// A picture: `width` × `height` pixels, RGBA, stored as text (see

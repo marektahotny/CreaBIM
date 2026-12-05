@@ -19,19 +19,22 @@ pub struct EdgeLine {
     pub closed: bool,
     /// A manifold's main route rather than an edge zone.
     pub route: bool,
+    /// An extract's main duct route (George 2026-12-05).
+    pub air: bool,
 }
 
 thread_local! {
     static EDGE: std::cell::RefCell<Option<EdgeLine>> = const { std::cell::RefCell::new(None) };
 }
 
-fn stash_edge(level: ElementId, points: Vec<DVec2>, closed: bool, route: bool) {
+fn stash_edge(level: ElementId, points: Vec<DVec2>, closed: bool, route: bool, air: bool) {
     EDGE.with(|e| {
         *e.borrow_mut() = Some(EdgeLine {
             level,
             points,
             closed,
             route,
+            air,
         })
     });
 }
@@ -169,6 +172,15 @@ impl Outline {
                 crate::roomtool::UfhZone::Edge,
             ))
             || self.main_route()
+            || self.air_route()
+    }
+
+    /// An extract's main duct route: an open line too.
+    fn air_route(&self) -> bool {
+        self.space
+            == Some(crate::roomtool::Space::UfhZone(
+                crate::roomtool::UfhZone::AirRoute,
+            ))
     }
 
     /// A manifold's main route of the underfloor heating's pipes.
@@ -180,6 +192,12 @@ impl Outline {
     }
 
     pub fn hint(&self) -> String {
+        if self.air_route() {
+            return format!(
+                "Main duct route ({} points): click from the farthest room along where the collecting duct goes; the last point is where it goes out through the roof. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.",
+                self.points.len()
+            );
+        }
         if self.main_route() {
             return format!(
                 "Main route ({} points): click from the manifold along the corridor where the connecting pipes go. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.",
@@ -391,7 +409,11 @@ impl Outline {
                 ));
             }
             let route = self.main_route();
-            stash_edge(self.level, self.points, closed, route);
+            let air = self.air_route();
+            stash_edge(self.level, self.points, closed, route, air);
+            if air {
+                return Ok(("Main duct route drawn.".into(), None));
+            }
             if route {
                 return Ok(("Main route drawn.".into(), None));
             }
