@@ -1378,11 +1378,23 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                     Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
                 )
             };
+            // its ducts and what sits on them are drawn apart, as VZT
+            // drawings show them: by their outline, the insulation dashed,
+            // not by their solids' edges with balls at the joints (George
+            // 2026-12-05)
+            let (air, items): (Vec<&SceneItem>, Vec<&SceneItem>) = if services_view {
+                items
+                    .into_iter()
+                    .partition(|i| crate::ductsection::is_air(model, i.id))
+            } else {
+                (vec![], items)
+            };
+            let air: HashSet<ElementId> = air.iter().map(|i| i.id).collect();
             let revealed = reveal.then(|| revealable(model));
             let through = services_view.then(|| {
                 model
                     .iter()
-                    .filter(|e| is_service(e.id))
+                    .filter(|e| is_service(e.id) && !air.contains(&e.id))
                     .map(|e| e.id)
                     .collect()
             });
@@ -1407,6 +1419,15 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                     .partition(|it| !matches!(it, PlanItem::Image { .. }) && is_service(it.id()));
                 d.items = rest;
                 d.items.extend(pipes);
+                d.items.extend(crate::ductsection::items(
+                    model,
+                    &air,
+                    *start,
+                    *end,
+                    *depth,
+                    &v.line.stretches(start.distance(*end)),
+                    v.scale / 1000.0,
+                ));
             }
             // an elevation: its sun shadows and the surfaces its drawing
             // style colours, under everything else (George 2026-12-04:

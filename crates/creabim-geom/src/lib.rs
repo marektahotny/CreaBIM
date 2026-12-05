@@ -23,6 +23,7 @@ pub mod detail;
 pub mod doclist;
 pub mod docset;
 pub mod drainsections;
+pub mod ductsection;
 pub mod dxfout;
 pub mod elplan;
 pub mod etics;
