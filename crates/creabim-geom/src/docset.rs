@@ -202,7 +202,7 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::KariList
             | S::LoadList => Some("STA"),
             S::DrainSections | S::WaterAxonometry | S::GasList => Some("ZTI"),
-            S::HeaterList | S::FloorBuildUps => Some("VYK"),
+            S::HeaterList | S::FloorBuildUps | S::HeatingScheme => Some("VYK"),
             S::VentilationHrv => Some("VZT"),
             S::ElectricalList | S::BoardDiagram => Some("ELI"),
             S::Identification => Some("C"),
@@ -360,6 +360,71 @@ impl Builder {
             self.add(Element::new("Viewport", ElementKind::Viewport(vp)));
         }
     }
+}
+
+/// The plant room's connection scheme on its sheet (George 2026-12-04):
+/// the scheme's view and a sheet of the heating's part numbered
+/// `S01_VYK_00n_SCH` with it, made when the model has none; and the sheet
+/// it stands on (none when the model has no heat source or cylinder).
+pub fn heating_scheme_sheet(model: &Model) -> Option<(Option<Transaction>, ElementId)> {
+    if crate::heatscheme::scheme(model).is_empty() {
+        return None;
+    }
+    let view = model.iter().find_map(|e| match &e.kind {
+        ElementKind::View(v)
+            if matches!(v.kind, ViewKind::Schedule { category, .. }
+                if category == ScheduleCategory::HeatingScheme) =>
+        {
+            Some(e.id)
+        }
+        _ => None,
+    });
+    // already on a sheet: that one
+    if let Some(v) = view {
+        let on = model.iter().find_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.view == v => Some(vp.sheet),
+            _ => None,
+        });
+        if let Some(sheet) = on {
+            return Some((None, sheet));
+        }
+    }
+    let mut b = Builder {
+        m: model.clone(),
+        tx: Transaction::new("Plant room connection scheme"),
+        made: Made::default(),
+        fixed: false,
+    };
+    let v = view.unwrap_or_else(|| {
+        b.view(
+            tr("Plant room connection scheme"),
+            View::schedule(ScheduleCategory::HeatingScheme),
+        )
+    });
+    let building = model
+        .iter()
+        .find_map(|e| match &e.kind {
+            ElementKind::Sheet(s) if s.number.starts_with('S') && s.number.contains('_') => {
+                s.number.split('_').next().map(str::to_string)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "S01".into());
+    let part = format!("{building}_VYK");
+    let taken = |k: usize| {
+        let key = format!("{part}_{k:03}_");
+        model
+            .iter()
+            .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.starts_with(&key)))
+    };
+    let k = (1..1000).find(|k| !taken(*k)).unwrap_or(999);
+    let number = format!("{part}_{k:03}_SCH");
+    b.sheet(number.clone(), tr("Plant room connection scheme"), &[v]);
+    let sheet = b.m.iter().find_map(|e| match &e.kind {
+        ElementKind::Sheet(s) if s.number == number => Some(e.id),
+        _ => None,
+    })?;
+    Some((Some(b.tx), sheet))
 }
 
 /// The views and sheets still missing from the drawing set of `model`;
@@ -1062,6 +1127,37 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
         // plan's sheet as the sample has them (George 2026-11-30)
         if trade == Trade::Heating && !crate::floorbuildup::build_ups(&b.m).is_empty() {
             schedule(&mut b, ScheduleCategory::FloorBuildUps, "Floor build-up");
+        }
+        // the plant room's connection scheme, generated from the heat
+        // source, cylinders, manifolds and pumps placed (George
+        // 2026-12-04, his VYK_002 Kotolna / S01_VYK_002_SCH)
+        if trade == Trade::Heating && !crate::heatscheme::scheme(&b.m).is_empty() {
+            let d = schedule(
+                &mut b,
+                ScheduleCategory::HeatingScheme,
+                "Plant room connection scheme",
+            );
+            let placed =
+                b.m.iter()
+                    .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == d));
+            if !placed {
+                // a number of the part no sheet has yet
+                let taken = |m: &Model, k: usize| {
+                    let key = format!("{part}_{k:03}_");
+                    m.iter().any(
+                        |e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.starts_with(&key)),
+                    )
+                };
+                let mut k = n + 1;
+                while taken(&b.m, k) {
+                    k += 1;
+                }
+                b.sheet(
+                    format!("{part}_{k:03}_SCH"),
+                    tr("Plant room connection scheme"),
+                    &[d],
+                );
+            }
         }
         // the ventilation with heat recovery: its priced take-off
         if trade == Trade::Ventilation

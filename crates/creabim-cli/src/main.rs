@@ -52,6 +52,8 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim view <model> <view-name> <out.svg>
                                        draw any view (plan, section, elevation)
   creabim views <model>                list the model's views
+  creabim drawing-set <model> <out>    add the views and sheets still missing
+                                       from the drawing set and save
   creabim label-clashes <model>        list labels, tags and notes that still
                                        overlap in each plan
   creabim sheets <model>               list the model's sheets
@@ -284,6 +286,18 @@ fn main() -> ExitCode {
             let looks = creabim_geom::looks::Looks::for_view(&m, e.id, &v);
             std::fs::write(out, d.to_svg_looks(scale, &looks)).map_err(|e| e.to_string())
         }),
+        ["drawing-set", input, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                match creabim_geom::docset::drawing_set(doc.model()) {
+                    Some((tx, made)) => {
+                        doc.commit(tx).map_err(|e| e.to_string())?;
+                        println!("{} views, {} sheets made", made.views, made.sheets);
+                    }
+                    None => println!("nothing missing"),
+                }
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         ["views", input] => load(input).map(|m| {
             for e in m.iter() {
                 if let creabim_core::ElementKind::View(v) = &e.kind {

@@ -1806,6 +1806,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::KariList => core::ScheduleCategory::KariList,
                 f::ScheduleCategory::FloorBuildUps => core::ScheduleCategory::FloorBuildUps,
                 f::ScheduleCategory::LoadList => core::ScheduleCategory::LoadList,
+                f::ScheduleCategory::HeatingScheme => core::ScheduleCategory::HeatingScheme,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {
