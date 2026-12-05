@@ -1809,6 +1809,15 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                     ru.wall_max * 1000.0
                 ));
             }
+            // Blauberg manual p. 8: the hole's axis 300 mm below the
+            // ceiling at least
+            let axis = o.room_unit_at + ru.hole / 2.0;
+            if geo[i].height - axis < ROOM_UNIT_CLEAR - 1e-6 {
+                d.warnings.push(format!(
+                    "{} {}: os otvoru jednotky vo výške {:.2} m je bližšie ako 0,30 m pod stropom ({:.2} m): znížiť osadenie (návod Blauberg, str. 8).",
+                    r.number, r.name, axis, geo[i].height
+                ));
+            }
             let n = outward(&geo[i].outline, a, b);
             let windows = window_spans(model, a, b);
             let len = a.distance(b);
@@ -1877,14 +1886,23 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     d
 }
 
-/// `count` points spread evenly over the stretches of a wall `len` long
-/// that are clear of its windows (0,35 m from a window's edge) and of
-/// its corners (0,3 m), as distances from its start: no two at one
-/// place. A wall with no clear stretch spreads them over its length.
+/// Blauberg VENTO Expert A50-1 W V.3 user's manual, p. 8 (figure of
+/// the core hole): the hole's axis at least 300 mm from the side wall,
+/// from the window opening and from the ceiling.
+pub const ROOM_UNIT_CLEAR: f64 = 0.3;
+
+/// `count` points along a wall `len` long, as distances from its start,
+/// on the stretches clear of its windows and corners (axis at least
+/// [`ROOM_UNIT_CLEAR`] from them), as far apart from each other as those
+/// stretches allow: the units of a reversing pair supply and extract by
+/// turns, so they stand apart (half a spacing kept to the wall's ends,
+/// so a wall without windows has them evenly). No two at one place; a
+/// wall with no clear stretch spreads them over its length.
 fn spread(len: f64, windows: &[(f64, f64)], count: usize) -> Vec<f64> {
-    let mut free = vec![(0.3_f64.min(len / 2.0), (len - 0.3).max(len / 2.0))];
+    let c = ROOM_UNIT_CLEAR;
+    let mut free = vec![(c.min(len / 2.0), (len - c).max(len / 2.0))];
     for (p, q) in windows {
-        let (p, q) = (p - 0.35, q + 0.35);
+        let (p, q) = (p - c, q + c);
         free = free
             .into_iter()
             .flat_map(|(s, e)| {
@@ -1900,23 +1918,41 @@ fn spread(len: f64, windows: &[(f64, f64)], count: usize) -> Vec<f64> {
             .collect();
     }
     let total: f64 = free.iter().map(|(s, e)| e - s).sum();
-    if total <= 1e-6 {
+    if total <= 1e-6 || count == 0 {
         return (0..count)
             .map(|k| len * (k as f64 + 1.0) / (count as f64 + 1.0))
             .collect();
     }
-    (0..count)
-        .map(|k| {
-            let mut at = total * (k as f64 + 0.5) / count as f64;
-            for (s, e) in &free {
-                if at <= e - s + 1e-9 {
-                    return s + at;
-                }
-                at -= e - s;
+    // the first free point at or past `x`
+    let next = |x: f64| -> Option<f64> {
+        free.iter()
+            .find(|(_, e)| *e >= x - 1e-9)
+            .map(|(s, _)| s.max(x))
+    };
+    // the points `d` apart at least, from the start, if they fit
+    let fit = |d: f64| -> Option<Vec<f64>> {
+        let mut out = vec![];
+        let mut x = d / 2.0;
+        for _ in 0..count {
+            let at = next(x)?;
+            out.push(at);
+            x = at + d;
+        }
+        (len - out.last()? >= d / 2.0 - 1e-9).then_some(out)
+    };
+    let (mut lo, mut hi) = (0.0, len);
+    let mut best = fit(0.0);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        match fit(mid) {
+            Some(p) => {
+                best = Some(p);
+                lo = mid;
             }
-            free.last().map_or(len / 2.0, |f| f.1)
-        })
-        .collect()
+            None => hi = mid,
+        }
+    }
+    best.unwrap_or_default()
 }
 
 /// The windows along the edge `a`–`b`, as distances from `a`.
@@ -2363,6 +2399,155 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
         }
     }
     tx
+}
+
+/// A room unit's catalogue entry, if `e` is one placed.
+fn room_unit_of(model: &Model, e: &Element) -> Option<&'static RoomUnit> {
+    if !matches!(e.kind, ElementKind::Object(_)) {
+        return None;
+    }
+    let key = creabim_core::objects::type_of(model, e)?
+        .catalogue
+        .clone()?;
+    let code = key.strip_prefix(ROOM_UNIT_KEY)?;
+    catalogue().room_units.iter().find(|u| u.code == code)
+}
+
+/// What an edit brings with it: the core holes of the room units follow
+/// them (George 2026-12-05: he moved the units by hand and the holes in
+/// the ASR plan stayed where they were). Run once an edit has moved,
+/// added or removed a room unit: each unit gets the hole nearest to
+/// where its own should be, set through the wall it stands at; a unit
+/// without one gets a new one, a hole left without a unit goes.
+pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
+    use creabim_core::Op;
+    let mut out = Transaction::new("Prestupy decentrálnych jednotiek");
+    let touched = tx.ops.iter().any(|op| match op {
+        Op::Insert(e) | Op::Remove(e) => room_unit_of(model, e).is_some(),
+        Op::Replace { before, after } => {
+            room_unit_of(model, before).is_some() || room_unit_of(model, after).is_some()
+        }
+    });
+    if !touched {
+        return out;
+    }
+    let sizes: Vec<f64> = catalogue()
+        .room_units
+        .iter()
+        .map(|u| u.hole + 0.02)
+        .collect();
+    // the holes made for room units: by name and size
+    let mut holes: Vec<(&Element, ElementId, DVec2, f64, f64)> = model
+        .iter()
+        .filter(|e| e.name == format!("{TAG} – prestup"))
+        .filter_map(|e| {
+            let ElementKind::Opening(o) = &e.kind else {
+                return None;
+            };
+            if !sizes.iter().any(|s| (o.width - s).abs() < 0.002) {
+                return None;
+            }
+            let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
+                return None;
+            };
+            let along = (w.end - w.start).normalize_or_zero();
+            let mid = w.start + along * (o.offset + o.width / 2.0);
+            Some((
+                e,
+                w.level,
+                mid,
+                o.sill + o.height / 2.0 + w.base_offset,
+                o.width,
+            ))
+        })
+        .collect();
+    // where each unit's hole should be
+    let mut wants: Vec<(ElementId, DVec2, f64, f64, Element)> = vec![];
+    for e in model.iter() {
+        let Some(ru) = room_unit_of(model, e) else {
+            continue;
+        };
+        let ElementKind::Object(ob) = &e.kind else {
+            continue;
+        };
+        let size = ru.hole + 0.02;
+        let z = ob.offset + ru.hole / 2.0;
+        // the wall at its back
+        let back = DVec2::new(
+            -ob.rotation.to_radians().sin(),
+            ob.rotation.to_radians().cos(),
+        );
+        let probe = ob.position + back * 0.05;
+        let wall = model
+            .iter()
+            .filter_map(|w| match &w.kind {
+                ElementKind::Wall(wl) if wl.level == ob.level => {
+                    let len = wl.start.distance(wl.end);
+                    let dir = (wl.end - wl.start) / len.max(1e-9);
+                    let t = (probe - wl.start).dot(dir);
+                    let off = (probe - wl.start).perp_dot(dir).abs();
+                    (t > 0.0 && t < len && off <= wl.thickness + 0.05).then_some((w.id, off))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|w| w.0);
+        let Some(want) = wall.and_then(|w| hole(model, w, ob.position, z, size)) else {
+            continue;
+        };
+        wants.push((ob.level, ob.position, z, size, want));
+    }
+    let same = |old: &Element, want: &Element| match (&old.kind, &want.kind) {
+        (ElementKind::Opening(a), ElementKind::Opening(b)) => {
+            a.host == b.host
+                && (a.offset - b.offset).abs() <= 0.002
+                && (a.sill - b.sill).abs() <= 0.002
+                && (a.width - b.width).abs() <= 0.002
+        }
+        _ => false,
+    };
+    // the holes already where they should be stay as they are
+    wants.retain(|w| match holes.iter().position(|h| same(h.0, &w.4)) {
+        Some(k) => {
+            holes.remove(k);
+            false
+        }
+        None => true,
+    });
+    // the others: each unit's nearest hole goes to it
+    for (level, at, z, size, want) in wants {
+        let mine = holes
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.1 == level && (h.4 - size).abs() < 0.002)
+            .min_by(|a, b| {
+                let da = a.1 .2.distance(at) + (a.1 .3 - z).abs();
+                let db = b.1 .2.distance(at) + (b.1 .3 - z).abs();
+                da.total_cmp(&db)
+            })
+            .map(|(k, _)| k);
+        match mine {
+            Some(k) => {
+                let (old, ..) = holes.remove(k);
+                let ElementKind::Opening(b) = &want.kind else {
+                    continue;
+                };
+                let mut after = old.clone();
+                if let ElementKind::Opening(o) = &mut after.kind {
+                    o.host = b.host;
+                    o.offset = b.offset;
+                    o.sill = b.sill;
+                }
+                out = out.replace(old.clone(), after);
+            }
+            None => out = out.insert(want),
+        }
+    }
+    // holes no unit has any more
+    for (old, ..) in holes {
+        out = out.remove_cascade(model, old.id);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- energy
@@ -2888,20 +3073,26 @@ mod tests {
         // RD Baláž living room: 4 units on a 10,3 m wall with windows
         let t = spread(10.3, &[(1.0, 2.5), (4.0, 7.0), (8.0, 9.6)], 4);
         assert_eq!(t.len(), 4);
+        // as far apart as the clear stretches allow (evenly over the
+        // clear length gave 0,45 m)
         for w in t.windows(2) {
-            assert!(w[1] - w[0] > 0.1, "{t:?}");
+            assert!(w[1] - w[0] > 0.85, "{t:?}");
         }
         for x in &t {
             assert!(*x >= 0.3 && *x <= 10.0, "{t:?}");
             assert!(
                 ![(1.0, 2.5), (4.0, 7.0), (8.0, 9.6)]
                     .iter()
-                    .any(|(p, q)| *x > p - 0.35 && *x < q + 0.35),
+                    .any(|(p, q)| *x > p - 0.3 + 1e-9 && *x < q + 0.3 - 1e-9),
                 "{t:?}"
             );
         }
         // no window: evenly over the wall
-        assert_eq!(spread(4.6, &[], 2), vec![1.3, 3.3]);
+        let t = spread(4.6, &[], 2);
+        assert!(
+            (t[0] - 1.15).abs() < 1e-6 && (t[1] - 3.45).abs() < 1e-6,
+            "{t:?}"
+        );
     }
 
     #[test]
@@ -2944,6 +3135,90 @@ mod tests {
         assert_eq!(r.central, 0);
         assert_eq!(r.room_units, d.room_units[0].places.len());
         assert_eq!(r.efficiency, Some(0.72));
+    }
+
+    #[test]
+    fn room_unit_holes_follow_their_units() {
+        let model = creabim_core::starter::starter_house();
+        let study = model
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Room(_)) && e.name.contains("Study"))
+            .map(|e| e.id)
+            .unwrap();
+        let mut doc = creabim_core::Document::from_model(model);
+        let before = doc.model().get(study).cloned().unwrap();
+        let mut after = before.clone();
+        if let ElementKind::Room(r) = &mut after.kind {
+            r.decentral_hrv = true;
+        }
+        doc.commit(Transaction::new("dec").replace(before, after))
+            .unwrap();
+        let o = Opts {
+            central: false,
+            ..Opts::default()
+        };
+        let d = design(doc.model(), &heatloss::Opts::default(), &o);
+        for c in &objects(&d, &o) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        doc.commit(apply(doc.model(), &d, &o)).unwrap();
+        let holes = |m: &Model| -> Vec<(DVec2, f64)> {
+            m.iter()
+                .filter(|e| e.name == format!("{TAG} – prestup"))
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Opening(op) => match m.get(op.host).map(|h| &h.kind) {
+                        Some(ElementKind::Wall(w)) => {
+                            let along = (w.end - w.start).normalize_or_zero();
+                            Some((w.start + along * (op.offset + op.width / 2.0), op.sill))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        let n = holes(doc.model()).len();
+        assert!(n >= 2);
+        // as designed: nothing to change
+        let none = settle(doc.model(), &Transaction::new("x"));
+        assert!(none.ops.is_empty());
+        // a unit moved 0,4 m along its wall: its hole goes with it
+        let unit = doc
+            .model()
+            .iter()
+            .find(|e| room_unit_of(doc.model(), e).is_some())
+            .cloned()
+            .unwrap();
+        let ElementKind::Object(ob) = &unit.kind else {
+            unreachable!()
+        };
+        let along = DVec2::new(
+            ob.rotation.to_radians().cos(),
+            ob.rotation.to_radians().sin(),
+        );
+        let to = ob.position + along * 0.4;
+        let mut moved = unit.clone();
+        if let ElementKind::Object(m) = &mut moved.kind {
+            m.position = to;
+        }
+        let tx = Transaction::new("move").replace(unit.clone(), moved.clone());
+        doc.commit(tx.clone()).unwrap();
+        let follow = settle(doc.model(), &tx);
+        assert_eq!(follow.ops.len(), 1);
+        doc.commit(follow).unwrap();
+        let hs = holes(doc.model());
+        assert_eq!(hs.len(), n);
+        assert!(
+            hs.iter().any(|(p, _)| p.distance(to) < 0.3),
+            "{hs:?} {to:?}"
+        );
+        assert!(!hs.iter().any(|(p, _)| p.distance(ob.position) < 0.05));
+        // the unit taken away: so is its hole
+        let tx = Transaction::new("del").remove_cascade(doc.model(), moved.id);
+        doc.commit(tx.clone()).unwrap();
+        doc.commit(settle(doc.model(), &tx)).unwrap();
+        assert_eq!(holes(doc.model()).len(), n - 1);
     }
 
     #[test]

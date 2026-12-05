@@ -89,6 +89,9 @@ fn settle(
     // as the edit left it
     let site = creabim_geom::siteobjects::settle(model, tx);
     out.ops.extend(site.ops);
+    // the room units' core holes follow the units
+    let holes = creabim_services::recuperation::settle(model, tx);
+    out.ops.extend(holes.ops);
     out
 }
 
