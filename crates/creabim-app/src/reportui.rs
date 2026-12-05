@@ -20,59 +20,7 @@ pub struct LogUi {
 /// A zip of `files` (name, bytes), stored without compression: plain to
 /// read in any unzip tool.
 pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out: Vec<u8> = vec![];
-    let mut central: Vec<u8> = vec![];
-    let le16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
-    let le32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
-    for (name, data) in files {
-        let crc = creabim_geom::raster::crc32(data);
-        let offset = out.len() as u32;
-        let n = name.as_bytes();
-        // local header
-        le32(&mut out, 0x0403_4b50);
-        le16(&mut out, 20);
-        le16(&mut out, 0x0800); // names in UTF-8
-        le16(&mut out, 0); // stored
-        le16(&mut out, 0);
-        le16(&mut out, 0x21);
-        le32(&mut out, crc);
-        le32(&mut out, data.len() as u32);
-        le32(&mut out, data.len() as u32);
-        le16(&mut out, n.len() as u16);
-        le16(&mut out, 0);
-        out.extend_from_slice(n);
-        out.extend_from_slice(data);
-        // its central directory entry
-        le32(&mut central, 0x0201_4b50);
-        le16(&mut central, 20);
-        le16(&mut central, 20);
-        le16(&mut central, 0x0800);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0x21);
-        le32(&mut central, crc);
-        le32(&mut central, data.len() as u32);
-        le32(&mut central, data.len() as u32);
-        le16(&mut central, n.len() as u16);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le32(&mut central, 0);
-        le32(&mut central, offset);
-        central.extend_from_slice(n);
-    }
-    let at = out.len() as u32;
-    out.extend_from_slice(&central);
-    le32(&mut out, 0x0605_4b50);
-    le16(&mut out, 0);
-    le16(&mut out, 0);
-    le16(&mut out, files.len() as u16);
-    le16(&mut out, files.len() as u16);
-    le32(&mut out, central.len() as u32);
-    le32(&mut out, at);
-    le16(&mut out, 0);
-    out
+    creabim_geom::raster::zip(files)
 }
 
 static GPU: std::sync::OnceLock<String> = std::sync::OnceLock::new();

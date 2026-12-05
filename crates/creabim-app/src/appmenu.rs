@@ -2245,6 +2245,27 @@ mod tests {
     }
 
     #[test]
+    fn the_reports_for_word_are_written_from_the_file_menu() {
+        // the menu's two Word items reached no export at all (0.9.3)
+        let mut app = test_app();
+        let dir = std::env::temp_dir().join(format!("creabim-docx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.path = dir.join("house.creabim").display().to_string();
+        let ctx = egui::Context::default();
+        for (id, file) in [
+            ("export.summary", creabim_geom::doclist::SUMMARY_NUMBER),
+            ("export.firereport", creabim_geom::firereport::NUMBER),
+        ] {
+            app.status.clear();
+            app.run_action(&ctx, id);
+            assert!(app.status.starts_with("Exported "), "{id}: {}", app.status);
+            let bytes = std::fs::read(dir.join(format!("{file}.docx"))).unwrap();
+            assert!(bytes.starts_with(b"PK\x03\x04"), "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn after_an_export_the_status_bar_offers_its_folder() {
         let mut app = test_app();
         let dir = std::env::temp_dir().join(format!("creabim-export-{}", std::process::id()));

@@ -60,6 +60,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
+  creabim report-docx <model> <summary|fire> <out.docx>  a report for Word
   creabim apply-style <model> <pack> [--out <model>] [--pdf <out.pdf>]
                                        load a style pack (a .json file, or a
                                        shipped one by name: Standard, Light
@@ -352,6 +353,15 @@ fn main() -> ExitCode {
                 return Err("the model has no sheets".into());
             }
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
+        }),
+        ["report-docx", input, which, out] => load(input).and_then(|m| {
+            use creabim_geom::{firereport, summary};
+            let (title, chapters) = match *which {
+                "summary" => ("B Súhrnná správa", summary::report(&m)),
+                "fire" => ("E Protipožiarna bezpečnosť stavby", firereport::report(&m)),
+                _ => return Err(format!("no report {which:?}: summary or fire")),
+            };
+            std::fs::write(out, summary::docx(title, &chapters)).map_err(|e| e.to_string())
         }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {
