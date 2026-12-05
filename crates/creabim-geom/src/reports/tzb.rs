@@ -126,7 +126,7 @@ pub fn objects(model: &Model) -> Vec<(&Element, &Object, Option<&ObjectType>)> {
 }
 
 /// The catalogue key of an object's type ("heat-tcvonkmidea-10").
-pub fn catalogue_key<'a>(t: Option<&'a ObjectType>) -> &'a str {
+pub fn catalogue_key(t: Option<&ObjectType>) -> &str {
     t.and_then(|t| t.catalogue.as_deref())
         .map(|c| c.rsplit('/').next().unwrap_or(c))
         .unwrap_or("")

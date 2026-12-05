@@ -676,18 +676,6 @@ fn project_name(file: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod project_name_tests {
-    #[test]
-    fn a_projects_name_keeps_its_own_dots() {
-        assert_eq!(super::project_name("House-1.1.1.creabim"), "House-1.1.1");
-        assert_eq!(super::project_name("house.creabim.json"), "house");
-        assert_eq!(super::project_name("house.ifc"), "house");
-        assert_eq!(super::project_name("house"), "house");
-        assert_eq!(super::project_name(""), "CreaBIM project");
-    }
-}
-
 /// The reports are Slovak: the names the model keeps in English are
 /// looked up in the app's Slovak words.
 fn slovak_words() {
@@ -703,4 +691,16 @@ fn slovak_words() {
             .unwrap_or_else(|| english.to_string())
     }
     creabim_core::words::set_slovak(sk);
+}
+
+#[cfg(test)]
+mod project_name_tests {
+    #[test]
+    fn a_projects_name_keeps_its_own_dots() {
+        assert_eq!(super::project_name("House-1.1.1.creabim"), "House-1.1.1");
+        assert_eq!(super::project_name("house.creabim.json"), "house");
+        assert_eq!(super::project_name("house.ifc"), "house");
+        assert_eq!(super::project_name("house"), "house");
+        assert_eq!(super::project_name(""), "CreaBIM project");
+    }
 }

@@ -138,9 +138,8 @@ pub fn source(cx: &Ctx) -> Vec<Block> {
                 .and_then(|(u, ..)| param(u, "Expanzná nádoba"));
             text += &format!(
                 " Sústava bude vybavená tlakovou expanznou nádobou s membránou, potrebný objem \
-                 podľa STN EN 12828+A1 je {}{}{}.",
+                 podľa STN EN 12828+A1 je {}, navrhnuté nádoby spolu {vn}{}.",
                 tzb::system_text(m, "expvessel", "UK", "vn_min").unwrap_or_default(),
-                format!(", navrhnuté nádoby spolu {vn}"),
                 own.map(|o| format!(" (v jednotke {o})"))
                     .unwrap_or_default()
             );
@@ -398,7 +397,7 @@ pub fn doc(cx: &Ctx) -> Doc {
         .find(|(u, ..)| heat::is_hp_outdoor(u.kind))
         .or(units.first())
         .and_then(|(_, e, _)| creabim_core::objects::type_of(m, e))
-        .and_then(|t| t.supply.clone());
+        .and_then(|t| t.supply);
     let power = match supply {
         Some(s) => format!(
             "prívod {} V so samostatným istením pre tepelné čerpadlo{}",

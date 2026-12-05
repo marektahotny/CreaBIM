@@ -1017,7 +1017,7 @@ pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
         (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)),
         |(lo, hi), p| (lo.min(p), hi.max(p)),
     );
-    (hi.x >= lo.x).then(|| (hi.x - lo.x + 2.0 * half, hi.y - lo.y + 2.0 * half))
+    (hi.x >= lo.x).then_some((hi.x - lo.x + 2.0 * half, hi.y - lo.y + 2.0 * half))
 }
 
 fn figures_built_up(model: &Model) -> f64 {

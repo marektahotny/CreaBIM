@@ -24,6 +24,9 @@ use creabim_core::{Model, ProjectInfo};
 use docx::{Block, Doc, Look, Run};
 use std::cell::RefCell;
 
+/// Label and value rows.
+pub type Rows = Vec<(String, String)>;
+
 /// What the designer still has to write.
 pub const FILL: &str = "[doplniť]";
 
@@ -311,7 +314,7 @@ impl<'a> Ctx<'a> {
 
     /// The identification of the classic reports: of the construction
     /// (1.1) and of the client (1.2).
-    pub fn classic_identification(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    pub fn classic_identification(&self) -> (Rows, Rows) {
         let i = &self.info;
         let lower = |s: &str| {
             let mut c = s.trim().chars();
