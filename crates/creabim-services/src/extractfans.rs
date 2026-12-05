@@ -2532,6 +2532,36 @@ mod tests {
     }
 
     #[test]
+    fn duct_sizing_keeps_the_valves_collar() {
+        // 50 m³/h fits Ø80 at the branch velocity, but the valve is an
+        // EFF-100: the duct stays Ø100 (George 2026-12-05)
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let a = DVec3::new(2.5, 3.0, 2.6);
+        let b = DVec3::new(2.5, 3.0, 3.0);
+        let c = DVec3::new(5.5, 3.0, 3.0);
+        let mut ids = vec![];
+        for (x, y) in [(a, b), (b, c)] {
+            let e = Element::new("Duct", ElementKind::Pipe(duct(level, "VZO", x, y)));
+            ids.push(e.id);
+            doc.commit(Transaction::new("duct").insert(e)).unwrap();
+        }
+        let mut v = Valve::new(ids[0], 0.0, "vyustO");
+        v.product = Some("SA-EFF-100-SW".into());
+        v.flow_m3h = Some(50.0);
+        doc.commit(Transaction::new("v").insert(Element::new("Valve", ElementKind::Valve(v))))
+            .unwrap();
+        let limits = ductsizing::Limits::default();
+        assert!(ductsizing::round_for(50.0, limits.of_system("VZO").1) < 100.0);
+        let rows =
+            ductsizing::size(doc.model(), "VZO", &heatloss::Opts::default(), limits).unwrap();
+        assert!(!rows.is_empty());
+        for r in rows {
+            assert_eq!(r.proposed_mm, Some(100.0), "{r:?}");
+        }
+    }
+
+    #[test]
     fn a_new_design_replaces_the_old_one_of_its_rooms() {
         let n = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert!(of_design("Odvetranie 1.08 – potrubie Ø100", &n(&["1.08"])));
