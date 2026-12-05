@@ -856,11 +856,12 @@ pub fn ceiling_plan_items(model: &Model, level: ElementId, mm: f64) -> Vec<PlanI
 
 /// The trades' pipes coming out through the roofs, in a plan from above
 /// (the roof plan): the pipe's outline where it stands out of the roof and
-/// "VZT Ø160 – vyvedenie nad strechu".
-pub fn roof_items(model: &Model, mm: f64) -> Vec<PlanItem> {
+/// "VZT Ø160 – vyvedenie nad strechu", or the hood on it and its name;
+/// of the pipes `keep` takes.
+pub fn roof_items(model: &Model, mm: f64, keep: impl Fn(ElementId) -> bool) -> Vec<PlanItem> {
     let mut out = vec![];
     for c in crossings(model) {
-        if c.through != Through::Roof {
+        if c.through != Through::Roof || !keep(c.pipe) {
             continue;
         }
         let Some(ElementKind::Pipe(p)) = model.get(c.pipe).map(|e| &e.kind) else {
@@ -874,19 +875,81 @@ pub fn roof_items(model: &Model, mm: f64) -> Vec<PlanItem> {
             ..Default::default()
         };
         let ring = shown.slab_outline(centre);
+        let at = out.len();
         out.push(PlanItem::Polygon {
             id: c.host,
             pen: Pen::Projection,
             points: ring.clone(),
         });
-        out.push(beside(
-            c.host,
-            &ring,
-            format!("{} {} – vyvedenie nad strechu", c.code, c.pipe_size),
-            mm,
-        ));
+        // the hood or vent head on it, as seen from above, and named
+        // (George 2026-12-05: the exhaust hood in the ASR and ZTI roofs)
+        // (on this pipe or on the next one up, over the hole)
+        let outlet = model.iter().find_map(|e| match &e.kind {
+            ElementKind::Valve(v) if creabim_core::viewmodes::is_outside_outlet(&v.kind) => {
+                let host = v.host(model)?;
+                let z = model.level(host.level).map_or(0.0, |l| l.elevation);
+                let at = v.at(host) + DVec3::Z * z;
+                (v.pipe == c.pipe
+                    || (at.truncate().distance(centre) < size[0].max(size[1]) && at.z > c.at.z))
+                    .then_some(v)
+            }
+            _ => None,
+        });
+        let mut around = ring.clone();
+        let mut what = match outlet {
+            Some(v) => {
+                // under the roof's id, as the hole: the architect's plans
+                // draw no valves
+                if let Some(body) = outlet_outline(model, v) {
+                    around.extend(body.iter().copied());
+                    // the hole under it hidden
+                    if let PlanItem::Polygon { pen, .. } = &mut out[at] {
+                        *pen = Pen::Hidden;
+                    }
+                    out.push(PlanItem::Polygon {
+                        id: c.host,
+                        pen: Pen::Projection,
+                        points: body,
+                    });
+                }
+                match v.kind.as_str() {
+                    "hlavica" => "odvetrávacia hlavica".to_string(),
+                    _ => v
+                        .product
+                        .as_deref()
+                        .and_then(creabim_services::extractfans::valve)
+                        .map_or("výfuková hlavica".to_string(), |a| a.title()),
+                }
+            }
+            None => "vyvedenie nad strechu".to_string(),
+        };
+        // a product's name has its size already
+        if !what.contains(c.pipe_size.trim_start_matches('Ø')) {
+            what = format!("{} – {what}", c.pipe_size);
+        }
+        out.push(beside(c.host, &around, format!("{} {what}", c.code), mm));
     }
     out
+}
+
+/// An outlet's body (a duct's hood) as seen from above: the outline of
+/// its turned rings; none for an outlet with no body of its own.
+fn outlet_outline(model: &Model, v: &creabim_core::mep::Valve) -> Option<Vec<DVec2>> {
+    let (rings, d) = crate::valves::air_body(model, v)?;
+    let d = d.try_normalize()?;
+    let side = d.any_orthonormal_vector();
+    let up = d.cross(side);
+    let pts: Vec<DVec2> = rings
+        .iter()
+        .flat_map(|&(c, r)| {
+            (0..48).map(move |i| {
+                let t = i as f64 / 48.0 * std::f64::consts::TAU;
+                (c + (side * t.cos() + up * t.sin()) * r).truncate()
+            })
+        })
+        .collect();
+    let hull = crate::ductsection::hull(pts);
+    (hull.len() >= 3).then_some(hull)
 }
 
 /// The trades' penetrations a section from `start` to `end` cuts, in the

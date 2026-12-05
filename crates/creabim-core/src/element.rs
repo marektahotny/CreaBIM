@@ -1221,10 +1221,15 @@ pub struct Wall {
     pub bearing: Option<bool>,
     /// An outer wall that meets its fire resistance but whose outer face
     /// is combustible enough to give off more than 100 MJ/m² in a fire:
-    /// a partly fire-open area (STN 92 0201-4 4.1.3 as Z3 has it), set by
-    /// the designer.
+    /// a partly fire-open area (STN 92 0201-4 4.1.3 as Z3 has it), marked
+    /// by the designer over what the program reckons.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fire_partial: bool,
+    /// The designer says the outer face is not a partly fire-open area,
+    /// whatever its layers' heat reckons (4.1.3; see `fireface`). With
+    /// neither mark the program reckons it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fire_partial_off: bool,
     /// No fire barriers made in its outer insulation (a gable without
     /// openings, say), whatever the project's ETICS setting.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1392,6 +1397,7 @@ impl Wall {
             bulge: 0.0,
             bearing: None,
             fire_partial: false,
+            fire_partial_off: false,
             no_fire_barriers: false,
             plinth_steps: Vec::new(),
         }

@@ -893,3 +893,54 @@ mod tests {
         assert!(rings[0].len() <= 8, "{} points", rings[0].len());
     }
 }
+
+#[cfg(test)]
+mod hood_holes {
+    use super::*;
+    use creabim_core::polygon::signed_area2;
+    /// A roof's colour round a hood standing on it, its shadow beside it:
+    /// filled whole wherever the hood stands (George 2026-12-05: a wedge
+    /// of the roof went missing; ear clipping had stopped short in about
+    /// one place in ten).
+    #[test]
+    fn a_roof_round_a_hood_fills_whole_wherever_it_stands() {
+        let (w, h) = (400usize, 160usize);
+        let mut seed: u64 = 12345;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % 10000) as f64 / 10000.0
+        };
+        let mut bad = 0;
+        for _ in 0..600 {
+            // a hipped roof face seen: a trapezoid, eaves at y 140, ridge at 20
+            let (bx, by) = (20.0 + rnd() * 360.0, 25.0 + rnd() * 110.0);
+            let (bw, bh) = (2.0 + rnd() * 12.0, 3.0 + rnd() * 25.0);
+            let sx = rnd() * 15.0;
+            let tilt = rnd() * 0.3;
+            let inside = |i: usize| {
+                let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+                let roof = y > 20.0
+                    && y < 140.0
+                    && x > 10.0 + (140.0 - y) * 1.2
+                    && x < 390.0 - (140.0 - y) * 1.2;
+                let blob =
+                    (x - bx).abs() < bw && y > by - bh && y < by + bw * 0.3 + (x - bx) * tilt;
+                let shadow = x > bx && x < bx + bw + sx && (y - by).abs() < bw * 0.4;
+                roof && !(blob && !shadow)
+            };
+            for ring in regions(w, h, inside) {
+                let want = signed_area2(&ring).abs() / 2.0;
+                let got: f64 = creabim_core::polygon::fill_triangles(&ring)
+                    .iter()
+                    .map(|t| signed_area2(t).abs() / 2.0)
+                    .sum();
+                if (want - got).abs() > want * 0.01 {
+                    bad += 1;
+                }
+            }
+        }
+        assert_eq!(bad, 0);
+    }
+}

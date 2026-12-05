@@ -829,6 +829,7 @@ mod tests {
             bulge: 0.0,
             bearing: None,
             fire_partial: false,
+            fire_partial_off: false,
             no_fire_barriers: false,
             plinth_steps: Vec::new(),
         }
