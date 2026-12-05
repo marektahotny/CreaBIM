@@ -240,9 +240,44 @@ impl SoakawayConfig {
     }
 }
 
+/// How a placed soakaway or retention tank was sized, kept with the
+/// model (calculation "soakaway") for the plumbing report: what the
+/// window was given and what it worked out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sizing {
+    /// [`SoakawayConfig::code`].
+    pub code: String,
+    pub retention: bool,
+    /// The rain gauge station and periodicity of the rain series.
+    pub station: String,
+    pub n: f64,
+    /// Roof and paved areas, m², with their runoff coefficients, and the
+    /// connected area A_u, m².
+    pub roof: f64,
+    pub roof_psi: f64,
+    pub paved: f64,
+    pub paved_psi: f64,
+    pub area_u: f64,
+    /// The ground's permeability, m/s, and DWA-A 138's surcharge factor.
+    pub kf: f64,
+    pub fz: f64,
+    /// The design (critical) rain.
+    pub rain: Option<Rain>,
+    /// What it needs: the trench length, m (soakaway), or the volume to
+    /// hold, m³ (retention tank).
+    pub needed: f64,
+    /// The blocks' storage, m³.
+    pub storage: f64,
+    /// Hours to empty when full (seeping, or through the outlet).
+    pub hours: f64,
+    /// The throttled outflow, l/s (retention tank).
+    pub outflow: f64,
+}
+
 /// One rain: its duration, min, and intensity, l/(s·ha), for the chosen
 /// return period (from the local rain series).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rain {
     pub minutes: f64,
     pub intensity: f64,

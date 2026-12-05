@@ -60,7 +60,12 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
-  creabim report-docx <model> <summary|fire> <out.docx>  a report for Word
+  creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+                                       a report for Word (A list of documents,
+                                       B summary, ZTI and VYK technical reports,
+                                       E fire safety); with all, <out> is a
+                                       folder and the files are named per
+                                       annex 24 of decree 60/2025
   creabim apply-style <model> <pack> [--out <model>] [--pdf <out.pdf>]
                                        load a style pack (a .json file, or a
                                        shipped one by name: Standard, Light
@@ -355,13 +360,20 @@ fn main() -> ExitCode {
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
         }),
         ["report-docx", input, which, out] => load(input).and_then(|m| {
-            use creabim_geom::{firereport, summary};
-            let (title, chapters) = match *which {
-                "summary" => ("B Súhrnná správa", summary::report(&m)),
-                "fire" => ("E Protipožiarna bezpečnosť stavby", firereport::report(&m)),
-                _ => return Err(format!("no report {which:?}: summary or fire")),
-            };
-            std::fs::write(out, summary::docx(title, &chapters)).map_err(|e| e.to_string())
+            use creabim_geom::reports::Report;
+            slovak_words();
+            if *which == "all" {
+                std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+                for r in Report::ALL {
+                    let path = std::path::Path::new(out).join(format!("{}.docx", r.number()));
+                    std::fs::write(&path, r.docx(&m)).map_err(|e| e.to_string())?;
+                    println!("{}", path.display());
+                }
+                return Ok(());
+            }
+            let r = Report::of_key(which)
+                .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
+            std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
         }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {
@@ -662,6 +674,23 @@ fn project_name(file: &str) -> String {
         "" => "CreaBIM project".to_string(),
         name => name.to_string(),
     }
+}
+
+/// The reports are Slovak: the names the model keeps in English are
+/// looked up in the app's Slovak words.
+fn slovak_words() {
+    static WORDS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../creabim-app/i18n/sk.json")).unwrap_or_default()
+    });
+    fn sk(english: &str) -> String {
+        WORDS
+            .get()
+            .and_then(|w| w.get(english).cloned())
+            .unwrap_or_else(|| english.to_string())
+    }
+    creabim_core::words::set_slovak(sk);
 }
 
 #[cfg(test)]

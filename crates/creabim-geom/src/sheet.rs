@@ -493,7 +493,15 @@ pub fn draw_frame(
         };
         &named
     };
-    if crate::coverpage::draw(c, sheet, &project, &info.project, &info.date) {
+    let mark = crate::coverpage::cover_of(sheet).and_then(|k| crate::coverpage::mark_of(model, k));
+    if crate::coverpage::draw(
+        c,
+        sheet,
+        &project,
+        &info.project,
+        &info.date,
+        mark.as_deref(),
+    ) {
         return;
     }
     match template_of(model, sheet) {

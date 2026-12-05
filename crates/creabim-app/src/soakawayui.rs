@@ -450,6 +450,62 @@ impl CreaBimApp {
                 });
             });
         if place {
+            // how it was sized, for the plumbing report (George
+            // 2026-12-05: the rain water by the place's rain series only
+            // where a soakaway is)
+            let au = d.area_u();
+            let rains: Vec<Rain> = match d.duration {
+                Some(m) => d
+                    .rains
+                    .iter()
+                    .copied()
+                    .filter(|r| (r.minutes - m).abs() < 1e-6)
+                    .collect(),
+                None => d.rains.clone(),
+            };
+            let (_, w, h) = d.c.size();
+            let found = if d.c.retention {
+                critical_volume(au, &rains, d.c.outflow, d.fz)
+            } else {
+                critical(au, &rains, w, h, d.kf, d.fz)
+            };
+            let sizing = soakaway::Sizing {
+                code: d.c.code(),
+                retention: d.c.retention,
+                station: d.station.clone(),
+                n: d.n,
+                roof: d.roof,
+                roof_psi: d.roof_psi,
+                paved: d.paved,
+                paved_psi: d.paved_psi,
+                area_u: au,
+                kf: d.kf,
+                fz: d.fz,
+                rain: found.map(|f| f.0),
+                needed: found.map_or(0.0, |f| f.1),
+                storage: d.c.storage(),
+                hours: if d.c.retention {
+                    draining_hours(d.c.storage(), d.c.outflow)
+                } else {
+                    emptying_hours(h, d.kf)
+                },
+                outflow: d.c.outflow,
+            };
+            let set = creabim_core::results::ResultSet::new(
+                "soakaway",
+                if d.c.retention {
+                    "Retenčná nádrž"
+                } else {
+                    "Vsakovací systém"
+                },
+                if d.c.retention {
+                    "DWA-A 117"
+                } else {
+                    "DWA-A 138"
+                },
+            )
+            .with_settings(&sizing);
+            self.write_results(set);
             let unit = soakaway::soakaway(&d.c);
             self.status = format!(
                 "{}: {}",

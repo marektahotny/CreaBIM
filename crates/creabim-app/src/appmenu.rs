@@ -2266,6 +2266,29 @@ mod tests {
     }
 
     #[test]
+    fn the_reports_dialog_writes_every_report_ticked() {
+        // one button for A, B, ZTI, VYK and PBS (George 2026-12-05)
+        let mut app = test_app();
+        let dir = std::env::temp_dir().join(format!("creabim-reports-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.path = dir.join("house.creabim").display().to_string();
+        let ctx = egui::Context::default();
+        app.run_action(&ctx, "export.reports");
+        assert!(app.reports_ui.open);
+        app.export_reports_now();
+        assert!(
+            app.status.starts_with("Exported 5 reports"),
+            "{}",
+            app.status
+        );
+        for r in creabim_geom::reports::Report::ALL {
+            let bytes = std::fs::read(dir.join(format!("{}.docx", r.number()))).unwrap();
+            assert!(bytes.starts_with(b"PK\x03\x04"), "{r:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn after_an_export_the_status_bar_offers_its_folder() {
         let mut app = test_app();
         let dir = std::env::temp_dir().join(format!("creabim-export-{}", std::process::id()));

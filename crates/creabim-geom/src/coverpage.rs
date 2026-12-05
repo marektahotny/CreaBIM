@@ -32,18 +32,66 @@ const LW: f64 = 105.0;
 const LH: f64 = 148.5;
 
 /// The parts of the documentation with a title page of their own: the
-/// key their sheets' numbers carry, the mark and the name.
+/// key their sheets' numbers carry, the mark and the name. In the order
+/// of the professions in the construction portal (portál výstavby,
+/// "Zobrazenie priečinkov dokumentácie", George 2026-12-05); the marks
+/// here are those of a documentation with every part: a project numbers
+/// the parts it has one after another ([`marks`]).
 pub const PARTS: [(&str, &str, &str); 9] = [
     ("C00_", "C", "Situačné výkresy"),
-    ("_ASR_", "D.1", "Architektonicko stavebné riešenie"),
+    ("_ASR_", "D.1", "Architektonicko-stavebné riešenie"),
     ("_STA_", "D.2", "Statika"),
     ("_ZTI_", "D.3", "Zdravotechnická inštalácia"),
     ("_VYK_", "D.4", "Vykurovanie"),
-    ("_ELI_", "D.5", "Elektroinštalácia a bleskozvod"),
-    ("_VZT_", "D.6", "Vzduchotechnika"),
-    ("_PLY_", "D.7", "Plynoinštalácia"),
+    ("_PLY_", "D.5", "Plynoinštalácia"),
+    ("_VZT_", "D.6", "Vzduchotechnika a chladenie"),
+    ("_ELI_", "D.7", "Elektroinštalácia a bleskozvod"),
     ("_MPL_", "D.8", "Medicinálne plyny"),
 ];
+
+/// The marks of the parts D a documentation has (`present`, keys of
+/// [`PARTS`]): D.1, D.2… one after another in the portal's order, a part
+/// left out taking no number (George 2026-12-05). C keeps its C.
+pub fn marks(present: &[&str]) -> Vec<(&'static str, String)> {
+    let mut n = 0;
+    PARTS
+        .iter()
+        .filter(|p| present.contains(&p.0))
+        .map(|(key, mark, _)| {
+            if mark.starts_with("D.") {
+                n += 1;
+                (*key, format!("D.{n}"))
+            } else {
+                (*key, mark.to_string())
+            }
+        })
+        .collect()
+}
+
+/// The parts of `model`'s documentation: those with a drawing on a
+/// sheet (title pages left out).
+pub fn parts_of(model: &creabim_core::Model) -> Vec<&'static str> {
+    PARTS
+        .iter()
+        .map(|p| p.0)
+        .filter(|key| {
+            model.iter().any(|e| {
+                matches!(&e.kind, creabim_core::ElementKind::Sheet(s)
+                    if cover_of(s).is_none()
+                        && (s.number.starts_with(key) || s.number.contains(key)))
+            })
+        })
+        .collect()
+}
+
+/// The mark of part `key` in `model`'s documentation: "D.3"; none for a
+/// part it does not have.
+pub fn mark_of(model: &creabim_core::Model, key: &str) -> Option<String> {
+    marks(&parts_of(model))
+        .into_iter()
+        .find(|m| m.0 == key)
+        .map(|m| m.1)
+}
 
 /// The part a sheet is the title page of: [`PROJECT`] or a key of
 /// [`PARTS`]; none for any other sheet.
@@ -363,6 +411,7 @@ pub fn draw(
     project: &ProjectInfo,
     name: &str,
     date: &str,
+    mark: Option<&str>,
 ) -> bool {
     let Some(part) = cover_of(sheet) else {
         return false;
@@ -446,7 +495,8 @@ pub fn draw(
             Some([1.0, 1.0, 1.0]),
         );
         match own {
-            Some((_, mark, title)) => {
+            Some((_, fixed, title)) => {
+                let mark = mark.unwrap_or(fixed);
                 // a part's page: its mark and name, the documentation of
                 // the building objects over the parts D
                 text(c, 52.5, 58.0, mark, 12.0, mid, 0.0, true, None);
@@ -522,6 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_d_are_numbered_one_after_another() {
+        // the portal's order; a part left out takes no number (George
+        // 2026-12-05)
+        let m = marks(&["C00_", "_ASR_", "_ZTI_", "_VYK_", "_ELI_"]);
+        let got: Vec<(&str, &str)> = m.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("C00_", "C"),
+                ("_ASR_", "D.1"),
+                ("_ZTI_", "D.2"),
+                ("_VYK_", "D.3"),
+                ("_ELI_", "D.4")
+            ]
+        );
+        let all: Vec<&str> = PARTS.iter().map(|p| p.0).collect();
+        assert_eq!(marks(&all)[5], ("_PLY_", "D.5".to_string()));
+    }
+
+    #[test]
     fn a_title_page_is_filled_from_the_project() {
         let s = sheet("_ZTI_");
         assert_eq!(s.number, "S01_ZTI_000_TIT");
@@ -531,7 +601,7 @@ mod tests {
         );
         assert_eq!(volumes(&s), 4);
         let mut c = SvgCanvas::new(DVec2::new(s.width, s.height));
-        assert!(draw(&mut c, &s, &project(), "file", "2026-11-19"));
+        assert!(draw(&mut c, &s, &project(), "file", "2026-11-19", None));
         let svg = c.finish();
         for want in [
             "Jozef Matúš",
@@ -554,7 +624,7 @@ mod tests {
         let mut p = project();
         p.cover_heading = "Dokumentácia pre stavebné povolenie".into();
         let mut c = SvgCanvas::new(DVec2::new(s.width, s.height));
-        draw(&mut c, &s, &p, "", "");
+        draw(&mut c, &s, &p, "", "", None);
         assert!(c.finish().contains("povolenie"));
     }
 
@@ -569,7 +639,7 @@ mod tests {
         assert!(lo.x > 0.0 && hi.x < 210.0 && lo.y > 100.0 && hi.y < 297.0);
         assert!((hi.x - lo.x) > 130.0);
         let mut c = SvgCanvas::new(DVec2::new(s.width, s.height));
-        assert!(draw(&mut c, &s, &project(), "", ""));
+        assert!(draw(&mut c, &s, &project(), "", "", None));
         // any other sheet is no title page
         let mut c = SvgCanvas::new(DVec2::new(420.0, 297.0));
         assert!(!draw(
@@ -577,7 +647,8 @@ mod tests {
             &Sheet::a("S01_ASR_001_N01", "A3"),
             &project(),
             "",
-            ""
+            "",
+            None
         ));
         assert_eq!(
             split2("Projektová dokumentácia k stavebnému zámeru").len(),
@@ -714,7 +785,7 @@ mod sets_tests {
             .unwrap();
         assert_eq!((second.width, second.height), (210.0, 297.0));
         let mut c = crate::paper::SvgCanvas::new(DVec2::new(210.0, 297.0));
-        draw(&mut c, &second, &ProjectInfo::default(), "", "");
+        draw(&mut c, &second, &ProjectInfo::default(), "", "", None);
         let svg = c.finish();
         assert!(svg.contains(">5<") && svg.contains(">7<") && !svg.contains(">8<"));
         // back to two: one page again

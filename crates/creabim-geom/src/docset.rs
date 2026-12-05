@@ -106,16 +106,55 @@ const PARTS: [(&str, &str); 12] = [
     ("A00_", "A List of documentation"),
     ("B00_", "B Summary report"),
     ("C00_", "C Site drawings"),
+    // in the construction portal's order; the D numbers of these titles
+    // are only names (keys of actions and words): a project shows its
+    // own, one after another ([`shown_part`])
     ("_ASR_", "D.1 Architecture (ASR)"),
     ("_STA_", "D.2 Structure (STA)"),
     ("_ZTI_", "D.3 Plumbing (ZTI)"),
     ("_VYK_", "D.4 Heating (VYK)"),
-    ("_ELI_", "D.5 Electrical (ELI)"),
-    ("_VZT_", "D.6 Ventilation (VZT)"),
     ("_PLY_", "D.7 Gas (PLY)"),
+    ("_VZT_", "D.6 Ventilation (VZT)"),
+    ("_ELI_", "D.5 Electrical (ELI)"),
     ("_MPL_", "D.8 Medical gases (MPL)"),
     ("E00_", "E Annexes"),
 ];
+
+/// The part titled `title` ([`part_of`]) as `model` numbers it, its
+/// "D.x" put right (the parts D one after another, in the portal's order,
+/// George 2026-12-05), in the words of `shown` (the title translated);
+/// `present` are the parts listed beside it, else those with drawings.
+pub fn shown_part(
+    model: &Model,
+    title: &str,
+    shown: &str,
+    present: Option<&[&'static str]>,
+) -> String {
+    let Some(key) = PARTS.iter().find(|p| p.1 == title).map(|p| p.0) else {
+        return shown.to_string();
+    };
+    if !title.starts_with("D.") {
+        return shown.to_string();
+    }
+    let parts = match present {
+        Some(p) => p.to_vec(),
+        None => crate::coverpage::parts_of(model),
+    };
+    let mark = crate::coverpage::marks(&parts)
+        .into_iter()
+        .find(|m| m.0 == key)
+        .map(|m| m.1)
+        .unwrap_or_else(|| "D".into());
+    match shown.split_once(' ') {
+        Some((first, rest)) if first.starts_with("D.") => format!("{mark} {rest}"),
+        _ => shown.to_string(),
+    }
+}
+
+/// The key of the part titled `title`: "_ZTI_".
+pub fn part_key(title: &str) -> Option<&'static str> {
+    PARTS.iter().find(|p| p.1 == title).map(|p| p.0)
+}
 
 /// The code of the part a sheet numbered `number` is in: "C", "ASR",
 /// "VYK"…

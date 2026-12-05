@@ -85,7 +85,9 @@ pub fn schedule(model: &Model) -> Schedule {
             continue;
         }
         let (order, part) = crate::docset::part_order(&s.number)
-            .map_or((usize::MAX, tr("Other sheets")), |(i, p)| (i, tr(p)));
+            .map_or((usize::MAX, tr("Other sheets")), |(i, p)| {
+                (i, crate::docset::shown_part(model, p, &tr(p), None))
+            });
         sheets.push((
             order,
             part,

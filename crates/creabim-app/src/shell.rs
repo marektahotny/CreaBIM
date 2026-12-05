@@ -1396,12 +1396,9 @@ impl CreaBimApp {
                 .icon("freecad")
                 .hint("Every element as a solid with its BIM type and CreaBIM id; open it in FreeCAD, edit, save, and link it back."),
             Item::new("export.pdf", "Sheets as PDF").icon("file-text"),
-            Item::new("export.summary", "Summary report (part B) for Word (.docx)")
+            Item::new("export.reports", "Reports for Word (A, B, ZTI, VYK, PBS)…")
                 .icon("file-text")
-                .hint("The summary report of the building decree 60/2025, its nine chapters filled with what the project knows: who, where, storeys, areas, heights and build-ups. What is left to write is marked [doplniť]."),
-            Item::new("export.firereport", "Fire safety technical report (PBS) for Word (.docx)")
-                .icon("file-text")
-                .hint("The fire safety design's technical report (annex E00, PBS), its seven chapters as in the sample: introduction, fire risk, constructions, escape routes, separation distances, services, access and fire equipment, filled from the model's fire calculations. What the program cannot work out is marked [doplniť]."),
+                .hint("The text parts of the documentation as .docx, one or several at once: A list of documents, B summary report, the technical reports of plumbing (ZTI) and heating (VYK), and the fire safety report (PBS). Filled from the model and its calculations; what is left to write is marked [doplniť]."),
             Item::new("export.svg", "This view or sheet as SVG").icon("file"),
             Item::sub(
                 "This view or sheet as DXF",
@@ -2466,6 +2463,7 @@ impl CreaBimApp {
             | "export.summary" | "export.firereport" => {
                 self.export(head)
             }
+            "export.reports" => self.open_reports(),
             "export.dxf" => self.export_dxf(arg),
             "export.folder" => self.open_export_folder(),
             "fragment.table30" => self.open_table30(),
@@ -3173,11 +3171,7 @@ impl CreaBimApp {
                 let Some(out) = self.export_to(default.to_string_lossy().into_owned()) else {
                     return;
                 };
-                let chapters = creabim_geom::summary::report(self.doc.model());
-                let docx = creabim_geom::summary::docx(
-                    &creabim_core::words::tr("B Summary report"),
-                    &chapters,
-                );
+                let docx = creabim_geom::reports::Report::Summary.docx(self.doc.model());
                 let r = std::fs::write(&out, docx);
                 self.report(r, format!("Exported the summary report to {out}"));
             }
@@ -3200,11 +3194,7 @@ impl CreaBimApp {
                 let Some(out) = self.export_to(default.to_string_lossy().into_owned()) else {
                     return;
                 };
-                let chapters = creabim_geom::firereport::report(self.doc.model());
-                let docx = creabim_geom::summary::docx(
-                    &creabim_core::words::tr("Fire safety of the building – technical report"),
-                    &chapters,
-                );
+                let docx = creabim_geom::reports::Report::Fire.docx(self.doc.model());
                 let r = std::fs::write(&out, docx);
                 self.report(r, format!("Exported the fire safety report to {out}"));
             }
@@ -4952,6 +4942,11 @@ impl CreaBimApp {
             let root_key = format!("sheets:{ROOT}");
             let d_key = "sheets:D".to_string();
             let mut d_made = false;
+            // the parts D listed take D.1, D.2… one after another
+            let listed: Vec<&'static str> = parts
+                .iter()
+                .filter_map(|p| creabim_geom::docset::part_key(p.1))
+                .collect();
             for (i, (_, title, rows)) in parts.into_iter().enumerate() {
                 if i == 0 {
                     out.push(json!({
@@ -4981,7 +4976,12 @@ impl CreaBimApp {
                     let code = title.split(' ').next().unwrap_or("");
                     let name = crate::i18n::tr(title);
                     let name = name.strip_prefix("D S01 ").unwrap_or(&name).to_string();
-                    format!("{code} {name}")
+                    creabim_geom::docset::shown_part(
+                        model,
+                        title,
+                        &format!("{code} {name}"),
+                        Some(&listed),
+                    )
                 } else {
                     crate::i18n::tr(title)
                 };
