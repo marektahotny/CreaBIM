@@ -40,6 +40,10 @@ pub struct DrainSettings {
     /// weeks: Sokol, Peráčková 2023).
     pub trap_mm: f64,
     pub evaporated_mm: f64,
+    /// The filling f a stack's air demand is reckoned at (Wyly-Eaton:
+    /// the water no more than a quarter to a third of the stack's
+    /// section; IAPMO/ASPE White Paper 2-2024, 2.1).
+    pub stack_fill: f64,
 }
 
 /// The fitting a branch joins a stack with. STN EN 12056-2 table 11
@@ -160,6 +164,53 @@ pub fn trap_resistance(trap_mm: f64, evaporated_mm: f64) -> f64 {
 /// From this height a stack with a direct vent must be assessed for its
 /// negative pressure, m (Sokol, Peráčková 2023, 2.2).
 pub const STACK_ASSESS_M: f64 = 70.0;
+/// From this height Δpmax and Δpop together must stay within what the
+/// traps resist, m (Sokol, Peráčková 2023, 2.2).
+pub const STACK_SUM_M: f64 = 100.0;
+/// The most the air drawn into a stack may lose, Pa (STN EN 12056-1, as
+/// Sokol and Peráčková 2023, 2.2 give it).
+pub const AIR_LOSS_MAX: f64 = 250.0;
+/// The atmosphere's pressure, Pa (standard).
+pub const ATMOSPHERE_PA: f64 = 101_325.0;
+
+/// The air a stack's flow draws in, m³/s (Wyly-Eaton, as Sokol and
+/// Peráčková 2023 eq. 2 give it): 1,5·Q·(1 − f)/f.
+pub fn air_demand(q_ls: f64, f: f64) -> f64 {
+    let f = f.clamp(0.01, 1.0);
+    1.5 * q_ls.max(0.0) / 1000.0 * (1.0 - f) / f
+}
+
+/// What that air loses on its way down from the vent, Pa (Sokol,
+/// Peráčková 2023 eq. 3): 2240·Qa^1,85·L/(d⁵·pa), `l_m` the stack and its
+/// vent, `d` the stack's inner diameter, m.
+pub fn air_loss(q_ls: f64, f: f64, l_m: f64, d: f64) -> f64 {
+    if d <= 0.0 {
+        return 0.0;
+    }
+    2240.0 * air_demand(q_ls, f).powf(1.85) * l_m / (d.powi(5) * ATMOSPHERE_PA)
+}
+
+/// A stack's pressures: what its flow draws and what its air loses.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StackPressure {
+    /// Δpmax, Pa.
+    pub negative: f64,
+    /// Δpop, Pa.
+    pub air: f64,
+    /// The height of the stack it is part of, m.
+    pub height: f64,
+}
+
+impl StackPressure {
+    /// What is held against the traps: Δpmax, above 100 m with Δpop.
+    pub fn against_traps(&self) -> f64 {
+        if self.height > STACK_SUM_M {
+            self.negative + self.air
+        } else {
+            self.negative
+        }
+    }
+}
 
 impl Default for DrainSettings {
     fn default() -> Self {
@@ -176,6 +227,7 @@ impl Default for DrainSettings {
             fitting: StackFitting::Square88,
             trap_mm: 50.0,
             evaporated_mm: 7.0,
+            stack_fill: 0.25,
         }
     }
 }
@@ -252,9 +304,8 @@ pub struct PipeResult {
     pub over: bool,
     /// A stack: what its branch fitting warns of.
     pub fitting_warn: Option<&'static str>,
-    /// A stack: the negative pressure its flow draws, Pa, and the height
-    /// of the stack it is part of, m.
-    pub negative_pa: Option<(f64, f64)>,
+    /// A stack: the pressures of its flow and air.
+    pub negative_pa: Option<StackPressure>,
     /// A Wavin AS+ or SiTech+ stack's installation noise at its flow,
     /// dB(A), with the sound-insulating clip and with the double one
     /// (Wavin's tests at 2 and 4 l/s, P-BA 62 to 64/2019, 9/2020).
@@ -523,12 +574,16 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             }
         }
     }
-    let negative = |i: usize, chain: &mut [usize]| -> Option<(f64, f64)> {
+    let negative = |i: usize, chain: &mut [usize]| -> Option<StackPressure> {
         let alpha = s.fitting().angle()?;
         let r = root(chain, i);
         let d = pick[i].map_or(net.nodes[i].inner_diameter_m * 1000.0, |z| z.inner_mm) / 1000.0;
         let db = if branch_d[r] > 0.0 { branch_d[r] } else { d };
-        Some((negative_pressure(q[i], d, db, alpha), height[r]))
+        Some(StackPressure {
+            negative: negative_pressure(q[i], d, db, alpha),
+            air: air_loss(q[i], s.stack_fill, height[r], d),
+            height: height[r],
+        })
     };
     // by pipe element: its stretch carrying the most
     let mut by: Vec<(ElementId, Vec<usize>)> = vec![];
@@ -644,6 +699,17 @@ mod tests {
         assert!(fitting_warning(Ball, 4.0, 100.0).is_some());
         // Sokol, Peráčková 2023: a 50 mm seal less 7 mm resists ~464 Pa
         assert!((trap_resistance(50.0, 7.0) - 463.5).abs() < 0.5);
+        // Wyly-Eaton's air demand and its loss (eq. 2, 3), by hand:
+        // 2 l/s at f 0,25 draws 1,5·0,002·3 = 0,009 m³/s; 10 m of DN 100
+        // lose 2240·0,009^1,85·10/(0,1⁵·101 325) = 3,63 Pa
+        assert!((air_demand(2.0, 0.25) - 0.009).abs() < 1e-9);
+        assert!((air_loss(2.0, 0.25, 10.0, 0.1) - 3.63).abs() < 0.01);
+        let tall = StackPressure {
+            negative: 300.0,
+            air: 200.0,
+            height: 120.0,
+        };
+        assert_eq!(tall.against_traps(), 500.0);
         assert!((trap_resistance(50.0, 8.0) - 452.8).abs() < 0.5);
         // Dobromyslov: 4 l/s down a DN 100 stack from DN 100 branches
         let p88 = negative_pressure(4.0, 0.0968, 0.0968, 88.5);
@@ -741,9 +807,13 @@ mod tests {
         // DN 100 branch, 88,5°
         let st = r.pipes.iter().find(|p| p.id == stack_id).unwrap();
         assert!(st.stack, "{st:?}");
-        let (dp, h) = st.negative_pa.expect("assessed");
+        let sp = st.negative_pa.expect("assessed");
+        let (dp, h) = (sp.negative, sp.height);
         assert!((h - 3.0).abs() < 0.05, "{h}");
         assert!(dp > 100.0 && dp < r.trap_pa, "{dp}");
+        // the vent air of a 3 m stack loses next to nothing
+        assert!(sp.air > 0.0 && sp.air < 5.0, "{}", sp.air);
+        assert_eq!(sp.against_traps(), dp);
         assert!(st.fitting_warn.is_some(), "a WC on a square 88,5°");
     }
 }

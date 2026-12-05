@@ -2459,7 +2459,8 @@ impl CreaBimApp {
                 }
             }
             "export.glb" | "export.fcstd" | "export.ifcx" | "export.ifc4" | "export.pdf"
-            | "export.svg" | "export.xlsx" | "export.fragment" | "export.fbx" | "export.gbxml" => {
+            | "export.svg" | "export.xlsx" | "export.fragment" | "export.fbx" | "export.gbxml"
+            | "export.summary" | "export.firereport" => {
                 self.export(head)
             }
             "export.dxf" => self.export_dxf(arg),
@@ -3170,11 +3171,11 @@ impl CreaBimApp {
                     return;
                 };
                 let chapters = creabim_geom::summary::report(self.doc.model());
-                let files = creabim_geom::summary::docx_files(
+                let docx = creabim_geom::summary::docx(
                     &creabim_core::words::tr("B Summary report"),
                     &chapters,
                 );
-                let r = std::fs::write(&out, crate::app::reportui::zip(&files));
+                let r = std::fs::write(&out, docx);
                 self.report(r, format!("Exported the summary report to {out}"));
             }
             "export.firereport" => {
@@ -3197,11 +3198,11 @@ impl CreaBimApp {
                     return;
                 };
                 let chapters = creabim_geom::firereport::report(self.doc.model());
-                let files = creabim_geom::summary::docx_files(
+                let docx = creabim_geom::summary::docx(
                     &creabim_core::words::tr("Fire safety of the building – technical report"),
                     &chapters,
                 );
-                let r = std::fs::write(&out, crate::app::reportui::zip(&files));
+                let r = std::fs::write(&out, docx);
                 self.report(r, format!("Exported the fire safety report to {out}"));
             }
             "export.svg" => {

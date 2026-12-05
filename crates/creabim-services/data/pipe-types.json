@@ -11518,7 +11518,7 @@
  },
  {
   "id": "KG",
-  "name": "PVC-KG SN 4 (v zemi)",
+  "name": "Wavin KG PVC-U SN 4 (SDR 41, v zemi)",
   "material": "PVC-U",
   "roughnessMm": 1,
   "sizes": [
@@ -11563,6 +11563,18 @@
     "nominalMm": 300,
     "dn": 300,
     "kgm": 10.407
+   },
+   {
+    "outerMm": 400,
+    "innerMm": 380.4,
+    "nominalMm": 400,
+    "dn": 400
+   },
+   {
+    "outerMm": 500,
+    "innerMm": 475.4,
+    "nominalMm": 500,
+    "dn": 500
    }
   ],
   "media": [
@@ -11571,7 +11583,840 @@
   "densityKgDm3": 1.4,
   "joint": "hrdlo s tesniacim krúžkom",
   "standards": "STN EN 1401-1, STN EN 752",
-  "label": "dn"
+  "label": "dn",
+  "short": "Wavin KG",
+  "manufacturer": "Wavin – Katalóg KG (PVC-U) kanalizačné potrubie a tvarovky, s. 178–185",
+  "fittings": [
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "SF650000W",
+    "d1": 110.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "SF650100W",
+    "d1": 110.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "SF650200W",
+    "d1": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 67°",
+    "code": "SF650300W",
+    "d1": 110.0,
+    "angle": 67.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "SF650400W",
+    "d1": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "SF651000W",
+    "d1": 125.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "SF651100W",
+    "d1": 125.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "SF651200W",
+    "d1": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 67°",
+    "code": "SF651300W",
+    "d1": 125.0,
+    "angle": 67.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "SF651400W",
+    "d1": 125.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "SF652000W",
+    "d1": 160.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "SF652100W",
+    "d1": 160.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "SF652200W",
+    "d1": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 67°",
+    "code": "SF652300W",
+    "d1": 160.0,
+    "angle": 67.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "SF652400W",
+    "d1": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "SF653000W",
+    "d1": 200.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "SF653100W",
+    "d1": 200.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "SF653200W",
+    "d1": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 67°",
+    "code": "SF653300W",
+    "d1": 200.0,
+    "angle": 67.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "SF653400W",
+    "d1": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "DF654000W",
+    "d1": 250.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "DF654100W",
+    "d1": 250.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "DF654200W",
+    "d1": 250.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "DF654400W",
+    "d1": 250.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "DF655000W",
+    "d1": 315.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "DF655100W",
+    "d1": 315.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "DF655200W",
+    "d1": 315.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "DF655400W",
+    "d1": 315.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "DF656000W",
+    "d1": 400.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "DF656100W",
+    "d1": 400.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "DF656200W",
+    "d1": 400.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 87°",
+    "code": "DF656400W",
+    "d1": 400.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 15°",
+    "code": "DF657000W",
+    "d1": 500.0,
+    "angle": 15.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 30°",
+    "code": "DF657100W",
+    "d1": 500.0,
+    "angle": 30.0
+   },
+   {
+    "kind": "Elbow",
+    "name": "Wavin KG Koleno KGB 45°",
+    "code": "DF657200W",
+    "d1": 500.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF660000W",
+    "d1": 110.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF661000W",
+    "d1": 125.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF661100W",
+    "d1": 125.0,
+    "d2": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF662000W",
+    "d1": 160.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF662100W",
+    "d1": 160.0,
+    "d2": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF662200W",
+    "d1": 160.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF663000W",
+    "d1": 200.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF663100W",
+    "d1": 200.0,
+    "d2": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF663200W",
+    "d1": 200.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "SF663300W",
+    "d1": 200.0,
+    "d2": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF664000W",
+    "d1": 250.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF664100W",
+    "d1": 250.0,
+    "d2": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF664200W",
+    "d1": 250.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF664300W",
+    "d1": 250.0,
+    "d2": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF664400W",
+    "d1": 250.0,
+    "d2": 250.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665000W",
+    "d1": 315.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665100W",
+    "d1": 315.0,
+    "d2": 125.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665200W",
+    "d1": 315.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665300W",
+    "d1": 315.0,
+    "d2": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665400W",
+    "d1": 315.0,
+    "d2": 250.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF665500W",
+    "d1": 315.0,
+    "d2": 315.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666000W",
+    "d1": 400.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666200W",
+    "d1": 400.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666300W",
+    "d1": 400.0,
+    "d2": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666400W",
+    "d1": 400.0,
+    "d2": 250.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666500W",
+    "d1": 400.0,
+    "d2": 315.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF666600W",
+    "d1": 400.0,
+    "d2": 400.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667000W",
+    "d1": 500.0,
+    "d2": 110.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667200W",
+    "d1": 500.0,
+    "d2": 160.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667300W",
+    "d1": 500.0,
+    "d2": 200.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667400W",
+    "d1": 500.0,
+    "d2": 250.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667500W",
+    "d1": 500.0,
+    "d2": 315.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667600W",
+    "d1": 500.0,
+    "d2": 400.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 45°",
+    "code": "DF667700W",
+    "d1": 500.0,
+    "d2": 500.0,
+    "angle": 45.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF670000W",
+    "d1": 110.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF671000W",
+    "d1": 125.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF671100W",
+    "d1": 125.0,
+    "d2": 125.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF672000W",
+    "d1": 160.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF672100W",
+    "d1": 160.0,
+    "d2": 125.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF672200W",
+    "d1": 160.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF673000W",
+    "d1": 200.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF673100W",
+    "d1": 200.0,
+    "d2": 125.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF673200W",
+    "d1": 200.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "SF673300W",
+    "d1": 200.0,
+    "d2": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF674000W",
+    "d1": 250.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF674100W",
+    "d1": 250.0,
+    "d2": 125.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF674200W",
+    "d1": 250.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF674300W",
+    "d1": 250.0,
+    "d2": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF674400W",
+    "d1": 250.0,
+    "d2": 250.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF675000W",
+    "d1": 315.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF675200W",
+    "d1": 315.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF675300W",
+    "d1": 315.0,
+    "d2": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF675400W",
+    "d1": 315.0,
+    "d2": 250.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF675500W",
+    "d1": 315.0,
+    "d2": 315.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676000W",
+    "d1": 400.0,
+    "d2": 110.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676200W",
+    "d1": 400.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676300W",
+    "d1": 400.0,
+    "d2": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676400W",
+    "d1": 400.0,
+    "d2": 250.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676500W",
+    "d1": 400.0,
+    "d2": 315.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF676600W",
+    "d1": 400.0,
+    "d2": 400.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677200W",
+    "d1": 500.0,
+    "d2": 160.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677300W",
+    "d1": 500.0,
+    "d2": 200.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677400W",
+    "d1": 500.0,
+    "d2": 250.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677500W",
+    "d1": 500.0,
+    "d2": 315.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677600W",
+    "d1": 500.0,
+    "d2": 400.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin KG Odbočka KGEA 87°",
+    "code": "DF677700W",
+    "d1": 500.0,
+    "d2": 500.0,
+    "angle": 87.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "SF720100W",
+    "d1": 125.0,
+    "d2": 110.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "SF720200W",
+    "d1": 160.0,
+    "d2": 110.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "SF721200W",
+    "d1": 160.0,
+    "d2": 125.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "SF722300W",
+    "d1": 200.0,
+    "d2": 160.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "SF723400W",
+    "d1": 250.0,
+    "d2": 200.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "DF724500W",
+    "d1": 315.0,
+    "d2": 250.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "DF725600W",
+    "d1": 400.0,
+    "d2": 315.0
+   },
+   {
+    "kind": "Reducer",
+    "name": "Wavin KG Redukcia KGR",
+    "code": "DF726700W",
+    "d1": 500.0,
+    "d2": 400.0
+   }
+  ]
  },
  {
   "id": "WAS",
