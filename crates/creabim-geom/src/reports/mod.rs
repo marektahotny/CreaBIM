@@ -772,8 +772,14 @@ mod tests {
         assert_eq!(in_town("Košice"), None);
         let c = contact_parts("Čajkovského 42, 917 08 Trnava, mark@x.eu, +421 905 940 271");
         assert_eq!(c.address, "Čajkovského 42, 917 08 Trnava");
-        assert_eq!(reach(&c, "tel.: ", "e-mail: "), "tel.: +421 905 940 271, e-mail: mark@x.eu");
-        assert_eq!(office_person("Marek Tahotný - Pilon-design"), "Marek Tahotný");
+        assert_eq!(
+            reach(&c, "tel.: ", "e-mail: "),
+            "tel.: +421 905 940 271, e-mail: mark@x.eu"
+        );
+        assert_eq!(
+            office_person("Marek Tahotný - Pilon-design"),
+            "Marek Tahotný"
+        );
         assert_eq!(surname_caps("Marek Tahotný"), "Marek TAHOTNÝ");
         let mut m = creabim_core::starter::starter_house();
         let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
@@ -800,7 +806,10 @@ mod tests {
         assert_eq!(d.land_relation, "Vlastník");
         assert_eq!(d.building_relation, "Vlastník");
         assert_eq!(d.building_type, "Jednoduchá stavba");
-        assert_eq!((d.team[0].first.as_str(), d.team[0].last.as_str()), ("Eva", "Malá"));
+        assert_eq!(
+            (d.team[0].first.as_str(), d.team[0].last.as_str()),
+            ("Eva", "Malá")
+        );
     }
 
     #[test]

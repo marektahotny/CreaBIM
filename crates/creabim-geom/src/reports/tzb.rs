@@ -602,9 +602,8 @@ fn short_spaces(model: &Model, heated: &[(ElementId, Vec<CalcValue>)]) -> Vec<El
             }
             k += 1;
         }
-        let together = space.len() > 1
-            && space.iter().all(|j| loss.contains_key(&heated[*j].0))
-            && {
+        let together =
+            space.len() > 1 && space.iter().all(|j| loss.contains_key(&heated[*j].0)) && {
                 let phi: f64 = space.iter().map(|j| loss[&heated[*j].0]).sum();
                 let given: f64 = space
                     .iter()

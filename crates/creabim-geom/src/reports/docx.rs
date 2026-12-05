@@ -114,7 +114,8 @@ const BLUE: &str = "2563EB";
 const PALE: &str = "E8F0FE";
 const LINE: &str = "B6D0FA";
 /// An empty line 14 pt bold (the classic title page's spacing).
-const EMPTY14: &str = "<w:p><w:pPr><w:spacing w:after=\"0\"/><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:pPr></w:p>";
+const EMPTY14: &str =
+    "<w:p><w:pPr><w:spacing w:after=\"0\"/><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:pPr></w:p>";
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -401,7 +402,9 @@ impl Doc {
                             let ppr = "<w:tabs><w:tab w:val=\"left\" w:pos=\"284\"/></w:tabs><w:spacing w:after=\"0\"/><w:ind w:left=\"284\" w:hanging=\"284\"/><w:jc w:val=\"both\"/>";
                             out += &p(
                                 ppr,
-                                &format!("<w:r><w:t xml:space=\"preserve\">-</w:t><w:tab/></w:r>{body}"),
+                                &format!(
+                                    "<w:r><w:t xml:space=\"preserve\">-</w:t><w:tab/></w:r>{body}"
+                                ),
                             );
                         }
                     }
@@ -433,7 +436,11 @@ impl Doc {
                                 "<w:tabs><w:tab w:val=\"left\" w:pos=\"{colon}\"/><w:tab w:val=\"left\" w:pos=\"{value}\"/></w:tabs><w:spacing w:after=\"0\"/><w:ind w:left=\"{value}\" w:hanging=\"{value}\"/>"
                             );
                             let label = Rp {
-                                sz: Some(if !long && k.chars().count() >= 18 { 26 } else { 28 }),
+                                sz: Some(if !long && k.chars().count() >= 18 {
+                                    26
+                                } else {
+                                    28
+                                }),
                                 ..Default::default()
                             };
                             let body = format!(
