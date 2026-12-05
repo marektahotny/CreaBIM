@@ -260,6 +260,87 @@ fn office_town(contact: &str) -> Option<String> {
     })
 }
 
+/// An office contact's parts: "Čajkovského 42, 917 08 Trnava,
+/// mark@…, +421 …" → address, e-mail, phone.
+struct Contact {
+    address: String,
+    email: String,
+    phone: String,
+}
+
+fn contact_parts(contact: &str) -> Contact {
+    let mut c = Contact {
+        address: String::new(),
+        email: String::new(),
+        phone: String::new(),
+    };
+    let mut address = vec![];
+    for part in contact.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let digits = part.chars().filter(|c| c.is_ascii_digit()).count();
+        let phoneish = part
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +/()-".contains(c));
+        if part.contains('@') && c.email.is_empty() {
+            c.email = part.to_string();
+        } else if phoneish && digits >= 9 && c.phone.is_empty() {
+            c.phone = part.to_string();
+        } else {
+            address.push(part);
+        }
+    }
+    c.address = address.join(", ");
+    c
+}
+
+/// "tel.: +421 …, e-mail: …" (what of the two is known).
+fn reach(c: &Contact, phone: &str, email: &str) -> String {
+    let mut v = vec![];
+    if !c.phone.is_empty() {
+        v.push(format!("{phone}{}", c.phone));
+    }
+    if !c.email.is_empty() {
+        v.push(format!("{email}{}", c.email));
+    }
+    v.join(", ")
+}
+
+/// The person of an office's name: "Marek Tahotný - Pilon-design" →
+/// "Marek Tahotný".
+fn office_person(office: &str) -> String {
+    let o = office.trim();
+    [" – ", " - ", ", "]
+        .iter()
+        .find_map(|sep| o.split_once(sep).map(|(a, _)| a.trim().to_string()))
+        .unwrap_or_else(|| o.to_string())
+}
+
+/// "Marek Tahotný" → "Marek TAHOTNÝ", as the .odt signs.
+pub fn surname_caps(name: &str) -> String {
+    match name.trim().rsplit_once(' ') {
+        Some((first, last)) => format!("{first} {}", last.to_uppercase()),
+        None => name.trim().to_string(),
+    }
+}
+
+/// "V Trnave": the town in the locative where the Slovak ending is
+/// regular (-ava, -ina, -ra → -e; -ca → -ci); none else.
+fn in_town(town: &str) -> Option<String> {
+    let t = town.trim();
+    let stem = |n: usize| t[..t.len() - n].to_string();
+    let loc = if t.ends_with("ava") || t.ends_with("ina") || t.ends_with("ra") {
+        format!("{}e", stem(1))
+    } else if t.ends_with("ca") {
+        format!("{}i", stem(1))
+    } else {
+        return None;
+    };
+    // "Vo" before a word starting v/f and a consonant ("Vo Vrútkach")
+    let mut ch = loc.chars();
+    let (a, b) = (ch.next()?, ch.next()?);
+    let vo = "vVfF".contains(a) && !"aáäeéiíoóôuúyý".contains(b.to_ascii_lowercase());
+    Some(format!("{} {loc}", if vo { "Vo" } else { "V" }))
+}
+
 /// What a report is written with: the model, its project information,
 /// and the paragraphs asked for so far (for [`texts`]).
 pub struct Ctx<'a> {
@@ -359,11 +440,38 @@ impl<'a> Ctx<'a> {
         ]
     }
 
-    /// The office at the top of the first page.
+    /// The office at the top of the first page, as the new A and B:
+    /// "Marek Tahotný – Čajkovského 42, 917 08 Trnava" over "tel.: …,
+    /// e-mail: …".
     pub fn office(&self) -> Block {
+        let c = contact_parts(&self.info.office_contact);
+        let person = office_person(&self.info.office);
+        if c.address.is_empty() || person.is_empty() {
+            return Block::Office {
+                name: or_fill(&self.info.office),
+                contact: or_fill(&self.info.office_contact),
+            };
+        }
         Block::Office {
-            name: or_fill(&self.info.office),
-            contact: or_fill(&self.info.office_contact),
+            name: format!("{person} – {}", c.address),
+            contact: reach(&c, "tel.: ", "e-mail: "),
+        }
+    }
+
+    /// The office as the technical reports' .odt: "Marek TAHOTNÝ -
+    /// Pilon-design, Čajkovského 42, 917 08 Trnava" over "mobil : …,
+    /// e-mail : …".
+    pub fn office_classic(&self) -> Block {
+        let c = contact_parts(&self.info.office_contact);
+        let office = self.info.office.trim();
+        if c.address.is_empty() || office.is_empty() {
+            return self.office();
+        }
+        let person = office_person(office);
+        let shown = office.replacen(&person, &surname_caps(&person), 1);
+        Block::Office {
+            name: format!("{shown}, {}", c.address),
+            contact: reach(&c, "mobil : ", "e-mail : "),
         }
     }
 
@@ -397,7 +505,10 @@ impl<'a> Ctx<'a> {
         let place = self.text(
             "podpis.miesto",
             "Miesto podpisu (\"V Trnave\")",
-            town.map_or_else(|| fill("V …"), |t| format!("{t},")),
+            town.map_or_else(
+                || fill("V …"),
+                |t| in_town(&t).unwrap_or_else(|| format!("{t},")),
+            ),
         );
         format!("{place} {}", or_fill(&self.info.issue_date))
     }
@@ -485,7 +596,7 @@ impl<'a> Ctx<'a> {
     pub fn classic_head(&self, part: &str) -> Vec<Block> {
         let (building, client) = self.classic_identification();
         vec![
-            self.office(),
+            self.office_classic(),
             Block::Title("TECHNICKÁ  SPRÁVA".into()),
             Block::Subtitle(format!("( časť {part} )")),
             Block::Heading("1) Identifikačné údaje".into()),
@@ -493,7 +604,7 @@ impl<'a> Ctx<'a> {
             Block::KeyValues(building),
             Block::Heading("1.2    Identifikačné údaje stavebníka".into()),
             Block::KeyValues(client),
-            Block::Gap,
+            Block::PageBreak,
         ]
     }
 
@@ -656,6 +767,14 @@ mod tests {
             Some("Trnava")
         );
         assert_eq!(office_town("Hlavná 1"), None);
+        assert_eq!(in_town("Trnava").as_deref(), Some("V Trnave"));
+        assert_eq!(in_town("Senica").as_deref(), Some("V Senici"));
+        assert_eq!(in_town("Košice"), None);
+        let c = contact_parts("Čajkovského 42, 917 08 Trnava, mark@x.eu, +421 905 940 271");
+        assert_eq!(c.address, "Čajkovského 42, 917 08 Trnava");
+        assert_eq!(reach(&c, "tel.: ", "e-mail: "), "tel.: +421 905 940 271, e-mail: mark@x.eu");
+        assert_eq!(office_person("Marek Tahotný - Pilon-design"), "Marek Tahotný");
+        assert_eq!(surname_caps("Marek Tahotný"), "Marek TAHOTNÝ");
         let mut m = creabim_core::starter::starter_house();
         let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
         info.name = "Bytová budova s jedným bytom".into();

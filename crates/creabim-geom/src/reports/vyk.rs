@@ -454,7 +454,7 @@ pub fn doc(cx: &Ctx) -> Doc {
     ));
     blocks.push(Block::Signature {
         place_date: cx.place_date(),
-        name: cx.signer(Some("VYK")),
+        name: super::surname_caps(&cx.signer(Some("VYK"))),
     });
     Doc {
         look: Look::Classic,

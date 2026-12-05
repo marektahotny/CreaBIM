@@ -532,7 +532,7 @@ pub fn doc(cx: &Ctx) -> Doc {
     blocks.extend(water(cx, true));
     blocks.push(Block::Signature {
         place_date: cx.place_date(),
-        name: cx.signer(Some("ZTI")),
+        name: super::surname_caps(&cx.signer(Some("ZTI"))),
     });
     Doc {
         look: Look::Classic,

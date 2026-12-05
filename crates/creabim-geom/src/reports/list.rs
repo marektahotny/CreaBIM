@@ -144,6 +144,10 @@ pub fn doc(cx: &Ctx) -> Doc {
         Block::Subtitle("Zoznam dokumentácie".into()),
         Block::Heading("Identifikačné údaje".into()),
         Block::KeyValues(cx.identification()),
+        // the sample's empty lines after the identification
+        Block::Gap,
+        Block::Gap,
+        Block::Gap,
         Block::Heading("Zoznam dokumentácie".into()),
         Block::Table {
             widths: vec![700, 4500, 1900, 1900],
@@ -155,6 +159,11 @@ pub fn doc(cx: &Ctx) -> Doc {
             ],
             rows: rows(cx),
         },
+        Block::Gap,
+        Block::Gap,
+        Block::Gap,
+        Block::Gap,
+        Block::Gap,
         Block::Signature {
             place_date: String::new(),
             name: cx.signer(None),

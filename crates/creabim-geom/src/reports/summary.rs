@@ -202,7 +202,7 @@ pub fn doc(cx: &Ctx) -> Doc {
         cx.office(),
         Block::Title("B. Súhrnná správa".into()),
         Block::Subtitle("Súhrnná správa".into()),
-        Block::Heading("1) Identifikačné údaje".into()),
+        Block::Heading("Identifikačné údaje".into()),
         Block::KeyValues(cx.identification()),
         Block::Heading("Projektový tím".into()),
     ];
@@ -226,7 +226,7 @@ pub fn doc(cx: &Ctx) -> Doc {
             .collect()
     };
     b.push(Block::Table {
-        widths: vec![1700, 1900, 3400, 1900],
+        widths: vec![2150, 2150, 2150, 2150],
         header: vec![
             "Meno".into(),
             "Priezvisko".into(),
@@ -235,6 +235,7 @@ pub fn doc(cx: &Ctx) -> Doc {
         ],
         rows: team,
     });
+    b.push(Block::Gap);
 
     // 2) the construction and its use
     b.push(Block::Chapter(

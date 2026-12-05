@@ -87,6 +87,9 @@ pub enum Block {
     },
     /// An empty line.
     Gap,
+    /// The rest of the page left empty (classic: the identification
+    /// alone on the first page, as the .odt).
+    PageBreak,
     /// The signature at the end: the place and date (classic), the
     /// dotted line and the name under it.
     Signature { place_date: String, name: String },
@@ -110,6 +113,8 @@ const INK: &str = "1A2028";
 const BLUE: &str = "2563EB";
 const PALE: &str = "E8F0FE";
 const LINE: &str = "B6D0FA";
+/// An empty line 14 pt bold (the classic title page's spacing).
+const EMPTY14: &str = "<w:p><w:pPr><w:spacing w:after=\"0\"/><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:pPr></w:p>";
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -219,9 +224,10 @@ impl Doc {
                         out += &p("<w:jc w:val=\"center\"/>", &runs(contact, rp));
                         out += "<w:p/>";
                     } else {
+                        // 14 pt bold, as the .odt's first lines
                         let rp = Rp {
                             b: true,
-                            sz: Some(26),
+                            sz: Some(28),
                             ..Default::default()
                         };
                         let ppr = "<w:spacing w:after=\"0\"/><w:jc w:val=\"center\"/>";
@@ -242,10 +248,11 @@ impl Doc {
                             &runs(t, rp),
                         );
                     } else {
-                        out += "<w:p/><w:p/><w:p/>";
+                        // four empty 14 pt lines, the title 36 pt
+                        out += &EMPTY14.repeat(4);
                         let rp = Rp {
                             b: true,
-                            sz: Some(52),
+                            sz: Some(72),
                             ..Default::default()
                         };
                         out += &p(
@@ -265,8 +272,12 @@ impl Doc {
                         out += &p("<w:jc w:val=\"center\"/>", &runs(t, rp));
                         out += "<w:p/>";
                     } else {
-                        out += &p("<w:jc w:val=\"center\"/>", &runs(t, Rp::default()));
-                        out += "<w:p/>";
+                        let rp = Rp {
+                            sz: Some(28),
+                            ..Default::default()
+                        };
+                        out += &p("<w:jc w:val=\"center\"/>", &runs(t, rp));
+                        out += &EMPTY14.repeat(3);
                     }
                 }
                 Block::Heading(t) => {
@@ -275,12 +286,19 @@ impl Doc {
                     } else {
                         let rp = Rp {
                             b: true,
+                            sz: Some(28),
                             ..Default::default()
                         };
-                        out += &p(
-                            "<w:keepNext/><w:spacing w:before=\"120\" w:after=\"120\"/>",
-                            &runs(t, rp),
-                        );
+                        // "1) Identifikačné údaje" right over "1.1 …"
+                        // and "1.1 …" with an empty line under it
+                        let ppr = if t.starts_with("1)") {
+                            "<w:keepNext/>"
+                        } else if t.starts_with("1.1") {
+                            "<w:keepNext/><w:spacing w:after=\"322\"/>"
+                        } else {
+                            "<w:keepNext/><w:spacing w:before=\"200\" w:after=\"120\"/>"
+                        };
+                        out += &p(ppr, &runs(t, rp));
                     }
                 }
                 Block::Chapter(t) => {
@@ -291,7 +309,7 @@ impl Doc {
                             sz: Some(23),
                             ..Default::default()
                         };
-                        out += &p("<w:keepNext/><w:spacing w:before=\"200\"/>", &runs(t, rp));
+                        out += &p("<w:keepNext/>", &runs(t, rp));
                     } else {
                         let rp = Rp {
                             b: true,
@@ -300,7 +318,7 @@ impl Doc {
                             ..Default::default()
                         };
                         out += &p(
-                            "<w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/>",
+                            "<w:keepNext/><w:spacing w:before=\"276\" w:after=\"276\"/>",
                             &runs(t, rp),
                         );
                     }
@@ -319,7 +337,7 @@ impl Doc {
                             ..Default::default()
                         };
                         out += &p(
-                            "<w:keepNext/><w:spacing w:before=\"200\" w:after=\"120\"/>",
+                            "<w:keepNext/><w:spacing w:before=\"276\" w:after=\"138\"/>",
                             &runs(t, rp),
                         );
                     }
@@ -374,12 +392,18 @@ impl Doc {
                                 )
                             })
                             .collect();
-                        let ppr = if modern {
-                            "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>"
+                        if modern {
+                            let ppr =
+                                "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>";
+                            out += &p(ppr, &body);
                         } else {
-                            "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:after=\"0\"/><w:jc w:val=\"both\"/>"
-                        };
-                        out += &p(ppr, &body);
+                            // the .odt writes its lists as "- " lines
+                            let ppr = "<w:tabs><w:tab w:val=\"left\" w:pos=\"284\"/></w:tabs><w:spacing w:after=\"0\"/><w:ind w:left=\"284\" w:hanging=\"284\"/><w:jc w:val=\"both\"/>";
+                            out += &p(
+                                ppr,
+                                &format!("<w:r><w:t xml:space=\"preserve\">-</w:t><w:tab/></w:r>{body}"),
+                            );
+                        }
                     }
                 }
                 Block::KeyValues(rows) => {
@@ -394,15 +418,31 @@ impl Doc {
                             true,
                         );
                     } else {
+                        // 14 pt, the colon and the value on the .odt's
+                        // default tab stops (1,25 cm): 3,75 / 5,0 cm, the
+                        // builder's block with its longer labels 5,0 /
+                        // 6,25 cm; "List vlastníctva č." 13 pt to fit
+                        let long = rows.iter().any(|(k, _)| k.chars().count() > 19);
+                        let (colon, value) = if long { (2835, 3544) } else { (2126, 2835) };
+                        let rp = Rp {
+                            sz: Some(28),
+                            ..Default::default()
+                        };
                         for (k, v) in rows {
-                            // label, a tab to the colon, a tab to the value
-                            let ppr = "<w:tabs><w:tab w:val=\"left\" w:pos=\"2552\"/><w:tab w:val=\"left\" w:pos=\"2977\"/></w:tabs><w:spacing w:after=\"0\"/><w:ind w:left=\"2977\" w:hanging=\"2977\"/>";
-                            let body = format!(
-                                "{}<w:r><w:tab/><w:t xml:space=\"preserve\">:</w:t><w:tab/></w:r>{}",
-                                runs(k, Rp::default()),
-                                runs(v, Rp::default())
+                            let ppr = format!(
+                                "<w:tabs><w:tab w:val=\"left\" w:pos=\"{colon}\"/><w:tab w:val=\"left\" w:pos=\"{value}\"/></w:tabs><w:spacing w:after=\"0\"/><w:ind w:left=\"{value}\" w:hanging=\"{value}\"/>"
                             );
-                            out += &p(ppr, &body);
+                            let label = Rp {
+                                sz: Some(if !long && k.chars().count() >= 18 { 26 } else { 28 }),
+                                ..Default::default()
+                            };
+                            let body = format!(
+                                "{}<w:r>{}<w:tab/><w:t xml:space=\"preserve\">:</w:t><w:tab/></w:r>{}",
+                                runs(k, label),
+                                rp.xml(false),
+                                runs(v, rp)
+                            );
+                            out += &p(&ppr, &body);
                         }
                     }
                 }
@@ -425,6 +465,7 @@ impl Doc {
                     }
                 }
                 Block::Gap => out += "<w:p/>",
+                Block::PageBreak => out += "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>",
                 Block::Signature { place_date, name } => {
                     out += "<w:p/>";
                     if modern {
@@ -443,14 +484,17 @@ impl Doc {
                             ),
                         );
                     } else {
-                        let ppr = "<w:tabs><w:tab w:val=\"left\" w:pos=\"4536\"/></w:tabs><w:spacing w:after=\"0\"/>";
+                        // a few empty lines, "Vypracoval" at 10 cm, the
+                        // name centred under the dots
+                        out += &"<w:p/>".repeat(5);
+                        let ppr = "<w:tabs><w:tab w:val=\"left\" w:pos=\"5669\"/></w:tabs><w:spacing w:after=\"0\"/>";
                         let body = format!(
-                            "{}<w:r><w:tab/><w:t xml:space=\"preserve\">Vypracoval : ...........................................</w:t></w:r>",
+                            "{}<w:r><w:tab/><w:t xml:space=\"preserve\">Vypracoval : ................................</w:t></w:r>",
                             runs(place_date, Rp::default())
                         );
                         out += &p(ppr, &body);
                         out += &p(
-                            "<w:ind w:left=\"5954\"/><w:jc w:val=\"center\"/>",
+                            "<w:ind w:left=\"5669\"/><w:jc w:val=\"center\"/>",
                             &runs(name, Rp::default()),
                         );
                     }
@@ -477,12 +521,12 @@ impl Doc {
             // a thin frame round the text, as the .odt's page border
             "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId3\"/>\
              <w:footerReference w:type=\"default\" r:id=\"rId4\"/>\
-             <w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" \
-             w:bottom=\"1134\" w:left=\"1134\" w:header=\"567\" w:footer=\"567\" w:gutter=\"0\"/>\
-             <w:pgBorders w:offsetFrom=\"text\"><w:top w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"000000\"/>\
-             <w:left w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"000000\"/>\
-             <w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"000000\"/>\
-             <w:right w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"000000\"/></w:pgBorders>\
+             <w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"2041\" w:right=\"1191\" \
+             w:bottom=\"2041\" w:left=\"1191\" w:header=\"1191\" w:footer=\"1191\" w:gutter=\"0\"/>\
+             <w:pgBorders w:offsetFrom=\"text\"><w:top w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"000000\"/>\
+             <w:left w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"000000\"/>\
+             <w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"000000\"/>\
+             <w:right w:val=\"single\" w:sz=\"4\" w:space=\"1\" w:color=\"000000\"/></w:pgBorders>\
              <w:cols w:space=\"720\"/></w:sectPr>"
                 .to_string()
         };
@@ -495,7 +539,7 @@ impl Doc {
             let text = self.header.join(" — ");
             format!(
                 "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{LINE}\"/></w:pBdr>\
-                 <w:jc w:val=\"center\"/></w:pPr>{}</w:p>",
+                 <w:spacing w:after=\"100\"/><w:jc w:val=\"center\"/></w:pPr>{}</w:p>",
                 runs(&text, Rp { color: Some(BLUE), sz: Some(17), ..Default::default() })
             )
         } else {
@@ -647,7 +691,7 @@ impl Doc {
                         out += &format!("{}\n", r.cells.join(" | "));
                     }
                 }
-                Block::Gap => out += "\n",
+                Block::Gap | Block::PageBreak => out += "\n",
                 Block::Signature { place_date, name } => {
                     out += &format!("{place_date} ......... {name}\n")
                 }
@@ -689,7 +733,7 @@ fn table(
             format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{f}\"/>")
         });
         format!(
-            "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shd}</w:tcPr><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr>{}</w:p></w:tc>",
+            "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shd}</w:tcPr><w:p>{}</w:p></w:tc>",
             runs(text, rp)
         )
     };
@@ -712,7 +756,7 @@ fn table(
         out += "</w:tr>";
     }
     for (cells, group) in rows {
-        out += "<w:tr><w:trPr><w:cantSplit/></w:trPr>";
+        out += "<w:tr>";
         for (i, t) in cells.iter().enumerate() {
             let w = widths.get(i).copied().unwrap_or(2000);
             out += &if *group {
