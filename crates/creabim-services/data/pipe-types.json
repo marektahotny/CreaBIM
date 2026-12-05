@@ -11520,7 +11520,8 @@
   "id": "KG",
   "name": "Wavin KG PVC-U SN 4 (SDR 41, v zemi)",
   "material": "PVC-U",
-  "roughnessMm": 1,
+  "roughnessMm": 0.25,
+  "note": "drsnosť k = 0,25 mm podľa Wavin, Katalóg KG, s. 176 (Hydraulické výpočty, Colebrook-White; pre čisto dažďovú kanalizáciu výrobca pripúšťa 0,1 mm)",
   "sizes": [
    {
     "outerMm": 110,
