@@ -16,8 +16,9 @@
 //!   washbasin trap (DN 40 / DN 50, 0,38 l/s) with elbow HL 134.1K
 //!   DN 32 × 5/4"; HL 100/40, HL 100/50 sink trap with appliance hose
 //!   connector; HL 404 concealed trap for a washing machine or
-//!   dishwasher DN 40/50; HL 520 shower-tray trap DN 50 for a Ø 90 mm
-//!   waste hole (0,90 l/s), HL 521 the same DN 40 (0,42 l/s); HL 555N
+//!   dishwasher DN 40/50; HL 514 shower-tray trap DN 40/50 × 1½" with
+//!   hair stop, 50 mm water seal, 0,58 l/s, for a tray with a 50 mm
+//!   waste (George 2026-12-05: "vanička má odtok 50"); HL 555N
 //!   bath waste and overflow DN 40/50 (0,67 l/s);
 //! - valves: SCHELL COMFORT angle valve 04 991 06 99, G 1/2" × G 3/8"
 //!   (a basin's or sink's mixer hoses), SCHELL COMFORT appliance valve
@@ -129,10 +130,8 @@ fn trap(k: Kind, dn: f64) -> String {
         Kind::Washer | Kind::Dishwasher | Kind::Dryer => {
             "podomietková zápachová uzávierka HL 404 – DN 40/50".into()
         }
-        Kind::Shower if d == 50 => {
-            "zápachová uzávierka HL 520 – DN 50 (odtok vaničky Ø 90 mm)".into()
-        }
-        Kind::Shower => "zápachová uzávierka HL 521 – DN 40 (odtok vaničky Ø 90 mm)".into(),
+        // a tray with a 50 mm waste (George 2026-12-05)
+        Kind::Shower => "zápachová uzávierka HL 514 – DN 40/50 (vanička s odtokom Ø 50 mm)".into(),
         Kind::Bath => "odpadová a prepadová súprava HL 555N – DN 40/50".into(),
         Kind::Tap => String::new(),
     }
@@ -458,7 +457,7 @@ mod tests {
             assert!(default_spec(f).connection.ends_with("odpad DN 50"), "{f}");
         }
         assert!(default_spec("Vaňa").trap.contains("HL 555N"));
-        assert!(default_spec("Sprcha").trap.contains("HL 520 – DN 50"));
+        assert!(default_spec("Sprcha").trap.contains("HL 514 – DN 40/50"));
         assert_eq!(default_spec("Umývačka riadu").mark, "UR");
         assert_eq!(default_spec("Kuchynský drez").mark, "D");
         let wc = default_spec("Závesné WC s podomietkovou nádržkou");
