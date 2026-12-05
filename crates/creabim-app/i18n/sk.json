@@ -10509,5 +10509,6 @@
  "more than 100 MJ/m² from its outer side: a partly fire-open area (Q = thickness × density × heat value)": "viac ako 100 MJ/m² z vonkajšej strany: čiastočne požiarne otvorená plocha (Q = hrúbka × objemová hmotnosť × výhrevnosť)",
  "Auto: data missing": "Automaticky – chýba údaj",
  "Auto: partly fire-open": "Automaticky – áno",
- "Auto: not fire-open": "Automaticky – nie"
+ "Auto: not fire-open": "Automaticky – nie",
+ "Grey values are worked out from the project and printed as they are; type to replace them.": "Sivé hodnoty sú odvodené z projektu a takto sa vytlačia; prepíšete ich zadaním vlastnej."
 }

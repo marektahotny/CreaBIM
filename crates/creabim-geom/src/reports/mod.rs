@@ -20,7 +20,7 @@ pub mod tzb;
 pub mod vyk;
 pub mod zti;
 
-use creabim_core::{Model, ProjectInfo};
+use creabim_core::{ElementKind, Model, ProjectInfo};
 use docx::{Block, Doc, Look, Run};
 use std::cell::RefCell;
 
@@ -137,6 +137,129 @@ pub fn texts(model: &Model, report: Report) -> Vec<Editable> {
     cx.seen.into_inner()
 }
 
+/// The project information as the reports use it: what the designer
+/// typed, and where a field is empty what the project itself says
+/// (George 2026-12-05: "tie identifikačné údaje, ktoré máme v projekte,
+/// treba dopĺňať automaticky"):
+/// - the kind of building by decree 59/2025 from the building's name
+///   (bytová budova s jedným bytom / rodinný dom: 1111 Jednobytové
+///   budovy; s dvoma bytmi: 1112 Dvojbytové budovy),
+/// - a new building when no wall, slab or roof is existing or demolished,
+/// - the client's right to the plot and to the building: owner, when the
+///   plot's owner is the client,
+/// - the design team: the responsible designer for the architecture.
+pub fn derived(model: &Model) -> ProjectInfo {
+    let mut i = model
+        .project_info()
+        .map(|p| p.1.clone())
+        .unwrap_or_default();
+    let name = format!("{} {}", i.name, i.building_name).to_lowercase();
+    if i.building_kind.trim().is_empty() {
+        if name.contains("dvoma bytmi") || name.contains("dvojbytov") {
+            i.building_kind = "1112 – Dvojbytové budovy".into();
+        } else if [
+            "jedným bytom",
+            "jednym bytom",
+            "rodinný dom",
+            "rodinny dom",
+            "jednobytov",
+        ]
+        .iter()
+        .any(|w| name.contains(w))
+        {
+            i.building_kind = "1111 – Jednobytové budovy".into();
+        }
+    }
+    let built = model.iter().any(|e| {
+        matches!(
+            e.kind,
+            ElementKind::Wall(_) | ElementKind::Slab(_) | ElementKind::Roof(_)
+        )
+    });
+    let all_new = !model.iter().any(|e| {
+        matches!(
+            e.kind,
+            ElementKind::Wall(_) | ElementKind::Slab(_) | ElementKind::Roof(_)
+        ) && matches!(
+            e.reno,
+            Some(creabim_core::reno::Reno::Existing | creabim_core::reno::Reno::Demolished)
+        )
+    });
+    if i.building_character.trim().is_empty() && built && all_new {
+        i.building_character = "Nová stavba".into();
+    }
+    // Stavebný zákon 25/2025 § 2 ods. 6: a) bytové budovy s najviac troma
+    // bytmi, zastavaná plocha ≤ 300 m², najviac dve nadzemné podlažia (aj
+    // jedno podzemné a podkrovie); b) individuálna rekreácia ≤ 300 m², jedno
+    // nadzemné podlažie
+    if i.building_type.trim().is_empty() && built {
+        let f = crate::summary::figures(model);
+        let kind = i.building_kind.trim();
+        let flats = kind.starts_with("1111") || kind.starts_with("1112");
+        let leisure = kind.starts_with("1272") || kind.starts_with("1212");
+        let small = f.built_up > 0.0 && f.built_up <= 300.0 && f.below <= 1;
+        if small && ((flats && (1..=2).contains(&f.above)) || (leisure && f.above == 1)) {
+            i.building_type = "Jednoduchá stavba".into();
+        }
+    }
+    // a new building on its own foundations stands for good
+    let founded = model
+        .iter()
+        .any(|e| matches!(e.kind, ElementKind::Footing(_)));
+    if i.permanence.trim().is_empty() && built && all_new && founded {
+        i.permanence = "Trvalá stavba".into();
+    }
+    let client = i.client.trim().to_lowercase();
+    let owner = i.land_owner.trim().to_lowercase();
+    let first = |s: &str| s.split(',').next().unwrap_or("").trim().to_string();
+    let owns = !owner.is_empty() && !client.is_empty() && first(&owner) == first(&client);
+    if owns && i.land_relation.trim().is_empty() {
+        i.land_relation = "Vlastník".into();
+    }
+    if owns && all_new && built && i.building_relation.trim().is_empty() {
+        i.building_relation = "Vlastník".into();
+    }
+    if i.team.is_empty() {
+        let who = [&i.designer, &i.architect]
+            .into_iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(who) = who {
+            let (first, last) = match who.rsplit_once(' ') {
+                Some((f, l)) => (f.to_string(), l.to_string()),
+                None => (String::new(), who),
+            };
+            i.team.push(creabim_core::project::TeamMember {
+                first,
+                last,
+                profession: "ASR".into(),
+                ..Default::default()
+            });
+        }
+    }
+    i
+}
+
+/// The town of an office's contact: what follows its postcode
+/// ("917 08 Trnava").
+fn office_town(contact: &str) -> Option<String> {
+    contact.split(',').map(str::trim).find_map(|part| {
+        let digits: String = part
+            .chars()
+            .take(6)
+            .filter(|c| c.is_ascii_digit())
+            .collect();
+        if digits.len() != 5 {
+            return None;
+        }
+        let rest = part
+            .trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ')
+            .trim();
+        (!rest.is_empty()).then(|| rest.to_string())
+    })
+}
+
 /// What a report is written with: the model, its project information,
 /// and the paragraphs asked for so far (for [`texts`]).
 pub struct Ctx<'a> {
@@ -149,10 +272,7 @@ impl<'a> Ctx<'a> {
     pub fn new(model: &'a Model) -> Self {
         Ctx {
             model,
-            info: model
-                .project_info()
-                .map(|p| p.1.clone())
-                .unwrap_or_default(),
+            info: derived(model),
             seen: RefCell::new(vec![]),
         }
     }
@@ -272,10 +392,12 @@ impl<'a> Ctx<'a> {
 
     /// Where and when: "V Trnave 12/2025".
     pub fn place_date(&self) -> String {
+        // the office's town, from its contact ("…, 917 08 Trnava, …")
+        let town = office_town(&self.info.office_contact);
         let place = self.text(
             "podpis.miesto",
             "Miesto podpisu (\"V Trnave\")",
-            fill("V …"),
+            town.map_or_else(|| fill("V …"), |t| format!("{t},")),
         );
         format!("{place} {}", or_fill(&self.info.issue_date))
     }
@@ -525,6 +647,41 @@ mod tests {
         assert!(t.contains("Vlastný popis stavby."), "{t}");
         let keys = texts(&m, Report::Summary);
         assert!(keys.iter().any(|e| e.key == "b.2" && !e.default.is_empty()));
+    }
+
+    #[test]
+    fn what_the_project_knows_is_filled_in() {
+        assert_eq!(
+            office_town("Čajkovského 42, 917 08 Trnava, mark@x.eu, +421 905 940 271").as_deref(),
+            Some("Trnava")
+        );
+        assert_eq!(office_town("Hlavná 1"), None);
+        let mut m = creabim_core::starter::starter_house();
+        let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
+        info.name = "Bytová budova s jedným bytom".into();
+        info.client = "Ján Novák, Hlavná 1, 917 01 Trnava".into();
+        info.land_owner = "Ján Novák, Hlavná 1".into();
+        info.designer = "Eva Malá".into();
+        let tx = match m.project_info().map(|x| x.0) {
+            Some(id) => {
+                let old = m.get(id).unwrap().clone();
+                let mut e = old.clone();
+                e.kind = creabim_core::ElementKind::Project(info);
+                creabim_core::Transaction::new("i").replace(old, e)
+            }
+            None => creabim_core::Transaction::new("i").insert(creabim_core::Element::new(
+                "Project",
+                creabim_core::ElementKind::Project(info),
+            )),
+        };
+        tx.apply(&mut m).unwrap();
+        let d = derived(&m);
+        assert_eq!(d.building_kind, "1111 – Jednobytové budovy");
+        assert_eq!(d.building_character, "Nová stavba");
+        assert_eq!(d.land_relation, "Vlastník");
+        assert_eq!(d.building_relation, "Vlastník");
+        assert_eq!(d.building_type, "Jednoduchá stavba");
+        assert_eq!((d.team[0].first.as_str(), d.team[0].last.as_str()), ("Eva", "Malá"));
     }
 
     #[test]

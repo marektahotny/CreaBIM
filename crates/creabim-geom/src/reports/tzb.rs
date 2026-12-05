@@ -526,7 +526,9 @@ pub fn floor_heat(model: &Model) -> Option<FloorHeat> {
         f.radiator_supply_c = Some(s.radiator_supply_c);
         f.radiator_return_c = Some(s.radiator_return_c);
     }
-    for (id, vals) in element_values(model, "floorheat") {
+    let heated = element_values(model, "floorheat");
+    let short = short_spaces(model, &heated);
+    for (id, vals) in heated {
         if let Some(sp) = value(&vals, "ufh_spacing") {
             if !f.spacings_mm.iter().any(|x| (x - sp).abs() < 0.5) {
                 f.spacings_mm.push(sp);
@@ -535,12 +537,7 @@ pub fn floor_heat(model: &Model) -> Option<FloorHeat> {
         if let Some(l) = value(&vals, "ufh_loop_len") {
             f.longest_loop_m = f.longest_loop_m.max(l);
         }
-        let ok = vals
-            .iter()
-            .find(|v| v.key == "ok")
-            .map(|v| v.shown())
-            .unwrap_or_default();
-        if matches!(ok.as_str(), "nie" | "no" | "false" | "False" | "✗") {
+        if short.contains(&id) {
             if let Some(e) = model.get(id) {
                 f.short.push(e.name.trim().to_string());
             }
@@ -548,6 +545,78 @@ pub fn floor_heat(model: &Model) -> Option<FloorHeat> {
     }
     f.spacings_mm.sort_by(f64::total_cmp);
     Some(f)
+}
+
+/// The rooms whose floor does not give the heat they lose. Rooms open to
+/// each other (a room separator between them, no wall) are one space
+/// and judged together: the kitchen open to the living room is heated
+/// by the living room's floor too (George 2026-12-05: "je dokurena
+/// obyvackovou castou, je to jedna spojena miestnost").
+fn short_spaces(model: &Model, heated: &[(ElementId, Vec<CalcValue>)]) -> Vec<ElementId> {
+    let loss: std::collections::HashMap<ElementId, f64> = element_values(model, "heatloss")
+        .into_iter()
+        .filter_map(|(id, v)| value(&v, "phi_hl").map(|x| (id, x)))
+        .collect();
+    let failed = |vals: &[CalcValue]| {
+        let ok = vals
+            .iter()
+            .find(|v| v.key == "ok")
+            .map(|v| v.shown())
+            .unwrap_or_default();
+        matches!(ok.as_str(), "nie" | "no" | "false" | "False" | "✗")
+    };
+    // the room separators along each heated room's outline
+    let seps: Vec<Vec<ElementId>> = heated
+        .iter()
+        .map(|(id, _)| {
+            creabim_core::room::shape(model, *id)
+                .map(|s| {
+                    s.bounded_by
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| {
+                            matches!(
+                                model.get(*b).map(|e| &e.kind),
+                                Some(ElementKind::RoomSeparator(_))
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut out = vec![];
+    for (i, (id, vals)) in heated.iter().enumerate() {
+        if !failed(vals) {
+            continue;
+        }
+        // the space: the rooms reached over shared separators
+        let mut space = vec![i];
+        let mut k = 0;
+        while k < space.len() {
+            let a = space[k];
+            for b in 0..heated.len() {
+                if !space.contains(&b) && seps[a].iter().any(|s| seps[b].contains(s)) {
+                    space.push(b);
+                }
+            }
+            k += 1;
+        }
+        let together = space.len() > 1
+            && space.iter().all(|j| loss.contains_key(&heated[*j].0))
+            && {
+                let phi: f64 = space.iter().map(|j| loss[&heated[*j].0]).sum();
+                let given: f64 = space
+                    .iter()
+                    .map(|j| value(&heated[*j].1, "power").unwrap_or(0.0))
+                    .sum();
+                given >= phi * 0.98
+            };
+        if !together {
+            out.push(*id);
+        }
+    }
+    out
 }
 
 /// A context's shorthand: a pipe system's description "type sizes".

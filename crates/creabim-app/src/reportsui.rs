@@ -70,6 +70,20 @@ fn id_fields(d: &mut ProjectInfo) -> [(&'static str, &mut String, &'static str);
     ]
 }
 
+/// What the reports print in the identification rows when left empty,
+/// worked out from the model (`reports::derived`), in `id_fields` order.
+fn id_auto(d: &ProjectInfo) -> [String; 7] {
+    [
+        d.building_id.clone(),
+        d.building_kind.clone(),
+        d.building_type.clone(),
+        d.building_character.clone(),
+        d.permanence.clone(),
+        d.land_relation.clone(),
+        d.building_relation.clone(),
+    ]
+}
+
 impl CreaBimApp {
     pub(super) fn open_reports(&mut self) {
         if self.reports_ui.chosen.iter().all(|c| !c) {
@@ -154,6 +168,11 @@ impl CreaBimApp {
             self.reports_ui.texts = reports::texts(self.doc.model(), Report::ALL[of]);
             self.reports_ui.texts_for = Some((of, rev));
         }
+        // what the reports fill in by themselves, worked out again only
+        // when the model changed (not every frame)
+        let auto = self.memo.get("reports_auto", self.doc.model(), (), || {
+            id_auto(&reports::derived(self.doc.model()))
+        });
         let mut open = true;
         let mut go = false;
         let mut apply = false;
@@ -205,8 +224,18 @@ impl CreaBimApp {
                         ui.add_space(6.0);
                         egui::CollapsingHeader::new(t("Identification of the construction"))
                             .id_salt("reports.id")
+                            .default_open(true)
                             .show(ui, |ui| {
-                                for (label, v, hint) in id_fields(&mut draft) {
+                                for ((label, v, sample), auto) in
+                                    id_fields(&mut draft).into_iter().zip(auto.iter())
+                                {
+                                    // what gets printed: the project's value, else
+                                    // the fill mark beside a sample
+                                    let hint = if auto.trim().is_empty() {
+                                        format!("[doplniť]   ({sample})")
+                                    } else {
+                                        auto.clone()
+                                    };
                                     crate::props::row_wrapped(ui, label, |ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(v)
@@ -215,6 +244,12 @@ impl CreaBimApp {
                                         );
                                     });
                                 }
+                                ui.label(
+                                    egui::RichText::new(t(
+                                        "Grey values are worked out from the project and printed as they are; type to replace them.",
+                                    ))
+                                    .weak(),
+                                );
                                 ui.label(
                                     egui::RichText::new(t(
                                         "Name, place, client, plot and stage are taken from Project information.",
