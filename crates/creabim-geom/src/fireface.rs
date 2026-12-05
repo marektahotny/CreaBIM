@@ -266,10 +266,12 @@ mod tests {
     ) -> (Model, Wall) {
         let mut m = Model::default();
         let mat = |name: &str, cat: &str, fire: &str, rho: f64| {
-            let mut x = Material::default();
-            x.category = cat.into();
-            x.fire = fire.into();
-            x.density = Some(rho);
+            let x = Material {
+                category: cat.into(),
+                fire: fire.into(),
+                density: Some(rho),
+                ..Material::default()
+            };
             Element::new(name, ElementKind::Material(x))
         };
         let (render, ins, core) = (
@@ -303,8 +305,10 @@ mod tests {
             .insert(a)
             .apply(&mut m)
             .unwrap();
-        let mut info = creabim_core::ProjectInfo::default();
-        info.fire_params = tables;
+        let info = creabim_core::ProjectInfo {
+            fire_params: tables,
+            ..Default::default()
+        };
         creabim_core::set_project(&m, info).apply(&mut m).unwrap();
         (m, w)
     }
