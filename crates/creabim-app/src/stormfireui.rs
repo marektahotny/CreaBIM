@@ -1338,6 +1338,18 @@ fn drain_options(ui: &mut egui::Ui, s: &mut sanitary::DrainSettings) -> bool {
         changed |= drag(ui, &mut s.evaporated_mm, 50.0);
         ui.weak(t("(0.5 mm a day; two weeks 7 mm)"));
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Stack filling f for the air demand"));
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut s.stack_fill)
+                    .range(0.1..=0.5)
+                    .speed(0.005)
+                    .max_decimals(3),
+            )
+            .changed();
+        ui.weak(t("(Wyly-Eaton: 1/4 to 1/3, IAPMO/ASPE 2-2024)"));
+    });
     changed
 }
 
@@ -1517,19 +1529,35 @@ fn drain_body(
         ui.strong(t("Negative pressure in the stacks"));
         egui::Grid::new("drain.negative")
             .striped(true)
-            .num_columns(4)
+            .num_columns(6)
             .show(ui, |ui| {
-                for h in ["Stack", "Q l/s", "Height m", "Δpmax / Δpadm Pa"] {
+                for h in [
+                    "Stack",
+                    "Q l/s",
+                    "Height m",
+                    "Δpmax Pa",
+                    "Δpop / 250 Pa",
+                    "against the traps / Δpadm Pa",
+                ] {
                     ui.strong(t(h));
                 }
                 ui.end_row();
                 for p in stacks {
-                    let (dp, h) = p.negative_pa.unwrap_or_default();
+                    let sp = p.negative_pa.unwrap_or_default();
+                    let h = sp.height;
                     if ui.link(name_of(p.id)).clicked() {
                         *select = Some(p.id);
                     }
                     ui.label(num(p.flow_ls, 2));
                     ui.label(num(h, 1));
+                    ui.label(num(sp.negative, 0));
+                    let air = format!("{} / {}", num(sp.air, 0), num(sanitary::AIR_LOSS_MAX, 0));
+                    if sp.air > sanitary::AIR_LOSS_MAX {
+                        ui.colored_label(ui.visuals().error_fg_color, air);
+                    } else {
+                        ui.label(air);
+                    }
+                    let dp = sp.against_traps();
                     let text = format!("{} / {}", num(dp, 0), num(r.trap_pa, 0));
                     if dp > r.trap_pa {
                         let color = if h >= sanitary::STACK_ASSESS_M {
@@ -1544,7 +1572,7 @@ fn drain_body(
                     ui.end_row();
                 }
             });
-        ui.weak(t("Δpmax after Dobromyslov, Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow); above 100 m Δpop of the vent air counts too: not yet."));
+        ui.weak(t("Δpmax after Dobromyslov; Δpop of the air drawn in after Wyly-Eaton, Qa = 1.5·Q·(1 − f)/f, over the stack's height with its vent, at most 250 Pa (STN EN 12056-1); Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). Held against the traps: Δpmax, above 100 m Δpmax + Δpop. A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow)."));
     }
     ui.add_space(6.0);
     ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
