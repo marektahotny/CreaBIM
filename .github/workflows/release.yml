@@ -67,6 +67,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/make-setup.ps1 -Out . -Target target/release -Date ${{ needs.meta.outputs.date }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          # only passed on to the release job below
+          retention-days: 1
           name: windows
           path: |
             CreaBIM-*.zip
@@ -110,6 +112,8 @@ jobs:
             "CreaBIM-${VERSION}-${DATE}-linux-x64.rpm"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          # only passed on to the release job below
+          retention-days: 1
           name: linux
           path: |
             CreaBIM-*.tar.gz
@@ -150,6 +154,8 @@ jobs:
             "CreaBIM-${VERSION}-${DATE}-macos-universal.dmg"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          # only passed on to the release job below
+          retention-days: 1
           name: macos
           path: CreaBIM-*.dmg
 
