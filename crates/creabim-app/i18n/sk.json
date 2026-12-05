@@ -10497,5 +10497,7 @@
  "catalogue": "katalóg",
  "click from the farthest room along where the collecting duct goes; the last point is where it goes out through the roof. Enter finishes it.": "klikajte od najvzdialenejšej miestnosti, kadiaľ vedie zberné potrubie; posledný bod je výfuk cez strechu. Enter ju ukončí.",
  "incl. VAT": "s DPH",
- "main": "hlavné"
+ "main": "hlavné",
+ "Valve noise": "Hluk ventilu",
+ "Valve noise: the sound power the extract valve radiates into the room at the flow it gets, fully open (+10 mm), from the maker's calculator (Systemair DESIGN); a valve throttled more is louder. – where the maker gives nothing for that flow.": "Hluk ventilu: akustický výkon, ktorý odvodný ventil vyžaruje do miestnosti pri prietoku, ktorý ním ide, úplne otvorený (+10 mm), z kalkulačky výrobcu (Systemair DESIGN); viac priškrtený ventil je hlučnejší. – kde výrobca pre daný prietok údaj nedáva."
 }

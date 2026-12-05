@@ -396,6 +396,9 @@ pub struct Inlet {
     /// What its valve must throttle beyond its own way's loss so the
     /// fan's air shares as the rooms need, Pa (0 on the worst way).
     pub throttle: f64,
+    /// Its valve's sound power at the flow it gets, fully open, LwA
+    /// dB(A), where the maker gives it.
+    pub lwa: Option<f64>,
 }
 
 /// One fan checked.
@@ -758,6 +761,7 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
                 bends,
                 undercut,
                 throttle: 0.0,
+                lwa: None,
             });
             paths.push((*at, path));
         }
@@ -858,6 +862,7 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
         for (k, i) in inlets.iter_mut().enumerate() {
             i.flow = (q * share[k]).round();
             i.throttle = at_need.get(k).map_or(0.0, |own| dp_need - own);
+            i.lwa = accs.get(k).copied().flatten().and_then(|a| a.lwa(i.flow));
         }
         if outlet.is_none() {
             notes.push("Potrubie nemá výfuk von (hlavicu ani voľný koniec).".to_string());
@@ -1130,11 +1135,31 @@ pub struct Accessory {
     pub dn: f64,
     pub loss: &'static [(f64, f64)],
     pub about: &'static str,
+    /// Its sound power radiated into the room, LwA dB(A), against flow
+    /// (m³/h, rising), as the maker's calculator gives it.
+    pub noise: &'static [(f64, f64)],
     pub price: Option<(f64, &'static str)>,
     pub source: &'static str,
 }
 
 impl Accessory {
+    /// Its sound power at `q` m³/h, LwA dB(A), between the maker's points;
+    /// none outside them.
+    pub fn lwa(&self, q: f64) -> Option<f64> {
+        let c = self.noise;
+        let (first, last) = (c.first()?, c.last()?);
+        if q < first.0 - 1e-9 || q > last.0 + 1e-9 {
+            return None;
+        }
+        c.windows(2)
+            .find(|w| q <= w[1].0 + 1e-9)
+            .map(|w| {
+                let ((q0, l0), (q1, l1)) = (w[0], w[1]);
+                l0 + (l1 - l0) * (q - q0) / (q1 - q0)
+            })
+            .or(Some(first.1))
+    }
+
     /// "Dalap PS protidažďová strieška Ø160": maker, name and, for a
     /// product sold in sizes under one name, its size.
     pub fn title(&self) -> String {
@@ -1203,8 +1228,11 @@ pub const VALVES: &[Accessory] = &[
             (130.5, 78.9),
         ],
         about: "Kovový odvodný tanierový ventil (pozinkovaný plech, RAL 9003), Ø A 100, Ø B 135 mm, 0,2 kg; montážny rámček RF-BOR-C-100; strata pri nastavení +10 mm (úplne otvorený), pri 0 mm napr. 80 m³/h ≈ 76 Pa; LwA 25/30/35 dB pri 52/73/90 m³/h",
-        price: None,
-        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-100-SW",
+        // Systemair DESIGN calculator, gap +10 mm (fully open), read
+        // 2026-12-05; its pressure drops match the handbook's curve above
+        noise: &[(50.0, 24.0), (70.0, 29.0), (90.0, 35.0), (110.0, 40.0), (130.0, 45.0)],
+        price: Some((7.10, "€ bez DPH")),
+        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-100-SW; hluk LwA a cenníková cena: Systemair DESIGN, design.systemair.com katalóg EFF, výpočet pri medzere +10 mm, č. výrobku 161775 (2026-12-05)",
     },
     Accessory {
         id: "SA-EFF-125-SW",
@@ -1245,8 +1273,11 @@ pub const VALVES: &[Accessory] = &[
             (199.0, 104.1),
         ],
         about: "Kovový odvodný tanierový ventil (pozinkovaný plech, RAL 9003), Ø 125; montážny rámček RF-BOR-C-125; strata pri nastavení +10 mm (úplne otvorený)",
-        price: None,
-        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-125-SW",
+        // Systemair DESIGN calculator, gap +10 mm (fully open), read
+        // 2026-12-05; its pressure drops match the handbook's curve above
+        noise: &[(70.0, 24.0), (90.0, 26.0), (110.0, 30.0), (130.0, 34.0), (140.0, 37.0), (170.0, 42.0)],
+        price: Some((9.50, "€ bez DPH")),
+        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-125-SW; hluk LwA a cenníková cena: Systemair DESIGN, design.systemair.com katalóg EFF, výpočet pri medzere +10 mm, č. výrobku 161776 (2026-12-05)",
     },
     Accessory {
     id: "ED-IT-PRO-100",
@@ -1256,6 +1287,7 @@ pub const VALVES: &[Accessory] = &[
     // the maker gives the loss only as a chart (settings x = 6–17 mm)
     loss: &[],
     about: "Univerzálny plastový tanierový ventil (biele ABS) pre prívod aj odvod, s montážnym krúžkom do stropu alebo steny; Ø B 96, Ø C 152, Ø D 99, Ø G 146 mm; nastavenie vzdialenosti tanierika x = 6–17 mm",
+    noise: &[],
     price: Some((6.02, "€ bez DPH")),
     source: "Elektrodesign katalóg IT-PRO (it-pro-en.pdf), e-shop elektrodesign.cz, kód AS100100010, 11/2026, prepočet z CZK kurzom ECB 24,435 CZK/EUR z 25. 11. 2026",
     },
@@ -1271,6 +1303,7 @@ pub const OUTLETS: &[Accessory] = &[Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Strešný odvetrávací prestup DN100 s hlavicou pre bežné betónové a pálené škridly, sklon strechy cca 20–50°",
+    noise: &[],
     price: None,
     source: "Klöber Rovia, technický list (izomat.cz)",
 },
@@ -1283,6 +1316,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 100: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,531 kg; kód 800610, EAN 4250622603592",
+    noise: &[],
     price: Some((29.10, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 100 mm (Dalap PS 100), 11/2026",
 },
@@ -1295,6 +1329,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 125: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,623 kg; kód 80028, EAN 4250622603172",
+    noise: &[],
     price: Some((33.65, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 125 mm (Dalap PS 125), 11/2026",
 },
@@ -1307,6 +1342,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 150: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,799 kg; kód 80029, EAN 4250622603189",
+    noise: &[],
     price: Some((40.25, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 150 mm (Dalap PS 150), 11/2026",
 },
@@ -1319,6 +1355,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 160: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,855 kg; kód 80030, EAN 4250622603196",
+    noise: &[],
     price: Some((37.15, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 160 mm (Dalap PS 160), 11/2026",
 },
@@ -1331,6 +1368,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 200: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 1,633 kg; kód 80031, EAN 4250622603202",
+    noise: &[],
     price: Some((47.90, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 200 mm (Dalap PS 200), 11/2026",
 },
@@ -1343,6 +1381,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 250: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 2,121 kg; kód 80034, EAN 4250622603219",
+    noise: &[],
     price: Some((57.55, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 250 mm (Dalap PS 250), 11/2026",
 },
@@ -1355,6 +1394,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 315: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 3,421 kg; kód 80038, EAN 4250622603226",
+    noise: &[],
     price: Some((92.15, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 315 mm (Dalap PS 315), 11/2026",
 },
@@ -1367,6 +1407,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 102 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 150×150 mm / Ø100, ASA plast biela RAL 9016, -40 až +90 °C, 0,225 kg; kód 2039, EAN 4250622873865",
+    noise: &[],
     price: Some((6.15, "€ s DPH")),
     source: "dalap.sk, Plastová vetracia mriežka so strieškou a klapkou Dalap GP 102 BKF ASA, 150x150 mm / Ø 100 mm, 11/2026",
 },
@@ -1379,6 +1420,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 122 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 150×150 mm / Ø125, ASA plast biela RAL 9016, -40 až +90 °C, 0,355 kg; kód 2040, EAN 4250622873872",
+    noise: &[],
     price: Some((6.60, "€ s DPH")),
     source: "dalap.sk, Plastová vetracia mriežka so strieškou a klapkou Dalap GP 122 BKF ASA, 150x150 mm / Ø 125 mm, 11/2026",
 },
@@ -1391,6 +1433,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 152 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 190×190 mm / Ø150–160, ASA plast biela RAL 9016, -40 až +90 °C, 0,385 kg; kód 2041, EAN 4250622652828",
+    noise: &[],
     price: Some((10.85, "€ s DPH")),
     source: "dalap.sk, PVC vetracia mriežka so strieškou a klapkou Dalap GP BKF ASA, 190x190 mm / Ø 150-160 mm, 11/2026",
 },
@@ -1403,6 +1446,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 102 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø100, -30 až +100 °C, 0,334 kg; kód 99336, EAN 4250622609075",
+    noise: &[],
     price: Some((21.45, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 102 BKN so strieškou, klapkou a prírubou, Ø 100 mm, 11/2026",
 },
@@ -1415,6 +1459,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 122 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø125, -30 až +100 °C, 0,456 kg; kód 99337, EAN 4250622609082",
+    noise: &[],
     price: Some((28.85, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 122 BKN so strieškou, klapkou a prírubou, Ø 125 mm, 11/2026",
 },
@@ -1427,6 +1472,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 152 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø150, -30 až +100 °C, 0,578 kg; kód 99338, EAN 4250622609150",
+    noise: &[],
     price: Some((32.50, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 152 BKN so strieškou, klapkou a prírubou, Ø 150 mm, 11/2026",
 }];
@@ -2559,6 +2605,19 @@ mod tests {
         for r in rows {
             assert_eq!(r.proposed_mm, Some(100.0), "{r:?}");
         }
+    }
+
+    #[test]
+    fn valve_noise_is_the_makers_between_its_points() {
+        let v = valve("SA-EFF-100-SW").unwrap();
+        assert_eq!(v.lwa(90.0), Some(35.0));
+        assert_eq!(v.lwa(80.0), Some(32.0));
+        // outside what the maker gives: nothing
+        assert_eq!(v.lwa(30.0), None);
+        assert_eq!(v.lwa(200.0), None);
+        // the calculator's pressure drops are the handbook's curve's
+        assert!((v.dp(90.0) - 38.0).abs() < 1.0);
+        assert!((valve("SA-EFF-125-SW").unwrap().dp(140.0) - 52.0).abs() < 1.0);
     }
 
     #[test]
