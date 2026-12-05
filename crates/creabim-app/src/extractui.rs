@@ -22,6 +22,9 @@ pub struct ExtractState {
     /// One fan and one roof outlet for all the rooms picked, on one
     /// collecting duct (George 2026-11-25); else a fan each.
     pub central: bool,
+    /// The prices being typed in the bill, by the line's key: the
+    /// project's own until changed (George 2026-12-05).
+    pub prices: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Default for ExtractState {
@@ -32,6 +35,7 @@ impl Default for ExtractState {
             fan: xf::CENTRAL_FAN.into(),
             speed: String::new(),
             central: true,
+            prices: None,
         }
     }
 }
@@ -58,27 +62,34 @@ impl CreaBimApp {
         let ho = self.heat_opts();
         let model = self.doc.model();
         let cands = xf::candidates(model);
-        let picked = st.rooms.clone().unwrap_or_else(|| {
-            cands
-                .iter()
-                .filter(|(id, _, _)| {
-                    let Some(e) = model.get(*id) else {
-                        return false;
-                    };
-                    let creabim_core::ElementKind::Room(r) = &e.kind else {
-                        return false;
-                    };
-                    use creabim_core::roomtype::RoomType as R;
-                    matches!(
-                        R::of(&r.occupancy, &e.name),
-                        R::Bathroom | R::Toilet | R::Utility | R::Laundry
-                    )
-                })
-                .map(|c| c.0)
-                .collect()
-        });
-        let rows = xf::check(model, &ho, &st.opts);
-        let bill = xf::bill(model);
+        let picked = st.rooms.clone().unwrap_or_else(|| default_rooms(model));
+        let limits = self.duct_limits();
+        let opts = st.opts;
+        let found = self
+            .memo
+            .get("vzt_extract", self.doc.model(), (opts, limits, ho), || {
+                let model = self.doc.model();
+                (
+                    xf::check(model, &ho, &opts),
+                    xf::bill(model),
+                    xf::recalc(model, &ho, limits),
+                )
+            });
+        let model = self.doc.model();
+        let (rows, bill, recalc) = (&found.0, &found.1, &found.2);
+        let own: std::collections::BTreeMap<String, f64> = model
+            .project_info()
+            .map(|(_, p)| p.prices.clone())
+            .unwrap_or_default();
+        let shown_prices = |own: &std::collections::BTreeMap<String, f64>| {
+            own.iter()
+                .map(|(k, v)| (k.clone(), num(*v, 2)))
+                .collect::<std::collections::BTreeMap<String, String>>()
+        };
+        let mut prices = st.prices.clone().unwrap_or_else(|| shown_prices(&own));
+        let mut save_prices = false;
+        let mut apply_recalc = false;
+        let mut sketch = false;
         let mut open = true;
         let mut select = None;
         let mut design = false;
@@ -155,15 +166,87 @@ impl CreaBimApp {
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
+                        if st.central
+                            && ui
+                                .button(t("Sketch the main route"))
+                                .on_hover_text(t("Click the collecting duct's route in the plan from the farthest room; the last point is where it goes out through the roof. The valves, branches, ducts, fan and roof outlet are laid along it; replaces what was placed before for those rooms"))
+                                .clicked()
+                        {
+                            sketch = true;
+                        }
                         if ui
-                            .button(t("Place in the model"))
-                            .on_hover_text(t("An extract valve in the ceiling, Spiro Ø100 up into the attic, the fan, the duct on through the roof and a roof outlet, for every room picked; replaces what it placed before for those rooms"))
+                            .button(t("Design the route anew"))
+                            .on_hover_text(t("The app lays its own route: an extract valve in the ceiling, Spiro up into the attic, the fan, the duct on through the roof and a roof outlet, for every room picked. Replaces what was placed before for those rooms, a route you drew too; to recalculate your route use Recalculate the route drawn below"))
                             .clicked()
                         {
                             design = true;
                         }
-                        ui.weak(t("Valve in the middle of the room's ceiling, up into the attic, 1.5 m on a level run with the fan towards the ridge, then out through the roof; move the valve or the duct as needed."));
                     });
+                    ui.weak(t("Valve in the middle of the room's ceiling, up into the attic, on a level run with the fan, then out through the roof; move the valve or the duct as needed, then recalculate the route drawn."));
+                    ui.separator();
+                    ui.label(egui::RichText::new(t("Route drawn")).strong());
+                    if recalc.ducts.is_empty() {
+                        ui.weak(t("No fan with extract valves and an outlet on the exhaust ducts yet."));
+                    } else {
+                        use crate::sheet::{self, Col};
+                        let dcols = [
+                            Col::text("Duct"),
+                            Col::num("L", "m"),
+                            Col::num("Flow", "m³/h"),
+                            Col::num("Drawn", "Ø mm"),
+                            Col::num("Proposed", "Ø mm"),
+                            Col::num("v", "m/s"),
+                            Col::num("R", "Pa/m"),
+                        ];
+                        let ducts = &recalc.ducts;
+                        sheet::show(ui, "vzt.extract.ducts", &dcols, ducts.len(), |row, i| {
+                            let d = &ducts[i];
+                            row.cell(|ui| {
+                                let what = if d.branch { t("branch") } else { t("main") };
+                                let name = d.name.rsplit(" – ").next().unwrap_or(&d.name);
+                                if ui.link(format!("{name} ({what}, {})", d.system)).clicked() {
+                                    select = Some(d.id);
+                                }
+                            });
+                            row.text(num(d.length, 2));
+                            row.text(num(d.flow, 0));
+                            row.text(num(d.drawn_mm, 0));
+                            let changed = (d.new_mm - d.drawn_mm).abs() > 0.5;
+                            if changed {
+                                row.cell(|ui| {
+                                    ui.colored_label(ui.visuals().warn_fg_color, num(d.new_mm, 0));
+                                });
+                            } else {
+                                row.text(num(d.new_mm, 0));
+                            }
+                            row.text(num(d.v, 2));
+                            row.text(num(d.r_pa_m, 2));
+                        }, None);
+                        for (id, product) in &recalc.products {
+                            let what = model.get(*id).map_or(String::new(), |e| e.name.clone());
+                            let to = xf::valve(product).map_or(product.clone(), |a| a.title());
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                format!("{what}: {} {to}", t("becomes")),
+                            );
+                        }
+                        for n in &recalc.notes {
+                            ui.colored_label(ui.visuals().warn_fg_color, n);
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            let n = recalc.changed().count() + recalc.products.len();
+                            if recalc.is_settled() {
+                                ui.weak(t("The route drawn already has the proposed sizes."));
+                            } else if ui
+                                .button(format!("{} ({n})", t("Recalculate the route drawn")))
+                                .on_hover_text(t("Sets the proposed diameters on the ducts as you drew them and the extract valves and roof outlet in those sizes; nothing is moved or added"))
+                                .clicked()
+                            {
+                                apply_recalc = true;
+                            }
+                        });
+                        ui.weak(t("The air each duct carries at the rooms' need: a branch of one room as wide as its extract valve for the branch velocity, a duct of more rooms by the main velocity and never narrower than a branch it takes, from the fan on at least the fan's size (STN EN 1506 series; velocities as in Duct sizing). The fan's working point, the pressures and the valves' throttling are in Fans drawn below."));
+                    }
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(t("Bends"));
@@ -278,8 +361,9 @@ impl CreaBimApp {
                     let bcols = [
                         Col::text("Item"),
                         Col::num("Qty", ""),
-                        Col::num("Unit price", "excl. VAT"),
-                        Col::num("Total", "excl. VAT"),
+                        Col::num("Catalogue price", ""),
+                        Col::num("Own price", "€ excl. VAT"),
+                        Col::num("Total", ""),
                     ];
                     sheet::show(ui, "vzt.extract.bill", &bcols, bill.len(), |row, i| {
                         let b = &bill[i];
@@ -287,16 +371,120 @@ impl CreaBimApp {
                             ui.label(&b.name).on_hover_text(&b.source);
                         });
                         row.text(format!("{} {}", num(b.qty, if b.unit == "m" { 1 } else { 0 }), b.unit));
-                        row.text(b.price.map_or(t("on request"), |(p, c)| format!("{} {c}", num(p, 2))));
+                        row.text(b.catalogue.map_or(t("on request"), |(p, c)| format!("{} {c}", num(p, 2))));
+                        row.cell(|ui| {
+                            let text = prices.entry(b.key.clone()).or_default();
+                            ui.add(
+                                egui::TextEdit::singleline(text)
+                                    .desired_width(70.0)
+                                    .hint_text(t("catalogue")),
+                            )
+                            .on_hover_text(t("Your price per piece or metre, € without VAT; empty takes the catalogue's. Kept in the project once saved."));
+                        });
                         row.text(
                             b.price
                                 .map_or("–".into(), |(p, c)| format!("{} {c}", num(p * b.qty, 2))),
                         );
                     }, None);
+                    let typed = parse_prices(&prices);
+                    ui.horizontal_wrapped(|ui| {
+                        match &typed {
+                            Err(k) => {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    format!("{}: {k}", t("Not a price")),
+                                );
+                            }
+                            Ok(m) if *m != own => {
+                                if ui.button(t("Save the prices in the project")).clicked() {
+                                    save_prices = true;
+                                }
+                            }
+                            Ok(_) => {}
+                        }
+                        let (with, without) = bill.iter().fold((0.0, 0.0), |(w, o), b| match b.price {
+                            Some((p, c)) if c.contains("s DPH") => (w + p * b.qty, o),
+                            Some((p, _)) => (w, o + p * b.qty),
+                            None => (w, o),
+                        });
+                        ui.label(format!(
+                            "{}: {} € {} + {} € {}",
+                            t("Total"),
+                            num(without, 2),
+                            t("excl. VAT"),
+                            num(with, 2),
+                            t("incl. VAT")
+                        ));
+                    });
+                    ui.weak(t("Catalogue prices are from the shops named in each item's source (move the mouse over it); a price you type replaces it in this project and is saved with it."));
                 });
             });
         if picked_now != picked {
             st.rooms = Some(picked_now.clone());
+        }
+        let typed = parse_prices(&prices);
+        st.prices = Some(prices);
+        if save_prices {
+            if let Ok(m) = typed {
+                let mut info = self
+                    .doc
+                    .model()
+                    .project_info()
+                    .map(|(_, p)| p.clone())
+                    .unwrap_or_default();
+                info.prices = m;
+                let tx = creabim_core::set_project(self.doc.model(), info);
+                match self.doc.commit(tx) {
+                    Ok(_) => {
+                        self.status = t("Prices saved in the project. Ctrl+Z to undo.").to_string();
+                        st.prices = None;
+                    }
+                    Err(e) => self.status = format!("Couldn't do that: {e}"),
+                }
+            }
+        }
+        if apply_recalc {
+            let mut tx = Transaction::new("Recalculate the extract route");
+            for d in recalc.changed() {
+                if let Some(before) = self.doc.model().get(d.id).cloned() {
+                    let mut after = before.clone();
+                    if let creabim_core::ElementKind::Pipe(p) = &mut after.kind {
+                        let wall = (p.outer_mm - p.inner_mm).max(0.0);
+                        p.nominal_mm = d.new_mm;
+                        p.outer_mm = d.new_mm + wall;
+                        p.inner_mm = d.new_mm;
+                    }
+                    // the duct's name says its size
+                    if let Some((head, _)) = after.name.rsplit_once(" – potrubie Ø") {
+                        after.name = format!("{head} – potrubie Ø{:.0}", d.new_mm);
+                    }
+                    tx = tx.replace(before, after);
+                }
+            }
+            for (id, product) in &recalc.products {
+                if let Some(before) = self.doc.model().get(*id).cloned() {
+                    let mut after = before.clone();
+                    if let creabim_core::ElementKind::Valve(v) = &mut after.kind {
+                        v.product = Some(product.clone());
+                    }
+                    tx = tx.replace(before, after);
+                }
+            }
+            let n = recalc.changed().count() + recalc.products.len();
+            match self.doc.commit(tx) {
+                Ok(_) => {
+                    self.status = format!(
+                        "{}: {n}. {}",
+                        t("Route drawn recalculated, changes"),
+                        t("Ctrl+Z to undo.")
+                    )
+                }
+                Err(e) => self.status = format!("Couldn't do that: {e}"),
+            }
+        }
+        if sketch {
+            self.start_ufh_zone(crate::roomtool::UfhZone::AirRoute);
+            self.park(t("Main duct route").to_string());
         }
         if let Some(id) = select {
             self.selection.only(id);
@@ -331,4 +519,97 @@ impl CreaBimApp {
         }
         self.extract = if open { Some(st) } else { None };
     }
+}
+
+/// The prices typed, by key: empty ones left out; the first that is no
+/// number given back.
+fn parse_prices(
+    typed: &std::collections::BTreeMap<String, String>,
+) -> Result<std::collections::BTreeMap<String, f64>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for (k, v) in typed {
+        let v = v.trim().replace(['€', ' ', '\u{a0}'], "").replace(',', ".");
+        if v.is_empty() {
+            continue;
+        }
+        match v.parse::<f64>() {
+            Ok(p) if p >= 0.0 && p.is_finite() => {
+                out.insert(k.clone(), p);
+            }
+            _ => return Err(v),
+        }
+    }
+    Ok(out)
+}
+
+impl CreaBimApp {
+    /// The velocities ducts are sized for: the Duct sizing window's while
+    /// it is open, else as it was last written, else the residential
+    /// table's.
+    pub(super) fn duct_limits(&self) -> creabim_services::ductsizing::Limits {
+        use creabim_services::ductsizing::{Building, Limits};
+        self.ducts
+            .or_else(|| self.saved_settings("ducts"))
+            .unwrap_or_else(|| {
+                Limits::of(
+                    Building::Residential,
+                    &super::ductsui::velocity_tables(self.doc.model()),
+                )
+            })
+    }
+
+    /// The extract's main route just sketched in the plan: the design laid
+    /// along it for the rooms picked in the window (George 2026-12-05).
+    pub(super) fn extract_route_drawn(&mut self, line: &crate::outline::EdgeLine) {
+        let t = crate::i18n::tr;
+        let st = self.extract.clone().unwrap_or_default();
+        let ho = self.heat_opts();
+        let model = self.doc.model();
+        let rooms = st.rooms.clone().unwrap_or_else(|| default_rooms(model));
+        let speed = (!st.speed.is_empty()).then_some(st.speed.as_str());
+        let (add, remove, warn) =
+            xf::propose_route(model, &ho, &rooms, &st.fan, speed, &line.points);
+        if add.is_empty() {
+            self.status = format!("{} {}", t("Main duct route:"), warn.join(" "));
+            return;
+        }
+        let mut tx = Transaction::new("Extract along the main route");
+        tx = tx.remove_all_cascade(self.doc.model(), &remove);
+        for e in add {
+            tx = tx.insert(e);
+        }
+        match self.doc.commit(tx) {
+            Ok(_) => {
+                self.tag_trade_rooms();
+                self.status = format!(
+                    "{} {}",
+                    t("Ducts laid along the main route. Move them as needed and recalculate the route drawn. Ctrl+Z to undo."),
+                    warn.join(" ")
+                );
+            }
+            Err(e) => self.status = format!("Couldn't do that: {e}"),
+        }
+    }
+}
+
+/// The rooms a design is for when none are picked: bathrooms, WCs,
+/// laundries and plant rooms.
+fn default_rooms(model: &creabim_core::Model) -> Vec<ElementId> {
+    use creabim_core::roomtype::RoomType as R;
+    xf::candidates(model)
+        .into_iter()
+        .filter(|(id, _, _)| {
+            let Some(e) = model.get(*id) else {
+                return false;
+            };
+            let creabim_core::ElementKind::Room(r) = &e.kind else {
+                return false;
+            };
+            matches!(
+                R::of(&r.occupancy, &e.name),
+                R::Bathroom | R::Toilet | R::Utility | R::Laundry
+            )
+        })
+        .map(|c| c.0)
+        .collect()
 }
