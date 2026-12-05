@@ -185,6 +185,14 @@ pub fn system_num(model: &Model, calc: &str, code: &str, key: &str) -> Option<f6
     system_value(model, calc, code, key).and_then(|v| v.number())
 }
 
+/// A number the designer set in a written calculation's window
+/// (`p_sv` of "expvessel"), read from its saved settings.
+pub fn setting_num(model: &Model, calc: &str, key: &str) -> Option<f64> {
+    creabim_core::results::settings_of::<serde_json::Value>(model, calc)?
+        .get(key)?
+        .as_f64()
+}
+
 /// The same as text.
 pub fn system_text(model: &Model, calc: &str, code: &str, key: &str) -> Option<String> {
     system_value(model, calc, code, key).map(|v| v.shown())

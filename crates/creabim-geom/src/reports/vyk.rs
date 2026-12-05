@@ -417,17 +417,41 @@ pub fn doc(cx: &Ctx) -> Doc {
              domový rozvod SV a TV {tv}."
         ),
     ));
-    blocks.extend(
-        cx.blocks(
-            "vyk.skusky",
-            "Skúšky",
-            "Po ukončení montážnych prác sa vykonajú tlakové skúšky a vykurovacia skúška v zmysle \
-         STN EN 14336:2026. Počas vykurovacej skúšky bude doregulovaný vykurovací systém \
-         nastavením regulačných armatúr vykurovacích telies a rozdeľovačov podlahového \
-         vykurovania."
-                .to_string(),
+    // HERZ "Hydraulická tlaková skúška pre rozvody vykurovania podľa STN
+    // EN 14336" (George 2026-12-05, creabim/sprava-vzory/): 1,3 × the
+    // highest working pressure, at least 1 bar; 2 h, topped up, 12 h, a
+    // drop of 0,2 bar at most; the highest working pressure is the
+    // safety valve's of the expansion vessel calculation
+    let test = match tzb::setting_num(m, "expvessel", "p_sv") {
+        Some(p) => format!(
+            "max. prevádzkový tlak sústavy {} bar (otvárací pretlak poistného ventilu) × 1,3 = {} bar",
+            n(p, 1),
+            n((1.3 * p).max(1.0), 1)
         ),
-    );
+        None => fill("max. prevádzkový tlak – výpočet expanznej nádoby"),
+    };
+    blocks.extend(cx.blocks(
+        "vyk.skusky",
+        "Skúšky",
+        format!(
+            "Po ukončení montážnych prác sa na dokončenom a nezakrytom systéme vykoná hydraulická \
+             tlaková skúška vodou v zmysle STN EN 14336 podľa postupu výrobcu rúrok (HERZ). Pred \
+             skúškou sa zo systému demontujú meracie a bezpečnostné zariadenia (merače tepla, \
+             tlakové expanzné nádoby, tlakové spínače), uzatvoria sa ventily na koncoch skúšaného \
+             systému a otvoria všetky ventily v ňom; systém sa napustí vodou a riadne odvzdušní.\n\n\
+             - skúšobný tlak: {test} (najmenej 1 bar); všetky komponenty musia byť navrhnuté na \
+             tento tlak,\n\
+             - po 2 hodinách sa tlak skontroluje a pri poklese (dilatácia rúrok) sa dotlakuje na \
+             skúšobný tlak,\n\
+             - skúšobný tlak pôsobí ďalších 12 hodín, počas ktorých sa vizuálne kontroluje celý \
+             systém, hlavne všetky spoje,\n\
+             - systém vyhovuje, ak tlak po 12 hodinách neklesne o viac ako 0,2 bar; inak sa \
+             netesnosti odstránia a skúška sa opakuje.\n\n\
+             O skúške sa vyhotoví protokol. Po tlakovej skúške sa vykoná vykurovacia skúška, \
+             počas ktorej bude doregulovaný vykurovací systém nastavením regulačných armatúr \
+             vykurovacích telies a rozdeľovačov podlahového vykurovania."
+        ),
+    ));
     blocks.push(Block::Signature {
         place_date: cx.place_date(),
         name: cx.signer(Some("VYK")),
