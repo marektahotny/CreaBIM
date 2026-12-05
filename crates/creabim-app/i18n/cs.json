@@ -10464,5 +10464,20 @@
  "Domestic waste water": "Množství splaškových vod",
  "Waste water = the water demand without the animals' water and the watering (Príloha č. 3 III): common practice, vyhl. 684/2006 has no rule for it (§ 3 ods. 17: the inflow to a treatment plant is measured). The sewer pipes are sized by STN EN 12056-2.": "Množství splaškových vod = potřeba vody bez napájení zvířat a zálivky/kropení (příloha č. 3 část III): zavedená praxe, vyhl. 684/2006 to neupravuje (§ 3 odst. 17: přítok do ČOV se určí měřením). Potrubí kanalizace se navrhuje podle STN EN 12056-2.",
  "Domestic waste water (equal to the water demand without watering and animals)": "Množství splaškových vod (rovné potřebě vody bez zálivky a napájení zvířat)",
- "Waste water": "Splaškové vody"
+ "Waste water": "Splaškové vody",
+ "Auto: no combustible outer layer": "Automaticky – bez hořlavé vrstvy",
+ "Partly fire-open (set by hand)": "Částečně požárně otevřená (ručně)",
+ "Not fire-open (set by hand)": "Není požárně otevřená (ručně)",
+ "The wall meets its fire resistance, but its outer face can give off more than 100 MJ/m² in a fire: a partly fire-open area in the separation distance (STN 92 0201-4, 4.1.3). Auto reckons Q = thickness × density × heat value of the combustible layers outside the core (tables fire_heat_value, fire_face)": "Stěna splňuje požární odolnost, ale její vnější hořlavý povrch může při požáru uvolnit více než 100 MJ/m²: částečně požárně otevřená plocha v odstupové vzdálenosti (STN 92 0201-4, čl. 4.1.3). Automaticky se počítá Q = tloušťka × objemová hmotnost × výhřevnost hořlavých vrstev před jádrem stěny (tabulky fire_heat_value, fire_face)",
+ "a partly fire-open area": "částečně požárně otevřená plocha",
+ "not a fire-open area": "není požárně otevřená plocha",
+ "marked by the designer": "určil projektant",
+ "reckoned": "výpočet",
+ "the program's table is missing:": "v programu chybí tabulka:",
+ "no heat value or density for:": "chybí výhřevnost nebo objemová hmotnost pro:",
+ "Combustible outer face of": "Hořlavý vnější povrch skladby",
+ "more than 100 MJ/m² from its outer side: a partly fire-open area (Q = thickness × density × heat value)": "více než 100 MJ/m² z vnější strany: částečně požárně otevřená plocha (Q = tloušťka × objemová hmotnost × výhřevnost)",
+ "Auto: data missing": "Automaticky – chybí údaj",
+ "Auto: partly fire-open": "Automaticky – ano",
+ "Auto: not fire-open": "Automaticky – ne"
 }
