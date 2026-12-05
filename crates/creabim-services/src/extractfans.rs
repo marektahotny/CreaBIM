@@ -432,6 +432,8 @@ struct Seg {
     d_mm: f64,
     /// The duct's nominal size (what it is sold as), mm.
     dn: f64,
+    /// A round duct (Spiro), not a rectangular one.
+    round: bool,
     len: f64,
     /// The duct (pipe element) it is a stretch of.
     pipe: ElementId,
@@ -522,6 +524,7 @@ fn graph(model: &Model) -> Graph {
                     } else {
                         diameter(p)
                     },
+                    round: p.height_mm.is_none(),
                     len: at.distance(to),
                     pipe: *pid,
                 });
@@ -1537,6 +1540,331 @@ pub fn spiro_price(d: f64) -> Option<(f64, &'static str)> {
         .map(|&(_, p)| (p, "€ bez DPH"))
 }
 
+/// Spiro fittings, € s DPH as klimatizacia-vetranie.sk lists them
+/// (12/2026); the shop shows the price bez DPH as that / 1,23.
+pub const SPIRO_FITTINGS_SOURCE: &str = "klimatizacia-vetranie.sk, Spiro tvarovky z pozinkovaného plechu, cenník 12/2026 (cena s DPH / 1,23 = bez DPH, ako ju ukazuje obchod)";
+/// Koleno 90°, by Ø.
+const SPIRO_BEND_90: &[(f64, f64)] = &[
+    (100.0, 6.58),
+    (125.0, 8.86),
+    (160.0, 12.05),
+    (200.0, 17.90),
+    (250.0, 23.55),
+    (315.0, 35.36),
+];
+/// Koleno 45°, by Ø.
+const SPIRO_BEND_45: &[(f64, f64)] = &[
+    (100.0, 5.41),
+    (125.0, 6.27),
+    (160.0, 8.61),
+    (200.0, 10.76),
+    (250.0, 18.39),
+    (315.0, 24.48),
+];
+/// T-kus 90°, by Ø.
+const SPIRO_TEE_90: &[(f64, f64)] = &[
+    (100.0, 7.44),
+    (125.0, 8.79),
+    (160.0, 12.79),
+    (200.0, 16.17),
+    (250.0, 30.20),
+    (315.0, 40.59),
+];
+/// T-kus 45°, by Ø.
+const SPIRO_TEE_45: &[(f64, f64)] = &[
+    (100.0, 15.87),
+    (125.0, 16.61),
+    (160.0, 21.40),
+    (200.0, 31.30),
+    (250.0, 38.68),
+    (315.0, 56.58),
+];
+/// T-kus 90° redukovaný: main Ø, branch Ø.
+const SPIRO_TEE_90_REDUCED: &[(f64, f64, f64)] = &[
+    (125.0, 100.0, 11.50),
+    (160.0, 100.0, 12.92),
+    (160.0, 125.0, 14.02),
+    (200.0, 125.0, 18.33),
+    (200.0, 160.0, 20.05),
+    (250.0, 200.0, 23.74),
+    (250.0, 160.0, 26.32),
+    (315.0, 200.0, 39.48),
+    (315.0, 250.0, 42.31),
+];
+/// Prechod (reducer): larger Ø, smaller Ø.
+const SPIRO_REDUCER: &[(f64, f64, f64)] = &[
+    (100.0, 80.0, 5.72),
+    (125.0, 100.0, 6.89),
+    (160.0, 125.0, 7.50),
+    (160.0, 100.0, 7.50),
+    (150.0, 125.0, 8.24),
+    (200.0, 160.0, 9.59),
+    (200.0, 125.0, 9.59),
+    (160.0, 150.0, 10.46),
+    (250.0, 160.0, 11.62),
+    (250.0, 200.0, 12.18),
+    (315.0, 250.0, 16.91),
+    (315.0, 200.0, 17.65),
+    (225.0, 200.0, 18.88),
+    (180.0, 160.0, 19.19),
+    (280.0, 250.0, 19.80),
+    (355.0, 315.0, 20.66),
+];
+/// Spojka na potrubie (pipe to pipe), by Ø.
+const SPIRO_PIPE_COUPLING: &[(f64, f64)] = &[
+    (100.0, 2.34),
+    (125.0, 2.64),
+    (160.0, 3.08),
+    (200.0, 3.38),
+    (250.0, 4.24),
+    (315.0, 6.21),
+];
+/// Spojka na tvarovku (fitting to fitting), by Ø.
+const SPIRO_FITTING_COUPLING: &[(f64, f64)] = &[
+    (100.0, 2.52),
+    (125.0, 2.95),
+    (150.0, 3.08),
+    (160.0, 3.20),
+    (200.0, 3.69),
+    (250.0, 5.29),
+    (315.0, 5.84),
+];
+/// The length Spiro duct is sold in at that shop, m: a straight run
+/// takes a pipe coupling every piece.
+pub const SPIRO_PIECE_M: f64 = 1.0;
+
+fn bez_dph(s_dph: f64) -> (f64, &'static str) {
+    ((s_dph / 1.23 * 100.0).round() / 100.0, "€ bez DPH")
+}
+
+fn by_d(table: &[(f64, f64)], d: f64) -> Option<(f64, &'static str)> {
+    table
+        .iter()
+        .find(|(dn, _)| (dn - d).abs() < 0.5)
+        .map(|&(_, p)| bez_dph(p))
+}
+
+fn by_dd(table: &[(f64, f64, f64)], d: f64, b: f64) -> Option<(f64, &'static str)> {
+    table
+        .iter()
+        .find(|(dn, bn, _)| (dn - d).abs() < 0.5 && (bn - b).abs() < 0.5)
+        .map(|&(_, _, p)| bez_dph(p))
+}
+
+/// One kind of Spiro fitting counted from the drawn ducts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fitting {
+    pub key: String,
+    pub name: String,
+    pub qty: f64,
+    pub price: Option<(f64, &'static str)>,
+}
+
+/// The Spiro fittings the round exhaust ducts `on` the fans take, read
+/// from how they are drawn: a bend where the way turns (45° steps), a
+/// tee where a duct joins another (90° or 45°, reduced where the shop
+/// has it, else a full tee and a reducer), a reducer where Ø changes,
+/// a pipe coupling between pieces of a straight run, and a fitting
+/// coupling where two fittings meet with no pipe between. Valves, the
+/// fan and the hood go straight into the duct.
+fn fittings(g: &Graph, on: &[bool]) -> Vec<Fitting> {
+    let mut out: Vec<Fitting> = vec![];
+    let mut put = |key: String, name: String, price: Option<(f64, &'static str)>, n: f64| {
+        if n <= 0.0 {
+            return;
+        }
+        match out.iter_mut().find(|f| f.key == key) {
+            Some(f) => f.qty += n,
+            None => out.push(Fitting {
+                key,
+                name,
+                qty: n,
+                price,
+            }),
+        }
+    };
+    let bend = |put: &mut dyn FnMut(String, String, Option<(f64, &'static str)>, f64),
+                d: f64,
+                deg: f64| {
+        let steps = (deg / 45.0).round().max(1.0) as u32;
+        let (n90, n45) = (steps / 2, steps % 2);
+        put(
+            format!("spiro-koleno90-{d:.0}"),
+            format!("Spiro koleno 90° Ø{d:.0}"),
+            by_d(SPIRO_BEND_90, d),
+            n90 as f64,
+        );
+        put(
+            format!("spiro-koleno45-{d:.0}"),
+            format!("Spiro koleno 45° Ø{d:.0}"),
+            by_d(SPIRO_BEND_45, d),
+            n45 as f64,
+        );
+    };
+    let reducer =
+        |put: &mut dyn FnMut(String, String, Option<(f64, &'static str)>, f64), a: f64, b: f64| {
+            let (d, s) = if a >= b { (a, b) } else { (b, a) };
+            if d - s < 0.5 {
+                return;
+            }
+            put(
+                format!("spiro-prechod-{d:.0}-{s:.0}"),
+                format!("Spiro prechod Ø{d:.0}-{s:.0}"),
+                by_dd(SPIRO_REDUCER, d, s),
+                1.0,
+            );
+        };
+    let valve_at: Vec<bool> = {
+        let mut v = vec![false; g.points.len()];
+        for (_, _, at, _) in &g.valves {
+            v[*at] = true;
+        }
+        v
+    };
+    let round = |k: usize| g.segs[k].round && on[g.segs[k].a];
+    let away = |i: usize, k: usize| {
+        let s = &g.segs[k];
+        let j = if s.a == i { s.b } else { s.a };
+        (g.points[j] - g.points[i]).normalize_or_zero()
+    };
+    // what stands at each point: 0 nothing (the run goes on), 1 a
+    // fitting, 2 an end, a valve or the fan
+    let mut kind = vec![2u8; g.points.len()];
+    for i in 0..g.points.len() {
+        let ks: Vec<usize> = g.adj[i].iter().copied().filter(|&k| round(k)).collect();
+        if ks.is_empty() {
+            continue;
+        }
+        if valve_at[i] || ks.len() == 1 {
+            continue;
+        }
+        if ks.len() == 2 {
+            let (a, b) = (&g.segs[ks[0]], &g.segs[ks[1]]);
+            let turn = (-away(i, ks[0]).dot(away(i, ks[1])))
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            if turn < 10.0 {
+                if (a.dn - b.dn).abs() < 0.5 {
+                    kind[i] = 0;
+                } else {
+                    kind[i] = 1;
+                    reducer(&mut put, a.dn, b.dn);
+                }
+            } else {
+                kind[i] = 1;
+                bend(&mut put, a.dn.max(b.dn), turn);
+                reducer(&mut put, a.dn, b.dn);
+            }
+            continue;
+        }
+        kind[i] = 1;
+        // the straightest pair is the main, the rest branch off it
+        let mut best = (0, 1, 2.0);
+        for x in 0..ks.len() {
+            for y in x + 1..ks.len() {
+                let c = away(i, ks[x]).dot(away(i, ks[y]));
+                if c < best.2 {
+                    best = (x, y, c);
+                }
+            }
+        }
+        let (ma, mb) = (&g.segs[ks[best.0]], &g.segs[ks[best.1]]);
+        let main = ma.dn.max(mb.dn);
+        reducer(&mut put, ma.dn, mb.dn);
+        let along = (away(i, ks[best.0]) - away(i, ks[best.1])).normalize_or_zero();
+        for (n, &k) in ks.iter().enumerate() {
+            if n == best.0 || n == best.1 {
+                continue;
+            }
+            let b = g.segs[k].dn;
+            let off = away(i, k)
+                .dot(along)
+                .abs()
+                .clamp(0.0, 1.0)
+                .acos()
+                .to_degrees();
+            if off < 67.5 {
+                put(
+                    format!("spiro-t45-{main:.0}"),
+                    format!("Spiro T-kus 45° Ø{main:.0}"),
+                    by_d(SPIRO_TEE_45, main),
+                    1.0,
+                );
+                reducer(&mut put, main, b);
+            } else if (main - b).abs() < 0.5 {
+                put(
+                    format!("spiro-t90-{main:.0}"),
+                    format!("Spiro T-kus 90° Ø{main:.0}"),
+                    by_d(SPIRO_TEE_90, main),
+                    1.0,
+                );
+            } else if let Some(p) = by_dd(SPIRO_TEE_90_REDUCED, main, b) {
+                put(
+                    format!("spiro-t90-{main:.0}-{b:.0}"),
+                    format!("Spiro T-kus 90° redukovaný Ø{main:.0}-{b:.0}-{main:.0}"),
+                    Some(p),
+                    1.0,
+                );
+            } else {
+                put(
+                    format!("spiro-t90-{main:.0}"),
+                    format!("Spiro T-kus 90° Ø{main:.0}"),
+                    by_d(SPIRO_TEE_90, main),
+                    1.0,
+                );
+                reducer(&mut put, main, b);
+            }
+        }
+    }
+    // straight runs: segments joined where nothing stands
+    let mut seen = vec![false; g.segs.len()];
+    for k0 in 0..g.segs.len() {
+        if seen[k0] || !round(k0) {
+            continue;
+        }
+        seen[k0] = true;
+        let mut len = g.segs[k0].len;
+        let mut ends = vec![];
+        for start in [g.segs[k0].a, g.segs[k0].b] {
+            let (mut i, mut k) = (start, k0);
+            while kind[i] == 0 {
+                let Some(&n) = g.adj[i].iter().find(|&&n| n != k && round(n)) else {
+                    break;
+                };
+                if seen[n] {
+                    break;
+                }
+                seen[n] = true;
+                len += g.segs[n].len;
+                let s = &g.segs[n];
+                i = if s.a == i { s.b } else { s.a };
+                k = n;
+            }
+            ends.push(kind[i]);
+        }
+        let d = g.segs[k0].dn;
+        if len < 0.15 && ends.iter().all(|&e| e == 1) {
+            put(
+                format!("spiro-spojka-tv-{d:.0}"),
+                format!("Spiro spojka na tvarovku Ø{d:.0}"),
+                by_d(SPIRO_FITTING_COUPLING, d),
+                1.0,
+            );
+            continue;
+        }
+        let pieces = (len / SPIRO_PIECE_M - 0.05).ceil().max(1.0);
+        put(
+            format!("spiro-spojka-{d:.0}"),
+            format!("Spiro spojka na potrubie Ø{d:.0}"),
+            by_d(SPIRO_PIPE_COUPLING, d),
+            pieces - 1.0,
+        );
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
 /// The bill of the extracts, read from the model: fans, valves and
 /// outlets by their product, and the ducts the fans are on.
 pub fn bill(model: &Model) -> Vec<BillLine> {
@@ -1608,6 +1936,16 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             l,
             spiro_price(d),
             &format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
+        );
+    }
+    for f in fittings(&g, &on) {
+        add(
+            &f.key,
+            f.name,
+            "ks",
+            f.qty,
+            f.price,
+            &format!("počet z nakresleného potrubia; cena: {SPIRO_FITTINGS_SOURCE}"),
         );
     }
     lines
@@ -2611,6 +2949,56 @@ mod tests {
         let text = serde_json::to_string(doc.model().project_info().unwrap().1).unwrap();
         let back: creabim_core::ProjectInfo = serde_json::from_str(&text).unwrap();
         assert_eq!(back.prices.get(fan_id), Some(&199.0));
+    }
+
+    #[test]
+    fn spiro_fittings_are_counted_from_the_drawn_ducts() {
+        let mut doc = Document::from_model(creabim_core::sample::layered_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let p = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let d125 = |a, b| {
+            let mut d = duct(level, "VZO", a, b);
+            d.nominal_mm = 125.0;
+            d.outer_mm = 125.0;
+            d.inner_mm = 124.0;
+            d
+        };
+        let main = [
+            d125(p(1.0, 3.0, 2.6), p(3.0, 3.0, 2.6)),
+            d125(p(3.0, 3.0, 2.6), p(5.0, 3.0, 2.6)),
+            d125(p(5.0, 3.0, 2.6), p(5.0, 3.0, 4.0)),
+        ];
+        let branch = duct(level, "VZO", p(3.0, 1.0, 2.6), p(3.0, 3.0, 2.6));
+        let mut tx = Transaction::new("d");
+        let mut ids = vec![];
+        for d in main.into_iter().chain([branch]) {
+            let e = Element::new("Duct", ElementKind::Pipe(d));
+            ids.push(e.id);
+            tx = tx.insert(e);
+        }
+        let mut fv = Valve::new(ids[2], 0.5, "ventilator");
+        fv.product = Some(CENTRAL_FAN.into());
+        let mut v1 = Valve::new(ids[0], 0.0, "vyustO");
+        v1.product = Some("SA-EFF-125-SW".into());
+        let mut v2 = Valve::new(ids[3], 0.0, "vyustO");
+        v2.product = Some("SA-EFF-100-SW".into());
+        for v in [fv, v1, v2] {
+            tx = tx.insert(Element::new("V", ElementKind::Valve(v)));
+        }
+        doc.commit(tx).unwrap();
+        let b = bill(doc.model());
+        let qty = |key: &str| b.iter().find(|l| l.key == key).map(|l| l.qty);
+        assert_eq!(qty("spiro-koleno90-125"), Some(1.0));
+        assert_eq!(qty("spiro-t90-125-100"), Some(1.0));
+        // 2 m runs of 1 m pieces: one coupling each
+        assert_eq!(qty("spiro-spojka-125"), Some(2.0));
+        assert_eq!(qty("spiro-spojka-100"), Some(1.0));
+        assert_eq!(qty("spiro-koleno45-125"), None);
+        let tee = b.iter().find(|l| l.key == "spiro-t90-125-100").unwrap();
+        // 11,50 € s DPH at the shop
+        assert_eq!(tee.catalogue, Some((9.35, "€ bez DPH")));
+        let bend = b.iter().find(|l| l.key == "spiro-koleno90-125").unwrap();
+        assert_eq!(bend.catalogue, Some((7.20, "€ bez DPH")));
     }
 
     #[test]
