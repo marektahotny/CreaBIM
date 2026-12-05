@@ -396,6 +396,9 @@ pub struct Inlet {
     /// What its valve must throttle beyond its own way's loss so the
     /// fan's air shares as the rooms need, Pa (0 on the worst way).
     pub throttle: f64,
+    /// Its valve's sound power at the flow it gets, fully open, LwA
+    /// dB(A), where the maker gives it.
+    pub lwa: Option<f64>,
 }
 
 /// One fan checked.
@@ -427,7 +430,11 @@ struct Seg {
     a: usize,
     b: usize,
     d_mm: f64,
+    /// The duct's nominal size (what it is sold as), mm.
+    dn: f64,
     len: f64,
+    /// The duct (pipe element) it is a stretch of.
+    pipe: ElementId,
 }
 
 /// A round duct's diameter for the friction, mm: a rectangular one's
@@ -490,7 +497,7 @@ fn graph(model: &Model) -> Graph {
         points.len() - 1
     };
     let mut segs = vec![];
-    for (_, p, a, b) in &pipes {
+    for (pid, p, a, b) in &pipes {
         let d = *b - *a;
         let len = d.length();
         let mut ts: Vec<f64> = cuts
@@ -510,7 +517,13 @@ fn graph(model: &Model) -> Graph {
                     a: point(at),
                     b: point(to),
                     d_mm: diameter(p),
+                    dn: if p.height_mm.is_none() && p.nominal_mm > 1.0 {
+                        p.nominal_mm
+                    } else {
+                        diameter(p)
+                    },
                     len: at.distance(to),
+                    pipe: *pid,
                 });
             }
             at = to;
@@ -755,6 +768,7 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
                 bends,
                 undercut,
                 throttle: 0.0,
+                lwa: None,
             });
             paths.push((*at, path));
         }
@@ -855,6 +869,7 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
         for (k, i) in inlets.iter_mut().enumerate() {
             i.flow = (q * share[k]).round();
             i.throttle = at_need.get(k).map_or(0.0, |own| dp_need - own);
+            i.lwa = accs.get(k).copied().flatten().and_then(|a| a.lwa(i.flow));
         }
         if outlet.is_none() {
             notes.push("Potrubie nemá výfuk von (hlavicu ani voľný koniec).".to_string());
@@ -882,6 +897,241 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
     out
 }
 
+/// One duct of a fan's ducts recalculated as drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DuctRow {
+    pub id: ElementId,
+    /// The fan whose ducts it is.
+    pub fan: ElementId,
+    pub name: String,
+    pub system: String,
+    pub length: f64,
+    /// The most air its stretches carry at the rooms' need, m³/h.
+    pub flow: f64,
+    /// It carries one room's air only (a branch's velocity applies).
+    pub branch: bool,
+    /// The diameter drawn and the one the recalculation gives, mm.
+    pub drawn_mm: f64,
+    pub new_mm: f64,
+    /// The velocity, m/s, and the friction, Pa/m, in the new diameter.
+    pub v: f64,
+    pub r_pa_m: f64,
+}
+
+/// A fan's ducts recalculated as drawn (George 2026-12-05: his route
+/// stays, only the sizes follow the air): the ducts' diameters, the
+/// valves and the roof outlet in those sizes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recalc {
+    pub ducts: Vec<DuctRow>,
+    /// Valves (extract valves, roof outlets) given another size of
+    /// product: the valve and the product's id.
+    pub products: Vec<(ElementId, String)>,
+    pub notes: Vec<String>,
+}
+
+impl Recalc {
+    /// The ducts whose diameter changes.
+    pub fn changed(&self) -> impl Iterator<Item = &DuctRow> {
+        self.ducts
+            .iter()
+            .filter(|d| (d.new_mm - d.drawn_mm).abs() > 0.5)
+    }
+    /// Nothing to change in the model.
+    pub fn is_settled(&self) -> bool {
+        self.changed().next().is_none() && self.products.is_empty()
+    }
+}
+
+/// The extract valve of `dn` mm (at least) for a branch: of the maker of
+/// `now` where it makes one, with its loss in numbers where there is one.
+fn valve_for(want: f64, now: Option<&Accessory>) -> &'static Accessory {
+    let fits = |a: &&Accessory| a.dn >= want - 1.0;
+    let best = |maker: Option<&str>| {
+        VALVES
+            .iter()
+            .filter(fits)
+            .filter(|a| maker.is_none_or(|m| a.maker == m))
+            .min_by(|a, b| {
+                a.dn.total_cmp(&b.dn)
+                    .then(a.loss.is_empty().cmp(&b.loss.is_empty()))
+            })
+    };
+    now.and_then(|n| best(Some(n.maker)))
+        .or_else(|| {
+            VALVES
+                .iter()
+                .filter(fits)
+                .filter(|a| !a.loss.is_empty())
+                .min_by(|a, b| a.dn.total_cmp(&b.dn))
+        })
+        .or_else(|| best(None))
+        .unwrap_or(&VALVES[0])
+}
+
+/// Every fan's ducts recalculated as they are drawn (nothing moved): the
+/// air each duct carries at the rooms' need, a branch of one room as
+/// wide as its extract valve for the branch velocity, a duct of more
+/// rooms by the main velocity and never narrower than a branch it takes,
+/// from the fan on at least the fan's size (STN EN 1506 series,
+/// [`ductsizing::Limits`]); the extract valves and the roof outlet in
+/// the size of their duct.
+pub fn recalc(model: &Model, ho: &heatloss::Opts, limits: ductsizing::Limits) -> Recalc {
+    let g = graph(model);
+    let rows = check(model, ho, &Opts::default());
+    let (main_v, branch_v) = limits.of_system("VZO");
+    let mut out = Recalc::default();
+    let mut seen_pipe: Vec<ElementId> = vec![];
+    for r in &rows {
+        let Some(&(_, _, fat, _)) = g.valves.iter().find(|v| v.0 == r.id) else {
+            continue;
+        };
+        let reach = g.reach(fat);
+        // the outlet as the check found it: the hood, else the highest free end
+        let taken: Vec<usize> = g.valves.iter().map(|v| v.2).collect();
+        let hood = g
+            .valves
+            .iter()
+            .find(|v| v.1.kind == "vyfukVzt" && reach[v.2]);
+        let Some(outlet) = hood.map(|v| v.2).or_else(|| {
+            (0..g.points.len())
+                .filter(|&i| reach[i] && g.adj[i].len() == 1 && !taken.contains(&i))
+                .max_by(|&i, &j| g.points[i].z.total_cmp(&g.points[j].z))
+        }) else {
+            continue;
+        };
+        let inlets: Vec<&Inlet> = r.inlets.iter().filter(|i| i.id != r.id).collect();
+        if inlets.is_empty() || r.need <= 0.0 {
+            continue;
+        }
+        let many = inlets.len() > 1;
+        // each inlet's way to the outlet, the stretches past the fan
+        // marked, and its valve's size
+        let mut on: Vec<Vec<usize>> = vec![vec![]; g.segs.len()];
+        let mut past_fan = vec![false; g.segs.len()];
+        let mut branch_mm = vec![0.0; inlets.len()];
+        for (k, i) in inlets.iter().enumerate() {
+            let Some(&(_, ref v, at, _)) = g.valves.iter().find(|v| v.0 == i.id) else {
+                continue;
+            };
+            let Some(path) = g.path(at, outlet) else {
+                continue;
+            };
+            let now = v.product.as_deref().and_then(valve);
+            let want = ductsizing::round_for(i.need, branch_v).max(100.0);
+            let acc = valve_for(want, now);
+            branch_mm[k] = acc.dn;
+            if now.is_none_or(|n| n.id != acc.id) {
+                out.products.push((i.id, acc.id.to_string()));
+            }
+            let mut p = at;
+            let mut fan_seen = p == fat;
+            for s in path {
+                past_fan[s] |= fan_seen;
+                on[s].push(k);
+                let seg = &g.segs[s];
+                p = if seg.a == p { seg.b } else { seg.a };
+                fan_seen |= p == fat;
+            }
+        }
+        // each duct: the widest its stretches need
+        let mut by_pipe: Vec<DuctRow> = vec![];
+        for (s, ks) in on.iter().enumerate() {
+            if ks.is_empty() {
+                continue;
+            }
+            let seg = &g.segs[s];
+            let q: f64 = ks.iter().map(|&k| inlets[k].need).sum();
+            let widest = ks.iter().map(|&k| branch_mm[k]).fold(100.0, f64::max);
+            let branch = many && ks.len() == 1;
+            let mut d = if branch {
+                widest
+            } else {
+                ductsizing::round_for(q, main_v).max(widest)
+            };
+            if past_fan[s] {
+                d = d.max(r.fan.dn);
+            }
+            match by_pipe.iter_mut().find(|x| x.id == seg.pipe) {
+                Some(x) => {
+                    x.flow = x.flow.max(q);
+                    x.new_mm = x.new_mm.max(d);
+                    x.branch &= branch;
+                    x.length += seg.len;
+                }
+                None => {
+                    let Some(e) = model.get(seg.pipe) else {
+                        continue;
+                    };
+                    let ElementKind::Pipe(p) = &e.kind else {
+                        continue;
+                    };
+                    by_pipe.push(DuctRow {
+                        id: seg.pipe,
+                        fan: r.id,
+                        name: e.name.clone(),
+                        system: p.system.clone(),
+                        length: seg.len,
+                        flow: q,
+                        branch,
+                        drawn_mm: p.nominal_mm,
+                        new_mm: d,
+                        v: 0.0,
+                        r_pa_m: 0.0,
+                    });
+                }
+            }
+        }
+        for x in by_pipe.iter_mut() {
+            if let Some(Pipe {
+                height_mm: Some(_), ..
+            }) = model.get(x.id).and_then(|e| match &e.kind {
+                ElementKind::Pipe(p) => Some(p),
+                _ => None,
+            }) {
+                // a rectangular duct stays as drawn
+                x.new_mm = x.drawn_mm;
+                out.notes.push(format!(
+                    "{}: štvorhranné potrubie sa ponecháva, ako je nakreslené.",
+                    x.name
+                ));
+            }
+            x.v = ductsizing::velocity(x.flow, x.new_mm.max(1.0));
+            x.r_pa_m = ductsizing::friction(x.flow, x.new_mm.max(1.0));
+        }
+        // the roof outlet in its duct's size
+        if let Some((hid, hv, hat, _)) = hood {
+            let d = g.adj[*hat]
+                .iter()
+                .filter_map(|&s| by_pipe.iter().find(|x| x.id == g.segs[s].pipe))
+                .map(|x| x.new_mm)
+                .fold(0.0, f64::max);
+            let now = hv.product.as_deref().and_then(valve);
+            if d > 0.0 {
+                let pick = now
+                    .and_then(|n| n.sizes().into_iter().find(|a| (a.dn - d).abs() < 1.0))
+                    .or_else(|| OUTLETS.iter().find(|o| (o.dn - d).abs() < 1.0));
+                match pick {
+                    Some(a) if now.is_none_or(|n| n.id != a.id) => {
+                        out.products.push((*hid, a.id.to_string()))
+                    }
+                    Some(_) => {}
+                    None => out.notes.push(format!(
+                        "Strešný výfuk Ø{d:.0}: v aplikácii nie je výrobok tejto veľkosti, doplňte ho."
+                    )),
+                }
+            }
+        }
+        for x in by_pipe {
+            if !seen_pipe.contains(&x.id) {
+                seen_pipe.push(x.id);
+                out.ducts.push(x);
+            }
+        }
+    }
+    out
+}
+
 /// An extract valve or a roof outlet a maker sells, with its pressure
 /// loss against flow (Pa, m³/h, flow rising).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -892,11 +1142,31 @@ pub struct Accessory {
     pub dn: f64,
     pub loss: &'static [(f64, f64)],
     pub about: &'static str,
+    /// Its sound power radiated into the room, LwA dB(A), against flow
+    /// (m³/h, rising), as the maker's calculator gives it.
+    pub noise: &'static [(f64, f64)],
     pub price: Option<(f64, &'static str)>,
     pub source: &'static str,
 }
 
 impl Accessory {
+    /// Its sound power at `q` m³/h, LwA dB(A), between the maker's points;
+    /// none outside them.
+    pub fn lwa(&self, q: f64) -> Option<f64> {
+        let c = self.noise;
+        let (first, last) = (c.first()?, c.last()?);
+        if q < first.0 - 1e-9 || q > last.0 + 1e-9 {
+            return None;
+        }
+        c.windows(2)
+            .find(|w| q <= w[1].0 + 1e-9)
+            .map(|w| {
+                let ((q0, l0), (q1, l1)) = (w[0], w[1]);
+                l0 + (l1 - l0) * (q - q0) / (q1 - q0)
+            })
+            .or(Some(first.1))
+    }
+
     /// "Dalap PS protidažďová strieška Ø160": maker, name and, for a
     /// product sold in sizes under one name, its size.
     pub fn title(&self) -> String {
@@ -965,8 +1235,11 @@ pub const VALVES: &[Accessory] = &[
             (130.5, 78.9),
         ],
         about: "Kovový odvodný tanierový ventil (pozinkovaný plech, RAL 9003), Ø A 100, Ø B 135 mm, 0,2 kg; montážny rámček RF-BOR-C-100; strata pri nastavení +10 mm (úplne otvorený), pri 0 mm napr. 80 m³/h ≈ 76 Pa; LwA 25/30/35 dB pri 52/73/90 m³/h",
-        price: None,
-        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-100-SW",
+        // Systemair DESIGN calculator, gap +10 mm (fully open), read
+        // 2026-12-05; its pressure drops match the handbook's curve above
+        noise: &[(50.0, 24.0), (70.0, 29.0), (90.0, 35.0), (110.0, 40.0), (130.0, 45.0)],
+        price: Some((7.10, "€ bez DPH")),
+        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-100-SW; hluk LwA a cenníková cena: Systemair DESIGN, design.systemair.com katalóg EFF, výpočet pri medzere +10 mm, č. výrobku 161775 (2026-12-05)",
     },
     Accessory {
         id: "SA-EFF-125-SW",
@@ -1007,8 +1280,11 @@ pub const VALVES: &[Accessory] = &[
             (199.0, 104.1),
         ],
         about: "Kovový odvodný tanierový ventil (pozinkovaný plech, RAL 9003), Ø 125; montážny rámček RF-BOR-C-125; strata pri nastavení +10 mm (úplne otvorený)",
-        price: None,
-        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-125-SW",
+        // Systemair DESIGN calculator, gap +10 mm (fully open), read
+        // 2026-12-05; its pressure drops match the handbook's curve above
+        noise: &[(70.0, 24.0), (90.0, 26.0), (110.0, 30.0), (130.0, 34.0), (140.0, 37.0), (170.0, 42.0)],
+        price: Some((9.50, "€ bez DPH")),
+        source: "Systemair, EFF handbook 2023-08 (A-EFF_DATASHEET_ENG_GLO_HANDBOOK_EFF_202308.pdf), str. 9 graf EFF-125-SW; hluk LwA a cenníková cena: Systemair DESIGN, design.systemair.com katalóg EFF, výpočet pri medzere +10 mm, č. výrobku 161776 (2026-12-05)",
     },
     Accessory {
     id: "ED-IT-PRO-100",
@@ -1018,6 +1294,7 @@ pub const VALVES: &[Accessory] = &[
     // the maker gives the loss only as a chart (settings x = 6–17 mm)
     loss: &[],
     about: "Univerzálny plastový tanierový ventil (biele ABS) pre prívod aj odvod, s montážnym krúžkom do stropu alebo steny; Ø B 96, Ø C 152, Ø D 99, Ø G 146 mm; nastavenie vzdialenosti tanierika x = 6–17 mm",
+    noise: &[],
     price: Some((6.02, "€ bez DPH")),
     source: "Elektrodesign katalóg IT-PRO (it-pro-en.pdf), e-shop elektrodesign.cz, kód AS100100010, 11/2026, prepočet z CZK kurzom ECB 24,435 CZK/EUR z 25. 11. 2026",
     },
@@ -1033,6 +1310,7 @@ pub const OUTLETS: &[Accessory] = &[Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Strešný odvetrávací prestup DN100 s hlavicou pre bežné betónové a pálené škridly, sklon strechy cca 20–50°",
+    noise: &[],
     price: None,
     source: "Klöber Rovia, technický list (izomat.cz)",
 },
@@ -1045,6 +1323,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 100: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,531 kg; kód 800610, EAN 4250622603592",
+    noise: &[],
     price: Some((29.10, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 100 mm (Dalap PS 100), 11/2026",
 },
@@ -1057,6 +1336,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 125: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,623 kg; kód 80028, EAN 4250622603172",
+    noise: &[],
     price: Some((33.65, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 125 mm (Dalap PS 125), 11/2026",
 },
@@ -1069,6 +1349,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 150: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,799 kg; kód 80029, EAN 4250622603189",
+    noise: &[],
     price: Some((40.25, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 150 mm (Dalap PS 150), 11/2026",
 },
@@ -1081,6 +1362,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 160: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 0,855 kg; kód 80030, EAN 4250622603196",
+    noise: &[],
     price: Some((37.15, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 160 mm (Dalap PS 160), 11/2026",
 },
@@ -1093,6 +1375,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 200: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 1,633 kg; kód 80031, EAN 4250622603202",
+    noise: &[],
     price: Some((47.90, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 200 mm (Dalap PS 200), 11/2026",
 },
@@ -1105,6 +1388,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 250: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 2,121 kg; kód 80034, EAN 4250622603219",
+    noise: &[],
     price: Some((57.55, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 250 mm (Dalap PS 250), 11/2026",
 },
@@ -1117,6 +1401,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap PS 315: ochranná strieška na zakončenie vzduchotechnického potrubia na streche, pozinkovaný plech, -30 až +100 °C, 3,421 kg; kód 80038, EAN 4250622603226",
+    noise: &[],
     price: Some((92.15, "€ s DPH")),
     source: "dalap.sk, Protidažďová strieška na zakončenie vzduchotechnického potrubia Ø 315 mm (Dalap PS 315), 11/2026",
 },
@@ -1129,6 +1414,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 102 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 150×150 mm / Ø100, ASA plast biela RAL 9016, -40 až +90 °C, 0,225 kg; kód 2039, EAN 4250622873865",
+    noise: &[],
     price: Some((6.15, "€ s DPH")),
     source: "dalap.sk, Plastová vetracia mriežka so strieškou a klapkou Dalap GP 102 BKF ASA, 150x150 mm / Ø 100 mm, 11/2026",
 },
@@ -1141,6 +1427,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 122 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 150×150 mm / Ø125, ASA plast biela RAL 9016, -40 až +90 °C, 0,355 kg; kód 2040, EAN 4250622873872",
+    noise: &[],
     price: Some((6.60, "€ s DPH")),
     source: "dalap.sk, Plastová vetracia mriežka so strieškou a klapkou Dalap GP 122 BKF ASA, 150x150 mm / Ø 125 mm, 11/2026",
 },
@@ -1153,6 +1440,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GP 152 BKF ASA: mriežka so strieškou, prírubou a spätnou klapkou na stenu alebo do potrubia, 190×190 mm / Ø150–160, ASA plast biela RAL 9016, -40 až +90 °C, 0,385 kg; kód 2041, EAN 4250622652828",
+    noise: &[],
     price: Some((10.85, "€ s DPH")),
     source: "dalap.sk, PVC vetracia mriežka so strieškou a klapkou Dalap GP BKF ASA, 190x190 mm / Ø 150-160 mm, 11/2026",
 },
@@ -1165,6 +1453,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 102 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø100, -30 až +100 °C, 0,334 kg; kód 99336, EAN 4250622609075",
+    noise: &[],
     price: Some((21.45, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 102 BKN so strieškou, klapkou a prírubou, Ø 100 mm, 11/2026",
 },
@@ -1177,6 +1466,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 122 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø125, -30 až +100 °C, 0,456 kg; kód 99337, EAN 4250622609082",
+    noise: &[],
     price: Some((28.85, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 122 BKN so strieškou, klapkou a prírubou, Ø 125 mm, 11/2026",
 },
@@ -1189,6 +1479,7 @@ Accessory {
     // no loss data from the maker
     loss: &[],
     about: "Dalap GM 152 BKN: nerezová mriežka so strieškou, klapkou a prírubou na stenu, Ø150, -30 až +100 °C, 0,578 kg; kód 99338, EAN 4250622609150",
+    noise: &[],
     price: Some((32.50, "€ s DPH")),
     source: "dalap.sk, Nerez vetracia mriežka Dalap GM 152 BKN so strieškou, klapkou a prírubou, Ø 150 mm, 11/2026",
 }];
@@ -1200,27 +1491,76 @@ pub fn valve(id: &str) -> Option<&'static Accessory> {
 /// One line of the bill.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BillLine {
+    /// What its price is kept under in the project's own prices: the
+    /// product's id, a duct's "spiro-<Ø>".
+    pub key: String,
     pub name: String,
     pub qty: f64,
     pub unit: &'static str,
+    /// The price used: the designer's where typed, else the catalogue's.
     pub price: Option<(f64, &'static str)>,
+    /// The catalogue's price, as the shop shows it.
+    pub catalogue: Option<(f64, &'static str)>,
+    /// The price is the designer's own.
+    pub own: bool,
     pub source: String,
+}
+
+/// The currency the designer's own prices are typed in.
+pub const OWN_PRICE: &str = "€ bez DPH";
+
+/// The key a metre of Spiro duct `d` mm is priced under.
+pub fn duct_key(d: f64) -> String {
+    format!("spiro-{d:.0}")
+}
+
+/// Where the Spiro duct prices are from.
+pub const SPIRO_SOURCE: &str = "klimatizacia-vetranie.sk, Spiro potrubie 1 m (vzduchotechnické potrubie z pozinkovaného plechu), cena za 1 m rúry bez tvaroviek, 12/2026";
+
+/// Price of 1 m of galvanised Spiro duct by Ø mm, € bez DPH as the shop
+/// shows it next to the price with DPH (8,61 / 10,21 / 12,30 / 17,40 /
+/// 20,66 / 24,78 € s DPH).
+pub const SPIRO_PRICES: &[(f64, f64)] = &[
+    (100.0, 7.00),
+    (125.0, 8.30),
+    (160.0, 10.00),
+    (200.0, 14.15),
+    (250.0, 16.80),
+    (315.0, 20.15),
+];
+
+/// The catalogue price of 1 m of Spiro duct `d` mm, if the shop sells it.
+pub fn spiro_price(d: f64) -> Option<(f64, &'static str)> {
+    SPIRO_PRICES
+        .iter()
+        .find(|(dn, _)| (dn - d).abs() < 0.5)
+        .map(|&(_, p)| (p, "€ bez DPH"))
 }
 
 /// The bill of the extracts, read from the model: fans, valves and
 /// outlets by their product, and the ducts the fans are on.
 pub fn bill(model: &Model) -> Vec<BillLine> {
     let g = graph(model);
+    let own = model.project_info().map(|(_, p)| &p.prices);
     let mut lines: Vec<BillLine> = vec![];
-    let mut add = |name: String, unit: &'static str, qty: f64, price, source: &str| {
+    let mut add = |key: &str,
+                   name: String,
+                   unit: &'static str,
+                   qty: f64,
+                   catalogue: Option<(f64, &'static str)>,
+                   source: &str| {
         if let Some(l) = lines.iter_mut().find(|l| l.name == name) {
             l.qty += qty;
         } else {
+            let mine = own.and_then(|m| m.get(key)).copied();
             lines.push(BillLine {
+                key: key.to_string(),
                 name,
                 qty,
                 unit,
-                price,
+                price: mine.map(|p| (p, OWN_PRICE)).or(catalogue),
+                catalogue,
+                own: mine.is_some(),
                 source: source.to_string(),
             });
         }
@@ -1231,6 +1571,7 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             "ventilator" => {
                 let f = fan_of(v, g.adj[*at].len() == 1);
                 add(
+                    f.id,
                     format!("Ventilátor {} {}", f.maker, f.name),
                     "ks",
                     1.0,
@@ -1243,7 +1584,7 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             }
             "vyustO" | "vyfukVzt" => {
                 if let Some(a) = v.product.as_deref().and_then(valve) {
-                    add(a.title(), "ks", 1.0, a.price, a.source);
+                    add(a.id, a.title(), "ks", 1.0, a.price, a.source);
                 }
             }
             _ => {}
@@ -1252,20 +1593,21 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
     let mut by_dn: Vec<(f64, f64)> = vec![];
     for s in &g.segs {
         if on[s.a] {
-            match by_dn.iter_mut().find(|x| (x.0 - s.d_mm).abs() < 0.5) {
+            match by_dn.iter_mut().find(|x| (x.0 - s.dn).abs() < 0.5) {
                 Some(x) => x.1 += s.len,
-                None => by_dn.push((s.d_mm, s.len)),
+                None => by_dn.push((s.dn, s.len)),
             }
         }
     }
     by_dn.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (d, l) in by_dn {
         add(
-            format!("Potrubie Spiro Ø{d:.0} (pozink, STN EN 1506) vrátane tvaroviek"),
+            &duct_key(d),
+            format!("Potrubie Spiro Ø{d:.0} (pozink, STN EN 1506), bez tvaroviek"),
             "m",
             l,
-            None,
-            "dĺžka z modelu",
+            spiro_price(d),
+            &format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
         );
     }
     lines
@@ -1469,36 +1811,26 @@ fn of_design(name: &str, numbers: &[String]) -> bool {
         .any(|n| numbers.iter().any(|m| m == n.trim()))
 }
 
-/// The elements of one shared extract for all of `rooms` (George
-/// 2026-11-25): an extract valve in the ceiling of each, a Spiro Ø100 up
-/// into the attic and square across to one collecting duct, the
-/// collecting duct sized by the air it carries (STN EN 1506 sizes, at
-/// most [`ductsizing::Limits`]' main velocity), on past the last branch
-/// towards where the roof rises most with the fan `fan_id` on it, then up
-/// through the roof (VZE) to one roof outlet. The valves are set to share
-/// the air by each room's need. Elements of earlier designs for the same
-/// rooms are given back to be removed.
-pub fn propose_central(
+/// A room an extract is designed for: its number, the valve's place,
+/// its height, the attic run's height, its need, its level.
+struct Point {
+    number: String,
+    at: DVec2,
+    h: f64,
+    z_run: f64,
+    need: f64,
+    level: ElementId,
+    elev: f64,
+}
+
+/// The rooms of a design: the valve in the middle of each room's ceiling,
+/// the run in the attic 0.35 m over the ceiling's top.
+fn room_points(
     model: &Model,
     ho: &heatloss::Opts,
     rooms: &[ElementId],
-    fan_id: &str,
-    speed: Option<&str>,
-) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
-    use creabim_core::Element;
-    let fan = fan(fan_id).unwrap_or(&FANS[0]);
-    let mut warn = vec![];
-    // each room: its number, the valve's place, its height, the attic
-    // run's height, its need, its level
-    struct Point {
-        number: String,
-        at: DVec2,
-        h: f64,
-        z_run: f64,
-        need: f64,
-        level: ElementId,
-        elev: f64,
-    }
+    warn: &mut Vec<String>,
+) -> Vec<Point> {
     let mut pts: Vec<Point> = vec![];
     for id in rooms {
         let Some(e) = model.get(*id) else { continue };
@@ -1528,6 +1860,29 @@ pub fn propose_central(
             elev,
         });
     }
+    pts
+}
+
+/// The elements of one shared extract for all of `rooms` (George
+/// 2026-11-25): an extract valve in the ceiling of each, a Spiro Ø100 up
+/// into the attic and square across to one collecting duct, the
+/// collecting duct sized by the air it carries (STN EN 1506 sizes, at
+/// most [`ductsizing::Limits`]' main velocity), on past the last branch
+/// towards where the roof rises most with the fan `fan_id` on it, then up
+/// through the roof (VZE) to one roof outlet. The valves are set to share
+/// the air by each room's need. Elements of earlier designs for the same
+/// rooms are given back to be removed.
+pub fn propose_central(
+    model: &Model,
+    ho: &heatloss::Opts,
+    rooms: &[ElementId],
+    fan_id: &str,
+    speed: Option<&str>,
+) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
+    use creabim_core::Element;
+    let fan = fan(fan_id).unwrap_or(&FANS[0]);
+    let mut warn = vec![];
+    let pts = room_points(model, ho, rooms, &mut warn);
     let numbers: Vec<String> = pts.iter().map(|p| p.number.clone()).collect();
     let remove: Vec<ElementId> = model
         .iter()
@@ -1703,6 +2058,287 @@ pub fn propose_central(
     (add, remove, warn)
 }
 
+/// A Spiro duct of a design, insulated through the cold attic.
+fn design_duct(
+    level: ElementId,
+    tag: &str,
+    system: &str,
+    d: f64,
+    from: DVec3,
+    to: DVec3,
+) -> creabim_core::Element {
+    let p = Pipe {
+        level,
+        system: system.into(),
+        start: from,
+        end: to,
+        pipe_type: "VZK".into(),
+        nominal_mm: d,
+        outer_mm: d + 1.0,
+        inner_mm: d,
+        height_mm: None,
+        // through the cold attic: insulated against condensation
+        insulation_mm: 30.0,
+        insulation_set: true,
+        mark: None,
+        marks: Vec::new(),
+    };
+    creabim_core::Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p))
+}
+
+/// The point `s` metres along polyline `route` (`cum` its lengths so far).
+fn along_route(route: &[DVec2], cum: &[f64], s: f64) -> DVec2 {
+    for i in 0..route.len() - 1 {
+        if s <= cum[i + 1] + 1e-9 || i + 2 == route.len() {
+            let l = cum[i + 1] - cum[i];
+            let t = if l > 1e-9 {
+                ((s - cum[i]) / l).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            return route[i].lerp(route[i + 1], t);
+        }
+    }
+    route[0]
+}
+
+/// One shared extract for all of `rooms` along a main route the
+/// designer sketched (George 2026-12-05, like the underfloor heating's
+/// connecting pipes): the collecting duct in the attic follows `route`
+/// from its first point, each room's valve in the middle of its ceiling
+/// goes up and straight across to the nearest point of the route, the
+/// fan sits on the last stretch after the last branch and the duct goes
+/// up through the roof at the route's last point to one roof outlet.
+/// Sizes as [`propose_central`]. Elements of earlier designs for the
+/// same rooms are given back to be removed.
+pub fn propose_route(
+    model: &Model,
+    ho: &heatloss::Opts,
+    rooms: &[ElementId],
+    fan_id: &str,
+    speed: Option<&str>,
+    route: &[DVec2],
+) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
+    use creabim_core::Element;
+    let fan = fan(fan_id).unwrap_or(&FANS[0]);
+    let mut warn = vec![];
+    let pts = room_points(model, ho, rooms, &mut warn);
+    let numbers: Vec<String> = pts.iter().map(|p| p.number.clone()).collect();
+    let remove: Vec<ElementId> = model
+        .iter()
+        .filter(|e| of_design(&e.name, &numbers))
+        .map(|e| e.id)
+        .collect();
+    let mut route: Vec<DVec2> = route.to_vec();
+    route.dedup_by(|a, b| a.distance(*b) < JOIN);
+    if route.len() < 2 {
+        warn.push("Hlavná trasa potrebuje aspoň dva body.".to_string());
+        return (vec![], remove, warn);
+    }
+    let Some(first) = pts.first() else {
+        warn.push("Vyberte v okne miestnosti, ktoré sa odvetrajú.".to_string());
+        return (vec![], remove, warn);
+    };
+    if pts.iter().any(|p| p.level != first.level) {
+        warn.push("Spoločná vetva: miestnosti musia byť na jednom podlaží.".to_string());
+        return (vec![], remove, warn);
+    }
+    let (level, elev) = (first.level, first.elev);
+    let z_run = pts.iter().map(|p| p.z_run).fold(f64::MIN, f64::max);
+    // a room's valve a hair before the route's start: the route starts
+    // square to it, not a stub of a few centimetres
+    let u0 = (route[1] - route[0]).normalize_or_zero();
+    for p in &pts {
+        let along = (p.at - route[0]).dot(u0);
+        if along < 0.0 && along > -0.1 {
+            route[0] += u0 * along;
+        }
+    }
+    let mut cum = vec![0.0];
+    for w in route.windows(2) {
+        cum.push(cum[cum.len() - 1] + w[0].distance(w[1]));
+    }
+    let len = cum[cum.len() - 1];
+    // each room's foot on the route: how far along it, the point, and
+    // the way the route runs there
+    let feet: Vec<(f64, DVec2, DVec2)> = pts
+        .iter()
+        .map(|p| {
+            (0..route.len() - 1)
+                .map(|i| {
+                    let (a, b) = (route[i], route[i + 1]);
+                    let d = b - a;
+                    let t = if d.length_squared() > 1e-12 {
+                        ((p.at - a).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let f = a + d * t;
+                    let s = cum[i] + t * (cum[i + 1] - cum[i]);
+                    (s, f, d.normalize_or_zero(), f.distance(p.at))
+                })
+                .min_by(|a, b| a.3.total_cmp(&b.3))
+                .map(|(s, f, u, _)| (s, f, u))
+                .unwrap_or((0.0, route[0], DVec2::X))
+        })
+        .collect();
+    let s_first = feet.iter().map(|f| f.0).fold(f64::MAX, f64::min);
+    let s_last = feet.iter().map(|f| f.0).fold(f64::MIN, f64::max);
+    if len - s_last < 0.6 {
+        warn.push(
+            "Za poslednou odbočkou zostáva na ventilátor menej ako 0,6 m: predĺžte trasu k výfuku."
+                .to_string(),
+        );
+    }
+    let end = route[route.len() - 1];
+    let Some(top) = roof_top(model, end).map(|z| z - elev) else {
+        warn.push(
+            "Nad koncom trasy nie je strecha: posledný bod trasy je miesto výfuku cez strechu."
+                .to_string(),
+        );
+        return (vec![], remove, warn);
+    };
+    let tag = format!("{DESIGN_TAG} {}", numbers.join("+"));
+    let mut add: Vec<Element> = vec![];
+    let at3 = |q: DVec2, z: f64| DVec3::new(q.x, q.y, z);
+    let (main_v, branch_v) = {
+        let l = ductsizing::Limits::default();
+        l.of_system("VZO")
+    };
+    let mut widths: Vec<(f64, f64)> = vec![];
+    for (p, (s, f, u)) in pts.iter().zip(&feet) {
+        let want = ductsizing::round_for(p.need, branch_v).max(100.0);
+        let valve = valve_for(want, None);
+        let d = valve.dn;
+        widths.push((*s, d));
+        let up = design_duct(level, &tag, "VZO", d, at3(p.at, p.h), at3(p.at, z_run));
+        let up_id = up.id;
+        add.push(up);
+        // square across to the route; past its end, first along it
+        let along = (p.at - *f).dot(*u);
+        let corner = p.at - *u * along;
+        let mut from = p.at;
+        if along.abs() > JOIN && corner.distance(*f) > JOIN {
+            add.push(design_duct(
+                level,
+                &tag,
+                "VZO",
+                d,
+                at3(from, z_run),
+                at3(corner, z_run),
+            ));
+            from = corner;
+        }
+        if f.distance(from) > JOIN {
+            add.push(design_duct(
+                level,
+                &tag,
+                "VZO",
+                d,
+                at3(from, z_run),
+                at3(*f, z_run),
+            ));
+        }
+        let mut v = Valve::new(up_id, 0.0, "vyustO");
+        v.product = Some(valve.id.into());
+        add.push(Element::new(
+            format!("{tag} – odvodný ventil {}", p.number),
+            ElementKind::Valve(v),
+        ));
+    }
+    // the collecting duct, cut where a branch joins and where the route
+    // turns, each piece as wide as the air it carries
+    let mut stops: Vec<f64> = feet.iter().map(|f| f.0).collect();
+    stops.extend(cum.iter().copied().filter(|c| *c > s_first + JOIN));
+    stops.push(len);
+    stops.retain(|s| *s >= s_first - JOIN);
+    stops.sort_by(f64::total_cmp);
+    stops.dedup_by(|a, b| (*a - *b).abs() < JOIN);
+    let total: f64 = pts.iter().map(|p| p.need).sum();
+    let widest_all = widths.iter().map(|x| x.1).fold(100.0, f64::max);
+    let d_fan = ductsizing::round_for(total, main_v)
+        .max(fan.dn)
+        .max(widest_all);
+    let mut fan_on = None;
+    for w in stops.windows(2) {
+        let q: f64 = pts
+            .iter()
+            .zip(&feet)
+            .filter(|(_, f)| f.0 <= w[0] + JOIN)
+            .map(|(p, _)| p.need)
+            .sum();
+        let widest = widths
+            .iter()
+            .filter(|(s, _)| *s <= w[0] + JOIN)
+            .map(|x| x.1)
+            .fold(100.0, f64::max);
+        let past = w[0] >= s_last - JOIN;
+        let d = if past {
+            d_fan
+        } else {
+            ductsizing::round_for(q, main_v).max(widest)
+        };
+        let el = design_duct(
+            level,
+            &tag,
+            "VZO",
+            d,
+            at3(along_route(&route, &cum, w[0]), z_run),
+            at3(along_route(&route, &cum, w[1]), z_run),
+        );
+        if past {
+            // the fan on the last piece, the longest past the last branch
+            let l = w[1] - w[0];
+            if fan_on.is_none_or(|(_, m)| l >= m) {
+                fan_on = Some((el.id, l));
+            }
+        }
+        add.push(el);
+    }
+    let outlet = design_duct(
+        level,
+        &tag,
+        "VZE",
+        d_fan,
+        at3(end, z_run),
+        at3(end, top.max(z_run + 0.5)),
+    );
+    let outlet_id = outlet.id;
+    add.push(outlet);
+    let mut fv = match fan_on {
+        Some((id, _)) => Valve::new(id, 0.5, "ventilator"),
+        // no room for it on the level run: low on the riser
+        None => Valve::new(outlet_id, 0.2, "ventilator"),
+    };
+    fv.product = Some(fan.id.into());
+    fv.preset = speed.filter(|s| !s.is_empty()).map(str::to_string);
+    add.push(Element::new(
+        format!("{tag} – ventilátor {}", fan.name),
+        ElementKind::Valve(fv),
+    ));
+    let mut hood = Valve::new(outlet_id, 1.0, "vyfukVzt");
+    hood.product = OUTLETS
+        .iter()
+        .find(|o| (o.dn - d_fan).abs() < 1.0)
+        .map(|o| o.id.to_string());
+    if hood.product.is_none() {
+        warn.push(format!(
+            "Strešný výfuk Ø{d_fan:.0}: v aplikácii nie je výrobok tejto veľkosti, doplňte ho."
+        ));
+    }
+    add.push(Element::new(
+        format!("{tag} – strešná hlavica"),
+        ElementKind::Valve(hood),
+    ));
+    if fan.in_room {
+        warn.push(format!(
+            "{} sa osádza do stropu miestnosti, na spoločnú vetvu sa nehodí.",
+            fan.name
+        ));
+    }
+    (add, remove, warn)
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1848,6 +2484,176 @@ mod tests {
         let m = doc.model();
         let rows = check(m, &ho, &Opts::default());
         assert!(!rows[0].ok() && rows[0].q < 90.0, "{:?}", rows[0]);
+    }
+
+    #[test]
+    fn ducts_follow_the_route_sketched_and_recalculate_as_drawn() {
+        let mut doc = Document::from_model(creabim_core::sample::layered_house());
+        let ground = doc
+            .model()
+            .levels()
+            .find(|(e, _)| e.name == "Ground Floor")
+            .unwrap()
+            .0
+            .id;
+        let mut rooms = vec![];
+        // the two rooms either side of the ground floor's partition
+        for at in [DVec2::new(3.0, 3.0), DVec2::new(8.0, 3.0)] {
+            let mut r = Room::new(ground, at);
+            r.occupancy = "Kúpeľňa".into();
+            let e = Element::new("Kúpeľňa", ElementKind::Room(r));
+            rooms.push(e.id);
+            doc.commit(Transaction::new("room").insert(e)).unwrap();
+        }
+        let ho = heatloss::Opts::default();
+        // from over the first room along y = 4, out at x = 9
+        let route = [
+            DVec2::new(3.0, 4.0),
+            DVec2::new(9.0, 4.0),
+            DVec2::new(9.0, 2.0),
+        ];
+        let (add, remove, warn) =
+            propose_route(doc.model(), &ho, &rooms, CENTRAL_FAN, None, &route);
+        assert!(remove.is_empty());
+        assert!(!add.is_empty(), "{warn:?}");
+        let pipes: Vec<&Pipe> = add
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        // the level runs all lie on the route or square to it
+        for p in pipes.iter().filter(|p| (p.start.z - p.end.z).abs() < 1e-9) {
+            let d = (p.end - p.start).truncate();
+            assert!(d.x.abs() < 1e-9 || d.y.abs() < 1e-9, "{p:?}");
+        }
+        // the outlet goes up at the route's end
+        let up = pipes.iter().find(|p| p.system == "VZE").unwrap();
+        assert!(up.start.truncate().distance(DVec2::new(9.0, 2.0)) < 1e-9);
+        assert!(up.end.z > up.start.z);
+        let mut tx = Transaction::new("design");
+        for e in add {
+            tx = tx.insert(e);
+        }
+        doc.commit(tx).unwrap();
+        let rows = check(doc.model(), &ho, &Opts::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].inlets.len(), 2);
+        assert!(rows[0].outlet);
+        // as designed, nothing to recalculate
+        let limits = ductsizing::Limits::default();
+        let rc = recalc(doc.model(), &ho, limits);
+        assert!(!rc.ducts.is_empty());
+        assert!(rc.is_settled(), "{rc:?}");
+        // the collecting duct narrowed by hand: the recalculation widens
+        // it back and moves nothing
+        let main = rc
+            .ducts
+            .iter()
+            .find(|d| !d.branch && d.system == "VZO")
+            .unwrap();
+        let before = doc.model().get(main.id).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::Pipe(p) = &mut after.kind {
+            p.nominal_mm = 80.0;
+        }
+        doc.commit(Transaction::new("narrow").replace(before.clone(), after))
+            .unwrap();
+        let rc = recalc(doc.model(), &ho, limits);
+        let row = rc.ducts.iter().find(|d| d.id == main.id).unwrap();
+        assert_eq!(row.drawn_mm, 80.0);
+        assert_eq!(row.new_mm, main.new_mm);
+        assert_eq!(rc.changed().count(), 1);
+        assert!((row.v - ductsizing::velocity(row.flow, row.new_mm)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn own_prices_replace_the_catalogues() {
+        let fan_id = CENTRAL_FAN;
+        let mut doc = Document::from_model(creabim_core::sample::layered_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let a = DVec3::new(2.0, 3.0, 2.6);
+        let b = DVec3::new(2.0, 3.0, 4.0);
+        let e = Element::new("Duct", ElementKind::Pipe(duct(level, "VZO", a, b)));
+        let pid = e.id;
+        let mut fv = Valve::new(pid, 0.5, "ventilator");
+        fv.product = Some(fan_id.into());
+        doc.commit(
+            Transaction::new("d")
+                .insert(e)
+                .insert(Element::new("Fan", ElementKind::Valve(fv))),
+        )
+        .unwrap();
+        let line = |m: &Model| bill(m).into_iter().find(|l| l.key == fan_id).unwrap();
+        let l = line(doc.model());
+        assert!(!l.own && l.price == l.catalogue);
+        let mut info = doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default();
+        info.prices.insert(fan_id.into(), 199.0);
+        info.prices.insert(duct_key(100.0), 12.5);
+        let tx = creabim_core::set_project(doc.model(), info);
+        doc.commit(tx).unwrap();
+        let l = line(doc.model());
+        assert!(l.own);
+        assert_eq!(l.price, Some((199.0, OWN_PRICE)));
+        assert_eq!(l.catalogue, fan(fan_id).unwrap().price);
+        let d = bill(doc.model())
+            .into_iter()
+            .find(|l| l.key == duct_key(100.0))
+            .unwrap();
+        assert!(d.own && d.price == Some((12.5, OWN_PRICE)));
+        assert_eq!(d.catalogue, Some((7.00, "€ bez DPH")));
+        // kept with the project
+        let text = serde_json::to_string(doc.model().project_info().unwrap().1).unwrap();
+        let back: creabim_core::ProjectInfo = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.prices.get(fan_id), Some(&199.0));
+    }
+
+    #[test]
+    fn duct_sizing_keeps_the_valves_collar() {
+        // 50 m³/h fits Ø80 at the branch velocity, but the valve is an
+        // EFF-100: the duct stays Ø100 (George 2026-12-05)
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let a = DVec3::new(2.5, 3.0, 2.6);
+        let b = DVec3::new(2.5, 3.0, 3.0);
+        let c = DVec3::new(5.5, 3.0, 3.0);
+        let mut ids = vec![];
+        for (x, y) in [(a, b), (b, c)] {
+            let e = Element::new("Duct", ElementKind::Pipe(duct(level, "VZO", x, y)));
+            ids.push(e.id);
+            doc.commit(Transaction::new("duct").insert(e)).unwrap();
+        }
+        let mut v = Valve::new(ids[0], 0.0, "vyustO");
+        v.product = Some("SA-EFF-100-SW".into());
+        v.flow_m3h = Some(50.0);
+        doc.commit(Transaction::new("v").insert(Element::new("Valve", ElementKind::Valve(v))))
+            .unwrap();
+        let limits = ductsizing::Limits::default();
+        assert!(ductsizing::round_for(50.0, limits.of_system("VZO").1) < 100.0);
+        let rows =
+            ductsizing::size(doc.model(), "VZO", &heatloss::Opts::default(), limits).unwrap();
+        assert!(!rows.is_empty());
+        for r in rows {
+            assert_eq!(r.proposed_mm, Some(100.0), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn valve_noise_is_the_makers_between_its_points() {
+        let v = valve("SA-EFF-100-SW").unwrap();
+        assert_eq!(v.lwa(90.0), Some(35.0));
+        assert_eq!(v.lwa(80.0), Some(32.0));
+        // outside what the maker gives: nothing
+        assert_eq!(v.lwa(30.0), None);
+        assert_eq!(v.lwa(200.0), None);
+        // the calculator's pressure drops are the handbook's curve's
+        assert!((v.dp(90.0) - 38.0).abs() < 1.0);
+        assert!((valve("SA-EFF-125-SW").unwrap().dp(140.0) - 52.0).abs() < 1.0);
     }
 
     #[test]

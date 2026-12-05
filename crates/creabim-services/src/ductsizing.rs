@@ -266,6 +266,19 @@ pub fn round_for(flow_m3h: f64, v_max: f64) -> f64 {
         .unwrap_or(ROUND_MM[ROUND_MM.len() - 1])
 }
 
+/// The collar of a terminal's product, mm, where the app knows it (the
+/// extract valves, roof outlets and fans of [`crate::extractfans`]).
+fn neck_of(v: &creabim_core::mep::Valve) -> f64 {
+    v.product
+        .as_deref()
+        .and_then(|p| {
+            crate::extractfans::valve(p)
+                .map(|a| a.dn)
+                .or_else(|| crate::extractfans::fan(p).map(|f| f.dn))
+        })
+        .unwrap_or(0.0)
+}
+
 /// The ducts of air system `code`, sized; none when it has no ducts.
 pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Option<Vec<Row>> {
     let t = tree::build_air(model, code)?;
@@ -276,6 +289,10 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
         .iter()
         .map(|x| airbalance::terminal_flow(model, o, x.id))
         .collect();
+    // the collar of the valve or fan at each terminal, mm: a duct is
+    // never proposed narrower than what it joins (George 2026-12-05,
+    // Ø80 proposed onto an EFF-100)
+    let neck: Vec<f64> = t.terminals.iter().map(|x| neck_of(&x.valve)).collect();
     let mut rows = vec![];
     for (id, stretches) in t.by_pipe() {
         let flow = stretches
@@ -308,7 +325,12 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
         };
         let gp = pipe.pipe_type == "GP";
         // no air on it (beyond the terminals): nothing to size it by
-        let proposed_mm = (rect.is_none() && !gp && flow > 0.0).then(|| round_for(flow, limit));
+        let floor = stretches
+            .iter()
+            .flat_map(|&i| below[i].iter().map(|&k| neck[k]))
+            .fold(0.0, f64::max);
+        let proposed_mm =
+            (rect.is_none() && !gp && flow > 0.0).then(|| round_for(flow, limit).max(floor));
         let d = proposed_mm.unwrap_or(drawn_mm);
         rows.push(Row {
             id,
