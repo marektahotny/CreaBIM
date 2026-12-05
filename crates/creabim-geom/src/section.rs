@@ -1434,9 +1434,31 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             // the view's settings working in elevations); nothing of
             // either unless the view asks
             if !*cut {
+                // of what the drawing keeps (below): a trade's ducts and
+                // pipes coloured in the architect's elevation, without
+                // their lines, hid the roof behind them (George
+                // 2026-12-05)
+                let outlets = creabim_core::viewmodes::outside_outlets(model);
+                let seen: Vec<&SceneItem> = items
+                    .iter()
+                    .copied()
+                    .filter(|i| {
+                        outlets.contains(&i.id)
+                            || if services_view {
+                                v.coordination
+                                    || v.trade.is_none_or(|t| t.shows_element(model, i.id))
+                            } else {
+                                !matches!(
+                                    creabim_core::viewmodes::belongs_id(model, i.id),
+                                    creabim_core::viewmodes::Belongs::Trade(_)
+                                ) && !is_service(i.id)
+                                    && !crate::elplan::is_wiring_device(model, i.id)
+                            }
+                    })
+                    .collect();
                 let under = elevation_surfaces(
                     model,
-                    &items,
+                    &seen,
                     *start,
                     *end,
                     *depth,
@@ -1728,6 +1750,14 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     let services = creabim_core::viewmodes::DisplayMode::of(v)
         == creabim_core::viewmodes::DisplayMode::Services;
     let site = v.graphics.range.is_site();
+    // but the pipes' outlets to the open air, an exhaust hood or a vent
+    // head, are seen on the building: every elevation shows them (George
+    // 2026-12-05)
+    let outlets = if outside_view(kind) {
+        creabim_core::viewmodes::outside_outlets(model)
+    } else {
+        HashSet::new()
+    };
     // what a trade draws belongs to its drawings alone: the architect's
     // and the structural engineer's leave out every trade's pipes, ducts,
     // terminals and devices, its underfloor heating and its marks, and
@@ -1735,39 +1765,58 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     // boilers, heat recovery units…) (George 2026-11-27)
     if !services && !site {
         d.items.retain(|it| {
-            !matches!(
-                creabim_core::viewmodes::belongs_id(model, it.id()),
-                creabim_core::viewmodes::Belongs::Trade(_)
-            )
+            outlets.contains(&it.id())
+                || !matches!(
+                    creabim_core::viewmodes::belongs_id(model, it.id()),
+                    creabim_core::viewmodes::Belongs::Trade(_)
+                )
         });
     }
     // one trade's drawing, plan, section or 3D, leaves out the other
     // trades' (only the coordination and all the trades' show them all)
     if services && !v.coordination {
         if let Some(trade) = v.trade {
-            d.items.retain(|it| trade.shows_element(model, it.id()));
+            d.items
+                .retain(|it| outlets.contains(&it.id()) || trade.shows_element(model, it.id()));
         }
     }
-    if (!services && !site)
-        || v.hidden
-            .hides_category(creabim_core::visibility::Category::Pipes)
+    if v.hidden
+        .hides_category(creabim_core::visibility::Category::Pipes)
+        || (!services && !site)
     {
+        let hides_pipes = v
+            .hidden
+            .hides_category(creabim_core::visibility::Category::Pipes);
         d.items.retain(|it| {
-            !matches!(
-                model.get(it.id()).map(|e| &e.kind),
-                Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
-            ) && !crate::elplan::is_wiring_device(model, it.id())
+            (!hides_pipes && outlets.contains(&it.id()))
+                || !matches!(
+                    model.get(it.id()).map(|e| &e.kind),
+                    Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
+                ) && !crate::elplan::is_wiring_device(model, it.id())
         });
     }
     // but the holes the trades' pipes make through walls, slabs, ceilings
     // and roofs are taken over into the architect's and the structural
     // engineer's plans, and the pipes' ends standing out of the roof into
     // the roof plan (George 2026-11-25)
+    // a trade's roof plan: the other trades' pipes and hoods standing out
+    // of the roof too (George 2026-12-05: the exhaust hood in the ZTI
+    // roof)
+    if services && !site && !v.coordination && v.graphics.range.from_above {
+        if let (creabim_core::ViewKind::Plan { .. }, Some(trade)) = (kind, v.trade) {
+            d.items.extend(crate::tradepen::roof_items(
+                full,
+                v.scale / 1000.0,
+                |pipe| !trade.shows_element(model, pipe),
+            ));
+        }
+    }
     if !services && !site {
         if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
             let mm = v.scale / 1000.0;
             if v.graphics.range.from_above {
-                d.items.extend(crate::tradepen::roof_items(full, mm));
+                d.items
+                    .extend(crate::tradepen::roof_items(full, mm, |_| true));
             } else if v.ceiling_plan {
                 d.items
                     .extend(crate::tradepen::ceiling_plan_items(full, *level, mm));
@@ -2282,6 +2331,13 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         }
     }
     Some(d)
+}
+
+/// Is a view of this kind one looking at the building from outside, an
+/// elevation, where the pipes' outlets to the open air show whoever's
+/// they are ([`creabim_core::viewmodes::outside_outlets`])?
+fn outside_view(kind: &creabim_core::ViewKind) -> bool {
+    matches!(kind, creabim_core::ViewKind::Section { cut: false, .. })
 }
 
 /// What an elevation fills under its lines: the surfaces as its drawing

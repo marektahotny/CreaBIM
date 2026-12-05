@@ -19,6 +19,11 @@ use glam::{DVec2, DVec3};
 /// Sides of a pipe's cylinder.
 const SIDES: usize = 16;
 
+/// Sides of a turned body (a hood, a valve): its facets meet at 7.5°, so
+/// elevations and sections draw only its outline, not a rib at every seam
+/// (George 2026-12-05).
+const LATHE_SIDES: usize = 48;
+
 /// A system's colour, sRGB 0..1; grey when the system is unknown.
 pub fn color(p: &Pipe) -> [f32; 3] {
     let c = p.system_def().map_or(0x8c8c8c, |s| s.color);
@@ -363,7 +368,7 @@ pub(crate) fn lathe(m: &mut TriMesh, rings: &[(DVec3, f64)], d: DVec3) {
         d
     };
     let (u, v) = across(d);
-    let s = SIDES as u32;
+    let s = LATHE_SIDES as u32;
     for w in rings.windows(2) {
         let ((c0, r0), (c1, r1)) = (w[0], w[1]);
         let along = (c1 - c0).dot(d);
@@ -371,8 +376,8 @@ pub(crate) fn lathe(m: &mut TriMesh, rings: &[(DVec3, f64)], d: DVec3) {
             continue;
         }
         let base = m.positions.len() as u32;
-        for k in 0..SIDES {
-            let t = k as f64 / SIDES as f64 * std::f64::consts::TAU;
+        for k in 0..LATHE_SIDES {
+            let t = k as f64 / LATHE_SIDES as f64 * std::f64::consts::TAU;
             let radial = u * t.cos() + v * t.sin();
             // square to the piece's slope, outwards
             let n = (radial * along - d * (r1 - r0)).normalize_or(radial);
@@ -553,9 +558,12 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
         }
         None => {
             let r = w / 2.0 + ins;
-            let ring: Vec<DVec3> = (0..SIDES)
+            // a duct round as its hood, so an elevation draws its outline
+            // only
+            let sides = if air { LATHE_SIDES } else { SIDES };
+            let ring: Vec<DVec3> = (0..sides)
                 .map(|i| {
-                    let t = i as f64 / SIDES as f64 * std::f64::consts::TAU;
+                    let t = i as f64 / sides as f64 * std::f64::consts::TAU;
                     (u * t.cos() + v * t.sin()) * r
                 })
                 .collect();
@@ -592,7 +600,7 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                         .collect();
                 }
             }
-            let fan: Vec<[usize; 3]> = (1..SIDES - 1).map(|i| [0, i, i + 1]).collect();
+            let fan: Vec<[usize; 3]> = (1..sides - 1).map(|i| [0, i, i + 1]).collect();
             for (s0, s1) in pieces {
                 let ends = [(a + d * s0, s0 < 1e-9), (a + d * s1, s1 > len - 1e-9)];
                 // smooth sides: a normal at each vertex
@@ -605,8 +613,8 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                         m.normals.push(n);
                     }
                 }
-                for i in 0..SIDES as u32 {
-                    let j = (i + 1) % SIDES as u32;
+                for i in 0..sides as u32 {
+                    let j = (i + 1) % sides as u32;
                     let (a0, b0, a1, b1) = (
                         base + 2 * i,
                         base + 2 * i + 1,

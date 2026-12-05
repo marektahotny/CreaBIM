@@ -560,7 +560,7 @@ fn ring3(c: DVec3, d: DVec3, r: f64) -> Vec<DVec3> {
 }
 
 /// The convex hull of points, anticlockwise (Andrew's monotone chain).
-fn hull(mut pts: Vec<DVec2>) -> Vec<DVec2> {
+pub(crate) fn hull(mut pts: Vec<DVec2>) -> Vec<DVec2> {
     pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     pts.dedup_by(|a, b| a.distance(*b) < 1e-9);
     if pts.len() < 3 {
