@@ -88,6 +88,7 @@ fn the_library_is_prepared_and_read_at_once_without_hanging() {
     creabim_core::catalogue::towels::set_library(extlib::library_towels);
     creabim_core::catalogue::ufhmanifold::set_library(extlib::library_manifolds);
     creabim_core::skbase::set_library(extlib::library_base);
+    creabim_services::libtables::set_providers();
     creabim_core::mep::set_library(extlib::library_systems);
     let preparing = extlib::Preparing::start();
     let (tx, rx) = mpsc::channel();

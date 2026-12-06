@@ -37,6 +37,18 @@ pub enum System {
     Stabil,
 }
 
+/// What reads the library's chimney types: each with its system.
+pub type Provider = fn() -> Option<Vec<(System, Type)>>;
+
+static LIBRARY: std::sync::OnceLock<Provider> = std::sync::OnceLock::new();
+
+/// Give the chimney types of the element library (as the program
+/// starts): every system's, the built-in ones with the library's laid
+/// over them, in their order; none when the library changes nothing.
+pub fn set_library(f: Provider) {
+    let _ = LIBRARY.set(f);
+}
+
 /// The block sheet George sent.
 const BLOCKS: &str = "Schiedel SK, Typy tvárnic v keramických systémoch Schiedel 10/2024";
 
@@ -74,6 +86,24 @@ impl System {
     /// Its types: single flues smallest first, then two flues; each
     /// without and with its shaft where the maker makes one.
     pub fn types(self) -> &'static [Type] {
+        static ALL: std::sync::OnceLock<Vec<Vec<Type>>> = std::sync::OnceLock::new();
+        let all = ALL.get_or_init(|| match LIBRARY.get().and_then(|f| f()) {
+            // the library's, each system's in their order
+            Some(v) if !v.is_empty() => System::ALL
+                .iter()
+                .map(|s| v.iter().filter(|(x, _)| x == s).map(|(_, t)| *t).collect())
+                .collect(),
+            _ => System::ALL
+                .iter()
+                .map(|s| s.built_in_types().to_vec())
+                .collect(),
+        });
+        let i = System::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        &all[i]
+    }
+
+    /// The types the program has itself, as [`System::types`] lists them.
+    pub fn built_in_types(self) -> &'static [Type] {
         static ALL: std::sync::LazyLock<Vec<Vec<Type>>> = std::sync::LazyLock::new(|| {
             System::ALL
                 .iter()
@@ -94,6 +124,26 @@ impl System {
         });
         let i = System::ALL.iter().position(|s| *s == self).unwrap_or(0);
         &ALL[i]
+    }
+
+    /// The code of type `t` in the element library:
+    /// `absolut-14-16-sachta`, `kerastar-200`.
+    pub fn code(self, t: &Type) -> String {
+        let s = match self {
+            System::Kerastar => "kerastar",
+            System::Absolut => "absolut",
+            System::UniSmart => "uni-smart",
+            System::UniAdvancedPlus => "uni-advanced-plus",
+            System::Stabil => "stabil",
+        };
+        let mut c = format!("{s}-{}", t.flue);
+        if t.flue2 > 0 {
+            c += &format!("-{}", t.flue2);
+        }
+        if t.shaft.is_some() {
+            c += "-sachta";
+        }
+        c
     }
 
     /// The type of flues `flue` (and `flue2`, 0 for none), with or without

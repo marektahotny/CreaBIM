@@ -546,8 +546,26 @@ const FERONA: &[Row] = &[
     ("L 80×80×8", Shape::L, 9.63, [80.0, 80.0, 8.0, 8.0, 10.0], 12.3, [72.2, 12.6], None, [72.2, 12.6], None), // detail/32991
 ];
 
-/// The rolled sections offered, in SI units.
+static LIBRARY: crate::libtable::LibTable<SectionData> = crate::libtable::LibTable::new();
+
+/// Give the steel sections of the element library (as the program starts).
+pub fn set_library(f: fn() -> Option<Vec<SectionData>>) {
+    LIBRARY.set_library(f);
+}
+
+/// The rolled sections offered, in SI units: the makers' tables (or the
+/// library's sections in their place), then the library's own.
 pub fn rolled() -> Vec<SectionData> {
+    LIBRARY.get(built_in_rolled).to_vec()
+}
+
+/// The makers' tables alone, read once.
+pub fn built_in_rolled() -> &'static [SectionData] {
+    static BUILT_IN: std::sync::OnceLock<Vec<SectionData>> = std::sync::OnceLock::new();
+    BUILT_IN.get_or_init(rows)
+}
+
+fn rows() -> Vec<SectionData> {
     STAD.iter()
         .chain(FERONA.iter())
         .map(

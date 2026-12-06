@@ -104,19 +104,38 @@ pub const BOARDS: [Board; 3] = [
 /// The maker, as lists name it.
 pub const MAKER: &str = "VELOX";
 
+/// Where the boards' data are from, as the element library names it.
+pub const SOURCE: &str = "VELOX, vencové dosky so zárezmi WSC a WSC-EPS (technický list výrobcu)";
+
+static LIBRARY: crate::libtable::LibTable<Board> = crate::libtable::LibTable::new();
+
+/// Give the boards of the element library (as the program starts).
+pub fn set_library(f: fn() -> Option<Vec<Board>>) {
+    LIBRARY.set_library(f);
+}
+
+/// The boards offered: the built-in ones (or the library's in their
+/// place), then the library's own.
+pub fn boards() -> &'static [Board] {
+    LIBRARY.get(|| &BOARDS)
+}
+
 /// The board `id`.
 pub fn board(id: &str) -> Option<&'static Board> {
-    BOARDS.iter().find(|b| b.id == id)
+    boards().iter().find(|b| b.id == id)
 }
 
 /// The board that suits a wall whose masonry is `core` m wide best: the
-/// most insulation it is recommended for (WSC 35 when none is).
+/// most insulation it is recommended for (WSC 35 when none is); the
+/// built-in boards first, so a wall takes the board it took before.
 pub fn best_for(core: f64) -> &'static Board {
-    BOARDS
-        .iter()
+    let all = boards();
+    let (own, more) = all.split_at(BOARDS.len().min(all.len()));
+    own.iter()
         .rev()
         .find(|b| b.fits(core))
-        .unwrap_or(&BOARDS[0])
+        .or_else(|| more.iter().rev().find(|b| b.fits(core)))
+        .unwrap_or(&all[0])
 }
 
 /// Metres of formwork one set of clips does, for both kinds.
