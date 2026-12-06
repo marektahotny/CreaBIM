@@ -87,6 +87,8 @@ CUSTOM={
  "stacked-copies": '<rect x="2.5" y="2.5" width="13" height="13" rx="1" /><rect x="8.5" y="8.5" width="13" height="13" rx="1" stroke-dasharray="2 1.6" /><path d="m12.5 12.5 5 5M17.5 12.5l-5 5" />',
  "ifc": '<path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /><path d="M16.5 4.5 7.5 9.5" />',
  # the statics' loads and take-down (George 2026-12-03)
+ # the timber roof check: a frame (rafters, collar, post) and a tick
+ "roof-check": '<path d="M2 15 12 6l10 9" /><path d="M5.5 12h13M12 6v6" /><circle cx="18" cy="18" r="5" /><path d="m15.7 18 1.6 1.6 3-3.2" />',
  "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
  # a prefabricated roof truss (George 2026-12-06)
  "roof-truss": '<path d="M1.5 18h21" /><path d="M1.5 18 12 5.5 22.5 18" /><path d="M6.5 18l2.5-6 3 6 3-6 2.5 6" />',
@@ -258,6 +260,8 @@ FINAL={
  "sel-sub": '<rect x="3" y="3" width="11" height="11" /><rect x="10" y="10" width="11" height="11" /><path d="M12.5 16h6" />',
  "sel-invert": '<rect x="3" y="3" width="11" height="11" /><rect x="10" y="10" width="11" height="11" /><path d="M10 10h4v4h-4z" />',
  "sel-intersect": '<rect x="3" y="3" width="11" height="11" stroke-dasharray="2 2" /><rect x="10" y="10" width="11" height="11" stroke-dasharray="2 2" /><path d="M10 10h4v4h-4z" />',
+ # Trim/Extend: a wall run to a line (Revit's TR)
+ "trim-extend": '<path d="M3 17h10" /><path d="M13 3v18" stroke-dasharray="2 2" /><path d="M17 7v10" /><path d="M3 7h6" /><path d="m7 5 2 2-2 2" /><path d="m19 15-2 2-2-2" />',
  "split": '<rect x="3" y="5" width="18" height="14" rx="1" /><path d="M14 2 10 22" />',
  "field": '<path d="M9 3H7v6l-2 3 2 3v6h2M15 3h2v6l2 3-2 3v6h-2" />',
  "text-tool": '<path d="M4 7V4h16v3M9 20h6M12 4v16" />',

@@ -400,6 +400,7 @@ mod tests {
         let towel = put(&TowelRail {
             height: 1220,
             length: 500,
+            range: 0,
         }
         .object());
         let panel = put(&Panel {

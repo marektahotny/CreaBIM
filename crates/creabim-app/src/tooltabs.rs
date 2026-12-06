@@ -51,7 +51,7 @@ pub const ANNOTATE: usize = 8;
 pub const STRUCTURAL: usize = 7;
 
 /// On every tab, before it.
-pub const ALWAYS: [Tool; 2] = [Tool::Select, Tool::Align];
+pub const ALWAYS: [Tool; 3] = [Tool::Select, Tool::Align, Tool::Trim];
 
 /// What tab `tab` holds. Every tool and command is on one tab only
 /// (George 2026-12-03: "nechcem nikde zdvojené nástroje"): sections and

@@ -17,6 +17,42 @@ pub struct LibraryUi {
     /// Also list the files the same as the built-in items (all of the
     /// program's own folder, unless changed).
     show_same: bool,
+    /// A maker's IFC file read, its objects to add to the library.
+    ifc: Option<IfcObjects>,
+}
+
+/// The objects read from a maker's IFC file, each to add or not, with
+/// what could not be read.
+#[derive(Clone, Debug)]
+struct IfcObjects {
+    file: String,
+    schema: String,
+    objects: Vec<(creabim_core::objects::CatalogueObject, bool)>,
+    notes: Vec<String>,
+}
+
+/// The largest IFC file read into the library, bytes.
+const MAX_IFC: u64 = 256 << 20;
+
+/// Read a maker's IFC file at `path` into objects of the library.
+fn read_ifc(path: &std::path::Path) -> Result<IfcObjects, String> {
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > MAX_IFC {
+        return Err(format!("the file is larger than {} MB", MAX_IFC >> 20));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let file = path
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let r = creabim_ifc::import_library_objects(&text, &file).map_err(|e| e.to_string())?;
+    Ok(IfcObjects {
+        file,
+        schema: r.schema,
+        objects: r.objects.into_iter().map(|c| (c, true)).collect(),
+        notes: r.notes,
+    })
 }
 
 impl CreaBimApp {
@@ -26,7 +62,16 @@ impl CreaBimApp {
             return false;
         }
         if self.library.is_none() {
-            self.library = Some(LibraryUi::default());
+            let mut l = LibraryUi::default();
+            // dev shots: the window with a maker's file read (no dialog)
+            if let Some(p) = std::env::var_os("CREABIM_SHOT_LIBRARY_IFC") {
+                l.ifc = read_ifc(std::path::Path::new(&p)).ok();
+            }
+            let add = l.ifc.is_some() && std::env::var_os("CREABIM_SHOT_LIBRARY_IFC_ADD").is_some();
+            self.library = Some(l);
+            if add {
+                self.add_ifc_objects();
+            }
         }
         true
     }
@@ -40,6 +85,8 @@ impl CreaBimApp {
         let mut open = true;
         let mut pick = false;
         let mut reveal: Option<std::path::PathBuf> = None;
+        let mut pick_ifc = false;
+        let (mut add_ifc, mut drop_ifc) = (false, false);
         // the library was read on its own thread as the program started:
         // asking for the types waits for it, if it is still at it
         let mut groups = vec![
@@ -117,31 +164,63 @@ impl CreaBimApp {
                             "A folder of your own (a shared one, say) read after the program's own; read from the next start",
                         ))
                         .clicked();
+                    pick_ifc = ui
+                        .button(t("Add objects from a maker's IFC file…"))
+                        .on_hover_text(t(
+                            "Each object of the file (a washbasin, a radiator, a pump) becomes an object of the library: its shape and materials kept in a file of the library's own, its source the maker and model the file names and the file itself. The IFC file is read only now.",
+                        ))
+                        .clicked();
                 });
-                ui.separator();
-                for (cat, title, built_in, all) in groups {
-                    let added = count(cat, |o| *o == Outcome::Added);
-                    let replaced = count(cat, |o| *o == Outcome::Replaced);
-                    let same = count(cat, |o| *o == Outcome::Same);
-                    let rejected = count(cat, |o| matches!(o, Outcome::Rejected(_)));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(format!("{} ({cat})", t(title))).strong());
-                        ui.label(format!(
-                            "{}: {built_in}   {}: {all}   {}: {added}   {}: {replaced}   {}: {same}",
-                            t("built in"),
-                            t("in use"),
-                            t("added"),
-                            t("replacing built-in"),
-                            t("same as built-in"),
-                        ));
-                        if rejected > 0 {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                format!("{}: {rejected}", t("Left out of the library")),
-                            );
-                        }
-                    });
+                if let Some(ifc) = self.library.as_mut().and_then(|l| l.ifc.as_mut()) {
+                    ifc_section(ui, ifc, &mut add_ifc, &mut drop_ifc);
                 }
+                ui.separator();
+                // one row a category: what is built in, in use, and what the
+                // library's files did
+                egui::ScrollArea::vertical()
+                    .id_salt("element.library.groups")
+                    .max_height(260.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        egui::Grid::new("element.library.groups.grid")
+                            .num_columns(7)
+                            .striped(true)
+                            .spacing([12.0, 3.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "Category",
+                                    "built in",
+                                    "in use",
+                                    "added",
+                                    "replacing built-in",
+                                    "same as built-in",
+                                    "Left out of the library",
+                                ] {
+                                    ui.label(egui::RichText::new(t(h)).strong());
+                                }
+                                ui.end_row();
+                                for (cat, title, built_in, all) in &groups {
+                                    let added = count(cat, |o| *o == Outcome::Added);
+                                    let replaced = count(cat, |o| *o == Outcome::Replaced);
+                                    let same = count(cat, |o| *o == Outcome::Same);
+                                    let rejected =
+                                        count(cat, |o| matches!(o, Outcome::Rejected(_)));
+                                    ui.label(t(title)).on_hover_text(*cat);
+                                    for n in [*built_in, *all, added, replaced, same] {
+                                        ui.label(n.to_string());
+                                    }
+                                    if rejected > 0 {
+                                        ui.colored_label(
+                                            ui.visuals().error_fg_color,
+                                            rejected.to_string(),
+                                        );
+                                    } else {
+                                        ui.label("0");
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
                 ui.add_space(4.0);
                 let mut show_same = self.library.as_ref().is_some_and(|l| l.show_same);
                 if ui
@@ -248,8 +327,162 @@ impl CreaBimApp {
                 };
             }
         }
+        if pick_ifc {
+            let dialog = crate::files::file_dialog()
+                .set_title(t("A maker's IFC file"))
+                .add_filter("IFC", &["ifc", "IFC"]);
+            if let Some(path) = dialog.pick_file() {
+                let read = read_ifc(&path);
+                crate::actlog::line(format!(
+                    "Library: IFC {}: {}",
+                    path.display(),
+                    match &read {
+                        Ok(r) => format!("{} objects, {} notes", r.objects.len(), r.notes.len()),
+                        Err(e) => e.clone(),
+                    }
+                ));
+                match read {
+                    Ok(r) => {
+                        if let Some(l) = self.library.as_mut() {
+                            l.ifc = Some(r);
+                        }
+                    }
+                    Err(e) => {
+                        self.status = format!("{}: {}", t("Couldn't read the IFC file"), t(&e));
+                    }
+                }
+            }
+        }
+        if drop_ifc {
+            if let Some(l) = self.library.as_mut() {
+                l.ifc = None;
+            }
+        }
+        if add_ifc {
+            self.add_ifc_objects();
+        }
         if !open {
             self.library = None;
         }
     }
+
+    /// Add the objects chosen of the IFC file read to the library.
+    fn add_ifc_objects(&mut self) {
+        let t = crate::i18n::tr;
+        let Some(ifc) = self.library.as_mut().and_then(|l| l.ifc.take()) else {
+            return;
+        };
+        let Some(dir) = crate::files::library_add_dir() else {
+            self.status = t("There is no settings folder to keep the library in.");
+            return;
+        };
+        let (mut added, mut failed) = (vec![], vec![]);
+        for (c, on) in ifc.objects {
+            if !on {
+                continue;
+            }
+            match extlib::add_object(&dir, &c) {
+                Ok(a) => {
+                    crate::actlog::line(format!("Library: {} {a:?}", c.key));
+                    added.push(c.name.clone());
+                    self.library_object_added(c);
+                }
+                Err(e) => {
+                    crate::actlog::line(format!("Library: {} not added: {e}", c.key));
+                    failed.push(format!("{}: {}", c.name, t(&e)));
+                }
+            }
+        }
+        self.status = if failed.is_empty() {
+            format!(
+                "{} {}. {}",
+                t("Added to the element library:"),
+                added.join(", "),
+                t("They are in the catalogue under From the library.")
+            )
+        } else {
+            format!(
+                "{} {}. {} {}",
+                t("Added to the element library:"),
+                if added.is_empty() {
+                    "0".into()
+                } else {
+                    added.join(", ")
+                },
+                t("Not added:"),
+                failed.join("; ")
+            )
+        };
+        if !added.is_empty() {
+            self.catalogue.open = true;
+        }
+    }
+}
+
+/// The objects of the IFC file read: each to add or not, its name and
+/// source to set, what it is and its size; what could not be read.
+fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: &mut bool) {
+    let t = crate::i18n::tr;
+    ui.group(|ui| {
+        ui.label(
+            egui::RichText::new(format!(
+                "{} {} ({})",
+                t("Objects of the IFC file"),
+                ifc.file,
+                ifc.schema
+            ))
+            .strong(),
+        );
+        if ifc.objects.is_empty() {
+            ui.label(t("The file holds no object CreaBIM can read."));
+        }
+        egui::ScrollArea::both()
+            .id_salt("element.library.ifc")
+            .max_height(180.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                egui::Grid::new("element.library.ifc.grid")
+                    .num_columns(5)
+                    .striped(true)
+                    .spacing([10.0, 3.0])
+                    .show(ui, |ui| {
+                        for h in ["", "Name", "Source of the data", "IFC class", "Size"] {
+                            ui.label(egui::RichText::new(t(h)).strong());
+                        }
+                        ui.end_row();
+                        for (c, on) in &mut ifc.objects {
+                            ui.checkbox(on, "").on_hover_text(c.key.as_str());
+                            ui.add_sized([180.0, 20.0], egui::TextEdit::singleline(&mut c.name));
+                            ui.add_sized([260.0, 20.0], egui::TextEdit::singleline(&mut c.source));
+                            ui.label(format!("{} {}", c.object.ifc.class, c.object.ifc.predefined));
+                            let s = c.object.size();
+                            ui.label(format!(
+                                "{} × {} × {}",
+                                crate::units::len(s.x),
+                                crate::units::len(s.y),
+                                crate::units::len(s.z)
+                            ));
+                            ui.end_row();
+                        }
+                    });
+            });
+        for n in &ifc.notes {
+            ui.label(egui::RichText::new(t(n)).weak());
+        }
+        let chosen: Vec<_> = ifc.objects.iter().filter(|o| o.1).collect();
+        let sound = !chosen.is_empty()
+            && chosen
+                .iter()
+                .all(|o| !o.0.source.trim().is_empty() && !o.0.name.trim().is_empty());
+        ui.horizontal(|ui| {
+            *add = ui
+                .add_enabled(sound, egui::Button::new(t("Add to the library")))
+                .on_hover_text(t(
+                    "Each object chosen becomes a file of the program's own library folder (objekty), read at every start; it is in the catalogue at once",
+                ))
+                .on_disabled_hover_text(t("Choose an object; each needs a name and the source of its data"))
+                .clicked();
+            *cancel = ui.button(t("Cancel")).clicked();
+        });
+    });
 }

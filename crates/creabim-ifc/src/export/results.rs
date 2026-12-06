@@ -89,7 +89,7 @@ fn measure(v: &CalcValue) -> Option<Prop> {
         Unit::M3 => "IFCVOLUMEMEASURE",
         Unit::A => "IFCELECTRICCURRENTMEASURE",
         Unit::V => "IFCELECTRICVOLTAGEMEASURE",
-        Unit::Pct => "IFCRATIOMEASURE",
+        Unit::Pct | Unit::Ratio => "IFCRATIOMEASURE",
         Unit::Wm2 => "IFCHEATFLUXDENSITYMEASURE",
         Unit::KN => "IFCFORCEMEASURE",
         Unit::KNm => "IFCLINEARFORCEMEASURE",
@@ -106,7 +106,7 @@ fn own(v: &CalcValue) -> (String, Prop) {
     match &v.value {
         Val::Num(n) => {
             let name = match v.unit {
-                Unit::None => v.label.clone(),
+                Unit::None | Unit::Ratio => v.label.clone(),
                 u => format!("{} [{}]", v.label, u.text()),
             };
             let digits = v.unit.decimals() as i32 + 1;

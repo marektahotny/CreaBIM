@@ -9,6 +9,7 @@
 //! by George (pbs/vyhlaska-94-2004); what needs a table or a procedure the
 //! program does not have is listed as such, never guessed.
 
+use creabim_core::fireparams;
 use creabim_core::firesetup::{FireSetup, Kind, Regime};
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model};
@@ -44,6 +45,7 @@ impl Verdict {
 pub enum Step {
     Setup,
     Equipment,
+    Extinguishers,
     Zones,
     Routes,
     Walls,
@@ -58,6 +60,7 @@ impl Step {
         match self {
             Step::Setup => "Project",
             Step::Equipment => "Fire equipment",
+            Step::Extinguishers => "Portable fire extinguishers",
             Step::Zones => "Fire zones",
             Step::Routes => "Escape routes",
             Step::Walls => "Outer walls",
@@ -179,6 +182,7 @@ pub fn check(model: &Model) -> Vec<Finding> {
     let mut out = vec![];
     setup_rows(model, &s, &mut out);
     equipment(model, &s, &mut out);
+    extinguishers(model, &s, &mut out);
     zones(model, &mut out);
     walls(model, &mut out);
     faces(model, &mut out);
@@ -597,6 +601,171 @@ fn equipment(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 n(h)
             ))
             .article("vyhl. 94/2004 § 87, § 88, § 90"),
+        );
+    }
+}
+
+/// Portable fire extinguishers (STN 92 0202:2026): the count each fire
+/// zone needs on each storey, made with the designer's extinguisher.
+fn extinguishers(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    use crate::fireext::{level_label, Basis};
+    if s.kind == Kind::Unset {
+        return;
+    }
+    let plan = crate::fireext::plan(model, s);
+    if let Some(n) = &plan.none {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::Complies,
+                tr("Portable fire extinguishers"),
+            )
+            .need(tr(&n.text))
+            .article(n.article),
+        );
+        return;
+    }
+    for m in &plan.missing {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::NeedsNorm,
+                tr("Portable fire extinguishers"),
+            )
+            .need(tr(m))
+            .article("STN 92 0202"),
+        );
+    }
+    let unit = plan.unit.as_ref();
+    for p in &plan.places {
+        let what = if p.zone.is_empty() {
+            tr("Portable fire extinguishers on the stairs")
+        } else {
+            format!(
+                "{} {}, {}",
+                tr("Portable fire extinguishers"),
+                p.zone,
+                level_name(model, p.level)
+            )
+        };
+        let need = match &p.basis {
+            Basis::Units {
+                table,
+                rated,
+                level,
+                k,
+                sum,
+            } => {
+                let by: Vec<String> = rated
+                    .iter()
+                    .map(|r| {
+                        let unit = match r.name {
+                            "h" => " m",
+                            "Su" => " m²",
+                            "pv" => " kg/m²",
+                            _ => "",
+                        };
+                        format!(
+                            "{} = {}{unit} {}",
+                            r.name,
+                            num(r.value, 2),
+                            tr(level_label(r.level))
+                        )
+                    })
+                    .collect();
+                format!(
+                    "ΣHJ = kHJ · S = {} · {} = {} HJ ({table}, {}: {})",
+                    num(*k, 3),
+                    num(p.area, 1),
+                    num(*sum, 2),
+                    tr(level_label(*level)),
+                    by.join(", ")
+                )
+            }
+            Basis::PerArea { per } => format!(
+                "{} {} m² {} (S = {} m²)",
+                tr("one of at least 21A on every"),
+                num(*per, 0),
+                tr("begun"),
+                num(p.area, 1)
+            ),
+            Basis::Stairs {
+                level,
+                storeys,
+                per_storeys,
+                per_flats,
+            } => format!(
+                "{} {} {} ({}: {} {}); {} {} {}",
+                tr("one on the stairs for every"),
+                num(*per_storeys, 0),
+                tr("storeys"),
+                tr(level_label(*level)),
+                storeys,
+                tr("storeys"),
+                tr("and one for every"),
+                per_flats.map_or("–".into(), |f| num(f, 0)),
+                tr("dwellings on the stairs; the greater count holds")
+            ),
+        };
+        let have = match (&p.basis, unit) {
+            (Basis::Units { .. }, Some(u)) => format!(
+                "{} × {} ({}/{}, {} HJ)",
+                p.count,
+                u.name,
+                u.a_rating,
+                u.b_rating,
+                num(u.hj, 0)
+            ),
+            _ => format!("{} × 21A", p.count),
+        };
+        out.push(
+            Finding::new(Step::Extinguishers, Verdict::Info, what)
+                .at(p.room)
+                .need(need)
+                .have(have)
+                .article(p.article),
+        );
+    }
+    for (zone, room, article) in &plan.exempt {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::Complies,
+                format!("{} {zone}", tr("Portable fire extinguishers")),
+            )
+            .at(*room)
+            .need(if article.ends_with("a)") {
+                format!(
+                    "{} {} m² {}",
+                    tr("not designed: a storey of at most"),
+                    num(
+                        crate::fireext::rule(model, "small_storey").unwrap_or(0.0),
+                        0
+                    ),
+                    tr("with a low level of fire danger")
+                )
+            } else {
+                format!(
+                    "{} {} m²",
+                    tr("not designed: a zone without fire risk up to"),
+                    num(
+                        crate::fireext::rule(model, "no_risk_area").unwrap_or(0.0),
+                        0
+                    )
+                )
+            })
+            .article(article),
+        );
+    }
+    for n in &plan.notes {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::Info,
+                tr("Portable fire extinguishers"),
+            )
+            .need(tr(&n.text))
+            .article(n.article),
         );
     }
 }
@@ -1638,12 +1807,30 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 Verdict::Info,
                 tr("Water main and tank for fire fighting"),
             )
-            .need(format!(
-                "{} DN {dn}, {} {tank} m³ ({} {item})",
-                tr("pipe at least"),
-                tr("tank at least"),
-                tr("annex 1 item")
-            ))
+            .need({
+                let q = crate::firerisk::table(model, "fire_water_q").and_then(|t| {
+                    let key = item.to_string();
+                    t.row(&key)?;
+                    Some((
+                        t.cell(&key, "q08").to_string(),
+                        t.cell(&key, "q15").to_string(),
+                    ))
+                });
+                let mut text = format!(
+                    "{} DN {dn}, {} {tank} m³ ({} {item})",
+                    tr("pipe at least"),
+                    tr("tank at least"),
+                    tr("annex 1 item")
+                );
+                if let Some((q08, q15)) = q {
+                    text += &format!(
+                        "; Q = {q08} l/s {} 0,8 m/s, {q15} l/s {} 1,5 m/s (STN 92 0400 tab. 2)",
+                        tr("at the velocity"),
+                        tr("at the velocity")
+                    );
+                }
+                text
+            })
             .have(format!(
                 "{} {code}: S = {} m²",
                 tr("fire zone with the greatest need"),
@@ -1716,6 +1903,62 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             }))
             .article("vyhl. 699/2004 § 10 ods. 2 písm. c)"),
         );
+        if let Some(t) = crate::firerisk::table(model, "hose_device") {
+            // STN 92 0400 (Z1) 5.5.1 to 5.5.3: the size by the zones'
+            // coefficient a and load p, and by the kind of building
+            let gt = |key: &str, col: &str, v: f64| {
+                fireparams::number(t.cell(key, col)).is_some_and(|b| v > b + 1e-9)
+            };
+            let large = wanted
+                .iter()
+                .any(|z| gt("large", "a_from", z.a) || gt("large", "p_from", z.p));
+            let medium = wanted
+                .iter()
+                .any(|z| gt("medium", "a_from", z.a) || gt("medium", "p_from", z.p))
+                || matches!(
+                    s.kind,
+                    Kind::HousingB
+                        | Kind::Hotel
+                        | Kind::Lodging
+                        | Kind::Health
+                        | Kind::HealthBeds
+                        | Kind::Social
+                        | Kind::Shop
+                        | Kind::Assembly
+                        | Kind::Garage
+                )
+                || p.total > 200;
+            let (key, article) = if large {
+                ("large", "STN 92 0400, 5.5.1")
+            } else if medium {
+                ("medium", "STN 92 0400, 5.5.2")
+            } else {
+                ("small", "STN 92 0400, 5.5.3")
+            };
+            let c = |col: &str| t.cell(key, col).trim().to_string();
+            let mut text = format!(
+                "{} {} mm, {} {} mm, Q = {} l/min {}",
+                tr("hose reel with a hose of inner diameter"),
+                c("reel_hose"),
+                tr("nozzle"),
+                c("reel_nozzle"),
+                c("reel_q"),
+                tr("at 0,2 MPa")
+            );
+            if fireparams::number(&c("hydrant_q")).is_some() {
+                text += &format!(
+                    "; {} {} mm, Q = {} l/min",
+                    tr("or a wall hydrant with a nozzle"),
+                    c("hydrant_nozzle"),
+                    c("hydrant_q")
+                );
+            }
+            out.push(
+                Finding::new(Step::Water, Verdict::Info, tr("Kind of hose device"))
+                    .need(text)
+                    .article(article),
+            );
+        }
         if s.hose_device {
             out.push(
                 Finding::new(Step::Water, Verdict::Info, tr("Hose devices"))
@@ -2301,5 +2544,88 @@ mod escape_tests {
             .iter()
             .any(|f| f.verdict == Verdict::Complies
                 && f.article == "vyhl. 94/2004 § 83 ods. 1 písm. a)"));
+    }
+
+    /// Extinguisher tables with test values (standing in for the
+    /// private parameter file of STN 92 0202).
+    const EXT: &str = "#table extinguisher\n#columns key\tname\ta_rating\ta_hj\tb_rating\tb_hj\ntest_unit\ttest\t1A\t2\t1B\t2\n\n#table extinguisher_k\n#columns key\tlow\tlower_mid\tupper_mid\thigh\tvery_high\nt5.height\t100\t200\t300\t400\t∞\nt5.area\t1\t2\t3\t4\t∞\nt5.a\t5\t6\t7\t8\t∞\nt5.k\t0,1\t0,2\t0,3\t0,4\t0,5\n\n#table extinguisher_rule\n#columns key\tvalue\tnote\nchosen\ttest_unit\t\nmin_count\t1\t\ngarage_area\t10\t\n";
+
+    fn with_ext(setup: FireSetup) -> Model {
+        let mut m = house(setup);
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        creabim_core::fireparams::merge(
+            &mut info.fire_params,
+            creabim_core::fireparams::parse(EXT),
+        );
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        m
+    }
+
+    #[test]
+    fn extinguishers_are_counted_per_zone_and_storey_by_the_tables() {
+        let m = with_ext(FireSetup {
+            kind: Kind::Office,
+            ..Default::default()
+        });
+        let plan = crate::fireext::plan(&m, &setup(&m));
+        assert!(plan.missing.is_empty(), "{:?}", plan.missing);
+        assert!(plan.places.len() >= 2, "one row a storey: {plan:#?}");
+        for p in &plan.places {
+            // every storey of the test house is over 4 m²: the very high
+            // level of the test table, k = 0,5, a unit of 2 HJ
+            let crate::fireext::Basis::Units { level, k, sum, .. } = &p.basis else {
+                panic!("{p:?}");
+            };
+            assert_eq!(*level, 4);
+            assert!((*k - 0.5).abs() < 1e-9);
+            assert!((sum - 0.5 * p.area).abs() < 1e-9);
+            assert_eq!(p.count, (sum / 2.0).ceil() as u32);
+        }
+        let rows = rows(&m, Step::Extinguishers);
+        assert!(rows.iter().any(|f| f.have.contains("× test")), "{rows:#?}");
+    }
+
+    #[test]
+    fn a_family_house_needs_no_extinguisher_and_a_garage_counts_by_area() {
+        let m = with_ext(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        let rows = rows(&m, Step::Extinguishers);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].verdict, Verdict::Complies);
+        let m = with_ext(FireSetup {
+            kind: Kind::Garage,
+            ..Default::default()
+        });
+        let plan = crate::fireext::plan(&m, &setup(&m));
+        assert!(!plan.places.is_empty());
+        for p in &plan.places {
+            assert_eq!(p.count, ((p.area - 1e-9) / 10.0).ceil() as u32);
+        }
+    }
+
+    #[test]
+    fn without_the_tables_the_extinguishers_ask_for_the_norm() {
+        let m = house(FireSetup {
+            kind: Kind::Office,
+            ..Default::default()
+        });
+        let found = rows(&m, Step::Extinguishers);
+        assert!(
+            found.iter().any(|f| f.verdict == Verdict::NeedsNorm),
+            "{found:#?}"
+        );
+        let m = with_ext(FireSetup {
+            kind: Kind::School,
+            ..Default::default()
+        });
+        let found = rows(&m, Step::Extinguishers);
+        assert!(
+            found
+                .iter()
+                .any(|f| f.verdict == Verdict::NeedsNorm && f.need.contains("school")),
+            "{found:#?}"
+        );
     }
 }

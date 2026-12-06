@@ -370,6 +370,15 @@ pub fn set_library_chosen(dir: &Path) -> std::io::Result<()> {
     std::fs::write(&f, dir.to_string_lossy().as_bytes())
 }
 
+/// The folder objects added to the library go to (from a maker's IFC
+/// file): the program's own, or the first of `CREABIM_LIBRARY`.
+pub fn library_add_dir() -> Option<std::path::PathBuf> {
+    match std::env::var_os("CREABIM_LIBRARY") {
+        Some(v) => std::env::split_paths(&v).find(|p| !p.as_os_str().is_empty()),
+        None => library_home(),
+    }
+}
+
 /// The library folders read as the program starts: its own, then the
 /// one chosen (a shared one, say), whose items win; the variable
 /// `CREABIM_LIBRARY` in their place where it is set (tests, dev shots).
@@ -403,6 +412,8 @@ pub fn start_library() {
     creabim_services::extlib::set_dirs(library_dirs());
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
+    creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let preparing = own
         .as_ref()
@@ -412,6 +423,7 @@ pub fn start_library() {
         .spawn(move || {
             let t0 = std::time::Instant::now();
             if let Some(own) = own {
+                creabim_services::extlib::preparing_here();
                 let w = creabim_services::extlib::write_built_in(
                     &own,
                     concat!(env!("CARGO_PKG_VERSION"), " ", env!("CREABIM_COMMIT")),
@@ -430,6 +442,12 @@ pub fn start_library() {
                     ),
                     Err(e) => format!("library: {}: {e}", own.display()),
                 });
+                let touched = creabim_services::extlib::touched_while_preparing();
+                if touched > 0 {
+                    crate::actlog::line(format!(
+                        "library: error: read {touched}× while being prepared"
+                    ));
+                }
             }
             let t0 = std::time::Instant::now();
             let n = creabim_services::pipe_types::all().len();

@@ -82,7 +82,7 @@ pub const T_WIND_ZONES: &str = "wind_zones";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 29] = [
+pub const TABLES: [&str; 30] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -104,6 +104,7 @@ pub const TABLES: [&str; 29] = [
     T_SNOW_ZONES,
     T_WIND_ZONES,
     T_ROOF_LOADS,
+    crate::roofcheck::T_TIMBER_COEF,
     wind::T_CPE_WALLS,
     wind::T_CPE_FLAT,
     wind::T_CPE_MONO0,
@@ -305,6 +306,8 @@ pub fn template() -> Vec<ParamTable> {
                 ("solid", "γM rastlé drevo"),
                 ("glulam", "γM lepené lamelové drevo"),
                 ("connections", "γM spoje"),
+                ("accidental", "γM mimoriadna kombinácia"),
+                ("fire", "γM,fi požiar (STN EN 1995-1-2 + NA)"),
             ],
         ),
         t(
@@ -369,6 +372,7 @@ pub fn template() -> Vec<ParamTable> {
             &["key", "cmin_dur", "delta_c_dev", "text"],
             &[("XC1", ""), ("XC2", ""), ("XC3", ""), ("XC4", "")],
         ),
+        crate::roofcheck::coef_template(),
     ];
     out.extend(wind_template());
     out
@@ -3239,6 +3243,8 @@ mod tests {
             even.reactions[1].r.s.unwrap(),
         );
         assert!(s0 > 0.1 && (s0 - s1).abs() < 0.02 * s0, "{s0} {s1}");
+        // the template already holds an empty stat_timber_coef: fill it in
+        t.retain(|tb| tb.id != crate::roofcheck::T_TIMBER_COEF);
         t.extend(fireparams::parse(
             "#table stat_timber_coef\n#columns key\tvalue\ttext\nsnow_drift\t0,5\t\n",
         ));
