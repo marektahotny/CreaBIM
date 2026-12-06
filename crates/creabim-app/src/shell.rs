@@ -178,6 +178,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::RoofOutlet => "roof-outlet",
         Tool::Level => "level",
         Tool::Align => "align-start-vertical",
+        Tool::Trim => "trim-extend",
         Tool::Object => "object",
         Tool::Extrusion => "extrusion",
         Tool::Sweep => "sweep",
@@ -847,6 +848,9 @@ impl CreaBimApp {
                 Item::new("statics:loads", "Loads and take-down…")
                     .icon("statics-loads")
                     .hint("Snow, the imposed load of the rooms, the self-weight of the build-ups, and the loads on each wall, lintel, beam and footing"),
+                Item::new("statics:roof", "Timber roof check…")
+                    .icon("roof-check")
+                    .hint("The classic timber roof by STN EN 1995-1-1 like the sample calculation (FIN EC): frames from the drawn framing, forces, the check of each member, reactions and a PDF protocol"),
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
@@ -1072,6 +1076,16 @@ impl CreaBimApp {
                                 .icon("map"),
                         );
                         items.push(Item::Separator);
+                    }
+                    // a pipe's whole run, as Revit's Tab on a pipe
+                    if self.selection.active.is_some_and(|id| {
+                        matches!(self.doc.model().get(id).map(|e| &e.kind), Some(ElementKind::Pipe(_)))
+                    }) {
+                        items.push(
+                            Item::new("pipe.run", "Select the connected run")
+                                .icon("spline")
+                                .hint("Every pipe of its system joined to it end to end: the run, its branches and risers"),
+                        );
                     }
                     // cutting it up first, where they are found (MU39): Split
                     // for anything, Divide for what has a length
@@ -2537,6 +2551,15 @@ impl CreaBimApp {
             }
             "plan3d" => self.plan_in_3d = !self.plan_in_3d,
             "divide" => self.open_divide(),
+            "pipe.run" => {
+                if let Some(id) = self.selection.active {
+                    let run = crate::trimtool::connected_run(self.doc.model(), id);
+                    let n = run.len();
+                    self.selection.active = Some(id);
+                    self.selection.others = run.into_iter().filter(|x| *x != id).collect();
+                    self.status = format!("{} {n}", crate::i18n::tr("Pipes in the run:"));
+                }
+            }
             "split" => self.start_split(),
             "frame" => self.frame_pane(false),
             "nav.fitsel" => self.frame_selection(),
