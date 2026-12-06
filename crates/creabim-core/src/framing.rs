@@ -49,13 +49,16 @@ pub enum Role {
     SteelBeam,
     /// A bracing rod (zavetrovacia tyč), with a turnbuckle or not.
     BracingRod,
+    /// A prefabricated roof truss (priehradový väzník, George 2026-12-06),
+    /// drawn as its bottom chord; see [`crate::truss`].
+    Truss,
 }
 
 impl Role {
     /// In the order a structural drawing lists them (George's sample
     /// výkaz reziva 2026-11-26: pomúrnica, stredová väznica, vrcholová
     /// väznica, stĺpik, krokva, kliešťina, výmena, úžlabná krokva).
-    pub const TIMBER: [Role; 13] = [
+    pub const TIMBER: [Role; 14] = [
         Role::WallPlate,
         Role::Purlin,
         Role::RidgePurlin,
@@ -69,10 +72,11 @@ impl Role {
         Role::KneeBrace,
         Role::TieBeam,
         Role::Sprocket,
+        Role::Truss,
     ];
     pub const STEEL: [Role; 3] = [Role::SteelColumn, Role::SteelBeam, Role::BracingRod];
     /// The timber, then the steel: the menus' order.
-    pub const ALL: [Role; 16] = [
+    pub const ALL: [Role; 17] = [
         Role::WallPlate,
         Role::Purlin,
         Role::RidgePurlin,
@@ -86,6 +90,7 @@ impl Role {
         Role::KneeBrace,
         Role::TieBeam,
         Role::Sprocket,
+        Role::Truss,
         Role::SteelColumn,
         Role::SteelBeam,
         Role::BracingRod,
@@ -109,6 +114,7 @@ impl Role {
             Role::SteelColumn => "Steel column",
             Role::SteelBeam => "Steel beam",
             Role::BracingRod => "Bracing rod",
+            Role::Truss => "Roof truss",
         }
     }
 
@@ -136,7 +142,7 @@ impl Role {
     pub fn schematic(self) -> bool {
         matches!(
             self,
-            Role::Rafter | Role::ValleyRafter | Role::HipRafter | Role::Sprocket
+            Role::Rafter | Role::ValleyRafter | Role::HipRafter | Role::Sprocket | Role::Truss
         )
     }
 
@@ -191,6 +197,7 @@ impl Role {
             Role::SteelColumn => "HEA 160",
             Role::SteelBeam => "IPE 200",
             Role::BracingRod => "Ø 16",
+            Role::Truss => "45/120",
         }
     }
 
@@ -198,7 +205,10 @@ impl Role {
     /// roof's timber (drevo, as George's sample marks it), O-01… for the
     /// steel.
     pub fn prefix(self) -> &'static str {
-        if self.is_timber() {
+        if self == Role::Truss {
+            // väzník
+            "V"
+        } else if self.is_timber() {
             "D"
         } else {
             "O"
@@ -393,6 +403,9 @@ pub struct Framing {
     /// 2026-11-27).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bolt: Option<u32>,
+    /// A prefabricated truss's own data (role [`Role::Truss`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truss: Option<crate::truss::Truss>,
 }
 
 fn square_ends(c: &[EndCut; 2]) -> bool {
@@ -416,6 +429,7 @@ impl Framing {
             seat: matches!(role, Role::Rafter | Role::HipRafter | Role::ValleyRafter),
             tenons: [0.0; 2],
             bolt: (role == Role::Collar).then_some(12),
+            truss: (role == Role::Truss).then(crate::truss::Truss::default),
         }
     }
 }
@@ -1647,6 +1661,8 @@ pub struct Position {
     pub members: Vec<ElementId>,
     /// Bracing rods with a turnbuckle.
     pub turnbuckles: usize,
+    /// A truss's shape ([`crate::truss::shape_key`]); empty for others.
+    pub key: String,
 }
 
 impl Position {
@@ -1688,8 +1704,10 @@ pub fn positions(model: &Model, timber: bool) -> Vec<Position> {
             continue;
         };
         let len = length(model, e);
+        let key = crate::truss::shape_key(model, e);
         let same = |p: &Position| {
-            p.role == f.role
+            p.key == key
+                && p.role == f.role
                 && p.section.name == s.name
                 && p.grade == f.grade
                 && mm(p.length) == mm(len)
@@ -1709,6 +1727,7 @@ pub fn positions(model: &Model, timber: bool) -> Vec<Position> {
                 length: len,
                 members: vec![e.id],
                 turnbuckles: tb,
+                key,
             }),
         }
     }

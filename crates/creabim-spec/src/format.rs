@@ -1009,6 +1009,7 @@ spec_enum! {
         FloorBuildUps = "floor_build_ups",
         LoadList = "load_list",
         HeatingScheme = "heating_scheme",
+        TrussReactions = "truss_reactions",
     }
 }
 

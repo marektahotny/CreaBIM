@@ -478,6 +478,10 @@ pub fn click(
                     let name = match &set.framing {
                         Some(f) => {
                             crate::app::framingui::make_beam(&mut b, f, set.framing_angle);
+                            // a roof truss bears on the walls under its roof
+                            if f.role == creabim_core::framing::Role::Truss {
+                                creabim_core::truss::seat(doc.model(), &mut b);
+                            }
                             crate::app::framingui::name_of(f)
                         }
                         None => "Beam".to_string(),

@@ -115,6 +115,108 @@ pub fn load_schedule(model: &Model) -> Schedule {
     }
 }
 
+/// The roof trusses' reactions (George 2026-12-06): one row a support,
+/// each truss's mark, kind and length on its first; characteristic kN by
+/// load case, the design value once the norm's factors are in.
+pub fn truss_schedule(model: &Model) -> Schedule {
+    use creabim_core::truss::{SupportKind, TrussKind};
+    use creabim_core::words::tr;
+    let s = settings(model);
+    let t = tables(model);
+    let td = statics::take_down(model, &s, &t);
+    let snow = if td.altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    };
+    let columns = vec![
+        col("Truss", 12.0, false),
+        col("Kind", 16.0, false),
+        col("Length (m)", 11.0, true),
+        col("Height (m)", 11.0, true),
+        col("Support", 22.0, false),
+        col("At (m)", 9.0, true),
+        col("Gk (kN)", 10.0, true),
+        col("Qk (kN)", 10.0, true),
+        col("Sk (kN)", 10.0, true),
+        col("Wk (kN)", 14.0, true),
+        col("Ed (kN)", 14.0, true),
+        col("Note", 30.0, false),
+    ];
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| comma(x, 2));
+    let mut rows = vec![];
+    for tr in &td.trusses {
+        let kind = match tr.kind {
+            TrussKind::Common => tr_("common"),
+            TrussKind::Girder if tr.plies > 1 => format!("{} {}×", tr_("girder"), tr.plies),
+            TrussKind::Girder => tr_("girder"),
+            TrussKind::Jack => tr_("jack"),
+        };
+        let mut notes = tr.notes.clone();
+        if !tr.own_source.is_empty() {
+            notes.insert(0, format!("vl. tiaž {} kN ({})", o(tr.own), tr.own_source));
+        }
+        let n = tr.reactions.len().max(1);
+        for k in 0..n {
+            let r = tr.reactions.get(k);
+            let first = k == 0;
+            rows.push(Row {
+                id: tr.id,
+                cells: vec![
+                    if first {
+                        tr.name.clone()
+                    } else {
+                        String::new()
+                    },
+                    if first { kind.clone() } else { String::new() },
+                    if first {
+                        comma(tr.length, 2)
+                    } else {
+                        String::new()
+                    },
+                    if first {
+                        comma(tr.height, 2)
+                    } else {
+                        String::new()
+                    },
+                    r.map_or("—".into(), |r| match r.kind {
+                        SupportKind::Truss => format!("{} ({})", r.onto_name, tr_("girder")),
+                        _ => r.onto_name.clone(),
+                    }),
+                    r.map_or(String::new(), |r| comma(r.t, 2)),
+                    r.map_or("—".into(), |r| comma(r.r.g, 2)),
+                    r.map_or("—".into(), |r| o(r.r.q)),
+                    r.map_or("—".into(), |r| o(r.r.s)),
+                    "doplní sa z normy".into(),
+                    r.and_then(|r| r.r.design(&t, "H", snow))
+                        .map_or_else(|| "doplní sa z normy".to_string(), |d| comma(d, 2)),
+                    if first {
+                        notes.join("; ")
+                    } else {
+                        String::new()
+                    },
+                ],
+                group: false,
+            });
+        }
+    }
+    let listed = rows.len();
+    Schedule {
+        category: creabim_core::ScheduleCategory::TrussReactions,
+        columns,
+        listed,
+        rows,
+        totals: vec![],
+        above_totals: vec![vec![tr(
+            "Characteristic reactions; two supports by statics, more as a continuous beam of one stiffness EI (stiffness method).",
+        )]],
+    }
+}
+
+fn tr_(s: &str) -> String {
+    creabim_core::words::tr(s)
+}
+
 /// The statics' green, for the load areas.
 pub const LOAD_GREEN: [f32; 3] = [0.10, 0.55, 0.25];
 
@@ -141,6 +243,39 @@ pub fn plan_items(
             .unwrap_or_default()
     };
     let mut out = vec![];
+    // each truss's reactions at its supports on this level's walls
+    for tr in &td.trusses {
+        for r in &tr.reactions {
+            if !on_level(r.onto) {
+                continue;
+            }
+            // two short lines, so trusses a metre apart don't run into
+            // each other: the truss, and what goes down into the support
+            let up = glam::DVec2::new(0.0, 1.3 * mm);
+            for (at, text) in [
+                (r.at + up, tr.name.clone()),
+                (
+                    r.at - up,
+                    format!(
+                        "G {} / S {}",
+                        comma(r.down.g, 1),
+                        r.down.s.map_or("—".to_string(), |v| comma(v, 1))
+                    ),
+                ),
+            ] {
+                out.push(PlanItem::Text {
+                    id: tr.id,
+                    at,
+                    text,
+                    size: 1.8,
+                    align: crate::paper::Anchor::Middle,
+                    mm,
+                    rgb: Some(LOAD_GREEN),
+                    bold: false,
+                });
+            }
+        }
+    }
     for a in &td.areas {
         if !a.supports.iter().any(|s| on_level(s.0)) {
             continue;

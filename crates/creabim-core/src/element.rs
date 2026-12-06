@@ -3032,10 +3032,14 @@ pub enum ScheduleCategory {
     /// safety device and sensor between them, generated from what the
     /// model holds.
     HeatingScheme,
+    /// The roof trusses and their support reactions (George 2026-12-06):
+    /// each truss's mark, kind, length, and the characteristic reaction
+    /// by load case on each wall, beam or girder it stands on.
+    TrussReactions,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 39] = [
+    pub const ALL: [ScheduleCategory; 40] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3075,6 +3079,7 @@ impl ScheduleCategory {
         ScheduleCategory::FloorBuildUps,
         ScheduleCategory::LoadList,
         ScheduleCategory::HeatingScheme,
+        ScheduleCategory::TrussReactions,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -3119,6 +3124,7 @@ impl ScheduleCategory {
             ScheduleCategory::KariList => return "KARI mesh list".into(),
             ScheduleCategory::FloorBuildUps => return "Floor build-up".into(),
             ScheduleCategory::LoadList => return "List of loads".into(),
+            ScheduleCategory::TrussReactions => return "Roof truss reactions".into(),
         };
         format!("{one} Schedule")
     }
@@ -3172,6 +3178,7 @@ impl ScheduleCategory {
             ScheduleCategory::KariList => "KARI mesh list",
             ScheduleCategory::FloorBuildUps => "Floor build-up",
             ScheduleCategory::LoadList => "List of loads",
+            ScheduleCategory::TrussReactions => "Roof truss reactions",
         }
     }
 

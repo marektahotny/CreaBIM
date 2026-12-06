@@ -27,6 +27,7 @@ use creabim_core::masonry;
 use creabim_core::members::RoofShape;
 use creabim_core::polygon;
 use creabim_core::results::{CalcValue as V, ResultSet, Unit};
+use creabim_core::truss;
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -685,10 +686,56 @@ impl LineKind {
     }
 }
 
+/// A support reaction of a roof truss, kN by load case.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reaction {
+    /// What carries it: a wall, beam, column or girder truss.
+    pub onto: ElementId,
+    pub onto_name: String,
+    pub kind: truss::SupportKind,
+    /// m along the truss from its start, and where in plan.
+    pub t: f64,
+    pub at: DVec2,
+    pub r: Load,
+    /// What goes down into the support: with inner supports the larger
+    /// of the continuous beam's and the simple spans' reaction, never
+    /// below zero; else `r`.
+    pub down: Load,
+}
+
+/// A prefabricated roof truss (George 2026-12-06): what it carries and
+/// its support reactions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrussRow {
+    pub id: ElementId,
+    /// Its mark, V-01…
+    pub name: String,
+    pub kind: truss::TrussKind,
+    pub plies: u8,
+    pub storey: String,
+    /// Bottom chord length, m.
+    pub length: f64,
+    /// Its height, bottom chord's underside to the top, m.
+    pub height: f64,
+    /// Roof (plan) it carries, m², and the mean width of it, m.
+    pub area: f64,
+    pub width: f64,
+    /// Its own weight, kN, and whence.
+    pub own: Option<f64>,
+    pub own_source: String,
+    /// Everything on it, kN by case (own weight, roof, ceiling, the jack
+    /// trusses hung on it).
+    pub total: Load,
+    pub reactions: Vec<Reaction>,
+    pub notes: Vec<String>,
+}
+
 /// The building's loads as they run down.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TakeDown {
     pub areas: Vec<AreaRow>,
+    /// The roof trusses with their reactions, as positions are numbered.
+    pub trusses: Vec<TrussRow>,
     pub walls: Vec<LineRow>,
     pub lintels: Vec<LineRow>,
     pub beams: Vec<LineRow>,
@@ -1101,6 +1148,68 @@ fn bisectors(
     lines
 }
 
+/// Nail plates' weight as a share of a truss's timber: 103,20 kg of
+/// plates to 1 453,96 kg of timber in the maker's summary of George's
+/// trusses (L.A.D. plus, TRUSS4, zákazka 44/10/857/2023, "Souhrnné
+/// informace"), used while the maker's weight of a truss is not typed.
+pub const NAIL_PLATES: f64 = 103.20 / 1453.96;
+
+/// How far across from a truss the roof or ceiling it carries reaches,
+/// at most, m: past it the walls carry it as without trusses.
+pub const TRUSS_REACH: f64 = 1.5;
+
+/// A truss as the take-down collects its loads.
+#[derive(Clone, Debug)]
+struct TrussIn {
+    id: ElementId,
+    a: DVec2,
+    dir: DVec2,
+    len: f64,
+    under: f64,
+    roof: Option<ElementId>,
+    kind: truss::TrussKind,
+    plies: u8,
+    level: ElementId,
+    supports: Vec<truss::Support>,
+    loads: Vec<(f64, Load)>,
+    area: f64,
+    hung: Load,
+}
+
+/// The truss nearest `p` square to it, and how far along it: of roof
+/// `roof`'s trusses, or those a ceiling with its underside at `ceiling`
+/// hangs from.
+fn nearest_truss(
+    trusses: &[TrussIn],
+    roof: Option<ElementId>,
+    ceiling: Option<f64>,
+    p: DVec2,
+) -> Option<(usize, f64)> {
+    let mut best: Option<(usize, f64, f64)> = None;
+    for (i, tr) in trusses.iter().enumerate() {
+        if let Some(r) = roof {
+            if tr.roof != Some(r) {
+                continue;
+            }
+        }
+        if let Some(z) = ceiling {
+            if z > tr.under + 0.05 || z < tr.under - 0.8 {
+                continue;
+            }
+        }
+        let v = p - tr.a;
+        let t = v.dot(tr.dir);
+        if t < -0.05 || t > tr.len + 0.05 {
+            continue;
+        }
+        let d = v.perp_dot(tr.dir).abs();
+        if d <= TRUSS_REACH && best.is_none_or(|b| d < b.2) {
+            best = Some((i, t.clamp(0.0, tr.len), d));
+        }
+    }
+    best.map(|b| (b.0, b.1))
+}
+
 /// The loads of the model, run down from the roof to the footings.
 pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
     let mut out = TakeDown::default();
@@ -1208,6 +1317,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         .into_iter()
         .chain(framing::positions(model, false))
     {
+        // a truss is a load of its own (below)
+        if p.role == framing::Role::Truss {
+            continue;
+        }
         let w = match p.mass() {
             Some(kg) => kg * GRAVITY / 1000.0,
             None => match c24 {
@@ -1231,8 +1344,41 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         }
     }
 
+    // the roof trusses: their supports and what lands on them, kN at m
+    // along each
+    let mut trusses: Vec<TrussIn> = model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Beam(b) = &e.kind else {
+                return None;
+            };
+            let tr = truss::of(e)?;
+            let len = b.start.distance(b.end);
+            if len < 0.1 {
+                return None;
+            }
+            Some(TrussIn {
+                id: e.id,
+                a: b.start,
+                dir: (b.end - b.start) / len,
+                len,
+                under: truss::bearing(model, b),
+                roof: truss::roof_of(model, e),
+                kind: tr.kind,
+                plies: tr.plies.max(1),
+                level: b.level,
+                supports: truss::supports(model, e),
+                loads: vec![],
+                area: 0.0,
+                hung: Load::ZERO,
+            })
+        })
+        .collect();
+
     // loads arriving at the top of each support, kN in all
     let mut arriving: Vec<(ElementId, Load)> = vec![];
+    // the trusses' reactions on walls and beams: where, how much, whose
+    let mut truss_points: Vec<(ElementId, DVec2, Load, String)> = vec![];
     fn add_to(arriving: &mut Vec<(ElementId, Load)>, id: ElementId, l: Load) {
         match arriving.iter_mut().find(|x| x.0 == id) {
             Some(x) => x.1 = x.1.plus(l),
@@ -1541,7 +1687,16 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 }
             ));
         }
+        let mut claimed = false;
         for p in pts {
+            if let Some((k, t)) = nearest_truss(&trusses, Some(e.id), None, p) {
+                let tr = &mut trusses[k];
+                tr.loads.push((t, per_m2.scaled(da)));
+                tr.area += da;
+                share(&mut row, tr.id, p, da);
+                claimed = true;
+                continue;
+            }
             let d: Vec<f64> = cands.iter().map(|c| seg_dist(p, c.a, c.b)).collect();
             let ed: Vec<f64> = groups.edges.iter().map(|e| seg_dist(p, e.0, e.1)).collect();
             match groups.pick(&d, &ed).map(|k| cands[k]) {
@@ -1553,6 +1708,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             }
         }
         finish(&mut row);
+        if claimed {
+            // the trusses carry it: no shares between walls to draw
+            row.bounds.clear();
+        }
         if row.unsupported > 0.01 {
             out.warnings.push(format!(
                 "{}: {:.2} m² bez podpory (pod odkvapom nie je nosná stena).",
@@ -1560,6 +1719,243 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             ));
         }
         out.areas.push(row);
+    }
+
+    // the ceilings hung under the trusses (podhľad, its insulation)
+    if !trusses.is_empty() {
+        for e in model.iter() {
+            let ElementKind::Ceiling(c) = &e.kind else {
+                continue;
+            };
+            let Some(outline) = c.outline(model) else {
+                continue;
+            };
+            let (z0, _) = c.span(model);
+            let (g, _) = build_up(model, e.id);
+            if g <= 0.0 || outline.len() < 3 {
+                continue;
+            }
+            let (min, max) = outline.iter().fold(
+                (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+                |(a, b), p| (a.min(*p), b.max(*p)),
+            );
+            let mut x = min.x + step / 2.0;
+            while x < max.x {
+                let mut y = min.y + step / 2.0;
+                while y < max.y {
+                    let p = DVec2::new(x, y);
+                    y += step;
+                    if !polygon::contains(&outline, p) {
+                        continue;
+                    }
+                    if let Some((k, t)) = nearest_truss(&trusses, None, Some(z0), p) {
+                        trusses[k].loads.push((
+                            t,
+                            Load {
+                                g: g * da,
+                                q: Some(0.0),
+                                s: Some(0.0),
+                            },
+                        ));
+                    }
+                }
+                x += step;
+            }
+        }
+    }
+    let timber_w = value(tables, T_ROOF_LOADS, "timber_c24", "value");
+    let names = framing::positions(model, true);
+    let mark = |id: ElementId| -> String {
+        names
+            .iter()
+            .find(|p| p.members.contains(&id))
+            .map(|p| p.mark.clone())
+            .or_else(|| model.get(id).and_then(|e| e.mark.clone()))
+            .unwrap_or_else(|| model.get(id).map(|e| e.name.clone()).unwrap_or_default())
+    };
+    // the jack trusses first, then the girders they hang on
+    let mut done = vec![false; trusses.len()];
+    loop {
+        let ready = (0..trusses.len()).find(|&i| {
+            !done[i]
+                && !trusses.iter().enumerate().any(|(j, o)| {
+                    !done[j] && j != i && o.supports.iter().any(|s| s.id == trusses[i].id)
+                })
+        });
+        let Some(i) = ready.or_else(|| (0..trusses.len()).find(|&i| !done[i])) else {
+            break;
+        };
+        done[i] = true;
+        let tin = trusses[i].clone();
+        let Some(e) = model.get(tin.id) else { continue };
+        let mut row = TrussRow {
+            id: tin.id,
+            name: mark(tin.id),
+            kind: tin.kind,
+            plies: tin.plies,
+            storey: level_name(model, tin.level),
+            length: tin.len,
+            height: truss::geometry(model, e).map_or(0.0, |g| g.height),
+            area: tin.area,
+            width: tin.area / tin.len,
+            own: None,
+            own_source: String::new(),
+            total: Load::ZERO,
+            reactions: vec![],
+            notes: vec![],
+        };
+        // its own weight: the maker's, else its timber and nail plates
+        let tr = truss::of(e).cloned().unwrap_or_default();
+        let own = match tr.mass.filter(|m| *m > 0.0) {
+            Some(kg) => {
+                row.own_source = format!("výrobca {} kg", f2(kg).replace(",00", ""));
+                Some(kg * GRAVITY / 1000.0)
+            }
+            None => match (truss::geometry(model, e), timber_w) {
+                (Some(g), Some(w)) => {
+                    let v = g.volume();
+                    row.own_source = format!(
+                        "drevo {} m³ × {} kN/m³ + styčníkové dosky {} %",
+                        format!("{v:.4}").replace('.', ","),
+                        f2(w),
+                        f2(NAIL_PLATES * 100.0)
+                    );
+                    Some(v * w * (1.0 + NAIL_PLATES))
+                }
+                _ => {
+                    row.notes.push(
+                        "vlastná tiaž: chýba hmotnosť od výrobcu aj objemová tiaž dreva (roof_loads, timber_c24)"
+                            .into(),
+                    );
+                    None
+                }
+            },
+        };
+        row.own = own;
+        let mut loads: Vec<(f64, Load)> = tin.loads.clone();
+        if let Some(w) = own {
+            let n = (tin.len / 0.1).ceil().max(1.0) as usize;
+            for k in 0..n {
+                loads.push((
+                    (k as f64 + 0.5) * tin.len / n as f64,
+                    Load {
+                        g: w / n as f64,
+                        q: Some(0.0),
+                        s: Some(0.0),
+                    },
+                ));
+            }
+        }
+        // binned at 5 cm
+        let mut binned: Vec<(f64, Load)> = vec![];
+        for (t, l) in loads {
+            let t = ((t / 0.05).round() * 0.05).clamp(0.0, tin.len);
+            match binned.iter_mut().find(|b| (b.0 - t).abs() < 1e-9) {
+                Some(b) => b.1 = b.1.plus(l),
+                None => binned.push((t, l)),
+            }
+        }
+        row.total = binned.iter().fold(Load::ZERO, |a, b| a.plus(b.1));
+        let s_ok = row.total.s.is_some();
+        let q_ok = row.total.q.is_some();
+        let as3: Vec<(f64, [f64; 3])> = binned
+            .iter()
+            .map(|(t, l)| (*t, [l.g, l.q.unwrap_or(0.0), l.s.unwrap_or(0.0)]))
+            .collect();
+        let at: Vec<f64> = tin.supports.iter().map(|s| s.t).collect();
+        let solved = crate::beamcalc::reactions(0.0, tin.len, &at, &as3);
+        // with inner supports, each also as over simple spans: what goes
+        // down into the structure is the larger of the two (a truss isn't
+        // as stiff all along as the continuous beam takes it)
+        let simple = match at.len() {
+            0..=2 => None,
+            _ => crate::beamcalc::hinged(0.0, tin.len, &at, &as3),
+        };
+        match solved {
+            None => {
+                let msg = match tin.supports.len() {
+                    0 => "väzník nemá podporu (pod ním nie je nosná stena, prievlak, stĺp ani nosný väzník)".to_string(),
+                    _ => "väzník má len jednu podporu".to_string(),
+                };
+                out.warnings.push(format!("{}: {msg}.", row.name));
+                row.notes.push(msg);
+            }
+            Some(rs) => {
+                for (k, (sup, r)) in tin.supports.iter().zip(rs).enumerate() {
+                    let l = Load {
+                        g: r[0],
+                        q: q_ok.then_some(r[1]),
+                        s: s_ok.then_some(r[2]),
+                    };
+                    let down = match simple.as_ref().and_then(|x| x.get(k)) {
+                        Some(h) => Load {
+                            g: r[0].max(h[0]).max(0.0),
+                            q: q_ok.then_some(r[1].max(h[1]).max(0.0)),
+                            s: s_ok.then_some(r[2].max(h[2]).max(0.0)),
+                        },
+                        None => l,
+                    };
+                    if r[0] + r[1] + r[2] < -1e-6 || r[0] < -1e-6 {
+                        row.notes.push(format!(
+                            "ťah (nadvihnutie) v podpore {}: kotviť",
+                            mark(sup.id)
+                        ));
+                    }
+                    let name = match sup.kind {
+                        truss::SupportKind::Wall => label_of(sup.id),
+                        _ => mark(sup.id),
+                    };
+                    match sup.kind {
+                        truss::SupportKind::Wall | truss::SupportKind::Beam => {
+                            add_to(&mut arriving, sup.id, down);
+                            truss_points.push((sup.id, sup.at, down, row.name.clone()));
+                        }
+                        truss::SupportKind::Truss => {
+                            if let Some(g) = trusses.iter_mut().find(|x| x.id == sup.id) {
+                                let t = (sup.at - g.a).dot(g.dir).clamp(0.0, g.len);
+                                g.loads.push((t, down));
+                                g.hung = g.hung.plus(down);
+                            }
+                        }
+                        truss::SupportKind::Column => {}
+                    }
+                    if (down.g - l.g).abs() > 0.005
+                        || (down.s.unwrap_or(0.0) - l.s.unwrap_or(0.0)).abs() > 0.005
+                    {
+                        row.notes.push(format!(
+                            "do podpory {name}: G {} / Q {} / S {} kN (prosté polia)",
+                            f2(down.g),
+                            down.q.map_or("—".into(), f2),
+                            down.s.map_or("—".into(), f2)
+                        ));
+                    }
+                    row.reactions.push(Reaction {
+                        onto: sup.id,
+                        onto_name: name,
+                        kind: sup.kind,
+                        t: sup.t,
+                        at: sup.at,
+                        r: l,
+                        down,
+                    });
+                }
+                if tin.supports.len() > 2 {
+                    row.notes.push(
+                        "vnútorné podpery: spojitý nosník s konštantnou tuhosťou EI (metóda tuhostí); do stien a prievlakov ide väčšia z reakcií spojitého nosníka a prostých polí"
+                            .into(),
+                    );
+                }
+            }
+        }
+        out.trusses.push(row);
+    }
+    out.trusses
+        .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    if !out.trusses.is_empty() {
+        out.warnings.push(
+            "Väzníky: vietor (tlak/sanie wk) doplní sa z normy STN EN 1991-1-4 (cpe); kotvenie väzníkov posúdi výrobca."
+                .into(),
+        );
     }
 
     // the columns' heads: where beams may rest
@@ -1749,8 +2145,41 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             })
             .map(|r| r.0);
         // lintels over its openings: what reaches the top, and the wall over
+        let on_me: Vec<&(ElementId, DVec2, Load, String)> =
+            truss_points.iter().filter(|x| x.0 == w.id).collect();
+        let from_trusses = on_me.iter().fold(Load::ZERO, |a, x| a.plus(x.2));
+        let rest = Load {
+            g: top.g - from_trusses.g / len,
+            q: top.q.zip(from_trusses.q).map(|(a, b)| a - b / len),
+            s: top.s.zip(from_trusses.s).map(|(a, b)| a - b / len),
+        };
         for o in openings.iter().filter(|o| o.1 == w.id) {
             let over = (wall.height - (o.4 + o.5)).max(0.0);
+            // the trusses standing over it, their reactions spread over
+            // its width; never less than the wall's mean load
+            let hits: Vec<&&(ElementId, DVec2, Load, String)> = on_me
+                .iter()
+                .filter(|x| {
+                    let t = (x.1 - w.a).dot(dir);
+                    t >= o.2 - 1e-3 && t <= o.2 + o.3 + 1e-3
+                })
+                .collect();
+            let top = if hits.is_empty() || o.3 < 0.05 {
+                top
+            } else {
+                let sum = hits.iter().fold(Load::ZERO, |a, x| a.plus(x.2));
+                let conc = rest.plus(sum.scaled(1.0 / o.3));
+                Load {
+                    g: conc.g.max(top.g),
+                    q: conc.q.zip(top.q).map(|(a, b)| a.max(b)),
+                    s: conc.s.zip(top.s).map(|(a, b)| a.max(b)),
+                }
+            };
+            let mut lnotes: Vec<String> = vec![];
+            if !hits.is_empty() {
+                let names: Vec<String> = hits.iter().map(|x| x.3.clone()).collect();
+                lnotes.push(format!("nad ním väzníky {}", names.join(", ")));
+            }
             let l = top.plus(Load {
                 g: g_m2 * over,
                 q: Some(0.0),
@@ -1778,9 +2207,11 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 onto: vec![w.id],
                 ring: None,
                 notes: if lintel.is_none() {
-                    vec!["preklad nie je v modeli".into()]
+                    let mut n = vec!["preklad nie je v modeli".to_string()];
+                    n.extend(lnotes);
+                    n
                 } else {
-                    vec![]
+                    lnotes
                 },
             });
         }
@@ -1853,6 +2284,23 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         i(a).cmp(&i(b))
     });
     out.lintels.sort_by(|a, b| a.name.cmp(&b.name));
+    // the trusses' beams by the names the take-down gave them
+    for t in out.trusses.iter_mut() {
+        for i in 0..t.reactions.len() {
+            if t.reactions[i].kind != truss::SupportKind::Beam {
+                continue;
+            }
+            let Some(b) = out.beams.iter().find(|b| b.id == t.reactions[i].onto) else {
+                continue;
+            };
+            let was = std::mem::replace(&mut t.reactions[i].onto_name, b.name.clone());
+            let old = format!(" {was}:");
+            let new = format!(" {}:", b.name);
+            for n in t.notes.iter_mut() {
+                *n = n.replace(&old, &new);
+            }
+        }
+    }
 
     for f in &footings {
         let len = f.1.distance(f.2);
@@ -1964,6 +2412,25 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         }
         set.put(r.id, v);
     }
+    for tr in &t.trusses {
+        let mut v = vec![
+            V::num("length", "Dĺžka spodnej pásnice", tr.length, Unit::M),
+            V::num("area", "Zaťažovacia plocha", tr.area, Unit::M2),
+        ];
+        for (i, r) in tr.reactions.iter().enumerate() {
+            let k = i + 1;
+            v.push(V::text(
+                &format!("r{k}"),
+                &format!("Reakcia {k} ({})", r.onto_name),
+                format!(
+                    "Gk {} | Sk {} kN",
+                    f2(r.r.g),
+                    r.r.s.map_or("doplní sa z normy".into(), f2)
+                ),
+            ));
+        }
+        set.put(tr.id, v);
+    }
     set
 }
 
@@ -2014,6 +2481,10 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
     // timber
     let mut items = vec![];
     for p in framing::positions(model, true) {
+        // a truss is the maker's to check
+        if p.role == framing::Role::Truss {
+            continue;
+        }
         let strength = value(tables, T_TIMBER, p.grade.trim(), "fm_k");
         items.push((
             format!("{} {}", p.mark, p.role.label()),
@@ -2189,6 +2660,180 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A house like the maker's truss V05 of George's 2023 trusses
+    /// (L.A.D. plus, TRUSS4 44/2/164/2023): bearing walls 8,5 m apart on
+    /// their axes, the bottom chord 872 mm past each, a 25° gable roof.
+    fn v05_house(inner: bool) -> Model {
+        use creabim_core::{Element, Level, Roof, Transaction, Wall};
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 6.0,
+            }),
+        );
+        let l = lv.id;
+        let mut tx = Transaction::new("t").insert(lv);
+        let (x0, x1, y0, y1) = (0.0, 12.0, 0.0, 8.5);
+        let wall = |a: DVec2, b: DVec2| {
+            let mut w = Wall::new(l, a, b, 0.3, 2.8);
+            w.bearing = Some(true);
+            Element::new("Stena", ElementKind::Wall(w))
+        };
+        for (a, b) in [
+            (DVec2::new(x0, y0), DVec2::new(x1, y0)),
+            (DVec2::new(x1, y0), DVec2::new(x1, y1)),
+            (DVec2::new(x1, y1), DVec2::new(x0, y1)),
+            (DVec2::new(x0, y1), DVec2::new(x0, y0)),
+        ] {
+            tx = tx.insert(wall(a, b));
+        }
+        if inner {
+            tx = tx.insert(wall(DVec2::new(x0, 4.0), DVec2::new(x1, 4.0)));
+        }
+        // the roof's outline at the walls' outer faces
+        let o = 0.15;
+        let mut r = Roof::new(
+            l,
+            vec![
+                DVec2::new(x0 - o, y0 - o),
+                DVec2::new(x1 + o, y0 - o),
+                DVec2::new(x1 + o, y1 + o),
+                DVec2::new(x0 - o, y1 + o),
+            ],
+            creabim_core::members::RoofShape::Gable,
+        );
+        r.pitch = 25.0;
+        r.overhang = 0.872 - o;
+        r.thickness = 0.05;
+        // high enough for the bottom chord to reach the edge
+        r.base_offset = 2.8 + 0.12 + 0.2 + r.overhang * 25f64.to_radians().tan();
+        tx = tx.insert(Element::new("Strecha", ElementKind::Roof(r)));
+        tx.apply(&mut m).unwrap();
+        m
+    }
+
+    /// The norm tables with the roofers' roofing and timber weights (CSS
+    /// 01/2026 values George took, 2026-11-27).
+    fn roof_tables() -> (Vec<ParamTable>, Settings) {
+        let mut t = template();
+        t.extend(fireparams::parse(
+            "#table roof_loads\n#columns key\tvalue\tunit\ttext\ntimber_c24\t4,1\tkN/m³\t\nconcrete_tile\t0,55\tkN/m²\t\n",
+        ));
+        let s = Settings {
+            roofing: "concrete_tile".into(),
+            ..Default::default()
+        };
+        (t, s)
+    }
+
+    fn with_trusses(mut m: Model) -> Model {
+        let roof = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Roof(_)))
+            .unwrap()
+            .id;
+        let (tx, p) = truss::place(&m, roof, &truss::LayoutSettings::default()).unwrap();
+        assert!(p.common >= 6, "{p:?}");
+        assert_eq!(p.girders + p.jacks, 0, "a gable roof has no hip end");
+        assert!((p.bearing - 2.8).abs() < 1e-9);
+        tx.apply(&mut m).unwrap();
+        m
+    }
+
+    #[test]
+    fn a_truss_bears_on_the_walls_with_its_bottom_chord_out_to_the_edge() {
+        let m = with_trusses(v05_house(false));
+        // one in the middle
+        let e = m
+            .iter()
+            .filter(|e| truss::is_truss(e))
+            .min_by(|a, b| {
+                let x = |e: &creabim_core::Element| match &e.kind {
+                    ElementKind::Beam(b) => (b.start.x - 6.0).abs(),
+                    _ => f64::MAX,
+                };
+                x(a).total_cmp(&x(b))
+            })
+            .unwrap();
+        let sup = truss::supports(&m, e);
+        assert_eq!(sup.len(), 2, "{sup:?}");
+        // the bottom chord 10,244 m, the walls 872 mm in from its ends
+        let g = truss::geometry(&m, e).unwrap();
+        assert!((g.length - 10.244).abs() < 0.01, "{}", g.length);
+        assert!((sup[0].t - 0.872).abs() < 0.01 && (sup[1].t - 9.372).abs() < 0.01);
+        assert!(g.warnings.is_empty(), "{:?}", g.warnings);
+        // chords and webs, the webs inside
+        assert!(g.members.iter().filter(|m| !m.chord).count() >= 4);
+        assert!(g.height > 2.0 && g.height < 3.0, "{}", g.height);
+    }
+
+    /// How far a truss sits from the middle of the 12 m house.
+    fn middle(m: &Model, id: creabim_core::ElementId) -> f64 {
+        match m.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Beam(b)) => (b.start.x - 6.0).abs(),
+            _ => f64::MAX,
+        }
+    }
+
+    #[test]
+    fn two_supports_share_a_symmetric_truss_equally_and_carry_all_of_it() {
+        let m = with_trusses(v05_house(false));
+        let (t, st) = roof_tables();
+        let td = take_down(&m, &st, &t);
+        assert!(!td.trusses.is_empty());
+        let mid = td
+            .trusses
+            .iter()
+            .min_by(|a, b| middle(&m, a.id).total_cmp(&middle(&m, b.id)))
+            .unwrap();
+        assert_eq!(mid.reactions.len(), 2);
+        let (r0, r1) = (mid.reactions[0].r.g, mid.reactions[1].r.g);
+        assert!(
+            (r0 + r1 - mid.total.g).abs() < 1e-6,
+            "{r0} {r1} {}",
+            mid.total.g
+        );
+        assert!((r0 - r1).abs() < 0.02 * mid.total.g, "{r0} {r1}");
+        // about a metre's width of roof, eaves to eaves
+        assert!(mid.width > 0.85 && mid.width < 1.05, "{}", mid.width);
+        // the roof goes to the trusses, not to the walls directly
+        let wall_g: f64 = td.walls.iter().map(|w| w.top.g * w.length).sum();
+        let truss_r: f64 = td
+            .trusses
+            .iter()
+            .flat_map(|t| t.reactions.iter())
+            .map(|r| r.r.g)
+            .sum();
+        let roof = td.areas.iter().find(|a| a.roof).unwrap();
+        let roof_g = (roof.gk + roof.roofing) * roof.area;
+        assert!(truss_r > 0.95 * roof_g, "{truss_r} {roof_g}");
+        assert!(
+            (wall_g - truss_r).abs() < 0.05 * roof_g + 1e-6,
+            "{wall_g} {truss_r}"
+        );
+    }
+
+    #[test]
+    fn an_inner_wall_takes_its_continuous_beam_share() {
+        let m = with_trusses(v05_house(true));
+        let (t, st) = roof_tables();
+        let td = take_down(&m, &st, &t);
+        let mid = td
+            .trusses
+            .iter()
+            .min_by(|a, b| middle(&m, a.id).total_cmp(&middle(&m, b.id)))
+            .unwrap();
+        assert_eq!(mid.reactions.len(), 3, "{:?}", mid.reactions);
+        let sum: f64 = mid.reactions.iter().map(|r| r.r.g).sum();
+        assert!((sum - mid.total.g).abs() < 1e-6);
+        // a continuous beam over two near-equal spans: the inner support
+        // carries the most
+        assert!(mid.reactions[1].r.g > mid.reactions[0].r.g);
+        assert!(mid.reactions[1].r.g > mid.reactions[2].r.g);
+    }
 
     #[test]
     fn the_template_has_no_values() {
