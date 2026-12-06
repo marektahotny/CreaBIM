@@ -9,8 +9,8 @@ počíta sám; CreaBIM mu dodá to, čo pozná z modelu.
   V stavovom riadku vypíše, čo v modeli chýba (U skladby, Uw okien…).
 - Z príkazového riadku: `creabim fragment <model> <out.json>` (upozornenia na stderr).
 - Vo Fragmente: Projektové hodnotenie › načítať z lokálneho súboru, potom
-  vybrať **Kraj › Okres › Obec** (tým sa doplní teplotná oblasť,
-  dennostupne a mesačné teploty) a skontrolovať redukčné faktory **bx**.
+  skontrolovať **Kraj › Okres › Obec** (CreaBIM ich vyberie z Informácií
+  o projekte, ak obec nájde – inak ich vyber) a redukčné faktory **bx**.
 
 Kód: `crates/creabim-geom/src/fragment.rs` (`envelope` = výpočet obálky,
 `project_json` = zápis do formátu Fragmentu). Rovnaký JSON môže čítať aj
@@ -35,11 +35,31 @@ prvku formulára:
 Riadky tabuliek majú číslo na konci mena poľa: plocha `_N`, otvor
 v ploche `_N_M` (od 1).
 
-Fragment otvorí len súbor so všetkými ôsmimi sekciami (inak hlási „projekt NEPATRÍ do tejto aplikácie“). Sekcie `vonk_okraj_podmienky`, `tepelno_technicke` (`hodnotenie`) a `cenove_hodnotenie` (`vypocet`) sú preto v súbore prázdne. Overené vo Fragmente 21. 11. 2026.
+Fragment otvorí len súbor so všetkými ôsmimi sekciami (inak hlási „projekt NEPATRÍ do tejto aplikácie“). Sekcie `tepelno_technicke` (`hodnotenie`) a `cenove_hodnotenie` (`vypocet`) sú preto v súbore aj prázdne. Overené vo Fragmente 21. 11. 2026.
 
 Sekcie `tepelno_technicke` a `cenove_hodnotenie` sú výsledky výpočtu
-Fragmentu; CreaBIM ich nevypĺňa. Nevypĺňa ani `vonk_okraj_podmienky`
-(obec má vo Fragmente vlastný interný kód, napr. `"2587/3/560"`).
+Fragmentu; CreaBIM ich nevypĺňa (okrem vetrania a tabuľky 30).
+
+### `vonk_okraj_podmienky / ""`
+
+Obec má vo Fragmente vlastný kód `"id/teplotná oblasť/nadmorská výška"`
+(napr. Dlhá `"379/1/180"`). Zoznam všetkých 2 866 obcí Fragmentu
+s krajom a okresom je v `crates/creabim-geom/data/fragment-obce.tsv`
+(prečítaný z formulára Fragmentu 6. 12. 2026), kód
+`crates/creabim-geom/src/fragmentplace.rs`. Obec sa hľadá podľa
+katastrálneho územia, potom obce z adresy (bez PSČ a čísla domu), názvu
+staveniska a klimatickej lokality; rovnaké mená obcí rozlíši okres
+spomenutý v adrese alebo lokalite. Ak sa nenájde, sekcia ostane prázdna
+a export to napíše.
+
+| pole | hodnota |
+|---|---|
+| `kraj`, `okres`, `valal` | select: kód a poradie v zozname Fragmentu |
+| `vonk_podm_switch` | `false` (nie manuálne zadanie) |
+| `vypoctove_oblasti` | teplotná oblasť (zoznam 1…5, 0) |
+| `nadmorska_vyska` | m n. m. z kódu obce |
+| `vonk_teplota` | ⌊θ oblasti + Δθ · (h − 100)/100⌋ ako vo Fragmente (oblasť 1: −10/−1,0; 2: −12/−0,5; 3: −13/−0,3; 4: −14/−0,2) |
+| `vonk_vlhkost` | ako ju Fragment ukazuje pre θe −11 … −17 °C (83,41 … 85,13 %) |
 
 ### `popis_zakazky / ""`
 
