@@ -10780,6 +10780,8 @@
   "no pipe type has the code {}": "žiadny typ potrubia nemá kód {}",
   "the pipe type {} has no size {}": "typ potrubia {} nemá rozmer {}",
   "the kind of calculation differs from the built-in system": "druh výpočtu sa líši od vstavaného systému",
+ "Snow guards": "Zachytávače snehu",
+ "on the roofs: the snow can't slide off (μ1 as on a flat roof)": "na strechách: sneh sa nezošmykne (μ1 ako pri plochej streche)",
   "Everything the program has is in the library. As it starts, the program writes each of its built-in items into its own library folder (one file an item, by category) and reads every item from the library folders: a new item is a new file, not a change of the program. A file changed by hand is never overwritten; it replaces the built-in item with its code where it keeps what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings, a system its kind of calculation). A new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, and the program goes on with its own item. Changes of the files take effect at the next start.": "Všetko, čo program má, je v knižnici. Pri štarte program zapíše každý svoj vstavaný prvok do vlastného priečinka knižnice (jeden súbor na prvok, podľa kategórií) a všetky prvky načíta z priečinkov knižnice: nový prvok je nový súbor, nie zmena programu. Súbor zmenený rukou program nikdy neprepíše; nahradí vstavaný prvok s rovnakým kódom, ak zachová to, na čo sa nakreslené projekty spoliehajú (typ potrubia všetky rozmery, objekt svoj druh a pripojenia, čerpadlo svoj účel, ventilátor či ventil svoj rozmer, rad radiátorov všetky vyrábané rozmery, armatúra svoj druh, rozmery a prednastavenia, systém svoj druh výpočtu). Nový kód sa pridá; nič vstavané sa neodoberie, takže nakreslené projekty sa otvoria a počítajú ako doteraz. Každý prvok musí uvádzať zdroj svojich údajov. Chybný súbor sa vynechá s uvedením dôvodu a program pokračuje so svojím prvkom. Zmeny súborov platia po ďalšom štarte.",
   "Show the files the same as built-in": "Ukázať aj súbory zhodné so vstavanými",
   "Every file is the same as the built-in item.": "Všetky súbory sú zhodné so vstavanými prvkami.",
@@ -10834,5 +10836,12 @@
  "Height set:": "Výška nastavená:",
  "Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.": "Napíš výšku tohto konca nad podlahou (mínus pod ňou) a Enter. Tab: druhý koniec; Esc: koniec.",
  "It is not a pipe.": "Nie je to potrubie.",
- "Already that high.": "Už je v tejto výške."
+ "Already that high.": "Už je v tejto výške.",
+  "Insulation of the distribution pipes": "Izolácia rozvodného potrubia",
+  "Ranges of towel radiators": "Rady rebríkových radiátorov",
+  "Pipe insulations": "Izolácie potrubí",
+  "Central heat recovery units": "Centrálne rekuperačné jednotky",
+  "Room heat recovery units": "Izbové rekuperačné jednotky",
+  "Parts of heat recovery ventilation": "Položky rozvodov rekuperácie",
+  "Ranges of underfloor heating manifolds": "Rady rozdeľovačov podlahového vykurovania"
 }

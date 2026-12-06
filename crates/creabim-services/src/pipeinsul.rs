@@ -26,12 +26,316 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A maker's insulation tube.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Product {
-    #[default]
-    TubolitDgPlus,
-    MirelonPro,
+/// A maker's insulation tube: its place in [`products`] (0 Tubolit DG
+/// Plus, 1 MIRELON PRO built in, then the element library's). A project
+/// keeps it by name ("TubolitDgPlus", "MirelonPro", else the library's
+/// code); a name not known reads as the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Product(pub u16);
+
+#[allow(non_upper_case_globals)]
+impl Product {
+    pub const TubolitDgPlus: Product = Product(0);
+    pub const MirelonPro: Product = Product(1);
+}
+
+/// The names the built-in products are kept by in projects.
+const BUILT_IN_NAMES: [&str; 2] = ["TubolitDgPlus", "MirelonPro"];
+
+impl Serialize for Product {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match BUILT_IN_NAMES.get(self.0 as usize) {
+            Some(name) => s.serialize_str(name),
+            None => s.serialize_str(&self.of().id),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Product {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(match BUILT_IN_NAMES.iter().position(|n| *n == name) {
+            Some(i) => Product(i as u16),
+            None => products()
+                .iter()
+                .position(|p| p.id == name)
+                .map_or(Product::default(), |i| Product(i as u16)),
+        })
+    }
+}
+
+/// λ of an insulation: a formula by the wall (Armacell's), or a table by
+/// the mean temperature (Mirel's), linear between its points.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Lambda {
+    /// λ = (a + b·θm + c·(θm − t0)²) / 1000 for walls up to `upToWall`
+    /// mm (the last piece for any wall).
+    Formula(Vec<LambdaPiece>),
+    /// (θm °C, λ W/(m·K)), θm rising; outside them the end values.
+    Table(Vec<(f64, f64)>),
+}
+
+/// One piece of a [`Lambda::Formula`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LambdaPiece {
+    #[serde(default)]
+    pub up_to_wall: Option<u32>,
+    pub a: f64,
+    pub b: f64,
+    #[serde(default)]
+    pub c: f64,
+    #[serde(default)]
+    pub t0: f64,
+}
+
+/// The tubes of one wall thickness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Walls {
+    pub wall_mm: u32,
+    /// The inner diameters it is made in, mm.
+    pub inner_mm: Vec<u32>,
+    /// Of them, those made to order only.
+    #[serde(default)]
+    pub to_order: Vec<u32>,
+}
+
+/// A maker's insulation as the program and the element library
+/// (`izolacie-potrubi`) hold it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Insulation {
+    pub id: String,
+    pub maker: String,
+    /// As the program shows it ("Armacell Tubolit DG Plus").
+    pub label: String,
+    /// A tube's name and order code, where `{d}` stands for its inner
+    /// diameter and `{s}` for its wall, mm; no code where none is given.
+    pub name_format: String,
+    #[serde(default)]
+    pub code_format: String,
+    /// The hottest medium it takes, °C.
+    pub max_c: f64,
+    pub lambda: Lambda,
+    /// The tubes made, thinnest wall first.
+    pub walls: Vec<Walls>,
+    #[serde(default)]
+    pub about: String,
+    pub source: String,
+}
+
+/// The insulations built in: Tubolit DG Plus and MIRELON PRO.
+pub fn built_in() -> &'static [Insulation] {
+    static B: std::sync::OnceLock<Vec<Insulation>> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let tubolit = Insulation {
+            id: "TubolitDgPlus".into(),
+            maker: "Armacell".into(),
+            label: "Armacell Tubolit DG Plus".into(),
+            name_format: "Tubolit DG Plus {d} × {s}".into(),
+            code_format: "TL-{d}/{s}-DGPLUS".into(),
+            max_c: 100.0,
+            lambda: Lambda::Formula(vec![
+                LambdaPiece {
+                    up_to_wall: Some(20),
+                    a: 32.8,
+                    b: 0.13,
+                    c: 0.0008,
+                    t0: 40.0,
+                },
+                LambdaPiece {
+                    up_to_wall: None,
+                    a: 35.0,
+                    b: 0.111,
+                    c: 0.0,
+                    t0: 0.0,
+                },
+            ]),
+            walls: TUBOLIT
+                .iter()
+                .map(|(w, ds)| Walls {
+                    wall_mm: *w,
+                    inner_mm: ds.iter().map(|d| d.unsigned_abs()).collect(),
+                    to_order: ds.iter().filter(|d| **d < 0).map(|d| d.unsigned_abs()).collect(),
+                })
+                .collect(),
+            about: "tubes 2 m; B_L-s1,d0".into(),
+            source: "Armacell Tubolit DG Plus, brochure cs-CZ 112026 (vyrobcovia/izolacia-potrubi.md)".into(),
+        };
+        let mut walls: Vec<u32> = MIRELON.iter().flat_map(|(_, ws)| ws.iter().copied()).collect();
+        walls.sort_unstable();
+        walls.dedup();
+        let mirelon = Insulation {
+            id: "MirelonPro".into(),
+            maker: "Mirel Vratimov".into(),
+            label: "MIRELON PRO".into(),
+            name_format: "MIRELON PRO {d} × {s}".into(),
+            code_format: String::new(),
+            max_c: 90.0,
+            lambda: Lambda::Table(vec![
+                (-20.0, 0.039),
+                (0.0, 0.044),
+                (10.0, 0.046),
+                (20.0, 0.049),
+                (50.0, 0.057),
+                (90.0, 0.069),
+            ]),
+            walls: walls
+                .iter()
+                .map(|w| Walls {
+                    wall_mm: *w,
+                    inner_mm: MIRELON
+                        .iter()
+                        .filter(|(_, ws)| ws.contains(w))
+                        .map(|(d, _)| *d)
+                        .collect(),
+                    to_order: vec![],
+                })
+                .collect(),
+            about: "tubes 2 m; E_L-s3,d2".into(),
+            source: "Mirel Vratimov MIRELON PRO, technical sheet of 2. 1. 2026 (vyrobcovia/izolacia-potrubi.md)".into(),
+        };
+        vec![tubolit, mirelon]
+    })
+}
+
+/// Every insulation: the built-in ones (the library's in their place
+/// where it replaces one), then the library's own.
+pub fn products() -> &'static [Insulation] {
+    static ALL: std::sync::OnceLock<&'static [Insulation]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::INSULATION, built_in()))
+}
+
+impl Insulation {
+    /// Whether it is whole and sound, as read from the element library.
+    pub fn check_library(&self) -> Result<(), String> {
+        use crate::extlib::{check_code, check_number, check_source, check_text};
+        check_code(&self.id)?;
+        check_text("maker", &self.maker, true, 200)?;
+        check_text("label", &self.label, true, 200)?;
+        check_text("nameFormat", &self.name_format, true, 200)?;
+        check_text("codeFormat", &self.code_format, false, 80)?;
+        check_text("about", &self.about, false, 1000)?;
+        check_source(&self.source)?;
+        check_number("maxC", self.max_c, 20.0, 400.0)?;
+        match &self.lambda {
+            Lambda::Formula(p) => {
+                if p.is_empty() || p.len() > 10 || p.last().is_some_and(|x| x.up_to_wall.is_some())
+                {
+                    return Err("λ: 1 to 10 pieces, the last for any wall (no upToWall)".into());
+                }
+                for x in p {
+                    for v in [x.a, x.b, x.c, x.t0] {
+                        check_number("λ", v, -1000.0, 1000.0)?;
+                    }
+                }
+            }
+            Lambda::Table(t) => {
+                if t.len() < 2 || t.len() > 100 || t.windows(2).any(|w| w[1].0 <= w[0].0) {
+                    return Err("λ: 2 to 100 points, the temperature rising".into());
+                }
+                for (tm, l) in t {
+                    check_number("θm", *tm, -100.0, 400.0)?;
+                    check_number("λ", *l, 0.005, 1.0)?;
+                }
+            }
+        }
+        for tm in [-20.0, 0.0, 40.0, self.max_c] {
+            for w in &self.walls {
+                check_number("λ", self.lambda(tm, w.wall_mm), 0.005, 1.0)?;
+            }
+        }
+        if self.walls.is_empty() || self.walls.len() > 40 {
+            return Err("1 to 40 walls".into());
+        }
+        if self.walls.windows(2).any(|w| w[1].wall_mm <= w[0].wall_mm) {
+            return Err("the walls must be rising".into());
+        }
+        for w in &self.walls {
+            check_number("wallMm", f64::from(w.wall_mm), 1.0, 200.0)?;
+            if w.inner_mm.is_empty() || w.inner_mm.len() > 100 {
+                return Err(format!("the wall {} mm has no inner diameters", w.wall_mm));
+            }
+            for d in w.inner_mm.iter().chain(&w.to_order) {
+                check_number("innerMm", f64::from(*d), 4.0, 1000.0)?;
+            }
+            if w.to_order.iter().any(|d| !w.inner_mm.contains(d)) {
+                return Err(format!(
+                    "the wall {} mm: a size made to order is not among its sizes",
+                    w.wall_mm
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether it may stand in place of the built-in `old`: every tube
+    /// `old` makes it still makes.
+    pub fn keeps(&self, old: &Insulation) -> Result<(), String> {
+        for w in &old.walls {
+            for d in &w.inner_mm {
+                let made = self
+                    .walls
+                    .iter()
+                    .any(|x| x.wall_mm == w.wall_mm && x.inner_mm.contains(d));
+                if !made {
+                    return Err(format!(
+                        "the tube {d} × {} of the built-in insulation is missing: a project may have it",
+                        w.wall_mm
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// λ at the mean temperature `tm` °C of a tube of `wall_mm`.
+    pub fn lambda(&self, tm: f64, wall_mm: u32) -> f64 {
+        match &self.lambda {
+            Lambda::Formula(pieces) => {
+                let p = pieces
+                    .iter()
+                    .find(|p| p.up_to_wall.is_none_or(|w| wall_mm <= w))
+                    .unwrap_or(&pieces[pieces.len() - 1]);
+                if p.c == 0.0 {
+                    (p.a + p.b * tm) / 1000.0
+                } else {
+                    (p.a + p.b * tm + p.c * (tm - p.t0).powi(2)) / 1000.0
+                }
+            }
+            Lambda::Table(t) => {
+                let n = t.len();
+                let tt = tm.clamp(t[0].0, t[n - 1].0);
+                let k = t.windows(2).position(|w| tt <= w[1].0).unwrap_or(n - 2);
+                let (a, b) = (t[k], t[k + 1]);
+                a.1 + (b.1 - a.1) * (tt - a.0) / (b.0 - a.0)
+            }
+        }
+    }
+}
+
+impl crate::extlib::Device for Insulation {
+    type File = Self;
+    fn code(&self) -> &str {
+        &self.id
+    }
+    fn from_file(f: Self) -> Result<Self, String> {
+        f.check_library()?;
+        Ok(f)
+    }
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        Insulation::keeps(self, old)
+    }
+    fn same(&self, old: &Self) -> bool {
+        let mut a = self.clone();
+        a.source = old.source.clone();
+        a == *old
+    }
 }
 
 /// Tubolit DG Plus, standard tubes 2,0 m: (wall, inner diameters; * made
@@ -125,75 +429,50 @@ pub struct Tube {
 }
 
 impl Product {
-    pub const ALL: [Product; 2] = [Product::TubolitDgPlus, Product::MirelonPro];
+    /// Every product: the built-in ones, then the element library's.
+    pub fn all() -> Vec<Product> {
+        (0..products().len() as u16).map(Product).collect()
+    }
+
+    /// Its data (the first product's where the place is not known).
+    pub fn of(self) -> &'static Insulation {
+        let all = products();
+        all.get(self.0 as usize).unwrap_or(&all[0])
+    }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Product::TubolitDgPlus => "Armacell Tubolit DG Plus",
-            Product::MirelonPro => "MIRELON PRO",
-        }
+        &self.of().label
     }
 
     /// The hottest medium it takes, °C.
     pub fn max_c(self) -> f64 {
-        match self {
-            Product::TubolitDgPlus => 100.0,
-            Product::MirelonPro => 90.0,
-        }
+        self.of().max_c
     }
 
     /// λ at the mean temperature `tm` °C of a tube of `wall_mm`.
     pub fn lambda(self, tm: f64, wall_mm: u32) -> f64 {
-        match self {
-            Product::TubolitDgPlus if wall_mm <= 20 => {
-                (32.8 + 0.13 * tm + 0.0008 * (tm - 40.0).powi(2)) / 1000.0
-            }
-            Product::TubolitDgPlus => (35.0 + 0.111 * tm) / 1000.0,
-            Product::MirelonPro => {
-                const T: [(f64, f64); 6] = [
-                    (-20.0, 0.039),
-                    (0.0, 0.044),
-                    (10.0, 0.046),
-                    (20.0, 0.049),
-                    (50.0, 0.057),
-                    (90.0, 0.069),
-                ];
-                let t = tm.clamp(T[0].0, T[5].0);
-                let k = T.windows(2).position(|w| t <= w[1].0).unwrap_or(4);
-                let (a, b) = (T[k], T[k + 1]);
-                a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
-            }
-        }
+        self.of().lambda(tm, wall_mm)
     }
 
     /// The walls it is made in for a pipe of `inner` mm across, thinnest
     /// first, with made to order.
     fn walls(self, inner: u32) -> Vec<(u32, bool)> {
-        match self {
-            Product::TubolitDgPlus => TUBOLIT
-                .iter()
-                .filter_map(|(w, ds)| {
-                    ds.iter()
-                        .find(|d| d.unsigned_abs() == inner)
-                        .map(|d| (*w, *d < 0))
-                })
-                .collect(),
-            Product::MirelonPro => MIRELON
-                .iter()
-                .find(|(d, _)| *d == inner)
-                .map_or(vec![], |(_, ws)| ws.iter().map(|w| (*w, false)).collect()),
-        }
+        self.of()
+            .walls
+            .iter()
+            .filter(|w| w.inner_mm.contains(&inner))
+            .map(|w| (w.wall_mm, w.to_order.contains(&inner)))
+            .collect()
     }
 
     /// The inner diameters it is made in, smallest first.
     fn inners(self) -> Vec<u32> {
-        let mut v: Vec<u32> = match self {
-            Product::TubolitDgPlus => TUBOLIT
-                .iter()
-                .flat_map(|(_, ds)| ds.iter().map(|d| d.unsigned_abs()))
-                .collect(),
-            Product::MirelonPro => MIRELON.iter().map(|(d, _)| *d).collect(),
-        };
+        let mut v: Vec<u32> = self
+            .of()
+            .walls
+            .iter()
+            .flat_map(|w| w.inner_mm.iter().copied())
+            .collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -224,13 +503,11 @@ impl Product {
             .find(|(w, _)| *w as f64 + 1e-6 >= least(*w));
         let enough = found.is_some();
         let (wall, to_order) = found.or_else(|| walls.last().copied())?;
-        let (name, code) = match self {
-            Product::TubolitDgPlus => (
-                format!("Tubolit DG Plus {inner} × {wall}"),
-                format!("TL-{inner}/{wall}-DGPLUS"),
-            ),
-            Product::MirelonPro => (format!("MIRELON PRO {inner} × {wall}"), String::new()),
+        let fill = |f: &str| {
+            f.replace("{d}", &inner.to_string())
+                .replace("{s}", &wall.to_string())
         };
+        let (name, code) = (fill(&self.of().name_format), fill(&self.of().code_format));
         Some(Tube {
             product: self,
             inner_mm: inner,

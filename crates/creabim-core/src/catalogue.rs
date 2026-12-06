@@ -1623,10 +1623,13 @@ pub fn set_library(f: fn() -> Option<Vec<CatalogueObject>>) -> bool {
 pub fn all_starters() -> &'static [CatalogueObject] {
     static ALL: std::sync::OnceLock<Vec<CatalogueObject>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        LIBRARY
+        let mut all = LIBRARY
             .get()
             .and_then(|f| f())
-            .unwrap_or_else(|| built_in_starters().to_vec())
+            .unwrap_or_else(|| built_in_starters().to_vec());
+        // a towel radiator of each range of the library
+        all.extend(towels::library_starters());
+        all
     })
 }
 
