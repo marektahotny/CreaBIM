@@ -109,6 +109,8 @@ jobs:
           python -c "import pypdf; r = pypdf.PdfReader('small-house.pdf', strict=True); assert len(r.pages) == 3"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: env.KEEP_EXE == 'true'
+        # with a $0 Actions budget a full storage refuses uploads: not a CI failure
+        continue-on-error: true
         with:
           # Actions storage is charged per hour: keep these small files one day
           retention-days: 1
