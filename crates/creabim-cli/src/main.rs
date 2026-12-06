@@ -841,7 +841,8 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
                     "+{:.2} / {:.2}{}",
                     w.push,
                     w.lift,
-                    w.uplift_ed.map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
+                    w.uplift_ed
+                        .map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
                 ))
             );
         }

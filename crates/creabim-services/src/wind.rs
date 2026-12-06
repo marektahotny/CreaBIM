@@ -107,7 +107,9 @@ fn at_pitch(t: &ParamTable, zones: &[&str], alpha: f64) -> Option<Vec<Pair>> {
     if alpha >= last.0 {
         return Some(last.1.clone());
     }
-    let k = rows.windows(2).position(|w| alpha >= w[0].0 && alpha <= w[1].0)?;
+    let k = rows
+        .windows(2)
+        .position(|w| alpha >= w[0].0 && alpha <= w[1].0)?;
     let (a0, r0) = &rows[k];
     let (a1, r1) = &rows[k + 1];
     let f = (alpha - a0) / (a1 - a0);
@@ -307,10 +309,7 @@ impl RoofWind {
                 .filter(|f| f.g.length() > 1e-6 && (-f.g.normalize()).dot(w) < -0.7)
                 .map(pitch_of)
                 .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))));
-            let main = faces
-                .iter()
-                .map(pitch_of)
-                .fold(0.0_f64, f64::max);
+            let main = faces.iter().map(pitch_of).fold(0.0_f64, f64::max);
             let across = w.dot(u).abs() < 0.5; // wind square to the ridge
             let (id, zones, group, alpha, theta): (&str, Vec<&'static str>, Vec<usize>, f64, u16) =
                 match form {
@@ -618,7 +617,10 @@ impl RoofWind {
             .or_else(|| {
                 self.faces.iter().min_by(|a, b| {
                     let c = |f: &RoofFace| {
-                        f.outline.iter().map(|q| q.distance(p)).fold(f64::MAX, f64::min)
+                        f.outline
+                            .iter()
+                            .map(|q| q.distance(p))
+                            .fold(f64::MAX, f64::min)
                     };
                     c(a).total_cmp(&c(b))
                 })
