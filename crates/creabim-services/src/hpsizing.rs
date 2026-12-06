@@ -420,10 +420,12 @@ mod tests {
 
     #[test]
     fn the_input_kept_in_a_project_reads_back_and_missing_fields_take_defaults() {
-        let mut i = HpInput::default();
-        i.mass = Some(Mass::Heavy);
-        i.f_hl = 0.9;
-        i.loss_kwh = 3.1;
+        let i = HpInput {
+            mass: Some(Mass::Heavy),
+            f_hl: 0.9,
+            loss_kwh: 3.1,
+            ..HpInput::default()
+        };
         let text = serde_json::to_string(&i).unwrap();
         assert_eq!(serde_json::from_str::<HpInput>(&text).unwrap(), i);
         let part: HpInput = serde_json::from_str(r#"{"persons": 6.0}"#).unwrap();
