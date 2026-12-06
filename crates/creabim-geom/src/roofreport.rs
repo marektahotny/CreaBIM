@@ -10,7 +10,7 @@ use crate::annotation::TextLook;
 use crate::paper::{text_width, Anchor, Canvas, PdfWriter, Stroke};
 use creabim_core::fireparams::ParamTable;
 use creabim_services::frame2d::{self, Station};
-use creabim_services::roofcheck::{self, Check, Frame, RoofCheck, Settings, CASES};
+use creabim_services::roofcheck::{self, Check, Frame, RoofCheck, Settings, NC, W0};
 use glam::DVec2;
 
 const PAGE: DVec2 = DVec2::new(210.0, 297.0);
@@ -875,18 +875,24 @@ pub fn pdf_with(
         material(&mut d, fr, roofcheck::density(tables));
         sections(&mut d, fr);
         d.subheading("Zaťažovacie stavy");
-        for (i, c) in CASES.iter().enumerate() {
-            if fr
+        for i in 0..NC {
+            let loaded = fr
                 .cases
                 .get(i)
-                .is_some_and(|c| !c.lines.is_empty() || !c.nodes.is_empty())
-            {
-                d.pair(&format!("ZS {}", i + 1), c);
+                .is_some_and(|c| !c.lines.is_empty() || !c.nodes.is_empty());
+            // a wind case alike another is not combined: not listed
+            let used = i < W0 || fr.combos.iter().any(|c| c.factors[i] != 0.0);
+            if loaded && used {
+                d.pair(
+                    &format!("ZS {}", roofcheck::case_mark(i)),
+                    &roofcheck::case_name(fr, i),
+                );
             }
         }
         d.subheading("Kombinácie");
         d.para(
-            "G1 vlastná tiaž, G2 stále, S sneh, Sľ sneh vľavo odľahčený, Sp sneh vpravo odľahčený.",
+            "G1 vlastná tiaž, G2 stále, S sneh, Sľ sneh vľavo odľahčený, Sp sneh vpravo odľahčený, \
+             W1… vietor (smer a oblasti v zozname zaťažovacích stavov).",
             2.4,
         );
         let rows: Vec<Vec<String>> = fr
@@ -936,25 +942,28 @@ pub fn pdf_with(
             let mut row = vec![r.what.clone()];
             row.extend(r.rz.iter().take(3).map(|v| num(*v, 2)));
             row.push(opt(r.rz_d, 2));
+            row.push(opt(r.rz_min, 2));
             row.push(opt(r.rx_d, 2));
             row.push(opt(r.per_m, 2));
             rows.push(row);
         }
         d.table(
             &[
-                ("Podpera", 40.0, false),
-                ("Rz G1", 18.0, true),
-                ("Rz G2", 18.0, true),
-                ("Rz S", 18.0, true),
-                ("Rz,d kN", 22.0, true),
-                ("Rx,d kN", 22.0, true),
-                ("Rz,d kN/m", 26.0, true),
+                ("Podpera", 36.0, false),
+                ("Rz G1", 16.0, true),
+                ("Rz G2", 16.0, true),
+                ("Rz S", 16.0, true),
+                ("Rz,d kN", 20.0, true),
+                ("Rz,d min", 20.0, true),
+                ("Rx,d kN", 20.0, true),
+                ("Rz,d kN/m", 24.0, true),
             ],
             &rows,
         );
         d.para(
             "Rz charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh), \
-             Rz,d a Rx,d najnepriaznivejšie z kombinácií únosnosti, kladné nahor.",
+             Rz,d a Rx,d najnepriaznivejšie z kombinácií únosnosti, Rz,d min najmenšia, kladné \
+             nahor; záporná = podpera sa dvíha, kotviť.",
             2.4,
         );
         d.heading(&format!("Posúdenie prvkov – {}", fr.name));

@@ -1084,7 +1084,9 @@ fn truss_page(
                     row.cell(|ui| match r.wind {
                         Some(w) => {
                             ui.label(format!("+{} / {}", f2(w.push), f2(w.lift)))
-                                .on_hover_text(t("Wind: most pressing down / lifting, of all cases"));
+                                .on_hover_text(t(
+                                    "Wind: most pressing down / lifting, of all cases",
+                                ));
                         }
                         None => {
                             ui.weak(t("from the norm"));

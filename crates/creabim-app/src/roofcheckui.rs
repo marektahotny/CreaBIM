@@ -565,6 +565,7 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
         Col::num("Rz G2", "kN"),
         Col::num("Rz S", "kN"),
         Col::num("Rz,d", "kN"),
+        Col::num("Rz,d min", "kN"),
         Col::num("Rx,d", "kN"),
         Col::num("Rz,d", "kN/m"),
     ];
@@ -581,12 +582,13 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
                 row.text(f2(*v));
             }
             row.text(r.rz_d.map_or("—".into(), f2));
+            row.text(r.rz_min.map_or("—".into(), f2));
             row.text(r.rx_d.map_or("—".into(), f2));
             row.text(r.per_m.map_or("—".into(), f2));
         },
         None,
     );
-    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; per m: over the frame's width."));
+    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width."));
 }
 
 fn sources_page(ui: &mut egui::Ui, rc: &RoofCheck) {
@@ -618,6 +620,50 @@ fn sources_page(ui: &mut egui::Ui, rc: &RoofCheck) {
 
 #[cfg(test)]
 mod tests {
+    /// A project with the wind's settings (zone 2, terrain III) and the
+    /// check written, for a look in the app: `CREABIM_ROOF_MODEL=<in>
+    /// CREABIM_ROOF_WIND=<out> CREABIM_ROOF_TSV=<a.tsv:b.tsv>`.
+    #[test]
+    #[ignore]
+    fn roof_wind_project() {
+        let (Ok(inp), Ok(out)) = (
+            std::env::var("CREABIM_ROOF_MODEL"),
+            std::env::var("CREABIM_ROOF_WIND"),
+        ) else {
+            return;
+        };
+        use creabim_services::{roofcheck, statics};
+        let mut m = creabim_store::load(&inp).unwrap().into_parts().0;
+        let mut tables = vec![];
+        for p in std::env::var("CREABIM_ROOF_TSV")
+            .unwrap_or_default()
+            .split(':')
+        {
+            if let Ok(t) = std::fs::read_to_string(p) {
+                tables.extend(creabim_core::fireparams::parse(&t));
+            }
+        }
+        let ss = statics::Settings {
+            wind_zone: "2".into(),
+            terrain: "III".into(),
+            snow_zone: "2".into(),
+            altitude: Some(300.0),
+            ..Default::default()
+        };
+        let td = statics::take_down(&m, &ss, &tables);
+        let set = statics::results(&td, &tables, &ss).with_settings(&ss);
+        creabim_core::results::write(&m, set, "2026-12-06")
+            .apply(&mut m)
+            .unwrap();
+        let s = roofcheck::Settings::default();
+        let rc = roofcheck::check(&m, &ss, &s, &tables);
+        creabim_core::results::write(&m, roofcheck::results(&rc, &s), "2026-12-06")
+            .apply(&mut m)
+            .unwrap();
+        let doc = creabim_core::Document::from_model(m);
+        creabim_store::save(&out, &doc).unwrap();
+    }
+
     /// The sample's roof (Statika-Falusi 2019) as a project, for a look
     /// in the app: `CREABIM_ROOF_SAMPLE=<.creabim> cargo test -p
     /// creabim-app roof_sample_project -- --ignored`.

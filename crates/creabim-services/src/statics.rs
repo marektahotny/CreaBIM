@@ -974,7 +974,7 @@ fn elevation(model: &Model, id: ElementId) -> f64 {
 /// The wind on roof `r` with its base at `base`: the zone's qb (CSS
 /// 01/2026), the terrain category's z0 and zmin, and the factors of
 /// STN EN 1991-1-4/NA. Err names what is missing.
-fn roof_wind(
+pub fn roof_wind(
     r: &creabim_core::members::Roof,
     base: f64,
     tables: &[ParamTable],
@@ -999,11 +999,12 @@ fn roof_wind(
     let cseason = need(T_WIND_BASIC, "cseason", "value")?;
     // qb = ½·ρ·vb², vb = cdir·cseason·vb,0
     let qb = qb * (cdir * cseason).powi(2);
-    wind::RoofWind::new(r, base, tables, qb, (z0, zmin), z0_ii, co, kl)
-        .map_err(|t| match t.starts_with("stat_wind") {
+    wind::RoofWind::new(r, base, tables, qb, (z0, zmin), z0_ii, co, kl).map_err(|t| {
+        match t.starts_with("stat_wind") {
             true => format!("{t} – doplní sa z normy (STN EN 1991-1-4/NA)"),
             false => t,
-        })
+        }
+    })
 }
 
 /// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
@@ -2239,14 +2240,18 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     let wind = wind_cont.as_ref().and_then(|c| c.get(k)).map(|c| {
                         let h = wind_simple.as_ref().and_then(|x| x.get(k));
                         let most = |v: &[f64; wind::CASES]| {
-                            v.iter().fold((0.0_f64, 0.0_f64), |(p, l), x| (p.max(*x), l.min(*x)))
+                            v.iter()
+                                .fold((0.0_f64, 0.0_f64), |(p, l), x| (p.max(*x), l.min(*x)))
                         };
                         let (pc, lc) = most(c);
                         let (ph, lh) = h.map_or((pc, lc), most);
                         let (push, lift) = (pc.max(ph), lc.min(lh));
                         // lifting by design, each model with its own G (in
                         // its favour, γG,inf), the worse of the two
-                        let gh = simple.as_ref().and_then(|x| x.get(k)).map_or(r[0], |h| h[0]);
+                        let gh = simple
+                            .as_ref()
+                            .and_then(|x| x.get(k))
+                            .map_or(r[0], |h| h[0]);
                         let uplift_ed = g_inf
                             .zip(g_q)
                             .map(|(gi, gq)| (gi * r[0] + gq * lc).min(gi * gh + gq * lh))
@@ -2321,7 +2326,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     if !out.trusses.is_empty() {
         for why in &out.wind_missing {
-            out.warnings.push(format!("Väzníky: vietor nie je spočítaný – {why}."));
+            out.warnings
+                .push(format!("Väzníky: vietor nie je spočítaný – {why}."));
         }
         if !out.wind.is_empty() {
             out.warnings.push(
@@ -3259,7 +3265,13 @@ mod tests {
 
     /// Made-up wind tables (not the norm's): every roof zone sucks
     /// `roof` or, as its second case, presses `second`; the walls `wall`.
-    fn wind_tables(t: &mut Vec<ParamTable>, st: &mut Settings, roof: &str, second: &str, wall: &str) {
+    fn wind_tables(
+        t: &mut Vec<ParamTable>,
+        st: &mut Settings,
+        roof: &str,
+        second: &str,
+        wall: &str,
+    ) {
         let alpha = |k: &str| k.trim_start_matches('a').replace('.', ",");
         for tb in t.iter_mut() {
             if !tb.id.starts_with("stat_wind_cpe") {
@@ -3285,7 +3297,10 @@ mod tests {
         ));
         for tb in t.iter_mut() {
             if tb.id == T_WIND_TERRAIN {
-                *tb = fireparams::parse("#table stat_wind_terrain\n#columns key\tz0\tzmin\ttext\nII\t0,05\t2\t\n").remove(0);
+                *tb = fireparams::parse(
+                    "#table stat_wind_terrain\n#columns key\tz0\tzmin\ttext\nII\t0,05\t2\t\n",
+                )
+                .remove(0);
             }
             if tb.id == T_WIND_BASIC {
                 *tb = fireparams::parse("#table stat_wind_basic\n#columns key\tvalue\ttext\ncdir\t1\t\ncseason\t1\t\nrho_air\t1,25\t\nco\t1\t\nz0_II\t0,05\t\nkl\t1\t\n").remove(0);
@@ -3304,7 +3319,10 @@ mod tests {
         let (mut t, mut st) = roof_tables();
         // without the zone: no wind, and the take-down says why
         let td = take_down(&m, &st, &t);
-        assert!(td.trusses.iter().all(|tr| tr.reactions.iter().all(|r| r.wind.is_none())));
+        assert!(td
+            .trusses
+            .iter()
+            .all(|tr| tr.reactions.iter().all(|r| r.wind.is_none())));
         assert!(td.warnings.iter().any(|w| w.contains("veterná oblasť")));
         wind_tables(&mut t, &mut st, "-1,0", "0,5", "0");
         let td = take_down(&m, &st, &t);
@@ -3339,9 +3357,7 @@ mod tests {
         wind_tables(&mut t2, &mut st2, "-1,0", "0,5", "0,8");
         let td2 = take_down(&m, &st2, &t2);
         let mid2 = td2.trusses.iter().find(|x| x.id == mid.id).unwrap();
-        assert!(
-            mid2.reactions[0].wind.unwrap().lift < mid.reactions[0].wind.unwrap().lift - 0.01
-        );
+        assert!(mid2.reactions[0].wind.unwrap().lift < mid.reactions[0].wind.unwrap().lift - 0.01);
     }
 
     #[test]

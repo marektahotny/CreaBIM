@@ -61,7 +61,6 @@ pub mod servicepart;
 pub mod settings;
 mod sizing;
 pub mod statics;
-pub mod wind;
 pub mod storm;
 pub mod thermcheck;
 pub mod thermfield;
@@ -71,6 +70,7 @@ pub mod ufhroute;
 pub mod water;
 pub mod waterdemand;
 pub mod waternorm;
+pub mod wind;
 
 pub use fluid::Fluid;
 pub use network::{Network, Node, NodeId, NodeKind, PipeSize};

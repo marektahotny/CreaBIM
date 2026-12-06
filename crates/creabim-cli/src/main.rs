@@ -62,7 +62,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
-  creabim roof-check <model> <out.pdf> [norm tables .tsv]
+  creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
@@ -450,8 +450,16 @@ fn main() -> ExitCode {
             use creabim_core::results;
             use creabim_services::{roofcheck, statics};
             // the norms' tables kept in the application, as the app reads them
-            if let Some(t) = rest.first().and_then(|p| std::fs::read_to_string(p).ok()) {
-                creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            // table files, then statics settings to try: wind=2 terrain=III
+            // snow=2 alt=300
+            let mut app = vec![];
+            for p in rest.iter().filter(|p| !p.contains('=')) {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
             }
             let mut tables = m
                 .project_info()
@@ -463,7 +471,17 @@ fn main() -> ExitCode {
                 }
             }
             let s: roofcheck::Settings = results::settings_of(&m, roofcheck::CALC).unwrap_or_default();
-            let ss: statics::Settings = results::settings_of(&m, "statics").unwrap_or_default();
+            let mut ss: statics::Settings =
+                results::settings_of(&m, "statics").unwrap_or_default();
+            for a in rest.iter().filter_map(|a| a.split_once('=')) {
+                match a {
+                    ("wind", v) => ss.wind_zone = v.into(),
+                    ("terrain", v) => ss.terrain = v.into(),
+                    ("snow", v) => ss.snow_zone = v.into(),
+                    ("alt", v) => ss.altitude = v.replace(',', ".").parse().ok(),
+                    _ => {}
+                }
+            }
             let rc = roofcheck::check(&m, &ss, &s, &tables);
             for c in &rc.checks {
                 println!(
@@ -483,7 +501,7 @@ fn main() -> ExitCode {
                 }
             }
             for r in &rc.reactions {
-                println!("{} | {} | Rz,d {:?} kN", r.frame, r.what, r.rz_d);
+                println!("{} | {} | Rz,d {:?} min {:?} kN", r.frame, r.what, r.rz_d, r.rz_min);
             }
             if std::env::var_os("CREABIM_ROOF_DEBUG").is_some() {
                 for f in &rc.frames {
@@ -841,7 +859,8 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
                     "+{:.2} / {:.2}{}",
                     w.push,
                     w.lift,
-                    w.uplift_ed.map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
+                    w.uplift_ed
+                        .map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
                 ))
             );
         }
