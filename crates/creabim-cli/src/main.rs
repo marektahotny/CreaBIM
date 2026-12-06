@@ -182,6 +182,22 @@ fn main() -> ExitCode {
                 Ok(())
             }),
         ["library-export", dir] => library_export(std::path::Path::new(dir)),
+        ["library-write", dir] => {
+            let dir = std::path::Path::new(dir);
+            creabim_services::extlib::write_built_in(dir, "")
+                .map(|w| {
+                    println!(
+                        "{} built-in items in {}: {} written, {} changed by hand kept, {} removed, {} failed",
+                        w.items,
+                        dir.display(),
+                        w.written,
+                        w.kept,
+                        w.removed,
+                        w.failed
+                    )
+                })
+                .map_err(|e| format!("{}: {e}", dir.display()))
+        }
         ["library-check", dirs @ ..] if !dirs.is_empty() => {
             library_check(dirs.iter().map(std::path::PathBuf::from).collect())
         }
