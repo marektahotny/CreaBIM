@@ -900,7 +900,9 @@ pub fn heaters(model: &Model) -> Schedule {
                 p.kind.number()
             ),
             Heater::Towel(t) => format!(
-                "KORADO KORALUX LINEAR CLASSIC-M {} × {} cm",
+                "{} {} {} × {} cm",
+                t.range().maker,
+                t.range().name,
                 cm(t.height),
                 cm(t.length)
             ),
@@ -996,6 +998,7 @@ mod heater_tests {
         let t = TowelRail {
             height: 1220,
             length: 600,
+            range: 0,
         };
         for (c, x) in [(p.object(), 1.0), (p.object(), 3.0), (t.object(), 5.0)] {
             let (tx, _) =

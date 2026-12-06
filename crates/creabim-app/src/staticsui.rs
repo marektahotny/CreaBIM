@@ -446,6 +446,12 @@ fn inputs(
                 .collect();
             choose(ui, "statics.ce", &mut s.exposure, &ce, None);
             ui.end_row();
+            ui.label(t("Snow guards"));
+            ui.checkbox(
+                &mut s.snow_guards,
+                t("on the roofs: the snow can't slide off (μ1 as on a flat roof)"),
+            );
+            ui.end_row();
             ui.label(t("Terrain category (wind)"));
             choose(
                 ui,

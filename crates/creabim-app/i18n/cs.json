@@ -10780,6 +10780,8 @@
   "no pipe type has the code {}": "žádný typ potrubí nemá kód {}",
   "the pipe type {} has no size {}": "typ potrubí {} nemá rozměr {}",
   "the kind of calculation differs from the built-in system": "druh výpočtu se liší od vestavěného systému",
+ "Snow guards": "Sněhové zachytávače",
+ "on the roofs: the snow can't slide off (μ1 as on a flat roof)": "na střechách: sníh nesklouzne (μ1 jako u ploché střechy)",
   "Everything the program has is in the library. As it starts, the program writes each of its built-in items into its own library folder (one file an item, by category) and reads every item from the library folders: a new item is a new file, not a change of the program. A file changed by hand is never overwritten; it replaces the built-in item with its code where it keeps what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings, a system its kind of calculation). A new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, and the program goes on with its own item. Changes of the files take effect at the next start.": "Vše, co program má, je v knihovně. Při startu program zapíše každý svůj vestavěný prvek do vlastní složky knihovny (jeden soubor na prvek, podle kategorií) a všechny prvky načte ze složek knihovny: nový prvek je nový soubor, ne změna programu. Soubor změněný ručně program nikdy nepřepíše; nahradí vestavěný prvek se stejným kódem, pokud zachová to, na co se nakreslené projekty spoléhají (typ potrubí všechny rozměry, objekt svůj druh a připojení, čerpadlo svůj účel, ventilátor či ventil svůj rozměr, řada radiátorů všechny vyráběné rozměry, armatura svůj druh, rozměry a přednastavení, systém svůj druh výpočtu). Nový kód se přidá; nic vestavěného se neodebere, takže nakreslené projekty se otevřou a počítají jako dosud. Každý prvek musí uvádět zdroj svých údajů. Chybný soubor se vynechá s uvedením důvodu a program pokračuje se svým prvkem. Změny souborů platí po dalším startu.",
   "Show the files the same as built-in": "Ukázat i soubory shodné s vestavěnými",
   "Every file is the same as the built-in item.": "Všechny soubory jsou shodné s vestavěnými prvky.",
@@ -10815,5 +10817,12 @@
   "Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; per m: over the frame's width.": "Charakteristické po zatěžovacích stavech (G1 vlastní tíha, G2 stálé, S sníh) a nejnepříznivější z kombinací únosnosti, kladné nahoru; na m: na zatěžovací šířku vazby.",
   "Where the values come from": "Odkud jsou hodnoty",
   "Members in no frame": "Prvky mimo vazby",
-  "Waits for the norm values": "Čeká na hodnoty z norem"
+  "Waits for the norm values": "Čeká na hodnoty z norem",
+  "Insulation of the distribution pipes": "Izolace rozvodného potrubí",
+  "Ranges of towel radiators": "Řady žebříkových radiátorů",
+  "Pipe insulations": "Izolace potrubí",
+  "Central heat recovery units": "Centrální rekuperační jednotky",
+  "Room heat recovery units": "Pokojové rekuperační jednotky",
+  "Parts of heat recovery ventilation": "Položky rozvodů rekuperace",
+  "Ranges of underfloor heating manifolds": "Řady rozdělovačů podlahového vytápění"
 }

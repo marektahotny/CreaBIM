@@ -117,6 +117,7 @@ fn a_radiator_reads_its_kind_size_and_valves() {
     let rail = TowelRail {
         height: 1220,
         length: 500,
+        range: 0,
     };
     let (tx, type_id) = objects::add_to_model(doc.model(), &rail.object());
     doc.commit(tx).unwrap();

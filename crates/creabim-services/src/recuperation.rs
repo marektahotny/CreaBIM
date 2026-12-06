@@ -24,13 +24,13 @@ use creabim_core::objects::CatalogueObject;
 use creabim_core::roomtype::RoomType;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind, Transaction};
 use glam::{DVec2, DVec3};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 // ---------------------------------------------------------------- catalogue
 
 /// A central unit.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Unit {
     #[serde(rename = "kod")]
     pub code: String,
@@ -75,7 +75,7 @@ impl Unit {
 }
 
 /// A room unit in the outer wall.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct RoomUnit {
     #[serde(rename = "kod")]
     pub code: String,
@@ -127,7 +127,7 @@ fn spigot() -> f64 {
 pub const UNIT_PRESSURE_PA: f64 = 100.0;
 
 /// Any other item of the bill.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Item {
     #[serde(rename = "kluc")]
     pub key: String,
@@ -168,12 +168,203 @@ impl Catalogue {
 }
 
 /// The built-in catalogue (data/vzt-rekuperacia.json).
-pub fn catalogue() -> &'static Catalogue {
+pub fn built_in_catalogue() -> &'static Catalogue {
     static C: OnceLock<Catalogue> = OnceLock::new();
     C.get_or_init(|| {
         serde_json::from_str(include_str!("../data/vzt-rekuperacia.json"))
             .expect("data/vzt-rekuperacia.json is the recuperation catalogue")
     })
+}
+
+/// The catalogue: the built-in one with the element library's units,
+/// room units and parts laid over it (`crate::extlib`, folders
+/// `rekuperacne-jednotky`, `rekuperacia-izbove`, `rekuperacia-polozky`):
+/// a new code after the built-in ones, so a project's unit (kept by its
+/// place in the list) stays the same.
+pub fn catalogue() -> &'static Catalogue {
+    static C: OnceLock<Catalogue> = OnceLock::new();
+    C.get_or_init(|| {
+        use crate::extlib;
+        let b = built_in_catalogue();
+        Catalogue {
+            vat: b.vat,
+            note: b.note.clone(),
+            units: extlib::devices(extlib::HR_UNITS, &b.units).to_vec(),
+            room_units: extlib::devices(extlib::HR_ROOM_UNITS, &b.room_units).to_vec(),
+            items: extlib::devices(extlib::HR_PARTS, &b.items).to_vec(),
+        }
+    })
+}
+
+/// The source of an item of the catalogue (`zdroj`): needed.
+fn check_zdroj(s: &str) -> Result<(), String> {
+    if s.trim().is_empty() {
+        return Err(
+            "no source of the data: give \"zdroj\" (the maker's catalogue, data sheet or price list)"
+                .into(),
+        );
+    }
+    crate::extlib::check_text("zdroj", s, true, 1000)
+}
+
+/// A price in € without VAT, where given.
+fn check_eur(p: Option<f64>) -> Result<(), String> {
+    match p {
+        Some(v) => crate::extlib::check_number("cena", v, 0.0, 1e7),
+        None => Ok(()),
+    }
+}
+
+/// The same item whatever source it names.
+fn same_but_source<T: Serialize>(a: &T, b: &T) -> bool {
+    let strip = |t: &T| {
+        let mut v = serde_json::to_value(t).unwrap_or_default();
+        if let Some(m) = v.as_object_mut() {
+            m.remove("zdroj");
+            m.remove("zdrojEnergia");
+        }
+        v
+    };
+    strip(a) == strip(b)
+}
+
+impl crate::extlib::Device for Unit {
+    type File = Self;
+    fn code(&self) -> &str {
+        &self.code
+    }
+    fn from_file(u: Self) -> Result<Self, String> {
+        use crate::extlib::{check_code, check_number, check_text};
+        check_code(&u.code)?;
+        check_text("nazov", &u.name, true, 120)?;
+        check_text("rada", &u.series, true, 40)?;
+        check_number("qMax", u.q_max, 10.0, 20000.0)?;
+        check_eur(u.price)?;
+        for (i, x) in u.size.iter().enumerate() {
+            check_number(
+                ["rozmer šírka", "rozmer hĺbka", "rozmer výška"][i],
+                *x,
+                0.05,
+                5.0,
+            )?;
+        }
+        check_number("hrdlo", u.spigot, 50.0, 1000.0)?;
+        for (what, v, max) in [
+            ("lw", u.lw, 120.0),
+            ("lwOkolie", u.lw_case, 120.0),
+            ("prikon", u.power_w, 20000.0),
+        ] {
+            if let Some(v) = v {
+                check_number(what, v, 0.0, max)?;
+            }
+        }
+        if let Some(e) = u.efficiency {
+            check_number("ucinnost", e, 0.0, 1.0)?;
+        }
+        check_zdroj(&u.source)?;
+        Ok(u)
+    }
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.series != old.series {
+            return Err(format!(
+                "the unit must stay of the series {} (it is placed by it)",
+                old.series
+            ));
+        }
+        if self.size != old.size || self.spigot != old.spigot {
+            return Err(
+                "the unit must keep its size and spigots (drawn projects have them)".into(),
+            );
+        }
+        Ok(())
+    }
+    fn same(&self, old: &Self) -> bool {
+        same_but_source(self, old)
+    }
+}
+
+impl crate::extlib::Device for RoomUnit {
+    type File = Self;
+    fn code(&self) -> &str {
+        &self.code
+    }
+    fn from_file(u: Self) -> Result<Self, String> {
+        use crate::extlib::{check_code, check_number, check_text};
+        check_code(&u.code)?;
+        check_text("nazov", &u.name, true, 120)?;
+        check_number("qVetranie", u.q_vent, 1.0, 2000.0)?;
+        check_number("qRekuperacia", u.q_hr, 1.0, 2000.0)?;
+        check_number("stenaMin", u.wall_min, 0.05, 2.0)?;
+        check_number("stenaMax", u.wall_max, u.wall_min, 2.0)?;
+        check_number("otvor", u.hole, 0.05, 1.0)?;
+        if let Some(n) = u.noise {
+            check_number("hluk", n, 0.0, 120.0)?;
+        }
+        check_eur(u.price)?;
+        if let Some(w) = u.power_w {
+            check_number("prikon", w, 0.0, 2000.0)?;
+        }
+        if let Some(e) = u.efficiency {
+            check_number("ucinnost", e, 0.0, 1.0)?;
+        }
+        check_text("pozn", &u.note, false, 1000)?;
+        check_text("zdrojEnergia", &u.energy_source, false, 1000)?;
+        check_zdroj(&u.source)?;
+        Ok(u)
+    }
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.hole != old.hole || self.wall_min != old.wall_min || self.wall_max != old.wall_max {
+            return Err(
+                "the room unit must keep its hole and the walls it fits (drawn projects have them)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+    fn same(&self, old: &Self) -> bool {
+        same_but_source(self, old)
+    }
+}
+
+impl crate::extlib::Device for Item {
+    type File = Self;
+    // a part is known by its key ("gp75"), its maker's code may be empty
+    #[allow(clippy::misnamed_getters)]
+    fn code(&self) -> &str {
+        &self.key
+    }
+    fn from_file(i: Self) -> Result<Self, String> {
+        use crate::extlib::{check_code, check_number, check_text};
+        check_code(&i.key)?;
+        check_text("kod", &i.code, false, 80)?;
+        check_text("nazov", &i.name, true, 200)?;
+        check_text("mj", &i.unit, true, 12)?;
+        check_eur(i.price)?;
+        check_number("vystupy", f64::from(i.outlets), 0.0, 100.0)?;
+        check_zdroj(&i.source)?;
+        Ok(i)
+    }
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.unit != old.unit || self.outlets != old.outlets {
+            return Err(format!(
+                "the part must keep its unit of measure ({}) and outlets ({})",
+                old.unit, old.outlets
+            ));
+        }
+        Ok(())
+    }
+    fn same(&self, old: &Self) -> bool {
+        same_but_source(self, old)
+    }
 }
 
 /// The catalogue keys of the objects placed.
