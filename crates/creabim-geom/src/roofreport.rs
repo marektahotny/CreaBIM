@@ -934,9 +934,7 @@ pub fn pdf_with(
         let mut rows = vec![];
         for r in rc.reactions.iter().filter(|r| r.frame == fr.name) {
             let mut row = vec![r.what.clone()];
-            for k in 0..3 {
-                row.push(num(r.rz[k], 2));
-            }
+            row.extend(r.rz.iter().take(3).map(|v| num(*v, 2)));
             row.push(opt(r.rz_d, 2));
             row.push(opt(r.rx_d, 2));
             row.push(opt(r.per_m, 2));

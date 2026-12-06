@@ -577,8 +577,8 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
             let r = &rc.reactions[i];
             row.text(r.frame.clone());
             row.text(r.what.clone());
-            for k in 0..3 {
-                row.text(f2(r.rz[k]));
+            for v in r.rz.iter().take(3) {
+                row.text(f2(*v));
             }
             row.text(r.rz_d.map_or("—".into(), f2));
             row.text(r.rx_d.map_or("—".into(), f2));
