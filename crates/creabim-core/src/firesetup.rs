@@ -137,6 +137,48 @@ pub struct FireSetup {
     /// A garage's places for vehicles (§ 88 (4)); none where not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub garage_places: Option<u32>,
+    /// How well the persons the escape routes are for can move (vyhl.
+    /// 94/2004 § 67 ods. 1 písm. b), STN 92 0201-3, 9.4): the least able
+    /// group the building has.
+    pub mobility: Mobility,
+    /// Emergency lighting of the escape routes, as designed (§ 73 (2)).
+    pub emergency_light: bool,
+    /// Hose devices (wall hydrants, hose reels), as designed (vyhl.
+    /// 699/2004 § 10, § 12).
+    pub hose_device: bool,
+}
+
+/// How persons can move (STN 92 0201-3, tab. 7, rows 1 to 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mobility {
+    /// Able to move on their own.
+    #[default]
+    Able,
+    /// With a limited ability to move (small children, the elderly...).
+    Limited,
+    /// Unable to move on their own.
+    Unable,
+}
+
+impl Mobility {
+    pub const ALL: [Mobility; 3] = [Mobility::Able, Mobility::Limited, Mobility::Unable];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mobility::Able => "Able to move on their own",
+            Mobility::Limited => "With a limited ability to move",
+            Mobility::Unable => "Unable to move on their own",
+        }
+    }
+
+    /// The row of the parameter table `escape_s`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mobility::Able => "able",
+            Mobility::Limited => "limited",
+            Mobility::Unable => "unable",
+        }
+    }
 }
 
 impl FireSetup {

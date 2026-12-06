@@ -29,6 +29,7 @@ pub mod elplan;
 pub mod etics;
 pub mod firecheck;
 pub mod firedistance;
+pub mod fireescape;
 pub mod fireexposure;
 pub mod fireface;
 pub mod firegrade;

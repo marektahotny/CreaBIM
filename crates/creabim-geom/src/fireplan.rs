@@ -800,11 +800,23 @@ fn starts_at_door(area: f64, to_exit: f64, a: Option<f64>, persons: Option<f64>)
 /// the nearest door to the open air (or, on a storey with none, to the
 /// stairs' room).
 pub fn routes(model: &Model, level: ElementId) -> Routes {
+    routes_by(model, level, false)
+}
+
+/// The escape routes of `level` to its stairs' room, whatever doors it
+/// has to the open air: an upper storey's door to a balcony or a
+/// terrace is no way out to the ground (the evacuation's routes,
+/// fireescape).
+pub fn routes_to_stairs(model: &Model, level: ElementId) -> Routes {
+    routes_by(model, level, true)
+}
+
+fn routes_by(model: &Model, level: ElementId, stairs: bool) -> Routes {
     let spaces = spaces(model, level);
     let mut doors = doors(model, level, &spaces);
     doors.extend(passages(&spaces));
     let n = doors.len();
-    let outside = |d: &Door| matches!(d.sides, [Some(_), None] | [None, Some(_)]);
+    let outside = |d: &Door| !stairs && matches!(d.sides, [Some(_), None] | [None, Some(_)]);
     let mut out = Routes {
         exits: doors.iter().filter(|d| outside(d)).map(|d| d.id).collect(),
         ..Routes::default()

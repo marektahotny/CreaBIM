@@ -138,7 +138,7 @@ impl CreaBimApp {
                     }
                 });
                 ui.add_space(4.0);
-                ui.weak(t("The fire equipment is checked against decree 94/2004 Z. z. § 87, § 88 and § 90; the persons are counted by the occupancy table (STN 92 0241), the fire height from the storeys. Click an element to show it. Escape routes, the required fire resistance of each construction and the change procedures of STN 73 0834 and 73 0802 follow in the next steps."));
+                ui.weak(t("The fire equipment is checked against decree 94/2004 Z. z. § 87, § 88 and § 90, the escape routes against § 63 to § 74 and STN 92 0201-3 (the unprotected routes the plans draw), the fire brigade's access against § 83 to § 86 and the water for fire fighting against decree 699/2004 Z. z.; the persons are counted by the occupancy table (STN 92 0241), the fire height from the storeys. Click an element to show it. The required fire resistance of each construction and the change procedures of STN 73 0834 and 73 0802 follow in the next steps."));
             });
         if let Some(id) = show {
             self.selection.only(id);

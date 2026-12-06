@@ -1710,6 +1710,29 @@ impl CreaBimApp {
                     crate::props::switch(ui, &mut fs.eps, "Electric fire alarm (EPS)");
                     crate::props::switch(ui, &mut fs.shz, "Fixed extinguishing (SHZ)");
                     crate::props::switch(ui, &mut fs.voice, "Voice fire alarm");
+                    crate::props::switch(ui, &mut fs.emergency_light, "Emergency lighting of escape routes")
+                        .on_hover_text(crate::i18n::t(
+                            "Decree 94/2004 Z. z. § 73 (2): asked of routes for more than 50 persons",
+                        ));
+                    crate::props::switch(ui, &mut fs.hose_device, "Hose devices (wall hydrants, hose reels)")
+                        .on_hover_text(crate::i18n::t(
+                            "Decree 699/2004 Z. z. § 10 (2): the check says where they are needed",
+                        ));
+                    crate::props::row_wrapped(ui, "Persons on the escape routes", |ui| {
+                        use creabim_core::firesetup::Mobility;
+                        egui::ComboBox::from_id_salt("project.fire_mobility")
+                            .selected_text(crate::i18n::t(fs.mobility.label()))
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for m in Mobility::ALL {
+                                    ui.selectable_value(&mut fs.mobility, m, crate::i18n::t(m.label()));
+                                }
+                            })
+                            .response
+                            .on_hover_text(crate::i18n::t(
+                                "The least able group the building has (STN 92 0201-3, 9.4, table 7): children of a nursery school or the elderly move with a limited ability; it sets the evacuation's coefficient s and speeds",
+                            ));
+                    });
                 }
                 crate::props::row_wrapped(ui, "Structural system for fire", |ui| {
                     const SYSTEMS: [(&str, &str); 5] = [
