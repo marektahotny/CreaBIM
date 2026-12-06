@@ -134,7 +134,12 @@ impl LiveEdit {
     /// previous frame's version.
     pub fn update(&mut self, doc: &mut Document, changed: Vec<Element>) -> Result<(), ModelError> {
         self.cancel(doc);
-        let mut changed = changed;
+        // a decentral room unit keeps to the building's outer wall, turned
+        // to it, as it is dragged (George 2026-12-06)
+        let mut changed: Vec<Element> = changed
+            .into_iter()
+            .map(|n| creabim_services::recuperation::hug(doc.model(), &n).unwrap_or(n))
+            .collect();
         // walls joined to a moved wall stretch to stay joined
         let follow = if self.free {
             vec![]
