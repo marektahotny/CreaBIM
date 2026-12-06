@@ -312,6 +312,7 @@ pub(super) fn from_selection(
     objects::recentre(&mut parts);
     let (category, ifc, mount) = creabim_exchange::catalogue::guess(name);
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name: name.to_string(),
         description: String::new(),
@@ -1004,8 +1005,16 @@ impl CreaBimApp {
                     .max_height((ui.available_height() - bottom).max(160.0))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // the element library's own objects apart from the built-in ones
+                        let lib = |r: &&(CatalogueObject, Option<ElementId>, bool)| {
+                            r.0.key.starts_with(creabim_services::extlib::OBJECT_PREFIX)
+                        };
                         for (heading, rows) in [
-                            ("Starters", shown.iter().filter(|r| !r.2).collect::<Vec<_>>()),
+                            (
+                                "Starters",
+                                shown.iter().filter(|r| !r.2 && !lib(r)).collect::<Vec<_>>(),
+                            ),
+                            ("From the library", shown.iter().filter(|r| !r.2 && lib(r)).collect()),
                             ("Yours", shown.iter().filter(|r| r.2).collect()),
                             ("In this project", project.iter().collect()),
                         ] {

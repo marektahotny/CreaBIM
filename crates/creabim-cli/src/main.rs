@@ -93,6 +93,8 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        bring in (or reload) a linked file's objects";
 
 fn main() -> ExitCode {
+    // the element library's objects, where CREABIM_LIBRARY names folders
+    creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()
@@ -698,30 +700,41 @@ fn slovak_words() {
 }
 
 /// Write the built-in library items into `dir` as the library holds them
-/// (`potrubia/<code>.json`), as a pattern to copy and change.
+/// (`potrubia/<code>.json`, `objekty/<name>.json`), as a pattern to copy
+/// and change.
 fn library_export(dir: &std::path::Path) -> Result<(), String> {
-    let n = creabim_services::pipe_types::write_pattern(dir).map_err(|e| e.to_string())?;
+    use creabim_services::{extlib, pipe_types};
+    let n = pipe_types::write_pattern(dir).map_err(|e| e.to_string())?;
     println!(
         "{n} pipe types → {}",
-        dir.join(creabim_services::extlib::PIPE_TYPES).display()
+        dir.join(extlib::PIPE_TYPES).display()
     );
+    let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
+    println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
     Ok(())
 }
 
 /// Read the library in `dirs` as the program does when it starts and
 /// tell what each file and item gives; an error when any is left out.
 fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
+    use creabim_core::catalogue;
     use creabim_services::{extlib, pipe_types};
     extlib::set_dirs(dirs);
+    let ms = |t0: std::time::Instant| t0.elapsed().as_secs_f64() * 1000.0;
     let t0 = std::time::Instant::now();
     pipe_types::built_in();
-    let ms_built_in = t0.elapsed().as_secs_f64() * 1000.0;
+    let ms_pipes_built_in = ms(t0);
     let t0 = std::time::Instant::now();
-    let n = pipe_types::all().len();
-    let ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let notes = extlib::notes();
+    let pipes = pipe_types::all().len();
+    let ms_pipes = ms(t0);
+    let t0 = std::time::Instant::now();
+    catalogue::built_in_starters();
+    let ms_objects_built_in = ms(t0);
+    let t0 = std::time::Instant::now();
+    let objects = catalogue::all_starters().len();
+    let ms_objects = ms(t0);
     let mut bad = 0;
-    for note in &notes {
+    for note in &extlib::notes() {
         let what = match &note.outcome {
             extlib::Outcome::Added => "added".to_string(),
             extlib::Outcome::Replaced => "replaces the built-in one".to_string(),
@@ -734,8 +747,12 @@ fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
         println!("{}  {}  {}  {what}", note.category, note.id, note.from);
     }
     println!(
-        "{n} pipe types ({} built in, read in {ms_built_in:.1} ms), library read in {ms:.1} ms",
+        "{pipes} pipe types ({} built in, read in {ms_pipes_built_in:.1} ms), library read in {ms_pipes:.1} ms",
         pipe_types::built_in().len()
+    );
+    println!(
+        "{objects} objects ({} built in, made in {ms_objects_built_in:.1} ms), library read in {ms_objects:.1} ms",
+        catalogue::built_in_starters().len()
     );
     if bad > 0 {
         Err(format!("{bad} left out"))

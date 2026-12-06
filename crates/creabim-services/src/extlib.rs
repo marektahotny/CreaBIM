@@ -26,6 +26,10 @@ use std::sync::{Mutex, OnceLock};
 /// The category of the types of pipe and duct, and its folder.
 pub const PIPE_TYPES: &str = "potrubia";
 
+/// The category of the objects (fixtures, furniture, devices), and its
+/// folder: each file an object of the catalogue (`CatalogueObject`).
+pub const OBJECTS: &str = "objekty";
+
 /// The folder the built-in items are written out to as a pattern; it is
 /// not read, so a pattern saved once never holds back a later correction.
 pub const PATTERN: &str = "vzor";
@@ -303,6 +307,115 @@ pub fn load<T: DeserializeOwned>(
     (items, notes)
 }
 
+/// The prefix of the keys of the library's own objects.
+pub const OBJECT_PREFIX: &str = "kniznica/";
+
+/// The objects of the catalogue: the built-in ones with the library's
+/// laid over them (see [`merge_objects`]); none when the library changes
+/// nothing. Given to the catalogue as the program starts
+/// (`creabim_core::catalogue::set_library`).
+pub fn library_objects() -> Option<Vec<creabim_core::objects::CatalogueObject>> {
+    use creabim_core::objects::CatalogueObject;
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let (found, mut notes) = load(
+        OBJECTS,
+        dirs,
+        |c: &CatalogueObject| {
+            c.check_library()?;
+            let code = c.key.rsplit('/').next().unwrap_or(&c.key);
+            check_code_len(code, 80)
+        },
+        |c: &CatalogueObject| &c.key,
+    );
+    let built_in = creabim_core::catalogue::built_in_starters();
+    let (merged, more) = merge_objects(built_in, found);
+    notes.extend(more);
+    record(notes);
+    merged
+}
+
+/// The built-in objects with the library's laid over them, and a note for
+/// each: a `starter/…` key replaces that built-in object where it keeps
+/// what it is and its connections, any other key is added under
+/// `kniznica/`. None when nothing changes.
+pub fn merge_objects(
+    built_in: &[creabim_core::objects::CatalogueObject],
+    found: Vec<(creabim_core::objects::CatalogueObject, String)>,
+) -> (
+    Option<Vec<creabim_core::objects::CatalogueObject>>,
+    Vec<Note>,
+) {
+    let mut out = built_in.to_vec();
+    let mut notes = vec![];
+    let mut changed = false;
+    for (mut c, from) in found {
+        let built = built_in.iter().any(|b| b.key == c.key);
+        if !built && !c.key.starts_with("starter/") && !c.key.starts_with(OBJECT_PREFIX) {
+            let code = c.key.rsplit('/').next().unwrap_or(&c.key).to_string();
+            c.key = format!("{OBJECT_PREFIX}{code}");
+        }
+        let outcome = match built_in.iter().position(|b| b.key == c.key) {
+            None if c.key.starts_with("starter/") => {
+                Outcome::Rejected(format!("no built-in object has the key {}", c.key))
+            }
+            None => {
+                match out.iter().position(|x| x.key == c.key) {
+                    Some(i) => out[i] = c.clone(),
+                    None => out.push(c.clone()),
+                }
+                changed = true;
+                Outcome::Added
+            }
+            Some(i) => {
+                // the same shape and data whatever source it names
+                let mut same = c.clone();
+                same.source = built_in[i].source.clone();
+                if same == built_in[i] {
+                    Outcome::Same
+                } else {
+                    match c.keeps(&built_in[i]) {
+                        Err(why) => Outcome::Rejected(why),
+                        Ok(()) => {
+                            out[i] = c.clone();
+                            changed = true;
+                            Outcome::Replaced
+                        }
+                    }
+                }
+            }
+        };
+        notes.push(Note {
+            category: OBJECTS.to_string(),
+            id: c.key.clone(),
+            from,
+            outcome,
+        });
+    }
+    (changed.then_some(out), notes)
+}
+
+/// Write the built-in objects into `dir` as the library holds them
+/// (`objekty/<name>.json`, one object a file, without indentation: their
+/// shapes are long lists of points), as a pattern. Returns how many.
+pub fn write_object_pattern(dir: &Path) -> std::io::Result<usize> {
+    let out = dir.join(OBJECTS);
+    std::fs::create_dir_all(&out)?;
+    let all = creabim_core::catalogue::built_in_starters();
+    for c in all {
+        let name = c.key.rsplit('/').next().unwrap_or("object");
+        let mut c = c.clone();
+        if c.source.is_empty() {
+            c.source = "CreaBIM (vstavaný objekt)".into();
+        }
+        let text = serde_json::to_string(&c).map_err(std::io::Error::other)?;
+        std::fs::write(out.join(format!("{name}.json")), text)?;
+    }
+    Ok(all.len())
+}
+
 /// `v` without the members that are not given (null, an empty list,
 /// false), for a pattern written out: they read back as their defaults.
 pub fn strip_unset(v: &mut serde_json::Value) {
@@ -323,8 +436,13 @@ pub fn strip_unset(v: &mut serde_json::Value) {
 /// A code fit for a file name and a calculation: 1 to 32 letters, digits,
 /// `-` or `_`.
 pub fn check_code(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.chars().count() > 32 {
-        return Err("the code must have 1 to 32 characters".into());
+    check_code_len(id, 32)
+}
+
+/// A code of 1 to `max` letters, digits, `-` or `_`.
+pub fn check_code_len(id: &str, max: usize) -> Result<(), String> {
+    if id.is_empty() || id.chars().count() > max {
+        return Err(format!("the code must have 1 to {max} characters"));
     }
     if !id
         .chars()
@@ -438,6 +556,92 @@ mod tests {
         let (items, notes) = load::<Item>(PIPE_TYPES, std::slice::from_ref(&d), check, |i| &i.id);
         assert!(items.is_empty());
         assert_eq!(notes.len(), 1, "{notes:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The library's objects: the same object changes nothing, a new one
+    /// is added under `kniznica/`, a changed one replaces the built-in one
+    /// only keeping what it is; one with no source is refused.
+    #[test]
+    fn library_objects_add_and_replace_keeping_what_they_are() {
+        use creabim_core::catalogue;
+        let b = catalogue::built_in_starters();
+        let basin = catalogue::starter("starter/washbasin").unwrap();
+        let mut same = basin.clone();
+        same.source = "test".into();
+        let (m, notes) = merge_objects(b, vec![(same, "a".into())]);
+        assert!(m.is_none());
+        assert_eq!(notes[0].outcome, Outcome::Same);
+
+        let mut new = basin.clone();
+        new.key = "umyvadlo-x".into();
+        new.source = "test".into();
+        let mut wider = basin.clone();
+        wider.source = "test".into();
+        for p in &mut wider.object.parts {
+            for v in &mut p.mesh.vertices {
+                v.x *= 1.1;
+            }
+        }
+        let mut other = basin.clone();
+        other.source = "test".into();
+        other.object.ifc = creabim_core::objects::IfcKind::new("IfcSanitaryTerminal", "SINK");
+        let mut none = basin.clone();
+        none.key = "starter/no-such".into();
+        none.source = "test".into();
+        let (m, notes) = merge_objects(
+            b,
+            vec![
+                (new, "n".into()),
+                (wider, "w".into()),
+                (other, "o".into()),
+                (none, "x".into()),
+            ],
+        );
+        let m = m.unwrap();
+        assert_eq!(m.len(), b.len() + 1);
+        assert_eq!(m.last().unwrap().key, "kniznica/umyvadlo-x");
+        let i = b.iter().position(|c| c.key == "starter/washbasin").unwrap();
+        assert!(m[i].object.size().x > basin.object.size().x * 1.05);
+        let outcomes: Vec<_> = notes.iter().map(|n| n.outcome.clone()).collect();
+        assert_eq!(outcomes[0], Outcome::Added);
+        assert_eq!(outcomes[1], Outcome::Replaced);
+        assert!(matches!(outcomes[2], Outcome::Rejected(_)));
+        assert!(matches!(outcomes[3], Outcome::Rejected(_)));
+        // no source, a point far away
+        let mut c = basin.clone();
+        assert!(c.check_library().is_err());
+        c.source = "test".into();
+        assert!(c.check_library().is_ok());
+        c.object.parts[0].mesh.vertices[0].x = 1e6;
+        assert!(c.check_library().is_err());
+    }
+
+    /// The objects written as a pattern read back as the built-in ones.
+    #[test]
+    fn the_object_pattern_reads_back_the_same() {
+        use creabim_core::objects::CatalogueObject;
+        let d = temp("objects");
+        let n = write_object_pattern(&d).unwrap();
+        let (found, notes) = load(
+            OBJECTS,
+            std::slice::from_ref(&d),
+            |c: &CatalogueObject| c.check_library(),
+            |c: &CatalogueObject| &c.key,
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(found.len(), n);
+        let (merged, notes) = merge_objects(creabim_core::catalogue::built_in_starters(), found);
+        let odd: Vec<_> = notes
+            .iter()
+            .filter(|n| n.outcome != Outcome::Same)
+            .collect();
+        assert!(odd.is_empty(), "{odd:?}");
+        assert!(merged.is_none());
+        assert!(
+            notes.iter().all(|n| n.outcome == Outcome::Same),
+            "{notes:?}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

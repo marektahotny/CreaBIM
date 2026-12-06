@@ -394,17 +394,19 @@ pub fn library_dirs() -> Vec<std::path::PathBuf> {
 /// calculation wanting the types before then waits for them.
 pub fn start_library() {
     creabim_services::extlib::set_dirs(library_dirs());
+    creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     let _ = std::thread::Builder::new()
         .name("library".into())
         .spawn(|| {
             let t0 = std::time::Instant::now();
             let n = creabim_services::pipe_types::all().len();
+            let objects = creabim_core::catalogue::all_starters().len();
             let bad = creabim_services::extlib::notes()
                 .iter()
                 .filter(|n| matches!(n.outcome, creabim_services::extlib::Outcome::Rejected(_)))
                 .count();
             crate::actlog::line(format!(
-                "library: {n} pipe types, {bad} left out, {:.1} ms",
+                "library: {n} pipe types, {objects} objects, {bad} left out, {:.1} ms",
                 t0.elapsed().as_secs_f64() * 1000.0
             ));
         });
