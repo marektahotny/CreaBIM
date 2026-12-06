@@ -3388,7 +3388,7 @@ mod tests {
                         let mid = w.start + along * (op.offset + op.width / 2.0);
                         (mid - nb.position).perp_dot(n).abs() < 0.01
                     }
-                    _ => None.unwrap_or(false),
+                    _ => false,
                 }
             }
             _ => false,
