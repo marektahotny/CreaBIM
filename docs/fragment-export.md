@@ -243,3 +243,15 @@ prepísať SCOP výrobcu. Zdroj sa predvolí z modelu: vonkajšia jednotka TČ
 vzduch–voda, pri podlahovom vykurovaní v niektorej miestnosti nízkoteplotné;
 teplú vodu ohrieva TČ, ak je v modeli jej jednotka so zásobníkom alebo
 zásobník TV, inak elektricky.
+
+### Stavitel (3D) – `tvar2D3D_N.tvar3D.pole[]`
+
+Každá plocha nesie svoju polohu pre 3D „Stavitel“ Fragmentu (three.js:
+x na východ, y hore, z na juh, m; začiatok = západný a severný okraj
+budovy a spodok najnižšej plochy). Stena: `position` = jej ľavý koniec
+zvonka na vonkajšom líci a spodok podlažia (stena k zemine pod terénom,
+zvyšok nad ním), `rotation._y` = smer steny v pôdoryse; otvory v nej
+(`tvar2D_N_M.pole`) sú od jej ľavého spodného rohu. Podlaha, strop,
+strecha: obdĺžnik rovnakej plochy (dĺžka × šírka z tabuľky) v rohu
+obrysu, `rotation._x` = 90°, `_z` = −smer dlhšej strany; PV1 vedľa PVT.
+Šikmé strechy sú v Staviteli vodorovne.

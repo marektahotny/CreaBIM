@@ -213,6 +213,25 @@ pub struct Surface {
     pub assembly: String,
     pub layers: String,
     pub openings: Vec<Aperture>,
+    /// Where it stands in the building, for Fragment's 3D builder
+    /// ("Stavitel"); none where it is not known.
+    pub place: Option<Place>,
+}
+
+/// Where a surface stands: a wall from its left end seen from outside
+/// (`origin`, on its outer face) along `angle` up from `base`; a floor,
+/// ceiling or roof as its rectangle ([`Surface::length`] along `angle`,
+/// [`Surface::width`] to its left seen from above… i.e. towards −perp)
+/// from the corner `origin` at height `base`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Plan point, m.
+    pub origin: DVec2,
+    /// Plan direction of its length, radians from +X counter-clockwise.
+    pub angle: f64,
+    /// Height of its bottom (a wall) or of itself (a floor), m from ±0.
+    pub base: f64,
+    pub horizontal: bool,
 }
 
 impl Surface {
@@ -333,6 +352,13 @@ pub fn envelope(model: &Model) -> Envelope {
             s.length = round3(f.a.distance(f.b));
             s.azimuth = Some(heatloss::azimuth(f.out, north));
             s.openings = apertures(model, f.wall, f.a, f.b);
+            let along = f.b - f.a;
+            s.place = Some(Place {
+                origin: f.a,
+                angle: along.y.atan2(along.x),
+                base: l.elevation,
+                horizontal: false,
+            });
             if soil > 0.05 {
                 let mut g = s.clone();
                 g.kind = SurfaceKind::ground_wall(soil);
@@ -341,6 +367,9 @@ pub fn envelope(model: &Model) -> Envelope {
                 g.openings.clear();
                 out.surfaces.push(g);
                 s.width = round3(storey_h - soil);
+                if let Some(p) = &mut s.place {
+                    p.base += soil;
+                }
                 for o in &mut s.openings {
                     o.y = (o.y - soil).max(0.0);
                 }
@@ -375,6 +404,12 @@ pub fn envelope(model: &Model) -> Envelope {
             s.gross = s.length * s.width;
             s.azimuth = Some(heatloss::azimuth(toward, north));
             s.openings = apertures(model, e.id, w.start, w.end);
+            s.place = Some(Place {
+                origin: w.start,
+                angle: d.y.atan2(d.x),
+                base: l.elevation,
+                horizontal: false,
+            });
             out.surfaces.push(s);
         }
     }
@@ -511,6 +546,41 @@ pub fn envelope(model: &Model) -> Envelope {
                 kind = SurfaceKind::OuterWall;
             }
         }
+        // where it is: on the rooms' floor, or over them (the next
+        // storey's slab, else the rooms' height); its rectangle along the
+        // longer side of the outline, as `rectangle` makes it
+        let rooms_at = all[of[0]].elevation;
+        let under = matches!(
+            kind,
+            SurfaceKind::FloorOther
+                | SurfaceKind::FloorEdge
+                | SurfaceKind::InnerDown
+                | SurfaceKind::OverOutside
+        );
+        let at = match &e.kind {
+            _ if under => rooms_at,
+            ElementKind::Slab(sl) => elevation(sl.level),
+            _ => rooms_at + of.iter().map(|i| all[*i].height).fold(0.0_f64, f64::max),
+        };
+        let (lo, hi) = outline.iter().fold(
+            (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+        );
+        let place = if hi.x - lo.x + 1e-6 >= hi.y - lo.y {
+            Place {
+                origin: DVec2::new(lo.x, hi.y),
+                angle: 0.0,
+                base: at,
+                horizontal: true,
+            }
+        } else {
+            Place {
+                origin: lo,
+                angle: std::f64::consts::FRAC_PI_2,
+                base: at,
+                horizontal: true,
+            }
+        };
         let parts: Vec<(SurfaceKind, f64)> = if kind == SurfaceKind::FloorOther {
             // within 2 m of the outer walls' inner face, and no deeper
             // than 0,5 m under the outside ground: PV1; the rest PVT
@@ -527,6 +597,8 @@ pub fn envelope(model: &Model) -> Envelope {
         } else {
             vec![(kind, plan * slope)]
         };
+        // the parts' rectangles side by side (PV1 next to PVT)
+        let mut beside = 0.0;
         for (kind, area) in parts {
             if area < 0.01 {
                 continue;
@@ -536,6 +608,12 @@ pub fn envelope(model: &Model) -> Envelope {
             s.length = l;
             s.width = w;
             s.gross = area;
+            let e1 = DVec2::new(place.angle.cos(), place.angle.sin());
+            s.place = (outline.len() > 2).then_some(Place {
+                origin: place.origin - e1.perp() * beside,
+                ..place
+            });
+            beside += w;
             out.surfaces.push(s);
         }
     }
@@ -600,6 +678,7 @@ fn surface(model: &Model, e: &creabim_core::Element, kind: SurfaceKind, storey: 
         assembly,
         layers,
         openings: vec![],
+        place: None,
     }
 }
 
@@ -1174,6 +1253,7 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         .with("teple_objemy", objemy);
     // the surfaces and their openings
     let mut st = Ordered::new();
+    let zero = stavitel_origin(&env.surfaces);
     let (mut sum_net, mut sum_bua, mut n_open, mut sum_open, mut sum_open_bua) =
         (0.0, 0.0, 0usize, 0.0, 0.0);
     for (i, s) in env.surfaces.iter().enumerate() {
@@ -1203,11 +1283,7 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
                 "obdlznik_plocha_usek_AxDx_Dx_Cx": round3(s.length),
                 "areas_perimeter": {"obsah": round3(s.gross), "obvod": round3(2.0 * (s.length + s.width))},
             },
-            "tvar3D": {"pole": [{
-                "color": if s.kind.horizontal() { "#808000" } else { "#00ff00" },
-                "position": {"x": 0, "y": 0, "z": 0},
-                "rotation": {"_x": if s.kind.horizontal() { std::f64::consts::FRAC_PI_2 } else { 0.0 }, "_y": 0, "_z": 0, "order": "XYZ"},
-            }]},
+            "tvar3D": {"pole": [stavitel(s, zero)]},
         });
         st.insert(format!("tvar2D3D_{k}"), textarea(&shape.to_string()));
         st.insert(format!("u_{k}"), tel(u));
@@ -1312,6 +1388,81 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
             Ordered::new().with("vypocet", Ordered::new()),
         )
         .with("__setup", json!({"absoluteKompasAngle": 0}))
+}
+
+/// The plan corners of a placed surface.
+fn corners_of(s: &Surface, p: &Place) -> Vec<DVec2> {
+    let e1 = DVec2::new(p.angle.cos(), p.angle.sin());
+    if p.horizontal {
+        // the width runs to −perp of the length (Fragment's shape turned
+        // flat by +90° about X)
+        let w = -e1.perp() * s.width;
+        vec![
+            p.origin,
+            p.origin + e1 * s.length,
+            p.origin + w,
+            p.origin + e1 * s.length + w,
+        ]
+    } else {
+        vec![p.origin, p.origin + e1 * s.length]
+    }
+}
+
+/// Where Fragment's 3D builder starts: the plan's west and north edge
+/// (its x runs east, its z south) and the lowest surface's bottom.
+fn stavitel_origin(surfaces: &[Surface]) -> (DVec2, f64) {
+    let mut lo_x = f64::MAX;
+    let mut hi_y = f64::MIN;
+    let mut base = f64::MAX;
+    for s in surfaces {
+        if let Some(p) = &s.place {
+            for c in corners_of(s, p) {
+                lo_x = lo_x.min(c.x);
+                hi_y = hi_y.max(c.y);
+            }
+            base = base.min(p.base);
+        }
+    }
+    if base == f64::MAX {
+        return (DVec2::ZERO, 0.0);
+    }
+    (DVec2::new(lo_x, hi_y), base)
+}
+
+/// A surface as Fragment's 3D builder ("Stavitel") places it: three.js
+/// position (x east, y up, z south, m) and rotation. A wall's shape lies
+/// in its x–y plane and turns about y to its plan direction; a floor's
+/// lies flat by +90° about x and turns about z.
+fn stavitel(s: &Surface, zero: (DVec2, f64)) -> Value {
+    let color = match s.kind {
+        SurfaceKind::InnerWall => "#ffff80",
+        SurfaceKind::UnderUnheated | SurfaceKind::InnerUp => "#80ffff",
+        k if k.horizontal() => "#808000",
+        _ => "#00ff00",
+    };
+    let Some(p) = &s.place else {
+        let flat = if s.kind.horizontal() {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        return json!({
+            "color": color,
+            "position": {"x": 0, "y": 0, "z": 0},
+            "rotation": {"_x": flat, "_y": 0, "_z": 0, "order": "XYZ"},
+        });
+    };
+    let at = p.origin - zero.0;
+    let (rx, ry, rz) = if p.horizontal {
+        (std::f64::consts::FRAC_PI_2, 0.0, 0.0 - p.angle + 0.0)
+    } else {
+        (0.0, p.angle, 0.0)
+    };
+    json!({
+        "color": color,
+        "position": {"x": round3(at.x), "y": round3(p.base - zero.1), "z": round3(-at.y)},
+        "rotation": {"_x": rx, "_y": ry, "_z": rz, "order": "XYZ"},
+    })
 }
 
 /// The obec of Fragment's lists the project's information names: the
@@ -1693,6 +1844,41 @@ mod tests {
             SurfaceKind::Roof | SurfaceKind::UnderUnheated | SurfaceKind::OuterWall
         ) && s.kind.horizontal()
             || s.kind == SurfaceKind::Roof));
+    }
+
+    #[test]
+    fn stavitel_places_every_surface() {
+        // George 2026-12-06: every wall was stacked at 0/0/0 in Stavitel
+        let m = house_for_file();
+        let env = envelope(&m);
+        let zero = stavitel_origin(&env.surfaces);
+        let mut seen = vec![];
+        for s in &env.surfaces {
+            assert!(s.place.is_some(), "{} has no place", s.name);
+            let v = stavitel(s, zero);
+            let p = &v["position"];
+            let at = (
+                p["x"].as_f64().unwrap(),
+                p["y"].as_f64().unwrap(),
+                p["z"].as_f64().unwrap(),
+            );
+            assert!(at.0 >= -1e-6 && at.2 >= -1e-6 && at.1 >= -1e-6, "{at:?}");
+            if !s.kind.horizontal() {
+                seen.push((at, v["rotation"]["_y"].as_f64().unwrap()));
+            }
+        }
+        // the outer walls start at different corners and face 4 ways
+        let mut turns: Vec<i64> = seen
+            .iter()
+            .map(|s| (s.1.to_degrees().round() as i64).rem_euclid(360))
+            .collect();
+        turns.sort();
+        turns.dedup();
+        assert!(turns.len() >= 4, "{turns:?}");
+        let mut starts: Vec<String> = seen.iter().map(|s| format!("{:?}", s.0)).collect();
+        starts.sort();
+        starts.dedup();
+        assert!(starts.len() >= 4, "{starts:?}");
     }
 
     #[test]
