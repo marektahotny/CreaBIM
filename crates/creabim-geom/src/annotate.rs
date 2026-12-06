@@ -610,7 +610,13 @@ pub fn radiator_code(h: &creabim_core::catalogue::radiators::Heater) -> String {
     use creabim_core::catalogue::radiators::cm;
     use creabim_core::catalogue::radiators::Heater;
     match h {
-        Heater::Panel(p) => format!("{}VK/{} {}", p.kind.number(), cm(p.height), cm(p.length)),
+        Heater::Panel(p) => format!(
+            "{}{}/{} {}",
+            p.kind.number(),
+            p.range().mark,
+            cm(p.height),
+            cm(p.length)
+        ),
         Heater::Towel(t) => format!("KLCM/{}/{}", cm(t.height), cm(t.length)),
     }
 }

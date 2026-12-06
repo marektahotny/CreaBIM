@@ -271,6 +271,8 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
     let mut rad_l = 0.0;
     let mut count = 0;
     let mut missing = 0;
+    // whose catalogues the water contents are from
+    let mut makers: Vec<&str> = vec![];
     for e in model.iter() {
         if !matches!(e.kind, ElementKind::Object(_)) {
             continue;
@@ -281,6 +283,13 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
         else {
             continue;
         };
+        let maker = match h {
+            Heater::Panel(p) => p.range().maker.as_str(),
+            Heater::Towel(_) => "KORADO",
+        };
+        if !makers.contains(&maker) {
+            makers.push(maker);
+        }
         match h.water_l() {
             Some(l) => {
                 rad_l += l;
@@ -294,9 +303,9 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
             name: format!("Vykurovacie telesá ({count} ks)"),
             litres: rad_l,
             note: if missing > 0 {
-                format!("KORADO; {missing} ks bez údaja o objeme")
+                format!("{}; {missing} ks bez údaja o objeme", makers.join(", "))
             } else {
-                "vodný objem podľa katalógu KORADO".into()
+                format!("vodný objem podľa katalógu {}", makers.join(", "))
             },
             unknown: missing > 0,
         });

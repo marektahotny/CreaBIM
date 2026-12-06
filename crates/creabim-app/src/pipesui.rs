@@ -382,7 +382,7 @@ pub fn valve_fields(
         }
     }
     let products: Vec<&creabim_services::herzvalves::HerzValve> =
-        creabim_services::herzvalves::HERZ_VALVES
+        creabim_services::herzvalves::all()
             .iter()
             .filter(|h| h.kind == v.kind)
             .collect();
