@@ -4,7 +4,7 @@
 //! kind and type with the cables and breakers of the circuits.
 
 use crate::schedule::{Column, Row, Schedule};
-use creabim_core::mep::SYSTEMS;
+use creabim_core::mep::systems;
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model, ScheduleCategory};
 
@@ -136,7 +136,7 @@ fn bill(model: &Model, part: Part) -> Schedule {
     // the water pipe in the ground: the service connection apart from
     // the site pipe behind the meter (TP BVS čl. I.3, I.9)
     let parts = creabim_services::servicepart::parts(model);
-    for s in SYSTEMS {
+    for s in systems() {
         if !part.takes(s.kind) {
             continue;
         }

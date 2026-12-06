@@ -78,7 +78,7 @@ impl CreaBimApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(t(
-                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
+                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings, a system its kind of calculation); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
                     ))
                     .weak(),
                 );
@@ -116,7 +116,7 @@ impl CreaBimApp {
                     pattern = ui
                         .button(t("Save the built-in items as a pattern"))
                         .on_hover_text(t(
-                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into the folder of its category (\"potrubia\", \"objekty\", \"cerpadla\", \"ventilatory\", \"ventily-vzt\", \"vyustenia\", \"radiatory\", \"armatury\"), change it and give it a code (key) of its own",
+                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into the folder of its category (\"potrubia\", \"objekty\", \"cerpadla\", \"ventilatory\", \"ventily-vzt\", \"vyustenia\", \"radiatory\", \"armatury\", \"systemy\"), change it and give it a code (key) of its own",
                         ))
                         .clicked();
                 });
@@ -158,25 +158,34 @@ impl CreaBimApp {
                             return;
                         }
                         egui::Grid::new("element.library.notes")
-                            .num_columns(4)
+                            .num_columns(3)
                             .striped(true)
                             .spacing([14.0, 4.0])
                             .show(ui, |ui| {
                                 ui.label(egui::RichText::new(t("Category")).strong());
-                                ui.label(egui::RichText::new(t("Code")).strong());
                                 ui.label(egui::RichText::new(t("File")).strong());
                                 ui.label(egui::RichText::new(t("Result")).strong());
                                 ui.end_row();
                                 for n in &notes {
                                     ui.label(&n.category);
-                                    ui.label(&n.id);
-                                    // the file's name; where it lies on hover
+                                    // the file's name, with the item's code
+                                    // where a file holds another or several;
+                                    // where it lies on hover
                                     let name = n
                                         .from
                                         .rsplit(['/', '\\'])
                                         .next()
                                         .unwrap_or(&n.from);
-                                    ui.label(name).on_hover_text(&n.from);
+                                    let code = n.id.rsplit('/').next().unwrap_or(&n.id);
+                                    let shown = if code.is_empty()
+                                        || name.strip_suffix(".json") == Some(code)
+                                    {
+                                        name.to_string()
+                                    } else {
+                                        format!("{name} › {code}")
+                                    };
+                                    ui.label(shown)
+                                        .on_hover_text(format!("{}\n{}", n.from, n.id));
                                     let text = match &n.outcome {
                                         Outcome::Added => egui::RichText::new(t("added")),
                                         Outcome::Replaced => {

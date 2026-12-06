@@ -187,7 +187,7 @@ pub fn parts(model: &Model, s: &Settings) -> Vec<Part> {
         if creabim_core::mep::is_ufh(e) {
             continue;
         }
-        let heating = creabim_core::mep::SYSTEMS.iter().any(|d| {
+        let heating = creabim_core::mep::systems().iter().any(|d| {
             d.code == p.system
                 && matches!(
                     d.kind,

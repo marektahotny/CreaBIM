@@ -2369,7 +2369,7 @@ mod tests {
         let mut heat = water.clone();
         heat.start.y = 2.0;
         heat.end.y = 2.0;
-        heat.system = creabim_core::mep::SYSTEMS
+        heat.system = creabim_core::mep::systems()
             .iter()
             .find(|s| s.kind == creabim_core::mep::SystemKind::HeatingSupply)
             .unwrap()
