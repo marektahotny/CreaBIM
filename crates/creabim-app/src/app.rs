@@ -112,6 +112,8 @@ mod joinsui;
 mod levelcopy;
 #[path = "levelsui.rs"]
 mod levelsui;
+#[path = "libraryui.rs"]
+mod libraryui;
 #[path = "mapimport.rs"]
 mod mapimport;
 #[path = "maplink.rs"]
@@ -504,6 +506,8 @@ pub struct CreaBimApp {
     /// or their settings change instead of worked out every frame.
     memo: memo::Memo,
     norm_tables: Option<normtablesui::NormTables>,
+    /// Manage › Element library, while open.
+    library: Option<libraryui::LibraryUi>,
     /// The storm water or fire main calculation shown.
     net_calc: Option<stormfireui::NetCalc>,
     /// The heat loss calculation shown, with what it was given.
@@ -822,6 +826,7 @@ impl CreaBimApp {
             fire_check: None,
             memo: memo::Memo::default(),
             norm_tables: None,
+            library: None,
             sun_open: false,
             gpu: None,
             earthworks: None,
@@ -15251,6 +15256,7 @@ impl eframe::App for CreaBimApp {
             rail_check_window,
             fire_check_window,
             norm_tables_window,
+            library_window,
             sun_window,
             earthworks_window,
             maps_window,

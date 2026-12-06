@@ -1,0 +1,214 @@
+//! Manage › Element library (George 2026-12-05): the library of elements
+//! the program checked as it started (types of pipe with their fittings
+//! so far, see [`creabim_services::extlib`]): its folders, what each
+//! file gave, which items replace built-in ones and which were left out
+//! and why; a folder to choose (a shared one), and the built-in items
+//! written out as a pattern to copy and change.
+
+use super::CreaBimApp;
+use creabim_services::extlib::{self, Outcome};
+use creabim_services::pipe_types;
+use eframe::egui::{self, Vec2};
+
+/// The window's state, while it is open.
+#[derive(Clone, Debug, Default)]
+pub struct LibraryUi {}
+
+impl CreaBimApp {
+    /// `library:elements` from the Manage tab: open the window.
+    pub(super) fn library_action(&mut self, head: &str, arg: &str) -> bool {
+        if head != "library" || arg != "elements" {
+            return false;
+        }
+        if self.library.is_none() {
+            self.library = Some(LibraryUi::default());
+        }
+        true
+    }
+
+    /// The window, while it is open.
+    pub(super) fn library_window(&mut self, ctx: &egui::Context) {
+        if self.library.is_none() {
+            return;
+        }
+        let t = crate::i18n::tr;
+        let mut open = true;
+        let mut pick = false;
+        let mut pattern = false;
+        let mut reveal: Option<std::path::PathBuf> = None;
+        // the library was read on its own thread as the program started:
+        // asking for the types waits for it, if it is still at it
+        let all = pipe_types::all().len();
+        let built_in = pipe_types::built_in().len();
+        let notes = extlib::notes();
+        let dirs = extlib::dirs().to_vec();
+        let count = |f: fn(&Outcome) -> bool| notes.iter().filter(|n| f(&n.outcome)).count();
+        let added = count(|o| *o == Outcome::Added);
+        let replaced = count(|o| *o == Outcome::Replaced);
+        let same = count(|o| *o == Outcome::Same);
+        let rejected = count(|o| matches!(o, Outcome::Rejected(_)));
+        let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
+        super::shell::window(t("Element library"))
+            .id(egui::Id::new("element.library"))
+            .open(&mut open)
+            .default_pos(area.center() - Vec2::new(380.0, 300.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(760.0, 560.0)))
+            .constrain_to(area)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(t(
+                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it (keeping all its sizes), a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
+                    ))
+                    .weak(),
+                );
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t("Folders read")).strong());
+                egui::Grid::new("element.library.dirs")
+                    .num_columns(3)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        if dirs.is_empty() {
+                            ui.label(t("No folder"));
+                            ui.end_row();
+                        }
+                        for d in &dirs {
+                            ui.label(d.display().to_string());
+                            if d.is_dir() {
+                                ui.label(t("found"));
+                                if ui.small_button(t("Open the folder")).clicked() {
+                                    reveal = Some(d.clone());
+                                }
+                            } else {
+                                ui.label(egui::RichText::new(t("not there (nothing read)")).weak());
+                                ui.label("");
+                            }
+                            ui.end_row();
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    pick = ui
+                        .button(t("Choose a library folder…"))
+                        .on_hover_text(t(
+                            "A folder of your own (a shared one, say) read after the program's own; read from the next start",
+                        ))
+                        .clicked();
+                    pattern = ui
+                        .button(t("Save the built-in items as a pattern"))
+                        .on_hover_text(t(
+                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into \"potrubia\", change it and give it a code of its own",
+                        ))
+                        .clicked();
+                });
+                ui.separator();
+                ui.label(egui::RichText::new(t("Types of pipe and duct")).strong());
+                ui.label(format!(
+                    "{}: {built_in}   {}: {all}   {}: {added}   {}: {replaced}   {}: {same}",
+                    t("built in"),
+                    t("in use"),
+                    t("added"),
+                    t("replacing built-in"),
+                    t("same as built-in"),
+                ));
+                if rejected > 0 {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!("{}: {rejected}", t("Left out of the library")),
+                    );
+                }
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if notes.is_empty() {
+                            ui.label(
+                                egui::RichText::new(t(
+                                    "The library holds no items: the built-in ones are used.",
+                                ))
+                                .weak(),
+                            );
+                            return;
+                        }
+                        egui::Grid::new("element.library.notes")
+                            .num_columns(4)
+                            .striped(true)
+                            .spacing([14.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(t("Category")).strong());
+                                ui.label(egui::RichText::new(t("Code")).strong());
+                                ui.label(egui::RichText::new(t("File")).strong());
+                                ui.label(egui::RichText::new(t("Result")).strong());
+                                ui.end_row();
+                                for n in &notes {
+                                    ui.label(&n.category);
+                                    ui.label(&n.id);
+                                    // the file's name; where it lies on hover
+                                    let name = n
+                                        .from
+                                        .rsplit(['/', '\\'])
+                                        .next()
+                                        .unwrap_or(&n.from);
+                                    ui.label(name).on_hover_text(&n.from);
+                                    let text = match &n.outcome {
+                                        Outcome::Added => egui::RichText::new(t("added")),
+                                        Outcome::Replaced => {
+                                            egui::RichText::new(t("replaces the built-in item"))
+                                        }
+                                        Outcome::Same => {
+                                            egui::RichText::new(t("same as built-in")).weak()
+                                        }
+                                        Outcome::Rejected(why) => egui::RichText::new(format!(
+                                            "{}: {}",
+                                            t("Left out of the library"),
+                                            t(why)
+                                        ))
+                                        .color(ui.visuals().error_fg_color),
+                                    };
+                                    ui.add(egui::Label::new(text).wrap());
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+        if let Some(d) = reveal {
+            if let Err(e) = crate::files::open_folder(&d) {
+                self.status = e;
+            }
+        }
+        if pick {
+            let mut dialog = crate::files::file_dialog().set_title(t("Element library folder"));
+            if let Some(f) = crate::files::library_chosen().or_else(crate::files::library_home) {
+                dialog = dialog.set_directory(f);
+            }
+            if let Some(dir) = dialog.pick_folder() {
+                self.status = match crate::files::set_library_chosen(&dir) {
+                    Ok(()) => format!(
+                        "{} {}",
+                        t("The library folder is read from the next start:"),
+                        dir.display()
+                    ),
+                    Err(e) => e.to_string(),
+                };
+            }
+        }
+        if pattern {
+            let base = crate::files::library_chosen().or_else(crate::files::library_home);
+            if let Some(base) = base {
+                let to = base.join(extlib::PATTERN);
+                self.status = match pipe_types::write_pattern(&to) {
+                    Ok(n) => {
+                        let _ = crate::files::open_folder(&to);
+                        format!(
+                            "{} {n}: {}",
+                            t("Built-in pipe types written as a pattern"),
+                            to.display()
+                        )
+                    }
+                    Err(e) => format!("{}: {e}", to.display()),
+                };
+            }
+        }
+        if !open {
+            self.library = None;
+        }
+    }
+}

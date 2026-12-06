@@ -910,6 +910,7 @@ dependencies = [
  "creabim-exchange",
  "creabim-geom",
  "creabim-ifc",
+ "creabim-services",
  "creabim-spec",
  "creabim-store",
  "glam",
@@ -990,9 +991,11 @@ name = "creabim-services"
 version = "0.9.5"
 dependencies = [
  "creabim-core",
+ "flate2",
  "glam",
  "serde",
  "serde_json",
+ "zip 9.0.1",
 ]
 
 [[package]]

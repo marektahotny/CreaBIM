@@ -651,6 +651,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "norm-tables",
                 "The tables of the norms (fire safety, heat loss, cooling, climate, railings, stairs) in one place: read a folder of table files at once, see which tables each check needs and which are missing, read it again when they change",
             ),
+            act(
+                "library:elements",
+                "Element library",
+                "element-library",
+                "The library of elements read from a folder as the program starts (types of pipe with their fittings): what was read, what replaces a built-in item, which files were left out and why",
+            ),
             Sep,
             Entry::Menu {
                 key: "tab:checks",
