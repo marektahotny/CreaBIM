@@ -184,6 +184,17 @@ fn file_stem(file_name: &str) -> String {
 /// A code of its own for an object: `ifc-` and the maker's or the file's
 /// name and the object's, ASCII, at most 80 characters.
 fn free_code(used: &mut BTreeSet<String>, maker: &str, name: &str, stem: &str) -> String {
+    free_code_with(IFC_CODE_PREFIX, used, maker, name, stem)
+}
+
+/// [`free_code`] with another prefix (`rfa-` for Revit families).
+pub(super) fn free_code_with(
+    prefix: &str,
+    used: &mut BTreeSet<String>,
+    maker: &str,
+    name: &str,
+    stem: &str,
+) -> String {
     let words = if name.is_empty() {
         stem.to_string()
     } else if maker.is_empty() {
@@ -195,12 +206,12 @@ fn free_code(used: &mut BTreeSet<String>, maker: &str, name: &str, stem: &str) -
     if slug.is_empty() {
         slug = "objekt".into();
     }
-    let room = 80 - IFC_CODE_PREFIX.len() - 4;
+    let room = 80 - prefix.len() - 4;
     if slug.len() > room {
         slug.truncate(room);
         slug = slug.trim_end_matches('-').to_string();
     }
-    let base = format!("{IFC_CODE_PREFIX}{slug}");
+    let base = format!("{prefix}{slug}");
     let mut code = base.clone();
     let mut n = 2;
     while used.contains(&code) {
@@ -222,7 +233,7 @@ fn settle(t: &mut objects::ObjectType) {
 }
 
 /// The catalogue group and the usual placing of an object of IFC kind `k`.
-fn kind_of(k: &IfcKind) -> (ObjectCategory, Mount) {
+pub(super) fn kind_of(k: &IfcKind) -> (ObjectCategory, Mount) {
     use ObjectCategory as C;
     match (k.class.as_str(), k.predefined.as_str()) {
         ("IfcSanitaryTerminal", "TOILETPAN" | "URINAL" | "WCSEAT" | "CISTERN") => {

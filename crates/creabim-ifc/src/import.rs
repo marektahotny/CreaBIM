@@ -21,11 +21,13 @@ use glam::{DMat4, DVec2, DVec3};
 use std::collections::{HashMap, HashSet};
 
 pub use library::{import_library_objects, LibraryObjects, IFC_CODE_PREFIX};
+pub use revit::{import_revit_family, FILE_ENDING as REVIT_FILE_ENDING, RFA_CODE_PREFIX};
 
 mod brep;
 mod library;
 mod members;
 mod objects;
+mod revit;
 mod spaces;
 
 pub(crate) use members::MEMBER_PSET;

@@ -55,6 +55,90 @@ fn read_ifc(path: &std::path::Path) -> Result<IfcObjects, String> {
     })
 }
 
+/// Where CreaBIM's add-in for Revit writes the families it exports.
+pub fn revit_export_dir() -> Option<std::path::PathBuf> {
+    crate::files::settings_dir().map(|d| d.join("revit-export"))
+}
+
+/// Read the families chosen (`paths`: files the Revit add-in wrote, or the
+/// families themselves, whose exported files are looked up in
+/// [`revit_export_dir`]) into objects of the library.
+fn read_revit(paths: &[std::path::PathBuf]) -> Result<IfcObjects, String> {
+    let mut out = IfcObjects {
+        file: String::new(),
+        schema: String::new(),
+        objects: vec![],
+        notes: vec![],
+    };
+    let mut names = vec![];
+    let mut keys: std::collections::BTreeSet<String> = Default::default();
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let is_rfa = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("rfa"));
+        let file = if is_rfa {
+            let stem = path
+                .file_stem()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match revit_export_dir()
+                .map(|d| d.join(format!("{stem}{}", creabim_ifc::REVIT_FILE_ENDING)))
+                .filter(|f| f.is_file())
+            {
+                Some(f) => f,
+                None => {
+                    out.notes.push(format!(
+                        "{name}: the family is not exported yet: in Revit, tab CreaBIM › Export of families for CreaBIM"
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            path.clone()
+        };
+        let len = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+        if len > MAX_IFC {
+            out.notes.push(format!(
+                "{name}: the file is larger than {} MB",
+                MAX_IFC >> 20
+            ));
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        match creabim_ifc::import_revit_family(&text) {
+            Ok(r) => {
+                if out.schema.is_empty() {
+                    out.schema = r.schema;
+                }
+                out.notes.extend(r.notes);
+                for mut c in r.objects {
+                    // two families may give one code: each keeps its own
+                    let base = c.key.clone();
+                    let mut n = 2;
+                    while keys.contains(&c.key) {
+                        c.key = format!("{base}-{n}");
+                        n += 1;
+                    }
+                    c.object.catalogue = Some(c.key.clone());
+                    keys.insert(c.key.clone());
+                    out.objects.push((c, true));
+                }
+                names.push(name);
+            }
+            Err(e) => out.notes.push(format!("{name}: {e}")),
+        }
+    }
+    if names.is_empty() && out.objects.is_empty() {
+        return Err(out.notes.join("; "));
+    }
+    out.file = names.join(", ");
+    Ok(out)
+}
+
 impl CreaBimApp {
     /// `library:elements` from the Manage tab: open the window.
     pub(super) fn library_action(&mut self, head: &str, arg: &str) -> bool {
@@ -66,6 +150,10 @@ impl CreaBimApp {
             // dev shots: the window with a maker's file read (no dialog)
             if let Some(p) = std::env::var_os("CREABIM_SHOT_LIBRARY_IFC") {
                 l.ifc = read_ifc(std::path::Path::new(&p)).ok();
+            }
+            if let Some(p) = std::env::var_os("CREABIM_SHOT_LIBRARY_RFA") {
+                let paths: Vec<_> = std::env::split_paths(&p).collect();
+                l.ifc = read_revit(&paths).ok();
             }
             let add = l.ifc.is_some() && std::env::var_os("CREABIM_SHOT_LIBRARY_IFC_ADD").is_some();
             self.library = Some(l);
@@ -86,6 +174,8 @@ impl CreaBimApp {
         let mut pick = false;
         let mut reveal: Option<std::path::PathBuf> = None;
         let mut pick_ifc = false;
+        let mut pick_rfa = false;
+        let mut install_addin = false;
         let (mut add_ifc, mut drop_ifc) = (false, false);
         // the library was read on its own thread as the program started:
         // asking for the types waits for it, if it is still at it
@@ -169,6 +259,20 @@ impl CreaBimApp {
                         .on_hover_text(t(
                             "Each object of the file (a washbasin, a radiator, a pump) becomes an object of the library: its shape and materials kept in a file of the library's own, its source the maker and model the file names and the file itself. The IFC file is read only now.",
                         ))
+                        .clicked();
+                    pick_rfa = ui
+                        .button(t("Add objects from Revit families…"))
+                        .on_hover_text(t(
+                            "Each type of a Revit family (.rfa) becomes an object of the library: its shape and materials as Revit makes them, its pipe connections (cold and hot water, sewer, heating), its source the maker and model the family names and the family file itself. Revit works out the shape: export the families first in Revit, tab CreaBIM › Export of families for CreaBIM; then choose them (or the files the export wrote) here.",
+                        ))
+                        .clicked();
+                    let years = super::revitaddin::built();
+                    install_addin = ui
+                        .add_enabled(!years.is_empty(), egui::Button::new(t("Install the add-in into Revit")))
+                        .on_hover_text(t(
+                            "Installs CreaBIM's add-in into each Revit of this computer it is made for (for the current user, no administrator rights): Revit shows the tab CreaBIM with Export of families for CreaBIM from its next start. When Revit asks whether to load it, choose Always Load.",
+                        ))
+                        .on_disabled_hover_text(t("This build of the program carries no add-in for Revit"))
                         .clicked();
                 });
                 if let Some(ifc) = self.library.as_mut().and_then(|l| l.ifc.as_mut()) {
@@ -353,6 +457,66 @@ impl CreaBimApp {
                 }
             }
         }
+        if install_addin {
+            let r = super::revitaddin::install();
+            crate::actlog::line(format!("Library: Revit add-in {r:?}"));
+            let years = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+            let mut parts = vec![];
+            if !r.done.is_empty() {
+                parts.push(format!(
+                    "{} Revit {}",
+                    t("The add-in is installed into"),
+                    years(&r.done)
+                ));
+            }
+            for (y, e) in &r.failed {
+                parts.push(format!("Revit {y}: {}", t(e)));
+            }
+            if !r.not_built.is_empty() {
+                parts.push(format!(
+                    "{} Revit {}",
+                    t("This build has no add-in for"),
+                    years(&r.not_built)
+                ));
+            }
+            if parts.is_empty() {
+                parts.push(t("No Revit was found on this computer."));
+            }
+            self.status = parts.join(". ");
+        }
+        if pick_rfa {
+            let mut dialog = crate::files::file_dialog()
+                .set_title(t("Revit families"))
+                .add_filter(
+                    t("Revit families and their export"),
+                    &["rfa", "RFA", "json"],
+                );
+            if let Some(d) = revit_export_dir().filter(|d| d.is_dir()) {
+                dialog = dialog.set_directory(d);
+            }
+            if let Some(paths) = dialog.pick_files() {
+                let read = read_revit(&paths);
+                crate::actlog::line(format!(
+                    "Library: Revit {} files: {}",
+                    paths.len(),
+                    match &read {
+                        Ok(r) => format!("{} objects, {} notes", r.objects.len(), r.notes.len()),
+                        Err(e) => e.clone(),
+                    }
+                ));
+                match read {
+                    Ok(r) => {
+                        if let Some(l) = self.library.as_mut() {
+                            l.ifc = Some(r);
+                        }
+                    }
+                    Err(e) => {
+                        self.status =
+                            format!("{}: {}", t("Couldn't read the Revit families"), t(&e));
+                    }
+                }
+            }
+        }
         if drop_ifc {
             if let Some(l) = self.library.as_mut() {
                 l.ifc = None;
@@ -419,6 +583,15 @@ impl CreaBimApp {
     }
 }
 
+/// How an object is placed, as the window names it.
+fn mount_label(m: creabim_core::objects::Mount) -> &'static str {
+    match m {
+        creabim_core::objects::Mount::Wall => "Against a wall",
+        creabim_core::objects::Mount::Floor => "Free-standing",
+        creabim_core::objects::Mount::Ceiling => "Hung from the ceiling",
+    }
+}
+
 /// The objects of the IFC file read: each to add or not, its name and
 /// source to set, what it is and its size; what could not be read.
 fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: &mut bool) {
@@ -427,7 +600,7 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
         ui.label(
             egui::RichText::new(format!(
                 "{} {} ({})",
-                t("Objects of the IFC file"),
+                t("Objects of the file"),
                 ifc.file,
                 ifc.schema
             ))
@@ -442,11 +615,11 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 egui::Grid::new("element.library.ifc.grid")
-                    .num_columns(5)
+                    .num_columns(7)
                     .striped(true)
                     .spacing([10.0, 3.0])
                     .show(ui, |ui| {
-                        for h in ["", "Name", "Source of the data", "IFC class", "Size"] {
+                        for h in ["", "Name", "Source of the data", "Group", "How placed", "IFC class", "Size"] {
                             ui.label(egui::RichText::new(t(h)).strong());
                         }
                         ui.end_row();
@@ -454,6 +627,21 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
                             ui.checkbox(on, "").on_hover_text(c.key.as_str());
                             ui.add_sized([180.0, 20.0], egui::TextEdit::singleline(&mut c.name));
                             ui.add_sized([260.0, 20.0], egui::TextEdit::singleline(&mut c.source));
+                            let o = &mut c.object;
+                            egui::ComboBox::from_id_salt(("element.library.group", c.key.as_str()))
+                                .selected_text(t(o.category.label()))
+                                .show_ui(ui, |ui| {
+                                    for g in creabim_core::objects::ObjectCategory::ALL {
+                                        ui.selectable_value(&mut o.category, g, t(g.label()));
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt(("element.library.mount", c.key.as_str()))
+                                .selected_text(t(mount_label(o.mount)))
+                                .show_ui(ui, |ui| {
+                                    for m in creabim_core::objects::Mount::ALL {
+                                        ui.selectable_value(&mut o.mount, m, t(mount_label(m)));
+                                    }
+                                });
                             ui.label(format!("{} {}", c.object.ifc.class, c.object.ifc.predefined));
                             let s = c.object.size();
                             ui.label(format!(

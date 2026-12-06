@@ -23,3 +23,4 @@ pub use import::{
     import_ifc, import_ifc_materials, import_library_objects, ImportError, ImportResult,
     LibraryObjects, IFC_CODE_PREFIX,
 };
+pub use import::{import_revit_family, REVIT_FILE_ENDING, RFA_CODE_PREFIX};

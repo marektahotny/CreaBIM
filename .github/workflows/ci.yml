@@ -136,6 +136,23 @@ jobs:
           fetch-depth: 100
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Revit add-in (exports Revit families for the element library)
+        shell: pwsh
+        # built for each Revit version (2024 .NET Framework 4.8, 2025-2026
+        # .NET 8, 2027 .NET 10) and carried in the app (build.rs), which
+        # installs it from Manage > Element library
+        run: |
+          $dotnet = "dotnet"
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) {
+            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+            & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0 -InstallDir "$env:RUNNER_TEMP\dotnet10"
+            $dotnet = "$env:RUNNER_TEMP\dotnet10\dotnet.exe"
+          }
+          foreach ($v in 2024, 2025, 2026, 2027) {
+            & $dotnet build tools/revit-addin/CreaBim.RevitExport.csproj -c Release --no-incremental "-p:RevitVersion=$v"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          "CREABIM_REVIT_ADDIN=$pwd\tools\revit-addin\bin\Release" >> $env:GITHUB_ENV
       - run: cargo build --release -p creabim-app -p creabim-cli
       - name: Version
         shell: bash
