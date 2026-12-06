@@ -1819,7 +1819,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 ));
             }
             let n = outward(&geo[i].outline, a, b);
-            let windows = window_spans(model, a, b);
+            let windows = window_spans(model, level, a, b);
             let len = a.distance(b);
             let places: Vec<(DVec2, f64)> = spread(len, &windows, count)
                 .into_iter()
@@ -1899,24 +1899,7 @@ pub const ROOM_UNIT_CLEAR: f64 = 0.3;
 /// so a wall without windows has them evenly). No two at one place; a
 /// wall with no clear stretch spreads them over its length.
 fn spread(len: f64, windows: &[(f64, f64)], count: usize) -> Vec<f64> {
-    let c = ROOM_UNIT_CLEAR;
-    let mut free = vec![(c.min(len / 2.0), (len - c).max(len / 2.0))];
-    for (p, q) in windows {
-        let (p, q) = (p - c, q + c);
-        free = free
-            .into_iter()
-            .flat_map(|(s, e)| {
-                if q <= s || p >= e {
-                    vec![(s, e)]
-                } else {
-                    [(s, p.min(e)), (q.max(s), e)]
-                        .into_iter()
-                        .filter(|(s, e)| e - s > 1e-6)
-                        .collect()
-                }
-            })
-            .collect();
-    }
+    let free = free_stretches(len, windows);
     let total: f64 = free.iter().map(|(s, e)| e - s).sum();
     if total <= 1e-6 || count == 0 {
         return (0..count)
@@ -1955,8 +1938,33 @@ fn spread(len: f64, windows: &[(f64, f64)], count: usize) -> Vec<f64> {
     best.unwrap_or_default()
 }
 
+/// The stretches of a wall `len` long where a room unit's axis may stand,
+/// as distances from its start: [`ROOM_UNIT_CLEAR`] from its ends (the
+/// side walls) and from each of its windows.
+fn free_stretches(len: f64, windows: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let c = ROOM_UNIT_CLEAR;
+    let mut free = vec![(c.min(len / 2.0), (len - c).max(len / 2.0))];
+    for (p, q) in windows {
+        let (p, q) = (p - c, q + c);
+        free = free
+            .into_iter()
+            .flat_map(|(s, e)| {
+                if q <= s || p >= e {
+                    vec![(s, e)]
+                } else {
+                    [(s, p.min(e)), (q.max(s), e)]
+                        .into_iter()
+                        .filter(|(s, e)| e - s > 1e-6)
+                        .collect()
+                }
+            })
+            .collect();
+    }
+    free
+}
+
 /// The windows along the edge `a`–`b`, as distances from `a`.
-fn window_spans(model: &Model, a: DVec2, b: DVec2) -> Vec<(f64, f64)> {
+fn window_spans(model: &Model, level: ElementId, a: DVec2, b: DVec2) -> Vec<(f64, f64)> {
     let len = a.distance(b);
     let dir = (b - a) / len.max(1e-9);
     let mut out = vec![];
@@ -1964,12 +1972,18 @@ fn window_spans(model: &Model, a: DVec2, b: DVec2) -> Vec<(f64, f64)> {
         let ElementKind::Opening(o) = &e.kind else {
             continue;
         };
-        if o.kind == OpeningKind::Door && o.sill > 0.5 {
+        // doors and windows: not the holes (the units' own sleeves among
+        // them), nor a door high up
+        if o.kind == OpeningKind::Hole || o.kind == OpeningKind::Door && o.sill > 0.5 {
             continue;
         }
         let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
             continue;
         };
+        // this storey's only (the walls above stand on the same lines)
+        if w.level != level {
+            continue;
+        }
         let along = (w.end - w.start).normalize_or_zero();
         let p = w.start + along * o.offset;
         let q = w.start + along * (o.offset + o.width);
@@ -2413,6 +2427,153 @@ fn room_unit_of(model: &Model, e: &Element) -> Option<&'static RoomUnit> {
     catalogue().room_units.iter().find(|u| u.code == code)
 }
 
+/// The inner faces of a level's outer walls, room by room: each a
+/// stretch `a`–`b` of a room's outline along a wall with no room beyond
+/// it, with its normal out of the building. A straight run of one
+/// room's outline is one stretch (its ends are the side walls). Each
+/// room's outline with its stretches.
+#[allow(clippy::type_complexity)]
+fn perimeter(model: &Model, level: ElementId) -> Vec<(Vec<DVec2>, Vec<(DVec2, DVec2, DVec2)>)> {
+    let walls: Vec<&creabim_core::Wall> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Wall(w) if w.level == level && w.length() > 1e-6 => Some(w),
+            _ => None,
+        })
+        .collect();
+    let outlines: Vec<Vec<DVec2>> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) if r.level == level => {
+                creabim_core::room::shape_of(model, r).map(|s| s.outline)
+            }
+            _ => None,
+        })
+        .filter(|o| o.len() >= 3)
+        .collect();
+    let mut out = vec![];
+    for o in &outlines {
+        let n = o.len();
+        let mut edges: Vec<(DVec2, DVec2, DVec2)> = vec![];
+        for k in 0..n {
+            let (a, b) = (o[k], o[(k + 1) % n]);
+            let len = a.distance(b);
+            if len < 1e-3 {
+                continue;
+            }
+            let nrm = outward(o, a, b);
+            let mid = (a + b) / 2.0;
+            // the wall whose face this edge is
+            let wall = walls.iter().find(|w| {
+                let d = w.direction();
+                let t = (mid - w.start).dot(d);
+                let off = (mid - w.start).perp_dot(d).abs();
+                t > -0.01
+                    && t < w.length() + 0.01
+                    && (off - w.thickness / 2.0).abs() < 0.03
+                    && d.perp_dot((b - a) / len).abs() < 0.02
+            });
+            let Some(w) = wall else {
+                continue;
+            };
+            // no room beyond it: an outer wall
+            let beyond = mid + nrm * (w.thickness + 0.3);
+            if outlines
+                .iter()
+                .any(|x| creabim_core::polygon::contains(x, beyond))
+            {
+                continue;
+            }
+            match edges.last_mut() {
+                Some(last) if last.1.distance(a) < 1e-6 && last.2.dot(nrm) > 0.9999 => last.1 = b,
+                _ => edges.push((a, b, nrm)),
+            }
+        }
+        // the outline's last stretch running on into its first
+        if edges.len() > 1 {
+            let (f, l) = (edges[0], edges[edges.len() - 1]);
+            if l.1.distance(f.0) < 1e-6 && l.2.dot(f.2) > 0.9999 {
+                edges[0].0 = l.0;
+                edges.pop();
+            }
+        }
+        if !edges.is_empty() {
+            out.push((o.clone(), edges));
+        }
+    }
+    out
+}
+
+/// A room unit where it belongs (George 2026-12-06: "aby sa vždy
+/// držali obvodovej steny a boli vždy natočené v správnom smere"): on
+/// the inner face of the outer wall nearest to where it was put, its
+/// back to that wall, slid along the wall as far as it must to keep
+/// its axis [`ROOM_UNIT_CLEAR`] from the side walls and the windows
+/// (Blauberg manual p. 8). Dragged round a corner it goes onto the other
+/// wall, turned to it. None when `e` is no room unit, its level has no
+/// outer wall with a room inside, or it is there already.
+pub fn hug(model: &Model, e: &Element) -> Option<Element> {
+    room_unit_of(model, e)?;
+    let ElementKind::Object(ob) = &e.kind else {
+        return None;
+    };
+    let p = ob.position;
+    let rooms = perimeter(model, ob.level);
+    // the outer walls of the room it was put in (a little in front of
+    // its back, so one on a wall face counts in its room); outside the
+    // rooms, of them all
+    let front = DVec2::new(
+        ob.rotation.to_radians().sin(),
+        -ob.rotation.to_radians().cos(),
+    );
+    let inside = |o: &Vec<DVec2>| {
+        creabim_core::polygon::contains(o, p)
+            || creabim_core::polygon::contains(o, p + front * 0.05)
+    };
+    let mine: Vec<_> = rooms.iter().filter(|(o, _)| inside(o)).collect();
+    let pick: Vec<_> = if mine.is_empty() {
+        rooms.iter().collect()
+    } else {
+        mine
+    };
+    let (a, b, n, t) = pick
+        .into_iter()
+        .flat_map(|(_, edges)| edges.iter().copied())
+        .map(|(a, b, n)| {
+            let len = a.distance(b);
+            let t = ((p - a).dot((b - a) / len)).clamp(0.0, len);
+            let at = a + (b - a) / len * t;
+            (a, b, n, t, at.distance(p))
+        })
+        .min_by(|x, y| x.4.total_cmp(&y.4))
+        .map(|(a, b, n, t, _)| (a, b, n, t))?;
+    let len = a.distance(b);
+    let free = free_stretches(len, &window_spans(model, ob.level, a, b));
+    let t = free
+        .iter()
+        .map(|(s, e)| t.clamp(*s, *e))
+        .min_by(|x, y| (x - t).abs().total_cmp(&(y - t).abs()))
+        .unwrap_or_else(|| {
+            t.clamp(
+                ROOM_UNIT_CLEAR.min(len / 2.0),
+                (len - ROOM_UNIT_CLEAR).max(len / 2.0),
+            )
+        });
+    let at = a + (b - a) / len * t;
+    let rot = turn_to(n).rem_euclid(360.0);
+    let rot = if rot > 360.0 - 1e-6 { 0.0 } else { rot };
+    let turned = (ob.rotation - rot + 180.0).rem_euclid(360.0) - 180.0;
+    if at.distance(p) < 1e-4 && turned.abs() < 1e-3 {
+        return None;
+    }
+    let mut out = e.clone();
+    if let ElementKind::Object(o) = &mut out.kind {
+        o.position = at;
+        o.rotation = rot;
+    }
+    Some(out)
+}
+
 /// What an edit brings with it: the core holes of the room units follow
 /// them (George 2026-12-05: he moved the units by hand and the holes in
 /// the ASR plan stayed where they were). Run once an edit has moved,
@@ -2430,6 +2591,24 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
     });
     if !touched {
         return out;
+    }
+    // the units the edit put or moved go onto their outer wall first
+    let mut hugged: std::collections::HashMap<ElementId, Element> = Default::default();
+    for op in &tx.ops {
+        let after = match op {
+            Op::Insert(e) | Op::Replace { after: e, .. } => e,
+            Op::Remove(_) => continue,
+        };
+        let Some(now) = model.get(after.id) else {
+            continue;
+        };
+        if hugged.contains_key(&now.id) {
+            continue;
+        }
+        if let Some(h) = hug(model, now) {
+            out = out.replace(now.clone(), h.clone());
+            hugged.insert(now.id, h);
+        }
     }
     let sizes: Vec<f64> = catalogue()
         .room_units
@@ -2464,6 +2643,7 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
     // where each unit's hole should be
     let mut wants: Vec<(ElementId, DVec2, f64, f64, Element)> = vec![];
     for e in model.iter() {
+        let e = hugged.get(&e.id).unwrap_or(e);
         let Some(ru) = room_unit_of(model, e) else {
             continue;
         };
@@ -3093,6 +3273,127 @@ mod tests {
             (t[0] - 1.15).abs() < 1e-6 && (t[1] - 3.45).abs() < 1e-6,
             "{t:?}"
         );
+    }
+
+    #[test]
+    fn room_units_keep_to_the_outer_wall_round_its_corners() {
+        let model = creabim_core::starter::starter_house();
+        let study = model
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Room(_)) && e.name.contains("Study"))
+            .map(|e| e.id)
+            .unwrap();
+        let mut doc = creabim_core::Document::from_model(model);
+        let before = doc.model().get(study).cloned().unwrap();
+        let mut after = before.clone();
+        if let ElementKind::Room(r) = &mut after.kind {
+            r.decentral_hrv = true;
+        }
+        doc.commit(Transaction::new("dec").replace(before, after))
+            .unwrap();
+        let o = Opts {
+            central: false,
+            ..Opts::default()
+        };
+        let d = design(doc.model(), &heatloss::Opts::default(), &o);
+        for c in &objects(&d, &o) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        doc.commit(apply(doc.model(), &d, &o)).unwrap();
+        let unit = doc
+            .model()
+            .iter()
+            .find(|e| room_unit_of(doc.model(), e).is_some())
+            .cloned()
+            .unwrap();
+        // as designed, it is where it belongs
+        assert!(hug(doc.model(), &unit).is_none());
+        let ElementKind::Object(ob) = &unit.kind else {
+            unreachable!()
+        };
+        let edges: Vec<(DVec2, DVec2, DVec2)> = perimeter(doc.model(), ob.level)
+            .into_iter()
+            .filter(|(o, _)| {
+                creabim_core::polygon::contains(
+                    o,
+                    ob.position
+                        - DVec2::new(
+                            -ob.rotation.to_radians().sin(),
+                            ob.rotation.to_radians().cos(),
+                        ) * 0.05,
+                )
+            })
+            .flat_map(|(_, e)| e)
+            .collect();
+        let back = DVec2::new(
+            -ob.rotation.to_radians().sin(),
+            ob.rotation.to_radians().cos(),
+        );
+        // dragged into the room, off its wall and turned: back on it
+        let mut off = unit.clone();
+        if let ElementKind::Object(m) = &mut off.kind {
+            m.position = ob.position - back * 0.5;
+            m.rotation = ob.rotation + 37.0;
+        }
+        let h = hug(doc.model(), &off).unwrap();
+        let ElementKind::Object(hb) = &h.kind else {
+            unreachable!()
+        };
+        assert!(hb.position.distance(ob.position) < 1e-6, "{hb:?}");
+        assert!((hb.rotation - ob.rotation.rem_euclid(360.0)).abs() < 1e-6);
+        // to a wall square to its own: onto that one, turned to it, its
+        // axis clear of the corners and windows
+        let (a, b, n) = edges
+            .iter()
+            .copied()
+            .filter(|(a, b, n)| n.dot(back).abs() < 1e-6 && a.distance(*b) > 1.2)
+            .min_by(|x, y| {
+                let m = |e: &(DVec2, DVec2, DVec2)| ((e.0 + e.1) / 2.0).distance(ob.position);
+                m(x).total_cmp(&m(y))
+            })
+            .expect("a wall square to it");
+        let mut moved = unit.clone();
+        if let ElementKind::Object(m) = &mut moved.kind {
+            m.position = (a + b) / 2.0 - n * 0.2;
+        }
+        let tx = Transaction::new("move").replace(unit.clone(), moved.clone());
+        doc.commit(tx.clone()).unwrap();
+        let follow = settle(doc.model(), &tx);
+        doc.commit(follow).unwrap();
+        let now = doc.model().get(unit.id).unwrap();
+        let ElementKind::Object(nb) = &now.kind else {
+            unreachable!()
+        };
+        let len = a.distance(b);
+        let t = (nb.position - a).dot((b - a) / len);
+        assert!((nb.position - a).perp_dot((b - a) / len).abs() < 1e-6);
+        assert!(t >= ROOM_UNIT_CLEAR - 1e-6 && t <= len - ROOM_UNIT_CLEAR + 1e-6);
+        let ws = window_spans(doc.model(), ob.level, a, b);
+        for (s, e) in &ws {
+            assert!(
+                t <= s - ROOM_UNIT_CLEAR + 1e-6 || t >= e + ROOM_UNIT_CLEAR - 1e-6,
+                "t {t} len {len} windows {ws:?}"
+            );
+        }
+        assert!((nb.rotation - turn_to(n).rem_euclid(360.0)).abs() < 1e-6);
+        let turned = (nb.rotation - ob.rotation).rem_euclid(180.0);
+        assert!((turned - 90.0).abs() < 1e-6, "{turned}");
+        // its hole went with it, through that wall
+        let hole_at = doc.model().iter().any(|e| match &e.kind {
+            ElementKind::Opening(op) if e.name == format!("{TAG} – prestup") => {
+                match doc.model().get(op.host).map(|h| &h.kind) {
+                    Some(ElementKind::Wall(w)) => {
+                        let along = (w.end - w.start).normalize_or_zero();
+                        let mid = w.start + along * (op.offset + op.width / 2.0);
+                        (mid - nb.position).perp_dot(n).abs() < 0.01
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        });
+        assert!(hole_at);
     }
 
     #[test]
