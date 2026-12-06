@@ -16,9 +16,8 @@ env:
   # labelled "exe" (Windows) or "exe-mac" (macOS), a run started by hand, or
   # a push to main. They are published as a draft release (Releases page,
   # seen by the owner; build-<date>-<version>-<platform>), not as Actions
-  # artifacts: artifacts
-  # count towards the 0.5 GB Actions storage of GitHub Free (charged per
-  # GB-hour), release files do not. The cleanup job keeps the two newest
+  # artifacts: artifacts count towards the 0.5 GB Actions storage of GitHub
+  # Free (charged per GB-hour), release files do not. The cleanup job keeps the two newest
   # builds of each platform.
   KEEP_EXE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe') }}
   KEEP_MAC: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe-mac') }}
@@ -242,7 +241,7 @@ jobs:
     steps:
       - name: Move old app artifacts into draft releases, delete other artifacts
         run: |
-          gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft) | .name' > drafts.txt
+          gh api "repos/$REPO/releases?per_page=100" --jq '.[] | .name' > releases.txt
           : > all.tsv
           for page in $(seq 1 50); do
             gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page" \
@@ -261,7 +260,7 @@ jobs:
             esac
             if [ -n "$platform" ]; then
               title="CreaBIM $version $platform ($(date -u -d "$created" +%Y-%m-%d))"
-              if ! grep -qxF "$title" drafts.txt; then
+              if ! grep -qxF "$title" releases.txt; then
                 gh api "repos/$REPO/actions/artifacts/$id/zip" > "$name.zip"
                 gh release create "build-$(date -u -d "$created" +%Y%m%d-%H%M)-$version-$platform" "$name.zip" \
                   --repo "$REPO" --target "$sha" --draft --title "$title" \
@@ -276,11 +275,13 @@ jobs:
           # draft releases: no git tag is made (a tag on a commit that changes
           # workflows would need a permission GITHUB_TOKEN cannot have);
           # tag_name build-<date>-<version>-<platform> sorts by date
+          # (older builds were published as pre-releases with a tag: the tag goes too)
           gh api "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.draft) | select(.tag_name | test("^build-[0-9]{8}-[0-9]{4}-")) | [.tag_name, .id] | @tsv' > builds.tsv
+            --jq '.[] | select(.draft or .prerelease) | select(.tag_name | test("^build-[0-9]{8}-[0-9]{4}-")) | [.tag_name, .id, .draft] | @tsv' > builds.tsv
           for platform in windows macos; do
-            grep -P -- "-$platform\t" builds.tsv | sort -r | tail -n +3 | while IFS=$'\t' read -r tag id; do
+            grep -P -- "-$platform\t" builds.tsv | sort -r | tail -n +3 | while IFS=$'\t' read -r tag id draft; do
               echo "delete release $tag"
-              gh api -X DELETE "repos/$REPO/releases/$id" || true
+              gh api -X DELETE "repos/$REPO/releases/$id" || continue
+              [ "$draft" = true ] || gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
             done
           done
