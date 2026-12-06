@@ -2696,6 +2696,10 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 // a material tag reads the build-up (Annotate step 5)
                 let (text, round) = if t.material {
                     (material_text(model, t.host), false)
+                } else if t.top {
+                    // read where its leader ends (a gable's crown rises)
+                    let at = t.end.map(|e| c.truncate() + e);
+                    (crate::framing::top_text(model, t.host, at), false)
                 } else if t.underside {
                     (crate::framing::underside_text(model, t.host), false)
                 } else {

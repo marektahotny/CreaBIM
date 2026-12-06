@@ -15797,6 +15797,14 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
         tx = tx.insert(Element::new(name, ElementKind::View(v)));
         any = true;
     }
+    // and, once it has a roof or roof timber, its roof framing drawing
+    // (výkres krovu) with its marks, on no sheet (George 2026-12-06)
+    if let Some(made) = creabim_geom::krovplan::view_with_marks(&model) {
+        for e in made {
+            tx = tx.insert(e);
+        }
+        any = true;
+    }
     // every project lists its material take-off under Schedules
     let has_takeoff = model.iter().any(|e| {
         matches!(

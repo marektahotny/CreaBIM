@@ -128,7 +128,8 @@ pub fn plan(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
     // there: the load-bearing walls' faces run on unbroken where a
     // partition joins them (George 2026-11-24)
     let bare;
-    let model = if v.structural {
+    // (so does the roof framing drawing: only the masonry that carries)
+    let model = if v.structural || r.roof_framing {
         bare = without_partitions(model);
         &bare
     } else {
@@ -136,7 +137,7 @@ pub fn plan(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
     };
     // a structural plan cuts only the load-bearing layers
     let own_g = PlanGraphics {
-        structure_only: v.structural,
+        structure_only: v.structural || r.roof_framing,
         ..v.graphics.clone()
     };
     let mut d = crate::plan::plan_view_with(model, level, cut, &own_g);

@@ -51,6 +51,53 @@ pub fn underside_text(model: &Model, id: ElementId) -> String {
     underside(model, id).map_or_else(String::new, |z| format!("S.H.={}", level_text(z)))
 }
 
+/// The height of the top of `id` above ±0,000, m: a wall's crown, a
+/// beam's (a ring beam's) top, a column's top. A wall whose top follows a
+/// roof (a gable) is read at `at` when given, else at its highest.
+pub fn top(model: &Model, id: ElementId) -> Option<f64> {
+    top_at(model, id, None)
+}
+
+/// [`top`] read at the plan point `at` (a gable's crown rises).
+pub fn top_at(model: &Model, id: ElementId, at: Option<glam::DVec2>) -> Option<f64> {
+    let e = model.get(id)?;
+    let elevation = |l: ElementId| model.level(l).map_or(0.0, |l| l.elevation);
+    match &e.kind {
+        creabim_core::ElementKind::Wall(w) => {
+            let flat = elevation(w.level) + w.base_offset + w.height;
+            let Some(profile) = creabim_core::walls::top_profile(model, w) else {
+                return Some(flat);
+            };
+            let read = |p: glam::DVec2| profile.z_at(p).unwrap_or(flat);
+            Some(match at {
+                Some(p) => {
+                    // the nearest point of its axis
+                    let d = w.end - w.start;
+                    let t = ((p - w.start).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                    read(w.start + d * t)
+                }
+                None => {
+                    let mut ts = vec![0.0, 1.0];
+                    ts.extend(profile.breaks(w.start, w.end));
+                    ts.iter()
+                        .map(|t| read(w.start.lerp(w.end, *t)))
+                        .fold(f64::NEG_INFINITY, f64::max)
+                }
+            })
+        }
+        creabim_core::ElementKind::Beam(b) => Some(b.top(model) + b.rise[0].max(b.rise[1])),
+        creabim_core::ElementKind::Column(c) => Some(c.span(model).1),
+        _ => None,
+    }
+}
+
+/// What a top tag of the roof framing drawing reads: `+2,550` (the
+/// office's A-05 writes construction heights in a box, bare); a gable's
+/// where the tag's leader ends, `at`.
+pub fn top_text(model: &Model, id: ElementId, at: Option<glam::DVec2>) -> String {
+    top_at(model, id, at).map_or_else(String::new, |z| level_text(z).replace("+ ", "+"))
+}
+
 fn col(title: &'static str, width: f64, numeric: bool) -> Column {
     Column {
         title,
