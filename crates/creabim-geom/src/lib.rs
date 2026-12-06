@@ -31,6 +31,7 @@ pub mod firecheck;
 pub mod firedistance;
 pub mod fireescape;
 pub mod fireexposure;
+pub mod fireext;
 pub mod fireface;
 pub mod firegrade;
 pub mod firepen;
