@@ -262,8 +262,9 @@ fn towel_radiator() -> CatalogueObject {
     let mut c = super::towels::TowelRail {
         height: 1220,
         length: 500,
+        range: 0,
     }
-    .object();
+    .object_of(&super::towels::built_in_ranges()[0]);
     c.key = format!("pd-{}", slug("Kúpeľňový rebrík"));
     c
 }

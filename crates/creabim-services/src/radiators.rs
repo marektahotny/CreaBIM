@@ -467,6 +467,7 @@ mod tests {
         let towel = TowelRail {
             height: 700,
             length: 450,
+            range: 0,
         };
         let (tx, _) = creabim_core::objects::place(
             doc.model(),

@@ -403,6 +403,8 @@ pub fn start_library() {
     creabim_services::extlib::set_dirs(library_dirs());
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
+    creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let preparing = own
         .as_ref()
@@ -412,6 +414,7 @@ pub fn start_library() {
         .spawn(move || {
             let t0 = std::time::Instant::now();
             if let Some(own) = own {
+                creabim_services::extlib::preparing_here();
                 let w = creabim_services::extlib::write_built_in(
                     &own,
                     concat!(env!("CARGO_PKG_VERSION"), " ", env!("CREABIM_COMMIT")),
@@ -430,6 +433,12 @@ pub fn start_library() {
                     ),
                     Err(e) => format!("library: {}: {e}", own.display()),
                 });
+                let touched = creabim_services::extlib::touched_while_preparing();
+                if touched > 0 {
+                    crate::actlog::line(format!(
+                        "library: error: read {touched}× while being prepared"
+                    ));
+                }
             }
             let t0 = std::time::Instant::now();
             let n = creabim_services::pipe_types::all().len();
