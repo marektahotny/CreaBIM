@@ -974,7 +974,7 @@ fn elevation(model: &Model, id: ElementId) -> f64 {
 /// The wind on roof `r` with its base at `base`: the zone's qb (CSS
 /// 01/2026), the terrain category's z0 and zmin, and the factors of
 /// STN EN 1991-1-4/NA. Err names what is missing.
-fn roof_wind(
+pub fn roof_wind(
     r: &creabim_core::members::Roof,
     base: f64,
     tables: &[ParamTable],
