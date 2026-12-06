@@ -60,7 +60,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
-  creabim trusses <model> [layout <spacing m> <out>]
+  creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
                                        a report for Word (A list of documents,
@@ -387,7 +387,18 @@ fn main() -> ExitCode {
         }),
         // the roof trusses laid out on each roof (and saved), and their
         // reactions as the statics finds them
-        ["trusses", input] => load(input).map(|m| print_trusses(&m)),
+        ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        // with the norm tables from files and a wind zone and terrain
+        // category set (to check the wind on a project without them)
+        ["trusses", input, "wind", zone, terrain, files @ ..] => load(input).map(|m| {
+            let mut t = String::new();
+            for f in files {
+                t.push_str(&std::fs::read_to_string(f).unwrap_or_default());
+                t.push('\n');
+            }
+            creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            print_trusses(&m, Some((zone.to_string(), terrain.to_string())))
+        }),
         ["trusses", input, "layout", spacing, out] => creabim_store::load(input)
             .map_err(|e| format!("{input}: {e}"))
             .and_then(|mut doc| {
@@ -413,7 +424,7 @@ fn main() -> ExitCode {
                         Err(e) => println!("roof: {e}"),
                     }
                 }
-                print_trusses(doc.model());
+                print_trusses(doc.model(), None);
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }),
         ["report-docx", input, which, out] => load(input).and_then(|m| {
@@ -728,9 +739,13 @@ fn is_json(path: &str) -> bool {
 }
 
 /// The trusses' reactions, one line a support.
-fn print_trusses(m: &Model) {
+fn print_trusses(m: &Model, wind: Option<(String, String)>) {
     use creabim_services::statics;
-    let s = creabim_geom::statics::settings(m);
+    let mut s = creabim_geom::statics::settings(m);
+    if let Some((zone, terrain)) = wind {
+        s.wind_zone = zone;
+        s.terrain = terrain;
+    }
     let t = creabim_geom::statics::tables(m);
     let td = statics::take_down(m, &s, &t);
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
@@ -754,16 +769,33 @@ fn print_trusses(m: &Model) {
         );
         for r in &tr.reactions {
             println!(
-                "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}",
+                "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}  W {}",
                 r.t,
                 r.onto_name,
                 r.r.g,
-                o(r.r.s)
+                o(r.r.s),
+                r.wind.map_or("—".to_string(), |w| format!(
+                    "+{:.2} / {:.2}{}",
+                    w.push,
+                    w.lift,
+                    w.uplift_ed.map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
+                ))
             );
         }
         for n in &tr.notes {
             println!("    ! {n}");
         }
+    }
+    for w in &td.wind {
+        println!(
+            "vietor {}: {}, ze {:.2} m, qp {:.3} kN/m², e {:.2} m, {} prípadov",
+            w.roof,
+            w.form,
+            w.ze,
+            w.qp,
+            w.e,
+            w.cases.len()
+        );
     }
     for w in &td.warnings {
         println!("! {w}");

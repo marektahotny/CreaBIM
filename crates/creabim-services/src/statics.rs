@@ -30,6 +30,8 @@ use creabim_core::results::{CalcValue as V, ResultSet, Unit};
 use creabim_core::truss;
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
+
+use crate::wind;
 use serde::{Deserialize, Serialize};
 
 /// Standard gravity, m/s²: kg/m³ to N/m³.
@@ -80,7 +82,7 @@ pub const T_WIND_ZONES: &str = "wind_zones";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 21] = [
+pub const TABLES: [&str; 29] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -102,6 +104,14 @@ pub const TABLES: [&str; 21] = [
     T_SNOW_ZONES,
     T_WIND_ZONES,
     T_ROOF_LOADS,
+    wind::T_CPE_WALLS,
+    wind::T_CPE_FLAT,
+    wind::T_CPE_MONO0,
+    wind::T_CPE_MONO180,
+    wind::T_CPE_MONO90,
+    wind::T_CPE_DUO0,
+    wind::T_CPE_DUO90,
+    wind::T_CPE_HIP,
 ];
 
 /// The tables to fill from the norms, with their rows' keys and every
@@ -142,7 +152,7 @@ pub fn template() -> Vec<ParamTable> {
     .iter()
     .map(|c| (*c, ""))
     .collect();
-    vec![
+    let mut out = vec![
         t(
             T_COMBINATION,
             "STN EN 1990 + NA, tab. A1.2(B)",
@@ -359,7 +369,141 @@ pub fn template() -> Vec<ParamTable> {
             &["key", "cmin_dur", "delta_c_dev", "text"],
             &[("XC1", ""), ("XC2", ""), ("XC3", ""), ("XC4", "")],
         ),
+    ];
+    out.extend(wind_template());
+    out
+}
+
+/// The wind's cpe tables to fill (STN EN 1991-1-4/NA): their zones'
+/// cpe,10 and cpe,1, each with the second case of the norm's cell.
+fn wind_template() -> Vec<ParamTable> {
+    let cols = |zones: &[&str]| -> Vec<String> {
+        let mut c = vec!["key".to_string(), "alpha".to_string()];
+        for z in zones {
+            for s in ["10", "1", "10b", "1b"] {
+                c.push(format!("{z}{s}"));
+            }
+        }
+        c.push("text".into());
+        c
+    };
+    let mk = |id: &str, norm: &str, zones: &[&str], keys: &[&str]| {
+        let columns = cols(zones);
+        ParamTable {
+            id: id.into(),
+            norm: norm.into(),
+            edition: String::new(),
+            rows: keys
+                .iter()
+                .map(|k| {
+                    let mut r = vec![String::new(); columns.len()];
+                    r[0] = k.to_string();
+                    r
+                })
+                .collect(),
+            columns,
+            changed: vec![],
+        }
+    };
+    let pos = ["a5", "a15", "a30", "a45", "a60", "a75"];
+    let both = [
+        "a-45", "a-30", "a-15", "a-5", "a5", "a15", "a30", "a45", "a60", "a75",
+    ];
+    vec![
+        mk(
+            wind::T_CPE_WALLS,
+            "STN EN 1991-1-4, tab. 7.1 (NA.2.26), key h/d",
+            &["A", "B", "C", "D", "E"],
+            &["a5", "a1", "a0.25"],
+        ),
+        mk(
+            wind::T_CPE_FLAT,
+            "STN EN 1991-1-4/NA, tab. 7.2/NA",
+            &["F", "G", "H", "I"],
+            &["sharp"],
+        ),
+        mk(
+            wind::T_CPE_MONO0,
+            "STN EN 1991-1-4/NA, tab. 7.3a/NA, θ = 0°",
+            &["F", "G", "H"],
+            &pos,
+        ),
+        mk(
+            wind::T_CPE_MONO180,
+            "STN EN 1991-1-4/NA, tab. 7.3a/NA, θ = 180°",
+            &["F", "G", "H"],
+            &pos,
+        ),
+        mk(
+            wind::T_CPE_MONO90,
+            "STN EN 1991-1-4/NA, tab. 7.3b/NA, θ = 90°",
+            &["Fup", "Flow", "G", "H", "I"],
+            &pos,
+        ),
+        mk(
+            wind::T_CPE_DUO0,
+            "STN EN 1991-1-4/NA, tab. 7.4a/NA, θ = 0°",
+            &["F", "G", "H", "I", "J"],
+            &both,
+        ),
+        mk(
+            wind::T_CPE_DUO90,
+            "STN EN 1991-1-4/NA, tab. 7.4b/NA, θ = 90°",
+            &["F", "G", "H", "I"],
+            &both,
+        ),
+        mk(
+            wind::T_CPE_HIP,
+            "STN EN 1991-1-4/NA, tab. 7.5/NA",
+            &["F", "G", "H", "I", "J", "K", "L", "M", "N"],
+            &both,
+        ),
     ]
+}
+
+/// A project's tables for the statics: the application's with the
+/// project's own over them, but where a statics table of the project's
+/// has a cell empty (a copy of the empty template, saved before the
+/// values came from the norms) the application's value of that row and
+/// column stays.
+pub fn project_tables(own: &[ParamTable]) -> Vec<ParamTable> {
+    let mut all = fireparams::effective(own);
+    let app = fireparams::app_tables();
+    for t in all.iter_mut().filter(|t| t.id.starts_with("stat_")) {
+        let Some(a) = app.iter().find(|a| a.id == t.id) else {
+            continue;
+        };
+        let cols = t.columns.clone();
+        for r in t.rows.iter_mut() {
+            let Some(key) = r.first().cloned() else {
+                continue;
+            };
+            for (i, c) in cols.iter().enumerate().skip(1) {
+                if r.get(i).is_some_and(|v| v.trim().is_empty()) {
+                    let v = a.cell(&key, c);
+                    if !v.trim().is_empty() {
+                        r[i] = v.to_string();
+                    }
+                }
+            }
+        }
+        // rows the application's table has and the project's lacks
+        for ar in &a.rows {
+            if !t.rows.iter().any(|r| r.first() == ar.first()) {
+                let row = cols
+                    .iter()
+                    .map(|c| {
+                        a.column(c)
+                            .and_then(|i| ar.get(i))
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                t.rows.push(row);
+            }
+        }
+    }
+    all
 }
 
 /// A number of table `id`, row `key`, column `col`; none while the cell
@@ -406,6 +550,12 @@ pub fn missing(tables: &[ParamTable]) -> Vec<(String, String, usize)> {
                     .enumerate()
                     .skip(1)
                     .filter(|(i, c)| Some(*i) != text && c.trim().is_empty())
+                    // the wind's second cases are empty where the norm
+                    // gives one value
+                    .filter(|(i, _)| {
+                        !(t.id.starts_with("stat_wind_cpe")
+                            && t.columns.get(*i).is_some_and(|c| c.ends_with('b')))
+                    })
                     .count()
             })
             .sum::<usize>();
@@ -705,6 +855,31 @@ pub struct Reaction {
     /// of the continuous beam's and the simple spans' reaction, never
     /// below zero; else `r`.
     pub down: Load,
+    /// The wind's share (STN EN 1991-1-4), none while it can't be had.
+    pub wind: Option<WindReaction>,
+}
+
+/// A support's reaction from the wind, characteristic, kN.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindReaction {
+    /// The most it presses down (≥ 0) and lifts (≤ 0), of all cases.
+    pub push: f64,
+    pub lift: f64,
+    /// Lifting by design, γG,inf·G + γQ·W (STN EN 1990 tab. A1.2(B)),
+    /// when it lifts: what the anchor takes, kN (< 0).
+    pub uplift_ed: Option<f64>,
+}
+
+/// The wind on one roof as computed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindRow {
+    pub roof: String,
+    pub form: String,
+    /// Reference height ze above ±0,000, m; qp(ze), kN/m²; the least e.
+    pub ze: f64,
+    pub qp: f64,
+    pub e: f64,
+    pub cases: Vec<String>,
 }
 
 /// A prefabricated roof truss (George 2026-12-06): what it carries and
@@ -747,6 +922,9 @@ pub struct TakeDown {
     /// Snow on the ground, kN/m², when the zone is set.
     pub sk: Option<f64>,
     pub altitude: f64,
+    /// The roofs' wind, and why there is none where it is missing.
+    pub wind: Vec<WindRow>,
+    pub wind_missing: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -787,6 +965,41 @@ fn level_name(model: &Model, id: ElementId) -> String {
 
 fn elevation(model: &Model, id: ElementId) -> f64 {
     model.level(id).map_or(0.0, |l| l.elevation)
+}
+
+/// The wind on roof `r` with its base at `base`: the zone's qb (CSS
+/// 01/2026), the terrain category's z0 and zmin, and the factors of
+/// STN EN 1991-1-4/NA. Err names what is missing.
+fn roof_wind(
+    r: &creabim_core::members::Roof,
+    base: f64,
+    tables: &[ParamTable],
+    s: &Settings,
+) -> Result<wind::RoofWind, String> {
+    if s.wind_zone.trim().is_empty() {
+        return Err("veterná oblasť nie je zadaná".into());
+    }
+    if s.terrain.trim().is_empty() {
+        return Err("kategória terénu nie je zadaná".into());
+    }
+    let need = |id: &str, k: &str, c: &str| {
+        value(tables, id, k, c).ok_or_else(|| format!("{id}: {k} – doplní sa z normy"))
+    };
+    let qb = need(T_WIND_ZONES, &s.wind_zone, "qb")?;
+    let z0 = need(T_WIND_TERRAIN, &s.terrain, "z0")?;
+    let zmin = need(T_WIND_TERRAIN, &s.terrain, "zmin")?;
+    let z0_ii = need(T_WIND_BASIC, "z0_II", "value")?;
+    let co = need(T_WIND_BASIC, "co", "value")?;
+    let kl = need(T_WIND_BASIC, "kl", "value")?;
+    let cdir = need(T_WIND_BASIC, "cdir", "value")?;
+    let cseason = need(T_WIND_BASIC, "cseason", "value")?;
+    // qb = ½·ρ·vb², vb = cdir·cseason·vb,0
+    let qb = qb * (cdir * cseason).powi(2);
+    wind::RoofWind::new(r, base, tables, qb, (z0, zmin), z0_ii, co, kl)
+        .map_err(|t| match t.starts_with("stat_wind") {
+            true => format!("{t} – doplní sa z normy (STN EN 1991-1-4/NA)"),
+            false => t,
+        })
 }
 
 /// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
@@ -1176,6 +1389,8 @@ struct TrussIn {
     level: ElementId,
     supports: Vec<truss::Support>,
     loads: Vec<(f64, Load)>,
+    /// The wind's upright loads, kN, per case (STN EN 1991-1-4).
+    wind: Vec<(f64, [f64; wind::CASES])>,
     area: f64,
     hung: Load,
 }
@@ -1373,6 +1588,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 level: b.level,
                 supports: truss::supports(model, e),
                 loads: vec![],
+                wind: vec![],
                 area: 0.0,
                 hung: Load::ZERO,
             })
@@ -1693,9 +1909,40 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             ));
         }
         let mut claimed = false;
+        // the wind on it, when its trusses carry it
+        let rw = if trusses.iter().any(|t| t.roof == Some(e.id)) {
+            match roof_wind(r, r.base(model), tables, s) {
+                Ok(w) => {
+                    out.wind.push(WindRow {
+                        roof: e.name.clone(),
+                        form: w.form.label().into(),
+                        ze: w.ze,
+                        qp: w.qp,
+                        e: w.e_min,
+                        cases: w.names.clone(),
+                    });
+                    Some(w)
+                }
+                Err(why) => {
+                    if !out.wind_missing.contains(&why) {
+                        out.wind_missing.push(why);
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         for p in pts {
             if let Some((k, t)) = nearest_truss(&trusses, Some(e.id), None, p) {
                 let tr = &mut trusses[k];
+                if let Some(w) = &rw {
+                    let mut v = w.at(p);
+                    for x in v.iter_mut() {
+                        *x *= da;
+                    }
+                    tr.wind.push((t, v));
+                }
                 tr.loads.push((t, per_m2.scaled(da)));
                 tr.area += da;
                 share(&mut row, tr.id, p, da);
@@ -1909,6 +2156,30 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             }
         };
         let at: Vec<f64> = tin.supports.iter().map(|s| s.t).collect();
+        // the wind's cases, each on its own (binned at 5 cm like the rest)
+        let mut wl: Vec<(f64, [f64; wind::CASES])> = vec![];
+        for (t, v) in &tin.wind {
+            let t = ((t / 0.05).round() * 0.05).clamp(0.0, tin.len);
+            match wl.iter_mut().find(|b| (b.0 - t).abs() < 1e-9) {
+                Some(b) => {
+                    for (a, x) in b.1.iter_mut().zip(v) {
+                        *a += x;
+                    }
+                }
+                None => wl.push((t, *v)),
+            }
+        }
+        let wind_cont = (!wl.is_empty())
+            .then(|| crate::beamcalc::reactions(0.0, tin.len, &at, &wl))
+            .flatten();
+        let wind_simple = match at.len() {
+            0..=2 => None,
+            _ => (!wl.is_empty())
+                .then(|| crate::beamcalc::hinged(0.0, tin.len, &at, &wl))
+                .flatten(),
+        };
+        let g_inf = value(tables, T_COMBINATION, "gamma_G_inf", "value");
+        let g_q = value(tables, T_COMBINATION, "gamma_Q", "value");
         let solved = crate::beamcalc::reactions(0.0, tin.len, &at, &as4)
             .map(|rs| rs.iter().map(|r| [r[0], r[1], snow(r)]).collect::<Vec<_>>());
         // with inner supports, each also as over simple spans: what goes
@@ -1959,6 +2230,44 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                         truss::SupportKind::Wall => label_of(sup.id),
                         _ => mark(sup.id),
                     };
+                    // the wind: the most down and up of all its cases,
+                    // the continuous beam's and the simple spans'
+                    let wind = wind_cont.as_ref().and_then(|c| c.get(k)).map(|c| {
+                        let h = wind_simple.as_ref().and_then(|x| x.get(k));
+                        let most = |v: &[f64; wind::CASES]| {
+                            v.iter().fold((0.0_f64, 0.0_f64), |(p, l), x| (p.max(*x), l.min(*x)))
+                        };
+                        let (pc, lc) = most(c);
+                        let (ph, lh) = h.map_or((pc, lc), most);
+                        let (push, lift) = (pc.max(ph), lc.min(lh));
+                        // lifting by design, each model with its own G (in
+                        // its favour, γG,inf), the worse of the two
+                        let gh = simple.as_ref().and_then(|x| x.get(k)).map_or(r[0], |h| h[0]);
+                        let uplift_ed = g_inf
+                            .zip(g_q)
+                            .map(|(gi, gq)| (gi * r[0] + gq * lc).min(gi * gh + gq * lh))
+                            .filter(|v| *v < -1e-6 && lift < 0.0);
+                        WindReaction {
+                            push,
+                            lift,
+                            uplift_ed,
+                        }
+                    });
+                    if let Some(u) = wind.and_then(|w| w.uplift_ed) {
+                        row.notes.push(format!(
+                            "vietor nadvihuje v podpore {name}: Fd = {} kN (γG,inf·G + γQ·W) – kotviť",
+                            f2(u)
+                        ));
+                    }
+                    // the girder carries the jack's wind, case by case
+                    if sup.kind == truss::SupportKind::Truss {
+                        if let Some(c) = wind_cont.as_ref().and_then(|c| c.get(k)) {
+                            if let Some(g) = trusses.iter_mut().find(|x| x.id == sup.id) {
+                                let t = (sup.at - g.a).dot(g.dir).clamp(0.0, g.len);
+                                g.wind.push((t, *c));
+                            }
+                        }
+                    }
                     match sup.kind {
                         truss::SupportKind::Wall | truss::SupportKind::Beam => {
                             add_to(&mut arriving, sup.id, down);
@@ -1991,6 +2300,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                         at: sup.at,
                         r: l,
                         down,
+                        wind,
                     });
                 }
                 if tin.supports.len() > 2 {
@@ -2006,10 +2316,15 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     out.trusses
         .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     if !out.trusses.is_empty() {
-        out.warnings.push(
-            "Väzníky: vietor (tlak/sanie wk) doplní sa z normy STN EN 1991-1-4 (cpe); kotvenie väzníkov posúdi výrobca."
-                .into(),
-        );
+        for why in &out.wind_missing {
+            out.warnings.push(format!("Väzníky: vietor nie je spočítaný – {why}."));
+        }
+        if !out.wind.is_empty() {
+            out.warnings.push(
+                "Väzníky: vietor zvislou zložkou qp(ze)·cpe,10 (STN EN 1991-1-4/NA, tab. 7.2/NA–7.5/NA; pod presahom tlak steny tab. 7.1); vnútorný tlak cpi sa neuvažuje (uzavretý podstrešný priestor), vodorovná zložka ide do stuženia. Kotvenie väzníkov posúdi výrobca."
+                    .into(),
+            );
+        }
     }
 
     // the columns' heads: where beams may rest
@@ -2477,9 +2792,14 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
                 &format!("r{k}"),
                 &format!("Reakcia {k} ({})", r.onto_name),
                 format!(
-                    "Gk {} | Sk {} kN",
+                    "Gk {} | Sk {} | Wk {} kN",
                     f2(r.r.g),
-                    r.r.s.map_or("doplní sa z normy".into(), f2)
+                    r.r.s.map_or("doplní sa z normy".into(), f2),
+                    r.wind.map_or("doplní sa z normy".into(), |w| format!(
+                        "+{} / {}",
+                        f2(w.push),
+                        f2(w.lift)
+                    ))
                 ),
             ));
         }
@@ -2929,6 +3249,93 @@ mod tests {
         // snow at a support by much; the worst is never below it
         assert!(d0 >= s0 - 1e-9, "{d0} {s0}");
         assert!(drifted.notes.iter().any(|n| n.contains("5.3.3")));
+    }
+
+    /// Made-up wind tables (not the norm's): every roof zone sucks
+    /// `roof` or, as its second case, presses `second`; the walls `wall`.
+    fn wind_tables(t: &mut Vec<ParamTable>, st: &mut Settings, roof: &str, second: &str, wall: &str) {
+        let alpha = |k: &str| k.trim_start_matches('a').replace('.', ",");
+        for tb in t.iter_mut() {
+            if !tb.id.starts_with("stat_wind_cpe") {
+                continue;
+            }
+            let walls = tb.id == wind::T_CPE_WALLS;
+            let cols = tb.columns.clone();
+            for r in tb.rows.iter_mut() {
+                let a = alpha(&r[0]);
+                for (i, c) in cols.iter().enumerate().skip(1) {
+                    r[i] = match c.as_str() {
+                        "alpha" => a.clone(),
+                        "text" => String::new(),
+                        _ if walls => wall.into(),
+                        c if c.ends_with('b') => second.into(),
+                        _ => roof.into(),
+                    };
+                }
+            }
+        }
+        t.extend(fireparams::parse(
+            "#table wind_zones\n#columns zone\tqb\tnote\nX\t0,5\t\n",
+        ));
+        for tb in t.iter_mut() {
+            if tb.id == T_WIND_TERRAIN {
+                *tb = fireparams::parse("#table stat_wind_terrain\n#columns key\tz0\tzmin\ttext\nII\t0,05\t2\t\n").remove(0);
+            }
+            if tb.id == T_WIND_BASIC {
+                *tb = fireparams::parse("#table stat_wind_basic\n#columns key\tvalue\ttext\ncdir\t1\t\ncseason\t1\t\nrho_air\t1,25\t\nco\t1\t\nz0_II\t0,05\t\nkl\t1\t\n").remove(0);
+            }
+            if tb.id == T_COMBINATION {
+                *tb = fireparams::parse("#table stat_combination\n#columns key\tvalue\ttext\ngamma_G_inf\t1\t\ngamma_Q\t1,5\t\n").remove(0);
+            }
+        }
+        st.wind_zone = "X".into();
+        st.terrain = "II".into();
+    }
+
+    #[test]
+    fn wind_lifts_and_presses_each_truss_support() {
+        let m = with_trusses(v05_house(false));
+        let (mut t, mut st) = roof_tables();
+        // without the zone: no wind, and the take-down says why
+        let td = take_down(&m, &st, &t);
+        assert!(td.trusses.iter().all(|tr| tr.reactions.iter().all(|r| r.wind.is_none())));
+        assert!(td.warnings.iter().any(|w| w.contains("veterná oblasť")));
+        wind_tables(&mut t, &mut st, "-1,0", "0,5", "0");
+        let td = take_down(&m, &st, &t);
+        assert_eq!(td.wind.len(), 1, "{:?}", td.warnings);
+        let w = &td.wind[0];
+        // ze = the ridge above ±0: qp by (4.8)
+        let top = w.ze;
+        assert!(top > 4.0 && top < 7.0, "{top}");
+        let expect = wind::qp(0.5, top, 0.05, 2.0, 0.05, 1.0, 1.0);
+        assert!((w.qp - expect).abs() < 1e-9);
+        let mid = td
+            .trusses
+            .iter()
+            .min_by(|a, b| middle(&m, a.id).total_cmp(&middle(&m, b.id)))
+            .unwrap();
+        // all the roof sucking at −1,0 lifts each support by about half
+        // of qp × the truss's plan area; pressing at 0,5 half of that
+        let half = w.qp * mid.area / 2.0;
+        for r in &mid.reactions {
+            let wr = r.wind.unwrap();
+            assert!((wr.lift + half).abs() < 0.05 * half, "{wr:?} {half}");
+            assert!((wr.push - 0.5 * half).abs() < 0.05 * half, "{wr:?} {half}");
+        }
+        // the light truss lifts off: anchor it
+        let g = mid.reactions[0].r.g;
+        if g < 1.5 * half {
+            assert!(mid.reactions[0].wind.unwrap().uplift_ed.is_some());
+            assert!(mid.notes.iter().any(|n| n.contains("kotviť")));
+        }
+        // the walls' pressure under the overhang lifts it more
+        let (mut t2, mut st2) = roof_tables();
+        wind_tables(&mut t2, &mut st2, "-1,0", "0,5", "0,8");
+        let td2 = take_down(&m, &st2, &t2);
+        let mid2 = td2.trusses.iter().find(|x| x.id == mid.id).unwrap();
+        assert!(
+            mid2.reactions[0].wind.unwrap().lift < mid.reactions[0].wind.unwrap().lift - 0.01
+        );
     }
 
     #[test]

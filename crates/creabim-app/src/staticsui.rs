@@ -86,6 +86,17 @@ impl CreaBimApp {
             // the load areas drawn in the open plan, or not
             "areas" => self.toggle_load_areas(None),
             "areas-on" => self.toggle_load_areas(Some(true)),
+            // "wind:2:III": the wind zone and terrain category set (for
+            // checking by eye), on the trusses' page
+            w if w.starts_with("wind:") => {
+                let mut it = w.split(':').skip(1);
+                let (zone, terrain) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                self.statics_action("statics", "trusses");
+                if let Some(st) = self.statics.as_mut() {
+                    st.s.wind_zone = zone.into();
+                    st.s.terrain = terrain.into();
+                }
+            }
             _ => {
                 // "page3": the window on that page (for checking by eye)
                 let Some(n) = arg
@@ -140,7 +151,7 @@ impl CreaBimApp {
             .doc
             .model()
             .project_info()
-            .map(|(_, p)| fireparams::effective(&p.fire_params))
+            .map(|(_, p)| statics::project_tables(&p.fire_params))
             .unwrap_or_else(|| fireparams::app_tables().to_vec());
         for t in statics::template() {
             if !tables.iter().any(|x| x.id == t.id) {
@@ -1070,8 +1081,14 @@ fn truss_page(
                     row.text(f2(r.r.g));
                     row.text(opt(r.r.q));
                     row.text(opt(r.r.s));
-                    row.cell(|ui| {
-                        ui.weak(t("from the norm"));
+                    row.cell(|ui| match r.wind {
+                        Some(w) => {
+                            ui.label(format!("+{} / {}", f2(w.push), f2(w.lift)))
+                                .on_hover_text(t("Wind: most pressing down / lifting, of all cases"));
+                        }
+                        None => {
+                            ui.weak(t("from the norm"));
+                        }
                     });
                     row.cell(|ui| match r.r.design(tables, "H", snow) {
                         Some(d) => {
