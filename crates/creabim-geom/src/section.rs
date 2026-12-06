@@ -1201,6 +1201,20 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     let mut hidden = v.hidden.hidden_set(model);
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
+    // a trade's plan marks the sections cut in it, its own, though its
+    // mode hides the section marks: those are the architect's (George
+    // 2026-12-06: VZT sections seen only in the VZT plan, as STA's are
+    // only in the STA plans); one hidden by itself stays hidden
+    if let (creabim_core::ViewKind::Plan { .. }, Some(trade), false) =
+        (&v.kind, v.trade, v.coordination)
+    {
+        hidden.retain(|id| {
+            v.hidden.elements.contains(id)
+                || !matches!(model.get(*id).map(|e| &e.kind),
+                    Some(ElementKind::View(s)) if s.trade == Some(trade)
+                        && matches!(s.kind, creabim_core::ViewKind::Section { .. }))
+        });
+    }
     // a site object chosen for this plan stays in it, whatever categories
     // the view hides (a site plan hiding the furniture); hidden by itself,
     // it goes

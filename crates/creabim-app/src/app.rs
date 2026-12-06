@@ -178,6 +178,8 @@ mod thermalui;
 mod typepreview;
 #[path = "typesui.rs"]
 mod typesui;
+#[path = "updateui.rs"]
+mod updateui;
 #[path = "valveboxui.rs"]
 mod valveboxui;
 #[path = "wallsui.rs"]
@@ -510,6 +512,8 @@ pub struct CreaBimApp {
     norm_tables: Option<normtablesui::NormTables>,
     /// Manage › Element library, while open.
     library: Option<libraryui::LibraryUi>,
+    /// CreaBIM › Check for updates, while its window is open.
+    update: Option<updateui::UpdateUi>,
     /// The storm water or fire main calculation shown.
     net_calc: Option<stormfireui::NetCalc>,
     /// The heat loss calculation shown, with what it was given.
@@ -834,6 +838,7 @@ impl CreaBimApp {
             memo: memo::Memo::default(),
             norm_tables: None,
             library: None,
+            update: None,
             sun_open: false,
             gpu: None,
             earthworks: None,
@@ -14736,6 +14741,11 @@ impl eframe::App for CreaBimApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _perf = Perf::new("frame");
         crate::files::remember_main_window(frame);
+        // started by an update: say from which version (and tell the
+        // version that closed that this one is up)
+        if let Some(said) = crate::update::on_start() {
+            self.status = said;
+        }
         if !self.maximized_once {
             // asked on every frame for 3 s from when the window shows: a
             // window that the system un-maximizes again is maximized again
@@ -15305,6 +15315,7 @@ impl eframe::App for CreaBimApp {
             cloud_load_window,
             help_window,
             report_window,
+            update_window,
             close_window,
             overwrite_window
         );
