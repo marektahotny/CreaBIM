@@ -14,10 +14,11 @@ use crate::{
     assembly, ElementId, ElementKind, LocationLine, Model, Op, Opening, Transaction, Wall, WallTop,
 };
 use glam::DVec2;
+use serde::{Deserialize, Serialize};
 
 /// The span across a wall of its core, `(exterior side, interior side)`,
 /// left of start → end positive. A wall without layers is all core.
-fn core_span(model: &Model, wall: &Wall) -> (f64, f64) {
+pub fn core_span(model: &Model, wall: &Wall) -> (f64, f64) {
     let t = wall.thickness / 2.0;
     let (lo, hi) = wall
         .assembly
@@ -57,6 +58,59 @@ pub fn offset_of(model: &Model, wall: &Wall, line: LocationLine) -> f64 {
         LocationLine::CoreExterior => core_span(model, wall).0,
         LocationLine::CoreInterior => core_span(model, wall).1,
         LocationLine::Boundary(k) => boundary_offset(model, wall, k as usize).unwrap_or(0.0),
+    }
+}
+
+/// What temporary dimensions measure a wall from, as PilonDesigner's
+/// reference planes: its faces, the faces of its load-bearing core (the
+/// default: plaster and insulation never count), the middle of the core,
+/// or its centreline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WallRef {
+    Face,
+    #[default]
+    CoreFace,
+    CoreCentre,
+    Centre,
+}
+
+impl WallRef {
+    pub const ALL: [WallRef; 4] = [
+        WallRef::Face,
+        WallRef::CoreFace,
+        WallRef::CoreCentre,
+        WallRef::Centre,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WallRef::Face => "Wall face",
+            WallRef::CoreFace => "Core face",
+            WallRef::CoreCentre => "Core centre",
+            WallRef::Centre => "Wall centre",
+        }
+    }
+}
+
+/// The lines `r` names across `wall`, as offsets from its centreline (left
+/// of start → end positive): two for faces, one for a middle.
+pub fn ref_offsets(model: &Model, wall: &Wall, r: WallRef) -> Vec<f64> {
+    let t = wall.thickness / 2.0;
+    match r {
+        WallRef::Face => vec![t, -t],
+        WallRef::CoreFace => {
+            let (a, b) = core_span(model, wall);
+            if (a - b).abs() < 1e-9 {
+                vec![a]
+            } else {
+                vec![a.max(b), a.min(b)]
+            }
+        }
+        WallRef::CoreCentre => {
+            let (a, b) = core_span(model, wall);
+            vec![(a + b) / 2.0]
+        }
+        WallRef::Centre => vec![0.0],
     }
 }
 
@@ -658,10 +712,192 @@ pub fn split_wall(model: &Model, id: ElementId, at: DVec2) -> Result<Transaction
     Ok(tx.replace(e.clone(), first))
 }
 
+/// Doors and windows are set from their storey's floor, not from their
+/// wall's base (George 2026-11-20): when `tx` sinks or raises a wall's
+/// base, its openings' sills (kept from the base) change the other way,
+/// so they stay where they were.
+pub fn keep_openings(model: &Model, tx: &crate::Transaction) -> crate::Transaction {
+    let mut out = crate::Transaction::new("Keep doors and windows");
+    let mut moved: Vec<(ElementId, f64)> = vec![];
+    let mut touched: Vec<ElementId> = vec![];
+    for op in &tx.ops {
+        if let crate::Op::Replace { before, after } = op {
+            touched.push(after.id);
+            if let (ElementKind::Wall(a), ElementKind::Wall(b)) = (&before.kind, &after.kind) {
+                let d = b.base_offset - a.base_offset;
+                if d.abs() > 1e-9 && a.level == b.level {
+                    moved.push((after.id, d));
+                }
+            }
+        }
+    }
+    if moved.is_empty() {
+        return out;
+    }
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        if touched.contains(&e.id) {
+            continue;
+        }
+        let Some((_, d)) = moved.iter().find(|(w, _)| *w == o.host) else {
+            continue;
+        };
+        let mut now = e.clone();
+        if let ElementKind::Opening(o) = &mut now.kind {
+            o.sill -= d;
+        }
+        out = out.replace(e.clone(), now);
+    }
+    out
+}
+
+/// Where a wall meets another straight wall of its level, and at what
+/// angle (George 2026-12-02: to see at once whether two walls are square).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallAngle {
+    /// The other wall.
+    pub other: ElementId,
+    /// Where the two centrelines cross.
+    pub at: DVec2,
+    /// Unit directions away from `at`: along this wall and along the other.
+    pub mine: DVec2,
+    pub theirs: DVec2,
+    /// The angle between `mine` and `theirs`, in degrees (0–180).
+    pub degrees: f64,
+}
+
+/// The angles at which the straight walls of `wall`'s level meet `wall`
+/// (straight, `id` left out): at a corner where both end, the angle
+/// between them; at a T, where one runs on past the other, the one not
+/// over 90°. Walls that cross, run parallel or don't reach are left out.
+/// A wall meets another when the centrelines cross within the thicker
+/// one's thickness of the ends, as [`crate::joins`] joins them.
+pub fn corner_angles(model: &Model, id: Option<ElementId>, wall: &Wall) -> Vec<WallAngle> {
+    let mut out = vec![];
+    if wall.is_arc() {
+        return out;
+    }
+    let len = wall.start.distance(wall.end);
+    if len < 1e-6 {
+        return out;
+    }
+    let d = wall.direction();
+    for e in model.iter() {
+        let ElementKind::Wall(o) = &e.kind else {
+            continue;
+        };
+        if Some(e.id) == id || o.level != wall.level || o.is_arc() {
+            continue;
+        }
+        let olen = o.start.distance(o.end);
+        if olen < 1e-6 {
+            continue;
+        }
+        let od = o.direction();
+        let cross = d.perp_dot(od);
+        // parallel within ~0,05°: no corner
+        if cross.abs() < 1e-3 {
+            continue;
+        }
+        // where the centrelines cross, along each from its start
+        let t = (o.start - wall.start).perp_dot(od) / cross;
+        let s = (o.start - wall.start).perp_dot(d) / cross;
+        let reach = wall.thickness.max(o.thickness);
+        if t < -reach || t > len + reach || s < -reach || s > olen + reach {
+            continue;
+        }
+        let at = wall.start + d * t;
+        // the ways each wall runs from the crossing: one at an end, two
+        // where it runs on through
+        let ways = |t: f64, len: f64, d: DVec2| -> Vec<DVec2> {
+            let (near_start, near_end) = (t <= reach, t >= len - reach);
+            match (near_start, near_end) {
+                (true, true) if t <= len / 2.0 => vec![d],
+                (true, true) => vec![-d],
+                (true, false) => vec![d],
+                (false, true) => vec![-d],
+                (false, false) => vec![d, -d],
+            }
+        };
+        let (mine, theirs) = (ways(t, len, d), ways(s, olen, od));
+        if mine.len() == 2 && theirs.len() == 2 {
+            continue; // they cross
+        }
+        let best = mine
+            .iter()
+            .flat_map(|m| theirs.iter().map(move |o| (*m, *o)))
+            .map(|(m, o)| (m, o, m.dot(o).clamp(-1.0, 1.0).acos().to_degrees()))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some((m, o, deg)) = best {
+            out.push(WallAngle {
+                other: e.id,
+                at,
+                mine: m,
+                theirs: o,
+                degrees: deg,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Document, Element, Level};
+
+    #[test]
+    fn corner_angles_read_corners_and_tees() {
+        let mut doc = Document::new();
+        let l0 = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = l0.id;
+        let mk = |a: DVec2, b: DVec2| Wall::new(level, a, b, 0.3, 3.0);
+        let me = mk(DVec2::ZERO, DVec2::new(5.0, 0.0));
+        // a corner at the start, half a degree off square
+        let tilt = 0.5f64.to_radians();
+        let up = DVec2::new(-tilt.sin(), tilt.cos()) * 4.0;
+        let corner = Element::new("A", ElementKind::Wall(mk(DVec2::ZERO, up)));
+        // a T into the middle, square, its end on the wall's face
+        let tee = Element::new(
+            "B",
+            ElementKind::Wall(mk(DVec2::new(2.0, 0.15), DVec2::new(2.0, 3.0))),
+        );
+        // one far off, and one crossing it
+        let far = Element::new(
+            "C",
+            ElementKind::Wall(mk(DVec2::new(20.0, 0.0), DVec2::new(20.0, 3.0))),
+        );
+        let through = Element::new(
+            "D",
+            ElementKind::Wall(mk(DVec2::new(4.0, -2.0), DVec2::new(4.0, 2.0))),
+        );
+        let (ca, tb) = (corner.id, tee.id);
+        doc.commit(
+            Transaction::new("setup")
+                .insert(l0)
+                .insert(corner)
+                .insert(tee)
+                .insert(far)
+                .insert(through),
+        )
+        .unwrap();
+        let mut got = corner_angles(doc.model(), None, &me);
+        got.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].other, ca);
+        assert!((got[0].degrees - 90.5).abs() < 1e-6, "{}", got[0].degrees);
+        assert_eq!(got[1].other, tb);
+        assert!((got[1].degrees - 90.0).abs() < 1e-6);
+        assert!(got[1].at.distance(DVec2::new(2.0, 0.0)) < 1e-9);
+    }
 
     fn setup() -> (Document, ElementId, ElementId, ElementId) {
         let mut doc = Document::new();
@@ -957,6 +1193,7 @@ mod widen_tests {
             .apply(&mut m)
             .unwrap();
         let o = Opening {
+            niche_depth: None,
             host,
             kind: OpeningKind::Door,
             offset,
@@ -967,6 +1204,17 @@ mod widen_tests {
             frame: Default::default(),
             flip_hand: false,
             flip_facing: false,
+            no_outer_sill: false,
+            no_inner_sill: false,
+            threshold: false,
+            threshold_material: None,
+            penetration: None,
+            setback: None,
+            reveal: None,
+            division: None,
+            door: None,
+            texts: None,
+            performance: None,
         };
         (m, host, o)
     }
@@ -1036,5 +1284,47 @@ mod widen_tests {
         assert!(opening_crosses_join(&m, ElementId::new(), &o).is_some());
         let (m, _, o) = wall_and_door(1.0);
         assert!(opening_crosses_join(&m, ElementId::new(), &o).is_none());
+    }
+}
+
+#[cfg(test)]
+mod sill_tests {
+    use crate::*;
+
+    /// George 2026-11-20: a window set 900 above the storey's floor stays
+    /// 900 above it when its wall's base is sunk 190 lower.
+    #[test]
+    fn a_window_stays_over_the_floor_when_its_wall_is_sunk() {
+        let mut doc = Document::from_model(sample::sample_house());
+        let win = doc
+            .model()
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Opening(o) if o.kind == OpeningKind::Window))
+            .unwrap()
+            .id;
+        let sill = |doc: &Document| match &doc.model().get(win).unwrap().kind {
+            ElementKind::Opening(o) => (o.sill_from_floor(doc.model()), o.host),
+            _ => unreachable!(),
+        };
+        let (_, wall) = sill(&doc);
+        let m = doc.model().clone();
+        doc.edit(win, "sill", |e| {
+            if let ElementKind::Opening(o) = &mut e.kind {
+                o.set_sill_from_floor(&m, 0.9);
+            }
+        })
+        .unwrap();
+        assert!((sill(&doc).0 - 0.9).abs() < 1e-9);
+        doc.edit(wall, "sink", |e| {
+            if let ElementKind::Wall(w) = &mut e.kind {
+                w.base_offset -= 0.19;
+                w.height += 0.19;
+            }
+        })
+        .unwrap();
+        assert!((sill(&doc).0 - 0.9).abs() < 1e-9, "{}", sill(&doc).0);
+        // one undo puts both back
+        doc.undo();
+        assert!((sill(&doc).0 - 0.9).abs() < 1e-9);
     }
 }

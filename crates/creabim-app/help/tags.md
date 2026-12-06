@@ -1,6 +1,6 @@
 # Tags
 
-A **tag** is a label that reads from the element it points at: a door's [mark](marks) (D01), a window's (W01), a wall's material and thickness, a roof's thickness and pitch, a column's profile, a beam's size, a piece of furniture's or a fixture's type mark (E01 for a socket type, L01 for a light). Change the element, and its tag changes.
+A **tag** is a label that reads from the element it points at: a door's [mark](marks) (D01), a window's (O-01), a wall's material and thickness, a roof's thickness and pitch, a column's profile, a beam's size, a piece of furniture's or a fixture's type mark (E01 for a socket type, L01 for a light). Change the element, and its tag changes.
 
 ## Tagging
 

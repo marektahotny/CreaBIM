@@ -32,6 +32,17 @@ pub enum ObjectCategory {
     Dining,
     Bedroom,
     Office,
+    /// WC pans, urinals, their flush valves and small hand basins.
+    Toilet,
+    /// Halls, corridors and entrances: wardrobes, shoe cabinets.
+    Hall,
+    /// Boiler, heat pump and other technical rooms.
+    Utility,
+    Laundry,
+    /// Storerooms and pantries.
+    Storage,
+    Garage,
+    Children,
     /// Sockets, switches, distribution boards and detectors.
     Electrical,
     /// Ceiling, wall and recessed lights.
@@ -46,24 +57,35 @@ pub enum ObjectCategory {
     Medical,
     /// Cars, people and other figures that give a drawing its scale.
     Entourage,
+    /// What stands on the plot where the networks come in: the water
+    /// meter shaft, inspection chambers, the meter pillars, soakaways.
+    Site,
     #[default]
     Other,
 }
 
 impl ObjectCategory {
-    pub const ALL: [ObjectCategory; 13] = [
+    pub const ALL: [ObjectCategory; 21] = [
         ObjectCategory::Bathroom,
         ObjectCategory::Kitchen,
         ObjectCategory::Living,
         ObjectCategory::Dining,
         ObjectCategory::Bedroom,
         ObjectCategory::Office,
+        ObjectCategory::Toilet,
+        ObjectCategory::Hall,
+        ObjectCategory::Utility,
+        ObjectCategory::Laundry,
+        ObjectCategory::Storage,
+        ObjectCategory::Garage,
+        ObjectCategory::Children,
         ObjectCategory::Electrical,
         ObjectCategory::Lighting,
         ObjectCategory::Plumbing,
         ObjectCategory::Hvac,
         ObjectCategory::Medical,
         ObjectCategory::Entourage,
+        ObjectCategory::Site,
         ObjectCategory::Other,
     ];
 
@@ -75,12 +97,20 @@ impl ObjectCategory {
             ObjectCategory::Dining => "Dining",
             ObjectCategory::Bedroom => "Bedroom",
             ObjectCategory::Office => "Office",
+            ObjectCategory::Toilet => "WC",
+            ObjectCategory::Hall => "Hall and corridor",
+            ObjectCategory::Utility => "Technical room",
+            ObjectCategory::Laundry => "Laundry",
+            ObjectCategory::Storage => "Storeroom",
+            ObjectCategory::Garage => "Garage",
+            ObjectCategory::Children => "Children's room",
             ObjectCategory::Electrical => "Electrical",
             ObjectCategory::Lighting => "Lighting",
             ObjectCategory::Plumbing => "Plumbing",
             ObjectCategory::Hvac => "Heating and ventilation",
             ObjectCategory::Medical => "Medical gases",
             ObjectCategory::Entourage => "Entourage",
+            ObjectCategory::Site => "Site and connections",
             ObjectCategory::Other => "Other",
         }
     }
@@ -95,6 +125,7 @@ impl ObjectCategory {
                 | ObjectCategory::Plumbing
                 | ObjectCategory::Hvac
                 | ObjectCategory::Medical
+                | ObjectCategory::Site
         )
     }
 
@@ -102,15 +133,23 @@ impl ObjectCategory {
     /// a light, F01 for a sofa (see [`crate::marks::object_marks`]).
     pub fn mark_prefix(self) -> &'static str {
         match self {
-            ObjectCategory::Bathroom => "S",
+            ObjectCategory::Bathroom | ObjectCategory::Toilet => "S",
             ObjectCategory::Kitchen => "K",
             ObjectCategory::Electrical => "E",
             ObjectCategory::Lighting => "L",
             ObjectCategory::Plumbing => "P",
             ObjectCategory::Hvac => "M",
             ObjectCategory::Medical => "G",
+            ObjectCategory::Site => "X",
             _ => "F",
         }
+    }
+
+    /// Whether the catalogue opened at this category lists `other` too:
+    /// a bathroom has its WC as well, so Bathroom (the sanitary fixtures)
+    /// shows the WC category's pans and urinals.
+    pub fn includes(self, other: ObjectCategory) -> bool {
+        self == other || (self == ObjectCategory::Bathroom && other == ObjectCategory::Toilet)
     }
 
     pub fn from_label(s: &str) -> ObjectCategory {
@@ -184,6 +223,25 @@ pub const IFC_CLASSES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "IfcAudioVisualAppliance",
+        "IfcAudioVisualApplianceType",
+        &[
+            "AMPLIFIER",
+            "CAMERA",
+            "DISPLAY",
+            "MICROPHONE",
+            "PLAYER",
+            "PROJECTOR",
+            "RECEIVER",
+            "SPEAKER",
+            "SWITCHER",
+            "TELEPHONE",
+            "TUNER",
+            "USERDEFINED",
+            "NOTDEFINED",
+        ],
+    ),
+    (
         "IfcSystemFurnitureElement",
         "IfcSystemFurnitureElementType",
         &[
@@ -231,6 +289,39 @@ pub const IFC_CLASSES: &[(&str, &str, &[&str])] = &[
             "POINTSOURCE",
             "DIRECTIONSOURCE",
             "SECURITYLIGHTING",
+            "USERDEFINED",
+            "NOTDEFINED",
+        ],
+    ),
+    (
+        "IfcDistributionChamberElement",
+        "IfcDistributionChamberElementType",
+        &[
+            "FORMEDDUCT",
+            "INSPECTIONCHAMBER",
+            "INSPECTIONPIT",
+            "MANHOLE",
+            "METERCHAMBER",
+            "SUMP",
+            "TRENCH",
+            "VALVECHAMBER",
+            "USERDEFINED",
+            "NOTDEFINED",
+        ],
+    ),
+    (
+        "IfcColumn",
+        "IfcColumnType",
+        &["COLUMN", "PILASTER", "USERDEFINED", "NOTDEFINED"],
+    ),
+    (
+        "IfcFlowMeter",
+        "IfcFlowMeterType",
+        &[
+            "ENERGYMETER",
+            "GASMETER",
+            "OILMETER",
+            "WATERMETER",
             "USERDEFINED",
             "NOTDEFINED",
         ],
@@ -523,6 +614,35 @@ pub enum SymbolItem {
     /// A closed outline.
     Loop(Vec<DVec2>),
     Line(DVec2, DVec2),
+    /// A closed outline thin in the colour of a utility network (its
+    /// code, "V" for water: [`crate::utility::NetKind::code`]), dashed
+    /// or solid: what lies in the ground, as a site plan draws it.
+    Net {
+        points: Vec<DVec2>,
+        code: String,
+        dashed: bool,
+    },
+    /// A short name by the symbol ("PS PRŠ").
+    Text {
+        at: DVec2,
+        text: String,
+    },
+}
+
+impl SymbolItem {
+    /// Its lines as segments, whatever it is (a text has none).
+    pub fn segments(&self) -> Vec<(DVec2, DVec2)> {
+        let closed = |p: &[DVec2]| {
+            (0..p.len())
+                .map(|i| (p[i], p[(i + 1) % p.len()]))
+                .collect::<Vec<_>>()
+        };
+        match self {
+            SymbolItem::Loop(p) | SymbolItem::Net { points: p, .. } => closed(p),
+            SymbolItem::Line(a, b) => vec![(*a, *b)],
+            SymbolItem::Text { .. } => vec![],
+        }
+    }
 }
 
 /// One piece of an object, of one material.
@@ -557,6 +677,98 @@ pub struct ObjectType {
     /// reuses this type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue: Option<String>,
+    /// What it takes from the electrical and gas installations, where
+    /// it differs from the usual for its kind ([`Supply::usual`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supply: Option<Supply>,
+}
+
+/// An appliance's connection to the electrical and gas installations:
+/// its rated power and voltage, and the heat input of its gas burners.
+/// The usual figures are the rated inputs of common appliances of the
+/// kind on the market (their makers' data plates), to be set to the
+/// chosen appliance's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Supply {
+    /// Rated electrical power input, W; none takes no electricity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_w: Option<f64>,
+    /// Fed at 400 V three-phase (3N), else 230 V single-phase.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub three_phase: bool,
+    /// Its own circuit from the board, not a socket circuit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_circuit: bool,
+    /// Rated heat input of its gas burners, kW; none burns no gas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gas_kw: Option<f64>,
+}
+
+impl Supply {
+    /// Electric at 230 V, `w` watts.
+    pub const fn single(w: f64, own_circuit: bool) -> Self {
+        Self {
+            power_w: Some(w),
+            three_phase: false,
+            own_circuit,
+            gas_kw: None,
+        }
+    }
+
+    /// The electric cooker: oven and four-zone ceramic hob at 400 V 3N.
+    pub const ELECTRIC_COOKER: Supply = Supply {
+        power_w: Some(10_000.0),
+        three_phase: true,
+        own_circuit: true,
+        gas_kw: None,
+    };
+
+    /// The gas cooker: a four-burner gas hob (the 8 kW the gas
+    /// installation takes for a cooker) over an electric oven at 230 V.
+    pub const GAS_COOKER: Supply = Supply {
+        power_w: Some(3_500.0),
+        three_phase: false,
+        own_circuit: true,
+        gas_kw: Some(8.0),
+    };
+
+    /// The usual supply of an appliance of `t`'s kind (by its IFC type),
+    /// none for what is not an appliance.
+    pub fn usual(t: &ObjectType) -> Option<Supply> {
+        let class = t.ifc.class.to_ascii_lowercase();
+        let kind = t.ifc.predefined.to_ascii_uppercase();
+        Some(match (class.as_str(), kind.as_str()) {
+            ("ifcelectricappliance", "FRIDGE_FREEZER" | "REFRIGERATOR" | "FREEZER") => {
+                Supply::single(150.0, false)
+            }
+            ("ifcelectricappliance", "ELECTRICCOOKER") => Supply::ELECTRIC_COOKER,
+            ("ifcelectricappliance", "WASHINGMACHINE") => Supply::single(2_200.0, true),
+            ("ifcelectricappliance", "DISHWASHER") => Supply::single(2_000.0, true),
+            ("ifcelectricappliance", "TUMBLEDRYER") => Supply::single(1_000.0, true),
+            ("ifcelectricappliance", "MICROWAVE") => Supply::single(1_200.0, false),
+            ("ifcelectricappliance", "KITCHENMACHINE") => Supply::single(300.0, false),
+            ("ifcaudiovisualappliance", "DISPLAY") => Supply::single(150.0, false),
+            _ => return None,
+        })
+    }
+
+    /// What `t` takes: its own figures, else the usual for its kind.
+    pub fn of(t: &ObjectType) -> Option<Supply> {
+        t.supply.or_else(|| Supply::usual(t))
+    }
+
+    /// Electric power as written: `2,2 kW / 230 V`, `10 kW / 400 V 3N`.
+    pub fn electric_text(&self) -> Option<String> {
+        let w = self.power_w?;
+        let kw = format!("{}", (w / 100.0).round() / 10.0).replace('.', ",");
+        let v = if self.three_phase {
+            "400 V 3N"
+        } else {
+            "230 V"
+        };
+        Some(format!("{kw} kW / {v}"))
+    }
 }
 
 impl ObjectType {
@@ -639,6 +851,38 @@ pub struct Object {
     /// towards +y.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: f64,
+    /// How far its mark in a trade's plan (WC, U, a device's circuit) was
+    /// dragged from where the drawing puts it, m.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<DVec2>,
+    /// Its own shape, where it was drawn out to a length of its own (a
+    /// built-in wardrobe, a kitchen island: see [`stretch`]); its type's
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Box<ObjectType>>,
+    /// A manifold's main route of the underfloor heating's connecting
+    /// pipes, drawn by hand along the corridor, in plan (George
+    /// 2026-11-28): the loops' supplies and returns run along it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route: Vec<DVec2>,
+    /// The plans a site object (a water meter shaft, a chamber, a meter
+    /// pillar, a soakaway…) is drawn in, chosen in its properties
+    /// (George 2026-11-29); none: the site plans and the plumbing
+    /// foundation plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawings: Option<Vec<ElementId>>,
+    /// A site object's network, where not its type's (a chamber on the
+    /// storm sewer): its colour (George 2026-11-29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<crate::utility::NetKind>,
+    /// A site object already there: drawn thin, a proposed one heavy
+    /// (George 2026-11-29).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
+    /// A site object whose abbreviation (VŠ, RŠ) was tagged in the site
+    /// plans once; a tag taken off stays off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_tagged: bool,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -652,6 +896,13 @@ impl Object {
             position,
             offset: 0.0,
             rotation,
+            mark: None,
+            own: None,
+            route: vec![],
+            drawings: None,
+            net: None,
+            existing: false,
+            site_tagged: false,
         }
     }
 
@@ -691,8 +942,109 @@ pub fn type_of_id(model: &Model, id: ElementId) -> Option<&ObjectType> {
     }
 }
 
-/// The object type of a placed object.
-pub fn type_of<'a>(model: &'a Model, e: &Element) -> Option<&'a ObjectType> {
+/// Is `t` a heat pump's indoor unit (from the catalogue's heat units).
+pub fn is_heat_pump_indoor(t: &ObjectType) -> bool {
+    t.catalogue
+        .as_deref()
+        .is_some_and(|c| c.contains("heat-tcvnut"))
+}
+
+/// The indoor heat pump units' types from before their symbol lost its
+/// cross and its name (George 2026-11-23), mended: their outline and
+/// connections only. None when there is none to mend.
+pub fn mend_heat_pump_symbols(model: &Model) -> Option<crate::Transaction> {
+    let mut tx = crate::Transaction::new("Heat pump symbol");
+    let mut any = false;
+    let strip = |t: &mut ObjectType| -> bool {
+        if !is_heat_pump_indoor(t) {
+            return false;
+        }
+        let n = t.symbol.len();
+        t.symbol.retain(|s| match s {
+            SymbolItem::Text { text, .. } => text != "T.Č. vnútorná",
+            // the cross: a line corner to corner
+            SymbolItem::Line(a, b) => (a.x - b.x).abs() < 1e-9 || (a.y - b.y).abs() < 1e-9,
+            _ => true,
+        });
+        t.symbol.len() != n
+    };
+    for e in model.iter() {
+        let mut after = e.clone();
+        let changed = match &mut after.kind {
+            ElementKind::ElementType(ElementType {
+                params: TypeParams::Object(t),
+                ..
+            }) => strip(t),
+            ElementKind::Object(Object { own: Some(t), .. }) => strip(t),
+            _ => false,
+        };
+        if changed {
+            tx = tx.replace(e.clone(), after);
+            any = true;
+        }
+    }
+    any.then_some(tx)
+}
+
+/// Heat pump units placed before they had their refrigerant outlet
+/// (George 2026-11-29: both units need one for the split set): the
+/// catalogue's stubs for the liquid and gas pipe added to their types.
+/// None when there is none to mend.
+pub fn mend_refrigerant_outlets(model: &Model) -> Option<crate::Transaction> {
+    let mut tx = crate::Transaction::new("Refrigerant outlet");
+    let mut any = false;
+    let mend = |t: &mut ObjectType| -> bool {
+        let Some((kind, size)) = t
+            .catalogue
+            .as_deref()
+            .and_then(crate::catalogue::heat::from_key)
+        else {
+            return false;
+        };
+        if !kind.is_heat_pump() || t.parts.iter().any(|p| p.name.starts_with("Connection CH ")) {
+            return false;
+        }
+        let stubs: Vec<ObjectPart> = crate::catalogue::heat::unit(kind, size)
+            .object
+            .parts
+            .into_iter()
+            .filter(|p| p.name.starts_with("Connection CH "))
+            .collect();
+        if stubs.is_empty() {
+            return false;
+        }
+        t.parts.extend(stubs);
+        true
+    };
+    for e in model.iter() {
+        let mut after = e.clone();
+        let changed = match &mut after.kind {
+            ElementKind::ElementType(ElementType {
+                params: TypeParams::Object(t),
+                ..
+            }) => mend(t),
+            ElementKind::Object(Object { own: Some(t), .. }) => mend(t),
+            _ => false,
+        };
+        if changed {
+            tx = tx.replace(e.clone(), after);
+            any = true;
+        }
+    }
+    any.then_some(tx)
+}
+
+/// The object type of a placed object: its own shape where it was drawn
+/// out to a length of its own.
+pub fn type_of<'a>(model: &'a Model, e: &'a Element) -> Option<&'a ObjectType> {
+    if let ElementKind::Object(Object { own: Some(t), .. }) = &e.kind {
+        return Some(t);
+    }
+    base_type_of(model, e)
+}
+
+/// The object type a placed object is of, never its own shape.
+pub fn base_type_of<'a>(model: &'a Model, e: &Element) -> Option<&'a ObjectType> {
     match crate::types::type_of(model, e)? {
         (
             _,
@@ -864,9 +1216,105 @@ pub struct CatalogueObject {
     /// Each part's material, by name, in part order.
     #[serde(default)]
     pub materials: Vec<Option<(String, Material)>>,
+    /// Where its shape and data come from (the maker's catalogue or data
+    /// sheet): an object of the element library must name it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
+/// The most parts, vertices and the farthest point (m from its origin)
+/// an object read from the element library may have.
+pub const LIBRARY_MAX_PARTS: usize = 2_000;
+pub const LIBRARY_MAX_VERTICES: usize = 1_000_000;
+pub const LIBRARY_MAX_REACH: f64 = 100.0;
+
 impl CatalogueObject {
+    /// Whether an object read from the element library is whole and
+    /// sound: a key, a name, the source of its data, sound parts within
+    /// reach, real numbers throughout.
+    pub fn check_library(&self) -> Result<(), String> {
+        if self.key.trim().is_empty() {
+            return Err("the object has no key (\"key\")".into());
+        }
+        if self.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        if self.source.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"source\" (the maker's catalogue or data sheet)"
+                    .into(),
+            );
+        }
+        let t = &self.object;
+        if t.parts.len() > LIBRARY_MAX_PARTS {
+            return Err(format!(
+                "the object has more than {LIBRARY_MAX_PARTS} parts"
+            ));
+        }
+        let n: usize = t.parts.iter().map(|p| p.mesh.vertices.len()).sum();
+        if n > LIBRARY_MAX_VERTICES {
+            return Err(format!(
+                "the object has more than {LIBRARY_MAX_VERTICES} vertices"
+            ));
+        }
+        t.validate()?;
+        let far = t
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.vertices.iter())
+            .any(|v| v.abs().max_element() > LIBRARY_MAX_REACH);
+        if far {
+            return Err(format!(
+                "a point of the object lies more than {LIBRARY_MAX_REACH} m from its origin"
+            ));
+        }
+        if !t.offset.is_finite() || t.offset.abs() > LIBRARY_MAX_REACH {
+            return Err(format!(
+                "the value offset = {} is outside the range",
+                t.offset
+            ));
+        }
+        if let Some(s) = t.supply {
+            for v in [s.power_w, s.gas_kw].into_iter().flatten() {
+                if !v.is_finite() || !(0.0..=1e7).contains(&v) {
+                    return Err(format!("the supply value {v} is outside the range"));
+                }
+            }
+        }
+        if self.materials.len() > t.parts.len() {
+            return Err("more materials than parts".into());
+        }
+        Ok(())
+    }
+
+    /// The names of its connection parts (`Connection <code> DN<n>`), by
+    /// which the calculations join it to pipes.
+    pub fn connection_names(&self) -> Vec<&str> {
+        let mut v: Vec<&str> = self
+            .object
+            .parts
+            .iter()
+            .map(|p| p.name.as_str())
+            .filter(|n| n.starts_with("Connection"))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether this object may stand in place of the built-in `b`: what
+    /// it is (category, IFC class and type, mount) and its connections
+    /// stay, so the calculations take it as they took `b`.
+    pub fn keeps(&self, b: &CatalogueObject) -> Result<(), String> {
+        let t = &self.object;
+        if t.category != b.object.category || t.ifc != b.object.ifc || t.mount != b.object.mount {
+            return Err("the category, IFC class or mount differs from the built-in object".into());
+        }
+        if self.connection_names() != b.connection_names() {
+            return Err("the connections differ from the built-in object".into());
+        }
+        Ok(())
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("catalogue objects serialize")
     }
@@ -958,6 +1406,7 @@ pub fn from_type(model: &Model, type_id: ElementId, key: &str) -> Option<Catalog
         p.material = None;
     }
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name: e.name.clone(),
         description: description.clone(),
@@ -1013,6 +1462,7 @@ pub fn from_meshes(
         .map(|c| IfcKind::new(&c, "NOTDEFINED").normalized())
         .unwrap_or_default();
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name: name.to_string(),
         description: String::new(),
@@ -1024,6 +1474,7 @@ pub fn from_meshes(
             parts,
             symbol: vec![],
             catalogue: Some(key.to_string()),
+            supply: None,
         },
         materials,
     })
@@ -1218,6 +1669,44 @@ pub fn place(
     (tx.insert(e), id)
 }
 
+/// The lengths a placed object can be drawn out to, m, when it is one
+/// that stretches (see [`crate::catalogue::stretch`]).
+pub fn stretch_range(model: &Model, e: &Element) -> Option<(f64, f64)> {
+    let key = base_type_of(model, e)?.catalogue.as_deref()?;
+    let s = crate::catalogue::stretch::stretch_of(key)?;
+    Some((s.min, s.max))
+}
+
+/// The object `e` drawn out to `len` (within its range), its parts in its
+/// type's materials; the end on the left (its −x, `keep_left`) or the
+/// right stays where it is. None for one that doesn't stretch.
+pub fn stretch(model: &Model, e: &Element, len: f64, keep_left: bool) -> Option<Element> {
+    let base = base_type_of(model, e)?;
+    let s = crate::catalogue::stretch::stretch_of(base.catalogue.as_deref()?)?;
+    let len = len.clamp(s.min, s.max);
+    let now = type_of(model, e)?.size().x;
+    let mut t = (s.make)(len).object;
+    for p in &mut t.parts {
+        p.material = base
+            .parts
+            .iter()
+            .find(|b| b.name == p.name)
+            .and_then(|b| b.material);
+    }
+    t.catalogue = base.catalogue.clone();
+    t.supply = base.supply;
+    let mut out = e.clone();
+    let ElementKind::Object(o) = &mut out.kind else {
+        return None;
+    };
+    let along = o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO);
+    let half = (len - now) / 2.0;
+    o.position += along * if keep_left { half } else { -half };
+    let same = (base.size().x - len).abs() < 1e-6;
+    o.own = (!same).then(|| Box::new(t));
+    Some(out)
+}
+
 /// A new object of type `type_id`, at no height (the caller sets the
 /// type's own [`ObjectType::offset`]).
 pub fn instance(
@@ -1292,6 +1781,34 @@ mod tests {
     }
 
     #[test]
+    fn heat_pump_units_placed_before_get_their_refrigerant_outlet() {
+        use crate::catalogue::heat::{unit, HeatKind};
+        use crate::fixture::{connectors, ConnKind};
+        let mut doc = Document::from_model(crate::sample::sample_house());
+        let l = level(doc.model());
+        // an outdoor unit as older versions placed it: no refrigerant stub
+        let mut old = unit(HeatKind::HpOutdoorMidea, 6);
+        old.object
+            .parts
+            .retain(|p| !p.name.starts_with("Connection CH "));
+        let (tx, id) = place(doc.model(), &old, l, DVec2::new(1.0, 1.0), 0.0);
+        doc.commit(tx).unwrap();
+        let has = |m: &Model| {
+            connectors(m, m.get(id).unwrap())
+                .iter()
+                .any(|c| c.kind == ConnKind::CH)
+        };
+        assert!(!has(doc.model()));
+        let tx = mend_refrigerant_outlets(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert!(has(doc.model()));
+        let c = connectors(doc.model(), doc.model().get(id).unwrap());
+        assert_eq!(c.iter().find(|c| c.kind == ConnKind::CH).unwrap().dn, 6.0);
+        // once
+        assert!(mend_refrigerant_outlets(doc.model()).is_none());
+    }
+
+    #[test]
     fn an_object_near_a_wall_turns_its_back_to_it() {
         let m = crate::sample::sample_house();
         let l = level(&m);
@@ -1330,6 +1847,7 @@ mod tests {
             parts,
             symbol: vec![],
             catalogue: None,
+            supply: None,
         };
         let (lo, hi) = t.bounds();
         assert!((lo - DVec3::new(-1.0, -1.0, 0.0)).length() < 1e-9, "{lo}");
@@ -1427,5 +1945,71 @@ mod tests {
             ObjectCategory::from_label("Heating and ventilation"),
             ObjectCategory::Hvac
         );
+    }
+
+    /// The kitchen's and laundry's appliances carry their electricity,
+    /// the cooker its gas when it is a gas one; a type's own figures win.
+    #[test]
+    fn appliances_take_their_power_and_a_gas_cooker_its_gas() {
+        let t = |k: &str| {
+            crate::catalogue::starter(&format!("starter/{k}"))
+                .unwrap()
+                .object
+        };
+        let fridge = Supply::of(&t("fridge-freezer")).unwrap();
+        assert_eq!(fridge.power_w, Some(150.0));
+        assert!(!fridge.three_phase && !fridge.own_circuit);
+        let mut cooker = t("cooker-600");
+        assert_eq!(Supply::of(&cooker), Some(Supply::ELECTRIC_COOKER));
+        assert_eq!(
+            Supply::ELECTRIC_COOKER.electric_text().unwrap(),
+            "10 kW / 400 V 3N"
+        );
+        for k in ["pd-pracka", "dishwasher-600", "dryer-600"] {
+            let s = Supply::of(&t(k)).unwrap();
+            assert!(s.own_circuit && s.power_w.is_some(), "{k}");
+        }
+        assert!(Supply::of(&t("sofa-3")).is_none());
+        // the tall cabinet's built-in Bosch BFL524MS0 (1270 W) on a socket circuit; the
+        // pantry takes nothing
+        let mw = Supply::of(&t("tall-cabinet-microwave-600")).unwrap();
+        assert_eq!(mw.power_w, Some(1_270.0));
+        assert!(!mw.own_circuit && !mw.three_phase);
+        assert!(Supply::of(&t("tall-pantry-600")).is_none());
+        let size = t("tall-pantry-600").size();
+        assert!((size.x - 0.6).abs() < 1e-9 && (size.z - 2.08).abs() < 1e-9);
+        assert!((size.y - 0.621).abs() < 1e-9);
+        // a gas cooker: its gas tap behind it
+        let mut m = crate::starter::starter_house();
+        let level = m.levels().next().unwrap().0.id;
+        cooker.supply = None;
+        let c = crate::catalogue::starter("starter/cooker-600").unwrap();
+        let (tx, id) = place(&m, &c, level, DVec2::new(1.0, 1.0), 0.0);
+        tx.apply(&mut m).unwrap();
+        let (ty, _) = crate::types::type_of(&m, m.get(id).unwrap()).unwrap();
+        let before = ty.clone();
+        let mut after = before.clone();
+        if let ElementKind::ElementType(t) = &mut after.kind {
+            if let crate::TypeParams::Object(o) = &mut t.params {
+                o.supply = Some(Supply::GAS_COOKER);
+            }
+        }
+        crate::Transaction::new("gas")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        let conns = crate::fixture::connectors(&m, m.get(id).unwrap());
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].kind, crate::fixture::ConnKind::P);
+        // the dishwasher in its cabinet: water and waste
+        let kinds: Vec<_> = crate::fixture::local_connectors(
+            crate::fixture::family_of_type(&t("dishwasher-600")).unwrap(),
+            None,
+        )
+        .into_iter()
+        .map(|c| c.kind)
+        .collect();
+        assert!(kinds.contains(&crate::fixture::ConnKind::SV));
+        assert!(kinds.contains(&crate::fixture::ConnKind::K));
     }
 }

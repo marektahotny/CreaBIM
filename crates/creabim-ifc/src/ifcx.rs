@@ -801,7 +801,9 @@ pub fn import_ifcx(json: &str) -> Result<ImportResult, ImportError> {
             _ => &mut shafts,
         };
         list.push(Element {
+            locked: false,
             mark: None,
+            reno: None,
             id,
             name,
             kind,
@@ -860,7 +862,9 @@ impl Builder {
         let id = self.id(path);
         let element = match ours {
             Some((name, kind @ ElementKind::Material(_))) => Element {
+                locked: false,
                 mark: None,
+                reno: None,
                 id,
                 name,
                 kind,
@@ -885,7 +889,9 @@ impl Builder {
                     })
                     .unwrap_or([0.75; 3]);
                 Element {
+                    locked: false,
                     mark: None,
+                    reno: None,
                     source: None,
                     id,
                     kind: ElementKind::Material(creabim_core::library::imported(
@@ -938,7 +944,9 @@ impl Builder {
                 ),
             };
             self.levels.push(Element {
+                locked: false,
                 mark: None,
+                reno: None,
                 source: None,
                 id,
                 name,
@@ -1000,7 +1008,9 @@ impl Builder {
             if let Some((name, kind)) = creabim_element(&o.attributes) {
                 let id = self.id(&o.path.clone());
                 let e = Element {
+                    locked: false,
                     mark: None,
+                    reno: None,
                     id,
                     name,
                     kind,
@@ -1068,7 +1078,9 @@ impl Builder {
                         r.height = Some(p.z1 - elev).filter(|h| *h > 0.1);
                         let id = self.id(&o.path.clone());
                         self.main.push(Element {
+                            locked: false,
                             mark: None,
+                            reno: None,
                             source: None,
                             id,
                             name,
@@ -1099,7 +1111,9 @@ impl Builder {
                         },
                     );
                     self.main.push(Element {
+                        locked: false,
                         mark: None,
+                        reno: None,
                         source: None,
                         id,
                         name,
@@ -1120,6 +1134,11 @@ impl Builder {
                             curtain: None,
                             layer_ends: vec![],
                             bulge: 0.0,
+                            bearing: None,
+                            fire_partial: false,
+                            fire_partial_off: false,
+                            no_fire_barriers: false,
+                            plinth_steps: Vec::new(),
                         }),
                         of_type: None,
                     });
@@ -1132,12 +1151,16 @@ impl Builder {
                     if let Some(&(_, level)) = top {
                         let id = self.id(&o.path.clone());
                         self.main.push(Element {
+                            locked: false,
                             mark: None,
+                            reno: None,
                             source: None,
                             id,
                             name,
                             kind: ElementKind::Slab(Slab {
                                 layer_edges: vec![],
+                                reinforcement: None,
+                                kind: None,
                                 level,
                                 boundary: p.footprint,
                                 thickness: p.z1 - p.z0,
@@ -1170,11 +1193,14 @@ impl Builder {
                         OpeningKind::Window
                     };
                     self.openings.push(Element {
+                        locked: false,
                         mark: None,
+                        reno: None,
                         source: None,
                         id,
                         name,
                         kind: ElementKind::Opening(Opening {
+                            niche_depth: None,
                             host: wall.id,
                             kind,
                             offset: offset.max(0.0),
@@ -1185,6 +1211,17 @@ impl Builder {
                             frame: Default::default(),
                             flip_hand: false,
                             flip_facing: false,
+                            no_outer_sill: false,
+                            no_inner_sill: false,
+                            threshold: false,
+                            threshold_material: None,
+                            penetration: None,
+                            setback: None,
+                            reveal: None,
+                            division: None,
+                            door: None,
+                            texts: None,
+                            performance: None,
                         }),
                         of_type: None,
                     });
@@ -1202,7 +1239,9 @@ impl Builder {
             }
             let id = self.id(&o.path.clone());
             self.main.push(Element {
+                locked: false,
                 mark: None,
+                reno: None,
                 source: None,
                 id,
                 name,

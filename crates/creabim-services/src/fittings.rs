@@ -7,7 +7,7 @@
 //! pipe that is bent rather than fitted takes no elbow.
 
 use crate::pipe_types::{self, Fitting as CatalogueFitting, Medium, PipeType};
-use creabim_core::mep::Pipe;
+use creabim_core::mep::{Pipe, SystemKind};
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec3;
 use std::collections::BTreeMap;
@@ -112,11 +112,13 @@ fn nodes(model: &Model) -> BTreeMap<[i64; 3], (DVec3, Vec<End<'_>>)> {
     let mut pipes: Vec<(ElementId, &Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) => Some((e.id, p)),
+            // the underfloor heating's are in its own bill
+            ElementKind::Pipe(p) if !creabim_core::mep::is_ufh(e) => Some((e.id, p)),
             _ => None,
         })
         .collect();
     pipes.sort_by_key(|(id, _)| *id);
+    let pipes_all = pipes.clone();
     for (id, pipe) in pipes {
         let (a, b) = ends(model, pipe);
         let len = a.distance(b);
@@ -133,6 +135,33 @@ fn nodes(model: &Model) -> BTreeMap<[i64; 3], (DVec3, Vec<End<'_>>)> {
                     dir: (far - node) / len,
                     len,
                 });
+        }
+    }
+    // a pipe running on through a node, not split there (a branch joined
+    // to its middle): both its arms meet the branch
+    for (id, pipe) in &pipes_all {
+        let (a, b) = ends(model, pipe);
+        let len = a.distance(b);
+        if len < 0.02 {
+            continue;
+        }
+        let dir = (b - a) / len;
+        for (node, list) in at.values_mut() {
+            if list.iter().any(|x| x.id == *id) {
+                continue;
+            }
+            let s = (*node - a).dot(dir);
+            if s < 0.01 || s > len - 0.01 || (a + dir * s).distance(*node) > 0.003 {
+                continue;
+            }
+            for (d, l) in [(dir, len - s), (-dir, s)] {
+                list.push(End {
+                    id: *id,
+                    pipe,
+                    dir: d,
+                    len: l,
+                });
+            }
         }
     }
     at
@@ -250,6 +279,51 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                                 .then(|| item(ty, "PeSteelBend", o2, None, None))
                                 .flatten()
                         });
+                    // PE in the ground to multilayer in the house: a
+                    // compression adaptor with a female thread on the PE
+                    // and the maker's press adaptor with the same male
+                    // thread on the multilayer pipe
+                    let pe_ml = |a: Option<&'static PipeType>,
+                                 oa: f64,
+                                 b: Option<&'static PipeType>,
+                                 ob: f64| {
+                        let f = item(a, "PeThreadF", oa, None, None)?;
+                        let th = f.thread.as_deref()?;
+                        let mut ms = b?
+                            .fittings
+                            .iter()
+                            .filter(|g| g.kind == "PressMale" && g.thread.as_deref() == Some(th));
+                        // the press end the pipe's size, else the nearest
+                        let first = ms.next()?;
+                        let g = ms.fold(first, |x, y| {
+                            if (y.d1 - ob).abs() < (x.d1 - ob).abs() {
+                                y
+                            } else {
+                                x
+                            }
+                        });
+                        Some((f, g))
+                    };
+                    let two = pe_ml(tx, o1, ty, o2).or_else(|| pe_ml(ty, o2, tx, o1));
+                    if let Some((f, g)) = two {
+                        let label = format!(
+                            "{} d{}×Rp {} + {} {}×R {}",
+                            f.name,
+                            sk(f.d1),
+                            f.thread.as_deref().unwrap_or(""),
+                            g.name,
+                            sk(g.d1),
+                            g.thread.as_deref().unwrap_or("")
+                        );
+                        let code = format!("{} + {}", f.code, g.code);
+                        push(
+                            FittingKind::Transition,
+                            (dev > 5.0).then_some(dev.round()),
+                            label,
+                            Some(code.as_str()),
+                        );
+                        continue;
+                    }
                     let label = match it {
                         Some(it) => format!(
                             "{} d{}{}",
@@ -287,6 +361,33 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                         label,
                         it.map(|i| i.code.as_str()),
                     );
+                    // a drain that turns where it changes size: a reducer
+                    // in the larger pipe's socket and an elbow of the
+                    // smaller size (drainage makes no reducing elbow)
+                    if drain && dev > 5.0 {
+                        let angle = STD_ANGLES
+                            .iter()
+                            .copied()
+                            .find(|a| (a - dev).abs() < 3.0)
+                            .unwrap_or(dev.round());
+                        let angle = if angle == 90.0 { 87.0 } else { angle };
+                        let small = if x.pipe.outer_mm < y.pipe.outer_mm {
+                            x.pipe
+                        } else {
+                            y.pipe
+                        };
+                        let it = item(t, "Elbow", d[1], None, Some(angle));
+                        let label = match it {
+                            Some(it) => format!("{} d{}", it.name, sk(d[1])),
+                            None => format!("Koleno {}° {material} {}", sk(angle), size(small)),
+                        };
+                        push(
+                            FittingKind::Elbow,
+                            Some(angle),
+                            label,
+                            it.map(|i| i.code.as_str()),
+                        );
+                    }
                 } else if dev > 5.0 && bend(x.pipe, y.pipe, x.len, y.len, th).is_none() {
                     let angle = STD_ANGLES
                         .iter()
@@ -314,19 +415,36 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 // the branch is the pipe off the straightest pair; its
                 // angle is to the nearer way of the run
                 let c = |i: usize, j: usize| list[i].dir.dot(list[j].dir);
-                let pairs = [(0, 1, 2), (0, 2, 1), (1, 2, 0)];
-                let (ri, rj, bi) =
-                    pairs.into_iter().fold(
-                        pairs[0],
-                        |b, x| if c(x.0, x.1) < c(b.0, b.1) { x } else { b },
+                let (ri, rj, bi) = run_of(&list);
+                // the run going on smaller through the tee: a reducer
+                // behind it, as the drawing marks it
+                let (o1, o2) = (list[ri].pipe.outer_mm, list[rj].pipe.outer_mm);
+                if (o1 - o2).abs() > 0.1
+                    && list[ri].pipe.pipe_type == list[rj].pipe.pipe_type
+                    && list[ri].pipe.system == list[rj].pipe.system
+                {
+                    let (big, small) = (o1.max(o2), o1.min(o2));
+                    let it = item(t, "Reducer", big, Some(small), None);
+                    let label = match it {
+                        Some(it) => format!("{} d{}/{}", it.name, sk(big), sk(small)),
+                        None => format!("Redukcia {material} {}/{}", sk(big), sk(small)),
+                    };
+                    push(
+                        FittingKind::Reducer,
+                        None,
+                        label,
+                        it.map(|i| i.code.as_str()),
                     );
+                }
                 let br = [ri, rj]
                     .into_iter()
                     .map(|r| c(bi, r).clamp(-1.0, 1.0).acos().to_degrees())
                     .fold(f64::MAX, f64::min);
                 let od = if br < 60.0 { 45.0 } else { 87.0 };
-                let it = item(t, "Tee", d[0], Some(d[2]), None)
-                    .or_else(|| item(t, "Tee", d[0], Some(d[0]), None));
+                // a drain's branch by its angle too: 45° or square
+                let at = drain.then_some(od);
+                let it = item(t, "Tee", d[0], Some(d[2]), at)
+                    .or_else(|| item(t, "Tee", d[0], Some(d[0]), at));
                 let kind = if drain {
                     FittingKind::Branch
                 } else {
@@ -401,6 +519,62 @@ pub fn summary(fittings: &[Fitting]) -> Vec<Line> {
     m.into_values().collect()
 }
 
+/// A line of the insulation schedule: one thickness on one size of pipe
+/// in one system (PilonDesigner's `pipeSchedule` insul rows).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InsulationLine {
+    pub system: String,
+    /// The pipe's outside diameter (the insulation's inside), mm.
+    pub outer_mm: f64,
+    pub mm: f64,
+    /// Heat insulation, else against condensation.
+    pub heat: bool,
+    /// Metres of pipe it goes on.
+    pub length: f64,
+    /// With `waste_pct` more for offcuts.
+    pub gross: f64,
+    pub pipes: Vec<ElementId>,
+}
+
+/// The insulation the pipes drawn need, by system, size and thickness:
+/// what was typed on each, else what its system wants
+/// ([`Pipe::insulation`]); `waste_pct` is added for offcuts.
+pub fn insulation(model: &Model, waste_pct: f64) -> Vec<InsulationLine> {
+    let mut m: BTreeMap<(String, i64, i64), InsulationLine> = BTreeMap::new();
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        let mm = p.insulation();
+        if mm <= 0.0 || p.height_mm.is_some() {
+            continue;
+        }
+        let heat = creabim_core::mep::insulation_purpose(p.kind()) == "heat";
+        let l = m
+            .entry((
+                p.system.clone(),
+                (p.outer_mm * 10.0).round() as i64,
+                (mm * 10.0).round() as i64,
+            ))
+            .or_insert_with(|| InsulationLine {
+                system: p.system.clone(),
+                outer_mm: p.outer_mm,
+                mm,
+                heat,
+                length: 0.0,
+                gross: 0.0,
+                pipes: vec![],
+            });
+        l.length += p.length();
+        l.pipes.push(e.id);
+    }
+    let mut out: Vec<InsulationLine> = m.into_values().collect();
+    for l in &mut out {
+        l.gross = l.length * (1.0 + waste_pct / 100.0);
+    }
+    out
+}
+
 /// A smaller pipe joined to a larger one at a node: it narrows there (a
 /// reducer, a reducing tee or cross).
 #[derive(Clone, Debug, PartialEq)]
@@ -412,8 +586,16 @@ pub struct Reduction {
     /// Outside diameters of the larger and of the smaller pipe, mm.
     pub d_big: f64,
     pub d_small: f64,
-    /// The smaller pipe's length, m.
+    /// The length of the pipe it is marked on, m.
     pub len: f64,
+    /// At a tee or a branch (three pipes or more): the mark goes after
+    /// it, a little way along the smaller pipe (George 2026-12-02).
+    pub tee: bool,
+    /// Unit vector from the node into the widest pipe there, and that
+    /// pipe's length, m: where a plan marks it when the smaller pipe
+    /// rises or drops there (seen end on).
+    pub big_dir: DVec3,
+    pub big_len: f64,
 }
 
 /// The reductions at a pipe's ends (start, end): the largest pipe of its
@@ -451,6 +633,55 @@ pub fn reductions_of(model: &Model, p: &Pipe) -> [Option<f64>; 2] {
     })
 }
 
+/// Does a drawing mark where this system's pipes change size with a
+/// solid triangle: water, gas and heating (George 2026-12-02), not
+/// drains, ducts, flues or refrigerant.
+pub fn marks_reducers(k: SystemKind) -> bool {
+    use SystemKind as K;
+    matches!(
+        k,
+        K::ColdWater
+            | K::HotWater
+            | K::Circulation
+            | K::FireWater
+            | K::Gas
+            | K::MedGas
+            | K::HeatingSupply
+            | K::HeatingReturn
+            | K::CoolingSupply
+            | K::CoolingReturn
+    )
+}
+
+/// Of a node's three pipe ends, the two running straightest on (the run)
+/// and the third (the branch).
+fn run_of(list: &[End]) -> (usize, usize, usize) {
+    let c = |i: usize, j: usize| list[i].dir.dot(list[j].dir);
+    let pairs = [(0, 1, 2), (0, 2, 1), (1, 2, 0)];
+    pairs.into_iter().fold(
+        pairs[0],
+        |b, x| if c(x.0, x.1) < c(b.0, b.1) { x } else { b },
+    )
+}
+
+/// Where a pipe goes on smaller: at every node of water, gas or heating
+/// pipes, each pipe of its system narrower than the widest there — a
+/// reducer, the run through a tee going on smaller, a smaller branch off
+/// a tee, a larger pipe teed into a smaller run (George 2026-12-02: the
+/// branch to the washing machine and the 32 teed into the 26 must be
+/// marked too). A scheme draws each as a solid triangle on the line, its
+/// base on the larger pipe and its point into the smaller (STN EN ISO
+/// 6412).
+pub fn run_reductions(model: &Model) -> Vec<Reduction> {
+    reductions(model)
+        .into_iter()
+        .filter(|r| match model.get(r.pipe).map(|e| &e.kind) {
+            Some(ElementKind::Pipe(p)) => marks_reducers(p.kind()),
+            _ => false,
+        })
+        .collect()
+}
+
 /// The reductions of the whole model.
 pub fn reductions(model: &Model) -> Vec<Reduction> {
     let mut out = vec![];
@@ -479,6 +710,9 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
                 d_big: big.pipe.outer_mm,
                 d_small: x.pipe.outer_mm,
                 len: x.len,
+                tee: list.len() > 2,
+                big_dir: big.dir,
+                big_len: big.len,
             });
         }
     }
@@ -520,11 +754,60 @@ mod tests {
                     inner_mm: s.inner_mm,
                     height_mm: None,
                     insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
                 }),
             ));
         }
         tx.apply(&mut m).unwrap();
         m
+    }
+
+    #[test]
+    fn every_pipe_going_on_smaller_is_marked_runs_and_branches() {
+        // HERZ 32 on as 25: a reducer, its triangle pointing into the 25
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "HERZ", 25.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+        ]);
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 1);
+        assert!((r[0].dir.x - 1.0).abs() < 1e-9 && r[0].d_small < r[0].d_big);
+        // a tee: 32 in, 25 on, 16 off to the side: both smaller pipes
+        // marked, the run's reducer counted
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "HERZ", 25.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+            ("SV", "HERZ", 16.0, [2.0, 0.0, 0.3], [2.0, 2.0, 0.3]),
+        ]);
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 2);
+        assert!(r.iter().any(|r| (r.dir.x - 1.0).abs() < 1e-9));
+        assert!(r
+            .iter()
+            .any(|r| (r.dir.y - 1.0).abs() < 1e-9 && r.d_small < 17.0));
+        let f = derive(&m);
+        assert!(f.iter().any(|f| f.kind == FittingKind::Tee));
+        assert!(f.iter().any(|f| f.kind == FittingKind::Reducer));
+        // a 32 teed into the middle of a 25 running past (not split
+        // there), as in George's corridor: marked after the tee, on both
+        // ways of the 25 (George 2026-12-02)
+        let m = model(&[
+            ("SV", "HERZ", 25.0, [2.0, -2.0, 0.3], [2.0, 2.0, 0.3]),
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [1.998, 0.0, 0.3]),
+        ]);
+        let r = run_reductions(&m);
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert!(r
+            .iter()
+            .all(|r| r.tee && r.dir.x.abs() < 1e-6 && r.d_small < r.d_big));
+        // drains are not marked
+        let m = model(&[
+            ("K", "PPHT", 110.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ("K", "PPHT", 75.0, [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        ]);
+        assert!(run_reductions(&m).is_empty());
     }
 
     #[test]
@@ -559,6 +842,57 @@ mod tests {
     }
 
     #[test]
+    fn a_wavin_kg_sewer_takes_wavins_fittings_by_code() {
+        // George 2026-12-04: "používam Wavin"; codes from Wavin's KG
+        // catalogue pp. 181-185
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f.len(), f[0].code.as_str()), (1, "SF720200W"), "{f:?}");
+        assert_eq!(f[0].label, "Wavin KG Redukcia KGR d160/110");
+        let m = model(&[
+            ("K", "KG", 100.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [2.0, 2.0, -1.0]),
+        ]);
+        assert_eq!(derive(&m)[0].code, "SF650400W");
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("K", "KG", 150.0, [2.0, 0.0, -1.0], [4.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, -1.0], [3.0, 1.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!((f[0].code.as_str(), f[0].angle), ("SF662000W", Some(45.0)));
+    }
+
+    #[test]
+    fn the_service_pipe_meets_the_house_pipe_by_two_adaptors() {
+        // PE 100 D32 in from the meter shaft, HERZ PipeFix 32 x 3 on
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("SV", "HERZ", 32.0, [2.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].kind, FittingKind::Transition);
+        assert_eq!(f[0].code, "7030023 + 1 7032 13", "{}", f[0].label);
+        assert!(f[0].label.contains("Plasson 7030") && f[0].label.contains("HERZ PipeFix"));
+        // to 26 x 3 by the same thread 1"
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [2.0, 0.0, -1.0]),
+            ("SV", "HERZ", 26.0, [2.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+        ]);
+        assert_eq!(derive(&m)[0].code, "7030023 + 1 7026 13");
+        // PE 100 bends at 20 x D: a long sweep, no elbow
+        let m = model(&[
+            ("SV", "PE100V", 32.0, [0.0, 0.0, -1.0], [3.0, 0.0, -1.0]),
+            ("SV", "PE100V", 32.0, [3.0, 0.0, -1.0], [3.0, 3.0, -1.0]),
+        ]);
+        assert!(derive(&m).is_empty());
+    }
+
+    #[test]
     fn three_pipes_are_a_tee_or_a_branch_and_sizes_reduce() {
         let m = model(&[
             ("K", "PPHT", 100.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
@@ -570,6 +904,10 @@ mod tests {
         assert_eq!((f[0].kind, f[0].angle), (FittingKind::Branch, Some(45.0)));
         assert_eq!(f[0].label, "Odbočka 45° PP-HT 110/50", "{}", f[0].label);
         // the branch narrows at the node
+        // insulation: heat insulation on hot water, against condensation
+        // on cold, none on drainage; typed 0 keeps a pipe bare
+        let ins = insulation(&m, 5.0);
+        assert!(ins.iter().all(|l| l.system != "K" && l.mm > 0.0));
         let r = reductions(&m);
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].d_big, r[0].d_small), (110.0, 50.0));
@@ -580,6 +918,46 @@ mod tests {
         // counted for the schedule
         let s = summary(&f);
         assert_eq!((s.len(), s[0].count), (1, 1));
+    }
+
+    #[test]
+    fn a_branch_joined_to_the_middle_of_a_pipe_is_a_branch_too() {
+        let m = model(&[
+            ("K", "PPHT", 100.0, [0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+            ("K", "PPHT", 50.0, [2.0, 0.0, 0.0], [3.0, 1.0, 0.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].kind, f[0].angle), (FittingKind::Branch, Some(45.0)));
+        assert_eq!(f[0].pipes.len(), 3, "the main counted on both sides");
+    }
+
+    #[test]
+    fn wavin_drainage_takes_its_makers_elbows_and_branches_with_codes() {
+        let m = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ("K", "WAS", 100.0, [2.0, 0.0, 0.0], [2.0, 2.0, 0.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!(f[0].code, "HF015350W", "{:?}", f[0]);
+        assert!(
+            f[0].label.contains("Wavin AS+ Koleno 87°"),
+            "{}",
+            f[0].label
+        );
+        let m = model(&[
+            ("K", "WSI", 100.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ("K", "WSI", 100.0, [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+            ("K", "WSI", 50.0, [2.0, 0.0, 0.0], [3.0, 1.0, 0.0]),
+        ]);
+        let f = derive(&m);
+        assert_eq!(f[0].kind, FittingKind::Branch);
+        assert!(
+            f[0].label.starts_with("Wavin SiTech+ Odbočka 45°"),
+            "{}",
+            f[0].label
+        );
+        assert!(!f[0].code.is_empty());
     }
 
     #[test]

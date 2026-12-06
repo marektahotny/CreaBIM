@@ -62,7 +62,7 @@ impl MarkClass {
             ElementKind::Opening(o) => match o.kind {
                 OpeningKind::Door => MarkClass::Door,
                 OpeningKind::Window => MarkClass::Window,
-                OpeningKind::Hole => return None,
+                OpeningKind::Hole | OpeningKind::Niche => return None,
             },
             ElementKind::Column(_) => MarkClass::Column,
             ElementKind::Beam(_) => MarkClass::Beam,
@@ -118,6 +118,11 @@ pub struct MarkRule {
     /// each level: D-101 is level 1, door 01.
     #[serde(default)]
     pub by_level: bool,
+    /// Doors and windows that are alike (in size, division, joinery,
+    /// material and texts) share one mark, as window and door lists
+    /// count them.
+    #[serde(default)]
+    pub alike: bool,
     #[serde(default)]
     pub order: MarkOrder,
     /// The first number of a count.
@@ -142,6 +147,7 @@ impl MarkRule {
             separator: String::new(),
             padding: 2,
             by_level: false,
+            alike: matches!(class, MarkClass::Door | MarkClass::Window),
             order: MarkOrder::Model,
             start: 1,
         }
@@ -177,14 +183,17 @@ fn one_i() -> i32 {
 }
 
 impl Default for MarkRules {
-    /// Doors D01, D02… and windows W01… in model order, lowest level
-    /// first; the other kinds unnumbered: how marks always worked.
+    /// Doors D01, D02… and windows O-01, O-02… (Slovak "okno") in model
+    /// order, lowest level first; the other kinds unnumbered.
     fn default() -> Self {
         let rule = |c, p, auto| MarkRule::new(c, p, auto);
         Self {
             rules: vec![
                 rule(MarkClass::Door, "D", true),
-                rule(MarkClass::Window, "W", true),
+                MarkRule {
+                    separator: "-".into(),
+                    ..rule(MarkClass::Window, "O", true)
+                },
                 rule(MarkClass::Column, "C", false),
                 rule(MarkClass::Beam, "B", false),
                 rule(MarkClass::Stair, "ST", false),
@@ -213,7 +222,7 @@ impl MarkRules {
         self.rules.last_mut().expect("just pushed")
     }
 
-    /// Level-based numbering for doors and windows, D-101 and W-101.
+    /// Level-based numbering for doors and windows, D-101 and O-101.
     pub fn level_based() -> Self {
         let mut r = Self::default();
         for c in [MarkClass::Door, MarkClass::Window] {
@@ -222,6 +231,21 @@ impl MarkRules {
             rule.by_level = true;
         }
         r
+    }
+
+    /// Rules saved before windows were O-01: the window prefix that was
+    /// the default then ("W", giving W01 or W-101) becomes "O" with a dash,
+    /// so older projects number windows O-01 too. Other prefixes stay.
+    pub fn migrated(mut self) -> Self {
+        if let Some(r) = self.rules.iter_mut().find(|r| r.class == MarkClass::Window) {
+            if r.prefix == "W" {
+                r.prefix = "O".into();
+                if r.separator.is_empty() {
+                    r.separator = "-".into();
+                }
+            }
+        }
+        self
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -254,7 +278,7 @@ pub fn rules(model: &Model) -> MarkRules {
     model
         .iter()
         .find_map(|e| match &e.kind {
-            ElementKind::MarkRules(r) => Some(r.clone()),
+            ElementKind::MarkRules(r) => Some(r.clone().migrated()),
             _ => None,
         })
         .unwrap_or_default()
@@ -359,6 +383,7 @@ pub fn auto_marks(
     let mut out = HashMap::new();
     for rule in rules.rules.iter().filter(|r| r.auto) {
         let mut taken: HashSet<String> = HashSet::new();
+        let mut shared: HashMap<String, String> = HashMap::new();
         // (level, its elevation, model index, id, plan position)
         type Item = (Option<ElementId>, f64, usize, ElementId, Option<DVec2>);
         let mut list: Vec<Item> = Vec::new();
@@ -393,12 +418,26 @@ pub fn auto_marks(
                 n = rule.start;
             }
             for item in group {
+                // one like an earlier one takes its mark
+                let key = match model.get(item.3).map(|e| &e.kind) {
+                    Some(ElementKind::Opening(o)) if rule.alike => {
+                        Some(crate::joinery::kind_key(o))
+                    }
+                    _ => None,
+                };
+                if let Some(m) = key.as_ref().and_then(|k| shared.get(k)) {
+                    out.insert(item.3, m.clone());
+                    continue;
+                }
                 let mut mark = rule.format(level.unwrap_or(0), n);
                 while taken.contains(&mark) {
                     n += 1;
                     mark = rule.format(level.unwrap_or(0), n);
                 }
                 n += 1;
+                if let Some(k) = key {
+                    shared.insert(k, mark.clone());
+                }
                 out.insert(item.3, mark);
             }
         }
@@ -510,6 +549,8 @@ pub fn duplicates(model: &Model) -> Vec<(String, Vec<ElementId>)> {
     let marks = marks(model);
     let object_types = object_marks(model);
     let mut seen_types = HashSet::new();
+    let rules = rules(model);
+    let mut seen_alike: HashSet<(String, String)> = HashSet::new();
     for e in model.iter() {
         let mark = if matches!(e.kind, ElementKind::Object(_)) {
             match manual(e) {
@@ -523,9 +564,24 @@ pub fn duplicates(model: &Model) -> Vec<(String, Vec<ElementId>)> {
                     }
                 }
             }
-        } else if matches!(e.kind, ElementKind::ElementType(_)) {
-            // types are counted through their objects
+        } else if matches!(
+            e.kind,
+            ElementKind::ElementType(_) | ElementKind::Ceiling(_)
+        ) {
+            // types are counted through their objects; ceilings of one
+            // build-up share their mark (PDH1, George 2026-11-23)
             None
+        } else if let (ElementKind::Opening(o), true) = (
+            &e.kind,
+            MarkClass::of(&e.kind)
+                .and_then(|c| rules.rule(c))
+                .is_some_and(|r| r.alike),
+        ) {
+            // those alike share a mark on purpose: they count once
+            marks
+                .get(&e.id)
+                .cloned()
+                .filter(|m| seen_alike.insert((m.clone(), crate::joinery::kind_key(o))))
         } else {
             marks.get(&e.id).cloned()
         };
@@ -619,6 +675,33 @@ mod tests {
     use crate::sample::sample_house;
     use crate::Document;
 
+    #[test]
+    fn old_window_prefix_becomes_o() {
+        let mut old = MarkRules::default();
+        let w = old.rule_mut(MarkClass::Window);
+        w.prefix = "W".into();
+        w.separator = String::new();
+        let r = old.migrated();
+        assert_eq!(r.rule(MarkClass::Window).unwrap().format(1, 1), "O-01");
+        let mut lvl = MarkRules::level_based();
+        lvl.rule_mut(MarkClass::Window).prefix = "W".into();
+        assert_eq!(
+            lvl.migrated().rule(MarkClass::Window).unwrap().format(1, 1),
+            "O-101"
+        );
+        // a prefix of the office's own stays
+        let mut own = MarkRules::default();
+        own.rule_mut(MarkClass::Window).prefix = "OK".into();
+        assert_eq!(own.migrated().rule(MarkClass::Window).unwrap().prefix, "OK");
+        assert_eq!(
+            MarkRules::default()
+                .rule(MarkClass::Door)
+                .unwrap()
+                .format(1, 1),
+            "D01"
+        );
+    }
+
     fn openings(m: &Model, kind: OpeningKind) -> Vec<ElementId> {
         m.iter()
             .filter(|e| matches!(&e.kind, ElementKind::Opening(o) if o.kind == kind))
@@ -633,7 +716,7 @@ mod tests {
         let doors = openings(&m, OpeningKind::Door);
         assert_eq!(marks[&doors[0]], "D01");
         assert_eq!(marks[&doors[1]], "D02");
-        assert_eq!(marks[&openings(&m, OpeningKind::Window)[0]], "W01");
+        assert_eq!(marks[&openings(&m, OpeningKind::Window)[0]], "O-01");
         // walls are not numbered unless a rule says so
         let wall = m
             .iter()
@@ -669,8 +752,14 @@ mod tests {
         let windows = openings(doc.model(), OpeningKind::Window);
         doc.edit(windows[0], "Mark", |e| e.mark = Some("X1".into()))
             .unwrap();
-        doc.edit(windows[1], "Mark", |e| e.mark = Some("X1".into()))
-            .unwrap();
+        // two alike may share a mark; these two are not
+        doc.edit(windows[1], "Mark", |e| {
+            e.mark = Some("X1".into());
+            if let ElementKind::Opening(o) = &mut e.kind {
+                o.height += 0.1;
+            }
+        })
+        .unwrap();
         let d = duplicates(doc.model());
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].0, "X1");
@@ -690,7 +779,7 @@ mod tests {
         doc.commit(tx).unwrap();
         assert_eq!(
             doc.model().get(windows[0]).unwrap().mark.as_deref(),
-            Some("W01")
+            Some("O-01")
         );
         assert!(duplicates(doc.model()).is_empty());
         // and it all undoes in one step each

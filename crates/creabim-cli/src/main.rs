@@ -44,18 +44,30 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim ifc <model> <out.ifc>        export a model to IFC4
   creabim import-ifc <in.ifc> <out>    import an IFC2X3, IFC4 or IFC4X3 file
   creabim ifcx <model> <out.ifcx>      export to IFC5 IFCX JSON (experimental)
+  creabim fragment <model> <out.json>  export the heated envelope as an ISOVER
+                                       Fragment project (docs/fragment-export.md)
   creabim import-ifcx <in.ifcx> <out>  import an IFC5 IFCX file (experimental)
   creabim plan <model> <level-name> <out.svg>
                                        draw a level's plan at 1:100
   creabim view <model> <view-name> <out.svg>
                                        draw any view (plan, section, elevation)
   creabim views <model>                list the model's views
+  creabim drawing-set <model> <out>    add the views and sheets still missing
+                                       from the drawing set and save
   creabim label-clashes <model>        list labels, tags and notes that still
                                        overlap in each plan
   creabim sheets <model>               list the model's sheets
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
+  creabim trusses <model> [layout <spacing m> <out>]
+  creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+  creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
+                                       a report for Word (A list of documents,
+                                       B summary, ZTI and VYK technical reports,
+                                       E fire safety); with all, <out> is a
+                                       folder and the files are named per
+                                       annex 24 of decree 60/2025
   creabim apply-style <model> <pack> [--out <model>] [--pdf <out.pdf>]
                                        load a style pack (a .json file, or a
                                        shipped one by name: Standard, Light
@@ -72,14 +84,23 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        by hand into a gap or an overlap at a
                                        join; fails if there are any
   creabim rooms-from-notes <model> <out>
+  creabim dimension-openings <model> <plan view> <out>
                                        turn room labels written as notes
                                        (a name over an area) into rooms
   creabim glb <model> <out.glb>        export glTF for Blender, with element ids
+  creabim fbx <model> <out.fbx>        export the model in 3D as FBX for visualisation
+  creabim gbxml <model> <out.xml>      export the energy model (rooms, envelope) as gbXML
   creabim fcstd <model> <out.FCStd>    export a FreeCAD document
   creabim link <model> <file.blend|file.FCStd> <out-model>
                                        bring in (or reload) a linked file's objects";
 
 fn main() -> ExitCode {
+    // the element library's objects, where CREABIM_LIBRARY names folders
+    creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
+    creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
+    creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
+    creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()
@@ -164,6 +185,26 @@ fn main() -> ExitCode {
                 }
                 Ok(())
             }),
+        ["library-export", dir] => library_export(std::path::Path::new(dir)),
+        ["library-write", dir] => {
+            let dir = std::path::Path::new(dir);
+            creabim_services::extlib::write_built_in(dir, "")
+                .map(|w| {
+                    println!(
+                        "{} built-in items in {}: {} written, {} changed by hand kept, {} removed, {} failed",
+                        w.items,
+                        dir.display(),
+                        w.written,
+                        w.kept,
+                        w.removed,
+                        w.failed
+                    )
+                })
+                .map_err(|e| format!("{}: {e}", dir.display()))
+        }
+        ["library-check", dirs @ ..] if !dirs.is_empty() => {
+            library_check(dirs.iter().map(std::path::PathBuf::from).collect())
+        }
         ["sample", out] => creabim_store::save(out, &Document::from_model(starter_house()))
             .map_err(|e| format!("{out}: {e}")),
         ["build", "--check", spec] | ["build", spec, "--check"] => build_spec(spec, None),
@@ -200,6 +241,17 @@ fn main() -> ExitCode {
         ["glb", input, out] => load(input).and_then(|m| {
             std::fs::write(out, creabim_exchange::gltf::export_glb(&m)).map_err(|e| e.to_string())
         }),
+        ["fbx", input, out] => load(input).and_then(|m| {
+            let title = project_name(input);
+            std::fs::write(out, creabim_exchange::fbx::export_fbx(&m, &title)).map_err(|e| e.to_string())
+        }),
+        ["gbxml", input, out] => load(input).and_then(|m| {
+            let (text, warnings) = creabim_geom::gbxml::export(&m);
+            for w in &warnings {
+                eprintln!("{w}");
+            }
+            std::fs::write(out, text).map_err(|e| e.to_string())
+        }),
         ["fcstd", input, out] => load(input).and_then(|m| {
             let label = std::path::Path::new(out)
                 .file_stem()
@@ -235,7 +287,9 @@ fn main() -> ExitCode {
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }
         }),
-        ["ifc", input, out] => load(input).and_then(|m| {
+        ["ifc", input, out] => load(input).and_then(|mut m| {
+            // the underfloor heating's pipes and valves as its design lays them
+            let _ = creabim_geom::ufhpipes::bring_up_to_date(&m).apply(&mut m);
             let name = std::path::Path::new(out)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -256,13 +310,28 @@ fn main() -> ExitCode {
                 .iter()
                 .find(|e| e.name == *name && matches!(e.kind, creabim_core::ElementKind::View(_)))
                 .ok_or_else(|| format!("no view named {name:?}"))?;
-            let scale = match &e.kind {
-                creabim_core::ElementKind::View(v) => v.paper_scale(),
-                _ => 100.0,
+            let creabim_core::ElementKind::View(v) = &e.kind else {
+                unreachable!("found as a view")
             };
+            let scale = v.paper_scale();
             let d = creabim_geom::section::view_drawing(&m, e.id).expect("is a view");
-            std::fs::write(out, d.to_svg(scale)).map_err(|e| e.to_string())
+            // as a sheet prints it: the view's styles and overrides
+            let v = creabim_core::styles::resolved(&m, v);
+            let looks = creabim_geom::looks::Looks::for_view(&m, e.id, &v);
+            std::fs::write(out, d.to_svg_looks(scale, &looks)).map_err(|e| e.to_string())
         }),
+        ["drawing-set", input, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                match creabim_geom::docset::drawing_set(doc.model()) {
+                    Some((tx, made)) => {
+                        doc.commit(tx).map_err(|e| e.to_string())?;
+                        println!("{} views, {} sheets made", made.views, made.sheets);
+                    }
+                    None => println!("nothing missing"),
+                }
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         ["views", input] => load(input).map(|m| {
             for e in m.iter() {
                 if let creabim_core::ElementKind::View(v) = &e.kind {
@@ -318,6 +387,71 @@ fn main() -> ExitCode {
             }
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
         }),
+        // the roof trusses laid out on each roof (and saved), and their
+        // reactions as the statics finds them
+        ["trusses", input] => load(input).map(|m| print_trusses(&m)),
+        ["trusses", input, "layout", spacing, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                let s = creabim_core::truss::LayoutSettings {
+                    spacing: spacing.replace(',', ".").parse().map_err(|_| "spacing?")?,
+                    ..Default::default()
+                };
+                let roofs: Vec<_> = doc
+                    .model()
+                    .iter()
+                    .filter(|e| matches!(e.kind, creabim_core::ElementKind::Roof(_)))
+                    .map(|e| e.id)
+                    .collect();
+                for r in roofs {
+                    match creabim_core::truss::place(doc.model(), r, &s) {
+                        Ok((tx, p)) => {
+                            doc.commit(tx).map_err(|e| e.to_string())?;
+                            println!(
+                                "roof: {} common, {} girders, {} jacks, bearing {:.3} m",
+                                p.common, p.girders, p.jacks, p.bearing
+                            );
+                        }
+                        Err(e) => println!("roof: {e}"),
+                    }
+                }
+                print_trusses(doc.model());
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
+        ["report-docx", input, which, out] => load(input).and_then(|m| {
+            use creabim_geom::reports::Report;
+            slovak_words();
+            if *which == "all" {
+                std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+                for r in Report::ALL {
+                    let path = std::path::Path::new(out).join(format!("{}.docx", r.number()));
+                    std::fs::write(&path, r.docx(&m)).map_err(|e| e.to_string())?;
+                    println!("{}", path.display());
+                }
+                return Ok(());
+            }
+            let r = Report::of_key(which)
+                .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
+            std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
+        }),
+        ["fire-check", input, rest @ ..] => load(input).map(|m| {
+            slovak_words();
+            // the norms' tables kept in the application, as the app reads them
+            if let Some(t) = rest.first().and_then(|p| std::fs::read_to_string(p).ok()) {
+                creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            }
+            for f in creabim_geom::firecheck::check(&m) {
+                println!(
+                    "{} | {} | {} | {} | {} | {}",
+                    creabim_core::words::tr(f.step.label()),
+                    creabim_core::words::tr(f.verdict.label()),
+                    f.what,
+                    f.need,
+                    f.have,
+                    f.article
+                );
+            }
+        }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {
             for p in creabim_core::styles::StylePack::shipped() {
@@ -356,6 +490,13 @@ fn main() -> ExitCode {
             .and_then(|r| save_import(r, out)),
         ["ifcx", input, out] => load(input)
             .and_then(|m| std::fs::write(out, export_ifcx(&m)).map_err(|e| e.to_string())),
+        ["fragment", input, out] => load(input).and_then(|m| {
+            let (text, warnings) = creabim_geom::fragment::export(&m);
+            for w in &warnings {
+                eprintln!("{w}");
+            }
+            std::fs::write(out, text).map_err(|e| e.to_string())
+        }),
         ["import-ifcx", input, out] => read_text(input)
             .and_then(|text| import_ifcx(&text).map_err(|e| format!("{input}: {e}")))
             .and_then(|r| save_import(r, out)),
@@ -393,6 +534,22 @@ fn main() -> ExitCode {
         ["rooms-from-notes", input, out] => creabim_store::load(input)
             .map_err(|e| format!("{input}: {e}"))
             .and_then(|mut doc| rooms_from_notes(&mut doc, out)),
+        ["dimension-openings", input, view, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                let id = doc
+                    .model()
+                    .iter()
+                    .find(|e| {
+                        e.name == *view && matches!(e.kind, creabim_core::ElementKind::View(_))
+                    })
+                    .map(|e| e.id)
+                    .ok_or_else(|| format!("no view named {view:?}"))?;
+                let (tx, n) = creabim_geom::autodims::dimension_openings(doc.model(), id);
+                doc.commit(tx).map_err(|e| e.to_string())?;
+                println!("{n} dimension chains added");
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -572,6 +729,49 @@ fn is_json(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".json")
 }
 
+/// The trusses' reactions, one line a support.
+fn print_trusses(m: &Model) {
+    use creabim_services::statics;
+    let s = creabim_geom::statics::settings(m);
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for tr in &td.trusses {
+        println!(
+            "{} {:?}{} L={:.2} h={:.2} A={:.2} m² own={} ({}) G={:.2} S={} kN",
+            tr.name,
+            tr.kind,
+            if tr.plies > 1 {
+                format!(" {}×", tr.plies)
+            } else {
+                String::new()
+            },
+            tr.length,
+            tr.height,
+            tr.area,
+            o(tr.own),
+            tr.own_source,
+            tr.total.g,
+            o(tr.total.s)
+        );
+        for r in &tr.reactions {
+            println!(
+                "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}",
+                r.t,
+                r.onto_name,
+                r.r.g,
+                o(r.r.s)
+            );
+        }
+        for n in &tr.notes {
+            println!("    ! {n}");
+        }
+    }
+    for w in &td.warnings {
+        println!("! {w}");
+    }
+}
+
 /// Read a project in either format; the history is not needed here.
 fn load(path: &str) -> Result<Model, String> {
     creabim_store::load(path)
@@ -593,6 +793,96 @@ fn project_name(file: &str) -> String {
     match &file[..cut] {
         "" => "CreaBIM project".to_string(),
         name => name.to_string(),
+    }
+}
+
+/// The reports are Slovak: the names the model keeps in English are
+/// looked up in the app's Slovak words.
+fn slovak_words() {
+    static WORDS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../creabim-app/i18n/sk.json")).unwrap_or_default()
+    });
+    fn sk(english: &str) -> String {
+        WORDS
+            .get()
+            .and_then(|w| w.get(english).cloned())
+            .unwrap_or_else(|| english.to_string())
+    }
+    creabim_core::words::set_slovak(sk);
+}
+
+/// Write the built-in library items into `dir` as the library holds them
+/// (`potrubia/<code>.json`, `objekty/<name>.json`), as a pattern to copy
+/// and change.
+fn library_export(dir: &std::path::Path) -> Result<(), String> {
+    use creabim_services::{extlib, pipe_types};
+    let n = pipe_types::write_pattern(dir).map_err(|e| e.to_string())?;
+    println!(
+        "{n} pipe types → {}",
+        dir.join(extlib::PIPE_TYPES).display()
+    );
+    let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
+    println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
+    let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
+    println!(
+        "{n} devices (systems, radiator and towel radiator ranges, valves, pumps, fans, extract valves, outlets, heat recovery)"
+    );
+    Ok(())
+}
+
+/// Read the library in `dirs` as the program does when it starts and
+/// tell what each file and item gives; an error when any is left out.
+fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
+    use creabim_core::catalogue;
+    use creabim_services::{extlib, pipe_types};
+    extlib::set_dirs(dirs);
+    let ms = |t0: std::time::Instant| t0.elapsed().as_secs_f64() * 1000.0;
+    let t0 = std::time::Instant::now();
+    pipe_types::built_in();
+    let ms_pipes_built_in = ms(t0);
+    let t0 = std::time::Instant::now();
+    let pipes = pipe_types::all().len();
+    let ms_pipes = ms(t0);
+    let t0 = std::time::Instant::now();
+    catalogue::built_in_starters();
+    let ms_objects_built_in = ms(t0);
+    let t0 = std::time::Instant::now();
+    let objects = catalogue::all_starters().len();
+    let ms_objects = ms(t0);
+    let t0 = std::time::Instant::now();
+    let devices = extlib::device_counts();
+    let ms_devices = ms(t0);
+    let mut bad = 0;
+    for note in &extlib::notes() {
+        let what = match &note.outcome {
+            extlib::Outcome::Added => "added".to_string(),
+            extlib::Outcome::Replaced => "replaces the built-in one".to_string(),
+            extlib::Outcome::Same => "same as built-in".to_string(),
+            extlib::Outcome::Rejected(why) => {
+                bad += 1;
+                format!("LEFT OUT: {why}")
+            }
+        };
+        println!("{}  {}  {}  {what}", note.category, note.id, note.from);
+    }
+    println!(
+        "{pipes} pipe types ({} built in, read in {ms_pipes_built_in:.1} ms), library read in {ms_pipes:.1} ms",
+        pipe_types::built_in().len()
+    );
+    println!(
+        "{objects} objects ({} built in, made in {ms_objects_built_in:.1} ms), library read in {ms_objects:.1} ms",
+        catalogue::built_in_starters().len()
+    );
+    for (cat, what, built, all) in &devices {
+        println!("{all} {what} ({built} built in) [{cat}]");
+    }
+    println!("devices: library read in {ms_devices:.1} ms");
+    if bad > 0 {
+        Err(format!("{bad} left out"))
+    } else {
+        Ok(())
     }
 }
 

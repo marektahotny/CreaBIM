@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 creabim-core.workspace = true
 creabim-geom.workspace = true
+creabim-services.workspace = true
 glam.workspace = true
 uuid.workspace = true
 indexmap.workspace = true

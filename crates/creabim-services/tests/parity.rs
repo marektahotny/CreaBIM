@@ -94,7 +94,11 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 fn compare(name: &str, case: &Value, want: &Value) -> Vec<String> {
-    let s: Settings = serde_json::from_value(case["settings"].clone()).unwrap();
+    let mut s: Settings = serde_json::from_value(case["settings"].clone()).unwrap();
+    // PilonHydraulika's own default, where its settings give no method
+    if case["settings"]["Voda"]["MetodaSucasnosti"].is_null() {
+        s.water.method = creabim_services::peak_flow::PeakFlowMethod::Din1988_300;
+    }
     let mut net = network(case, &s);
     let kind = if case["kind"] == "hot" {
         SystemKind::HotWater
@@ -212,6 +216,17 @@ fn water_matches_pilon_hydraulika() {
     for p in &files {
         let name = p.file_stem().unwrap().to_string_lossy().to_string();
         let case: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        // PilonHydraulika sums Σ(φ·QA·n) in every building but a dwelling;
+        // STN 73 6655 5.1.2 takes formula (1) in offices and (2) in hotels
+        // and hospitals, as CreaBIM does now
+        let v = &case["settings"]["Voda"];
+        if v["MetodaSucasnosti"] == "STN736655"
+            && !v["TypBudovy"].is_null()
+            && v["TypBudovy"] != "Bytovy"
+            && v["TypBudovy"] != "Skola"
+        {
+            continue;
+        }
         let want: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join(format!("{name}.expected.json"))).unwrap(),
         )

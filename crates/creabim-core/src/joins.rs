@@ -244,12 +244,20 @@ pub fn rules(model: &Model) -> Vec<JoinRule> {
 }
 
 /// Which kind of element runs through which where two are as strong:
-/// columns through walls, walls through slabs.
+/// columns through beams and lintels, those through walls, walls through
+/// slabs, slabs through footings and roofs, everything through a
+/// suspended ceiling. Plans, sections, the 3D view and the material
+/// take-off all go by it, so each overlap is counted once, in the winner.
 pub fn category_rank(kind: &ElementKind) -> u8 {
     match kind {
-        ElementKind::Column(_) => 3,
-        ElementKind::Wall(_) => 2,
-        ElementKind::Slab(_) => 1,
+        ElementKind::Column(_) => 7,
+        // a lintel (or any beam) runs through the wall it lies in
+        ElementKind::Beam(_) => 6,
+        ElementKind::Wall(_) => 5,
+        ElementKind::Slab(_) => 4,
+        ElementKind::Footing(_) => 3,
+        ElementKind::Roof(_) => 2,
+        ElementKind::Ceiling(_) => 1,
         _ => 0,
     }
 }
@@ -267,6 +275,37 @@ pub fn joinable(kind: &ElementKind) -> bool {
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)
     )
+}
+
+/// Where a column's or beam's wrap (its insulation or render board, see
+/// [`crate::wrap`]) meets a load-bearing beam (a lintel) or slab, the
+/// bearing part runs through and the wrap stops at it (George 2026-11-29:
+/// a column's insulation ran up through its RC lintel). `a_layer` and
+/// `b_layer` are the join priorities of the layers met (None: the whole
+/// element). Some(true) when `a` cuts `b`, Some(false) when `b` cuts `a`,
+/// None when this rule says nothing.
+pub fn bearing_over_wrap(
+    model: &Model,
+    a: ElementId,
+    a_layer: Option<u8>,
+    b: ElementId,
+    b_layer: Option<u8>,
+) -> Option<bool> {
+    let wrap = |id: ElementId| model.get(id).and_then(crate::wrap::piece_of).is_some();
+    let bearing = |id: ElementId, layer: Option<u8>| {
+        layer.is_none_or(|p| p <= 1)
+            && model.get(id).is_some_and(|e| {
+                crate::wrap::piece_of(e).is_none()
+                    && matches!(e.kind, ElementKind::Beam(_) | ElementKind::Slab(_))
+            })
+    };
+    if wrap(b) && bearing(a, a_layer) {
+        Some(true)
+    } else if wrap(a) && bearing(b, b_layer) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Of `a` and `b`, the one that runs through where their layers are as
@@ -677,24 +716,84 @@ fn continues_past(walls: &[Joinable], me: &Joinable, o: &Joinable, p: DVec2, d_i
     let dir = o.wall.direction();
     let n = d_in.perp();
     let reach = me.wall.thickness.max(o.wall.thickness) * 1.5;
-    let o_side = {
-        let q = if o.wall.start.distance(p) <= o.wall.end.distance(p) {
-            o.wall.start
+    // the side of this wall's line `o` lies on: by its far end, as its
+    // near end may lie on the line itself (a zero's sign is no side)
+    let far = |w: &Wall| {
+        if w.start.distance(p) <= w.end.distance(p) {
+            (w.start, w.end)
         } else {
-            o.wall.end
-        };
-        (q - p).dot(n).signum()
+            (w.end, w.start)
+        }
     };
+    let o_side = (far(o.wall).1 - p).dot(n).signum();
     walls.iter().any(|o2| {
         if o2.id == me.id || o2.id == o.id || o2.wall.level != me.wall.level {
             return false;
         }
+        // on the same line, or a thinner or thicker wall flush with it on
+        // one side (a thin wall carrying on a thick one)
+        let off = (o2.wall.start - o.wall.start).dot(dir.perp()).abs();
         let in_line = dir.perp_dot(o2.wall.direction()).abs() < 0.02
-            && (o2.wall.start - o.wall.start).dot(dir.perp()).abs() < 0.05;
-        in_line
-            && [o2.wall.start, o2.wall.end]
-                .iter()
-                .any(|q2| q2.distance(p) < reach && (*q2 - p).dot(n).signum() != o_side)
+            && (off < 0.05 || flush(off, o.wall.thickness, o2.wall.thickness));
+        let (q2, f2) = far(o2.wall);
+        in_line && q2.distance(p) < reach && (f2 - p).dot(n).signum() != o_side
+    })
+}
+
+/// Are two parallel walls `t1` and `t2` thick, their centrelines `off`
+/// apart, flush on one side: one face of each on one line?
+fn flush(off: f64, t1: f64, t2: f64) -> bool {
+    (off - (t1 - t2).abs() / 2.0).abs() < 0.005
+}
+
+/// A wall parallel to `me` that carries its run on from its end `p`
+/// (arriving along `d_in`), stepped across off its line by less than
+/// their widths, while `o` meets the two at the step: Some(true) when
+/// `me` is the thicker (it runs through `o`), Some(false) when the other
+/// is (`me` stops at `o`'s face). As thick: the one drawn first runs
+/// through.
+fn steps_on(
+    walls: &[Joinable],
+    me: &Joinable,
+    o: &Joinable,
+    p: DVec2,
+    d_in: DVec2,
+) -> Option<bool> {
+    let n = d_in.perp();
+    // `o` crosses the run, it doesn't carry it on
+    if d_in.perp_dot(o.wall.direction()).abs() < 0.3 {
+        return None;
+    }
+    let t = me.wall.thickness;
+    let mine = walls.iter().position(|w| w.id == me.id)?;
+    walls.iter().enumerate().find_map(|(j, o2)| {
+        if o2.id == me.id || o2.id == o.id || o2.wall.level != me.wall.level {
+            return None;
+        }
+        let d2 = o2.wall.direction();
+        if d_in.perp_dot(d2).abs() > 0.02 {
+            return None;
+        }
+        let t2 = o2.wall.thickness;
+        // its end near this one's, leading on the way this one went
+        let (q2, other) = if o2.wall.start.distance(p) <= o2.wall.end.distance(p) {
+            (o2.wall.start, o2.wall.end)
+        } else {
+            (o2.wall.end, o2.wall.start)
+        };
+        let across = (q2 - p).dot(n).abs();
+        let along = (q2 - p).dot(d_in);
+        let reach = t.max(t2).max(o.wall.thickness);
+        let leads_on = (other - q2).dot(d_in) > 0.0;
+        let stepped = across > 0.05 && flush(across, t, t2);
+        if !(leads_on && stepped && along.abs() <= reach) {
+            return None;
+        }
+        Some(if (t - t2).abs() > 1e-9 {
+            t > t2
+        } else {
+            mine < j
+        })
     })
 }
 
@@ -715,7 +814,10 @@ fn joinables(model: &Model) -> Vec<Joinable<'_>> {
 
 /// Join every wall in the model with its neighbours on the same level.
 pub fn wall_joins(model: &Model) -> HashMap<ElementId, WallEnds> {
-    joins_among(&joinables(model), &rules(model))
+    let mut out = joins_among(&joinables(model), &rules(model));
+    // a wall butting into a niche runs on to the niche's back
+    crate::niche::run_into_niches(model, &mut out);
+    out
 }
 
 /// Join walls that are not in a model (all without layers), as walls of
@@ -885,8 +987,21 @@ fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, 
                     // at a T, so it stops at their face rather than mitre
                     // against one of them (MU23: a slanted end, artifacts)
                     let tee_run = rule.is_none() && continues_past(walls, me, o, p, d_in);
-                    if tee_run {
-                        let ext = butt(p, d_in, t, q, *d_out, t_o, false).map(|(l, r)| (l, r, 0.0));
+                    // this wall carrying on as a thinner or thicker one
+                    // stepped off its line (George 2026-12-03: a thin wall
+                    // on a thick one, flush one side, a wall meeting at the
+                    // step): the thicker runs through the one met, the
+                    // thinner stops at its face, so no mitre slants across
+                    // the step
+                    let stepped = if rule.is_none() && !tee_run {
+                        steps_on(walls, me, o, p, d_in)
+                    } else {
+                        None
+                    };
+                    if tee_run || stepped.is_some() {
+                        let through = stepped.unwrap_or(false);
+                        let ext =
+                            butt(p, d_in, t, q, *d_out, t_o, through).map(|(l, r)| (l, r, 0.0));
                         if let Some((left, right, core)) = ext {
                             let (l, r) = if local_left > 0.0 {
                                 (left, right)
@@ -1192,6 +1307,17 @@ fn tee(p: DVec2, d_in: DVec2, me: &Joinable, o: &Joinable) -> Option<((f64, f64,
     let n = d.perp();
     // the face on the side the joining wall comes from
     let side = if (-d_in).dot(n) > 0.0 { 1.0 } else { -1.0 };
+    // the wall must come from beyond that face: one starting on or in `o`
+    // and running away from it does not join it again at its far end (a
+    // short thick wall drawn off a wall's end was cut back to a triangle)
+    let other = if w.start.distance(p) <= w.end.distance(p) {
+        w.end
+    } else {
+        w.start
+    };
+    if (other - ow.start).dot(n) * side <= ow.thickness / 2.0 + TOL {
+        return None;
+    }
     let face = ow.start + n * (ow.thickness / 2.0 * side);
     let n_in = d_in.perp();
     let left = meet(p + n_in * t, d_in, face, d)?;
@@ -1260,6 +1386,97 @@ fn crossing_gap(me: &Joinable, o: &Joinable) -> Option<Gap> {
 }
 
 // ---------------------------------------------------------------- following
+
+/// Pipes stay joined: the end of another pipe that met a moved pipe's
+/// end goes with it, stretching that pipe; a riser standing there moves
+/// with it whole, and takes along what is joined to its other end.
+fn follow_pipes(
+    before: &Model,
+    changed: &[Element],
+    moving: &HashSet<ElementId>,
+    out: &mut HashMap<ElementId, Element>,
+    order: &mut Vec<ElementId>,
+) {
+    use glam::DVec3;
+    const NEAR: f64 = 0.002;
+    let z = |level| before.level(level).map_or(0.0, |l| l.elevation);
+    let world = |p: &crate::mep::Pipe| {
+        let up = DVec3::Z * z(p.level);
+        [p.start + up, p.end + up]
+    };
+    let pipes: Vec<(ElementId, &crate::mep::Pipe)> = before
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) => Some((e.id, p)),
+            _ => None,
+        })
+        .collect();
+    // the ends that moved: where one was, and by how much it went
+    let mut queue: Vec<(DVec3, DVec3)> = vec![];
+    let mut done: HashSet<ElementId> = moving.clone();
+    for c in changed {
+        let (Some(old), ElementKind::Pipe(new)) = (before.get(c.id), &c.kind) else {
+            continue;
+        };
+        let ElementKind::Pipe(old) = &old.kind else {
+            continue;
+        };
+        for (was, now) in world(old).into_iter().zip(world(new)) {
+            if was.distance(now) > 1e-9 {
+                queue.push((was, now - was));
+            }
+        }
+    }
+    while let Some((was, delta)) = queue.pop() {
+        for (id, p) in &pipes {
+            if done.contains(id) {
+                continue;
+            }
+            let ends = world(p);
+            let Some(i) = ends.iter().position(|q| q.distance(was) < NEAR) else {
+                continue;
+            };
+            let mut now = (*p).clone();
+            let upright = p.start.truncate().distance(p.end.truncate()) < 1e-6;
+            let across = delta.truncate().extend(0.0);
+            if upright && across.length() > 1e-9 {
+                // a riser stays upright: it goes along, its joined end
+                // rising or dropping with what it is joined to
+                now.start += across;
+                now.end += across;
+                queue.push((ends[1 - i], across));
+                done.insert(*id);
+                if i == 0 {
+                    now.start.z += delta.z;
+                } else {
+                    now.end.z += delta.z;
+                }
+            } else if i == 0 {
+                now.start += delta;
+            } else {
+                now.end += delta;
+            }
+            if now.validate().is_err() || now.length() < 0.005 {
+                continue;
+            }
+            let Some(e) = before.get(*id) else { continue };
+            let e = out.entry(*id).or_insert_with(|| e.clone());
+            if let ElementKind::Pipe(x) = &mut e.kind {
+                // one stretched from both ends keeps both
+                if done.contains(id) {
+                    *x = now;
+                } else if i == 0 {
+                    x.start = now.start;
+                } else {
+                    x.end = now.end;
+                }
+            }
+            if !order.contains(id) {
+                order.push(*id);
+            }
+        }
+    }
+}
 
 /// The other walls that follow when `changed` replace their originals in
 /// `before` (moved, turned, stretched): ends that met a moved wall's end
@@ -1408,6 +1625,7 @@ pub fn follow(before: &Model, changed: &mut [Element]) -> Vec<(Element, Element)
             }
         }
     }
+    follow_pipes(before, changed, &moving, &mut out, &mut order);
     let mut result = vec![];
     for id in order {
         let (Some(b), Some(mut a)) = (before.get(id), out.remove(&id)) else {
@@ -1467,6 +1685,84 @@ fn slide_onto(
 mod tests {
     use super::*;
     use crate::{Element, Level, Transaction};
+
+    #[test]
+    fn pipes_joined_to_a_moved_pipe_stay_joined() {
+        use glam::DVec3;
+        let mut m = Model::new();
+        let level = Element::new(
+            "L",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = level.id;
+        let pipe = |a: DVec3, b: DVec3| {
+            Element::new(
+                "Pipe",
+                ElementKind::Pipe(crate::mep::Pipe {
+                    level: l,
+                    system: "SV".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: "HERZ".into(),
+                    nominal_mm: 16.0,
+                    outer_mm: 16.0,
+                    inner_mm: 12.0,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                }),
+            )
+        };
+        // a run, the run it turns into, a drop at its far end and the
+        // pipe that leads on from the drop's foot
+        let run = pipe(DVec3::new(0.0, 0.0, 1.0), DVec3::new(2.0, 0.0, 1.0));
+        let side = pipe(DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 3.0, 1.0));
+        let drop = pipe(DVec3::new(2.0, 0.0, 1.0), DVec3::new(2.0, 0.0, 0.0));
+        let on = pipe(DVec3::new(2.0, 0.0, 0.0), DVec3::new(5.0, 0.0, 0.0));
+        Transaction::new("t")
+            .insert(level)
+            .insert(run.clone())
+            .insert(side.clone())
+            .insert(drop.clone())
+            .insert(on.clone())
+            .apply(&mut m)
+            .unwrap();
+        let mut moved = run.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.start.y += 0.5;
+            p.end.y += 0.5;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let end = |id| {
+            after
+                .iter()
+                .find_map(|(_, a)| match &a.kind {
+                    ElementKind::Pipe(p) if a.id == id => Some((p.start, p.end)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // the side run stretches to it
+        assert_eq!(
+            end(side.id),
+            (DVec3::new(0.0, 0.5, 1.0), DVec3::new(0.0, 3.0, 1.0))
+        );
+        // the drop goes along upright, and the pipe at its foot after it
+        assert_eq!(
+            end(drop.id),
+            (DVec3::new(2.0, 0.5, 1.0), DVec3::new(2.0, 0.5, 0.0))
+        );
+        assert_eq!(
+            end(on.id),
+            (DVec3::new(2.0, 0.5, 0.0), DVec3::new(5.0, 0.0, 0.0))
+        );
+    }
 
     fn model(walls: &[(DVec2, DVec2)]) -> (Model, Vec<ElementId>) {
         let mut doc = crate::Document::new();
@@ -1592,7 +1888,10 @@ mod tests {
                     crate::Layer::new(LayerFunction::Finish, None, 0.05),
                 ],
                 description: String::new(),
+                fire_resistance: String::new(),
                 wrap: Default::default(),
+                thermal: None,
+                plinth: None,
             }),
         );
         let aid = a.id;
@@ -1899,5 +2198,101 @@ mod tests {
         )
         .unwrap()];
         assert!(follow(&m, &mut moved).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod short_thick_wall {
+    use super::*;
+    use crate::element::Wall;
+
+    /// George 2026-12-02 (KVL): a short thick wall drawn up off the end of
+    /// a wall mitres with it at its foot and is not cut back to that
+    /// wall's face at its head, which left only a triangle in the plan.
+    #[test]
+    fn a_short_thick_wall_off_a_wall_end_keeps_its_length() {
+        let lvl = ElementId::new();
+        let v = DVec2::new;
+        let hor = Wall::new(lvl, v(-3.0, 0.24), v(0.65, 0.24), 0.48, 2.8);
+        let up = Wall::new(lvl, v(0.325, 0.0), v(0.325, 1.085), 0.65, 2.8);
+        let (h, u) = (ElementId::new(), ElementId::new());
+        let j = plain_joins(&[(h, hor), (u, up)]);
+        // its head stays where it was drawn
+        assert_eq!(j[&u].end, [0.0, 0.0]);
+        // its foot mitres with the wall it stands on
+        assert!(j[&u].start[0].abs() > 0.4 || j[&u].start[1].abs() > 0.4);
+    }
+}
+#[cfg(test)]
+mod stepped {
+    use super::*;
+    use crate::{Element, Level, Transaction};
+
+    /// Each wall's footprint, its corners rounded to a millimetre.
+    fn footprints(walls: &[(DVec2, DVec2, f64)]) -> Vec<Vec<(i64, i64)>> {
+        let mut doc = crate::Document::new();
+        let level = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut tx = Transaction::new("s").insert(level);
+        let mut ids = vec![];
+        for (a, b, t) in walls {
+            let e = Element::new("W", ElementKind::Wall(Wall::new(lid, *a, *b, *t, 3.0)));
+            ids.push(e.id);
+            tx = tx.insert(e);
+        }
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let j = wall_joins(m);
+        ids.iter()
+            .map(|id| {
+                let ElementKind::Wall(w) = &m.get(*id).unwrap().kind else {
+                    unreachable!()
+                };
+                let mut f: Vec<(i64, i64)> = j[id]
+                    .footprint(w)
+                    .iter()
+                    .map(|p| ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64))
+                    .collect();
+                f.sort();
+                f
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_thin_wall_on_a_thick_one_meets_the_wall_at_the_step_square() {
+        // George 2026-12-03: a 500 wall, a 150 wall carrying it on flush
+        // on its left, a 450 wall meeting both at the step: the thick one
+        // runs through to the far face, the thin one starts there, the
+        // third butts the thick one; nothing slants
+        let v = DVec2::new;
+        for thin_from in [v(0.075, 0.0), v(0.075, 0.225)] {
+            let f = footprints(&[
+                (v(0.25, -3.0), v(0.25, 0.0), 0.5),
+                (v(0.25, 0.0), v(3.0, 0.0), 0.45),
+                (thin_from, v(0.075, 3.0), 0.15),
+            ]);
+            assert_eq!(
+                f[0],
+                vec![(0, -3000), (0, 225), (500, -3000), (500, 225)],
+                "{f:?}"
+            );
+            assert_eq!(
+                f[1],
+                vec![(500, -225), (500, 225), (3000, -225), (3000, 225)],
+                "{f:?}"
+            );
+            assert_eq!(
+                f[2],
+                vec![(0, 225), (0, 3000), (150, 225), (150, 3000)],
+                "{f:?}"
+            );
+        }
     }
 }
