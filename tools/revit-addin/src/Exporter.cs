@@ -455,8 +455,9 @@ namespace CreaBim.RevitExport
                 Text(json, "description", s, fi, BuiltInParameter.ALL_MODEL_DESCRIPTION);
                 Text(json, "typeComments", s, fi, BuiltInParameter.ALL_MODEL_TYPE_COMMENTS);
                 Text(json, "typeMark", s, fi, BuiltInParameter.ALL_MODEL_TYPE_MARK);
-                Text(json, "omniClass", s, fi, BuiltInParameter.OMNICLASS_CODE);
-                Text(json, "assemblyCode", s, fi, BuiltInParameter.UNIFORMAT_CODE);
+                // these built-in parameters are not in every Revit version's API
+                Text(json, "omniClass", s, fi, "OMNICLASS_CODE");
+                Text(json, "assemblyCode", s, fi, "UNIFORMAT_CODE");
                 json.Field("ifcExportAs", Lookup(s, fi, "IfcExportAs", BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS));
                 json.Field("ifcExportType", Lookup(s, fi, "IfcExportType", BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE));
                 json.Field("turned", turn);
@@ -490,6 +491,12 @@ namespace CreaBim.RevitExport
             string v = s.get_Parameter(bip)?.AsString();
             if (string.IsNullOrWhiteSpace(v)) v = fi.get_Parameter(bip)?.AsString();
             json.Field(key, (v ?? "").Trim());
+        }
+
+        private static void Text(Json json, string key, FamilySymbol s, FamilyInstance fi, string bipName)
+        {
+            if (Enum.TryParse(bipName, out BuiltInParameter bip)) Text(json, key, s, fi, bip);
+            else json.Field(key, "");
         }
 
         private static string Lookup(FamilySymbol s, FamilyInstance fi, string name, BuiltInParameter bip)
