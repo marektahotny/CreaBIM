@@ -66,6 +66,7 @@ mod theme;
 mod tooltabs;
 mod trace;
 mod tracker;
+mod trimtool;
 mod ufhzonedit;
 mod ui_model;
 mod units;

@@ -123,10 +123,13 @@ pub enum Tool {
     /// Measure on a sheet: two clicks, the paper distance 1:1 in mm, no
     /// dimension made (George 2026-11-29).
     Measure,
+    /// Trim/Extend to corner or to a reference, and Split, as in Revit
+    /// (George 2026-12-06).
+    Trim,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 58] = [
+    pub const ALL: [Tool; 59] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -183,6 +186,7 @@ impl Tool {
         Tool::Grid,
         Tool::Level,
         Tool::Align,
+        Tool::Trim,
         Tool::UfhZone,
         Tool::PipeSizes,
     ];
@@ -237,6 +241,7 @@ impl Tool {
             Tool::RoofOutlet => "Roof outlet",
             Tool::Level => "Level",
             Tool::Align => "Align",
+            Tool::Trim => "Trim/Extend",
             Tool::Object => "Object",
             Tool::Extrusion => "Extrusion",
             Tool::Sweep => "Sweep",
@@ -300,6 +305,7 @@ impl Tool {
             Tool::RoofOutlet => "Click on a flat roof to put a roof outlet there; keep clicking for more.",
             Tool::Footing => "Showing footings while the tool is on. Strip: click a wall to put a strip footing under it, or draw strips on their own point by point as walls, Esc ending the chain. Pad: click a column to put a pad under it, or click anywhere for one on its own. Keep clicking for more, or drag a box over walls or columns for all of them at once. Pick Strip or Pad, and the size, in the top bar.",
             Tool::Level => "In a section or elevation, click where the level line starts (its height), then where it ends; its floor plan is made with it. In other views the Levels window opens to add, rename and move levels.",
+            Tool::Trim => "Trim or extend walls, beams, pipes, ducts and grid lines as in Revit: To corner (click two, each on the part that stays), To a reference (click the reference, then each element) or Split (click where it is cut). Pipes keep their fall; two pipes at different heights get a vertical piece. Key X; Shift+X splits.",
             Tool::Align => "Click a reference line (a wall face, slab edge, guide or grid line), then the edge of what to align: it turns parallel and moves flush. In Extend mode a wall, beam or grid line end stretches to the reference instead; in Stretch mode the face moves and the rest stays. Centre lines (dashed purple) can be picked too, both ways. In 3D, click a face, edge, corner, centre line or grid line, then a face.",
             Tool::Object => "Click to place the object picked in the Catalogue window. Sinks, WCs, kitchen units, beds and sofas back onto the nearest wall; Space turns the next one a quarter.",
             Tool::Extrusion => "Draw the outline like a slab (1–4: Polygon, Rectangle, Fill room, From sketch). It is pulled up from its base by its height, set in the bar: a chimney, a hearth, a pier. In the 3D view, draw it on any face: it stands square out of that face.",
@@ -649,6 +655,8 @@ pub struct PlanState {
     dim_lock: Option<creabim_core::DimAxis>,
     /// The Align tool's picks so far.
     pub align: crate::aligntool::AlignState,
+    /// The Trim/Extend tool's picks.
+    pub trim: crate::trimtool::TrimState,
     /// What the pointer is over before a click, and what else is under it.
     pub hover: Option<crate::hoverpick::HoverPick>,
     /// The drawing views seen in X-ray while working: what holds others
@@ -862,6 +870,7 @@ impl Default for PlanState {
             dim_step_size: 7.0,
             dim_lock: None,
             align: Default::default(),
+            trim: Default::default(),
             hover: None,
             xray: HashSet::new(),
             pick_scenes: HashMap::new(),
@@ -944,6 +953,7 @@ impl PlanState {
         self.chain.1.clear();
         self.rested.1.clear();
         self.align.clear();
+        self.trim.clear();
         self.members.pipe.edit_first = None;
         self.details.path.clear();
         self.temp = Default::default();
@@ -953,6 +963,7 @@ impl PlanState {
     pub fn has_input(&self) -> bool {
         self.pending.is_some()
             || self.members.pipe.edit_first.is_some()
+            || self.trim.has_input()
             || !self.dim.is_empty()
             || self.anno.has_input()
             || self.tag_host.is_some()
@@ -2037,6 +2048,9 @@ fn show_pane(
             )
         });
         crate::aligntool::draw_picks(&painter, &xf, &state.align, view, hover, &centre_lines);
+    }
+    if tool == Tool::Trim && matches!(kind, PaneKind::Plan { .. }) {
+        crate::trimtool::draw(&painter, &xf, doc.model(), &state.trim);
     }
 
     let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
@@ -4127,6 +4141,24 @@ fn show_pane(
                 ));
                 Ok(())
             }
+            (PaneKind::Plan { .. }, Tool::Trim) => {
+                let (tx, msg) = crate::trimtool::click(
+                    doc.model(),
+                    &mut state.trim,
+                    &plan.items,
+                    raw,
+                    6.0 / scale as f64,
+                );
+                state.status = Some(match tx.map(|tx| doc.commit(tx)) {
+                    Some(Err(e)) => format!("Couldn't do that: {e}"),
+                    _ => msg,
+                });
+                Ok(())
+            }
+            (_, Tool::Trim) => {
+                state.status = Some(crate::i18n::tr("Trim/Extend works in plans.").to_string());
+                Ok(())
+            }
             (_, Tool::Align) => crate::aligntool::click(
                 doc,
                 view,
@@ -4508,7 +4540,7 @@ fn plan_click(
         return Ok(());
     }
     match tool {
-        Tool::Select | Tool::Align | Tool::Measure => Ok(()),
+        Tool::Select | Tool::Align | Tool::Trim | Tool::Measure => Ok(()),
         Tool::Level => {
             state.status = Some(
                 "Level lines are drawn in a section or elevation. Here, add, rename and move levels in the Levels window.".into(),
