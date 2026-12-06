@@ -370,6 +370,15 @@ pub fn set_library_chosen(dir: &Path) -> std::io::Result<()> {
     std::fs::write(&f, dir.to_string_lossy().as_bytes())
 }
 
+/// The folder objects added to the library go to (from a maker's IFC
+/// file): the program's own, or the first of `CREABIM_LIBRARY`.
+pub fn library_add_dir() -> Option<std::path::PathBuf> {
+    match std::env::var_os("CREABIM_LIBRARY") {
+        Some(v) => std::env::split_paths(&v).find(|p| !p.as_os_str().is_empty()),
+        None => library_home(),
+    }
+}
+
 /// The library folders read as the program starts: its own, then the
 /// one chosen (a shared one, say), whose items win; the variable
 /// `CREABIM_LIBRARY` in their place where it is set (tests, dev shots).

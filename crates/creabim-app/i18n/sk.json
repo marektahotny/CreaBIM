@@ -10829,5 +10829,22 @@
   "Central heat recovery units": "Centrálne rekuperačné jednotky",
   "Room heat recovery units": "Izbové rekuperačné jednotky",
   "Parts of heat recovery ventilation": "Položky rozvodov rekuperácie",
-  "Ranges of underfloor heating manifolds": "Rady rozdeľovačov podlahového vykurovania"
+  "Ranges of underfloor heating manifolds": "Rady rozdeľovačov podlahového vykurovania",
+  "Add objects from a maker's IFC file…": "Pridať objekty z IFC súboru výrobcu…",
+  "Each object of the file (a washbasin, a radiator, a pump) becomes an object of the library: its shape and materials kept in a file of the library's own, its source the maker and model the file names and the file itself. The IFC file is read only now.": "Každý objekt súboru (umývadlo, radiátor, čerpadlo) sa stane objektom knižnice: jeho tvar a materiály sa uložia do vlastného súboru knižnice, ako zdroj sa uvedie výrobca a model zo súboru a samotný súbor. IFC súbor sa číta len teraz.",
+  "A maker's IFC file": "IFC súbor výrobcu",
+  "Couldn't read the IFC file": "IFC súbor sa nepodarilo prečítať",
+  "There is no settings folder to keep the library in.": "Nie je priečinok nastavení, kde by bola knižnica.",
+  "Added to the element library:": "Pridané do knižnice prvkov:",
+  "They are in the catalogue under From the library.": "Sú v katalógu v skupine Z knižnice.",
+  "Not added:": "Nepridané:",
+  "Objects of the IFC file": "Objekty IFC súboru",
+  "The file holds no object CreaBIM can read.": "Súbor neobsahuje objekt, ktorý CreaBIM vie prečítať.",
+  "Source of the data": "Zdroj údajov",
+  "Add to the library": "Pridať do knižnice",
+  "Each object chosen becomes a file of the program's own library folder (objekty), read at every start; it is in the catalogue at once": "Každý vybraný objekt sa stane súborom vlastného priečinka knižnice programu (objekty), číta sa pri každom štarte; v katalógu je hneď",
+  "Choose an object; each needs a name and the source of its data": "Vyberte objekt; každý potrebuje názov a zdroj údajov",
+  "the file holds no shape CreaBIM can read": "súbor neobsahuje tvar, ktorý CreaBIM vie prečítať",
+  "the object is too detailed: its file would be larger than {} MB": "objekt je príliš podrobný: jeho súbor by mal viac ako {} MB",
+  "{class} is not a class CreaBIM places as an object: the object is kept as IfcFurniture (its library file can name another)": "{class} nie je trieda, ktorú CreaBIM vkladá ako objekt: objekt zostáva IfcFurniture (v jeho súbore knižnice sa dá uviesť iná)"
 }
