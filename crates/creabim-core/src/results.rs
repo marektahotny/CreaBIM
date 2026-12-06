@@ -62,6 +62,8 @@ pub enum Unit {
     KNm,
     /// Area load or pressure, kN/m².
     KNm2,
+    /// A ratio shown to 2 places (a check's utilisation, 0,72).
+    Ratio,
 }
 
 impl Unit {
@@ -93,6 +95,7 @@ impl Unit {
             Unit::KN => "kN",
             Unit::KNm => "kN/m",
             Unit::KNm2 => "kN/m²",
+            Unit::Ratio => "",
         }
     }
 
@@ -102,7 +105,7 @@ impl Unit {
             Unit::None | Unit::W | Unit::Pa | Unit::Mm | Unit::DbA | Unit::Wm2 => 0,
             Unit::Ls | Unit::Ms => 3,
             Unit::Kgh => 1,
-            Unit::KW | Unit::Lmin | Unit::M3h | Unit::KPa | Unit::PerH | Unit::A => 2,
+            Unit::KW | Unit::Lmin | Unit::M3h | Unit::KPa | Unit::PerH | Unit::A | Unit::Ratio => 2,
             _ => 1,
         }
     }
@@ -187,7 +190,7 @@ impl CalcValue {
             Val::Num(v) => {
                 let s = format!("{:.*}", self.unit.decimals(), v);
                 match self.unit {
-                    Unit::None => s,
+                    Unit::None | Unit::Ratio => s,
                     u => format!("{s} {}", u.text()),
                 }
             }

@@ -847,6 +847,9 @@ impl CreaBimApp {
                 Item::new("statics:loads", "Loads and take-down…")
                     .icon("statics-loads")
                     .hint("Snow, the imposed load of the rooms, the self-weight of the build-ups, and the loads on each wall, lintel, beam and footing"),
+                Item::new("statics:roof", "Timber roof check…")
+                    .icon("roof-check")
+                    .hint("The classic timber roof by STN EN 1995-1-1 like the sample calculation (FIN EC): frames from the drawn framing, forces, the check of each member, reactions and a PDF protocol"),
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
