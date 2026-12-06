@@ -36,6 +36,11 @@ pub enum How {
     /// it moves its side furthest along `n` (George 2026-12-03: "a
     /// vnutorne rozmery").
     Extent { n: DVec2 },
+    /// A pipe's or duct's height at its end `end` (0 start, 1 end), above
+    /// its floor, as Revit's elevation control at a pipe's end (George
+    /// 2026-12-06): typing it raises or drops that end, so ends at
+    /// different heights make a fall; the pipes joined there follow.
+    Height { end: usize },
 }
 
 /// One temporary dimension, in the plan's drawing.
@@ -361,6 +366,9 @@ pub fn find(
     let Some(e) = model.get(id) else {
         return vec![];
     };
+    if let ElementKind::Pipe(p) = &e.kind {
+        return pipe_heights(id, p);
+    }
     // a level in a section or elevation (A5-2): its height above the level
     // below and below the level above, at the middle of the pane
     if let ElementKind::Level(l) = &e.kind {
@@ -738,7 +746,74 @@ pub fn find(
 
 /// `d` made `value` long: the transaction that moves its element, with the
 /// status bar's message; else why it can't.
+/// A pipe's two end heights: each chip beside its end, out to the side
+/// of the run (a vertical pipe's bottom below, its top above).
+fn pipe_heights(id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
+    let (a, b) = (p.start.truncate(), p.end.truncate());
+    let run = (b - a).normalize_or_zero();
+    let side = if run == DVec2::ZERO { DVec2::X } else { run.perp() };
+    let lower = usize::from(p.end.z < p.start.z);
+    [(0, a, p.start.z), (1, b, p.end.z)]
+        .into_iter()
+        .map(|(end, at, z)| {
+            // which way the chip sits: off the run's end, to its side; on a
+            // riser below its bottom and above its top
+            let away = if run == DVec2::ZERO {
+                if end == lower {
+                    DVec2::new(0.6, -1.0)
+                } else {
+                    DVec2::new(0.6, 1.0)
+                }
+            } else {
+                let out = if end == 0 { -run } else { run };
+                out + side
+            };
+            TempDim {
+                owner: id,
+                other: None,
+                a: at,
+                b: at + away.normalize() * 1e-3,
+                value: z,
+                how: How::Height { end },
+                held: None,
+                to: crate::i18n::tr("the floor"),
+                reach: None,
+            }
+        })
+        .collect()
+}
+
+/// A pipe's end `end` set to `z` above its floor; what is joined there
+/// follows.
+fn set_height(model: &Model, d: &TempDim, end: usize, z: f64) -> Result<(Transaction, String), String> {
+    let e = model.get(d.owner).ok_or("It is gone.")?;
+    let mut n = e.clone();
+    let ElementKind::Pipe(p) = &mut n.kind else {
+        return Err("It is not a pipe.".into());
+    };
+    let q = if end == 0 { &mut p.start } else { &mut p.end };
+    if (q.z - z).abs() < 1e-7 {
+        return Err("Already that high.".into());
+    }
+    q.z = z;
+    if p.length() < 0.005 {
+        return Err("That would leave the pipe with no length.".into());
+    }
+    let mut changed = vec![n.clone()];
+    let follow = creabim_core::joins::follow(model, &mut changed);
+    let mut tx = Transaction::new(format!("Set the height of {}", e.name)).replace(e.clone(), n);
+    for (o, f) in follow {
+        if o.id != e.id {
+            tx = tx.replace(o, f);
+        }
+    }
+    Ok((tx, format!("{} Z {}", crate::i18n::tr("Height set:"), bare(z))))
+}
+
 pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, String), String> {
+    if let How::Height { end } = d.how {
+        return set_height(model, d, end, value);
+    }
     // 0 sets it flush against what it measures to; a length must be more
     if value < 0.0 || (value == 0.0 && matches!(d.how, How::Length { .. } | How::Extent { .. })) {
         return Err(if value < 0.0 {
@@ -795,6 +870,7 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
                 tx = tx.replace(o, now);
             }
         }
+        How::Height { .. } => unreachable!("heights are set above"),
         How::Extent { n } => {
             // the points on its far side along `n` move out
             let ElementKind::Site(site) = &e.kind else {
@@ -1404,6 +1480,13 @@ pub fn interact(
         .collect();
     for (i, d) in dims.iter().enumerate() {
         let (mut a, mut b) = (xf.to_screen(d.a), xf.to_screen(d.b));
+        let height = matches!(d.how, How::Height { .. });
+        if height {
+            // a chip by the end, no dimension line
+            let at = a + (b - a).normalized() * 30.0;
+            a = at;
+            b = at;
+        }
         let out = {
             let from = a;
             let n = Vec2::new(-(b - a).y, (b - a).x).normalized();
@@ -1417,7 +1500,7 @@ pub fn interact(
             }
         };
         let text_w = bare(d.value).len() as f32 * 7.0 + 30.0;
-        for _ in 0..4 {
+        for _ in 0..if height { 0 } else { 4 } {
             let mid = a + (b - a) / 2.0;
             let boxed = Rect::from_center_size(mid, Vec2::new(text_w, 20.0)).expand(12.0);
             if !grips.iter().any(|g| boxed.contains(*g)) {
@@ -1438,18 +1521,22 @@ pub fn interact(
                 4.0,
             ));
         }
-        let along = (b - a).normalized();
-        let tick = Vec2::new(-along.y, along.x) * 5.0;
-        let stroke = Stroke::new(1.2, ink);
-        painter.line_segment([a, b], stroke);
-        for p in [a, b] {
-            painter.line_segment([p - tick - along * 3.0, p + tick + along * 3.0], stroke);
+        if !height {
+            let along = (b - a).normalized();
+            let tick = Vec2::new(-along.y, along.x) * 5.0;
+            let stroke = Stroke::new(1.2, ink);
+            painter.line_segment([a, b], stroke);
+            for p in [a, b] {
+                painter.line_segment([p - tick - along * 3.0, p + tick + along * 3.0], stroke);
+            }
         }
         let on = editing.is_some_and(|e| e.2 == i);
         let text = if on && temp.typed.typing() {
             format!("{}|", temp.typed.fields[0])
         } else if on {
             "|".to_string()
+        } else if height {
+            format!("Z {}", bare(d.value))
         } else {
             bare(d.value)
         };
@@ -1516,10 +1603,14 @@ pub fn interact(
         } else {
             temp.editing = Some((view, id, i));
             temp.typed.clear();
-            *status = Some(format!(
-                "Type the distance to {}, then Enter. Tab: the next value; Esc: stop.",
-                dims[i].to
-            ));
+            *status = Some(if matches!(dims[i].how, How::Height { .. }) {
+                crate::i18n::tr("Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.")
+            } else {
+                format!(
+                    "Type the distance to {}, then Enter. Tab: the next value; Esc: stop.",
+                    dims[i].to
+                )
+            });
         }
         return Some(None);
     }
@@ -1553,7 +1644,13 @@ pub fn interact(
                 return Some(None);
             }
             if keys == crate::tracker::Keys::Enter {
-                let typed = temp.typed.distance();
+                // a height may be below the floor
+                let typed = if matches!(dims[i].how, How::Height { .. }) {
+                    let t = temp.typed.fields[0].trim().to_string();
+                    (!t.is_empty()).then(|| crate::units::parse(&t)).flatten()
+                } else {
+                    temp.typed.distance()
+                };
                 temp.typed.clear();
                 temp.editing = None;
                 let Some(v) = typed else {
@@ -1579,6 +1676,40 @@ pub fn interact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pipes_end_heights_show_and_typing_one_makes_a_fall_the_joined_pipe_following() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let draft = crate::pipesui::PipeDraft::default();
+        let mut a = draft.pipe(level, DVec2::new(0.0, 0.0), DVec2::new(4.0, 0.0));
+        a.start.z = 0.5;
+        a.end.z = 0.5;
+        let mut b = draft.pipe(level, DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0));
+        b.start.z = 0.5;
+        b.end.z = 0.5;
+        let (ea, eb) = (
+            Element::new("a", ElementKind::Pipe(a)),
+            Element::new("b", ElementKind::Pipe(b)),
+        );
+        let (ia, ib) = (ea.id, eb.id);
+        doc.commit(Transaction::new("p").insert(ea).insert(eb)).unwrap();
+        let dims = find(doc.model(), level, ia, DVec2::ZERO, WallRef::default(), None);
+        assert_eq!(dims.len(), 2);
+        assert!(dims.iter().all(|d| (d.value - 0.5).abs() < 1e-12));
+        let end = dims.iter().find(|d| d.how == How::Height { end: 1 }).unwrap();
+        let (tx, _) = set(doc.model(), end, 0.46).unwrap();
+        doc.commit(tx).unwrap();
+        let z = |id: ElementId| match &doc.model().get(id).unwrap().kind {
+            ElementKind::Pipe(p) => (p.start.z, p.end.z),
+            _ => panic!(),
+        };
+        assert_eq!(z(ia), (0.5, 0.46));
+        // the pipe joined there drops with it; below the floor is fine
+        assert!((z(ib).0 - 0.46).abs() < 1e-12);
+        let end = &find(doc.model(), level, ib, DVec2::ZERO, WallRef::default(), None)[1];
+        assert!(set(doc.model(), end, -0.07).is_ok());
+    }
     use creabim_core::{Document, Grid, Level, Wall};
 
     fn setup() -> (Document, ElementId, [ElementId; 3], ElementId) {
