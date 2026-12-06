@@ -641,10 +641,20 @@ impl CreaBimApp {
             self.load_climate_sites();
         }
         if to_source {
-            let mut s = self.heat_source.clone().unwrap_or_default();
+            // the window as the project has it, a placed unit kept as it is
+            let opening = self.heat_source.is_none();
+            let mut s = self
+                .heat_source
+                .clone()
+                .unwrap_or_else(|| self.heat_source_loaded());
+            if opening {
+                self.heat_source_opened = Some(s.clone());
+            }
             s.input.heat_load = (b.phi / 1000.0).clamp(0.5, 200.0);
             s.input.te = o.te.clamp(-25.0, 0.0);
-            if s.kind.is_heat_pump() {
+            if s.kind.is_heat_pump()
+                && super::heatsourceui::placed_source(self.doc.model()).is_none()
+            {
                 s.size = creabim_services::hpsizing::recommend_of(
                     super::heatsourceui::curve_kind(s.kind),
                     &s.input,
