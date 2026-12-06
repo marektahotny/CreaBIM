@@ -28,6 +28,7 @@
 use crate::frame2d::{self, Case, LineLoad, Member, Node, NodeLoad, Solution};
 use crate::statics::{self, value, T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION};
 use crate::statics::{T_TIMBER_DURATION, T_TIMBER_GAMMA, T_TIMBER_KDEF, T_TIMBER_KMOD};
+use crate::wind::{self, RoofWind};
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::{self, EndFix, Role, SectionData};
 use creabim_core::results::{CalcValue as V, ResultSet, Unit};
@@ -254,7 +255,7 @@ pub struct Support {
     pub holds_x: bool,
 }
 
-/// The load cases.
+/// The load cases besides the wind's.
 pub const CASES: [&str; 5] = [
     "Vlastná tiaž",
     "Stále",
@@ -263,11 +264,45 @@ pub const CASES: [&str; 5] = [
     "Sneh – vpravo odľahčený",
 ];
 
+/// Every load case: the five of [`CASES`], then the wind's (one each
+/// wind direction and its zones' pressure or suction, [`wind::CASES`]).
+pub const NC: usize = 5 + wind::CASES;
+
+/// The first wind case.
+pub const W0: usize = 5;
+
+/// Factors of the cases, the first five given, the wind's none.
+pub fn factors(f: [f64; 5]) -> [f64; NC] {
+    let mut out = [0.0; NC];
+    out[..5].copy_from_slice(&f);
+    out
+}
+
+/// A case's name: one of [`CASES`] or the wind's of the frame.
+pub fn case_name(f: &Frame, i: usize) -> String {
+    match i {
+        i if i < W0 => CASES[i].to_string(),
+        i => match f.wind_names.get(i - W0) {
+            Some(n) if n.starts_with("vietor") => format!("V{}", &n[1..]),
+            Some(n) if !n.is_empty() => format!("Vietor – {n}"),
+            _ => format!("Vietor {}", i - W0 + 1),
+        },
+    }
+}
+
+/// A case's short mark in a combination: G1, G2, S, Sľ, Sp, W1…
+pub fn case_mark(i: usize) -> String {
+    match i {
+        i if i < W0 => ["G1", "G2", "S", "Sľ", "Sp"][i].to_string(),
+        i => format!("W{}", i - W0 + 1),
+    }
+}
+
 /// A combination of the cases.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Combo {
     pub name: String,
-    pub factors: [f64; 5],
+    pub factors: [f64; NC],
     /// Ultimate (únosnosť) or serviceability (použiteľnosť).
     pub uls: bool,
     /// kmod of its shortest load; none while a table lacks it.
@@ -299,6 +334,8 @@ pub struct Frame {
     pub alike: usize,
     /// The roof's pitch at its rafters, °.
     pub pitch: f64,
+    /// The wind cases' names (by [`wind::CASES`]), empty without wind.
+    pub wind_names: Vec<String>,
 }
 
 /// One row of the load table (the sample's "Zaťaženie strechy").
@@ -368,9 +405,12 @@ pub struct Reaction {
     pub what: String,
     pub by: Option<ElementId>,
     /// Characteristic per case (Rz up +) and the ULS extreme, kN.
-    pub rz: [f64; 5],
-    pub rx: [f64; 5],
+    pub rz: [f64; NC],
+    pub rx: [f64; NC],
     pub rz_d: Option<f64>,
+    /// The least Rz of the ULS combinations: below 0 the support is
+    /// lifted (kotviť).
+    pub rz_min: Option<f64>,
     pub rx_d: Option<f64>,
     /// Per m of the support (the reaction over the frame's width), kN/m.
     pub per_m: Option<f64>,
@@ -611,6 +651,8 @@ struct Ctx<'a> {
     g_roof: f64,
     snow: Option<f64>,
     drift: Option<f64>,
+    /// The wind on the frame's roof.
+    wind: Option<&'a RoofWind>,
 }
 
 fn e_mean(tables: &[ParamTable], grade: &str) -> Option<f64> {
@@ -798,9 +840,10 @@ fn reactions_of(f: &Frame) -> Vec<Reaction> {
             frame: f.name.clone(),
             what: format!("{}{side}", sp.what),
             by: sp.by,
-            rz: [0.0; 5],
-            rx: [0.0; 5],
+            rz: [0.0; NC],
+            rx: [0.0; NC],
             rz_d: None,
+            rz_min: None,
             rx_d: None,
             per_m: None,
         };
@@ -816,6 +859,9 @@ fn reactions_of(f: &Frame) -> Vec<Reaction> {
             let x = c.sol.reactions[sp.node][0];
             if r.rz_d.is_none_or(|v| z.abs() > v.abs()) {
                 r.rz_d = Some(z);
+            }
+            if r.rz_min.is_none_or(|v| z < v) {
+                r.rz_min = Some(z);
             }
             if r.rx_d.is_none_or(|v| x.abs() > v.abs()) {
                 r.rx_d = Some(x);
@@ -973,7 +1019,7 @@ fn hold_each_part(f: &mut Frame, force: bool) {
 
 /// The load cases of a cross frame.
 fn cross_cases(f: &Frame, cx: &Ctx) -> Vec<Case> {
-    let mut cases = vec![Case::default(); 5];
+    let mut cases = vec![Case::default(); NC];
     let lowest = f
         .members
         .iter()
@@ -1033,6 +1079,34 @@ fn cross_cases(f: &Frame, cx: &Ctx) -> Vec<Case> {
                 }
             }
         }
+        // the wind: its pressure square to the slope, qp·cpe per m² of
+        // the slope (STN EN 1991-1-4, 5.2), over the member the mean of
+        // its zones along it, + toward the roof
+        if let (Some(rw), true) = (cx.wind, matches!(fm.role, Role::Rafter | Role::Sprocket)) {
+            let at = |x: f64| f.origin + f.dir * x;
+            const STEPS: usize = 12;
+            let mut sum = [0.0; wind::CASES];
+            for k in 0..STEPS {
+                let t = (k as f64 + 0.5) / STEPS as f64;
+                let w = rw.at(at(p.x + (q.x - p.x) * t));
+                for (s, v) in sum.iter_mut().zip(w) {
+                    *s += v / STEPS as f64;
+                }
+            }
+            // the roof's outward normal in the frame's plane
+            let (tx, tz) = ((q.x - p.x) / l, (q.z - p.z) / l);
+            let (nx, nz) = if tx >= 0.0 { (-tz, tx) } else { (tz, -tx) };
+            for (c, w) in sum.iter().enumerate() {
+                if w.abs() < 1e-9 {
+                    continue;
+                }
+                cases[W0 + c].lines.push(LineLoad {
+                    member: i,
+                    qx: -w * f.width * nx,
+                    qz: -w * f.width * nz,
+                });
+            }
+        }
         if cx.s.ceiling > 0.0
             && matches!(fm.role, Role::Collar | Role::TieBeam)
             && ((fm.a.y + fm.b.y) / 2.0 - lowest).abs() < 0.05
@@ -1060,6 +1134,10 @@ fn kmod(tables: &[ParamTable], service: u8, load: &str) -> (Option<f64>, String)
     (value(tables, T_TIMBER_KMOD, &row, &class), class)
 }
 
+/// A leading variable load: its case, its ψ0, the accompanying cases
+/// with their ψ0.
+type Lead = (usize, Option<f64>, Vec<(usize, f64)>);
+
 const ORDER: [&str; 5] = ["instantaneous", "short", "medium", "long", "permanent"];
 
 fn combos(
@@ -1078,8 +1156,9 @@ fn combos(
     let (gs, gi, gq) = (c("gamma_G_sup"), c("gamma_G_inf"), c("gamma_Q"));
     let (km_g, cl_g) = kmod(tables, service, "G");
     let (km_s, cl_s) = kmod(tables, service, "S");
+    let (km_w, cl_w) = kmod(tables, service, "W");
     let mut out = vec![];
-    let sol = |f: [f64; 5]| -> Option<Solution> {
+    let sol = |f: &[f64; NC]| -> Option<Solution> {
         let mut s = Solution::default();
         for (i, k) in f.iter().enumerate() {
             if *k == 0.0 {
@@ -1089,35 +1168,50 @@ fn combos(
         }
         Some(s)
     };
-    let name = |f: [f64; 5]| -> String {
+    let name = |f: &[f64; NC]| -> String {
         let mut parts = vec![];
         for (i, k) in f.iter().enumerate() {
             if *k != 0.0 {
-                parts.push(
-                    format!("{:.2}·{}", k, ["G1", "G2", "S", "Sľ", "Sp"][i]).replace('.', ","),
-                );
+                parts.push(format!("{:.2}·{}", k, case_mark(i)).replace('.', ","));
             }
         }
         parts.join(" + ")
     };
-    // the shorter class of G and S (instantaneous first)
-    let shorter = |a: (Option<f64>, String), b: (Option<f64>, String)| {
-        let ia = ORDER.iter().position(|x| *x == a.1).unwrap_or(9);
-        let ib = ORDER.iter().position(|x| *x == b.1).unwrap_or(9);
-        if ia <= ib {
-            a
-        } else {
-            b
+    // the shortest class of the loads in it (instantaneous first)
+    let rank = |c: &str| ORDER.iter().position(|x| *x == c).unwrap_or(9);
+    let class_of = |f: &[f64; NC]| -> (Option<f64>, String) {
+        let mut best = (km_g, cl_g.clone());
+        let mut take = |k: (Option<f64>, String)| {
+            if rank(&k.1) < rank(&best.1) {
+                best = k;
+            }
+        };
+        if f[2..W0].iter().any(|v| *v != 0.0) {
+            take((km_s, cl_s.clone()));
         }
+        if f[W0..].iter().any(|v| *v != 0.0) {
+            take((km_w, cl_w.clone()));
+        }
+        best
     };
     let snows: Vec<usize> = if drift { vec![2, 3, 4] } else { vec![2] };
-    let has_snow = cases[2].is_some();
+    let snows: Vec<usize> = snows.into_iter().filter(|&i| cases[i].is_some()).collect();
+    let winds: Vec<usize> = (W0..NC).filter(|&i| cases[i].is_some()).collect();
+    let psi0 = |k: &str| value(tables, T_PSI, k, "psi0");
+    let (p0s, p0w) = (psi0("snow_up_to_1000"), psi0("wind"));
+    if !snows.is_empty() && !winds.is_empty() && (p0s.is_none() || p0w.is_none()) {
+        waits.push(format!("ψ0 snehu a vetra ({})", source(tables, T_PSI)));
+    }
     match (gs, gq) {
         (Some(gs), Some(gq)) => {
-            let mut push = |f: [f64; 5], km: (Option<f64>, String)| {
-                if let Some(s) = sol(f) {
+            let mut push = |f: [f64; NC]| {
+                if out.iter().any(|o: &Combo| o.factors == f) {
+                    return;
+                }
+                if let Some(s) = sol(&f) {
+                    let km = class_of(&f);
                     out.push(Combo {
-                        name: name(f),
+                        name: name(&f),
                         factors: f,
                         uls: true,
                         kmod: km.0,
@@ -1126,32 +1220,55 @@ fn combos(
                     });
                 }
             };
-            push([gs, gs, 0.0, 0.0, 0.0], (km_g, cl_g.clone()));
-            if has_snow {
-                let both = shorter((km_g, cl_g.clone()), (km_s, cl_s.clone()));
-                for &k in &snows {
-                    let mut f = [gs, gs, 0.0, 0.0, 0.0];
-                    if expr == "6.10ab" {
-                        // 6.10a with ψ0 and 6.10b with ξ: the larger
-                        // governs; both checked
-                        if let (Some(p0), Some(xi)) =
-                            (value(tables, T_PSI, "snow_up_to_1000", "psi0"), c("xi"))
-                        {
-                            f[k] = gq * p0;
-                            push(f, both.clone());
-                            let mut b = [xi * gs, xi * gs, 0.0, 0.0, 0.0];
-                            b[k] = gq;
-                            push(b, both.clone());
+            let g = |k: f64| factors([k, k, 0.0, 0.0, 0.0]);
+            push(g(gs));
+            // each variable load leading, each other kind with it by ψ0:
+            // (lead, ψ0 of the lead, the others with their ψ0)
+            let mut leads: Vec<Lead> = vec![];
+            for &k in &snows {
+                leads.push((k, p0s, vec![]));
+                if let Some(p) = p0w {
+                    for &w in &winds {
+                        leads.push((k, p0s, vec![(w, p)]));
+                    }
+                }
+            }
+            for &w in &winds {
+                leads.push((w, p0w, vec![]));
+                if let Some(p) = p0s {
+                    for &k in &snows {
+                        leads.push((w, p0w, vec![(k, p)]));
+                    }
+                }
+            }
+            for (lead, p0, acc) in &leads {
+                if expr == "6.10ab" {
+                    // 6.10a with every ψ0 and 6.10b with ξ: both checked
+                    if let (Some(p0), Some(xi)) = (p0, c("xi")) {
+                        let mut a = g(gs);
+                        a[*lead] = gq * p0;
+                        let mut b = g(xi * gs);
+                        b[*lead] = gq;
+                        for (i, p) in acc {
+                            a[*i] = gq * p;
+                            b[*i] = gq * p;
                         }
-                    } else {
-                        f[k] = gq;
-                        push(f, both.clone());
+                        push(a);
+                        push(b);
                     }
-                    if let Some(gi) = gi {
-                        let mut f = [gi, gi, 0.0, 0.0, 0.0];
-                        f[k] = gq;
-                        push(f, both.clone());
+                } else {
+                    let mut f = g(gs);
+                    f[*lead] = gq;
+                    for (i, p) in acc {
+                        f[*i] = gq * p;
                     }
+                    push(f);
+                }
+                // the permanent load favourable (lifting wind, one side)
+                if let (Some(gi), true) = (gi, acc.is_empty()) {
+                    let mut f = g(gi);
+                    f[*lead] = gq;
+                    push(f);
                 }
             }
         }
@@ -1163,18 +1280,25 @@ fn combos(
     if expr.is_empty() && gs.is_some() {
         waits.push("výraz kombinácie 6.10 / 6.10ab (STN EN 1990 + NA)".into());
     }
+    if !winds.is_empty() && km_w.is_none() {
+        waits.push(format!(
+            "trieda trvania zaťaženia vetra W a jej kmod ({})",
+            source(tables, T_TIMBER_DURATION)
+        ));
+    }
     // serviceability: characteristic
     for f in [
         [1.0, 1.0, 0.0, 0.0, 0.0],
         [1.0, 1.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0, 0.0],
     ] {
-        if !has_snow && f[2] != 0.0 {
+        let f = factors(f);
+        if cases[2].is_none() && f[2] != 0.0 {
             continue;
         }
-        if let Some(s) = sol(f) {
+        if let Some(s) = sol(&f) {
             out.push(Combo {
-                name: name(f),
+                name: name(&f),
                 factors: f,
                 uls: false,
                 kmod: None,
@@ -1522,7 +1646,7 @@ fn deflection(
         ));
         return out;
     };
-    let find = |f0: [f64; 5]| f.combos.iter().find(|c| !c.uls && c.factors == f0);
+    let find = |f0: [f64; 5]| f.combos.iter().find(|c| !c.uls && c.factors == factors(f0));
     let (Some(g), sn) = (
         find([1.0, 1.0, 0.0, 0.0, 0.0]),
         find([0.0, 0.0, 1.0, 0.0, 0.0]),
@@ -1605,6 +1729,14 @@ fn signature(f: &Frame) -> String {
     s
 }
 
+/// The highest utilisation of a frame's members.
+fn worst(f: &Frame, tables: &[ParamTable], s: &Settings, service: u8) -> f64 {
+    (0..f.members.len())
+        .filter(|&k| !f.members[k].fe.is_empty())
+        .filter_map(|k| check_member(f, k, tables, s, service).util)
+        .fold(-1.0, f64::max)
+}
+
 /// Check the timber roof of `model`.
 pub fn check(
     model: &Model,
@@ -1630,7 +1762,13 @@ pub fn check(
         T_PSI,
         T_TIMBER_KDEF,
         T_TIMBER_DEFLECTION,
-    ] {
+        statics::T_WIND_ZONES,
+        statics::T_WIND_TERRAIN,
+        statics::T_WIND_BASIC,
+    ]
+    .into_iter()
+    .chain(wind::TABLES)
+    {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
                 out.sources
@@ -1672,6 +1810,13 @@ pub fn check(
             .then(a.1.total_cmp(&b.1))
     });
     let mut used = vec![false; all.len()];
+    // the wind on each roof (STN EN 1991-1-4 + NA): qp(ze), the zones
+    let mut winds: Vec<(ElementId, Result<RoofWind, String>)> = vec![];
+    for e in model.iter() {
+        if let ElementKind::Roof(r) = &e.kind {
+            winds.push((e.id, statics::roof_wind(r, r.base(model), tables, ss)));
+        }
+    }
     let mut snow_note = String::new();
     let mut roof_el: Option<ElementId> = None;
     let mut frames: Vec<Frame> = vec![];
@@ -1909,6 +2054,7 @@ pub fn check(
             roof.map(|r| roof_table(model, Some(r.0), ss, s, tables, (None, String::new()), gg).g)
                 .unwrap_or(0.0)
         });
+        let rw = roof.and_then(|r| winds.iter().find(|w| w.0 == r.0));
         let cx = Ctx {
             tables,
             s,
@@ -1916,6 +2062,7 @@ pub fn check(
             g_roof,
             snow,
             drift: coef(tables, "snow_drift"),
+            wind: rw.and_then(|w| w.1.as_ref().ok()),
         };
         let Some(mut f) = assemble_firm(f, hold, &cx) else {
             out.left_out.push(format!(
@@ -1925,6 +2072,7 @@ pub fn check(
             continue;
         };
         hold_each_part(&mut f, false);
+        f.wind_names = cx.wind.map(|w| w.names.clone()).unwrap_or_default();
         f.cases = cross_cases(&f, &cx);
         if let Some(probe) = f.cases.first().cloned() {
             steady(&mut f, &probe, false);
@@ -1934,7 +2082,15 @@ pub fn check(
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                if (i == 2 && cx.snow.is_none()) || (i >= 3 && cx.drift.is_none()) {
+                let wind = i >= W0;
+                let same = wind
+                    && f.cases[W0..i]
+                        .iter()
+                        .any(|o| !o.lines.is_empty() && o.lines == c.lines);
+                if (i == 2 && cx.snow.is_none())
+                    || ((3..W0).contains(&i) && cx.drift.is_none())
+                    || (wind && (c.lines.is_empty() || same))
+                {
                     None
                 } else {
                     f.fe.solve(c)
@@ -1954,19 +2110,25 @@ pub fn check(
         f.combos = cs;
         frames.push(f);
     }
-    // frames alike stand as one
+    // frames alike stand as one: the one worst off (the wind differs at
+    // the gables and eaves) for them all
     let mut kept: Vec<Frame> = vec![];
-    for f in frames {
+    // the purlins take each frame's own reactions
+    let each = frames.clone();
+    for mut f in frames {
         let sig = signature(&f);
         if let Some(k) = kept.iter_mut().find(|k| signature(k) == sig) {
-            k.alike += 1;
+            let alike = k.alike + 1;
+            if worst(&f, tables, s, ss.service_class) > worst(k, tables, s, ss.service_class) {
+                std::mem::swap(k, &mut f);
+            }
+            k.alike = alike;
             // the members are checked once: their ids join
             for (a, b) in k.members.iter_mut().zip(&f.members) {
                 a.ids.extend(b.ids.iter().copied());
             }
             continue;
         }
-        let mut f = f;
         f.alike = 1;
         kept.push(f);
     }
@@ -1974,7 +2136,7 @@ pub fn check(
         f.name = format!("Väzba V{}", i + 1);
     }
     // the purlins on their posts, loaded by the rafters
-    let mut purlin_frames = purlins(&all, &kept, &mut used, tables, ss, s, rho);
+    let mut purlin_frames = purlins(&all, &each, &mut used, tables, ss, s, rho);
     for (i, f) in purlin_frames.iter_mut().enumerate() {
         f.name = format!("Väznica P{} – {}", i + 1, f.name);
     }
@@ -2019,11 +2181,42 @@ pub fn check(
             ));
         }
     }
-    out.notes.push(
-        "Vietor nie je v posúdení zahrnutý (súčinitele vonkajšieho tlaku cpe zo STN EN 1991-1-4 \
-         ešte nie sú v tabuľkách); vzorový výpočet 04/2019 ho tiež neuvažuje."
-            .into(),
-    );
+    // the wind, roof by roof (only those a frame stands under)
+    let under: Vec<ElementId> = kept
+        .iter()
+        .filter_map(|f| {
+            roof_at(
+                model,
+                f.origin
+                    + f.dir * f.fe.nodes.iter().map(|n| n.x).sum::<f64>()
+                        / f.fe.nodes.len().max(1) as f64,
+            )
+        })
+        .map(|r| r.0)
+        .collect();
+    for (id, w) in &winds {
+        if !under.contains(id) {
+            continue;
+        }
+        match w {
+            Ok(w) => out.notes.push(format!(
+                "Vietor (STN EN 1991-1-4 + NA): {}; ze = {} m, qp(ze) = {} kN/m², e = {} m. \
+                 Tlak kolmo na sklon we = qp·cpe,10 po oblastiach (na prút priemer oblastí \
+                 pozdĺž neho), pod presahom cpe steny; vnútorný tlak cpi sa neuvažuje \
+                 (pri uzavretom podkroví ho preber).",
+                w.form.label(),
+                f2(w.ze),
+                format!("{:.3}", w.qp).replace('.', ","),
+                f2(w.e_min)
+            )),
+            Err(e) => {
+                let t = format!("vietor: {e}");
+                if !out.waits.contains(&t) {
+                    out.waits.push(t);
+                }
+            }
+        }
+    }
     out.notes.push(
         "Nosné prvky sú v rovinnom ráme: osi prútov, spoje kleštín, stĺpikov a vzpier kĺbové, \
          krokvy spojité cez podpery a kleštiny, vo vrchole kĺb (ako vzor)."
@@ -2069,7 +2262,7 @@ fn purlins(
             continue;
         }
         // only a purlin the rafters rest on
-        let loads: Vec<(DVec2, [f64; 5])> = cross
+        let loads: Vec<(DVec2, [f64; NC])> = cross
             .iter()
             .flat_map(|f| {
                 f.supports
@@ -2079,7 +2272,7 @@ fn purlins(
             })
             .flat_map(|(f, sp)| {
                 let sols: Vec<Option<Solution>> = f.cases.iter().map(|c| f.fe.solve(c)).collect();
-                let mut r = [0.0; 5];
+                let mut r = [0.0; NC];
                 for (i, s) in sols.iter().enumerate() {
                     if let Some(s) = s {
                         r[i] = s.reactions[sp.node][1];
@@ -2193,7 +2386,7 @@ fn purlins(
             let t = ((x - pa.x) / (pb.x - pa.x)).clamp(0.0, 1.0);
             DVec2::new(x, pa.y + (pb.y - pa.y) * t)
         };
-        let pts: Vec<(DVec2, [f64; 5])> = loads.iter().map(|(q, r)| (along(*q), *r)).collect();
+        let pts: Vec<(DVec2, [f64; NC])> = loads.iter().map(|(q, r)| (along(*q), *r)).collect();
         // the load points as nodes: a member of no length marks them
         f.members = members;
         let cx = Ctx {
@@ -2203,6 +2396,7 @@ fn purlins(
             g_roof: 0.0,
             snow: None,
             drift: None,
+            wind: None,
         };
         // the purlin cut at each load point: hold list carries them as
         // free points (no fix)
@@ -2214,7 +2408,7 @@ fn purlins(
             continue;
         };
         f.supports.retain(|sp| !sp.what.is_empty());
-        let mut cases = vec![Case::default(); 5];
+        let mut cases = vec![Case::default(); NC];
         for (i, m) in f.fe.members.iter().enumerate() {
             let fm = &f.members[f.owner[i]];
             if let Some(w) = cx.unit_weight {
@@ -2235,7 +2429,7 @@ fn purlins(
             else {
                 continue;
             };
-            for c in 0..5 {
+            for c in 0..NC {
                 if r[c] != 0.0 {
                     if c >= 2 {
                         has_snow = true;
@@ -2254,7 +2448,11 @@ fn purlins(
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                if i >= 2 && !cases[i].nodes.iter().any(|_| true) {
+                let same = i >= W0
+                    && cases[W0..i]
+                        .iter()
+                        .any(|o| !o.nodes.is_empty() && o.nodes == c.nodes);
+                if (i >= 2 && cases[i].nodes.is_empty()) || same {
                     None
                 } else {
                     f.fe.solve(c)
@@ -2263,6 +2461,11 @@ fn purlins(
             .collect();
         let _ = has_snow;
         f.cases = cases;
+        f.wind_names = cross
+            .iter()
+            .find(|c| !c.wind_names.is_empty())
+            .map(|c| c.wind_names.clone())
+            .unwrap_or_default();
         let drift = sols[3].is_some();
         let (cs, _) = combos(&sols, tables, ss.service_class, drift);
         f.combos = cs;

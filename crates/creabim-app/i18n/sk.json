@@ -10814,7 +10814,7 @@
   "Combination": "Kombinácia",
   "waits": "čaká",
   "governing point": "rozhodujúci rez",
-  "Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; per m: over the frame's width.": "Charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh) a najnepriaznivejšie z kombinácií únosnosti, kladné nahor; na m: na zaťažovaciu šírku väzby.",
+  "Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width.": "Charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh) a najnepriaznivejšie z kombinácií únosnosti, kladné nahor; najmenšia pod 0 dvíha podperu (kotviť); na m: na zaťažovaciu šírku väzby.",
   "Where the values come from": "Odkiaľ sú hodnoty",
   "Members in no frame": "Prvky mimo väzieb",
   "Waits for the norm values": "Čaká na hodnoty z noriem",
