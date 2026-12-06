@@ -163,7 +163,7 @@ cargo run --release -p creabim-app   # the desktop app
 cargo test --workspace               # the test suite
 ```
 
-On Linux the app also needs a Vulkan or GL driver and `libxkbcommon-x11` at runtime. CI builds a Windows `.exe` on every pull request, downloadable from the run's artifacts.
+On Linux the app also needs a Vulkan or GL driver and `libxkbcommon-x11` at runtime. CI builds a Windows `.exe` for a pull request labelled `exe` (macOS: `exe-mac`) and publishes it as a pre-release on the Releases page (tag `build-<date>-<version>-<platform>`); the two newest builds of each platform are kept.
 
 ### Command line
 

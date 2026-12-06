@@ -12,11 +12,13 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Artifact storage is limited (500 MB on GitHub Free) and every build of
-  # the apps is 40-70 MB, so app files are kept only when asked for: a pull
-  # request labelled "exe" (Windows) or "exe-mac" (macOS), a run started by
-  # hand, or a push to main. They are kept 14 days; the artifact cleanup
-  # workflow keeps only the two newest builds anyway.
+  # App files are built for download only when asked for: a pull request
+  # labelled "exe" (Windows) or "exe-mac" (macOS), a run started by hand, or
+  # a push to main. They are published as a pre-release (Releases page, tag
+  # build-<date>-<version>-<platform>), not as Actions artifacts: artifacts
+  # count towards the 0.5 GB Actions storage of GitHub Free (charged per
+  # GB-hour), release files do not. The cleanup job keeps the two newest
+  # builds of each platform.
   KEEP_EXE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe') }}
   KEEP_MAC: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe-mac') }}
 
@@ -108,7 +110,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: env.KEEP_EXE == 'true'
         with:
-          retention-days: 3
+          # Actions storage is charged per hour: keep these small files one day
+          retention-days: 1
           name: sample-exports
           path: |
             house.ifc
@@ -122,6 +125,8 @@ jobs:
   windows-build:
     name: Windows app build
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -131,14 +136,22 @@ jobs:
         shell: bash
         # shown as George numbers it: 0.5.1 is 0.5-1, 0.6.0 is 0.6
         run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/; s/^([0-9]+\.[0-9]+)\.([1-9][0-9]*)$/\1-\2/')" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Publish the app as a pre-release
         if: env.KEEP_EXE == 'true'
-        with:
-          retention-days: 14
-          name: creabim-windows-${{ env.VERSION }}
-          path: |
-            target/release/creabim-app.exe
-            target/release/creabim.exe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          name="creabim-windows-$VERSION"
+          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe
+          tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-windows"
+          gh release create "$tag" "$name.zip" --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" --prerelease --latest=false \
+            --title "CreaBIM $VERSION Windows ($(date -u +%Y-%m-%d))" \
+            --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Unzip and run creabim-app.exe."
+          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
   # Apple Silicon (M1 and later) only, built for its own cores: drawing
   # through Metal (wgpu), the calculations compiled for apple-m1 (NEON and
@@ -148,6 +161,8 @@ jobs:
   macos-build:
     name: macOS app build (Apple Silicon)
     runs-on: macos-latest
+    permissions:
+      contents: write
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
       CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C target-cpu=apple-m1"
@@ -187,18 +202,26 @@ jobs:
           kill -0 $pid && echo "running after 20 s"
           kill $pid || true
           tail -n 40 ~/Library/Logs/CreaBIM/activity.log || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Publish the app as a pre-release
         if: env.KEEP_MAC == 'true'
-        with:
-          retention-days: 14
-          name: creabim-macos-apple-silicon-${{ env.VERSION }}
-          path: |
-            CreaBIM-*-macos-apple-silicon.dmg
-            CreaBIM-*-macos-apple-silicon.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-macos"
+          gh release create "$tag" CreaBIM-*-macos-apple-silicon.dmg CreaBIM-*-macos-apple-silicon.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" --prerelease --latest=false \
+            --title "CreaBIM $VERSION macOS Apple Silicon ($(date -u +%Y-%m-%d))" \
+            --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+          echo "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
-  # Keeps only the app files of the two newest builds (Windows or macOS) and
-  # deletes every older artifact, so the storage never fills up again.
-  # Artifacts younger than two hours stay: another build may still be running.
+  # Actions artifacts count towards the 0.5 GB storage of GitHub Free (charged
+  # per GB-hour), so none are kept: app builds still stored as artifacts
+  # (made before builds went to Releases) are moved into a pre-release, every
+  # other artifact older than two hours is deleted (younger ones may belong
+  # to a run still going), and of the build pre-releases only the two newest
+  # of each platform stay (release files cost no Actions storage).
   artifact-cleanup:
     name: Keep only the two newest builds
     needs: [windows-build, macos-build]
@@ -209,27 +232,50 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Delete older artifacts
+      - name: Move old app artifacts into pre-releases, delete other artifacts
         run: |
           : > all.tsv
           for page in $(seq 1 50); do
             gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page" \
-              --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .workflow_run.id] | @tsv' > page.tsv
+              --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .workflow_run.head_sha] | @tsv' > page.tsv
             [ -s page.tsv ] || break
             cat page.tsv >> all.tsv
           done
-          keep=$(awk -F'\t' '$2 ~ /^creabim-(windows|macos)/ {print $3 "\t" $4}' all.tsv \
-            | sort -r | awk -F'\t' '!seen[$2]++ {print $2}' | head -2)
-          echo "keeping runs: $keep (and this run ${{ github.run_id }})"
           young=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          awk -F'\t' -v keep="$keep ${{ github.run_id }}" -v young="$young" '
-            BEGIN { n = split(keep, k, /[ \n]+/); for (i = 1; i <= n; i++) if (k[i] != "") K[k[i]] = 1 }
-            !($4 in K) && $3 < young { print $1 "\t" $2 }' all.tsv |
-          while IFS=$'\t' read -r id name; do
+          while IFS=$'\t' read -r id name created sha; do
+            [ -n "$id" ] || continue
+            [[ "$created" < "$young" ]] || continue
+            case "$name" in
+              creabim-windows-*) platform=windows; version=${name#creabim-windows-} ;;
+              creabim-macos-apple-silicon-*) platform=macos; version=${name#creabim-macos-apple-silicon-} ;;
+              *) platform= ;;
+            esac
+            if [ -n "$platform" ]; then
+              stamp=$(date -u -d "$created" +%Y%m%d-%H%M)
+              tag="build-$stamp-$version-$platform"
+              if ! gh release view "$tag" --repo "$REPO" > /dev/null 2>&1; then
+                gh api "repos/$REPO/actions/artifacts/$id/zip" > "$name.zip"
+                gh release create "$tag" "$name.zip" --repo "$REPO" --target "$sha" \
+                  --prerelease --latest=false \
+                  --title "CreaBIM $version $platform ($(date -u -d "$created" +%Y-%m-%d))" \
+                  --notes "Build $sha, moved here from the Actions artifact $name. Unzip it." || continue
+              fi
+            fi
             echo "delete $id $name"
             gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || true
+          done < all.tsv
+      - name: Keep the two newest build pre-releases of each platform
+        run: |
+          gh api "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.prerelease) | .tag_name | select(test("^build-[0-9]{8}-[0-9]{4}-"))' > builds.txt
+          for platform in windows macos; do
+            grep -- "-$platform\$" builds.txt | sort -r | tail -n +3 | while read -r tag; do
+              echo "delete release $tag"
+              gh release delete "$tag" --repo "$REPO" --yes --cleanup-tag || true
+            done
           done
