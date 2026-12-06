@@ -395,6 +395,7 @@ pub fn library_dirs() -> Vec<std::path::PathBuf> {
 pub fn start_library() {
     creabim_services::extlib::set_dirs(library_dirs());
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
+    creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     let _ = std::thread::Builder::new()
         .name("library".into())
         .spawn(|| {

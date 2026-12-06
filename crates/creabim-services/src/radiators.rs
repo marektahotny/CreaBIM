@@ -12,11 +12,11 @@
 
 use crate::floorheat;
 use crate::heatloss::{self, RoomLoss};
-use creabim_core::catalogue::radiators::{lengths, Heater, Panel, PanelKind};
+use creabim_core::catalogue::radiators::{range_index, ranges, Heater, Panel, PanelKind};
 use creabim_core::{ElementId, ElementKind, Model, Transaction};
 
 /// What the system is designed with.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub supply_c: f64,
@@ -25,6 +25,17 @@ pub struct Settings {
     pub height: u32,
     /// The longest radiator to propose, mm.
     pub max_len: u32,
+    /// The range proposed: its code (element library, `radiatory`);
+    /// empty, or one not there, the built-in KORADO RADIK VK.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub range: String,
+}
+
+impl Settings {
+    /// The place of the range proposed in [`ranges`].
+    pub fn range_index(&self) -> u16 {
+        range_index(&self.range).unwrap_or(0)
+    }
 }
 
 impl Default for Settings {
@@ -34,6 +45,7 @@ impl Default for Settings {
             return_c: 45.0,
             height: 600,
             max_len: 1600,
+            range: String::new(),
         }
     }
 }
@@ -58,14 +70,17 @@ pub fn delta_t(supply: f64, ret: f64, ti: f64) -> f64 {
 /// The slimmest type, and of it the shortest radiator, that gives
 /// `need` W at `dt`, no longer than the settings allow.
 pub fn pick(need: f64, dt: f64, s: &Settings) -> Option<Panel> {
-    PanelKind::ALL.into_iter().find_map(|kind| {
-        lengths()
-            .into_iter()
-            .filter(|l| *l <= s.max_len)
-            .map(|length| Panel {
+    let range = s.range_index();
+    let r = &ranges()[range as usize];
+    r.kinds().find_map(|kind| {
+        r.lengths
+            .iter()
+            .filter(|l| **l <= s.max_len)
+            .map(|&length| Panel {
                 kind,
                 height: s.height,
                 length,
+                range,
             })
             .find(|p| p.output_w(dt) >= need)
     })
@@ -191,21 +206,28 @@ fn one(
             count += 1;
         }
         // none covers it: the largest there is
+        let range = s.range_index();
+        let r = &ranges()[range as usize];
+        let kind = r.kinds().last().unwrap_or(PanelKind::K33);
         panel = panel.or(Some(Panel {
-            kind: PanelKind::K33,
+            kind,
             height: s.height,
-            length: lengths()
-                .into_iter()
+            length: r
+                .lengths
+                .iter()
+                .copied()
                 .filter(|l| *l <= s.max_len)
                 .rfind(|l| {
                     Panel {
-                        kind: PanelKind::K33,
+                        kind,
                         height: s.height,
                         length: *l,
+                        range,
                     }
                     .made()
                 })
                 .unwrap_or(400),
+            range,
         }));
     }
     let output = panel.map_or(0.0, |p| p.output_w(dt) * count as f64);
@@ -428,6 +450,7 @@ mod tests {
             kind: PanelKind::K10,
             height: 600,
             length: 400,
+            range: 0,
         };
         let mut ids = vec![];
         for x in [7.0, 9.0] {

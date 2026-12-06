@@ -95,6 +95,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
 fn main() -> ExitCode {
     // the element library's objects, where CREABIM_LIBRARY names folders
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
+    creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()
@@ -712,7 +713,7 @@ fn library_export(dir: &std::path::Path) -> Result<(), String> {
     let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
     println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
     let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
-    println!("{n} devices (pumps, fans, extract valves, outlets)");
+    println!("{n} devices (radiator ranges, pumps, fans, extract valves, outlets)");
     Ok(())
 }
 

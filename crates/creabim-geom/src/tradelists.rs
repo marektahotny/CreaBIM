@@ -892,7 +892,9 @@ pub fn heaters(model: &Model) -> Schedule {
     for (h, ids) in &by_size {
         let what = match h {
             Heater::Panel(p) => format!(
-                "KORADO RADIK VK {} × {} cm, typ {}",
+                "{} {} {} × {} cm, typ {}",
+                p.range().maker,
+                p.range().name,
                 cm(p.height),
                 cm(p.length),
                 p.kind.number()
@@ -989,6 +991,7 @@ mod heater_tests {
             kind: PanelKind::K22,
             height: 600,
             length: 1000,
+            range: 0,
         };
         let t = TowelRail {
             height: 1220,
