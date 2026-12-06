@@ -200,7 +200,8 @@ impl Looks {
                     // a trade's terminals and devices in its colour, the
                     // plant in the colour of the trade it serves
                     ElementKind::Object(_) => match creabim_core::viewmodes::belongs(model, e) {
-                        creabim_core::viewmodes::Belongs::Trade(t) => Some(t),
+                        creabim_core::viewmodes::Belongs::Trade(t)
+                        | creabim_core::viewmodes::Belongs::Device(t) => Some(t),
                         creabim_core::viewmodes::Belongs::Plant => {
                             Trade::ALL.into_iter().find(|t| t.owns(model, e))
                         }
