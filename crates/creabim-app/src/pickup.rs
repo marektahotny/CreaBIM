@@ -274,6 +274,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             {
                 let tname = model.get(t).map_or(e.name.clone(), |x| x.name.clone());
                 s.objects.current = Some(creabim_core::objects::CatalogueObject {
+                    source: String::new(),
                     key: ty
                         .catalogue
                         .clone()

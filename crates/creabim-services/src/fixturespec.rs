@@ -369,7 +369,29 @@ pub fn placed_spec(model: &Model, e: &Element, family: &str) -> FixtureSpec {
     let plan = drawn(model, e);
     let base = spec_of(family, Some(&plan));
     let key = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.as_deref());
-    product_of(key, base.clone()).unwrap_or(base)
+    if let Some(spec) = product_of(key, base.clone()) {
+        return spec;
+    }
+    // an object of the element library: the product as its type's
+    // description gives it (from the library's file)
+    if key.is_some_and(|k| k.starts_with(crate::extlib::OBJECT_PREFIX)) {
+        let description = e
+            .of_type
+            .as_ref()
+            .and_then(|t| model.get(t.id))
+            .and_then(|t| match &t.kind {
+                creabim_core::ElementKind::ElementType(ty) => Some(ty.description.trim()),
+                _ => None,
+            })
+            .filter(|d| !d.is_empty());
+        if let Some(d) = description {
+            return FixtureSpec {
+                description: d.to_string(),
+                ..base
+            };
+        }
+    }
+    base
 }
 
 /// A row of the legend: a type, how many there are and which.

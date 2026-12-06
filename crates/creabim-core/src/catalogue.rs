@@ -349,6 +349,7 @@ impl Build {
     ) -> CatalogueObject {
         let key = format!("starter/{key}");
         CatalogueObject {
+            source: String::new(),
             key: key.clone(),
             name: name.into(),
             description: description.into(),
@@ -1604,8 +1605,44 @@ fn desk() -> CatalogueObject {
     )
 }
 
-/// Every starter object, by category.
+/// Where the element library's objects come from: set as the program
+/// starts (see `creabim_services::extlib`), it gives the built-in objects
+/// with the library's laid over them, or none when the library changes
+/// nothing.
+static LIBRARY: std::sync::OnceLock<fn() -> Option<Vec<CatalogueObject>>> =
+    std::sync::OnceLock::new();
+
+/// Set where the element library's objects come from, once, before the
+/// catalogue is first used. Returns false when it was set already.
+pub fn set_library(f: fn() -> Option<Vec<CatalogueObject>>) -> bool {
+    LIBRARY.set(f).is_ok()
+}
+
+/// Every starter object, by category: the built-in ones with the element
+/// library's laid over them, made once.
+pub fn all_starters() -> &'static [CatalogueObject] {
+    static ALL: std::sync::OnceLock<Vec<CatalogueObject>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        LIBRARY
+            .get()
+            .and_then(|f| f())
+            .unwrap_or_else(|| built_in_starters().to_vec())
+    })
+}
+
+/// The starter objects the program makes itself, made once.
+pub fn built_in_starters() -> &'static [CatalogueObject] {
+    static BUILT_IN: std::sync::OnceLock<Vec<CatalogueObject>> = std::sync::OnceLock::new();
+    BUILT_IN.get_or_init(make_starters)
+}
+
+/// Every starter object, by category (see [`all_starters`]).
 pub fn starters() -> Vec<CatalogueObject> {
+    all_starters().to_vec()
+}
+
+/// The starter objects as the program makes them.
+fn make_starters() -> Vec<CatalogueObject> {
     vec![
         washbasin(),
         wc(),
@@ -1656,7 +1693,7 @@ pub fn starters() -> Vec<CatalogueObject> {
 
 /// The starter object with this key.
 pub fn starter(key: &str) -> Option<CatalogueObject> {
-    starters().into_iter().find(|c| c.key == key)
+    all_starters().iter().find(|c| c.key == key).cloned()
 }
 
 #[cfg(test)]

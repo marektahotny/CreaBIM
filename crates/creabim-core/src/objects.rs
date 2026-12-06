@@ -1216,9 +1216,105 @@ pub struct CatalogueObject {
     /// Each part's material, by name, in part order.
     #[serde(default)]
     pub materials: Vec<Option<(String, Material)>>,
+    /// Where its shape and data come from (the maker's catalogue or data
+    /// sheet): an object of the element library must name it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
+/// The most parts, vertices and the farthest point (m from its origin)
+/// an object read from the element library may have.
+pub const LIBRARY_MAX_PARTS: usize = 2_000;
+pub const LIBRARY_MAX_VERTICES: usize = 1_000_000;
+pub const LIBRARY_MAX_REACH: f64 = 100.0;
+
 impl CatalogueObject {
+    /// Whether an object read from the element library is whole and
+    /// sound: a key, a name, the source of its data, sound parts within
+    /// reach, real numbers throughout.
+    pub fn check_library(&self) -> Result<(), String> {
+        if self.key.trim().is_empty() {
+            return Err("the object has no key (\"key\")".into());
+        }
+        if self.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        if self.source.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"source\" (the maker's catalogue or data sheet)"
+                    .into(),
+            );
+        }
+        let t = &self.object;
+        if t.parts.len() > LIBRARY_MAX_PARTS {
+            return Err(format!(
+                "the object has more than {LIBRARY_MAX_PARTS} parts"
+            ));
+        }
+        let n: usize = t.parts.iter().map(|p| p.mesh.vertices.len()).sum();
+        if n > LIBRARY_MAX_VERTICES {
+            return Err(format!(
+                "the object has more than {LIBRARY_MAX_VERTICES} vertices"
+            ));
+        }
+        t.validate()?;
+        let far = t
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.vertices.iter())
+            .any(|v| v.abs().max_element() > LIBRARY_MAX_REACH);
+        if far {
+            return Err(format!(
+                "a point of the object lies more than {LIBRARY_MAX_REACH} m from its origin"
+            ));
+        }
+        if !t.offset.is_finite() || t.offset.abs() > LIBRARY_MAX_REACH {
+            return Err(format!(
+                "the value offset = {} is outside the range",
+                t.offset
+            ));
+        }
+        if let Some(s) = t.supply {
+            for v in [s.power_w, s.gas_kw].into_iter().flatten() {
+                if !v.is_finite() || !(0.0..=1e7).contains(&v) {
+                    return Err(format!("the supply value {v} is outside the range"));
+                }
+            }
+        }
+        if self.materials.len() > t.parts.len() {
+            return Err("more materials than parts".into());
+        }
+        Ok(())
+    }
+
+    /// The names of its connection parts (`Connection <code> DN<n>`), by
+    /// which the calculations join it to pipes.
+    pub fn connection_names(&self) -> Vec<&str> {
+        let mut v: Vec<&str> = self
+            .object
+            .parts
+            .iter()
+            .map(|p| p.name.as_str())
+            .filter(|n| n.starts_with("Connection"))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether this object may stand in place of the built-in `b`: what
+    /// it is (category, IFC class and type, mount) and its connections
+    /// stay, so the calculations take it as they took `b`.
+    pub fn keeps(&self, b: &CatalogueObject) -> Result<(), String> {
+        let t = &self.object;
+        if t.category != b.object.category || t.ifc != b.object.ifc || t.mount != b.object.mount {
+            return Err("the category, IFC class or mount differs from the built-in object".into());
+        }
+        if self.connection_names() != b.connection_names() {
+            return Err("the connections differ from the built-in object".into());
+        }
+        Ok(())
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("catalogue objects serialize")
     }
@@ -1310,6 +1406,7 @@ pub fn from_type(model: &Model, type_id: ElementId, key: &str) -> Option<Catalog
         p.material = None;
     }
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name: e.name.clone(),
         description: description.clone(),
@@ -1365,6 +1462,7 @@ pub fn from_meshes(
         .map(|c| IfcKind::new(&c, "NOTDEFINED").normalized())
         .unwrap_or_default();
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name: name.to_string(),
         description: String::new(),

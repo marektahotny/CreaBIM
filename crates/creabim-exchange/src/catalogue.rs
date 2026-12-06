@@ -104,6 +104,7 @@ pub fn object(
         .map(|c| c.to_uppercase().chain(chars).collect())
         .unwrap_or_default();
     Some(CatalogueObject {
+        source: String::new(),
         key: key.to_string(),
         name,
         description: String::new(),

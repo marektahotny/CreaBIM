@@ -38,15 +38,28 @@ impl CreaBimApp {
         let mut reveal: Option<std::path::PathBuf> = None;
         // the library was read on its own thread as the program started:
         // asking for the types waits for it, if it is still at it
-        let all = pipe_types::all().len();
-        let built_in = pipe_types::built_in().len();
+        let groups = [
+            (
+                extlib::PIPE_TYPES,
+                "Types of pipe and duct",
+                pipe_types::built_in().len(),
+                pipe_types::all().len(),
+            ),
+            (
+                extlib::OBJECTS,
+                "Objects (fixtures, furniture, devices)",
+                creabim_core::catalogue::built_in_starters().len(),
+                creabim_core::catalogue::all_starters().len(),
+            ),
+        ];
         let notes = extlib::notes();
         let dirs = extlib::dirs().to_vec();
-        let count = |f: fn(&Outcome) -> bool| notes.iter().filter(|n| f(&n.outcome)).count();
-        let added = count(|o| *o == Outcome::Added);
-        let replaced = count(|o| *o == Outcome::Replaced);
-        let same = count(|o| *o == Outcome::Same);
-        let rejected = count(|o| matches!(o, Outcome::Rejected(_)));
+        let count = |cat: &str, f: fn(&Outcome) -> bool| {
+            notes
+                .iter()
+                .filter(|n| n.category == cat && f(&n.outcome))
+                .count()
+        };
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Element library"))
             .id(egui::Id::new("element.library"))
@@ -57,7 +70,7 @@ impl CreaBimApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(t(
-                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it (keeping all its sizes), a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
+                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
                     ))
                     .weak(),
                 );
@@ -95,25 +108,33 @@ impl CreaBimApp {
                     pattern = ui
                         .button(t("Save the built-in items as a pattern"))
                         .on_hover_text(t(
-                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into \"potrubia\", change it and give it a code of its own",
+                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into \"potrubia\" or \"objekty\", change it and give it a code (key) of its own",
                         ))
                         .clicked();
                 });
                 ui.separator();
-                ui.label(egui::RichText::new(t("Types of pipe and duct")).strong());
-                ui.label(format!(
-                    "{}: {built_in}   {}: {all}   {}: {added}   {}: {replaced}   {}: {same}",
-                    t("built in"),
-                    t("in use"),
-                    t("added"),
-                    t("replacing built-in"),
-                    t("same as built-in"),
-                ));
-                if rejected > 0 {
-                    ui.colored_label(
-                        ui.visuals().error_fg_color,
-                        format!("{}: {rejected}", t("Left out of the library")),
-                    );
+                for (cat, title, built_in, all) in groups {
+                    let added = count(cat, |o| *o == Outcome::Added);
+                    let replaced = count(cat, |o| *o == Outcome::Replaced);
+                    let same = count(cat, |o| *o == Outcome::Same);
+                    let rejected = count(cat, |o| matches!(o, Outcome::Rejected(_)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(format!("{} ({cat})", t(title))).strong());
+                        ui.label(format!(
+                            "{}: {built_in}   {}: {all}   {}: {added}   {}: {replaced}   {}: {same}",
+                            t("built in"),
+                            t("in use"),
+                            t("added"),
+                            t("replacing built-in"),
+                            t("same as built-in"),
+                        ));
+                        if rejected > 0 {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("{}: {rejected}", t("Left out of the library")),
+                            );
+                        }
+                    });
                 }
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
@@ -194,12 +215,14 @@ impl CreaBimApp {
             let base = crate::files::library_chosen().or_else(crate::files::library_home);
             if let Some(base) = base {
                 let to = base.join(extlib::PATTERN);
-                self.status = match pipe_types::write_pattern(&to) {
-                    Ok(n) => {
+                let written = pipe_types::write_pattern(&to)
+                    .and_then(|p| Ok((p, extlib::write_object_pattern(&to)?)));
+                self.status = match written {
+                    Ok((p, o)) => {
                         let _ = crate::files::open_folder(&to);
                         format!(
-                            "{} {n}: {}",
-                            t("Built-in pipe types written as a pattern"),
+                            "{} {p} + {o}: {}",
+                            t("Built-in pipe types and objects written as a pattern"),
                             to.display()
                         )
                     }

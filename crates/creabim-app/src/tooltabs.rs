@@ -655,7 +655,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "library:elements",
                 "Element library",
                 "element-library",
-                "The library of elements read from a folder as the program starts (types of pipe with their fittings): what was read, what replaces a built-in item, which files were left out and why",
+                "The library of elements read from a folder as the program starts (types of pipe with their fittings, fixtures, furniture and devices): what was read, what replaces a built-in item, which files were left out and why",
             ),
             Sep,
             Entry::Menu {
