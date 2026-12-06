@@ -2923,6 +2923,8 @@ mod tests {
             even.reactions[1].r.s.unwrap(),
         );
         assert!(s0 > 0.1 && (s0 - s1).abs() < 0.02 * s0, "{s0} {s1}");
+        // the template already holds an empty stat_timber_coef: fill it in
+        t.retain(|tb| tb.id != crate::roofcheck::T_TIMBER_COEF);
         t.extend(fireparams::parse(
             "#table stat_timber_coef\n#columns key\tvalue\ttext\nsnow_drift\t0,5\t\n",
         ));
