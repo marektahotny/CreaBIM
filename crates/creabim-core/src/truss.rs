@@ -717,8 +717,9 @@ pub struct LayoutSettings {
     pub min_height: f64,
     /// Plies of a hip's girder truss.
     pub girder_plies: u8,
-    /// The thickness of a girder's timber, m (70 mm in the maker's
-    /// girder V12 of George's 2023 trusses, where the others are 45).
+    /// The thickness of a girder's timber, m: 2 × 45 mm by default
+    /// (George 2026-12-06: girders are mostly doubled; the maker's 2023
+    /// girder V12 was one of 70 mm).
     pub girder_thickness: f64,
     pub panel: f64,
 }
@@ -732,8 +733,8 @@ impl Default for LayoutSettings {
             web: "45/75".into(),
             across_short: true,
             min_height: 1.0,
-            girder_plies: 1,
-            girder_thickness: 0.07,
+            girder_plies: 2,
+            girder_thickness: 0.045,
             panel: 2.0,
         }
     }

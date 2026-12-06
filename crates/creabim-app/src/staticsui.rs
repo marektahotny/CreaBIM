@@ -965,7 +965,7 @@ fn truss_page(
             });
             ui.end_row();
         });
-    ui.weak(t("Defaults from the maker's documents of your trusses (L.A.D. plus, TRUSS4 2023): spacing 1000 mm, C24 45 mm, bottom chord 45 × 120, webs 45 × 75, girder 70 mm."));
+    ui.weak(t("Defaults from the maker's documents of your trusses (L.A.D. plus, TRUSS4 2023): spacing 1000 mm, C24 45 mm, bottom chord 45 × 120, webs 45 × 75, girder doubled 2 × 45 mm."));
     if ui
         .add_enabled(roof.is_some(), egui::Button::new(t("Lay out the trusses")))
         .on_hover_text(t(

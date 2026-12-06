@@ -10753,7 +10753,7 @@
  "Across the shorter side": "Napříč kratší stranou",
  "Lowest truss at a hip end": "Nejnižší vazník u nároží",
  "Girder truss: thickness, plies": "Nosný vazník: tloušťka, počet kusů",
- "Defaults from the maker's documents of your trusses (L.A.D. plus, TRUSS4 2023): spacing 1000 mm, C24 45 mm, bottom chord 45 × 120, webs 45 × 75, girder 70 mm.": "Výchozí hodnoty z dokumentace výrobce tvých vazníků (L.A.D. plus, TRUSS4 2023): osová vzdálenost 1000 mm, C24 45 mm, spodní pás 45 × 120, diagonály 45 × 75, nosný vazník 70 mm.",
+ "Defaults from the maker's documents of your trusses (L.A.D. plus, TRUSS4 2023): spacing 1000 mm, C24 45 mm, bottom chord 45 × 120, webs 45 × 75, girder doubled 2 × 45 mm.": "Výchozí hodnoty z dokumentace výrobce tvých vazníků (L.A.D. plus, TRUSS4 2023): osová vzdálenost 1000 mm, C24 45 mm, spodní pás 45 × 120, diagonály 45 × 75, nosný vazník zdvojený 2 × 45 mm.",
  "Lay out the trusses": "Rozmístit vazníky",
  "The trusses this roof has are replaced (Ctrl+Z takes it back)": "Dosavadní vazníky této střechy se nahradí (Ctrl+Z to vrátí)",
  "Support reactions (characteristic, kN)": "Reakce v podporách (charakteristické, kN)",
