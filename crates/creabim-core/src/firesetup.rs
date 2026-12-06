@@ -146,6 +146,56 @@ pub struct FireSetup {
     /// Hose devices (wall hydrants, hose reels), as designed (vyhl.
     /// 699/2004 § 10, § 12).
     pub hose_device: bool,
+    /// A school's kind (STN 92 0202, tab. 6, items 1 to 5).
+    pub school: School,
+}
+
+/// The kinds of school table 6 of STN 92 0202 tells apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum School {
+    #[default]
+    Unset,
+    Kindergarten,
+    /// Basic schools, art schools and the like.
+    Basic,
+    /// Secondary schools, grammar schools, conservatories.
+    Secondary,
+    University,
+    /// Scientific and research institutes.
+    Research,
+}
+
+impl School {
+    pub const ALL: [School; 5] = [
+        School::Kindergarten,
+        School::Basic,
+        School::Secondary,
+        School::University,
+        School::Research,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            School::Unset => "Not chosen",
+            School::Kindergarten => "Nursery school",
+            School::Basic => "Basic school, art school and the like",
+            School::Secondary => "Secondary school, grammar school, conservatory",
+            School::University => "University",
+            School::Research => "Scientific and research institute",
+        }
+    }
+
+    /// Its row of the parameter table `extinguisher_k`.
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            School::Unset => None,
+            School::Kindergarten => Some("t6.kindergarten"),
+            School::Basic => Some("t6.basic"),
+            School::Secondary => Some("t6.secondary"),
+            School::University => Some("t6.university"),
+            School::Research => Some("t6.research"),
+        }
+    }
 }
 
 /// How persons can move (STN 92 0201-3, tab. 7, rows 1 to 3).
