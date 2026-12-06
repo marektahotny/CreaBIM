@@ -434,6 +434,9 @@ pub struct Settings {
     pub exposure: String,
     /// The terrain category, a key of [`T_WIND_TERRAIN`].
     pub terrain: String,
+    /// Snow guards (or parapets) keep the snow on the roofs: μ1 as on a
+    /// flat roof whatever the pitch (George 2026-12-06, after FINE).
+    pub snow_guards: bool,
     /// The roofing when the roof's build-up has no layer of it: a key of
     /// [`T_ROOF_LOADS`] (kN/m² of the slope); empty none.
     pub roofing: String,
@@ -460,6 +463,7 @@ impl Default for Settings {
             altitude: None,
             exposure: "Ce_normal".into(),
             terrain: String::new(),
+            snow_guards: false,
             roofing: String::new(),
             default_use: "A_floor".into(),
             service_class: 1,
@@ -1613,7 +1617,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 })
                 .collect(),
         };
-        let mu = mu1(tables, pitch);
+        // snow guards hold it: μ1 not below that of a flat roof
+        let mu = mu1(tables, if s.snow_guards { 0.0 } else { pitch });
         let ce = value(tables, T_SNOW_EXPOSURE, &s.exposure, "value");
         let ct = value(tables, T_SNOW_EXPOSURE, "Ct", "value");
         let roof_s = out
@@ -1764,6 +1769,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         }
     }
     let timber_w = value(tables, T_ROOF_LOADS, "timber_c24", "value");
+    // the drifted snow's share on the lee side (FINE / EN 1991-1-3 5.3.3)
+    let snow_drift = value(tables, "stat_timber_coef", "snow_drift", "value");
     let names = framing::positions(model, true);
     let mark = |id: ElementId| -> String {
         names
@@ -1858,19 +1865,66 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         row.total = binned.iter().fold(Load::ZERO, |a, b| a.plus(b.1));
         let s_ok = row.total.s.is_some();
         let q_ok = row.total.q.is_some();
-        let as3: Vec<(f64, [f64; 3])> = binned
+        // the snow on either side of the ridge as its own case too: the
+        // drifted arrangements μ1|μ1, k·μ1|μ1 and μ1|k·μ1 (STN EN 1991-1-3,
+        // 5.3.3; k = snow_drift), each support taking the worst
+        let apex = truss::geometry(model, e).and_then(|g| {
+            let tops: Vec<DVec2> = g
+                .members
+                .iter()
+                .skip(1)
+                .filter(|m| m.chord)
+                .flat_map(|m| [m.a, m.b])
+                .collect();
+            let high = tops.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+            let xs: Vec<f64> = tops
+                .iter()
+                .filter(|p| p.y > high - 0.001)
+                .map(|p| p.x)
+                .collect();
+            let (a, b) = xs
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+            (a <= b).then_some((a + b) / 2.0)
+        });
+        let drift = snow_drift.filter(|_| apex.is_some() && s_ok);
+        let as4: Vec<(f64, [f64; 4])> = binned
             .iter()
-            .map(|(t, l)| (*t, [l.g, l.q.unwrap_or(0.0), l.s.unwrap_or(0.0)]))
+            .map(|(t, l)| {
+                let sn = l.s.unwrap_or(0.0);
+                let left = match apex {
+                    Some(x) if *t < x => sn,
+                    _ => 0.0,
+                };
+                (*t, [l.g, l.q.unwrap_or(0.0), sn, left])
+            })
             .collect();
+        let snow = |r: &[f64; 4]| -> f64 {
+            match drift {
+                Some(k) => {
+                    let (l, rr) = (r[3], r[2] - r[3]);
+                    r[2].max(k * l + rr).max(l + k * rr)
+                }
+                None => r[2],
+            }
+        };
         let at: Vec<f64> = tin.supports.iter().map(|s| s.t).collect();
-        let solved = crate::beamcalc::reactions(0.0, tin.len, &at, &as3);
+        let solved = crate::beamcalc::reactions(0.0, tin.len, &at, &as4)
+            .map(|rs| rs.iter().map(|r| [r[0], r[1], snow(r)]).collect::<Vec<_>>());
         // with inner supports, each also as over simple spans: what goes
         // down into the structure is the larger of the two (a truss isn't
         // as stiff all along as the continuous beam takes it)
         let simple = match at.len() {
             0..=2 => None,
-            _ => crate::beamcalc::hinged(0.0, tin.len, &at, &as3),
+            _ => crate::beamcalc::hinged(0.0, tin.len, &at, &as4)
+                .map(|rs| rs.iter().map(|r| [r[0], r[1], snow(r)]).collect::<Vec<_>>()),
         };
+        if let Some(k) = drift {
+            row.notes.push(format!(
+                "sneh: najnepriaznivejšie z rozložení μ1|μ1, {k}·μ1|μ1, μ1|{k}·μ1 (STN EN 1991-1-3, 5.3.3)",
+                k = f2(k)
+            ));
+        }
         match solved {
             None => {
                 let msg = match tin.supports.len() {
@@ -2833,6 +2887,48 @@ mod tests {
         // carries the most
         assert!(mid.reactions[1].r.g > mid.reactions[0].r.g);
         assert!(mid.reactions[1].r.g > mid.reactions[2].r.g);
+    }
+
+    #[test]
+    fn drifted_snow_loads_each_support_with_its_worst_side() {
+        let m = with_trusses(v05_house(false));
+        let (mut t, mut st) = roof_tables();
+        t.extend(fireparams::parse(
+            "#table snow_zones\n#columns zone\ta\tb\n2\t0,425\t505",
+        ));
+        for tb in t.iter_mut() {
+            if tb.id == T_SNOW_SHAPE {
+                *tb = fireparams::parse("#table stat_snow_shape\n#columns key\talpha_from\talpha_to\tmu1_from\tmu1_to\ttext\n1\t0\t30\t0,8\t0,8\t\n").remove(0);
+            }
+            if tb.id == T_SNOW_EXPOSURE {
+                *tb = fireparams::parse("#table stat_snow_exposure\n#columns key\tvalue\ttext\nCe_normal\t1,0\t\nCt\t1,0\t\n").remove(0);
+            }
+        }
+        st.snow_zone = "2".into();
+        st.altitude = Some(300.0);
+        let mid = |td: &TakeDown| {
+            td.trusses
+                .iter()
+                .min_by(|a, b| middle(&m, a.id).total_cmp(&middle(&m, b.id)))
+                .unwrap()
+                .clone()
+        };
+        let even = mid(&take_down(&m, &st, &t));
+        let (s0, s1) = (
+            even.reactions[0].r.s.unwrap(),
+            even.reactions[1].r.s.unwrap(),
+        );
+        assert!(s0 > 0.1 && (s0 - s1).abs() < 0.02 * s0, "{s0} {s1}");
+        t.extend(fireparams::parse(
+            "#table stat_timber_coef\n#columns key\tvalue\ttext\nsnow_drift\t0,5\t\n",
+        ));
+        let drifted = mid(&take_down(&m, &st, &t));
+        let d0 = drifted.reactions[0].r.s.unwrap();
+        // a symmetric truss: half the snow off one side unloads the far
+        // support less than the near one, so neither case beats the even
+        // snow at a support by much; the worst is never below it
+        assert!(d0 >= s0 - 1e-9, "{d0} {s0}");
+        assert!(drifted.notes.iter().any(|n| n.contains("5.3.3")));
     }
 
     #[test]
