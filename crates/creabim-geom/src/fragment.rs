@@ -34,6 +34,7 @@
 //! codes of its own, and choosing the municipality there fills the
 //! climate (temperature region, degree days, monthly temperatures).
 
+use crate::fragmentplace;
 use creabim_core::assembly::assembly_of;
 use creabim_core::roomtype::RoomType;
 use creabim_core::{levels, polygon, room, thermal, ElementId, ElementKind, Model, OpeningKind};
@@ -1294,7 +1295,7 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         .with("popis_zakazky", popis)
         .with(
             "vonk_okraj_podmienky",
-            Ordered::new().with("", Ordered::new()),
+            Ordered::new().with("", outside(place(&info))),
         )
         .with("vnut_okraj_podmienky", vnut)
         .with("vyhrievane_plochy", vyhrievane)
@@ -1311,6 +1312,58 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
             Ordered::new().with("vypocet", Ordered::new()),
         )
         .with("__setup", json!({"absoluteKompasAngle": 0}))
+}
+
+/// The obec of Fragment's lists the project's information names: the
+/// cadastral area first, then the town of the postal address, the site
+/// name and the climate locality; an okres they mention tells same-named
+/// obce apart.
+pub fn place(info: &creabim_core::ProjectInfo) -> Option<&'static fragmentplace::Obec> {
+    fragmentplace::find(
+        &[
+            &info.cadastre,
+            &info.address,
+            &info.site_name,
+            &info.climate_site,
+        ],
+        &[
+            &info.address,
+            &info.climate_site,
+            &info.cadastre,
+            &info.site_name,
+        ],
+    )
+}
+
+/// Fragment's "Vonkajšie okrajové podmienky" for an obec, as Fragment
+/// fills them in when the obec is picked; empty without one (the user
+/// picks it in Fragment).
+fn outside(obec: Option<&fragmentplace::Obec>) -> Ordered {
+    let Some(o) = obec else {
+        return Ordered::new();
+    };
+    let mut v = Ordered::new()
+        .with("kraj", select(o.kraj_index as i64, o.kraj))
+        .with("okres", select(o.okres_index as i64, o.okres))
+        .with("valal", select(o.index as i64, o.value))
+        .with("search_query", text(""))
+        .with(
+            "obec_search_reasults",
+            field("select-one")
+                .with("index", Value::from(-1))
+                .with("value", Value::from("")),
+        )
+        .with("vonk_podm_switch", checkbox(false))
+        .with(
+            "vypoctove_oblasti",
+            select(o.region_index() as i64, &o.region.to_string()),
+        )
+        .with("nadmorska_vyska", number(o.altitude))
+        .with("vonk_teplota", number(o.temperature()));
+    if let Some(h) = o.humidity() {
+        v.insert("vonk_vlhkost", number(h));
+    }
+    v
 }
 
 /// Fragment's primary energy factor of electricity (its table
@@ -1391,6 +1444,21 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
         .project_info()
         .map(|(_, p)| p.building_use.clone())
         .unwrap_or_default();
+    let info = model
+        .project_info()
+        .map(|(_, p)| p.clone())
+        .unwrap_or_default();
+    warnings.push(match place(&info) {
+        Some(o) => format!(
+            "Fragment: {} (okres {}), oblasť {}, {} m n. m., θe {} °C – vybrané z Informácií o projekte.",
+            o.name,
+            o.okres_name,
+            o.region,
+            fmt(o.altitude),
+            fmt(o.temperature())
+        ),
+        None => "Fragment: obec z Informácií o projekte (katastrálne územie, adresa) sa v zozname Fragmentu nenašla – vyber Kraj, Okres a Obec vo Fragmente.".to_string(),
+    });
     warnings.extend(ventilation(volume, building_kind(&use_), &recuperation::recovery(model)).1);
     (project_json(model, &env).to_json(), warnings)
 }
