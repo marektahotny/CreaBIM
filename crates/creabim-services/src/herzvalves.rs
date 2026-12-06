@@ -27,7 +27,12 @@ pub struct HerzValve {
     /// Presettings and their kv, m³/h, for every size.
     pub presets: &'static [(&'static str, f64)],
     pub sizes: &'static [HerzSize],
+    /// Where its data come from: the maker's data sheet.
+    pub source: &'static str,
 }
+
+/// The source of the built-in HERZ valves.
+pub const HERZ_SOURCE: &str = "HERZ technické listy 2025 (www.herz.sk); prednastavenie podľa programov HERZ „Nastavenie STRÖMAX MS a TS-98-V“ a „Nastavovanie RTD“";
 
 pub const HERZ_VALVES: &[HerzValve] = &[
     HerzValve {
@@ -75,6 +80,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-SPV",
@@ -121,6 +127,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-FILTER",
@@ -167,6 +174,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-STROMAX-4217GM",
@@ -323,6 +331,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 ],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-STROMAX-4117MW",
@@ -369,6 +378,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     // HERZ 4011 circulation temperature controller (herz-armaturen.at
     // catalogue and Normblatt 4011, 2007): closes above its setpoint,
@@ -395,6 +405,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-4011-55",
@@ -417,6 +428,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-4011-58",
@@ -439,6 +451,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     // kv of presettings 1-9 at 2 K P-deviation, HERZ data sheet TS-90-V
     // 7723-7759, issue 0711, p. 4 nomogram table (George 2026-12-04)
@@ -479,6 +492,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     // the kv of each presetting, turns open, by HERZ's data sheet
     // 3923/3924, issue 0625, p. 4 "HERZ-RL-5 Table for Pre-Setting, kv-
@@ -552,6 +566,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 ],
             },
         ],
+        source: HERZ_SOURCE,
     },
     // IMI Heimeier, the second maker to choose (George 2026-11-28): the
     // V-exact II thermostatic valve, presettings 1–8 at xp 2 K, the same
@@ -595,6 +610,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HM-REGULUX",
@@ -623,6 +639,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-RTD-4002",
@@ -669,6 +686,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-STROMAX-MS",
@@ -709,6 +727,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-TS98V",
@@ -735,6 +754,7 @@ pub const HERZ_VALVES: &[HerzValve] = &[
             kvs: 0.75,
             presets: &[],
         }],
+        source: HERZ_SOURCE,
     },
     HerzValve {
         id: "HZ-RTD-4007",
@@ -793,12 +813,196 @@ pub const HERZ_VALVES: &[HerzValve] = &[
                 presets: &[],
             },
         ],
+        source: HERZ_SOURCE,
     },
 ];
 
+/// Every valve product: HERZ's built in ([`HERZ_VALVES`]) and after them
+/// those of the element library (`armatury`), read once.
+pub fn all() -> &'static [HerzValve] {
+    static ALL: std::sync::OnceLock<&'static [HerzValve]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::VALVES, HERZ_VALVES))
+}
+
 /// A product by its id.
 pub fn by_id(id: &str) -> Option<&'static HerzValve> {
-    HERZ_VALVES.iter().find(|h| h.id == id)
+    all().iter().find(|h| h.id == id)
+}
+
+/// One size of a valve as the element library holds it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeFile {
+    pub dn: u32,
+    /// The maker's order code.
+    #[serde(default)]
+    pub code: String,
+    /// kvs, m³/h; 0 where the maker gives none.
+    #[serde(default)]
+    pub kvs: f64,
+    /// Its own presettings and kv where they differ by size.
+    #[serde(default)]
+    pub presets: Vec<(String, f64)>,
+}
+
+/// A valve product as the element library holds it (`armatury/<id>.json`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValveFile {
+    pub id: String,
+    /// Its valve kind (`creabim_core::mep::VALVE_KINDS`: "termostaticky",
+    /// "vyvazovaci", "uzaver"...).
+    pub kind: String,
+    pub name: String,
+    /// The maker's catalogue number.
+    #[serde(default)]
+    pub cat: String,
+    /// voda, ukur, chlad.
+    pub media: Vec<String>,
+    /// Presettings and their kv, m³/h, for every size.
+    #[serde(default)]
+    pub presets: Vec<(String, f64)>,
+    pub sizes: Vec<SizeFile>,
+    pub source: String,
+}
+
+fn check_presets(what: &str, p: &[(String, f64)]) -> Result<(), String> {
+    if p.len() > 200 {
+        return Err(format!("{what}: more than 200 presettings"));
+    }
+    for (name, kv) in p {
+        crate::extlib::check_text(what, name, true, 20)?;
+        crate::extlib::check_number(what, *kv, 0.0, 10_000.0)?;
+    }
+    Ok(())
+}
+
+fn keep_presets(p: Vec<(String, f64)>) -> &'static [(&'static str, f64)] {
+    crate::extlib::keep_list(
+        p.into_iter()
+            .map(|(n, kv)| (crate::extlib::keep(n), kv))
+            .collect(),
+    )
+}
+
+fn presets_file(p: &[(&str, f64)]) -> Vec<(String, f64)> {
+    p.iter().map(|(n, kv)| (n.to_string(), *kv)).collect()
+}
+
+impl crate::extlib::Device for HerzValve {
+    type File = ValveFile;
+
+    fn code(&self) -> &str {
+        self.id
+    }
+
+    fn from_file(f: ValveFile) -> Result<Self, String> {
+        use crate::extlib::{check_text as text, keep};
+        crate::extlib::check_code(&f.id)?;
+        if !creabim_core::mep::VALVE_KINDS
+            .iter()
+            .any(|k| k.code == f.kind)
+        {
+            return Err(format!("the valve kind \"{}\" is not known", f.kind));
+        }
+        text("name", &f.name, true, 200)?;
+        text("cat", &f.cat, false, 60)?;
+        crate::extlib::check_source(&f.source)?;
+        if f.media.is_empty()
+            || f.media
+                .iter()
+                .any(|m| !["voda", "ukur", "chlad"].contains(&m.as_str()))
+        {
+            return Err("the media must be voda, ukur or chlad (\"media\")".into());
+        }
+        check_presets("presets", &f.presets)?;
+        if f.sizes.is_empty() || f.sizes.len() > 30 {
+            return Err("a valve must have 1 to 30 sizes (\"sizes\")".into());
+        }
+        for (i, z) in f.sizes.iter().enumerate() {
+            let at = |w: &str| format!("sizes[{i}].{w}");
+            crate::extlib::check_number(&at("dn"), z.dn as f64, 6.0, 1000.0)?;
+            if i > 0 && z.dn <= f.sizes[i - 1].dn {
+                return Err(format!("sizes[{i}]: the sizes must rise (dn)"));
+            }
+            text(&at("code"), &z.code, false, 60)?;
+            crate::extlib::check_number(&at("kvs"), z.kvs, 0.0, 10_000.0)?;
+            check_presets(&at("presets"), &z.presets)?;
+        }
+        let sizes: Vec<HerzSize> = f
+            .sizes
+            .into_iter()
+            .map(|z| HerzSize {
+                dn: z.dn,
+                code: keep(z.code),
+                kvs: z.kvs,
+                presets: keep_presets(z.presets),
+            })
+            .collect();
+        Ok(HerzValve {
+            id: keep(f.id),
+            kind: keep(f.kind),
+            name: keep(f.name),
+            cat: keep(f.cat),
+            media: crate::extlib::keep_list(f.media.into_iter().map(keep).collect()),
+            presets: keep_presets(f.presets),
+            sizes: crate::extlib::keep_list(sizes),
+            source: keep(f.source),
+        })
+    }
+
+    fn to_file(&self) -> ValveFile {
+        ValveFile {
+            id: self.id.into(),
+            kind: self.kind.into(),
+            name: self.name.into(),
+            cat: self.cat.into(),
+            media: self.media.iter().map(|m| m.to_string()).collect(),
+            presets: presets_file(self.presets),
+            sizes: self
+                .sizes
+                .iter()
+                .map(|z| SizeFile {
+                    dn: z.dn,
+                    code: z.code.into(),
+                    kvs: z.kvs,
+                    presets: presets_file(z.presets),
+                })
+                .collect(),
+            source: self.source.into(),
+        }
+    }
+
+    /// A valve in place of a built-in one stays the same kind and keeps
+    /// every size and presetting a project may have chosen.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.kind != old.kind {
+            return Err("the valve kind differs from the built-in valve".into());
+        }
+        for z in old.sizes {
+            let Some(n) = self.sizes.iter().find(|x| x.dn == z.dn) else {
+                return Err(format!(
+                    "the size DN {} of the built-in valve is missing: a project may have chosen it",
+                    z.dn
+                ));
+            };
+            for (p, _) in old.presets_of(z) {
+                if !self.presets_of(n).iter().any(|x| x.0 == *p) {
+                    return Err(format!(
+                        "the presetting {p} of the built-in valve is missing: a project may have chosen it"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        HerzValve {
+            source: old.source,
+            ..*self
+        } == *old
+    }
 }
 
 /// HERZ's default for a valve kind on a medium: the thermostatic valve
@@ -815,7 +1019,7 @@ pub fn default_for(kind: &str, medium: &str, dn: u32) -> Option<&'static HerzVal
         _ => None,
     };
     pick.and_then(by_id).or_else(|| {
-        HERZ_VALVES
+        all()
             .iter()
             .find(|h| h.kind == kind && h.media.contains(&medium))
     })

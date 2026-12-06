@@ -44,6 +44,10 @@ pub const AIR_VALVES: &str = "ventily-vzt";
 /// louvres).
 pub const AIR_OUTLETS: &str = "vyustenia";
 
+/// The category of the valves with their kv and presettings
+/// (`crate::herzvalves`): HERZ's built in, other makers' from the library.
+pub const VALVES: &str = "armatury";
+
 /// The category of the ranges of panel radiators (outputs by type, height
 /// and length): `creabim_core::catalogue::radiators::Range`.
 pub const RADIATORS: &str = "radiatory";
@@ -689,6 +693,12 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             rad::ranges().len(),
         ),
         (
+            VALVES,
+            "Valves with kv and presettings",
+            crate::herzvalves::HERZ_VALVES.len(),
+            crate::herzvalves::all().len(),
+        ),
+        (
             PUMPS,
             "Circulating pumps and pump groups",
             circpump::PUMPS.len(),
@@ -718,7 +728,8 @@ pub fn write_device_patterns(dir: &Path) -> std::io::Result<usize> {
         RADIATORS,
         dir,
         creabim_core::catalogue::radiators::built_in_ranges(),
-    )? + write_device_pattern(PUMPS, dir, circpump::PUMPS)?
+    )? + write_device_pattern(VALVES, dir, crate::herzvalves::HERZ_VALVES)?
+        + write_device_pattern(PUMPS, dir, circpump::PUMPS)?
         + write_device_pattern(FANS, dir, xf::FANS)?
         + write_device_pattern(AIR_VALVES, dir, xf::VALVES)?
         + write_device_pattern(AIR_OUTLETS, dir, xf::OUTLETS)?)
@@ -1022,6 +1033,7 @@ mod tests {
     fn the_device_patterns_read_back_the_same() {
         use crate::{circpump, extractfans as xf};
         pattern_round_trip(PUMPS, circpump::PUMPS);
+        pattern_round_trip(VALVES, crate::herzvalves::HERZ_VALVES);
         pattern_round_trip(
             RADIATORS,
             creabim_core::catalogue::radiators::built_in_ranges(),
@@ -1110,6 +1122,27 @@ mod tests {
         let (found, notes) = load_devices::<Accessory>(AIR_VALVES, std::slice::from_ref(&d));
         assert!(found.is_empty(), "{notes:?}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_valve_in_place_of_herzs_keeps_its_sizes_and_presettings() {
+        use crate::herzvalves::{HerzValve, HERZ_VALVES};
+        let ts = HERZ_VALVES.iter().find(|v| v.id == "HZ-TS90V").unwrap();
+        let mut f = <HerzValve as Device>::to_file(ts);
+        f.source = "corrected data sheet".into();
+        let same = <HerzValve as Device>::from_file(f.clone()).unwrap();
+        assert!(same.same(ts));
+        assert!(same.keeps(ts).is_ok());
+        let mut fewer = f.clone();
+        fewer.presets.pop();
+        let fewer = <HerzValve as Device>::from_file(fewer).unwrap();
+        assert!(fewer.keeps(ts).is_err());
+        let mut other = f.clone();
+        other.kind = "nonsense".into();
+        assert!(<HerzValve as Device>::from_file(other).is_err());
+        let mut gas = f;
+        gas.media = vec!["plyn".into()];
+        assert!(<HerzValve as Device>::from_file(gas).is_err());
     }
 
     #[test]
