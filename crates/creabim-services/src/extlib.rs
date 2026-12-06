@@ -48,6 +48,11 @@ pub const AIR_OUTLETS: &str = "vyustenia";
 /// (`crate::herzvalves`): HERZ's built in, other makers' from the library.
 pub const VALVES: &str = "armatury";
 
+/// The category of the templates of systems (code, name, kind of
+/// calculation, colour, line, pipe, height, fall):
+/// `creabim_core::mep::SystemDef`.
+pub const SYSTEMS: &str = "systemy";
+
 /// The category of the ranges of panel radiators (outputs by type, height
 /// and length): `creabim_core::catalogue::radiators::Range`.
 pub const RADIATORS: &str = "radiatory";
@@ -657,6 +662,134 @@ impl Device for creabim_core::catalogue::radiators::Range {
     }
 }
 
+/// A system as the element library holds it (`systemy/<code>.json`): a
+/// template over a kind of calculation the program has.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemFile {
+    /// How drawings label it ("SV", "TV2").
+    pub code: String,
+    pub name: String,
+    /// The kind of calculation: ColdWater, HotWater, Circulation,
+    /// Sanitary, Storm, FireWater, Gas, HeatingSupply, HeatingReturn,
+    /// CoolingSupply, CoolingReturn, MedGas, Flue, AirSupply, AirExhaust,
+    /// Refrigerant, Other.
+    pub kind: creabim_core::mep::SystemKind,
+    /// Its colour in drawings, "#RRGGBB".
+    pub color: String,
+    /// The pipe type a new pipe takes (a code of `potrubia`).
+    pub pipe_type: String,
+    /// Its size a new pipe takes, as the type names it, mm.
+    pub nominal_mm: f64,
+    /// Height of the axis above the floor, m.
+    pub height: f64,
+    /// Fall, %.
+    #[serde(default)]
+    pub slope_pct: f64,
+    /// Drawn dashed.
+    #[serde(default)]
+    pub dashed: bool,
+    pub source: String,
+}
+
+impl Device for creabim_core::mep::SystemDef {
+    type File = SystemFile;
+
+    fn code(&self) -> &str {
+        self.code
+    }
+
+    fn from_file(f: SystemFile) -> Result<Self, String> {
+        check_code_len(&f.code, 12)?;
+        check_text("name", &f.name, true, 200)?;
+        check_source(&f.source)?;
+        let hex = f.color.strip_prefix('#').unwrap_or("");
+        let color = match (hex.len(), u32::from_str_radix(hex, 16)) {
+            (6, Ok(c)) => c,
+            _ => return Err("the colour must be \"#RRGGBB\"".into()),
+        };
+        let Some(t) = crate::pipe_types::by_id(&f.pipe_type) else {
+            return Err(format!("no pipe type has the code {}", f.pipe_type));
+        };
+        if !t
+            .sizes
+            .iter()
+            .any(|z| (z.nominal_mm - f.nominal_mm).abs() < 1e-6)
+        {
+            return Err(format!(
+                "the pipe type {} has no size {}",
+                f.pipe_type, f.nominal_mm
+            ));
+        }
+        check_number("height", f.height, -10.0, 100.0)?;
+        check_number("slopePct", f.slope_pct, 0.0, 50.0)?;
+        Ok(creabim_core::mep::SystemDef {
+            code: keep(f.code),
+            name: keep(f.name),
+            kind: f.kind,
+            color,
+            pipe_type: keep(f.pipe_type),
+            nominal_mm: f.nominal_mm,
+            height: f.height,
+            slope_pct: f.slope_pct,
+            dashed: f.dashed,
+            source: keep(f.source),
+        })
+    }
+
+    fn to_file(&self) -> SystemFile {
+        SystemFile {
+            code: self.code.into(),
+            name: self.name.into(),
+            kind: self.kind,
+            color: format!("#{:06x}", self.color),
+            pipe_type: self.pipe_type.into(),
+            nominal_mm: self.nominal_mm,
+            height: self.height,
+            slope_pct: self.slope_pct,
+            dashed: self.dashed,
+            source: self.source.into(),
+        }
+    }
+
+    /// A system in place of a built-in one keeps its kind of calculation:
+    /// a project's pipes in it are calculated by it.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.kind != old.kind {
+            return Err("the kind of calculation differs from the built-in system".into());
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        creabim_core::mep::SystemDef {
+            source: old.source,
+            ..*self
+        } == *old
+    }
+}
+
+/// The systems: the built-in ones with the library's laid over them;
+/// none when the library changes nothing. Given to the core as the
+/// program starts (`creabim_core::mep::set_library`).
+pub fn library_systems() -> Option<Vec<creabim_core::mep::SystemDef>> {
+    use creabim_core::mep::{SystemDef, SYSTEMS as BUILT_IN};
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let (found, mut notes) = load_devices::<SystemDef>(SYSTEMS, dirs);
+    let merged = if found.is_empty() {
+        None
+    } else {
+        let (merged, more) = merge_devices(SYSTEMS, BUILT_IN, found);
+        notes.extend(more);
+        merged
+    };
+    record(notes);
+    merged
+}
+
 /// The ranges of panel radiators: the built-in ones with the library's
 /// laid over them; none when the library changes nothing. Given to the
 /// catalogue as the program starts
@@ -686,6 +819,12 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
     use crate::{circpump, extractfans as xf};
     use creabim_core::catalogue::radiators as rad;
     vec![
+        (
+            SYSTEMS,
+            "Systems (templates)",
+            creabim_core::mep::SYSTEMS.len(),
+            creabim_core::mep::systems().len(),
+        ),
         (
             RADIATORS,
             "Ranges of panel radiators",
@@ -724,15 +863,19 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
 /// pattern. Returns how many.
 pub fn write_device_patterns(dir: &Path) -> std::io::Result<usize> {
     use crate::{circpump, extractfans as xf};
-    Ok(write_device_pattern(
-        RADIATORS,
-        dir,
-        creabim_core::catalogue::radiators::built_in_ranges(),
-    )? + write_device_pattern(VALVES, dir, crate::herzvalves::HERZ_VALVES)?
-        + write_device_pattern(PUMPS, dir, circpump::PUMPS)?
-        + write_device_pattern(FANS, dir, xf::FANS)?
-        + write_device_pattern(AIR_VALVES, dir, xf::VALVES)?
-        + write_device_pattern(AIR_OUTLETS, dir, xf::OUTLETS)?)
+    Ok(
+        write_device_pattern(SYSTEMS, dir, creabim_core::mep::SYSTEMS)?
+            + write_device_pattern(
+                RADIATORS,
+                dir,
+                creabim_core::catalogue::radiators::built_in_ranges(),
+            )?
+            + write_device_pattern(VALVES, dir, crate::herzvalves::HERZ_VALVES)?
+            + write_device_pattern(PUMPS, dir, circpump::PUMPS)?
+            + write_device_pattern(FANS, dir, xf::FANS)?
+            + write_device_pattern(AIR_VALVES, dir, xf::VALVES)?
+            + write_device_pattern(AIR_OUTLETS, dir, xf::OUTLETS)?,
+    )
 }
 
 /// Pretty JSON with every list of plain numbers on one line (a curve's
@@ -1033,6 +1176,7 @@ mod tests {
     fn the_device_patterns_read_back_the_same() {
         use crate::{circpump, extractfans as xf};
         pattern_round_trip(PUMPS, circpump::PUMPS);
+        pattern_round_trip(SYSTEMS, creabim_core::mep::SYSTEMS);
         pattern_round_trip(VALVES, crate::herzvalves::HERZ_VALVES);
         pattern_round_trip(
             RADIATORS,
@@ -1143,6 +1287,38 @@ mod tests {
         let mut gas = f;
         gas.media = vec!["plyn".into()];
         assert!(<HerzValve as Device>::from_file(gas).is_err());
+    }
+
+    #[test]
+    fn a_system_template_is_checked_and_keeps_its_kind() {
+        use creabim_core::mep::{SystemDef, SystemKind, SYSTEMS as BUILT_IN};
+        let sv = &BUILT_IN[0];
+        let mut f = <SystemDef as Device>::to_file(sv);
+        assert_eq!(f.color, "#2f6fde");
+        f.code = "TV2".into();
+        f.name = "Teplá voda – 2. okruh".into();
+        f.kind = SystemKind::HotWater;
+        f.source = "test".into();
+        let tv2 = <SystemDef as Device>::from_file(f.clone()).unwrap();
+        let (merged, notes) = merge_devices(SYSTEMS, BUILT_IN, vec![(tv2, "a".into())]);
+        assert_eq!(notes[0].outcome, Outcome::Added);
+        let merged = merged.unwrap();
+        assert_eq!(merged.len(), BUILT_IN.len() + 1);
+        assert_eq!(merged.last().unwrap().code, "TV2");
+        // SV may not become hot water
+        let mut sv2 = f.clone();
+        sv2.code = "SV".into();
+        let sv2 = <SystemDef as Device>::from_file(sv2).unwrap();
+        assert!(sv2.keeps(sv).is_err());
+        let mut bad = f.clone();
+        bad.color = "blue".into();
+        assert!(<SystemDef as Device>::from_file(bad).is_err());
+        let mut bad = f.clone();
+        bad.nominal_mm = 21.0;
+        assert!(<SystemDef as Device>::from_file(bad).is_err());
+        let mut bad = f;
+        bad.pipe_type = "NOPE".into();
+        assert!(<SystemDef as Device>::from_file(bad).is_err());
     }
 
     #[test]
