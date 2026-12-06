@@ -1411,7 +1411,7 @@ fn manifold_ui(
                 {
                     s.range = None;
                 }
-                for r in Range::ALL {
+                for r in Range::all() {
                     if ui.selectable_label(s.range == Some(r), r.label()).clicked() {
                         s.range = Some(r);
                     }
@@ -1864,6 +1864,16 @@ fn manifold_ui(
                 .speed(0.5)
                 .suffix(" °C"),
         );
+    });
+    ui.horizontal(|ui| {
+        ui.label(t("Insulation of the distribution pipes"));
+        egui::ComboBox::from_id_salt("floorheat.insulation")
+            .selected_text(s.insulation.label())
+            .show_ui(ui, |ui| {
+                for p in creabim_services::pipeinsul::Product::all() {
+                    ui.selectable_value(&mut s.insulation, p, p.label());
+                }
+            });
     });
     ui.weak(t("Each pipe is its maker's: the loops the system board's (HERZ: plasthliník for underfloor heating, Wavin: PE-RT/EVOH), from the source to the manifold and to the radiators the maker's distribution pipe (HERZ PipeFix, Wavin Tigris K5), sized as the radiators' heating: 0.8 m/s on the main, 0.5 m/s to a radiator, 150 Pa/m. Radiators on the manifold share one of its outlets, a branch from one to the next (an outlet of their own when ticked); their pipes run in the floor's insulation layer, insulated as heating pipes. The way to a radiator: as the crow flies × 1.2 until routes are drawn."));
 }

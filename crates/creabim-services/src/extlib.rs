@@ -57,6 +57,28 @@ pub const SYSTEMS: &str = "systemy";
 /// and length): `creabim_core::catalogue::radiators::Range`.
 pub const RADIATORS: &str = "radiatory";
 
+/// The ranges of towel radiators:
+/// `creabim_core::catalogue::towels::TowelRange`.
+pub const TOWELS: &str = "rebrikove-radiatory";
+
+/// The ranges of underfloor heating manifolds:
+/// `creabim_core::catalogue::ufhmanifold::ManifoldRange`.
+pub const MANIFOLDS: &str = "rozdelovace-ufh";
+
+/// The pipe insulations (`crate::pipeinsul::Insulation`).
+pub const INSULATION: &str = "izolacie-potrubi";
+
+/// The central heat recovery units (`crate::recuperation::Unit`).
+pub const HR_UNITS: &str = "rekuperacne-jednotky";
+
+/// The room heat recovery units in the outer wall
+/// (`crate::recuperation::RoomUnit`).
+pub const HR_ROOM_UNITS: &str = "rekuperacia-izbove";
+
+/// The parts of heat recovery ventilation (ducts, boxes, valves, the
+/// controller): `crate::recuperation::Item`, each by its key.
+pub const HR_PARTS: &str = "rekuperacia-polozky";
+
 /// The folder the built-in items are written out to as a pattern; it is
 /// not read, so a pattern saved once never holds back a later correction.
 pub const PATTERN: &str = "vzor";
@@ -730,6 +752,101 @@ impl Device for creabim_core::catalogue::radiators::Range {
     }
 }
 
+impl Device for creabim_core::catalogue::towels::TowelRange {
+    type File = Self;
+
+    fn code(&self) -> &str {
+        &self.id
+    }
+
+    fn from_file(f: Self) -> Result<Self, String> {
+        f.check_library()?;
+        Ok(f)
+    }
+
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        creabim_core::catalogue::towels::TowelRange::keeps(self, old)
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        let mut a = self.clone();
+        a.source = old.source.clone();
+        a == *old
+    }
+}
+
+impl Device for creabim_core::catalogue::ufhmanifold::ManifoldRange {
+    type File = Self;
+
+    fn code(&self) -> &str {
+        &self.id
+    }
+
+    fn from_file(f: Self) -> Result<Self, String> {
+        f.check_library()?;
+        Ok(f)
+    }
+
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        creabim_core::catalogue::ufhmanifold::ManifoldRange::keeps(self, old)
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        let mut a = self.clone();
+        a.source = old.source.clone();
+        a == *old
+    }
+}
+
+/// The ranges of underfloor heating manifolds: the built-in ones with
+/// the library's laid over them; none when it changes nothing.
+pub fn library_manifolds() -> Option<Vec<creabim_core::catalogue::ufhmanifold::ManifoldRange>> {
+    use creabim_core::catalogue::ufhmanifold::{built_in_ranges, ManifoldRange};
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let (found, mut notes) = load_devices::<ManifoldRange>(MANIFOLDS, dirs);
+    let merged = if found.is_empty() {
+        None
+    } else {
+        let (merged, more) = merge_devices(MANIFOLDS, built_in_ranges(), found);
+        notes.extend(more);
+        merged
+    };
+    record(notes);
+    merged
+}
+
+/// The ranges of towel radiators: the built-in ones with the library's
+/// laid over them; none when it changes nothing. Given to the catalogue
+/// as the program starts (`towels::set_library`).
+pub fn library_towels() -> Option<Vec<creabim_core::catalogue::towels::TowelRange>> {
+    use creabim_core::catalogue::towels::{built_in_ranges, TowelRange};
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let (found, mut notes) = load_devices::<TowelRange>(TOWELS, dirs);
+    let merged = if found.is_empty() {
+        None
+    } else {
+        let (merged, more) = merge_devices(TOWELS, built_in_ranges(), found);
+        notes.extend(more);
+        merged
+    };
+    record(notes);
+    merged
+}
+
 /// A system as the element library holds it (`systemy/<code>.json`): a
 /// template over a kind of calculation the program has.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -886,6 +1003,8 @@ pub fn library_radiators() -> Option<Vec<creabim_core::catalogue::radiators::Ran
 pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
     use crate::{circpump, extractfans as xf};
     use creabim_core::catalogue::radiators as rad;
+    let hr_built = crate::recuperation::built_in_catalogue();
+    let hr = crate::recuperation::catalogue();
     vec![
         (
             SYSTEMS,
@@ -898,6 +1017,12 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             "Ranges of panel radiators",
             rad::built_in_ranges().len(),
             rad::ranges().len(),
+        ),
+        (
+            TOWELS,
+            "Ranges of towel radiators",
+            creabim_core::catalogue::towels::built_in_ranges().len(),
+            creabim_core::catalogue::towels::ranges().len(),
         ),
         (
             VALVES,
@@ -923,6 +1048,36 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             "Outlets to the outdoors",
             xf::OUTLETS.len(),
             xf::outlets().len(),
+        ),
+        (
+            MANIFOLDS,
+            "Ranges of underfloor heating manifolds",
+            creabim_core::catalogue::ufhmanifold::built_in_ranges().len(),
+            creabim_core::catalogue::ufhmanifold::ranges().len(),
+        ),
+        (
+            INSULATION,
+            "Pipe insulations",
+            crate::pipeinsul::built_in().len(),
+            crate::pipeinsul::products().len(),
+        ),
+        (
+            HR_UNITS,
+            "Central heat recovery units",
+            hr_built.units.len(),
+            hr.units.len(),
+        ),
+        (
+            HR_ROOM_UNITS,
+            "Room heat recovery units",
+            hr_built.room_units.len(),
+            hr.room_units.len(),
+        ),
+        (
+            HR_PARTS,
+            "Parts of heat recovery ventilation",
+            hr_built.items.len(),
+            hr.items.len(),
         ),
     ]
 }
@@ -950,6 +1105,22 @@ pub fn all_device_pattern_files() -> std::io::Result<Vec<(String, String)>> {
     out.extend(device_pattern_files(FANS, xf::FANS)?);
     out.extend(device_pattern_files(AIR_VALVES, xf::VALVES)?);
     out.extend(device_pattern_files(AIR_OUTLETS, xf::OUTLETS)?);
+    out.extend(device_pattern_files(
+        TOWELS,
+        creabim_core::catalogue::towels::built_in_ranges(),
+    )?);
+    out.extend(device_pattern_files(
+        INSULATION,
+        crate::pipeinsul::built_in(),
+    )?);
+    out.extend(device_pattern_files(
+        MANIFOLDS,
+        creabim_core::catalogue::ufhmanifold::built_in_ranges(),
+    )?);
+    let hr = crate::recuperation::built_in_catalogue();
+    out.extend(device_pattern_files(HR_UNITS, &hr.units)?);
+    out.extend(device_pattern_files(HR_ROOM_UNITS, &hr.room_units)?);
+    out.extend(device_pattern_files(HR_PARTS, &hr.items)?);
     Ok(out)
 }
 
@@ -1214,7 +1385,7 @@ fn own_file(rel: &str) -> bool {
 }
 
 /// Every category's folder.
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 15] = [
     PIPE_TYPES,
     OBJECTS,
     PUMPS,
@@ -1224,6 +1395,12 @@ pub const CATEGORIES: [&str; 9] = [
     RADIATORS,
     VALVES,
     SYSTEMS,
+    HR_UNITS,
+    HR_ROOM_UNITS,
+    HR_PARTS,
+    TOWELS,
+    INSULATION,
+    MANIFOLDS,
 ];
 
 /// The check sum of a file as [`WRITTEN`] records it (FNV-1a, 64 bits).
@@ -1252,6 +1429,8 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 static PREPARING: Mutex<bool> = Mutex::new(false);
+/// The thread preparing the folder: it never waits on itself.
+static PREPARER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
 static PREPARED: std::sync::Condvar = std::sync::Condvar::new();
 
 /// While the program writes its built-in items into the library folder
@@ -1278,14 +1457,52 @@ impl Drop for Preparing {
     }
 }
 
-/// Wait while the library folder is being prepared.
+/// Mark the current thread as the one preparing the library folder.
+pub fn preparing_here() {
+    if let Ok(mut t) = PREPARER.lock() {
+        *t = Some(std::thread::current().id());
+    }
+}
+
+/// How many times the thread preparing the folder asked for the library
+/// meanwhile: it must not (what it writes is the built-in items only, and
+/// an item read then could come from a file half way through being
+/// brought up to date). The tests hold it at 0; the program logs it.
+static TOUCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// See [`TOUCHED`].
+pub fn touched_while_preparing() -> usize {
+    TOUCHED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The longest reading the library waits for its folder to be prepared:
+/// past it, it goes on (a folder on a slow network disk must not hold the
+/// program up).
+const PREPARE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Wait while the library folder is being prepared by another thread,
+/// [`PREPARE_WAIT`] at most; the preparing thread itself never waits.
 fn wait_prepared() {
-    if let Ok(mut p) = PREPARING.lock() {
-        while *p {
-            match PREPARED.wait(p) {
-                Ok(next) => p = next,
-                Err(_) => return,
-            }
+    let me = std::thread::current().id();
+    let Ok(mut p) = PREPARING.lock() else {
+        return;
+    };
+    if !*p {
+        return;
+    }
+    if PREPARER.lock().is_ok_and(|t| *t == Some(me)) {
+        TOUCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    let until = std::time::Instant::now() + PREPARE_WAIT;
+    while *p {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        match PREPARED.wait_timeout(p, left) {
+            Ok((next, _)) => p = next,
+            Err(_) => return,
         }
     }
 }
@@ -1753,6 +1970,21 @@ mod tests {
         same(FANS, xf::FANS, &dirs);
         same(AIR_VALVES, xf::VALVES, &dirs);
         same(AIR_OUTLETS, xf::OUTLETS, &dirs);
+        same(
+            TOWELS,
+            creabim_core::catalogue::towels::built_in_ranges(),
+            &dirs,
+        );
+        same(INSULATION, crate::pipeinsul::built_in(), &dirs);
+        same(
+            MANIFOLDS,
+            creabim_core::catalogue::ufhmanifold::built_in_ranges(),
+            &dirs,
+        );
+        let hr = crate::recuperation::built_in_catalogue();
+        same(HR_UNITS, &hr.units, &dirs);
+        same(HR_ROOM_UNITS, &hr.room_units, &dirs);
+        same(HR_PARTS, &hr.items, &dirs);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1769,6 +2001,56 @@ mod tests {
         pattern_round_trip(FANS, xf::FANS);
         pattern_round_trip(AIR_VALVES, xf::VALVES);
         pattern_round_trip(AIR_OUTLETS, xf::OUTLETS);
+        let hr = crate::recuperation::built_in_catalogue();
+        pattern_round_trip(TOWELS, creabim_core::catalogue::towels::built_in_ranges());
+        pattern_round_trip(INSULATION, crate::pipeinsul::built_in());
+        pattern_round_trip(
+            MANIFOLDS,
+            creabim_core::catalogue::ufhmanifold::built_in_ranges(),
+        );
+        pattern_round_trip(HR_UNITS, &hr.units);
+        pattern_round_trip(HR_ROOM_UNITS, &hr.room_units);
+        pattern_round_trip(HR_PARTS, &hr.items);
+    }
+
+    #[test]
+    fn a_heat_recovery_unit_keeps_its_series_size_and_spigots() {
+        use crate::recuperation::{built_in_catalogue, Item, RoomUnit, Unit};
+        let hr = built_in_catalogue();
+        let old = &hr.units[0];
+        let mut u = old.clone();
+        u.price = Some(1.0);
+        u.source = "a newer price list".into();
+        assert!(Unit::from_file(u.clone()).is_ok());
+        assert!(u.keeps(old).is_ok());
+        assert!(!u.same(old));
+        let mut v = old.clone();
+        v.source = "other".into();
+        assert!(v.same(old));
+        let mut w = u.clone();
+        w.series = "Slim-X".into();
+        assert!(w.keeps(old).is_err());
+        let mut w = u.clone();
+        w.size[0] += 0.01;
+        assert!(w.keeps(old).is_err());
+        let mut w = u.clone();
+        w.source = " ".into();
+        assert!(Unit::from_file(w).is_err());
+        let mut w = u.clone();
+        w.q_max = -1.0;
+        assert!(Unit::from_file(w).is_err());
+        let r = &hr.room_units[0];
+        let mut x = r.clone();
+        x.hole += 0.01;
+        assert!(x.keeps(r).is_err());
+        let i = &hr.items[0];
+        let mut y = i.clone();
+        y.unit = "m".into();
+        assert!(y.keeps(i).is_err());
+        y.unit = i.unit.clone();
+        y.price = Some(2.0);
+        assert!(Item::from_file(y.clone()).is_ok() && y.keeps(i).is_ok());
+        let _ = RoomUnit::from_file(r.clone()).unwrap();
     }
 
     #[test]

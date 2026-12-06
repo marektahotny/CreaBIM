@@ -139,7 +139,7 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
         use creabim_core::catalogue::radiators::Heater;
         // one line for each range drawn, the first radiator's code
         let mut panel: Vec<(u16, String)> = vec![];
-        let mut towel: Option<String> = None;
+        let mut towel: Vec<(u16, String)> = vec![];
         let mut first_w: Option<f64> = None;
         let mut valves: Vec<(String, &'static str, String)> = vec![];
         for e in model.iter() {
@@ -159,8 +159,10 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                         panel.push((p.range, code));
                     }
                 }
-                Heater::Towel(_) => {
-                    towel.get_or_insert(code);
+                Heater::Towel(t) => {
+                    if !towel.iter().any(|x| x.0 == t.range) {
+                        towel.push((t.range, code));
+                    }
                 }
             };
             for (mark, dn, product, preset) in crate::annotate::radiator_valves(model, e) {
@@ -214,12 +216,25 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                 ],
             );
         }
-        if let Some(c) = towel {
+        for (range, c) in towel {
+            let r = &creabim_core::catalogue::towels::ranges()[range as usize];
+            // the built-in KORALUX as the office's sample has it
+            let (title, kind) = if range == 0 {
+                (
+                    "rúrkové vykurovacie teleso KORADO KORALUX".to_string(),
+                    "typ vykurovacieho telesa – KORALUX LINEAR CLASSIC-M".to_string(),
+                )
+            } else {
+                (
+                    format!("rúrkové vykurovacie teleso {} {}", r.maker, r.name),
+                    format!("typ vykurovacieho telesa – {}", r.name),
+                )
+            };
             block(
                 c,
-                "rúrkové vykurovacie teleso KORADO KORALUX".into(),
+                title,
                 &[
-                    "typ vykurovacieho telesa – KORALUX LINEAR CLASSIC-M",
+                    &kind,
                     "výška vykurovacieho telesa (cm)",
                     "šírka vykurovacieho telesa (cm)",
                 ],

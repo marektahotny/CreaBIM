@@ -97,6 +97,8 @@ fn main() -> ExitCode {
     // the element library's objects, where CREABIM_LIBRARY names folders
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
+    creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
@@ -750,7 +752,7 @@ fn library_export(dir: &std::path::Path) -> Result<(), String> {
     println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
     let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
     println!(
-        "{n} devices (systems, radiator ranges, valves, pumps, fans, extract valves, outlets)"
+        "{n} devices (systems, radiator and towel radiator ranges, valves, pumps, fans, extract valves, outlets, heat recovery)"
     );
     Ok(())
 }

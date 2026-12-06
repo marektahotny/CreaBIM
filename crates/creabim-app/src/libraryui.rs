@@ -119,29 +119,52 @@ impl CreaBimApp {
                         .clicked();
                 });
                 ui.separator();
-                for (cat, title, built_in, all) in groups {
-                    let added = count(cat, |o| *o == Outcome::Added);
-                    let replaced = count(cat, |o| *o == Outcome::Replaced);
-                    let same = count(cat, |o| *o == Outcome::Same);
-                    let rejected = count(cat, |o| matches!(o, Outcome::Rejected(_)));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(format!("{} ({cat})", t(title))).strong());
-                        ui.label(format!(
-                            "{}: {built_in}   {}: {all}   {}: {added}   {}: {replaced}   {}: {same}",
-                            t("built in"),
-                            t("in use"),
-                            t("added"),
-                            t("replacing built-in"),
-                            t("same as built-in"),
-                        ));
-                        if rejected > 0 {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                format!("{}: {rejected}", t("Left out of the library")),
-                            );
-                        }
+                // one row a category: what is built in, in use, and what the
+                // library's files did
+                egui::ScrollArea::vertical()
+                    .id_salt("element.library.groups")
+                    .max_height(260.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        egui::Grid::new("element.library.groups.grid")
+                            .num_columns(7)
+                            .striped(true)
+                            .spacing([12.0, 3.0])
+                            .show(ui, |ui| {
+                                for h in [
+                                    "Category",
+                                    "built in",
+                                    "in use",
+                                    "added",
+                                    "replacing built-in",
+                                    "same as built-in",
+                                    "Left out of the library",
+                                ] {
+                                    ui.label(egui::RichText::new(t(h)).strong());
+                                }
+                                ui.end_row();
+                                for (cat, title, built_in, all) in &groups {
+                                    let added = count(cat, |o| *o == Outcome::Added);
+                                    let replaced = count(cat, |o| *o == Outcome::Replaced);
+                                    let same = count(cat, |o| *o == Outcome::Same);
+                                    let rejected =
+                                        count(cat, |o| matches!(o, Outcome::Rejected(_)));
+                                    ui.label(t(title)).on_hover_text(*cat);
+                                    for n in [*built_in, *all, added, replaced, same] {
+                                        ui.label(n.to_string());
+                                    }
+                                    if rejected > 0 {
+                                        ui.colored_label(
+                                            ui.visuals().error_fg_color,
+                                            rejected.to_string(),
+                                        );
+                                    } else {
+                                        ui.label("0");
+                                    }
+                                    ui.end_row();
+                                }
+                            });
                     });
-                }
                 ui.add_space(4.0);
                 let mut show_same = self.library.as_ref().is_some_and(|l| l.show_same);
                 if ui
