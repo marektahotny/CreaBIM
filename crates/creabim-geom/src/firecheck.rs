@@ -45,9 +45,12 @@ pub enum Step {
     Setup,
     Equipment,
     Zones,
+    Routes,
     Walls,
     Doors,
     Penetrations,
+    Access,
+    Water,
 }
 
 impl Step {
@@ -56,9 +59,12 @@ impl Step {
             Step::Setup => "Project",
             Step::Equipment => "Fire equipment",
             Step::Zones => "Fire zones",
+            Step::Routes => "Escape routes",
             Step::Walls => "Outer walls",
             Step::Doors => "Doors",
             Step::Penetrations => "Penetrations",
+            Step::Access => "Fire brigade access",
+            Step::Water => "Water for fire fighting",
         }
     }
 }
@@ -179,6 +185,9 @@ pub fn check(model: &Model) -> Vec<Finding> {
     distances(model, &mut out);
     doors(model, &mut out);
     penetrations(model, &mut out);
+    routes(model, &s, &mut out);
+    access(model, &s, &mut out);
+    water(model, &s, &mut out);
     out.sort_by_key(|f| f.step);
     out
 }
@@ -253,7 +262,40 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                     .article("vyhl. 94/2004 § 94 ods. 4"),
                 );
             }
+            liquids(model, k, out);
         }
+    }
+}
+
+/// What decree 38/2026 Z. z. (flammable liquids, in force from 1. 4.
+/// 2026, replacing 96/2004 Z. z.) allows to be kept in a dwelling or a
+/// garage (§ 58 (5), § 60, § 61): stated for the report, not checked
+/// against the model, which holds no liquids.
+fn liquids(model: &Model, k: Kind, out: &mut Vec<Finding>) {
+    let row = |what: &str, article: &str| {
+        Finding::new(Step::Setup, Verdict::Info, tr(what)).article(article)
+    };
+    match k {
+        Kind::HousingA => out.push(row(
+            "Flammable liquids: at most 200 l in a group A housing building, at most 20 l in one room of a dwelling's accessories",
+            "vyhl. 38/2026 § 61",
+        )),
+        Kind::HousingB | Kind::Hotel | Kind::Lodging | Kind::Office | Kind::HealthBeds | Kind::Health | Kind::Social | Kind::Assembly => out.push(row(
+            "Flammable liquids must not be kept in common parts of blocks of flats, in lodging units, in zones with an assembly space, on the roof or in the attic of housing, health care, social and office buildings, nor on enclosed escape routes",
+            "vyhl. 38/2026 § 58 ods. 5",
+        )),
+        _ => {}
+    }
+    let garage = model.iter().any(|e| {
+        matches!(&e.kind, ElementKind::Room(r)
+            if creabim_core::roomtype::RoomType::of(&r.occupancy, &e.name)
+                == creabim_core::roomtype::RoomType::Garage)
+    });
+    if garage || k == Kind::Garage {
+        out.push(row(
+            "Flammable liquids in a single or row garage: at most 20 l a parking place, in unbreakable containers",
+            "vyhl. 38/2026 § 60",
+        ));
     }
 }
 
@@ -1053,6 +1095,743 @@ fn penetrations(model: &Model, out: &mut Vec<Finding>) {
     }
 }
 
+/// The storeys with rooms, from the lowest.
+fn room_storeys(model: &Model) -> Vec<ElementId> {
+    creabim_core::levels::sorted(model)
+        .into_iter()
+        .map(|l| l.0)
+        .filter(|l| {
+            model
+                .iter()
+                .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.level == *l))
+        })
+        .collect()
+}
+
+fn level_name(model: &Model, id: ElementId) -> String {
+    model.get(id).map(|e| tr(&e.name)).unwrap_or_default()
+}
+
+/// The escape routes the model draws (fireplan::routes): rooms with
+/// none, the narrowest place, the evacuation time against the allowed
+/// one and what the persons on them ask (vyhl. 94/2004 § 63 to § 74,
+/// STN 92 0201-3).
+fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    use crate::fireescape as fe;
+    use creabim_core::firesetup::Mobility;
+    let storeys = room_storeys(model);
+    for &l in &storeys {
+        for room in crate::fireplan::routes(model, l).cut_off {
+            let name = match model.get(room).map(|e| (&e.kind, &e.name)) {
+                Some((ElementKind::Room(r), n)) => room_name(r, n),
+                _ => String::new(),
+            };
+            out.push(
+                Finding::new(
+                    Step::Routes,
+                    Verdict::Fails,
+                    format!("{} {}", tr("Room"), name),
+                )
+                .at(room)
+                .need(tr("an escape route out of it"))
+                .have(tr("none in the model: no door leads out of it"))
+                .article("vyhl. 94/2004 § 63 ods. 1"),
+            );
+        }
+    }
+    let evs = fe::evacuations(model);
+    if evs.is_empty() {
+        return;
+    }
+    let p = persons(model);
+    if !p.table {
+        out.push(
+            Finding::new(
+                Step::Routes,
+                Verdict::NeedsNorm,
+                tr("Number of persons: the occupancy table of STN 92 0241 is not in the project"),
+            )
+            .article("vyhl. 94/2004 § 67 ods. 2"),
+        );
+    }
+    let one_zone = crate::firezones::zones(model).len() == 1;
+    let m = |v: f64| num(v, 2);
+    for e in &evs {
+        let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
+        if let Some((id, w)) = e.narrowest {
+            let narrow = |out: &mut Vec<Finding>, verdict: Verdict, need: String, article: &str| {
+                out.push(
+                    Finding::new(Step::Routes, verdict, what.clone())
+                        .at(id)
+                        .need(need)
+                        .have(format!("{} {} m", tr("narrowest place"), m(w)))
+                        .article(article),
+                );
+            };
+            if w < 0.55 - 1e-6 {
+                narrow(
+                    out,
+                    Verdict::Fails,
+                    tr("at least one escape lane, 0,55 m"),
+                    "vyhl. 94/2004 § 68 ods. 2",
+                );
+            }
+            if s.kind == Kind::HousingA && one_zone {
+                narrow(
+                    out,
+                    if w < 0.8 - 1e-6 {
+                        Verdict::Fails
+                    } else {
+                        Verdict::Complies
+                    },
+                    tr("doors at least 0,8 m wide in a group A building of one fire zone"),
+                    "vyhl. 94/2004 § 94 ods. 7",
+                );
+            }
+            match s.mobility {
+                Mobility::Unable => narrow(
+                    out,
+                    if w < 1.65 - 1e-6 { Verdict::Fails } else { Verdict::Complies },
+                    tr("at least three escape lanes (1,65 m) for persons unable to move on their own"),
+                    "vyhl. 94/2004 § 69 ods. 7",
+                ),
+                Mobility::Limited => match fe::value(model, "limited_width") {
+                    Some(lw) if w < lw - 1e-6 => narrow(
+                        out,
+                        Verdict::Info,
+                        format!(
+                            "{} {} m",
+                            tr("recommended for persons with a limited ability to move at least"),
+                            m(lw)
+                        ),
+                        "STN 92 0201-3, 11.6",
+                    ),
+                    _ => {}
+                },
+                Mobility::Able => {}
+            }
+        }
+        // the time
+        let route = if e.single {
+            tr("one escape route")
+        } else {
+            tr("more escape routes")
+        };
+        match fe::time(model, s, e) {
+            // with no persons counted the time says nothing
+            _ if !p.table => {}
+            Ok(t) => out.push(
+                Finding::new(
+                    Step::Routes,
+                    if t.tu <= t.tud + 1e-9 {
+                        Verdict::Complies
+                    } else {
+                        Verdict::Fails
+                    },
+                    format!("{what}: {}", tr("evacuation time")),
+                )
+                .at(e.narrowest.map_or(e.level, |n| n.0))
+                .need(format!(
+                    "tud = {} min (a = {}, {route})",
+                    num(t.tud, 2),
+                    num(e.a.unwrap_or(0.0), 2)
+                ))
+                .have(format!(
+                    "tu = {}·lu/vu + E·s/(Ku·u) = {} · {} / {} + {} / ({} · {}) = {} min ({}: E = {}, s = {}{})",
+                    num(t.k, 2),
+                    num(t.k, 2),
+                    num(e.length, 1),
+                    num(t.vu, 0),
+                    num(t.es, 1),
+                    num(t.ku, 1),
+                    num(t.u, 1),
+                    num(t.tu, 2),
+                    tr("unprotected route to the open air"),
+                    e.persons,
+                    num(t.s, 1),
+                    if t.reduced {
+                        format!("; {}", tr("lower speeds of table 6"))
+                    } else {
+                        String::new()
+                    }
+                ))
+                .article("STN 92 0201-3, 9.1; vyhl. 94/2004 príl. 8, príl. 12"),
+            ),
+            Err(missing) => {
+                let (verdict, need) = match missing.as_str() {
+                    "a" => (Verdict::NeedsInput, tr("the fire zones of its rooms with their data (a)")),
+                    "u" => (Verdict::NeedsInput, tr("the doors on the route with their widths")),
+                    "tud" => (Verdict::NeedsInput, tr("the allowed time of evacuation")),
+                    t => (Verdict::NeedsNorm, format!("{} {t}", tr("table"))),
+                };
+                out.push(
+                    Finding::new(Step::Routes, verdict, format!("{what}: {}", tr("evacuation time")))
+                        .need(need)
+                        .article("STN 92 0201-3, 9.1"),
+                );
+            }
+        }
+        // § 72 (1): stairs for more than 50 persons
+        if e.persons > 50 {
+            for st in &e.stairs {
+                let ok = st.slope > 25.0 && st.slope < 35.0;
+                out.push(
+                    Finding::new(
+                        Step::Routes,
+                        if ok {
+                            Verdict::Complies
+                        } else {
+                            Verdict::Fails
+                        },
+                        format!("{what}: {}", tr("stair slope")),
+                    )
+                    .at(st.stair)
+                    .need(format!(
+                        "{} 25° {} 35° ({} > 50)",
+                        tr("more than"),
+                        tr("and less than"),
+                        tr("persons")
+                    ))
+                    .have(format!("{}°", num(st.slope, 1)))
+                    .article("vyhl. 94/2004 § 72 ods. 1"),
+                );
+            }
+        }
+    }
+    // the building as a whole, by each way out
+    let first = crate::firezones::fire_height(model).and_then(|h| level_elevation(model, h.first));
+    for e in evs.iter().filter(|e| e.single && p.table) {
+        let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
+        let es_s = fe::time(model, s, e).ok().map(|t| (t.es, t.s));
+        {
+            let above = match (level_elevation(model, e.level), first) {
+                (Some(l), Some(f)) => l >= f - 1e-9,
+                _ => true,
+            };
+            if s.mobility != Mobility::Able && e.persons > 10 {
+                out.push(
+                    Finding::new(Step::Routes, Verdict::Fails, what.clone())
+                        .at(e.level)
+                        .need(tr("not one escape route for more than ten persons with a limited ability to move or unable to move"))
+                        .have(format!("{}, E = {}", tr("one escape route"), e.persons))
+                        .article("vyhl. 94/2004 § 63 ods. 3"),
+                );
+            }
+            let limit = fe::value(
+                model,
+                if above {
+                    "single_above"
+                } else {
+                    "single_below"
+                },
+            );
+            let few = fe::value(model, "single_few");
+            match (es_s, limit, few) {
+                (Some((es, _)), Some(limit), Some(few)) => {
+                    let a_high = e.a.is_some_and(|a| a > 1.1) && (e.persons as f64) > few;
+                    let ok = es <= limit + 1e-9 && !a_high;
+                    out.push(
+                        Finding::new(
+                            Step::Routes,
+                            if ok {
+                                Verdict::Complies
+                            } else {
+                                Verdict::Fails
+                            },
+                            what.clone(),
+                        )
+                        .at(e.level)
+                        .need(format!(
+                            "{} E·s ≤ {}{}",
+                            tr("one escape route only where"),
+                            num(limit, 0),
+                            if a_high {
+                                format!(", a ≤ 1,1 {} E ≤ {}", tr("or"), num(few, 0))
+                            } else {
+                                String::new()
+                            }
+                        ))
+                        .have(format!(
+                            "{}: E·s = {}, a = {}",
+                            tr("one escape route"),
+                            num(es, 1),
+                            e.a.map_or("–".into(), |a| num(a, 2))
+                        ))
+                        .article("vyhl. 94/2004 § 63 ods. 1; STN 92 0201-3, 8.2.1, tab. 3"),
+                    );
+                }
+                (None, _, _) => {}
+                _ => out.push(
+                    Finding::new(Step::Routes, Verdict::NeedsNorm, what.clone())
+                        .need(format!("{} {}", tr("table"), fe::ESCAPE))
+                        .article("STN 92 0201-3, 8.2.1, tab. 3"),
+                ),
+            }
+        }
+    }
+    let mut seen = vec![];
+    for e in &evs {
+        if seen.contains(&e.exit_level) {
+            continue;
+        }
+        seen.push(e.exit_level);
+        let what = format!("{} {}", tr("Way out of"), level_name(model, e.exit_level));
+        // § 73 (2): emergency lighting
+        if e.persons > 50 {
+            out.push(
+                Finding::new(
+                    Step::Routes,
+                    if s.emergency_light {
+                        Verdict::Complies
+                    } else {
+                        Verdict::Fails
+                    },
+                    format!("{what}: {}", tr("emergency lighting")),
+                )
+                .need(format!(
+                    "{} E = {} > 50",
+                    tr("escape routes for"),
+                    e.persons
+                ))
+                .have(tr(if s.emergency_light {
+                    "designed"
+                } else {
+                    "not designed"
+                }))
+                .article("vyhl. 94/2004 § 73 ods. 2"),
+            );
+        }
+        // § 71 (5): panic hardware
+        if e.persons > 300 || s.kind == Kind::Assembly {
+            out.push(
+                Finding::new(
+                    Step::Routes,
+                    Verdict::Info,
+                    format!("{what}: {}", tr("doors")),
+                )
+                .need(tr(
+                    "panic exit devices with a horizontal bar on the side the route goes",
+                ))
+                .have(format!("E = {}", e.persons))
+                .article("vyhl. 94/2004 § 71 ods. 5"),
+            );
+        }
+    }
+    if s.mobility == Mobility::Unable {
+        out.push(
+            Finding::new(
+                Step::Routes,
+                Verdict::Info,
+                tr("Escape routes from a fire zone with persons unable to move on their own: artificial light up to the way out to the open air"),
+            )
+            .article("vyhl. 94/2004 § 73 ods. 4"),
+        );
+    }
+    if s.kind.lodges() || matches!(s.kind, Kind::Assembly | Kind::HealthBeds) {
+        out.push(
+            Finding::new(
+                Step::Routes,
+                Verdict::Info,
+                tr("The direction of escape marked by signs with their own light source (up to 25 persons in lodging: luminous signs)"),
+            )
+            .article("vyhl. 94/2004 § 74 ods. 2, 3"),
+        );
+    }
+}
+
+/// The fire brigade's access: the area for its vehicles (§ 83), the
+/// internal intervention route (§ 84), the fire lift (§ 85) and fire
+/// ladders (§ 86 (3)).
+fn access(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    let Some(fh) = crate::firezones::fire_height(model) else {
+        return;
+    };
+    let h = fh.height;
+    let hm = format!("h = {} m", num(h, 2));
+    if h <= 9.0 + 1e-9 {
+        out.push(
+            Finding::new(
+                Step::Access,
+                Verdict::Complies,
+                tr("Area for fire vehicles"),
+            )
+            .need(tr("not needed with a fire height of at most 9 m"))
+            .have(hm.clone())
+            .article("vyhl. 94/2004 § 83 ods. 1 písm. a)"),
+        );
+    } else {
+        out.push(
+            Finding::new(Step::Access, Verdict::NeedsInput, tr("Area for fire vehicles"))
+                .need(tr("at least 4 m wide, slope at most 2 %, along or square to the front, every place within 40 m of an opening of at least 0,8 × 1,2 m"))
+                .have(hm.clone())
+                .article("vyhl. 94/2004 § 83 ods. 2, 3"),
+        );
+    }
+    // the building's plan: the outer walls' extent
+    let walls = crate::firezones::outer_walls(model);
+    let mut lo = glam::DVec2::splat(f64::INFINITY);
+    let mut hi = glam::DVec2::splat(f64::NEG_INFINITY);
+    for w in &walls {
+        for p in [w.wall.start, w.wall.end] {
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+    }
+    if lo.x.is_finite() {
+        let size = hi - lo;
+        let depth = size.x.min(size.y);
+        let d = format!("{} {} m", tr("depth of the building"), num(depth, 1));
+        if h > 22.5 {
+            out.push(
+                Finding::new(
+                    Step::Access,
+                    Verdict::NeedsInput,
+                    tr("Internal intervention route"),
+                )
+                .need(tr(
+                    "needed with a fire height over 22,5 m: a protected escape route",
+                ))
+                .have(hm.clone())
+                .article("vyhl. 94/2004 § 84 ods. 2, 3"),
+            );
+        } else if depth > 30.0 && !s.shz {
+            out.push(
+                Finding::new(
+                    Step::Access,
+                    if depth > 60.0 { Verdict::NeedsInput } else { Verdict::Info },
+                    tr("Internal intervention route"),
+                )
+                .need(tr("needed in a building deeper than 60 m, or than 30 m where the brigade can attack from one side only"))
+                .have(d)
+                .article("vyhl. 94/2004 § 84 ods. 1"),
+            );
+        }
+    }
+    if h > 60.0 {
+        out.push(
+            Finding::new(Step::Access, Verdict::NeedsInput, tr("Fire lift"))
+                .need(tr("needed with a fire height over 60 m"))
+                .have(hm.clone())
+                .article("vyhl. 94/2004 § 85 ods. 2 písm. b)"),
+        );
+    }
+    // § 86 (3): the largest storey's rooms as the least plan area
+    if h < 9.0 {
+        let mut by_level: Vec<(ElementId, f64)> = vec![];
+        for r in crate::firezones::zones(model) {
+            for room in &r.rooms {
+                let Some(ElementKind::Room(rm)) = model.get(*room).map(|e| &e.kind) else {
+                    continue;
+                };
+                let a = creabim_core::room::shape(model, *room)
+                    .map_or(0.0, |sh| creabim_core::room::net_area(model, rm, &sh));
+                match by_level.iter_mut().find(|x| x.0 == rm.level) {
+                    Some(x) => x.1 += a,
+                    None => by_level.push((rm.level, a)),
+                }
+            }
+        }
+        let plan = by_level.iter().map(|x| x.1).fold(0.0, f64::max);
+        if plan > 200.0 {
+            out.push(
+                Finding::new(Step::Access, Verdict::NeedsInput, tr("Fire ladders or fire stairs"))
+                    .need(tr("needed where the roof cannot be reached from inside and its fire resistance is at least 15 min"))
+                    .have(format!("{hm}, {} > {} m²", tr("plan area"), num(plan, 0)))
+                    .article("vyhl. 94/2004 § 86 ods. 3"),
+            );
+        }
+    }
+}
+
+/// Annex 1 of decree 699/2004 Z. z.: the item, the least DN of the
+/// water main and the least tank, m³, for a zone of `area` m² and mean
+/// fire load `p`; none where the annex has no row (a production
+/// building of more storeys).
+pub fn water_item(kind: Kind, area: f64, p: f64, one_storey: bool) -> Option<(u8, u32, u32)> {
+    const ROWS: [(u8, u32, u32); 5] = [
+        (1, 80, 14),
+        (2, 100, 22),
+        (3, 125, 35),
+        (4, 150, 45),
+        (5, 200, 72),
+    ];
+    if p > 120.0 && area > 2500.0 {
+        return Some(ROWS[4]);
+    }
+    let production = matches!(
+        kind,
+        Kind::Industrial | Kind::StoreOneStorey | Kind::Agricultural
+    );
+    let i = if production {
+        if !one_storey {
+            return None;
+        }
+        match area {
+            a if a <= 500.0 => 1,
+            a if a <= 1000.0 => 2,
+            _ => 3,
+        }
+    } else {
+        let small = if kind == Kind::HousingA { 200.0 } else { 120.0 };
+        match area {
+            a if a <= small => 0,
+            a if a <= 1000.0 => 1,
+            a if a <= 2000.0 => 2,
+            _ => 3,
+        }
+    };
+    Some(ROWS[i])
+}
+
+/// Water for fire fighting (decree 699/2004 Z. z.): the main and tank
+/// the zones ask (annex 1), hose devices (§ 10 (2)), the hydrants
+/// drawn in the site plan (§ 8 (9)).
+fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    if s.kind == Kind::Unset {
+        return;
+    }
+    let risks = crate::firerisk::zones(model);
+    if risks.is_empty() {
+        return;
+    }
+    let p = persons(model);
+    let many = |limit: u32| {
+        matches!(
+            s.kind,
+            Kind::HousingB | Kind::Health | Kind::HealthBeds | Kind::Social
+        ) && p.total > limit
+    };
+    let one_storey = crate::firezones::fire_height(model).is_none_or(|h| h.above <= 1);
+    // annex 1, § 6 (2): the zone that needs most
+    let mut worst: Option<((u8, u32, u32), String, f64)> = None;
+    let mut no_row = false;
+    for z in &risks {
+        if z.no_risk || (z.area < 30.0 && !many(10)) {
+            continue;
+        }
+        match water_item(s.kind, z.area, z.p, one_storey) {
+            Some(item) => {
+                if worst.as_ref().is_none_or(|w| item.0 > w.0 .0) {
+                    worst = Some((item, z.code.clone(), z.area));
+                }
+            }
+            None => no_row = true,
+        }
+    }
+    if no_row {
+        out.push(
+            Finding::new(
+                Step::Water,
+                Verdict::NeedsNorm,
+                tr("Water main and tank for fire fighting"),
+            )
+            .need(tr(
+                "annex 1 lists production buildings and stores in one-storey buildings only",
+            ))
+            .article("vyhl. 699/2004 príl. 1"),
+        );
+    }
+    match worst {
+        Some(((item, dn, tank), code, area)) => out.push(
+            Finding::new(
+                Step::Water,
+                Verdict::Info,
+                tr("Water main and tank for fire fighting"),
+            )
+            .need(format!(
+                "{} DN {dn}, {} {tank} m³ ({} {item})",
+                tr("pipe at least"),
+                tr("tank at least"),
+                tr("annex 1 item")
+            ))
+            .have(format!(
+                "{} {code}: S = {} m²",
+                tr("fire zone with the greatest need"),
+                num(area, 1)
+            ))
+            .article("vyhl. 699/2004 § 6 ods. 2, § 7 ods. 6, § 8 ods. 11, príl. 1"),
+        ),
+        None if !no_row => out.push(
+            Finding::new(
+                Step::Water,
+                Verdict::Complies,
+                tr("Water main and tank for fire fighting"),
+            )
+            .need(tr(
+                "not determined for zones without fire risk or under 30 m²",
+            ))
+            .article("vyhl. 699/2004 § 6 ods. 4"),
+        ),
+        None => {}
+    }
+    // § 10 (2): hose devices
+    let wanted: Vec<&crate::firerisk::ZoneRisk> = if s.kind == Kind::HousingA {
+        vec![]
+    } else {
+        risks
+            .iter()
+            .filter(|z| !z.no_risk && (z.p * z.area > 10_000.0 || many(15)))
+            .collect()
+    };
+    if wanted.is_empty() {
+        let most = risks.iter().map(|z| z.p * z.area).fold(0.0, f64::max);
+        out.push(
+            Finding::new(Step::Water, Verdict::Complies, tr("Hose devices"))
+                .need(if s.kind == Kind::HousingA {
+                    tr("not designed in a group A housing building")
+                } else {
+                    tr("not designed where p × S ≤ 10 000")
+                })
+                .have(if s.kind == Kind::HousingA {
+                    String::new()
+                } else {
+                    format!("{} p × S = {}", tr("greatest"), num(most, 0))
+                })
+                .article("vyhl. 699/2004 § 10 ods. 2"),
+        );
+    } else {
+        let why: Vec<String> = wanted
+            .iter()
+            .map(|z| format!("{} p × S = {}", z.code, num(z.p * z.area, 0)))
+            .collect();
+        out.push(
+            Finding::new(
+                Step::Water,
+                if s.hose_device {
+                    Verdict::Complies
+                } else {
+                    Verdict::Fails
+                },
+                tr("Hose devices"),
+            )
+            .need(if many(15) {
+                format!("{} ({} {})", tr("needed"), tr("persons"), p.total)
+            } else {
+                format!("{} p × S > 10 000: {}", tr("needed where"), why.join(", "))
+            })
+            .have(tr(if s.hose_device {
+                "designed"
+            } else {
+                "not designed"
+            }))
+            .article("vyhl. 699/2004 § 10 ods. 2 písm. c)"),
+        );
+        if s.hose_device {
+            out.push(
+                Finding::new(Step::Water, Verdict::Info, tr("Hose devices"))
+                    .need(tr("the farthest place of the zone at most 20 m from a wall hydrant or 30 m from a hose reel along the hose; valve at most 1,3 m above the floor; at least 0,2 MPa at the least favourable outlet; protected from frost"))
+                    .article("vyhl. 699/2004 § 10 ods. 4, § 12 ods. 4, 6, 7"),
+            );
+        }
+    }
+    // § 8 (9): the hydrants of the site plan
+    let hydrants: Vec<(ElementId, glam::DVec2)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Sketch(sk) => match sk.mark {
+                Some(
+                    creabim_core::utility::SiteMark::HydrantAbove
+                    | creabim_core::utility::SiteMark::HydrantBelow,
+                ) => sk
+                    .points
+                    .first()
+                    .map(|p| (e.id, sk.plane.to_model(*p).truncate())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let (near, far, mutual) = if s.kind == Kind::HousingA {
+        (5.0, 200.0, 400.0)
+    } else {
+        (5.0, 80.0, 160.0)
+    };
+    if hydrants.is_empty() {
+        out.push(
+            Finding::new(Step::Water, Verdict::NeedsInput, tr("Hydrants"))
+                .need(format!(
+                    "{} {}–{} m {}, {} {} m",
+                    tr("draw them in the site plan:"),
+                    num(near, 0),
+                    num(far, 0),
+                    tr("from the building"),
+                    tr("from each other at most"),
+                    num(mutual, 0)
+                ))
+                .article("vyhl. 699/2004 § 8 ods. 9"),
+        );
+        return;
+    }
+    let walls = crate::firezones::outer_walls(model);
+    for (id, at) in &hydrants {
+        let d = walls
+            .iter()
+            .map(|w| {
+                let (a, b) = (w.wall.start, w.wall.end);
+                let ab = b - a;
+                let t = if ab.length_squared() > 1e-12 {
+                    ((*at - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (a + ab * t).distance(*at) - w.wall.thickness / 2.0
+            })
+            .fold(f64::INFINITY, f64::min);
+        if !d.is_finite() {
+            continue;
+        }
+        let ok = d >= near - 1e-6 && d <= far + 1e-6;
+        out.push(
+            Finding::new(
+                Step::Water,
+                if ok {
+                    Verdict::Complies
+                } else {
+                    Verdict::Fails
+                },
+                tr("Hydrant"),
+            )
+            .at(*id)
+            .need(format!(
+                "{} {}–{} m {}",
+                tr("outside the fire-dangerous space,"),
+                num(near, 0),
+                num(far, 0),
+                tr("from the building along the hose or driving route")
+            ))
+            .have(format!(
+                "{} {} m",
+                tr("straight to the building"),
+                num(d, 1)
+            ))
+            .article("vyhl. 699/2004 § 8 ods. 9"),
+        );
+    }
+    for (i, (a, pa)) in hydrants.iter().enumerate() {
+        for (_, pb) in hydrants.iter().skip(i + 1) {
+            let d = pa.distance(*pb);
+            if d > mutual + 1e-6 {
+                out.push(
+                    Finding::new(Step::Water, Verdict::Fails, tr("Hydrants"))
+                        .at(*a)
+                        .need(format!(
+                            "{} {} m",
+                            tr("from each other at most"),
+                            num(mutual, 0)
+                        ))
+                        .have(format!("{} m", num(d, 1)))
+                        .article("vyhl. 699/2004 § 8 ods. 9, príl. 4"),
+                );
+            }
+        }
+    }
+    out.push(
+        Finding::new(Step::Water, Verdict::Info, tr("Hydrants"))
+            .need(tr("hydrostatic pressure at least 0,25 MPa"))
+            .article("vyhl. 699/2004 § 9 ods. 2"),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,5 +2072,234 @@ mod tests {
                 .any(|f| f.what.ends_with("N01.01") && f.have.contains(", ")),
             "{r:#?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+    use creabim_core::firesetup::Mobility;
+
+    /// STN 92 0201-3 tables as a designer would give them (test values
+    /// standing in for the private parameter file).
+    const TABLES: &str = "#table escape_speed\n#columns key\tvu\tku\tvu_reduced\tku_reduced\nflat\t30\t40\t25\t35\ndown\t25\t30\t20\t25\nup\t20\t25\t15\t20\n\n#table escape_s\n#columns key\tnuc\nable\t1,0\nlimited\t3,0\nunable\t4,0\n\n#table escape\n#columns key\tvalue\tnote\ncrowded\t2\t\nmin_es\t10\t\nsingle_above\t120\t\nsingle_below\t30\t\nsingle_few\t10\t\nlimited_width\t1,1\t\n";
+
+    pub(super) fn house(setup: FireSetup) -> Model {
+        let mut m = creabim_core::starter::starter_house();
+        let rooms: Vec<_> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Room(_)))
+            .cloned()
+            .collect();
+        let mut tx = creabim_core::Transaction::new("z");
+        for old in rooms {
+            let mut e = old.clone();
+            if let ElementKind::Room(r) = &mut e.kind {
+                r.fire_zone = "N01.01/N02-I".into();
+            }
+            tx = tx.replace(old, e);
+        }
+        tx.apply(&mut m).unwrap();
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap_or_default();
+        info.fire_setup = setup;
+        info.fire_system = "N".into();
+        let mut own = creabim_core::fireparams::parse(TABLES);
+        creabim_core::fireparams::merge(&mut info.fire_params, std::mem::take(&mut own));
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        m
+    }
+
+    fn rows(m: &Model, step: Step) -> Vec<Finding> {
+        check(m).into_iter().filter(|f| f.step == step).collect()
+    }
+
+    /// Every room taken at one person a square metre (a test item of
+    /// the occupancy table): a crowded building.
+    fn crowded(setup: FireSetup) -> Model {
+        let mut m = house(setup);
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        creabim_core::fireparams::merge(
+            &mut info.fire_params,
+            creabim_core::fireparams::parse(
+                "#table occupancy\n#columns item\tname\tarea\tfactor\tnote\nT\ttest\t1,0\t\t\n",
+            ),
+        );
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let rooms: Vec<_> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Room(_)))
+            .cloned()
+            .collect();
+        let mut tx = creabim_core::Transaction::new("u");
+        for old in rooms {
+            let mut e = old.clone();
+            if let ElementKind::Room(r) = &mut e.kind {
+                r.fire_use = "T".into();
+            }
+            tx = tx.replace(old, e);
+        }
+        tx.apply(&mut m).unwrap();
+        m
+    }
+
+    #[test]
+    fn an_upper_storey_leaves_by_its_stairs_not_by_a_balcony() {
+        let m = house(FireSetup::default());
+        let ev = crate::fireescape::evacuations(&m);
+        let upper: Vec<_> = ev.iter().filter(|e| e.level != e.exit_level).collect();
+        assert!(!upper.is_empty(), "{ev:#?}");
+        for e in upper {
+            assert!(!e.stairs.is_empty());
+            assert_eq!(e.way, crate::fireescape::Way::Down);
+            assert!(e.single, "one stair: one escape route");
+        }
+    }
+
+    #[test]
+    fn a_crowded_building_with_one_stair_fails_and_needs_emergency_light() {
+        let mut setup = FireSetup {
+            kind: Kind::School,
+            ..Default::default()
+        };
+        let m = crowded(setup.clone());
+        let r = rows(&m, Step::Routes);
+        assert!(
+            r.iter()
+                .any(|f| f.verdict == Verdict::Fails && f.article.contains("tab. 3")),
+            "{r:#?}"
+        );
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 94/2004 § 73 ods. 2"));
+        assert!(r
+            .iter()
+            .any(|f| f.what.contains(&tr("evacuation time")) && f.have.starts_with("tu = ")));
+        setup.emergency_light = true;
+        let r = rows(&crowded(setup), Step::Routes);
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Complies && f.article == "vyhl. 94/2004 § 73 ods. 2"));
+    }
+
+    #[test]
+    fn persons_unable_to_move_need_three_lanes_and_two_routes() {
+        let m = crowded(FireSetup {
+            kind: Kind::Social,
+            mobility: Mobility::Unable,
+            ..Default::default()
+        });
+        let r = rows(&m, Step::Routes);
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 94/2004 § 69 ods. 7"));
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 94/2004 § 63 ods. 3"));
+        // the lower speeds of table 6
+        assert!(
+            r.iter()
+                .any(|f| f.have.contains(&tr("lower speeds of table 6"))),
+            "{r:#?}"
+        );
+    }
+
+    #[test]
+    fn annex_1_of_the_water_decree() {
+        assert_eq!(
+            water_item(Kind::HousingA, 150.0, 40.0, false),
+            Some((1, 80, 14))
+        );
+        assert_eq!(
+            water_item(Kind::HousingA, 250.0, 40.0, false),
+            Some((2, 100, 22))
+        );
+        assert_eq!(
+            water_item(Kind::School, 150.0, 40.0, false),
+            Some((2, 100, 22))
+        );
+        assert_eq!(
+            water_item(Kind::School, 1500.0, 40.0, false),
+            Some((3, 125, 35))
+        );
+        assert_eq!(
+            water_item(Kind::Office, 2600.0, 130.0, false),
+            Some((5, 200, 72))
+        );
+        assert_eq!(
+            water_item(Kind::Industrial, 600.0, 40.0, true),
+            Some((3, 125, 35))
+        );
+        assert_eq!(water_item(Kind::Industrial, 600.0, 40.0, false), None);
+    }
+
+    #[test]
+    fn hose_devices_where_many_persons_live() {
+        let m = crowded(FireSetup {
+            kind: Kind::HousingB,
+            ..Default::default()
+        });
+        assert!(rows(&m, Step::Water)
+            .iter()
+            .any(|f| f.verdict == Verdict::Fails
+                && f.article == "vyhl. 699/2004 § 10 ods. 2 písm. c)"));
+        let m = crowded(FireSetup {
+            kind: Kind::HousingB,
+            hose_device: true,
+            ..Default::default()
+        });
+        assert!(rows(&m, Step::Water)
+            .iter()
+            .any(|f| f.verdict == Verdict::Complies
+                && f.article == "vyhl. 699/2004 § 10 ods. 2 písm. c)"));
+    }
+
+    #[test]
+    fn a_hydrant_too_far_from_the_building_fails() {
+        let place = |x: f64| {
+            let mut m = house(FireSetup {
+                kind: Kind::School,
+                ..Default::default()
+            });
+            let mut sk = creabim_core::Sketch::polyline(
+                None,
+                creabim_core::Workplane::ground(0.0),
+                vec![glam::DVec2::new(x, 0.0), glam::DVec2::new(x + 1.0, 0.0)],
+                false,
+            );
+            sk.mark = Some(creabim_core::utility::SiteMark::HydrantAbove);
+            creabim_core::Transaction::new("h")
+                .insert(creabim_core::Element::new("H", ElementKind::Sketch(sk)))
+                .apply(&mut m)
+                .unwrap();
+            rows(&m, Step::Water)
+                .into_iter()
+                .find(|f| f.what == tr("Hydrant"))
+                .unwrap()
+        };
+        assert_eq!(place(-120.0).verdict, Verdict::Fails);
+        assert_eq!(place(-30.0).verdict, Verdict::Complies);
+    }
+
+    #[test]
+    fn a_family_house_states_its_flammable_liquids_limit() {
+        let m = house(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.article == "vyhl. 38/2026 § 61"));
+    }
+
+    #[test]
+    fn a_family_house_needs_no_area_for_fire_vehicles() {
+        let m = house(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        assert!(rows(&m, Step::Access)
+            .iter()
+            .any(|f| f.verdict == Verdict::Complies
+                && f.article == "vyhl. 94/2004 § 83 ods. 1 písm. a)"));
     }
 }

@@ -62,6 +62,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim trusses <model> [layout <spacing m> <out>]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+  creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
                                        E fire safety); with all, <out> is a
@@ -97,6 +98,7 @@ fn main() -> ExitCode {
     // the element library's objects, where CREABIM_LIBRARY names folders
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()
@@ -413,6 +415,24 @@ fn main() -> ExitCode {
             let r = Report::of_key(which)
                 .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
             std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
+        }),
+        ["fire-check", input, rest @ ..] => load(input).map(|m| {
+            slovak_words();
+            // the norms' tables kept in the application, as the app reads them
+            if let Some(t) = rest.first().and_then(|p| std::fs::read_to_string(p).ok()) {
+                creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            }
+            for f in creabim_geom::firecheck::check(&m) {
+                println!(
+                    "{} | {} | {} | {} | {} | {}",
+                    creabim_core::words::tr(f.step.label()),
+                    creabim_core::words::tr(f.verdict.label()),
+                    f.what,
+                    f.need,
+                    f.have,
+                    f.article
+                );
+            }
         }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {
@@ -788,7 +808,9 @@ fn library_export(dir: &std::path::Path) -> Result<(), String> {
     let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
     println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
     let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
-    println!("{n} devices (radiator ranges, valves, pumps, fans, extract valves, outlets)");
+    println!(
+        "{n} devices (systems, radiator ranges, valves, pumps, fans, extract valves, outlets)"
+    );
     Ok(())
 }
 

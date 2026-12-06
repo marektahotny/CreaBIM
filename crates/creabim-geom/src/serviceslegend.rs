@@ -7,7 +7,7 @@
 use crate::joinerylist::wrap;
 use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
-use creabim_core::mep::{SystemDef, SYSTEMS};
+use creabim_core::mep::SystemDef;
 use creabim_core::viewmodes::Trade;
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model};
@@ -27,7 +27,7 @@ pub const COLUMNS: (f64, f64) = (INDENT, WIDTH - INDENT);
 /// with the names of the pipe types it is laid in.
 pub fn systems(model: &Model) -> Vec<(&'static SystemDef, Vec<String>)> {
     let mut out: Vec<(&'static SystemDef, Vec<String>)> = vec![];
-    for s in SYSTEMS {
+    for s in creabim_core::mep::systems() {
         let mut types: Vec<String> = vec![];
         let mut any = false;
         for e in model.iter() {
