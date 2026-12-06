@@ -668,8 +668,82 @@ pub fn report(model: &Model) -> Vec<Chapter> {
     } else {
         format!("Vonkajšie hydranty: {FILL}")
     });
-    p.push(format!("Prenosné hasiace prístroje: {FILL}"));
+    p.extend(extinguisher_lines(model));
     out.push(chapter("7. Prístupy a protipožiarne vybavenie", p));
+    out
+}
+
+/// The extinguishers of the plan of STN 92 0202:2026, as the sample
+/// reports word them.
+fn extinguisher_lines(model: &Model) -> Vec<String> {
+    use crate::fireext::Basis;
+    let s = crate::firecheck::setup(model);
+    if s.kind == Kind::Unset {
+        return vec![format!("Prenosné hasiace prístroje: {FILL}")];
+    }
+    let plan = crate::fireext::plan(model, &s);
+    if plan.none.is_some() {
+        return vec![
+            "Prenosné hasiace prístroje: v bytoch a rodinných domoch sa nenavrhujú (STN 92 0202, čl. 4.9 písm. i)); vybavenie prenosným hasiacim prístrojom sa odporúča (čl. 6.9.6).".into(),
+        ];
+    }
+    if plan.places.is_empty() {
+        return vec![format!("Prenosné hasiace prístroje (STN 92 0202): {FILL}")];
+    }
+    let level_of = |id: ElementId| {
+        model
+            .get(id)
+            .map(|e| creabim_core::words::tr(&e.name))
+            .unwrap_or_default()
+    };
+    let mut out = vec!["Prenosné hasiace prístroje sú navrhnuté podľa STN 92 0202:2026 (ΣHJ = kHJ · S, n · HJ ≥ ΣHJ, čl. 5.1.5 a príloha C):".to_string()];
+    let mut total = 0;
+    for pl in &plan.places {
+        total += pl.count;
+        let kind = match (&pl.basis, plan.unit.as_ref()) {
+            (Basis::Units { .. }, Some(u)) => format!(
+                "{} ks {} ({}/{}, {} HJ)",
+                pl.count,
+                u.name,
+                u.a_rating,
+                u.b_rating,
+                num(u.hj, 0)
+            ),
+            _ => format!("{} ks s účinnosťou najmenej 21A", pl.count),
+        };
+        out.push(match &pl.basis {
+            Basis::Units { table, level, k, sum, .. } => format!(
+                "– {}, {}: S = {} m², úroveň požiarneho nebezpečenstva {} ({}), kHJ = {}, ΣHJ = {} HJ → {}.",
+                pl.zone,
+                level_of(pl.level),
+                num(pl.area, 2),
+                ["nízka", "nižšia stredná", "vyššia stredná", "vysoká", "veľmi vysoká"][(*level).min(4)],
+                table,
+                num(*k, 3),
+                num(*sum, 2),
+                kind
+            ),
+            Basis::PerArea { per } => format!(
+                "– {}, {}: S = {} m², 1 ks na každých aj začatých {} m² ({}) → {}.",
+                pl.zone,
+                level_of(pl.level),
+                num(pl.area, 2),
+                num(*per, 0),
+                pl.article,
+                kind
+            ),
+            Basis::Stairs { storeys, per_storeys, per_flats, .. } => format!(
+                "– schodisko: {} podlaží, 1 ks na {} podlažia a 1 ks na {} bytov na schodisku, platí väčší počet (čl. 6.9.4, 6.9.5) → najmenej {}.",
+                storeys,
+                num(*per_storeys, 0),
+                per_flats.map_or(FILL.to_string(), |f| num(f, 0)),
+                kind
+            ),
+        });
+    }
+    out.push(format!(
+        "Spolu {total} ks. Hasiace prístroje sa neumiestňujú v slepých koncoch chodieb (čl. 4.15) a ich stanovište nesmie zúžiť únikovú cestu (čl. 4.21)."
+    ));
     out
 }
 
