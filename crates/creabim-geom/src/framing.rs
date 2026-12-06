@@ -140,6 +140,27 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
         col("Volume (m³)", 15.0, true),
     ];
     let positions: Vec<Position> = framing::positions(model, true);
+    // the roof check's utilisation of each position, where it was
+    // written (George 2026-12-06): its worst member
+    let util = |p: &Position| -> Option<f64> {
+        p.members
+            .iter()
+            .flat_map(|id| creabim_core::results::of(model, *id))
+            .filter(|(set, _)| set.calc == creabim_services::roofcheck::CALC)
+            .flat_map(|(_, vals)| vals)
+            .filter(|v| v.key == "utilisation")
+            .filter_map(|v| match v.value {
+                creabim_core::results::Val::Num(x) => Some(x),
+                _ => None,
+            })
+            .reduce(f64::max)
+    };
+    let checked = !by_section && positions.iter().any(|p| util(p).is_some());
+    let mut columns = columns;
+    if checked {
+        columns.push(col("Utilisation", 11.0, true));
+    }
+    let n = columns.len();
     let rows: Vec<Row> = if by_section {
         lots(&positions)
             .iter()
@@ -172,13 +193,16 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
                     comma(p.length, 3),
                     comma(p.length * p.count() as f64, 3),
                     comma(p.volume(), 6),
-                ],
+                ]
+                .into_iter()
+                .chain(checked.then(|| util(p).map_or(String::new(), |u| comma(u, 2))))
+                .collect(),
                 group: false,
             })
             .collect()
     };
     let mut rows = rows;
-    rows.extend(bolt_rows(model, 8));
+    rows.extend(bolt_rows(model, n));
     let volume: f64 = positions.iter().map(Position::volume).sum();
     let paint: f64 = positions.iter().map(Position::paint_area).sum();
     Schedule {
@@ -197,16 +221,19 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
             String::new(),
             String::new(),
             comma(paint, 2),
-        ],
+        ]
+        .into_iter()
+        .chain(checked.then(String::new))
+        .collect(),
         above_totals: {
-            let mut a = vec![sum_row(tr("Timber in all"), None, volume)];
+            let mut a = vec![sum_row(tr("Timber in all"), None, volume, n)];
             let laths = batten_rows(model);
             if !laths.is_empty() {
                 let all = volume + laths.iter().map(|x| x.1).sum::<f64>();
                 for (text, v, l) in laths {
-                    a.push(sum_row(text, Some(l), v));
+                    a.push(sum_row(text, Some(l), v, n));
                 }
-                a.push(sum_row(tr("Timber altogether"), None, all));
+                a.push(sum_row(tr("Timber altogether"), None, all, n));
             }
             a
         },
@@ -214,8 +241,8 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
 }
 
 /// A row over the totals: its text, the length (m) if any, the volume.
-fn sum_row(text: String, length: Option<f64>, volume: f64) -> Vec<String> {
-    let mut r = vec![String::new(); 8];
+fn sum_row(text: String, length: Option<f64>, volume: f64, n: usize) -> Vec<String> {
+    let mut r = vec![String::new(); n.max(8)];
     r[0] = text;
     if let Some(l) = length {
         r[6] = comma(l, 2);
