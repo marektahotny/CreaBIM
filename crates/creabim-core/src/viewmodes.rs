@@ -418,6 +418,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_room_heat_recovery_unit_shows_in_vzt_and_asr_not_in_zti() {
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut put = |c: &crate::objects::CatalogueObject| {
+            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+            let e = crate::objects::instance(t, "U", level, glam::DVec2::new(1.0, 1.0), 0.0);
+            let id = e.id;
+            doc.commit(crate::Transaction::new("u").insert(e)).unwrap();
+            id
+        };
+        let room = put(&crate::catalogue::services::room_hrv(
+            "vzt/dec/A50-1",
+            "Blauberg VENTO Expert A50-1 W V.3",
+            0.16,
+            0.45,
+            2.0,
+        ));
+        let central = put(&crate::catalogue::services::hrv_unit(
+            "vzt/rek/duplex",
+            "ATREA DUPLEX",
+            0.6,
+            0.4,
+            0.7,
+            false,
+        ));
+        let m = doc.model();
+        assert_eq!(
+            super::belongs_id(m, room),
+            super::Belongs::Device(super::Trade::Ventilation)
+        );
+        assert!(super::Trade::Ventilation.shows_element(m, room));
+        for t in [
+            super::Trade::Plumbing,
+            super::Trade::Heating,
+            super::Trade::Electrical,
+        ] {
+            assert!(!t.shows_element(m, room));
+        }
+        let e = m.get(room).unwrap();
+        assert!(super::Trade::Ventilation.owns(m, e));
+        assert!(!super::Trade::Heating.owns(m, e));
+        // the central unit stays plant, every drawing shows it
+        assert_eq!(super::belongs_id(m, central), super::Belongs::Plant);
+    }
+
     use super::*;
     use crate::{ElementKind, ViewKind};
 
@@ -589,6 +636,11 @@ impl Trade {
         let Some(t) = crate::objects::type_of(model, e) else {
             return false;
         };
+        // a room heat recovery unit is the ventilation's alone, whatever
+        // its IFC class
+        if is_room_hrv(t) {
+            return self == Trade::Ventilation;
+        }
         let class = t.ifc.class.to_ascii_lowercase();
         let family = crate::fixture::family_of_type(t);
         let heat = family.is_some_and(|f| {
@@ -621,7 +673,7 @@ impl Trade {
     /// ([`belongs`]); not another trade's pipes, devices and marks.
     pub fn shows_element(self, model: &crate::Model, id: crate::ElementId) -> bool {
         match belongs_id(model, id) {
-            Belongs::Trade(t) => t == self,
+            Belongs::Trade(t) | Belongs::Device(t) => t == self,
             Belongs::Building | Belongs::Plant => true,
         }
     }
@@ -668,10 +720,34 @@ pub enum Belongs {
     /// recovery unit, a manifold, a pump, the electrical distribution
     /// board): every drawing, the architect's too.
     Plant,
+    /// One trade's device the architect's drawings show as well, but no
+    /// other trade's: a decentral (room) heat recovery unit is the
+    /// ventilation's and the architect's, not the plumber's (George
+    /// 2026-12-06: "prvky decentralnej rekuperácie sa majú zobrazovať iba
+    /// vo VZT a v ASR, ZTI nepotrebuje vidieť prvky decentralnej
+    /// rekuperácie").
+    Device(Trade),
+}
+
+/// The catalogue key every decentral (room) heat recovery unit's type
+/// starts with, `vzt/dec/<code>`.
+pub const ROOM_HRV_KEY: &str = "vzt/dec/";
+
+/// Is the object type `t` a decentral (room) heat recovery unit, one
+/// through the outer wall of its room ([`Belongs::Device`])?
+pub fn is_room_hrv(t: &crate::objects::ObjectType) -> bool {
+    t.catalogue
+        .as_deref()
+        .is_some_and(|k| k.starts_with(ROOM_HRV_KEY))
 }
 
 /// Is the object type `t` a piece of plant ([`Belongs::Plant`])?
 pub fn is_plant(t: &crate::objects::ObjectType) -> bool {
+    // a room unit is no central plant, though IFC calls it unitary
+    // equipment as it does a heat pump
+    if is_room_hrv(t) {
+        return false;
+    }
     let class = t.ifc.class.to_ascii_lowercase();
     let family = crate::fixture::family_of_type(t);
     if family.is_some_and(crate::fixture::is_manifold) {
@@ -725,6 +801,9 @@ pub fn belongs(model: &crate::Model, e: &crate::Element) -> Belongs {
             let Some(t) = crate::objects::type_of(model, e) else {
                 return Belongs::Building;
             };
+            if is_room_hrv(t) {
+                return Belongs::Device(Trade::Ventilation);
+            }
             if is_plant(t) {
                 return Belongs::Plant;
             }

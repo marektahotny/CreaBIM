@@ -707,13 +707,21 @@ pub fn bearing_part(model: &Model, i: &crate::scene::SceneItem) -> bool {
 /// Is the section mark `id` one a plan of this kind shows: a structural
 /// plan the structural sections' marks, every other plan the others.
 /// A trade's sections are marked only in that trade's plans and the
-/// coordination plans.
+/// coordination plans, and a trade's plan marks no other sections
+/// (George 2026-12-06: "rezové roviny, ktoré budú vidieť iba na pôdoryse
+/// VZT a nebudú v žiadnej inej profesii, má to tak aj STA").
 pub fn shows_mark(model: &Model, id: ElementId, plan: &creabim_core::View) -> bool {
     match model.get(id).map(|e| &e.kind) {
         Some(ElementKind::View(v)) if matches!(v.kind, creabim_core::ViewKind::Section { .. }) => {
+            let trade_plan = !plan.coordination
+                && plan.trade.is_some()
+                && creabim_core::viewmodes::DisplayMode::of(plan)
+                    == creabim_core::viewmodes::DisplayMode::Services;
             v.structural == plan.structural
-                && v.trade
-                    .is_none_or(|t| plan.trade == Some(t) || plan.coordination)
+                && match v.trade {
+                    Some(t) => plan.trade == Some(t) || plan.coordination,
+                    None => !trade_plan,
+                }
         }
         _ => true,
     }

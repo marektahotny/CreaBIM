@@ -10841,6 +10841,43 @@ mod tests {
             id,
             &arch
         ));
+        // and the plans' drawings: the VZT plan marks it though its mode
+        // hides the section marks, the architect's section it does not;
+        // the ZTI plan marks neither (George 2026-12-06)
+        let mut sel = crate::selection::Selection::default();
+        super::add_section_view(
+            &mut doc,
+            DVec2::Y * 2.0,
+            DVec2::new(5.0, 2.0),
+            true,
+            Some(Purpose::Architecture),
+            &mut sel,
+        )
+        .unwrap();
+        let arch_section = sel.all()[0];
+        let marks = |doc: &creabim_core::Document, plan: ElementId| {
+            let d = creabim_geom::section::view_drawing(doc.model(), plan).unwrap();
+            (
+                d.items.iter().any(|it| it.id() == id),
+                d.items.iter().any(|it| it.id() == arch_section),
+            )
+        };
+        assert_eq!(marks(&doc, plan.id), (true, false));
+        let mut zti = doc.model().get(plan.id).unwrap().clone();
+        if let ElementKind::View(v) = &mut zti.kind {
+            Purpose::Trade(Trade::Plumbing).apply(v);
+        }
+        let was = doc.model().get(plan.id).unwrap().clone();
+        doc.commit(Transaction::new("zti").replace(was, zti))
+            .unwrap();
+        assert_eq!(marks(&doc, plan.id), (false, false));
+        let mut a = doc.model().get(plan.id).unwrap().clone();
+        if let ElementKind::View(v) = &mut a.kind {
+            Purpose::Architecture.apply(v);
+        }
+        let was = doc.model().get(plan.id).unwrap().clone();
+        doc.commit(Transaction::new("asr").replace(was, a)).unwrap();
+        assert_eq!(marks(&doc, plan.id), (false, true));
     }
 
     /// Two areas showing the same plan, side by side, share the drag; a

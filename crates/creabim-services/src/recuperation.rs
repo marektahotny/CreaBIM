@@ -370,7 +370,7 @@ impl crate::extlib::Device for Item {
 /// The catalogue keys of the objects placed.
 pub const UNIT_KEY: &str = "vzt/duplex/";
 pub const BOX_KEY: &str = "vzt/box/";
-pub const ROOM_UNIT_KEY: &str = "vzt/dec/";
+pub const ROOM_UNIT_KEY: &str = creabim_core::viewmodes::ROOM_HRV_KEY;
 /// How far apart the GP runs branch off a manifold (OBJ-T Ø100 GP), m.
 const MANIFOLD_STEP: f64 = 0.15;
 /// The names the design gives what it places, so designing again
