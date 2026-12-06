@@ -88,6 +88,8 @@ CUSTOM={
  "ifc": '<path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /><path d="M16.5 4.5 7.5 9.5" />',
  # the statics' loads and take-down (George 2026-12-03)
  "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
+ # a prefabricated roof truss (George 2026-12-06)
+ "roof-truss": '<path d="M1.5 18h21" /><path d="M1.5 18 12 5.5 22.5 18" /><path d="M6.5 18l2.5-6 3 6 3-6 2.5 6" />',
  "snap-endpoint": '<rect x="6" y="6" width="12" height="12" />',
  "snap-midpoint": '<path d="M12 5.5 19.5 18.5h-15z" />',
  "snap-intersection": '<path d="m6 6 12 12M18 6 6 18" />',

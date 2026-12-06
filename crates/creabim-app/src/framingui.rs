@@ -522,6 +522,74 @@ pub fn properties(
                 }
             });
     }
+    // a prefabricated roof truss (George 2026-12-06)
+    if f.role == Role::Truss {
+        use creabim_core::truss::{Truss, TrussKind};
+        let tr_ = f.truss.get_or_insert_with(Truss::default);
+        crate::props::Combo::new("Truss")
+            .selected_text(tr(tr_.kind.label()))
+            .show_ui(ui, |ui| {
+                for k in TrussKind::ALL {
+                    if ui.selectable_label(tr_.kind == k, tr(k.label())).clicked() && tr_.kind != k
+                    {
+                        tr_.kind = k;
+                        label = "Roof truss";
+                    }
+                }
+            });
+        let mut plies = tr_.plies.max(1) as u32;
+        if crate::props::row(ui, "Plies", |ui| {
+            crate::props::fill(ui, eframe::egui::DragValue::new(&mut plies).range(1..=4)).changed()
+        }) {
+            tr_.plies = plies as u8;
+            label = "Roof truss";
+        }
+        let text = |ui: &mut eframe::egui::Ui, name: &str, v: &mut String, hint: &str| {
+            crate::props::row(ui, name, |ui| {
+                crate::props::fill(
+                    ui,
+                    eframe::egui::TextEdit::singleline(v).hint_text(tr(hint)),
+                )
+                .changed()
+            })
+        };
+        if text(
+            ui,
+            "Top chord b/h (mm)",
+            &mut tr_.top,
+            "as the bottom chord",
+        ) | text(ui, "Webs b/h (mm)", &mut tr_.web, "45/75")
+        {
+            label = "Roof truss";
+        }
+        let mut kg = tr_.mass.unwrap_or(0.0);
+        if crate::props::row(ui, "Maker's weight", |ui| {
+            crate::props::fill(
+                ui,
+                eframe::egui::DragValue::new(&mut kg)
+                    .range(0.0..=2000.0)
+                    .speed(0.5)
+                    .suffix(" kg"),
+            )
+            .on_hover_text(tr(
+                "0: worked out from the members' timber and the nail plates",
+            ))
+            .changed()
+        }) {
+            tr_.mass = (kg > 0.0).then_some(kg);
+            label = "Roof truss";
+        }
+        if crate::props::check(
+            ui,
+            "Inner supports",
+            &mut tr_.inner_supports,
+            tr("The bearing walls under it between its outer supports carry it too"),
+        )
+        .changed()
+        {
+            label = "Roof truss";
+        }
+    }
     let ends = [
         (EndFix::Pinned, "Pinned", "A hinge: held, free to turn"),
         (EndFix::Fixed, "Fixed", "Held against turning too"),

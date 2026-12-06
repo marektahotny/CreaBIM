@@ -899,6 +899,7 @@ What a schedule lists.
 - `"floor_build_ups"`
 - `"load_list"`
 - `"heating_scheme"`
+- `"truss_reactions"`
 
 ### Callout
 

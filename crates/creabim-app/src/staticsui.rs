@@ -17,19 +17,28 @@ use eframe::egui::{self, Vec2};
 pub struct StaticsState {
     pub s: Settings,
     pub page: usize,
+    /// How the trusses are laid out on a roof, and the roof.
+    pub layout: creabim_core::truss::LayoutSettings,
+    pub layout_roof: Option<ElementId>,
     /// The take-down for the model's revision and these settings.
     cache: Option<(u64, Settings, usize, TakeDown)>,
 }
 
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "Inputs",
     "Slabs and roofs",
+    "Roof trusses",
     "Walls and beams",
     "Lintels",
     "Footings",
     "Checks",
     "Norm values",
 ];
+
+/// The page of the roof trusses.
+const TRUSS_PAGE: usize = 2;
+/// The page of the checks.
+const CHECKS_PAGE: usize = 6;
 
 fn f2(v: f64) -> String {
     crate::i18n::num(v, 2)
@@ -58,17 +67,18 @@ impl CreaBimApp {
             return false;
         }
         match arg {
-            "loads" | "checks" => {
+            "loads" | "checks" | "trusses" => {
                 if self.statics.is_none() {
                     self.statics = Some(StaticsState {
                         s: self.saved_settings("statics").unwrap_or_default(),
-                        page: 0,
-                        cache: None,
+                        ..Default::default()
                     });
                 }
-                if arg == "checks" {
-                    if let Some(st) = self.statics.as_mut() {
-                        st.page = 5;
+                if let Some(st) = self.statics.as_mut() {
+                    match arg {
+                        "checks" => st.page = CHECKS_PAGE,
+                        "trusses" => st.page = TRUSS_PAGE,
+                        _ => {}
                     }
                 }
             }
@@ -174,6 +184,7 @@ impl CreaBimApp {
         let mut params = false;
         let mut areas = false;
         let mut room_use: Option<(ElementId, String)> = None;
+        let mut lay_out = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         let model = self.doc.model();
         super::shell::window(t("Statics: loads and take-down"))
@@ -211,7 +222,10 @@ impl CreaBimApp {
                 egui::ScrollArea::vertical().show(ui, |ui| match st.page {
                     0 => inputs(ui, &mut st.s, &tables, &td, model, &mut room_use),
                     1 => areas_page(ui, &td, &mut pick),
-                    2 => {
+                    TRUSS_PAGE => {
+                        truss_page(ui, model, &td, &tables, &st.s, &mut st.layout, &mut st.layout_roof, &mut pick, &mut lay_out)
+                    }
+                    3 => {
                         lines(ui, "statics.walls", &td.walls, &tables, &st.s, &td, &mut pick);
                         if !td.beams.is_empty() {
                             ui.add_space(8.0);
@@ -219,12 +233,12 @@ impl CreaBimApp {
                             lines(ui, "statics.beams", &td.beams, &tables, &st.s, &td, &mut pick);
                         }
                     }
-                    3 => lines(ui, "statics.lintels", &td.lintels, &tables, &st.s, &td, &mut pick),
-                    4 => {
+                    4 => lines(ui, "statics.lintels", &td.lintels, &tables, &st.s, &td, &mut pick),
+                    5 => {
                         lines(ui, "statics.footings", &td.footings, &tables, &st.s, &td, &mut pick);
                         footing_note(ui, &td, &st.s);
                     }
-                    5 => checks_page(ui, model, &td, &tables, &st.s),
+                    CHECKS_PAGE => checks_page(ui, model, &td, &tables, &st.s),
                     _ => norm_page(ui, &tables),
                 });
                 if !td.warnings.is_empty() {
@@ -256,6 +270,27 @@ impl CreaBimApp {
         }
         if params {
             self.open_statics_params();
+        }
+        if lay_out {
+            if let Some(roof) = st.layout_roof {
+                match creabim_core::truss::place(self.doc.model(), roof, &st.layout) {
+                    Ok((tx, p)) => {
+                        let r = self.doc.commit(tx);
+                        let said = format!(
+                            "{}: {} {}, {} {}, {} {}",
+                            t("Roof trusses laid out"),
+                            p.common,
+                            t("common"),
+                            p.girders,
+                            t("girders"),
+                            p.jacks,
+                            t("jack trusses")
+                        );
+                        self.report(r, said);
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
         }
         if areas {
             self.toggle_load_areas(None);
@@ -806,4 +841,263 @@ fn norm_page(ui: &mut egui::Ui, tables: &[ParamTable]) {
         },
         None,
     );
+}
+
+/// The roof trusses (George 2026-12-06): laying them out on a roof, and
+/// each one's support reactions.
+#[allow(clippy::too_many_arguments)]
+fn truss_page(
+    ui: &mut egui::Ui,
+    model: &creabim_core::Model,
+    td: &TakeDown,
+    tables: &[ParamTable],
+    s: &Settings,
+    lay: &mut creabim_core::truss::LayoutSettings,
+    roof: &mut Option<ElementId>,
+    pick: &mut Option<ElementId>,
+    lay_out: &mut bool,
+) {
+    use crate::sheet::{self, Col};
+    use creabim_core::truss::{SupportKind, TrussKind};
+    let t = crate::i18n::tr;
+    let roofs: Vec<(ElementId, String)> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Roof(_)))
+        .map(|e| {
+            let name = match &e.mark {
+                Some(m) if !m.trim().is_empty() => format!("{} ({m})", e.name),
+                _ => e.name.clone(),
+            };
+            (e.id, name)
+        })
+        .collect();
+    if roof.is_none_or(|r| !roofs.iter().any(|x| x.0 == r)) {
+        *roof = roofs.first().map(|r| r.0);
+    }
+    ui.strong(t("Lay out the trusses on a roof"));
+    ui.weak(t("Parallel across the roof at no more than the spacing, the bottom chord straight from eaves to eaves; at a hip end the last tall one is a girder and jack trusses run from the hip's eaves onto it. An approximate layout and members: the maker designs the trusses."));
+    egui::Grid::new("statics.truss.layout")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label(t("Roof"));
+            let shown = roofs
+                .iter()
+                .find(|r| Some(r.0) == *roof)
+                .map(|r| r.1.clone())
+                .unwrap_or_else(|| t("none in the model"));
+            egui::ComboBox::from_id_salt("statics.truss.roof")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (id, n) in &roofs {
+                        ui.selectable_value(roof, Some(*id), n);
+                    }
+                });
+            ui.end_row();
+            ui.label(t("Spacing at most"));
+            ui.add(
+                egui::DragValue::new(&mut lay.spacing)
+                    .range(0.3..=3.0)
+                    .speed(0.01)
+                    .max_decimals(3)
+                    .suffix(" m"),
+            );
+            ui.end_row();
+            let section = |ui: &mut egui::Ui, v: &mut String, hint: &str| {
+                ui.add(egui::TextEdit::singleline(v).desired_width(90.0))
+                    .on_hover_text(t(hint));
+            };
+            ui.label(t("Bottom chord b/h (mm)"));
+            section(
+                ui,
+                &mut lay.chord,
+                "Width / height of the bottom chord, mm (45/120)",
+            );
+            ui.end_row();
+            ui.label(t("Top chord b/h (mm)"));
+            section(ui, &mut lay.top, "Empty: as the bottom chord");
+            ui.end_row();
+            ui.label(t("Webs b/h (mm)"));
+            section(
+                ui,
+                &mut lay.web,
+                "Width / height of the diagonals and posts, mm (45/75)",
+            );
+            ui.end_row();
+            ui.label(t("Panel length of the webs"));
+            ui.add(
+                egui::DragValue::new(&mut lay.panel)
+                    .range(0.6..=4.0)
+                    .speed(0.05)
+                    .suffix(" m"),
+            );
+            ui.end_row();
+            ui.label(t("Across the shorter side"));
+            ui.checkbox(&mut lay.across_short, "");
+            ui.end_row();
+            ui.label(t("Lowest truss at a hip end"));
+            ui.add(
+                egui::DragValue::new(&mut lay.min_height)
+                    .range(0.3..=4.0)
+                    .speed(0.05)
+                    .suffix(" m"),
+            );
+            ui.end_row();
+            ui.label(t("Girder truss: thickness, plies"));
+            ui.horizontal(|ui| {
+                let mut mm = lay.girder_thickness * 1000.0;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut mm)
+                            .range(30.0..=200.0)
+                            .speed(1.0)
+                            .suffix(" mm"),
+                    )
+                    .changed()
+                {
+                    lay.girder_thickness = mm / 1000.0;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut lay.girder_plies)
+                        .range(1..=3)
+                        .suffix(" ×"),
+                );
+            });
+            ui.end_row();
+        });
+    ui.weak(t("Defaults from the maker's documents of your trusses (L.A.D. plus, TRUSS4 2023): spacing 1000 mm, C24 45 mm, bottom chord 45 × 120, webs 45 × 75, girder 70 mm."));
+    if ui
+        .add_enabled(roof.is_some(), egui::Button::new(t("Lay out the trusses")))
+        .on_hover_text(t(
+            "The trusses this roof has are replaced (Ctrl+Z takes it back)",
+        ))
+        .clicked()
+    {
+        *lay_out = true;
+    }
+    ui.separator();
+    ui.strong(t("Support reactions (characteristic, kN)"));
+    if td.trusses.is_empty() {
+        ui.weak(t("None in the model."));
+        return;
+    }
+    let snow = if td.altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    };
+    let _ = s;
+    // one line a support
+    let lines: Vec<(usize, usize)> = td
+        .trusses
+        .iter()
+        .enumerate()
+        .flat_map(|(i, tr)| (0..tr.reactions.len().max(1)).map(move |k| (i, k)))
+        .collect();
+    let cols = [
+        Col::text("Truss"),
+        Col::text("Kind"),
+        Col::num("Length", "m"),
+        Col::num("Height", "m"),
+        Col::num("Roof area", "m²"),
+        Col::num("Own weight", "kN"),
+        Col::text("Support"),
+        Col::num("At", "m"),
+        Col::num("Gk", "kN"),
+        Col::num("Qk", "kN"),
+        Col::num("Sk", "kN"),
+        Col::num("Wk", "kN"),
+        Col::num("Design Ed", "kN"),
+        Col::text("Note"),
+    ];
+    sheet::show(
+        ui,
+        "statics.trusses",
+        &cols,
+        lines.len(),
+        |row, n| {
+            let (i, k) = lines[n];
+            let tr = &td.trusses[i];
+            if k == 0 {
+                row.cell(|ui| {
+                    if ui
+                        .link(&tr.name)
+                        .on_hover_text(t("Select it in the model"))
+                        .clicked()
+                    {
+                        *pick = Some(tr.id);
+                    }
+                });
+                let kind = match tr.kind {
+                    TrussKind::Common => t("common"),
+                    TrussKind::Girder => {
+                        if tr.plies > 1 {
+                            format!("{} {}×", t("girder"), tr.plies)
+                        } else {
+                            t("girder")
+                        }
+                    }
+                    TrussKind::Jack => t("jack"),
+                };
+                row.text(kind);
+                row.text(f2(tr.length));
+                row.text(f2(tr.height));
+                row.text(f2(tr.area));
+                row.text(opt(tr.own));
+            } else {
+                for _ in 0..6 {
+                    row.empty();
+                }
+            }
+            match tr.reactions.get(k) {
+                Some(r) => {
+                    let onto = match r.kind {
+                        SupportKind::Truss => format!("{} ({})", r.onto_name, t("girder")),
+                        _ => r.onto_name.clone(),
+                    };
+                    row.cell(|ui| {
+                        if ui.link(onto).clicked() {
+                            *pick = Some(r.onto);
+                        }
+                    });
+                    row.text(f2(r.t));
+                    row.text(f2(r.r.g));
+                    row.text(opt(r.r.q));
+                    row.text(opt(r.r.s));
+                    row.cell(|ui| {
+                        ui.weak(t("from the norm"));
+                    });
+                    row.cell(|ui| match r.r.design(tables, "H", snow) {
+                        Some(d) => {
+                            ui.label(f2(d));
+                        }
+                        None => {
+                            ui.weak(t("from the norm"));
+                        }
+                    });
+                }
+                None => {
+                    for _ in 0..7 {
+                        row.empty();
+                    }
+                }
+            }
+            if k == 0 {
+                let mut note = tr.notes.join("; ");
+                if !tr.own_source.is_empty() {
+                    note = if note.is_empty() {
+                        tr.own_source.clone()
+                    } else {
+                        format!("{}; {note}", tr.own_source)
+                    };
+                }
+                row.text(note);
+            } else {
+                row.empty();
+            }
+        },
+        None,
+    );
+    ui.add_space(6.0);
+    ui.weak(t("Two supports: the reactions of statics. More (inner bearing walls): a continuous beam of one bending stiffness EI, by the stiffness method; the maker's truss, a frame, may share them a little differently. Wind (uplift) waits for STN EN 1991-1-4."));
 }
