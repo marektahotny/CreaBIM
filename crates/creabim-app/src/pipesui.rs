@@ -2,7 +2,7 @@
 //! PilonDesigner's catalogue offered for the system's medium), its size,
 //! insulation and the heights of its ends.
 
-use creabim_core::mep::{Pipe, SystemKind, SYSTEMS};
+use creabim_core::mep::{systems, Pipe, SystemKind};
 use creabim_services::pipe_types::{self, Medium, PipeType};
 use eframe::egui;
 
@@ -382,7 +382,7 @@ pub fn valve_fields(
         }
     }
     let products: Vec<&creabim_services::herzvalves::HerzValve> =
-        creabim_services::herzvalves::HERZ_VALVES
+        creabim_services::herzvalves::all()
             .iter()
             .filter(|h| h.kind == v.kind)
             .collect();
@@ -558,7 +558,7 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
         }))
         .width(width)
         .show_ui(ui, |ui| {
-            for s in SYSTEMS {
+            for s in systems() {
                 let text = format!("{} – {}", s.code, crate::i18n::tr(s.name));
                 if ui.selectable_label(p.system == s.code, text).clicked() && p.system != s.code {
                     let was = medium(p.kind());
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn every_system_offers_its_default_type() {
-        for s in SYSTEMS {
+        for s in systems() {
             let t = pipe_types::by_id(s.pipe_type).expect(s.pipe_type);
             assert!(t.media.contains(&medium(s.kind)), "{}", s.code);
             assert!(t.size(s.nominal_mm).is_some(), "{}", s.code);
@@ -832,7 +832,7 @@ pub struct PipeDraft {
 
 impl Default for PipeDraft {
     fn default() -> Self {
-        Self::for_system(&SYSTEMS[0])
+        Self::for_system(&systems()[0])
     }
 }
 
@@ -1780,7 +1780,7 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
 /// The items of the Pipe tool's menus, as (action, text, checked).
 pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, bool)>> {
     Some(match key {
-        "pipe.system" => SYSTEMS
+        "pipe.system" => systems()
             .iter()
             .map(|s| {
                 (
@@ -1963,7 +1963,10 @@ mod tool_tests {
             .unwrap()
             .iter()
             .any(|(_, t, on)| t == "20x3,4" && *on));
-        assert_eq!(menu_items(&d, "pipe.system").unwrap().len(), SYSTEMS.len());
+        assert_eq!(
+            menu_items(&d, "pipe.system").unwrap().len(),
+            systems().len()
+        );
     }
 
     #[test]

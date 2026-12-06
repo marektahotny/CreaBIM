@@ -14,7 +14,7 @@
 
 use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
-use creabim_core::mep::{Pipe, SystemKind, SYSTEMS};
+use creabim_core::mep::{systems, Pipe, SystemKind};
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model};
 use creabim_services::network::NodeKind;
@@ -107,7 +107,7 @@ fn rgb_of(c: u32) -> [f32; 3] {
 /// in the order of their marks.
 pub fn sections(model: &Model) -> Vec<Section> {
     let mut out = vec![];
-    for sys in SYSTEMS.iter().filter(|s| s.kind == SystemKind::Sanitary) {
+    for sys in systems().iter().filter(|s| s.kind == SystemKind::Sanitary) {
         let settings = Settings::default();
         let Some(m) = netmodel::build(model, sys.code, &settings) else {
             continue;

@@ -254,6 +254,289 @@ pub fn lengths() -> Vec<u32> {
     LENGTHS.to_vec()
 }
 
+/// One type of a range of panel radiators: its outputs by length and
+/// height, its exponents and water contents by height.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeType {
+    /// 10, 11, 20, 21, 22 or 33: panels and rows of fins (STN EN 442).
+    pub number: u32,
+    /// How deep the radiator is, mm.
+    pub depth_mm: f64,
+    /// Output at 75/65/20 °C, W (STN EN 442): a row for each length of
+    /// the range, in it a number for each height; 0 where it is not made.
+    pub outputs: Vec<Vec<u32>>,
+    /// The exponent n for each height; 0 where it is not made.
+    pub exponents: Vec<f64>,
+    /// Water content, l a metre of length, for each height; empty or 0
+    /// where the maker gives none.
+    #[serde(default)]
+    pub water_l_per_m: Vec<f64>,
+}
+
+/// A range of steel panel radiators a maker makes: its heights and
+/// lengths and, for each type, the output the maker's tables give
+/// (George 2026-12-06: ranges are data of the element library,
+/// `radiatory/<code>.json`; the radiator's shape is made from them).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Range {
+    /// Its code, in the key of a radiator of it.
+    pub id: String,
+    pub maker: String,
+    /// "RADIK VK".
+    pub name: String,
+    /// Its letters in a radiator's code in the drawing: 21VK/50 100.
+    pub mark: String,
+    /// How a radiator of it is connected, as the legend says it.
+    #[serde(default)]
+    pub connection: String,
+    /// Heights made, mm, rising.
+    pub heights: Vec<u32>,
+    /// Lengths made, mm, rising.
+    pub lengths: Vec<u32>,
+    pub types: Vec<RangeType>,
+    /// The fittings each radiator is connected with: order code, name.
+    #[serde(default)]
+    pub fittings: Vec<(String, String)>,
+    /// What else a radiator's description says (valve, connection).
+    #[serde(default)]
+    pub about: String,
+    /// Where its data come from: the maker's catalogue.
+    #[serde(default)]
+    pub source: String,
+}
+
+impl Range {
+    /// Its type `kind`.
+    pub fn of(&self, kind: PanelKind) -> Option<&RangeType> {
+        self.types.iter().find(|t| t.number == kind.number())
+    }
+
+    fn at(&self, height: u32) -> Option<usize> {
+        self.heights.iter().position(|h| *h == height)
+    }
+
+    /// Output at 75/65/20 °C, W; 0 for a size not made.
+    pub fn nominal_w(&self, kind: PanelKind, height: u32, length: u32) -> f64 {
+        let (Some(t), Some(i), Some(j)) = (
+            self.of(kind),
+            self.lengths.iter().position(|l| *l == length),
+            self.at(height),
+        ) else {
+            return 0.0;
+        };
+        t.outputs
+            .get(i)
+            .and_then(|row| row.get(j))
+            .map_or(0.0, |w| *w as f64)
+    }
+
+    /// The exponent of type `kind` at `height`; none where not made.
+    pub fn exponent(&self, kind: PanelKind, height: u32) -> Option<f64> {
+        let n = *self.of(kind)?.exponents.get(self.at(height)?)?;
+        (n > 0.0).then_some(n)
+    }
+
+    /// Water content, l a metre; none where the maker gives none.
+    pub fn water_l_per_m(&self, kind: PanelKind, height: u32) -> Option<f64> {
+        let w = *self.of(kind)?.water_l_per_m.get(self.at(height)?)?;
+        (w > 0.0).then_some(w)
+    }
+
+    /// Its types, slimmest first, as [`PanelKind`]s.
+    pub fn kinds(&self) -> impl Iterator<Item = PanelKind> + '_ {
+        PanelKind::ALL.into_iter().filter(|k| self.of(*k).is_some())
+    }
+
+    /// Whether it is whole and sound, as read from the element library:
+    /// a code, a name, its source, heights and lengths rising, a table
+    /// of outputs for each type as long as the lengths and as wide as the
+    /// heights, real numbers throughout.
+    pub fn check_library(&self) -> Result<(), String> {
+        let code_ok = !self.id.is_empty()
+            && self.id.chars().count() <= 32
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+        if !code_ok {
+            return Err(format!(
+                "the code \"{}\" must have 1 to 32 letters, digits, - or _",
+                self.id
+            ));
+        }
+        for (what, v, max) in [
+            ("maker", &self.maker, 200),
+            ("name", &self.name, 200),
+            ("mark", &self.mark, 20),
+            ("connection", &self.connection, 300),
+            ("about", &self.about, 1000),
+            ("source", &self.source, 1000),
+        ] {
+            if v.chars().count() > max {
+                return Err(format!("\"{what}\" is longer than {max} characters"));
+            }
+        }
+        if self.maker.trim().is_empty() || self.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        if self.source.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"source\" (the maker's catalogue or data sheet)"
+                    .into(),
+            );
+        }
+        let rising = |v: &[u32], min: u32, max: u32| {
+            !v.is_empty()
+                && v.len() <= 60
+                && v.iter().all(|x| (min..=max).contains(x))
+                && v.windows(2).all(|w| w[1] > w[0])
+        };
+        if !rising(&self.heights, 100, 3000) {
+            return Err("the heights must be 1 to 60 sizes rising, 100 to 3000 mm".into());
+        }
+        if !rising(&self.lengths, 100, 10_000) {
+            return Err("the lengths must be 1 to 60 sizes rising, 100 to 10000 mm".into());
+        }
+        if self.types.is_empty() {
+            return Err("the range has no type (\"types\")".into());
+        }
+        if self.fittings.len() > 20 {
+            return Err("more than 20 fittings".into());
+        }
+        let (nh, nl) = (self.heights.len(), self.lengths.len());
+        for (i, t) in self.types.iter().enumerate() {
+            if PanelKind::of_number(t.number).is_none() {
+                return Err(format!(
+                    "types[{i}]: the type {} is not one of 10, 11, 20, 21, 22, 33",
+                    t.number
+                ));
+            }
+            if self.types[..i].iter().any(|x| x.number == t.number) {
+                return Err(format!("types[{i}]: the type {} twice", t.number));
+            }
+            if !(t.depth_mm.is_finite() && (10.0..=400.0).contains(&t.depth_mm)) {
+                return Err(format!("types[{i}]: the depth must be 10 to 400 mm"));
+            }
+            if t.outputs.len() != nl || t.outputs.iter().any(|r| r.len() != nh) {
+                return Err(format!(
+                    "types[{i}]: the outputs must be a row for each length, a number for each height"
+                ));
+            }
+            if t.outputs.iter().flatten().any(|w| *w > 100_000) {
+                return Err(format!("types[{i}]: an output over 100000 W"));
+            }
+            if t.exponents.len() != nh
+                || t.exponents
+                    .iter()
+                    .any(|n| !(n.is_finite() && (*n == 0.0 || (1.0..=2.0).contains(n))))
+            {
+                return Err(format!(
+                    "types[{i}]: an exponent for each height, 1 to 2 (0 where not made)"
+                ));
+            }
+            if !(t.water_l_per_m.is_empty() || t.water_l_per_m.len() == nh)
+                || t.water_l_per_m
+                    .iter()
+                    .any(|w| !(w.is_finite() && (0.0..=100.0).contains(w)))
+            {
+                return Err(format!(
+                    "types[{i}]: the water contents must be one for each height, 0 to 100 l/m"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this range may stand in place of the built-in `old`: it
+    /// still makes every size `old` makes, as a project may have drawn it.
+    pub fn keeps(&self, old: &Range) -> Result<(), String> {
+        for k in old.kinds() {
+            for &h in &old.heights {
+                for &l in &old.lengths {
+                    if old.nominal_w(k, h, l) > 0.0 && self.nominal_w(k, h, l) <= 0.0 {
+                        return Err(format!(
+                            "the size {}-{}-{} of the built-in range is missing: a project may have drawn it",
+                            k.number(),
+                            h,
+                            l
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The range the program carries: KORADO RADIK VK.
+pub fn built_in_ranges() -> &'static [Range] {
+    static BUILT_IN: std::sync::OnceLock<Vec<Range>> = std::sync::OnceLock::new();
+    BUILT_IN.get_or_init(|| {
+        let types = PanelKind::ALL
+            .iter()
+            .map(|&k| {
+                let (q, n) = k.table();
+                RangeType {
+                    number: k.number(),
+                    depth_mm: (k.depth() * 1000.0).round(),
+                    outputs: q.iter().map(|row| row.iter().map(|w| *w as u32).collect()).collect(),
+                    exponents: n.to_vec(),
+                    water_l_per_m: HEIGHTS
+                        .iter()
+                        .map(|h| k.water_l_per_m(*h).unwrap_or(0.0))
+                        .collect(),
+                }
+            })
+            .collect();
+        vec![Range {
+            id: "KORADO-RADIK-VK".into(),
+            maker: "KORADO".into(),
+            name: "RADIK VK".into(),
+            mark: "VK".into(),
+            connection: "ventil kompakt, spodné pravé".into(),
+            heights: HEIGHTS.to_vec(),
+            lengths: LENGTHS.to_vec(),
+            types,
+            fittings: Panel::FITTINGS
+                .iter()
+                .map(|(c, n)| (c.to_string(), n.to_string()))
+                .collect(),
+            about: "valve built in, connected from below on the right at 50 mm; Heimeier Vekolux 0530-50.000 and thermostatic head K 6000-09.500".into(),
+            source: "korado.cz, RADIK VK, „Výkony a technické informace“ (výkony pri 75/65/20 °C, 22. 11. 2026); katalóg RADIK s. 76 „Základní technické parametry“ (vodný objem, 29. 11. 2026); IMI Heimeier Vekolux, termostatická hlavica K".into(),
+        }]
+    })
+}
+
+static LIBRARY: std::sync::OnceLock<fn() -> Option<Vec<Range>>> = std::sync::OnceLock::new();
+
+/// Give the ranges of the element library (the program does it as it
+/// starts, before a radiator is first asked for): the built-in ranges
+/// with the library's laid over them, none when it changes nothing.
+pub fn set_library(f: fn() -> Option<Vec<Range>>) {
+    let _ = LIBRARY.set(f);
+}
+
+/// Every range: the built-in KORADO RADIK VK first (or the library's in
+/// its place), then the library's own.
+pub fn ranges() -> &'static [Range] {
+    static ALL: std::sync::OnceLock<&'static [Range]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| match LIBRARY.get().and_then(|f| f()) {
+        Some(v) if !v.is_empty() => Box::leak(v.into_boxed_slice()),
+        _ => built_in_ranges(),
+    })
+}
+
+/// The place of the range with code `code` in [`ranges`]; the built-in
+/// one for an empty code.
+pub fn range_index(code: &str) -> Option<u16> {
+    if code.is_empty() {
+        return Some(0);
+    }
+    ranges().iter().position(|r| r.id == code).map(|i| i as u16)
+}
+
 /// One radiator of the range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Panel {
@@ -262,6 +545,8 @@ pub struct Panel {
     pub height: u32,
     /// mm.
     pub length: u32,
+    /// Its range: its place in [`ranges`], 0 the built-in KORADO RADIK VK.
+    pub range: u16,
 }
 
 impl Panel {
@@ -273,24 +558,36 @@ impl Panel {
     /// Its output at 75/65/20 °C, W, from KORADO's table; 0 for a size
     /// not made.
     pub fn nominal_w(&self) -> f64 {
-        let (Some(i), Some(j)) = (
-            LENGTHS.iter().position(|l| *l == self.length),
-            HEIGHTS.iter().position(|h| *h == self.height),
-        ) else {
-            return 0.0;
-        };
-        self.kind.table().0[i][j] as f64
+        self.range().nominal_w(self.kind, self.height, self.length)
+    }
+
+    /// Its range.
+    pub fn range(&self) -> &'static Range {
+        let all = ranges();
+        all.get(self.range as usize).unwrap_or(&all[0])
+    }
+
+    /// Its depth, m, as its maker makes the type.
+    pub fn depth(&self) -> f64 {
+        self.range()
+            .of(self.kind)
+            .map_or_else(|| self.kind.depth(), |t| t.depth_mm / 1000.0)
+    }
+
+    /// The exponent of its characteristic, Φ = Φn · (Δθ / 50)ⁿ.
+    pub fn exponent(&self) -> Option<f64> {
+        self.range().exponent(self.kind, self.height)
     }
 
     /// Its water content, l: KORADO's litres a metre times its length.
     pub fn water_l(&self) -> Option<f64> {
-        Some(self.kind.water_l_per_m(self.height)? * self.length as f64 / 1000.0)
+        Some(self.range().water_l_per_m(self.kind, self.height)? * self.length as f64 / 1000.0)
     }
 
     /// Its output at the mean temperature difference `dt` K to the
     /// room (STN EN 442-2), W.
     pub fn output_w(&self, dt: f64) -> f64 {
-        match self.kind.exponent(self.height) {
+        match self.exponent() {
             Some(n) if dt > 0.0 => self.nominal_w() * (dt / 50.0).powf(n),
             _ => 0.0,
         }
@@ -307,14 +604,19 @@ impl Panel {
         )
     }
 
-    /// Its catalogue key.
+    /// Its catalogue key: `radiator-22-600-1000`, a range of the
+    /// library with its code after the size (`radiator-22-600-1000-<code>`).
     pub fn key(&self) -> String {
-        format!(
+        let key = format!(
             "radiator-{}-{}-{}",
             self.kind.number(),
             self.height,
             self.length
-        )
+        );
+        match self.range {
+            0 => key,
+            _ => format!("{key}-{}", self.range().id),
+        }
     }
 
     /// The radiator a catalogue key names; the starter catalogue's plain
@@ -326,16 +628,23 @@ impl Panel {
                 kind: PanelKind::K22,
                 height: 600,
                 length: 800,
+                range: 0,
             });
         }
-        let mut it = key.strip_prefix("radiator-")?.split('-');
+        let mut it = key.strip_prefix("radiator-")?.splitn(4, '-');
         let kind = PanelKind::of_number(it.next()?.parse().ok()?)?;
         let height = it.next()?.parse().ok()?;
         let length = it.next()?.parse().ok()?;
-        (it.next().is_none() && height > 0 && length > 0).then_some(Panel {
+        // a range of the library by its code; none when it is not there
+        let range = match it.next() {
+            None => 0,
+            Some(code) => range_index(code)?,
+        };
+        (height > 0 && length > 0).then_some(Panel {
             kind,
             height,
             length,
+            range,
         })
     }
 
@@ -359,7 +668,8 @@ impl Panel {
     /// 150 mm off the floor, its body as deep as KORADO makes the type.
     pub fn object(&self) -> CatalogueObject {
         let (w, h) = (self.length as f64 / 1000.0, self.height as f64 / 1000.0);
-        let d = self.kind.depth();
+        let d = self.depth();
+        let r = self.range();
         let n = self.kind.panels();
         // the body 30 mm clear of the wall, its panels at its faces
         let gap = 0.03;
@@ -406,15 +716,20 @@ impl Panel {
         b.at(OFF_FLOOR);
         b.finish(
             &self.key(),
-            &format!("KORADO RADIK VK {}", self.label()),
+            &format!("{} {} {}", r.maker, r.name, self.label()),
             &format!(
-                "KORADO RADIK VK steel panel radiator type {}, {} × {} cm, {} cm deep, {} W at 75/65/20 °C (KORADO), n = {}; valve built in, connected from below on the right at 50 mm; Heimeier Vekolux 0530-50.000 and thermostatic head K 6000-09.500",
+                "{} {} steel panel radiator type {}, {} × {} cm, {} cm deep, {} W at 75/65/20 °C ({}), n = {}{}{}",
+                r.maker,
+                r.name,
                 self.kind.number(),
                 cm(self.height),
                 cm(self.length),
                 cm((d * 1000.0).round() as u32),
                 self.nominal_w().round(),
-                self.kind.exponent(self.height).map_or_else(|| "–".into(), |n| format!("{n:.4}")),
+                r.maker,
+                self.exponent().map_or_else(|| "–".into(), |n| format!("{n:.4}")),
+                if r.about.is_empty() { "" } else { "; " },
+                r.about,
             ),
             ObjectCategory::Hvac,
             ("IfcSpaceHeater", "RADIATOR"),
@@ -445,7 +760,7 @@ impl Heater {
 
     pub fn label(&self) -> String {
         match self {
-            Heater::Panel(p) => format!("RADIK VK {}", p.label()),
+            Heater::Panel(p) => format!("{} {}", p.range().name, p.label()),
             Heater::Towel(t) => t.label(),
         }
     }
@@ -477,7 +792,7 @@ impl Heater {
     /// Its exponent n.
     pub fn exponent(&self) -> Option<f64> {
         match self {
-            Heater::Panel(p) => p.kind.exponent(p.height),
+            Heater::Panel(p) => p.exponent(),
             Heater::Towel(t) => t.exponent(),
         }
     }
@@ -485,10 +800,7 @@ impl Heater {
     /// What it is fitted with: order code and name.
     pub fn fittings(&self) -> Vec<(String, String)> {
         match self {
-            Heater::Panel(_) => Panel::FITTINGS
-                .iter()
-                .map(|(c, n)| (c.to_string(), n.to_string()))
-                .collect(),
+            Heater::Panel(p) => p.range().fittings.clone(),
             Heater::Towel(t) => t.fittings(),
         }
     }
@@ -507,17 +819,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_built_in_range_gives_korados_tables_unchanged() {
+        let r = &built_in_ranges()[0];
+        assert_eq!(r.id, "KORADO-RADIK-VK");
+        assert!(r.check_library().is_ok());
+        assert!(r.keeps(r).is_ok());
+        for k in PanelKind::ALL {
+            let (q, n) = k.table();
+            assert_eq!(r.of(k).unwrap().depth_mm / 1000.0, k.depth());
+            for (j, &h) in HEIGHTS.iter().enumerate() {
+                assert_eq!(r.water_l_per_m(k, h), k.water_l_per_m(h));
+                assert_eq!(r.exponent(k, h), k.exponent(h));
+                assert_eq!(r.exponent(k, h).unwrap_or(0.0), n[j]);
+                for (i, &l) in LENGTHS.iter().enumerate() {
+                    assert_eq!(r.nominal_w(k, h, l), q[i][j] as f64);
+                }
+            }
+        }
+        // a radiator of it keeps its old key; one of a range not there
+        // is none
+        let p = Panel::of_key("starter/radiator-22-600-1000").unwrap();
+        assert_eq!(p.range, 0);
+        assert_eq!(p.key(), "radiator-22-600-1000");
+        assert_eq!(p.nominal_w(), 1679.0);
+        assert!(Panel::of_key("radiator-22-600-1000-NOT-THERE").is_none());
+        assert!(Panel::of_key("radiator-22-600-1000-KORADO-RADIK-VK").is_some());
+        let o = p.object();
+        assert_eq!(o.name, "KORADO RADIK VK 22-60×100 cm");
+    }
+
+    #[test]
+    fn a_range_read_from_the_library_is_checked() {
+        let mut r = built_in_ranges()[0].clone();
+        r.id = "TEST-RANGE".into();
+        assert!(r.check_library().is_ok());
+        let mut bad = r.clone();
+        bad.source = " ".into();
+        assert!(bad.check_library().is_err());
+        let mut bad = r.clone();
+        bad.heights.swap(0, 1);
+        assert!(bad.check_library().is_err());
+        let mut bad = r.clone();
+        bad.types[0].outputs.pop();
+        assert!(bad.check_library().is_err());
+        let mut bad = r.clone();
+        bad.types[1].number = 30;
+        assert!(bad.check_library().is_err());
+        let mut bad = r.clone();
+        bad.types[2].exponents[2] = f64::NAN;
+        assert!(bad.check_library().is_err());
+        // in place of the built-in one it must make every size it made
+        let mut fewer = built_in_ranges()[0].clone();
+        fewer.types[4].outputs[3][3] = 0;
+        assert!(fewer.keeps(&built_in_ranges()[0]).is_err());
+    }
+
+    #[test]
     fn a_radiators_water_is_koradoss_litres_a_metre() {
         let p = Panel {
             kind: PanelKind::K22,
             height: 600,
             length: 1000,
+            range: 0,
         };
         assert_eq!(p.water_l(), Some(5.8));
         let p = Panel {
             kind: PanelKind::K20,
             height: 300,
             length: 1000,
+            range: 0,
         };
         assert_eq!(p.water_l(), None);
     }
@@ -528,6 +898,7 @@ mod tests {
             kind: PanelKind::K22,
             height: 600,
             length: 1000,
+            range: 0,
         };
         assert_eq!(p.key(), "radiator-22-600-1000");
         assert_eq!(Panel::of_key(&p.key()), Some(p));
@@ -543,6 +914,7 @@ mod tests {
             kind: PanelKind::K22,
             height: 600,
             length: 1000,
+            range: 0,
         };
         assert_eq!(p.nominal_w(), 1679.0);
         assert!((p.output_w(50.0) - 1679.0).abs() < 1e-6);
@@ -565,6 +937,7 @@ mod tests {
             kind: PanelKind::K10,
             height: 300,
             length: 1000,
+            range: 0,
         };
         assert!(!no.made() && no.output_w(50.0) == 0.0);
         assert!(!Panel { height: 550, ..p }.made());
@@ -578,6 +951,7 @@ mod tests {
                         kind: k,
                         height: h,
                         length: l,
+                        range: 0,
                     }
                     .nominal_w();
                     if w > 0.0 {
@@ -602,6 +976,7 @@ mod tests {
                 kind: *k,
                 height: 600,
                 length: 1000,
+                range: 0,
             }
             .nominal_w()
         })
@@ -617,6 +992,7 @@ mod tests {
             kind: PanelKind::K33,
             height: 500,
             length: 1400,
+            range: 0,
         };
         let o = p.object();
         assert_eq!(Panel::of_key(&o.key), Some(p));

@@ -4,7 +4,7 @@
 //! to place.
 
 use super::{CreaBimApp, Tool};
-use creabim_core::catalogue::radiators::{Panel, HEIGHTS};
+use creabim_core::catalogue::radiators::{ranges, Panel};
 use creabim_services::radiators::{self};
 use eframe::egui::{self, Vec2};
 
@@ -23,10 +23,10 @@ impl CreaBimApp {
 
     /// The window, while it is open.
     pub(super) fn radiators_window(&mut self, ctx: &egui::Context) {
-        let Some(mut s) = self.radiators else {
+        let Some(mut s) = self.radiators.clone() else {
             return;
         };
-        let before = s;
+        let before = s.clone();
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
@@ -36,14 +36,17 @@ impl CreaBimApp {
             .or_else(|| self.saved_settings("floorheat"))
             .unwrap_or_default();
         // worked out again only when the model or the settings changed
-        let memo = self
-            .memo
-            .get("radiators", self.doc.model(), (o, s, floor.clone()), || {
+        let memo = self.memo.get(
+            "radiators",
+            self.doc.model(),
+            (o, s.clone(), floor.clone()),
+            || {
                 let d = radiators::design(self.doc.model(), &o, &s, &floor);
                 let found = creabim_services::calcresults::radiators(&d).with_settings(&s);
                 let written = creabim_core::results::is_written(self.doc.model(), &found);
                 (d, found, written)
-            });
+            },
+        );
         let (d, found, written) = (&memo.0, &memo.1, memo.2);
         let mut write_now = false;
         let mut open = true;
@@ -86,12 +89,38 @@ impl CreaBimApp {
                             .suffix(" °C"),
                     );
                     s.return_c = s.return_c.min(s.supply_c - 1.0);
+                    // the range: the built-in one and those of the element
+                    // library (George 2026-12-06)
+                    let range = &ranges()[s.range_index() as usize];
+                    if ranges().len() > 1 {
+                        ui.label(t("Range"));
+                        egui::ComboBox::from_id_salt("radiators.range")
+                            .selected_text(format!("{} {}", range.maker, range.name))
+                            .show_ui(ui, |ui| {
+                                for (i, r) in ranges().iter().enumerate() {
+                                    let code = if i == 0 { String::new() } else { r.id.clone() };
+                                    ui.selectable_value(
+                                        &mut s.range,
+                                        code,
+                                        format!("{} {}", r.maker, r.name),
+                                    )
+                                    .on_hover_text(&r.source);
+                                }
+                            });
+                    }
+                    let range = &ranges()[s.range_index() as usize];
+                    if !range.heights.contains(&s.height) {
+                        // the height of the new range nearest to the old
+                        if let Some(h) = range.heights.iter().min_by_key(|h| h.abs_diff(s.height)) {
+                            s.height = *h;
+                        }
+                    }
                     ui.label(t("Height"));
                     egui::ComboBox::from_id_salt("radiators.height")
                         .width(70.0)
                         .selected_text(format!("{} cm", s.height / 10))
                         .show_ui(ui, |ui| {
-                            for h in HEIGHTS {
+                            for &h in &range.heights {
                                 ui.selectable_value(&mut s.height, h, format!("{} cm", h / 10));
                             }
                         });
@@ -206,19 +235,20 @@ impl CreaBimApp {
                         });
                     }, Some(&total));
                     ui.add_space(6.0);
-                    ui.weak(t("KORADO RADIK VK panel radiators, one under each window of the room, the slimmest type that covers its share; outputs and exponents from KORADO's tables. Towel radiators KORADO KORALUX LINEAR CLASSIC-M on the same water are counted first."));
+                    ui.weak(t("Panel radiators of the range chosen (KORADO RADIK VK built in, others from the element library), one under each window of the room, the slimmest type that covers its share; outputs and exponents from the maker's tables. Towel radiators KORADO KORALUX LINEAR CLASSIC-M on the same water are counted first."));
                     ui.weak("STN EN 442-1 · STN EN 442-2 · STN EN 12831-1 · STN EN 12828");
                 });
             });
         // the temperatures, the height or the longest length changed: the
         // standing radiators take the size the rooms need again, as every
         // calculation follows every change (George 2026-11-29)
-        let changed = (s.supply_c, s.return_c, s.height, s.max_len)
+        let changed = (s.supply_c, s.return_c, s.height, s.max_len, &s.range)
             != (
                 before.supply_c,
                 before.return_c,
                 before.height,
                 before.max_len,
+                &before.range,
             );
         if changed && !resize {
             let d = radiators::design(self.doc.model(), &o, &s, &floor);

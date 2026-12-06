@@ -406,6 +406,7 @@ mod tests {
             kind: PanelKind::ALL[2],
             height: 600,
             length: 1000,
+            range: 0,
         }
         .object());
         let m = doc.model();

@@ -922,6 +922,7 @@ mod tests {
                 kind: PanelKind::ALL[2],
                 height: 600,
                 length: len,
+                range: 0,
             };
             let (tx, id) = creabim_core::objects::place(
                 doc.model(),

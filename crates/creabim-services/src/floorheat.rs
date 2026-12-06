@@ -2401,6 +2401,8 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
                     dt,
                     &crate::radiators::Settings {
                         height: p.height,
+                        // the same maker's range
+                        range: p.range().id.clone(),
                         ..Default::default()
                     },
                 )
@@ -3500,6 +3502,7 @@ mod tests {
             kind: PanelKind::ALL[2],
             height: 600,
             length: 1600,
+            range: 0,
         };
         let (tx, rad) = creabim_core::objects::place(
             doc.model(),
@@ -3553,6 +3556,7 @@ mod tests {
             kind: PanelKind::ALL[2],
             height: 600,
             length: 800,
+            range: 0,
         };
         let mut rads = vec![];
         for x in [3.0, 5.0, 7.0] {

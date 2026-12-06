@@ -4,7 +4,7 @@
 //! kind and type with the cables and breakers of the circuits.
 
 use crate::schedule::{Column, Row, Schedule};
-use creabim_core::mep::SYSTEMS;
+use creabim_core::mep::systems;
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model, ScheduleCategory};
 
@@ -136,7 +136,7 @@ fn bill(model: &Model, part: Part) -> Schedule {
     // the water pipe in the ground: the service connection apart from
     // the site pipe behind the meter (TP BVS čl. I.3, I.9)
     let parts = creabim_services::servicepart::parts(model);
-    for s in SYSTEMS {
+    for s in systems() {
         if !part.takes(s.kind) {
             continue;
         }
@@ -892,7 +892,9 @@ pub fn heaters(model: &Model) -> Schedule {
     for (h, ids) in &by_size {
         let what = match h {
             Heater::Panel(p) => format!(
-                "KORADO RADIK VK {} × {} cm, typ {}",
+                "{} {} {} × {} cm, typ {}",
+                p.range().maker,
+                p.range().name,
                 cm(p.height),
                 cm(p.length),
                 p.kind.number()
@@ -989,6 +991,7 @@ mod heater_tests {
             kind: PanelKind::K22,
             height: 600,
             length: 1000,
+            range: 0,
         };
         let t = TowelRail {
             height: 1220,

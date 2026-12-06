@@ -105,7 +105,14 @@ pub struct SystemDef {
     pub slope_pct: f64,
     /// Drawn dashed (returns, circulation).
     pub dashed: bool,
+    /// Where it comes from (a system of the element library names its
+    /// source: a standard, the office's practice).
+    pub source: &'static str,
 }
+
+/// The source of the built-in systems.
+pub const SYSTEMS_SOURCE: &str =
+    "CreaBIM: systémy PilonDesigner, farby a čiary podľa výkresov kancelárie (George 2026-11-26)";
 
 const fn sys(
     code: &'static str,
@@ -126,6 +133,7 @@ const fn sys(
         height,
         slope_pct: 0.0,
         dashed: false,
+        source: SYSTEMS_SOURCE,
     }
 }
 
@@ -348,9 +356,29 @@ pub const SYSTEMS: &[SystemDef] = &[
     )),
 ];
 
+static LIBRARY: std::sync::OnceLock<fn() -> Option<Vec<SystemDef>>> = std::sync::OnceLock::new();
+
+/// Give the systems of the element library (the program does it as it
+/// starts, before a system is first asked for): the built-in systems with
+/// the library's laid over them, none when it changes nothing.
+pub fn set_library(f: fn() -> Option<Vec<SystemDef>>) {
+    let _ = LIBRARY.set(f);
+}
+
+/// Every system: the built-in ones ([`SYSTEMS`]) and after them those of
+/// the element library (`systemy`), each a template over a kind of
+/// calculation the program has (George 2026-12-05).
+pub fn systems() -> &'static [SystemDef] {
+    static ALL: std::sync::OnceLock<&'static [SystemDef]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| match LIBRARY.get().and_then(|f| f()) {
+        Some(v) if !v.is_empty() => Box::leak(v.into_boxed_slice()),
+        _ => SYSTEMS,
+    })
+}
+
 /// The system with this code.
 pub fn system(code: &str) -> Option<&'static SystemDef> {
-    SYSTEMS.iter().find(|s| s.code == code)
+    systems().iter().find(|s| s.code == code)
 }
 
 /// The source file of the pipes and valves the underfloor heating's

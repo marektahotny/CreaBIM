@@ -7,7 +7,7 @@
 use crate::joinerylist::wrap;
 use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
-use creabim_core::mep::{SystemDef, SYSTEMS};
+use creabim_core::mep::SystemDef;
 use creabim_core::viewmodes::Trade;
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model};
@@ -27,7 +27,7 @@ pub const COLUMNS: (f64, f64) = (INDENT, WIDTH - INDENT);
 /// with the names of the pipe types it is laid in.
 pub fn systems(model: &Model) -> Vec<(&'static SystemDef, Vec<String>)> {
     let mut out: Vec<(&'static SystemDef, Vec<String>)> = vec![];
-    for s in SYSTEMS {
+    for s in creabim_core::mep::systems() {
         let mut types: Vec<String> = vec![];
         let mut any = false;
         for e in model.iter() {
@@ -137,7 +137,8 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
     // what each of its parts is; then each valve type the same way
     if matches!(trade, None | Some(Trade::Heating)) {
         use creabim_core::catalogue::radiators::Heater;
-        let mut panel: Option<String> = None;
+        // one line for each range drawn, the first radiator's code
+        let mut panel: Vec<(u16, String)> = vec![];
         let mut towel: Option<String> = None;
         let mut first_w: Option<f64> = None;
         let mut valves: Vec<(String, &'static str, String)> = vec![];
@@ -153,8 +154,14 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
             }
             let code = crate::annotate::radiator_code(&h);
             match h {
-                Heater::Panel(_) => panel.get_or_insert(code),
-                Heater::Towel(_) => towel.get_or_insert(code),
+                Heater::Panel(p) => {
+                    if !panel.iter().any(|x| x.0 == p.range) {
+                        panel.push((p.range, code));
+                    }
+                }
+                Heater::Towel(_) => {
+                    towel.get_or_insert(code);
+                }
             };
             for (mark, dn, product, preset) in crate::annotate::radiator_valves(model, e) {
                 let Some(h) = product else { continue };
@@ -185,14 +192,23 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
                 out.push((String::new(), format!("– {p}")));
             }
         };
-        if let Some(c) = panel {
+        for (range, c) in panel {
+            let r = &creabim_core::catalogue::radiators::ranges()[range as usize];
+            let connection = format!(
+                "spôsob pripojenia vykurovacieho telesa – {}",
+                if r.connection.is_empty() {
+                    r.mark.as_str()
+                } else {
+                    r.connection.as_str()
+                }
+            );
             block(
                 c,
-                "doskové vykurovacie teleso KORADO RADIK VK".into(),
+                format!("doskové vykurovacie teleso {} {}", r.maker, r.name),
                 &[
                     "počet základných vykurovacích plôch",
                     "počet prídavných vykurovacích plôch",
-                    "spôsob pripojenia vykurovacieho telesa – ventil kompakt, spodné pravé",
+                    &connection,
                     "výška vykurovacieho telesa (cm)",
                     "dĺžka vykurovacieho telesa (cm)",
                 ],
