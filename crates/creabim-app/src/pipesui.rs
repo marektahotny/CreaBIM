@@ -828,6 +828,72 @@ pub struct PipeDraft {
     /// slope towards the fixture it goes to (George 2026-12-04: stacks
     /// first, then the fixtures joined to them one by one).
     pub upstream: bool,
+    /// Which way new pipes slope, as Revit's Slope Off / Up / Down
+    /// (George 2026-12-06): drains down by default, the rest level.
+    pub slope_dir: SlopeDir,
+    /// Ending on a pipe or outlet at another height: a vertical piece
+    /// there (the slope kept) or the last pipe sloped straight to it.
+    pub offset_join: OffsetJoin,
+    /// A run begun on an outlet or pipe takes its height (Revit's
+    /// Inherit Elevation); off, it rises or drops there to the Height set.
+    pub inherit_height: bool,
+    /// ... and its size (Inherit Size); off, the size set in the bar.
+    pub inherit_size: bool,
+    /// Runs start and end on outlets and pipes under the click
+    /// (Automatically Connect); off, beside them without joining.
+    pub auto_connect: bool,
+}
+
+/// Which way new pipes slope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlopeDir {
+    Off,
+    Down,
+    Up,
+}
+
+impl SlopeDir {
+    pub const ALL: [SlopeDir; 3] = [SlopeDir::Off, SlopeDir::Down, SlopeDir::Up];
+    pub fn code(self) -> &'static str {
+        match self {
+            SlopeDir::Off => "off",
+            SlopeDir::Down => "down",
+            SlopeDir::Up => "up",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            SlopeDir::Off => "Slope off",
+            SlopeDir::Down => "Slope down",
+            SlopeDir::Up => "Slope up",
+        }
+    }
+}
+
+/// How a run ends on a pipe or outlet at another height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OffsetJoin {
+    /// A vertical piece where it meets it; the run's slope kept.
+    #[default]
+    AddVertical,
+    /// The last pipe sloped straight to it.
+    ChangeSlope,
+}
+
+impl OffsetJoin {
+    pub const ALL: [OffsetJoin; 2] = [OffsetJoin::AddVertical, OffsetJoin::ChangeSlope];
+    pub fn code(self) -> &'static str {
+        match self {
+            OffsetJoin::AddVertical => "vertical",
+            OffsetJoin::ChangeSlope => "slope",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            OffsetJoin::AddVertical => "Add vertical",
+            OffsetJoin::ChangeSlope => "Change slope",
+        }
+    }
 }
 
 impl Default for PipeDraft {
@@ -853,7 +919,25 @@ impl PipeDraft {
             mode: Default::default(),
             edit_first: None,
             upstream: false,
+            slope_dir: if s.slope_pct > 0.0 {
+                SlopeDir::Down
+            } else {
+                SlopeDir::Off
+            },
+            offset_join: OffsetJoin::AddVertical,
+            inherit_height: true,
+            inherit_size: true,
+            auto_connect: true,
         }
+    }
+
+    /// The bar's own choices, kept when the system changes.
+    pub fn keep_choices(&mut self, from: &PipeDraft) {
+        self.riser_pick = from.riser_pick;
+        self.offset_join = from.offset_join;
+        self.inherit_height = from.inherit_height;
+        self.inherit_size = from.inherit_size;
+        self.auto_connect = from.auto_connect;
     }
 
     /// Does the system run by gravity, so its pipes are drawn falling?
@@ -862,7 +946,7 @@ impl PipeDraft {
     }
 
     pub fn falls(&self) -> bool {
-        self.system_def().is_some_and(|s| s.slope_pct > 0.0)
+        self.slope_dir != SlopeDir::Off && self.slope_pct > 0.0
     }
 
     pub fn system_def(&self) -> Option<&'static creabim_core::mep::SystemDef> {
@@ -915,7 +999,11 @@ impl PipeDraft {
     /// drain falling by its system's slope from where the run is.
     pub fn pipe(&self, level: ElementId, a: DVec2, b: DVec2) -> Pipe {
         let z0 = self.z_next();
-        let fall = if self.falls() { self.slope_pct } else { 0.0 } / 100.0;
+        let fall = match self.slope_dir {
+            SlopeDir::Off => 0.0,
+            SlopeDir::Down => self.slope_pct,
+            SlopeDir::Up => -self.slope_pct,
+        } / 100.0;
         // against the flow it climbs to the fixture: it falls the other way
         let fall = if self.upstream { -fall } else { fall };
         let z1 = z0 - fall * a.distance(b);
@@ -1516,20 +1604,24 @@ pub fn click(
             // and only an outlet of the run's own system: the system in
             // the bar never changes by a click (George 2026-12-04: a sewer
             // run begun by a basin's water outlet turned into water)
+            let auto = draft.auto_connect;
             let conn = conn.filter(|c| {
-                c.kind.code() == draft.system
+                auto && c.kind.code() == draft.system
                     && (c.at.truncate().distance(p) <= CONNECTOR_REACH
                         || start_node(doc.model(), level, p, draft).is_none())
                     && !picked_riser(doc.model(), level, p, draft)
             });
+            let node = start_node(doc.model(), level, p, draft).filter(|_| auto);
             if let Some(c) = conn {
                 draft.last_z = Some(c.at.z);
                 // the pipe as big as the fixture's connection
-                if c.dn > 0.0 {
+                if c.dn > 0.0 && draft.inherit_size {
                     draft.nominal_mm = c.dn;
                 }
+                // not taking its height: up or down to the Height set there
+                draft.height_set = !draft.inherit_height;
                 p = c.at.truncate();
-            } else if let Some(n) = start_node(doc.model(), level, p, draft) {
+            } else if let Some(n) = node {
                 // going on from a pipe of its own system: as it is, at
                 // its height (from the one it joins only at its height)
                 // a drain begun by a tee in a stack or pipe goes up to a
@@ -1541,13 +1633,14 @@ pub fn click(
                     && drain_goes_up(doc.model(), level, n.at, &draft.system);
                 draft.upstream = up;
                 let tee = up && split_point(doc.model(), level, n.at, &draft.system);
-                if n.system == draft.system && !tee {
+                if n.system == draft.system && !tee && draft.inherit_size {
                     draft.pipe_type = n.pipe_type.clone();
                     draft.nominal_mm = n.nominal_mm;
                 }
                 draft.last_z = Some(n.at.z);
                 // from a terminal's duct end: on at the height set
-                draft.height_set = draft.is_air() && terminal_end(doc.model(), n.at);
+                draft.height_set =
+                    (draft.is_air() && terminal_end(doc.model(), n.at)) || !draft.inherit_height;
                 p = n.at.truncate();
             } else if draft.is_air() && draft.terminal_start {
                 // on nothing: a terminal under the ceiling there, the
@@ -1611,13 +1704,16 @@ pub fn click(
                 state.status = Some(format!("Z {} m", crate::i18n::num(draft.z_now(), 3)));
                 return doc.commit(tx);
             }
-            let node = end_node(doc.model(), level, p, a, draft).map(|n| n.at);
+            let node = end_node(doc.model(), level, p, a, draft)
+                .map(|n| n.at)
+                .filter(|_| draft.auto_connect);
             // a connector only clicked on its fixture, not at it, gives way
             // to a pipe the click is on: a drop under a basin joined to the
             // pipe in the floor under it must not climb back to the basin
             // (George 2026-11-30)
             let conn = conn.filter(|c| {
-                c.kind.code() == draft.system
+                draft.auto_connect
+                    && c.kind.code() == draft.system
                     && (c.at.truncate().distance(p) <= CONNECTOR_REACH || node.is_none())
                     && c.at.truncate().distance(a) > 0.01
                     && !picked_riser(doc.model(), level, p, draft)
@@ -1626,7 +1722,13 @@ pub fn click(
             // or one it joins (not the pipe it has just come from)
             let join: Option<DVec3> = conn.map(|c| c.at).or(node);
             let b = join.map_or(p, |at| at.truncate());
-            let pipe = draft.pipe(level, a, b);
+            let mut pipe = draft.pipe(level, a, b);
+            // Change slope: the last pipe runs straight to the height there
+            if let (Some(at), OffsetJoin::ChangeSlope) = (join, draft.offset_join) {
+                if a.distance(b) > 0.01 {
+                    pipe.end.z = at.z;
+                }
+            }
             // started or ended on the middle of a pipe: that pipe is
             // split there, so the branch meets it at a fitting
             tx = split_at(doc.model(), tx, level, pipe.start, &draft.system);
@@ -1759,6 +1861,31 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "value": crate::i18n::tr(draft.riser_pick.name()),
             "hint": "Which point of a vertical pipe a click on it takes in plan, where its top and bottom are one point: at the run's height (a tee in its middle), its bottom end (to go on into the floor) or its top end. The height it takes is shown by the pointer",
         }),
+        json!({
+            "kind": "menu", "key": "pipe.slopedir", "label": "Slope",
+            "value": crate::i18n::tr(draft.slope_dir.name()),
+            "hint": "Which way new pipes slope, as in Revit: off (level), down or up along the run, by the per cent set beside it. Drains slope down by default",
+        }),
+        json!({
+            "kind": "menu", "key": "pipe.offsetjoin", "label": "At another height",
+            "value": crate::i18n::tr(draft.offset_join.name()),
+            "hint": "Ending on a pipe or outlet at another height: a vertical piece where it meets it (the slope kept), or the last pipe sloped straight to it",
+        }),
+        json!({
+            "kind": "toggle", "id": "pipe.flag:inherit_height", "label": "Inherit height", "on": draft.inherit_height,
+            "icon": "arrow-up-to-line",
+            "hint": "A run begun on an outlet or a pipe takes its height; off, it rises or drops there to the Height set",
+        }),
+        json!({
+            "kind": "toggle", "id": "pipe.flag:inherit_size", "label": "Inherit size", "on": draft.inherit_size,
+            "icon": "diameter",
+            "hint": "A run begun on an outlet or a pipe takes its size; off, the size set in the bar",
+        }),
+        json!({
+            "kind": "toggle", "id": "pipe.flag:auto_connect", "label": "Connect automatically", "on": draft.auto_connect,
+            "icon": "magnet",
+            "hint": "Runs start and end joined to the outlet or pipe clicked; off, to draw beside another pipe without joining it",
+        }),
     ];
     if draft.is_air() {
         out.push(json!({
@@ -1767,9 +1894,9 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "hint": "A run started on nothing begins at a diffuser or valve under the ceiling there; the duct rises or drops from it to the Height set",
         }));
     }
-    if draft.falls() {
+    if draft.slope_dir != SlopeDir::Off {
         out.push(json!({
-            "kind": "number", "key": "member.pipe_slope", "label": "Slope", "value": draft.slope_pct,
+            "kind": "number", "key": "member.pipe_slope", "label": "Slope %", "value": draft.slope_pct,
             "unit": "%", "step": 0.5, "min": 0.0, "max": 100.0,
             "hint": "How much the drain falls along its run, in per cent: each pipe starts where the last one ended and falls on from there",
         }));
@@ -1824,6 +1951,26 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
                 )
             })
             .collect(),
+        "pipe.slopedir" => SlopeDir::ALL
+            .iter()
+            .map(|d| {
+                (
+                    format!("pipe.slopedir:{}", d.code()),
+                    crate::i18n::tr(d.name()),
+                    *d == draft.slope_dir,
+                )
+            })
+            .collect(),
+        "pipe.offsetjoin" => OffsetJoin::ALL
+            .iter()
+            .map(|d| {
+                (
+                    format!("pipe.offsetjoin:{}", d.code()),
+                    crate::i18n::tr(d.name()),
+                    *d == draft.offset_join,
+                )
+            })
+            .collect(),
         "pipe.riser" => RiserPick::ALL
             .iter()
             .map(|r| {
@@ -1844,12 +1991,13 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
     match head {
         "pipe" | "pipe.system" => {
             if let Some(s) = creabim_core::mep::system(arg) {
-                let (height, slope, pick) = (draft.height, draft.slope_pct, draft.riser_pick);
+                let (height, slope, dir) = (draft.height, draft.slope_pct, draft.slope_dir);
+                let before = draft.clone();
                 let mode = draft.mode;
                 let same = draft.system == s.code;
                 let keep_height = head == "pipe.system" && s.kind == draft.kind();
                 *draft = PipeDraft::for_system(s);
-                draft.riser_pick = pick;
+                draft.keep_choices(&before);
                 // a tab's pipe button starts drawing; the bar's system
                 // keeps what the tool does
                 if head == "pipe.system" {
@@ -1861,6 +2009,7 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
                 // the slope typed stays while the system does
                 if same {
                     draft.slope_pct = slope;
+                    draft.slope_dir = dir;
                 }
             }
         }
@@ -1896,6 +2045,27 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
                 draft.mode = *m;
                 draft.edit_first = None;
             }
+        }
+        "pipe.slopedir" => {
+            if let Some(d) = SlopeDir::ALL.iter().find(|d| d.code() == arg) {
+                draft.slope_dir = *d;
+            }
+            return true;
+        }
+        "pipe.offsetjoin" => {
+            if let Some(d) = OffsetJoin::ALL.iter().find(|d| d.code() == arg) {
+                draft.offset_join = *d;
+            }
+            return true;
+        }
+        "pipe.flag" => {
+            match arg {
+                "inherit_height" => draft.inherit_height = !draft.inherit_height,
+                "inherit_size" => draft.inherit_size = !draft.inherit_size,
+                "auto_connect" => draft.auto_connect = !draft.auto_connect,
+                _ => return false,
+            }
+            return true;
         }
         // the run being drawn goes on as it is
         "pipe.riser" => {
