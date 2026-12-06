@@ -156,7 +156,22 @@ pub fn view(model: &Model) -> Option<(String, View)> {
     ] {
         v.hidden.set_category(c, true);
     }
-    Some((tr(NAME), v))
+    // a view already named so (one drawn by hand) keeps its name
+    let base = tr(NAME);
+    let taken = |n: &str| {
+        model
+            .iter()
+            .any(|e| e.name == n && matches!(e.kind, ElementKind::View(_)))
+    };
+    let name = if taken(&base) {
+        (2..)
+            .map(|i| format!("{base} {i}"))
+            .find(|n| !taken(n))
+            .unwrap_or(base)
+    } else {
+        base
+    };
+    Some((name, v))
 }
 
 /// The view with its marks, as a new project or the drawing set gets
@@ -306,12 +321,7 @@ fn axis_chains(model: &Model, view: ElementId, level: ElementId, k: f64) -> Vec<
             x.short = true;
             Element::new("Dimension", ElementKind::Dimension(x))
         };
-        out.push(chain(
-            n0,
-            n1,
-            axes.iter().map(|(_, p)| *p).collect(),
-            8.0,
-        ));
+        out.push(chain(n0, n1, axes.iter().map(|(_, p)| *p).collect(), 8.0));
         let mut mids = vec![];
         if !outer.is_empty() {
             let (w0, w1) = span(&outer, n);
