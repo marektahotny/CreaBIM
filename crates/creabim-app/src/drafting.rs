@@ -298,7 +298,7 @@ impl CreaBimApp {
                 if let Some(m) = index.and_then(|i| crate::trimtool::TrimMode::ALL.get(i)) {
                     self.plan.trim.mode = *m;
                     self.plan.trim.clear();
-                    self.status = crate::i18n::tr(m.first_step()).into();
+                    self.status = crate::i18n::tr(m.first_step());
                 }
             }
             "align.mode" => {

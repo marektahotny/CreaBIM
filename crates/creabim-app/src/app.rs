@@ -2583,7 +2583,7 @@ impl CreaBimApp {
                 } else if self.plan.trim.mode == crate::trimtool::TrimMode::Split {
                     self.plan.trim.mode = crate::trimtool::TrimMode::Corner;
                 }
-                self.status = crate::i18n::tr(self.plan.trim.mode.first_step()).into();
+                self.status = crate::i18n::tr(self.plan.trim.mode.first_step());
             }
             if n {
                 self.pick_tool(ctx, Tool::Note);
