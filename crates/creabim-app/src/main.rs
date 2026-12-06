@@ -70,6 +70,7 @@ mod trimtool;
 mod ufhzonedit;
 mod ui_model;
 mod units;
+mod update;
 mod viewcube;
 mod webui;
 
@@ -142,11 +143,14 @@ fn main() -> eframe::Result {
     };
     #[cfg(target_os = "macos")]
     let options = metal(options);
-    eframe::run_native(
+    let ran = eframe::run_native(
         "CreaBIM",
         options,
         Box::new(|cc| Ok(Box::new(app::CreaBimApp::new(cc)))),
-    )
+    );
+    // closed to update: the new version starts now (the settings saved)
+    update::after_close();
+    ran
 }
 
 /// Drops the main window's place and size that older versions saved (before

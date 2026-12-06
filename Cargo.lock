@@ -885,12 +885,14 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
  "windows-sys 0.61.2",
  "winit",
  "winresource",
  "wry",
  "x11-dl",
+ "zip 9.0.1",
 ]
 
 [[package]]
