@@ -122,7 +122,7 @@ pub struct CircResult {
     pub flow_ls: f64,
     pub pump_kpa: f64,
     pub pump_m: f64,
-    /// The makers' pump for it: the first of [`crate::circpump::PUMPS`]
+    /// The makers' pump for it: the first of [`crate::circpump::all`]
     /// that carries Qc against the head.
     pub pump: Option<&'static crate::circpump::CircPump>,
     /// Circulation ends near no hot water pipe.

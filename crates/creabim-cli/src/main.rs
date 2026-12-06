@@ -711,6 +711,8 @@ fn library_export(dir: &std::path::Path) -> Result<(), String> {
     );
     let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
     println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
+    let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
+    println!("{n} devices (pumps, fans, extract valves, outlets)");
     Ok(())
 }
 
@@ -733,6 +735,9 @@ fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let objects = catalogue::all_starters().len();
     let ms_objects = ms(t0);
+    let t0 = std::time::Instant::now();
+    let devices = extlib::device_counts();
+    let ms_devices = ms(t0);
     let mut bad = 0;
     for note in &extlib::notes() {
         let what = match &note.outcome {
@@ -754,6 +759,10 @@ fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
         "{objects} objects ({} built in, made in {ms_objects_built_in:.1} ms), library read in {ms_objects:.1} ms",
         catalogue::built_in_starters().len()
     );
+    for (cat, what, built, all) in &devices {
+        println!("{all} {what} ({built} built in) [{cat}]");
+    }
+    println!("devices: library read in {ms_devices:.1} ms");
     if bad > 0 {
         Err(format!("{bad} left out"))
     } else {

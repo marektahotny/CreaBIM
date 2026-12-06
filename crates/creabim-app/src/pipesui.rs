@@ -242,7 +242,7 @@ pub fn valve_fields(
                 } else {
                     circpump::Duty::HotWater
                 };
-                for p in circpump::PUMPS.iter().filter(|p| p.duty == duty) {
+                for p in circpump::all().iter().filter(|p| p.duty == duty) {
                     let on = v.product.as_deref() == Some(p.id);
                     let fits = match (v.flow_m3h, v.head_m) {
                         (Some(q), Some(h)) if !p.fits(q, h) => " ✘",
@@ -281,15 +281,15 @@ pub fn valve_fields(
         use creabim_services::extractfans as xf;
         let tr = crate::i18n::tr;
         let list: Vec<(&str, String, &str)> = if v.kind == "ventilator" {
-            xf::FANS
+            xf::fans()
                 .iter()
                 .map(|f| (f.id, format!("{} {}", f.maker, f.name), f.about))
                 .collect()
         } else {
             let of = if v.kind == "vyustO" {
-                xf::VALVES
+                xf::valves()
             } else {
-                xf::OUTLETS
+                xf::outlets()
             };
             // a product sold in sizes listed once, its size picked below
             // (George 2026-11-25)

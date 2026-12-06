@@ -38,7 +38,7 @@ impl CreaBimApp {
         let mut reveal: Option<std::path::PathBuf> = None;
         // the library was read on its own thread as the program started:
         // asking for the types waits for it, if it is still at it
-        let groups = [
+        let mut groups = vec![
             (
                 extlib::PIPE_TYPES,
                 "Types of pipe and duct",
@@ -52,7 +52,15 @@ impl CreaBimApp {
                 creabim_core::catalogue::all_starters().len(),
             ),
         ];
-        let notes = extlib::notes();
+        groups.extend(extlib::device_counts());
+        // what needs a look first: left out, replacing, added; the same last
+        let mut notes = extlib::notes();
+        notes.sort_by_key(|n| match n.outcome {
+            Outcome::Rejected(_) => 0,
+            Outcome::Replaced => 1,
+            Outcome::Added => 2,
+            Outcome::Same => 3,
+        });
         let dirs = extlib::dirs().to_vec();
         let count = |cat: &str, f: fn(&Outcome) -> bool| {
             notes
@@ -70,7 +78,7 @@ impl CreaBimApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(t(
-                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
+                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
                     ))
                     .weak(),
                 );
@@ -108,7 +116,7 @@ impl CreaBimApp {
                     pattern = ui
                         .button(t("Save the built-in items as a pattern"))
                         .on_hover_text(t(
-                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into \"potrubia\" or \"objekty\", change it and give it a code (key) of its own",
+                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into the folder of its category (\"potrubia\", \"objekty\", \"cerpadla\", \"ventilatory\", \"ventily-vzt\", \"vyustenia\"), change it and give it a code (key) of its own",
                         ))
                         .clicked();
                 });
@@ -215,14 +223,18 @@ impl CreaBimApp {
             let base = crate::files::library_chosen().or_else(crate::files::library_home);
             if let Some(base) = base {
                 let to = base.join(extlib::PATTERN);
-                let written = pipe_types::write_pattern(&to)
-                    .and_then(|p| Ok((p, extlib::write_object_pattern(&to)?)));
+                let written = pipe_types::write_pattern(&to).and_then(|p| {
+                    Ok((
+                        p,
+                        extlib::write_object_pattern(&to)? + extlib::write_device_patterns(&to)?,
+                    ))
+                });
                 self.status = match written {
                     Ok((p, o)) => {
                         let _ = crate::files::open_folder(&to);
                         format!(
                             "{} {p} + {o}: {}",
-                            t("Built-in pipe types and objects written as a pattern"),
+                            t("Built-in pipe types, objects and devices written as a pattern"),
                             to.display()
                         )
                     }

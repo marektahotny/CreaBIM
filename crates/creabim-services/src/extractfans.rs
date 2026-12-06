@@ -341,8 +341,257 @@ pub const FANS: &[Fan] = &[
 /// The fan a shared branch of several rooms is designed with.
 pub const CENTRAL_FAN: &str = "SP-TD350-125-SILENT";
 
+/// Every fan: the built-in ones ([`FANS`]) and after them those of the
+/// element library (`ventilatory`), read once.
+pub fn fans() -> &'static [Fan] {
+    static ALL: std::sync::OnceLock<&'static [Fan]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::FANS, FANS))
+}
+
+/// Every extract valve: [`VALVES`] and the library's (`ventily-vzt`).
+pub fn valves() -> &'static [Accessory] {
+    static ALL: std::sync::OnceLock<&'static [Accessory]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::AIR_VALVES, VALVES))
+}
+
+/// Every outlet: [`OUTLETS`] and the library's (`vyustenia`).
+pub fn outlets() -> &'static [Accessory] {
+    static ALL: std::sync::OnceLock<&'static [Accessory]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::AIR_OUTLETS, OUTLETS))
+}
+
+/// One speed of a fan as the element library holds it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedFile {
+    /// Its name ("VO", "NO"); may be left out for a fan of one speed.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub rpm: f64,
+    /// Flow blowing free (0 Pa), m³/h.
+    pub q_free: f64,
+    #[serde(default)]
+    pub watts: f64,
+    /// Static pressure (Pa) against flow (m³/h), flow rising.
+    pub curve: Vec<(f64, f64)>,
+}
+
+/// A fan as the element library holds it (`ventilatory/<id>.json`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FanFile {
+    pub id: String,
+    pub maker: String,
+    pub name: String,
+    /// In the ceiling or a wall of the room, else in the duct.
+    #[serde(default)]
+    pub in_room: bool,
+    pub dn: f64,
+    pub speeds: Vec<SpeedFile>,
+    #[serde(default)]
+    pub about: String,
+    /// Price and its currency (€ only).
+    #[serde(default)]
+    pub price: Option<(f64, String)>,
+    pub source: String,
+}
+
+/// An extract valve or an outlet as the element library holds it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessoryFile {
+    pub id: String,
+    pub maker: String,
+    pub name: String,
+    pub dn: f64,
+    /// Pressure loss (Pa) against flow (m³/h), flow rising.
+    #[serde(default)]
+    pub loss: Vec<(f64, f64)>,
+    #[serde(default)]
+    pub about: String,
+    /// Sound power LwA dB(A) against flow (m³/h), flow rising.
+    #[serde(default)]
+    pub noise: Vec<(f64, f64)>,
+    #[serde(default)]
+    pub price: Option<(f64, String)>,
+    pub source: String,
+}
+
+fn price_of(p: Option<(f64, String)>) -> Option<(f64, &'static str)> {
+    p.map(|(v, c)| (v, crate::extlib::keep(c)))
+}
+
+fn price_file(p: Option<(f64, &'static str)>) -> Option<(f64, String)> {
+    p.map(|(v, c)| (v, c.to_string()))
+}
+
+impl crate::extlib::Device for Fan {
+    type File = FanFile;
+
+    fn code(&self) -> &str {
+        self.id
+    }
+
+    fn from_file(f: FanFile) -> Result<Self, String> {
+        use crate::extlib::{check_number as num, check_text as text, keep};
+        crate::extlib::check_code(&f.id)?;
+        text("maker", &f.maker, true, 200)?;
+        text("name", &f.name, true, 200)?;
+        text("about", &f.about, false, 1000)?;
+        crate::extlib::check_source(&f.source)?;
+        crate::extlib::check_price(&f.price)?;
+        num("dn", f.dn, 10.0, 2000.0)?;
+        if f.speeds.is_empty() || f.speeds.len() > 10 {
+            return Err("a fan must have 1 to 10 speeds (\"speeds\")".into());
+        }
+        let mut speeds = vec![];
+        let named = f.speeds.len() > 1;
+        for (i, sp) in f.speeds.into_iter().enumerate() {
+            let at = |w: &str| format!("speeds[{i}].{w}");
+            text(&at("name"), &sp.name, named, 40)?;
+            num(&at("rpm"), sp.rpm, 0.0, 100_000.0)?;
+            num(&at("qFree"), sp.q_free, 0.1, 100_000.0)?;
+            num(&at("watts"), sp.watts, 0.0, 100_000.0)?;
+            crate::extlib::check_curve(&at("curve"), &sp.curve, 100_000.0, 100_000.0)?;
+            speeds.push(Speed {
+                name: keep(sp.name),
+                rpm: sp.rpm,
+                q_free: sp.q_free,
+                watts: sp.watts,
+                curve: crate::extlib::keep_list(sp.curve),
+            });
+        }
+        Ok(Fan {
+            id: keep(f.id),
+            maker: keep(f.maker),
+            name: keep(f.name),
+            in_room: f.in_room,
+            dn: f.dn,
+            speeds: crate::extlib::keep_list(speeds),
+            about: keep(f.about),
+            price: price_of(f.price),
+            source: keep(f.source),
+        })
+    }
+
+    fn to_file(&self) -> FanFile {
+        FanFile {
+            id: self.id.into(),
+            maker: self.maker.into(),
+            name: self.name.into(),
+            in_room: self.in_room,
+            dn: self.dn,
+            speeds: self
+                .speeds
+                .iter()
+                .map(|s| SpeedFile {
+                    name: s.name.into(),
+                    rpm: s.rpm,
+                    q_free: s.q_free,
+                    watts: s.watts,
+                    curve: s.curve.to_vec(),
+                })
+                .collect(),
+            about: self.about.into(),
+            price: price_file(self.price),
+            source: self.source.into(),
+        }
+    }
+
+    /// A fan in place of a built-in one stays where it was (in the room
+    /// or in the duct), of its size, and keeps every speed a valve may
+    /// name.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.in_room != old.in_room || (self.dn - old.dn).abs() > 1e-6 {
+            return Err("the size or the place (inRoom) differs from the built-in fan".into());
+        }
+        for s in old.speeds {
+            if !self.speeds.iter().any(|x| x.name == s.name) {
+                return Err(format!(
+                    "the speed {} of the built-in fan is missing: a project may have chosen it",
+                    s.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        Fan {
+            source: old.source,
+            ..*self
+        } == *old
+    }
+}
+
+impl crate::extlib::Device for Accessory {
+    type File = AccessoryFile;
+
+    fn code(&self) -> &str {
+        self.id
+    }
+
+    fn from_file(f: AccessoryFile) -> Result<Self, String> {
+        use crate::extlib::{check_number as num, check_text as text, keep};
+        crate::extlib::check_code(&f.id)?;
+        text("maker", &f.maker, true, 200)?;
+        text("name", &f.name, true, 200)?;
+        text("about", &f.about, false, 1000)?;
+        crate::extlib::check_source(&f.source)?;
+        crate::extlib::check_price(&f.price)?;
+        num("dn", f.dn, 10.0, 2000.0)?;
+        if !f.loss.is_empty() {
+            crate::extlib::check_curve("loss", &f.loss, 100_000.0, 100_000.0)?;
+        }
+        if !f.noise.is_empty() {
+            crate::extlib::check_curve("noise", &f.noise, 100_000.0, 200.0)?;
+        }
+        Ok(Accessory {
+            id: keep(f.id),
+            maker: keep(f.maker),
+            name: keep(f.name),
+            dn: f.dn,
+            loss: crate::extlib::keep_list(f.loss),
+            about: keep(f.about),
+            noise: crate::extlib::keep_list(f.noise),
+            price: price_of(f.price),
+            source: keep(f.source),
+        })
+    }
+
+    fn to_file(&self) -> AccessoryFile {
+        AccessoryFile {
+            id: self.id.into(),
+            maker: self.maker.into(),
+            name: self.name.into(),
+            dn: self.dn,
+            loss: self.loss.to_vec(),
+            about: self.about.into(),
+            noise: self.noise.to_vec(),
+            price: price_file(self.price),
+            source: self.source.into(),
+        }
+    }
+
+    /// One in place of a built-in one keeps its size: the duct drawn to it.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if (self.dn - old.dn).abs() > 1e-6 {
+            return Err("the size (dn) differs from the built-in one".into());
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        Accessory {
+            source: old.source,
+            ..*self
+        } == *old
+    }
+}
+
 pub fn fan(id: &str) -> Option<&'static Fan> {
-    FANS.iter().find(|f| f.id == id)
+    fans().iter().find(|f| f.id == id)
 }
 
 /// The fan a valve is: its product, else a fan in the room where it
@@ -351,7 +600,7 @@ pub fn fan_of(v: &Valve, free_end: bool) -> &'static Fan {
     v.product
         .as_deref()
         .and_then(fan)
-        .unwrap_or(if free_end { &FANS[1] } else { &FANS[0] })
+        .unwrap_or(if free_end { &fans()[1] } else { &fans()[0] })
 }
 
 /// How the check is made.
@@ -951,7 +1200,7 @@ impl Recalc {
 fn valve_for(want: f64, now: Option<&Accessory>) -> &'static Accessory {
     let fits = |a: &&Accessory| a.dn >= want - 1.0;
     let best = |maker: Option<&str>| {
-        VALVES
+        valves()
             .iter()
             .filter(fits)
             .filter(|a| maker.is_none_or(|m| a.maker == m))
@@ -962,14 +1211,14 @@ fn valve_for(want: f64, now: Option<&Accessory>) -> &'static Accessory {
     };
     now.and_then(|n| best(Some(n.maker)))
         .or_else(|| {
-            VALVES
+            valves()
                 .iter()
                 .filter(fits)
                 .filter(|a| !a.loss.is_empty())
                 .min_by(|a, b| a.dn.total_cmp(&b.dn))
         })
         .or_else(|| best(None))
-        .unwrap_or(&VALVES[0])
+        .unwrap_or(&valves()[0])
 }
 
 /// Every fan's ducts recalculated as they are drawn (nothing moved): the
@@ -1113,7 +1362,7 @@ pub fn recalc(model: &Model, ho: &heatloss::Opts, limits: ductsizing::Limits) ->
             if d > 0.0 {
                 let pick = now
                     .and_then(|n| n.sizes().into_iter().find(|a| (a.dn - d).abs() < 1.0))
-                    .or_else(|| OUTLETS.iter().find(|o| (o.dn - d).abs() < 1.0));
+                    .or_else(|| outlets().iter().find(|o| (o.dn - d).abs() < 1.0));
                 match pick {
                     Some(a) if now.is_none_or(|n| n.id != a.id) => {
                         out.products.push((*hid, a.id.to_string()))
@@ -1184,9 +1433,9 @@ impl Accessory {
     /// The sizes the same product comes in (itself among them), smallest
     /// first.
     pub fn sizes(&self) -> Vec<&'static Accessory> {
-        let mut v: Vec<_> = VALVES
+        let mut v: Vec<_> = valves()
             .iter()
-            .chain(OUTLETS)
+            .chain(outlets())
             .filter(|a| a.maker == self.maker && a.name == self.name)
             .collect();
         v.sort_by(|a, b| a.dn.total_cmp(&b.dn));
@@ -1488,7 +1737,7 @@ Accessory {
 }];
 
 pub fn valve(id: &str) -> Option<&'static Accessory> {
-    VALVES.iter().chain(OUTLETS).find(|a| a.id == id)
+    valves().iter().chain(outlets()).find(|a| a.id == id)
 }
 
 /// One line of the bill.
@@ -2021,7 +2270,7 @@ pub fn propose(
     speed: Option<&str>,
 ) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
     use creabim_core::Element;
-    let fan = fan(fan_id).unwrap_or(&FANS[0]);
+    let fan = fan(fan_id).unwrap_or(&fans()[0]);
     let mut add = vec![];
     let mut warn = vec![];
     let mut tags = vec![];
@@ -2105,7 +2354,7 @@ pub fn propose(
         fv.preset = speed.filter(|s| !s.is_empty()).map(str::to_string);
         if !fan.in_room {
             let mut valve = Valve::new(up, 0.0, "vyustO");
-            valve.product = Some(VALVES[0].id.into());
+            valve.product = Some(valves()[0].id.into());
             add.push(Element::new(
                 format!("{tag} – odvodný ventil"),
                 ElementKind::Valve(valve),
@@ -2116,7 +2365,7 @@ pub fn propose(
             ElementKind::Valve(fv),
         ));
         let mut hood = Valve::new(out, 1.0, "vyfukVzt");
-        hood.product = Some(OUTLETS[0].id.into());
+        hood.product = Some(outlets()[0].id.into());
         add.push(Element::new(
             format!("{tag} – strešná hlavica"),
             ElementKind::Valve(hood),
@@ -2218,7 +2467,7 @@ pub fn propose_central(
     speed: Option<&str>,
 ) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
     use creabim_core::Element;
-    let fan = fan(fan_id).unwrap_or(&FANS[0]);
+    let fan = fan(fan_id).unwrap_or(&fans()[0]);
     let mut warn = vec![];
     let pts = room_points(model, ho, rooms, &mut warn);
     let numbers: Vec<String> = pts.iter().map(|p| p.number.clone()).collect();
@@ -2300,11 +2549,11 @@ pub fn propose_central(
     let mut widths: Vec<(f64, f64)> = vec![];
     for p in &pts {
         let want = ductsizing::round_for(p.need, branch_v).max(100.0);
-        let valve = VALVES
+        let valve = valves()
             .iter()
             .filter(|v| v.dn >= want - 1.0 && !v.loss.is_empty())
             .min_by(|a, b| a.dn.total_cmp(&b.dn))
-            .unwrap_or(&VALVES[0]);
+            .unwrap_or(&valves()[0]);
         let d = valve.dn;
         widths.push((p.at.dot(along), d));
         let up = duct(&mut add, "VZO", d, at3(p.at, p.h), at3(p.at, z_run));
@@ -2374,7 +2623,7 @@ pub fn propose_central(
         ElementKind::Valve(fv),
     ));
     let mut hood = Valve::new(outlet, 1.0, "vyfukVzt");
-    hood.product = OUTLETS
+    hood.product = outlets()
         .iter()
         .find(|o| (o.dn - d_fan).abs() < 1.0)
         .map(|o| o.id.to_string());
@@ -2458,7 +2707,7 @@ pub fn propose_route(
     route: &[DVec2],
 ) -> (Vec<creabim_core::Element>, Vec<ElementId>, Vec<String>) {
     use creabim_core::Element;
-    let fan = fan(fan_id).unwrap_or(&FANS[0]);
+    let fan = fan(fan_id).unwrap_or(&fans()[0]);
     let mut warn = vec![];
     let pts = room_points(model, ho, rooms, &mut warn);
     let numbers: Vec<String> = pts.iter().map(|p| p.number.clone()).collect();
@@ -2655,7 +2904,7 @@ pub fn propose_route(
         ElementKind::Valve(fv),
     ));
     let mut hood = Valve::new(outlet_id, 1.0, "vyfukVzt");
-    hood.product = OUTLETS
+    hood.product = outlets()
         .iter()
         .find(|o| (o.dn - d_fan).abs() < 1.0)
         .map(|o| o.id.to_string());
