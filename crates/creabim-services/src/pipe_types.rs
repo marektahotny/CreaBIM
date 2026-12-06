@@ -200,15 +200,21 @@ pub fn built_in() -> &'static [PipeType] {
 /// change; what a type does not give (null, empty, false) left out, so
 /// the file is smaller and reads back the same. Returns how many.
 pub fn write_pattern(dir: &std::path::Path) -> std::io::Result<usize> {
-    let out = dir.join(extlib::PIPE_TYPES);
-    std::fs::create_dir_all(&out)?;
-    for t in built_in() {
-        let mut v = serde_json::to_value(t).map_err(std::io::Error::other)?;
-        extlib::strip_unset(&mut v);
-        let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
-        std::fs::write(out.join(format!("{}.json", t.id)), text)?;
-    }
-    Ok(built_in().len())
+    extlib::write_files(dir, &pattern_files()?)
+}
+
+/// The built-in types as the library holds them: each its file
+/// (`potrubia/<code>.json`) and its text.
+pub fn pattern_files() -> std::io::Result<Vec<(String, String)>> {
+    built_in()
+        .iter()
+        .map(|t| {
+            let mut v = serde_json::to_value(t).map_err(std::io::Error::other)?;
+            extlib::strip_unset(&mut v);
+            let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
+            Ok((format!("{}/{}.json", extlib::PIPE_TYPES, t.id), text))
+        })
+        .collect()
 }
 
 /// The built-in types with the library's laid over them, and a note for

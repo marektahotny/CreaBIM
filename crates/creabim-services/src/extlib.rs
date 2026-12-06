@@ -104,6 +104,7 @@ pub fn set_dirs(dirs: Vec<PathBuf>) -> bool {
 /// The library folders: those set, else those of the environment variable
 /// `CREABIM_LIBRARY` (a list of paths as the system writes one), else none.
 pub fn dirs() -> &'static [PathBuf] {
+    wait_prepared();
     DIRS.get_or_init(|| {
         std::env::var_os("CREABIM_LIBRARY")
             .map(|v| {
@@ -132,6 +133,10 @@ pub fn record(more: Vec<Note>) {
 pub struct Entry {
     pub from: String,
     pub text: String,
+    /// The code of the built-in item whose file this is, as the program
+    /// wrote it and unchanged since: the same as the built-in item, so not
+    /// read again (the text is empty).
+    pub same: Option<String>,
 }
 
 /// Every file of `category` in `dir`: the packs' first, then the loose
@@ -168,10 +173,23 @@ pub fn read_dir(dir: &Path, category: &str) -> (Vec<Entry>, Vec<Note>) {
         .filter(|p| p.is_file() && has_ext(p, "json"))
         .collect();
     files.sort();
+    let own = own_files(dir);
     for f in files {
         let from = f.display().to_string();
+        if let Some(code) = own.as_ref().and_then(|own| unchanged(own, category, &f)) {
+            entries.push(Entry {
+                from,
+                text: String::new(),
+                same: Some(code),
+            });
+            continue;
+        }
         match read_file(&f) {
-            Ok(text) => entries.push(Entry { from, text }),
+            Ok(text) => entries.push(Entry {
+                from,
+                text,
+                same: None,
+            }),
             Err(why) => notes.push(bad(from, why)),
         }
     }
@@ -256,7 +274,14 @@ fn read_pack(path: &Path, category: &str) -> Result<Vec<Entry>, String> {
         }
         let text =
             String::from_utf8(bytes).map_err(|_| format!("{from}: the file is not UTF-8 text"))?;
-        found.push((parts.join("/"), Entry { from, text }));
+        found.push((
+            parts.join("/"),
+            Entry {
+                from,
+                text,
+                same: None,
+            },
+        ));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(found.into_iter().map(|(_, e)| e).collect())
@@ -303,6 +328,11 @@ pub fn load<T: DeserializeOwned>(
         let (entries, bad) = read_dir(dir, category);
         notes.extend(bad);
         for e in entries {
+            if let Some(code) = &e.same {
+                items.retain(|(x, _)| id(x) != code);
+                notes.push(same_note(category, code, &e.from));
+                continue;
+            }
             match parse::<T>(&e.text) {
                 Err(why) => notes.push(Note {
                     category: category.to_string(),
@@ -428,19 +458,43 @@ pub fn merge_objects(
 /// (`objekty/<name>.json`, one object a file, without indentation: their
 /// shapes are long lists of points), as a pattern. Returns how many.
 pub fn write_object_pattern(dir: &Path) -> std::io::Result<usize> {
-    let out = dir.join(OBJECTS);
-    std::fs::create_dir_all(&out)?;
-    let all = creabim_core::catalogue::built_in_starters();
-    for c in all {
-        let name = c.key.rsplit('/').next().unwrap_or("object");
-        let mut c = c.clone();
-        if c.source.is_empty() {
-            c.source = "CreaBIM (vstavaný objekt)".into();
+    write_files(dir, &object_pattern_files()?)
+}
+
+/// The built-in objects as the library holds them: each its file
+/// (`objekty/<name>.json`) and its text.
+pub fn object_pattern_files() -> std::io::Result<Vec<(String, String)>> {
+    creabim_core::catalogue::built_in_starters()
+        .iter()
+        .map(|c| {
+            let name = c.key.rsplit('/').next().unwrap_or("object");
+            let mut c = c.clone();
+            if c.source.is_empty() {
+                c.source = "CreaBIM (vstavaný objekt)".into();
+            }
+            let text = serde_json::to_string(&c).map_err(std::io::Error::other)?;
+            Ok((format!("{OBJECTS}/{name}.json"), text))
+        })
+        .collect()
+}
+
+/// Write `files` (each its path in the library, with `/`, and its text)
+/// into `dir`. Returns how many.
+pub fn write_files(dir: &Path, files: &[(String, String)]) -> std::io::Result<usize> {
+    for (rel, text) in files {
+        let path = in_dir(dir, rel);
+        if let Some(up) = path.parent() {
+            std::fs::create_dir_all(up)?;
         }
-        let text = serde_json::to_string(&c).map_err(std::io::Error::other)?;
-        std::fs::write(out.join(format!("{name}.json")), text)?;
+        std::fs::write(path, text)?;
     }
-    Ok(all.len())
+    Ok(files.len())
+}
+
+/// The path of `rel` (a path in the library, with `/`) in `dir`.
+fn in_dir(dir: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(dir.to_path_buf(), |p, part| p.join(part))
 }
 
 /// `v` without the members that are not given (null, an empty list,
@@ -540,6 +594,11 @@ pub fn load_devices<T: Device>(category: &str, dirs: &[PathBuf]) -> (Vec<(T, Str
         let (entries, bad) = read_dir(dir, category);
         notes.extend(bad);
         for e in entries {
+            if let Some(code) = &e.same {
+                items.retain(|(x, _)| x.code() != code);
+                notes.push(same_note(category, code, &e.from));
+                continue;
+            }
             let reject = |id: String, why: String| Note {
                 category: category.to_string(),
                 id,
@@ -621,18 +680,27 @@ pub fn write_device_pattern<T: Device>(
     dir: &Path,
     built_in: &[T],
 ) -> std::io::Result<usize> {
-    let out = dir.join(category);
-    std::fs::create_dir_all(&out)?;
-    for t in built_in {
-        let mut v = serde_json::to_value(t.to_file()).map_err(std::io::Error::other)?;
-        strip_unset(&mut v);
-        let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
-        std::fs::write(
-            out.join(format!("{}.json", t.code())),
-            numbers_on_a_line(&text),
-        )?;
-    }
-    Ok(built_in.len())
+    write_files(dir, &device_pattern_files(category, built_in)?)
+}
+
+/// The built-in items of `T` as the library holds them: each its file
+/// (`<category>/<code>.json`) and its text.
+pub fn device_pattern_files<T: Device>(
+    category: &str,
+    built_in: &[T],
+) -> std::io::Result<Vec<(String, String)>> {
+    built_in
+        .iter()
+        .map(|t| {
+            let mut v = serde_json::to_value(t.to_file()).map_err(std::io::Error::other)?;
+            strip_unset(&mut v);
+            let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
+            Ok((
+                format!("{category}/{}.json", t.code()),
+                numbers_on_a_line(&text),
+            ))
+        })
+        .collect()
 }
 
 impl Device for creabim_core::catalogue::radiators::Range {
@@ -862,20 +930,364 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
 /// Write the built-in devices into `dir` as the library holds them, as a
 /// pattern. Returns how many.
 pub fn write_device_patterns(dir: &Path) -> std::io::Result<usize> {
+    write_files(dir, &all_device_pattern_files()?)
+}
+
+/// The built-in devices as the library holds them: each its file and its
+/// text.
+pub fn all_device_pattern_files() -> std::io::Result<Vec<(String, String)>> {
     use crate::{circpump, extractfans as xf};
-    Ok(
-        write_device_pattern(SYSTEMS, dir, creabim_core::mep::SYSTEMS)?
-            + write_device_pattern(
-                RADIATORS,
-                dir,
-                creabim_core::catalogue::radiators::built_in_ranges(),
-            )?
-            + write_device_pattern(VALVES, dir, crate::herzvalves::HERZ_VALVES)?
-            + write_device_pattern(PUMPS, dir, circpump::PUMPS)?
-            + write_device_pattern(FANS, dir, xf::FANS)?
-            + write_device_pattern(AIR_VALVES, dir, xf::VALVES)?
-            + write_device_pattern(AIR_OUTLETS, dir, xf::OUTLETS)?,
-    )
+    let mut out = device_pattern_files(SYSTEMS, creabim_core::mep::SYSTEMS)?;
+    out.extend(device_pattern_files(
+        RADIATORS,
+        creabim_core::catalogue::radiators::built_in_ranges(),
+    )?);
+    out.extend(device_pattern_files(
+        VALVES,
+        crate::herzvalves::HERZ_VALVES,
+    )?);
+    out.extend(device_pattern_files(PUMPS, circpump::PUMPS)?);
+    out.extend(device_pattern_files(FANS, xf::FANS)?);
+    out.extend(device_pattern_files(AIR_VALVES, xf::VALVES)?);
+    out.extend(device_pattern_files(AIR_OUTLETS, xf::OUTLETS)?);
+    Ok(out)
+}
+
+/// Every built-in item as the library holds it (pipe types, objects,
+/// devices): each its file and its text.
+pub fn built_in_files() -> std::io::Result<Vec<(String, String)>> {
+    let mut out = crate::pipe_types::pattern_files()?;
+    out.extend(object_pattern_files()?);
+    out.extend(all_device_pattern_files()?);
+    Ok(out)
+}
+
+/// The program's own library folder and its files as this build wrote
+/// them: each (path in the library) with its check sum and the code of
+/// its item. Set by [`write_built_in`] once the folder is up to date.
+static OWN: Mutex<Option<(PathBuf, OwnFiles)>> = Mutex::new(None);
+
+/// The program's own files: each (path in the library) with its check
+/// sum and its item's code.
+type OwnFiles = std::collections::HashMap<String, (String, String)>;
+
+/// The program's own files in `dir`, if it is its own library folder.
+fn own_files(dir: &Path) -> Option<OwnFiles> {
+    let own = OWN.lock().ok()?;
+    let (d, files) = own.as_ref()?;
+    (d == dir).then(|| files.clone())
+}
+
+/// The code of the built-in item whose file `f` is, where it is just as
+/// this build wrote it.
+fn unchanged(own: &OwnFiles, category: &str, f: &Path) -> Option<String> {
+    let name = f.file_name()?.to_str()?;
+    let (sum, code) = own.get(&format!("{category}/{name}"))?;
+    if std::fs::metadata(f).ok()?.len() > MAX_FILE {
+        return None;
+    }
+    let bytes = std::fs::read(f).ok()?;
+    (check_sum(&bytes) == *sum).then(|| code.clone())
+}
+
+/// The note of a file the same as the built-in item.
+fn same_note(category: &str, code: &str, from: &str) -> Note {
+    Note {
+        category: category.to_string(),
+        id: code.to_string(),
+        from: from.to_string(),
+        outcome: Outcome::Same,
+    }
+}
+
+/// The code of the built-in item written as `rel` (`<category>/<code>.json`;
+/// an object's file is named by the end of its key).
+fn code_of(rel: &str) -> String {
+    let (category, name) = rel.split_once('/').unwrap_or(("", rel));
+    let stem = name.strip_suffix(".json").unwrap_or(name);
+    if category == OBJECTS {
+        if let Some(c) = creabim_core::catalogue::built_in_starters()
+            .iter()
+            .find(|c| c.key.rsplit('/').next() == Some(stem))
+        {
+            return c.key.clone();
+        }
+    }
+    stem.to_string()
+}
+
+/// The file in the library's own folder recording what the program
+/// wrote into it: each file with the check sum of the text written.
+pub const WRITTEN: &str = "vstavane-prvky.tsv";
+
+/// What [`write_built_in`] did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Written {
+    /// Built-in items in the folder now, as the program has them.
+    pub items: usize,
+    /// Files written (new, or the program's own of an earlier version).
+    pub written: usize,
+    /// Files changed by hand (or of the same name, put there by hand):
+    /// left as they are, so they win over the built-in item where they
+    /// are sound.
+    pub kept: usize,
+    /// The program's own files of items no longer built in, removed.
+    pub removed: usize,
+    /// Files that could not be read or written.
+    pub failed: usize,
+}
+
+/// Write every built-in item into the library folder `dir` (George
+/// 2026-12-06: everything the program has is read from the library), so
+/// that each can be seen, copied and changed there and is read from
+/// there as the program starts. A file is written where none is, or
+/// where it is still the program's own of an earlier version (its check
+/// sum as recorded in [`WRITTEN`]): a correction of the program reaches
+/// it. A file changed by hand is never overwritten; it stays, and wins
+/// over the built-in item where it keeps what projects rely on. Each
+/// file is written whole (a temporary file renamed), so nothing reads
+/// half a file.
+///
+/// `stamp` names the program's build: where the record holds the same
+/// and every file it lists is there, nothing is compared (the next
+/// starts of the same program take a look at the files only).
+pub fn write_built_in(dir: &Path, stamp: &str) -> std::io::Result<Written> {
+    let done = match up_to_date(dir, stamp) {
+        Some(own) => Written {
+            items: own.len(),
+            ..Written::default()
+        },
+        None => write_built_in_files(dir, &built_in_files()?, stamp)?,
+    };
+    // the files as written: not read again where unchanged
+    if let Some(own) = up_to_date(dir, stamp) {
+        if let Ok(mut o) = OWN.lock() {
+            *o = Some((dir.to_path_buf(), own));
+        }
+    }
+    Ok(done)
+}
+
+/// The program's own files the record lists (each with its check sum
+/// and its item's code; a file changed by hand without), where the build
+/// `stamp` wrote it and every file it lists is there.
+fn up_to_date(dir: &Path, stamp: &str) -> Option<OwnFiles> {
+    if stamp.is_empty() {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join(WRITTEN)).ok()?;
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let first = lines.next()?;
+    if first.strip_prefix(STAMP)?.trim() != stamp {
+        return None;
+    }
+    let mut own = std::collections::HashMap::new();
+    for l in lines {
+        let mut f = l.split('\t');
+        let rel = f.next()?;
+        let sum = f.next()?;
+        if !own_file(rel) || !in_dir(dir, rel).is_file() {
+            return None;
+        }
+        if let Some(code) = f.next().filter(|c| !c.is_empty()) {
+            own.insert(rel.to_string(), (sum.to_string(), code.to_string()));
+        }
+    }
+    Some(own)
+}
+
+/// The record's line naming the build that wrote it.
+const STAMP: &str = "@program\t";
+
+/// [`write_built_in`] with the built-in files given.
+pub fn write_built_in_files(
+    dir: &Path,
+    files: &[(String, String)],
+    stamp: &str,
+) -> std::io::Result<Written> {
+    let record_path = dir.join(WRITTEN);
+    let before: std::collections::HashMap<String, String> = std::fs::read_to_string(&record_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.starts_with(STAMP))
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(f, h)| {
+            let sum = h.split('\t').next().unwrap_or_default();
+            (f.to_string(), sum.trim().to_string())
+        })
+        .collect();
+    let mut after: Vec<(String, String, bool)> = vec![];
+    let mut done = Written {
+        items: files.len(),
+        ..Written::default()
+    };
+    for (rel, text) in files {
+        let sum = check_sum(text.as_bytes());
+        let path = in_dir(dir, rel);
+        let was = before.get(rel);
+        if was == Some(&sum) && path.is_file() {
+            // as written before: whatever it holds now stays
+            after.push((rel.clone(), sum, true));
+            continue;
+        }
+        let write = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => {
+                done.failed += 1;
+                false
+            }
+            Ok(now) if now == text.as_bytes() => {
+                after.push((rel.clone(), sum.clone(), true));
+                false
+            }
+            // the program's own file of an earlier version
+            Ok(now) if was == Some(&check_sum(&now)) => true,
+            Ok(_) => {
+                done.kept += 1;
+                if let Some(was) = was {
+                    after.push((rel.clone(), was.clone(), false));
+                }
+                false
+            }
+        };
+        if write {
+            match write_whole(&path, text.as_bytes()) {
+                Ok(()) => {
+                    done.written += 1;
+                    after.push((rel.clone(), sum, true));
+                }
+                Err(_) => done.failed += 1,
+            }
+        }
+    }
+    // the program's own files of items it no longer has
+    for (rel, sum) in &before {
+        if files.iter().any(|(f, _)| f == rel) || !own_file(rel) {
+            continue;
+        }
+        let path = in_dir(dir, rel);
+        match std::fs::read(&path) {
+            Ok(now) if check_sum(&now) == *sum => match std::fs::remove_file(&path) {
+                Ok(()) => done.removed += 1,
+                Err(_) => {
+                    done.failed += 1;
+                    after.push((rel.clone(), sum.clone(), false));
+                }
+            },
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    after.sort();
+    let mut text = String::from(
+        "# CreaBIM: vstavané prvky, ktoré program zapísal do knižnice (súbor, kontrolný súčet).\n\
+         # Súbor zmenený rukou program neprepíše. Tento zoznam nemeňte.\n",
+    );
+    // a build that could not write every file looks again next time
+    if done.failed == 0 {
+        text.push_str(&format!("{STAMP}{stamp}\n"));
+    }
+    for (rel, sum, current) in &after {
+        if *current {
+            text.push_str(&format!("{rel}\t{sum}\t{}\n", code_of(rel)));
+        } else {
+            text.push_str(&format!("{rel}\t{sum}\n"));
+        }
+    }
+    let old_text = std::fs::read_to_string(&record_path).unwrap_or_default();
+    if old_text != text {
+        write_whole(&record_path, text.as_bytes())?;
+    }
+    Ok(done)
+}
+
+/// Whether `rel` may name one of the program's own files: a `.json` file
+/// right in the folder of a category, nothing else (the record is a file
+/// anyone could change).
+fn own_file(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    parts.len() == 2
+        && CATEGORIES.contains(&parts[0])
+        && parts[1].ends_with(".json")
+        && !parts[1].starts_with('.')
+        && !parts[1].contains(['\\', ':'])
+}
+
+/// Every category's folder.
+pub const CATEGORIES: [&str; 9] = [
+    PIPE_TYPES,
+    OBJECTS,
+    PUMPS,
+    FANS,
+    AIR_VALVES,
+    AIR_OUTLETS,
+    RADIATORS,
+    VALVES,
+    SYSTEMS,
+];
+
+/// The check sum of a file as [`WRITTEN`] records it (FNV-1a, 64 bits).
+fn check_sum(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Write `bytes` to `path` whole: into a temporary file beside it, then
+/// renamed over it.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(up) = path.parent() {
+        std::fs::create_dir_all(up)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".zapisuje-sa");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+static PREPARING: Mutex<bool> = Mutex::new(false);
+static PREPARED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// While the program writes its built-in items into the library folder
+/// (on a thread of its own as it starts), reading the library waits;
+/// dropping the guard lets it go on, also when the writing failed.
+pub struct Preparing(());
+
+impl Preparing {
+    /// Reading the library waits from now till the guard is dropped.
+    pub fn start() -> Preparing {
+        if let Ok(mut p) = PREPARING.lock() {
+            *p = true;
+        }
+        Preparing(())
+    }
+}
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        if let Ok(mut p) = PREPARING.lock() {
+            *p = false;
+        }
+        PREPARED.notify_all();
+    }
+}
+
+/// Wait while the library folder is being prepared.
+fn wait_prepared() {
+    if let Ok(mut p) = PREPARING.lock() {
+        while *p {
+            match PREPARED.wait(p) {
+                Ok(next) => p = next,
+                Err(_) => return,
+            }
+        }
+    }
 }
 
 /// Pretty JSON with every list of plain numbers on one line (a curve's
@@ -1169,6 +1581,178 @@ mod tests {
             notes.iter().all(|n| n.outcome == Outcome::Same),
             "{notes:?}"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_built_in_items_are_written_once_and_hand_changes_kept() {
+        let d = temp("own");
+        let files = vec![
+            ("potrubia/A.json".to_string(), "a1".to_string()),
+            ("objekty/b.json".to_string(), "b1".to_string()),
+            ("systemy/C.json".to_string(), "c1".to_string()),
+        ];
+        let w = write_built_in_files(&d, &files, "").unwrap();
+        assert_eq!((w.items, w.written, w.kept, w.removed), (3, 3, 0, 0));
+        assert_eq!(
+            std::fs::read_to_string(d.join("objekty/b.json")).unwrap(),
+            "b1"
+        );
+        // nothing to do the next time
+        let w = write_built_in_files(&d, &files, "").unwrap();
+        assert_eq!((w.written, w.kept, w.removed), (0, 0, 0));
+        // changed by hand: kept now and after a correction of the program
+        std::fs::write(d.join("potrubia/A.json"), "a-by-hand").unwrap();
+        let w = write_built_in_files(&d, &files, "").unwrap();
+        assert_eq!(
+            (w.written, w.kept),
+            (0, 0),
+            "as recorded: not even looked at"
+        );
+        let mut next = files.clone();
+        next[0].1 = "a2".into();
+        // a correction of the program reaches an unchanged file
+        next[1].1 = "b2".into();
+        // an item the program no longer has goes with its unchanged file
+        next.remove(2);
+        // a file put in by hand with a built-in item's name stays
+        std::fs::write(d.join("potrubia/D.json"), "mine").unwrap();
+        next.push(("potrubia/D.json".to_string(), "d1".to_string()));
+        let w = write_built_in_files(&d, &next, "").unwrap();
+        assert_eq!((w.written, w.kept, w.removed), (1, 2, 1));
+        assert_eq!(
+            std::fs::read_to_string(d.join("potrubia/A.json")).unwrap(),
+            "a-by-hand"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("objekty/b.json")).unwrap(),
+            "b2"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("potrubia/D.json")).unwrap(),
+            "mine"
+        );
+        assert!(!d.join("systemy/C.json").exists());
+        // deleted: written again (the item is still built in)
+        std::fs::remove_file(d.join("objekty/b.json")).unwrap();
+        let w = write_built_in_files(&d, &next, "").unwrap();
+        assert_eq!(w.written, 1);
+        // a record naming a file elsewhere removes nothing
+        let outside = d.join("outside.json");
+        std::fs::write(&outside, "x").unwrap();
+        let rec = std::fs::read_to_string(d.join(WRITTEN)).unwrap();
+        std::fs::write(
+            d.join(WRITTEN),
+            format!(
+                "{rec}../outside.json\t{}\nobjekty/../outside.json\t{}\n",
+                check_sum(b"x"),
+                check_sum(b"x")
+            ),
+        )
+        .unwrap();
+        write_built_in_files(&d, &next, "").unwrap();
+        assert!(outside.exists());
+        // no temporary file left
+        let left: Vec<_> = std::fs::read_dir(d.join("potrubia"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".zapisuje-sa"))
+            .collect();
+        assert!(left.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_library_written_by_the_program_reads_back_as_built_in() {
+        let d = temp("all");
+        let w = write_built_in(&d, "build-1").unwrap();
+        assert_eq!(w.written, w.items);
+        assert!(w.items > 200, "{w:?}");
+        // the same build the next time: the files only looked at
+        assert_eq!(up_to_date(&d, "build-1").map(|o| o.len()), Some(w.items));
+        assert_eq!(up_to_date(&d, "build-2"), None);
+        assert_eq!(up_to_date(&d, ""), None);
+        let again = write_built_in(&d, "build-1").unwrap();
+        assert_eq!((again.items, again.written), (w.items, 0));
+        std::fs::remove_file(d.join("potrubia/HERZ.json")).unwrap();
+        assert_eq!(up_to_date(&d, "build-1"), None);
+        assert_eq!(write_built_in(&d, "build-1").unwrap().written, 1);
+        // unchanged files are not read again: each the same as built-in
+        let dirs = vec![d.clone()];
+        let (found, notes) = load_devices::<crate::circpump::CircPump>(PUMPS, &dirs);
+        assert!(found.is_empty());
+        assert_eq!(notes.len(), crate::circpump::PUMPS.len());
+        assert!(notes.iter().all(|n| n.outcome == Outcome::Same));
+        let (found, notes) = load(
+            OBJECTS,
+            &dirs,
+            |c: &creabim_core::objects::CatalogueObject| c.check_library(),
+            |c: &creabim_core::objects::CatalogueObject| &c.key,
+        );
+        assert!(found.is_empty());
+        let keys: Vec<&str> = notes.iter().map(|n| n.id.as_str()).collect();
+        for c in creabim_core::catalogue::built_in_starters() {
+            assert!(keys.contains(&c.key.as_str()), "{}", c.key);
+        }
+        // one changed by hand is read
+        let herz = d.join(VALVES).join("HM-REGULUX.json");
+        let text = std::fs::read_to_string(&herz).unwrap();
+        std::fs::write(&herz, format!("{text}\n")).unwrap();
+        let (found, notes) = load_devices::<crate::herzvalves::HerzValve>(VALVES, &dirs);
+        assert_eq!(found.len(), 1);
+        assert_eq!(notes.len(), crate::herzvalves::HERZ_VALVES.len() - 1);
+        // the rest of the checks read every file
+        *OWN.lock().unwrap() = None;
+        std::fs::write(&herz, text).unwrap();
+        let dirs = vec![d.clone()];
+        use crate::pipe_types::{self as pt, PipeType};
+        let (found, notes) = load(PIPE_TYPES, &dirs, PipeType::check, |t: &PipeType| &t.id);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(found.len(), pt::built_in().len());
+        let (merged, notes) = pt::merge(pt::built_in(), found);
+        assert!(merged.is_none());
+        assert!(
+            notes.iter().all(|n| n.outcome == Outcome::Same),
+            "{notes:?}"
+        );
+        let (found, notes) = load(
+            OBJECTS,
+            &dirs,
+            |c: &creabim_core::objects::CatalogueObject| c.check_library(),
+            |c: &creabim_core::objects::CatalogueObject| &c.key,
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        let built_in = creabim_core::catalogue::built_in_starters();
+        assert_eq!(found.len(), built_in.len());
+        let (merged, notes) = merge_objects(built_in, found);
+        assert!(merged.is_none());
+        assert!(
+            notes.iter().all(|n| n.outcome == Outcome::Same),
+            "{notes:?}"
+        );
+        fn same<T: Device>(category: &str, built_in: &[T], dirs: &[PathBuf]) {
+            let (found, notes) = load_devices::<T>(category, dirs);
+            assert!(notes.is_empty(), "{category}: {notes:?}");
+            assert_eq!(found.len(), built_in.len(), "{category}");
+            let (merged, notes) = merge_devices(category, built_in, found);
+            assert!(merged.is_none(), "{category}");
+            assert!(
+                notes.iter().all(|n| n.outcome == Outcome::Same),
+                "{notes:?}"
+            );
+        }
+        use crate::{circpump, extractfans as xf};
+        same(SYSTEMS, creabim_core::mep::SYSTEMS, &dirs);
+        same(
+            RADIATORS,
+            creabim_core::catalogue::radiators::built_in_ranges(),
+            &dirs,
+        );
+        same(VALVES, crate::herzvalves::HERZ_VALVES, &dirs);
+        same(PUMPS, circpump::PUMPS, &dirs);
+        same(FANS, xf::FANS, &dirs);
+        same(AIR_VALVES, xf::VALVES, &dirs);
+        same(AIR_OUTLETS, xf::OUTLETS, &dirs);
         let _ = std::fs::remove_dir_all(&d);
     }
 
