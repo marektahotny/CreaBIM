@@ -178,6 +178,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::RoofOutlet => "roof-outlet",
         Tool::Level => "level",
         Tool::Align => "align-start-vertical",
+        Tool::Trim => "trim-extend",
         Tool::Object => "object",
         Tool::Extrusion => "extrusion",
         Tool::Sweep => "sweep",

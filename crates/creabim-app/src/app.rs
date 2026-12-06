@@ -2569,6 +2569,22 @@ impl CreaBimApp {
             if t {
                 self.pick_tool(ctx, Tool::Tag);
             }
+            // X: Trim/Extend (Revit's TR), Shift+X: Split (its SL)
+            let (x, sx) = ctx.input(|i| {
+                let m = i.modifiers;
+                let x = !m.command && !m.alt && i.key_pressed(egui::Key::X);
+                (x && !m.shift, x && m.shift)
+            });
+            if x || sx {
+                self.pick_tool(ctx, Tool::Trim);
+                self.plan.trim.clear();
+                if sx {
+                    self.plan.trim.mode = crate::trimtool::TrimMode::Split;
+                } else if self.plan.trim.mode == crate::trimtool::TrimMode::Split {
+                    self.plan.trim.mode = crate::trimtool::TrimMode::Corner;
+                }
+                self.status = crate::i18n::tr(self.plan.trim.mode.first_step()).into();
+            }
             if n {
                 self.pick_tool(ctx, Tool::Note);
             }
