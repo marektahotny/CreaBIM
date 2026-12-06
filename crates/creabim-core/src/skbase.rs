@@ -9,7 +9,7 @@
 use crate::assembly::{self, Assembly, AssemblyUse, Layer, LayerFunction, MIN_LAYER};
 use crate::types::{self, ElementType, SlabType, TypeParams, WallType};
 use crate::{Element, ElementId, ElementKind, Hatch, Material, Model, Transaction};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 struct Base {
@@ -26,60 +26,90 @@ struct Base {
     ceilings: Vec<BuildUp>,
 }
 
-#[derive(Deserialize)]
-struct BaseMaterial {
-    id: String,
-    name: String,
-    category: String,
-    lambda: f64,
+/// A material of the base, as the element library's file holds it too
+/// (`materialy/<id>.json`): its design values and where they are from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BaseMaterial {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    /// λ, W/(m·K).
+    pub lambda: f64,
     /// kg/m³; none when the maker's sheet doesn't print it (the system
     /// boards of underfloor heating).
-    #[serde(default)]
-    density: Option<f64>,
-    #[serde(default)]
-    fire: String,
-    color: String,
-    #[serde(default)]
-    maker: String,
-    #[serde(default)]
-    block: String,
-    #[serde(default)]
-    rw: Option<f64>,
-    #[serde(default, rename = "fireRes")]
-    fire_res: String,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<f64>,
+    /// Reaction to fire (STN EN 13501-1).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fire: String,
+    /// `#RRGGBB`.
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub maker: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub block: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rw: Option<f64>,
+    #[serde(default, rename = "fireRes", skip_serializing_if = "String::is_empty")]
+    pub fire_res: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Where its values are from: an item of the element library must
+    /// name it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
-#[derive(Deserialize)]
-struct BuildUp {
-    name: String,
+/// A build-up of the base, as the element library's file holds it too
+/// (`skladby/<id>.json`): its layers by material id, outside first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BuildUp {
+    /// Its code; the base's partitions have none and take one made of
+    /// their name.
     #[serde(default)]
-    boundary: String,
+    pub id: String,
+    /// Projects know it by its name.
+    pub name: String,
+    /// What it is for; the base's files give it by the list it is in.
+    #[serde(default)]
+    pub usage: AssemblyUse,
+    /// `exterier`, `interier` or `teren`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boundary: String,
     /// PilonDesigner's fire resistance: not used, the makers' documents
     /// in `data/sk-fire.json` stand in for it.
-    #[serde(default)]
-    #[allow(dead_code)]
+    #[serde(default, skip_serializing)]
     fire: String,
-    #[serde(default)]
-    rw: Option<f64>,
+    /// Its fire resistance as a maker's document gives it.
+    #[serde(
+        default,
+        rename = "fireResistance",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fire_doc: Option<FireAssembly>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rw: Option<f64>,
     /// A curtain wall: CreaBIM has its own, so it is left out.
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     curtain: Option<serde_json::Value>,
-    layers: Vec<BaseLayer>,
+    pub layers: Vec<BaseLayer>,
+    /// Where it is from: an item of the element library must name it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
-#[derive(Deserialize)]
-struct BaseLayer {
-    material: String,
-    mm: f64,
-    #[serde(default)]
-    core: bool,
+/// A layer of a build-up: its material (by id) and thickness, mm.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BaseLayer {
+    pub material: String,
+    pub mm: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub core: bool,
     /// Above a ventilated gap (roofing, battens).
-    #[serde(default)]
-    vent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vent: bool,
 }
 
 /// Fire data checked against the makers' documents (`data/sk-fire.json`,
@@ -94,12 +124,13 @@ struct FireData {
     materials: std::collections::HashMap<String, FireMaterial>,
 }
 
-#[derive(Deserialize)]
-struct FireAssembly {
-    fire: String,
-    source: String,
-    #[serde(default, rename = "maxHeight")]
-    max_height: Option<u32>,
+/// A build-up's fire resistance and the maker's document giving it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FireAssembly {
+    pub fire: String,
+    pub source: String,
+    #[serde(default, rename = "maxHeight", skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -120,14 +151,13 @@ fn fire_data() -> FireData {
 
 /// A build-up's fire resistance by the makers' documents, with its
 /// source for the description; none when no document gives it.
-fn fire_of(fire: &FireData, name: &str) -> Option<(String, String)> {
-    let f = fire.assemblies.get(name)?;
+fn fire_text(f: &FireAssembly) -> (String, String) {
     let mut d = format!("požiarna odolnosť {} ({}", f.fire, f.source);
     if let Some(h) = f.max_height {
         d.push_str(&format!("; najväčšia výška steny {} mm", group(h)));
     }
     d.push(')');
-    Some((f.fire.clone(), d))
+    (f.fire.clone(), d)
 }
 
 /// 3000 as "3 000".
@@ -207,6 +237,91 @@ fn base() -> Base {
         }
     }
     b
+}
+
+/// The source a built-in material names in the element library.
+pub const MATERIAL_SOURCE: &str =
+    "CreaBIM, vstavaný materiál (λ podľa STN 73 0540-3 a kariet výrobcov, reakcia na oheň podľa STN EN 13501-1)";
+/// The source a built-in build-up names in the element library.
+pub const BUILD_UP_SOURCE: &str = "CreaBIM, vstavaná skladba";
+
+/// The program's own materials, read once.
+pub fn built_in_materials() -> &'static [BaseMaterial] {
+    &built_in().0
+}
+
+/// The program's own build-ups (walls, floors, roofs, ceilings, in that
+/// order, curtain walls left out), each with its use, its code and its
+/// fire resistance by the makers' documents; read once.
+pub fn built_in_build_ups() -> &'static [BuildUp] {
+    &built_in().1
+}
+
+type Lists = (Vec<BaseMaterial>, Vec<BuildUp>);
+
+fn built_in() -> &'static Lists {
+    static BUILT_IN: std::sync::OnceLock<Lists> = std::sync::OnceLock::new();
+    BUILT_IN.get_or_init(|| {
+        let b = base();
+        let fire = fire_data();
+        let mut ups = vec![];
+        for (usage, list) in [
+            (AssemblyUse::Wall, b.walls),
+            (AssemblyUse::Floor, b.floors),
+            (AssemblyUse::Roof, b.roofs),
+            (AssemblyUse::Ceiling, b.ceilings),
+        ] {
+            for mut t in list.into_iter().filter(|t| t.curtain.is_none()) {
+                t.usage = usage;
+                if t.id.is_empty() {
+                    t.id = code_of(&t.name);
+                }
+                t.fire_doc = fire.assemblies.get(&t.name).cloned();
+                t.source = BUILD_UP_SOURCE.into();
+                // PilonDesigner's value, never used: not in the library
+                t.fire.clear();
+                ups.push(t);
+            }
+        }
+        let mut materials = b.materials;
+        for m in &mut materials {
+            m.source = MATERIAL_SOURCE.into();
+        }
+        (materials, ups)
+    })
+}
+
+/// A code made of a build-up's name: ASCII, lower case, hyphens.
+fn code_of(name: &str) -> String {
+    crate::fixture::slug(name)
+}
+
+static LIBRARY: std::sync::OnceLock<fn() -> Option<Lists>> = std::sync::OnceLock::new();
+
+/// Where the element library's materials and build-ups come from (set as
+/// the program starts): the built-in ones with the library's laid over
+/// them, none when the library changes nothing. False when already set.
+pub fn set_library(f: fn() -> Option<Lists>) -> bool {
+    LIBRARY.set(f).is_ok()
+}
+
+/// The materials and build-ups in use: the element library's, else the
+/// program's own. Read once.
+fn in_use() -> &'static Lists {
+    static ALL: std::sync::OnceLock<Option<Lists>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| LIBRARY.get().and_then(|f| f()))
+        .as_ref()
+        .unwrap_or_else(|| built_in())
+}
+
+/// The materials in use (the element library's, else the built-in ones).
+pub fn materials() -> &'static [BaseMaterial] {
+    &in_use().0
+}
+
+/// The build-ups in use (the element library's, else the built-in ones).
+pub fn build_ups() -> &'static [BuildUp] {
+    &in_use().1
 }
 
 /// What CreaBIM adds to the exported base (sk-base.json is rewritten by
@@ -369,14 +484,15 @@ fn kind_of_before(m: &BaseMaterial) -> (&'static str, Hatch) {
 /// them before the ASR legend's hatches, in the new hatch; none when
 /// there is nothing to change. A hatch picked by hand stays.
 pub fn refresh_hatches(model: &Model) -> Option<Transaction> {
-    let b = base();
+    // the program's own: what projects were made with, whatever the library
+    let materials = built_in_materials();
     let mut tx = Transaction::new("Hatches of the legend of materials");
     let mut any = false;
     for e in model.iter() {
         let ElementKind::Material(mat) = &e.kind else {
             continue;
         };
-        let Some(m) = b.materials.iter().find(|m| m.name == e.name) else {
+        let Some(m) = materials.iter().find(|m| m.name == e.name) else {
             continue;
         };
         let (old, new) = (kind_of_before(m).1, kind_of(m).1);
@@ -402,8 +518,7 @@ pub fn refresh_hatches(model: &Model) -> Option<Transaction> {
 /// build-ups of that masonry: the base's "Nadzákladová stena…" and any
 /// whose name has DT in it. None when there is nothing to change.
 pub fn dt_blocks(model: &Model) -> Option<Transaction> {
-    let b = base();
-    let m = b.materials.iter().find(|m| m.id == "dt-300")?;
+    let m = built_in_materials().iter().find(|m| m.id == "dt-300")?;
     let mut swaps: Vec<(Element, Element)> = vec![];
     let dt = model
         .iter()
@@ -530,13 +645,12 @@ fn function(l: &BaseLayer, first: bool, category: &str, screed: bool) -> LayerFu
 
 /// The names of the base's materials.
 pub fn base_material_names() -> Vec<String> {
-    base().materials.iter().map(|m| m.name.clone()).collect()
+    materials().iter().map(|m| m.name.clone()).collect()
 }
 
 /// The base material named `name` as a new element, not yet in a model.
 pub fn base_material(name: &str) -> Option<Element> {
-    let b = base();
-    let m = b.materials.iter().find(|m| m.name == name)?;
+    let m = materials().iter().find(|m| m.name == name)?;
     Some(Element::new(
         m.name.as_str(),
         ElementKind::Material(material(m)),
@@ -545,15 +659,19 @@ pub fn base_material(name: &str) -> Option<Element> {
 
 /// What the base holds: (materials, wall, floor, roof build-ups).
 pub fn counts() -> (usize, usize, usize, usize) {
-    let b = base();
-    let n = |l: &[BuildUp]| l.iter().filter(|t| t.curtain.is_none()).count();
-    (b.materials.len(), n(&b.walls), n(&b.floors), n(&b.roofs))
+    let n = |u: AssemblyUse| build_ups().iter().filter(|t| t.usage == u).count();
+    (
+        materials().len(),
+        n(AssemblyUse::Wall),
+        n(AssemblyUse::Floor),
+        n(AssemblyUse::Roof),
+    )
 }
 
 /// Add the Slovak base the model doesn't have yet (by name): materials,
 /// build-ups of walls, floors and roofs, and a type of each build-up.
 pub fn add_base(model: &Model) -> Transaction {
-    let b = base();
+    let (materials, ups) = (materials(), build_ups());
     let mut tx = Transaction::new("Slovak materials and build-ups");
     let have: Vec<(String, ElementId)> = crate::library::materials(model)
         .into_iter()
@@ -563,7 +681,7 @@ pub fn add_base(model: &Model) -> Transaction {
     // layers are
     let mut by_id: std::collections::HashMap<&str, (ElementId, &'static str, bool)> =
         Default::default();
-    for m in &b.materials {
+    for m in materials {
         let (category, _) = kind_of(m);
         let screed = m.id.starts_with("poter");
         let id = match have.iter().find(|(n, _)| *n == m.name) {
@@ -578,15 +696,14 @@ pub fn add_base(model: &Model) -> Transaction {
         by_id.insert(m.id.as_str(), (id, category, screed));
     }
     let assemblies = assembly::assemblies(model);
-    let fire = fire_data();
     let kinds = types::types(model);
-    for (usage, list) in [
-        (AssemblyUse::Wall, &b.walls),
-        (AssemblyUse::Floor, &b.floors),
-        (AssemblyUse::Roof, &b.roofs),
-        (AssemblyUse::Ceiling, &b.ceilings),
+    for usage in [
+        AssemblyUse::Wall,
+        AssemblyUse::Floor,
+        AssemblyUse::Roof,
+        AssemblyUse::Ceiling,
     ] {
-        for t in list.iter().filter(|t| t.curtain.is_none()) {
+        for t in ups.iter().filter(|t| t.usage == usage) {
             let found = assemblies.iter().find(|(_, n, _)| *n == t.name);
             let (id, total) = match found {
                 Some((id, _, a)) => {
@@ -605,7 +722,7 @@ pub fn add_base(model: &Model) -> Transaction {
                     // unless the designer has stated their own
                     if a.fire_resistance.is_empty() {
                         if let (Some((f, _)), Some(before)) =
-                            (fire_of(&fire, &t.name), model.get(*id))
+                            (t.fire_doc.as_ref().map(fire_text), model.get(*id))
                         {
                             let mut after = before.clone();
                             if let ElementKind::Assembly(x) = &mut after.kind {
@@ -642,7 +759,7 @@ pub fn add_base(model: &Model) -> Transaction {
                         "teren" => d.push("konštrukcia pri teréne".into()),
                         _ => {}
                     }
-                    if let Some((f, text)) = fire_of(&fire, &t.name) {
+                    if let Some((f, text)) = t.fire_doc.as_ref().map(fire_text) {
                         a.fire_resistance = f;
                         d.push(text);
                     }

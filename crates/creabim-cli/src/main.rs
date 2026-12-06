@@ -100,6 +100,7 @@ fn main() -> ExitCode {
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
     creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
+    creabim_core::skbase::set_library(creabim_services::extlib::library_base);
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
