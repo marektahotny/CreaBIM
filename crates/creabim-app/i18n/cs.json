@@ -5291,6 +5291,8 @@
  "Roof overhang": "Přesah střechy",
  "Roof pitch": "Sklon střechy",
  "Roof plan": "Půdorys střechy",
+ "Roof framing drawing": "Výkres krovu",
+ "A blind plan through the roof space in the lines of the krov drawing: the masonry and the roof's edges, with the roof timber or the trusses drawn into it, and no rooms, furniture, floors or pipes.": "Slepý půdorys přes podkroví v čarách výkresu krovu: zdivo a hrany střechy, do kterého se kreslí krov nebo příhradové vazníky; bez místností, nábytku, podlah a rozvodů.",
  "Excavation plan": "Půdorys výkopů",
  "Opened the plan {}: building pits and platforms show only in it and in sections.": "Otevřen půdorys {}: stavební jáma a plošiny se zobrazují pouze v něm a v řezech.",
  "The only plan that draws the earthworks: the building pit and the platforms. Other plans leave them out, sections show them.": "Jediný půdorys, který kreslí výkopy: stavební jámu a plošiny. Ostatní půdorysy je nekreslí, řezy ano.",

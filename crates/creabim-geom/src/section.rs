@@ -1696,6 +1696,13 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             d.items.extend(crate::flashing::roof_plan(full, v.scale));
         }
     }
+    // the roof framing drawing: a blind plan with the krov or the trusses
+    // in the lines of the office's A-05 (George 2026-12-06)
+    if let creabim_core::ViewKind::Plan { .. } = kind {
+        if v.graphics.range.roof_framing && v.callout.is_none() {
+            crate::krovplan::apply(model, full, v, &mut d.items);
+        }
+    }
     // the earthworks, the building pit and the platforms, are drawn in
     // the excavation plan alone (sections keep them); the terrain in the
     // site plan alone (George 2026-12-04: "vsetky vykopy ... do podorysu

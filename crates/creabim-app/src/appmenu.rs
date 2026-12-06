@@ -2508,7 +2508,8 @@ mod tests {
         assert!(takeoff(app.doc.model()));
         // and its excavation plan (George 2026-12-04)
         let added = usize::from(!takeoff(&model))
-            + usize::from(creabim_geom::docset::excavation_view(&model).is_some());
+            + usize::from(creabim_geom::docset::excavation_view(&model).is_some())
+            + creabim_geom::krovplan::view_with_marks(&model).map_or(0, |m| m.len());
         assert_eq!(app.doc.model().len(), model.len() + added);
     }
 }

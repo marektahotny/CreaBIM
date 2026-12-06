@@ -8961,6 +8961,22 @@ pub fn framing_tags(model: &creabim_core::Model, ids: &[ElementId]) -> Vec<Eleme
                 _ => false,
             })
             .collect();
+        // and the roof framing drawing of its level, as it marks them
+        // (George 2026-12-06)
+        for v in model.iter() {
+            if let ElementKind::View(view) = &v.kind {
+                if creabim_geom::krovplan::is_roof_framing(view)
+                    && matches!(view.kind, ViewKind::Plan { level: l, .. } if l == level)
+                {
+                    out.extend(creabim_geom::krovplan::new_member_tags(
+                        model,
+                        v.id,
+                        view,
+                        &[*id],
+                    ));
+                }
+            }
+        }
         let structural = plans
             .iter()
             .any(|v| matches!(&v.kind, ElementKind::View(view) if view.structural));

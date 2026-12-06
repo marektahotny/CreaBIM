@@ -1099,6 +1099,11 @@ pub struct Tag {
     /// position mark.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub underside: bool,
+    /// The height of its host's top in a box (`+2,550`): the crown of a
+    /// wall or a ring beam in the roof framing drawing, where boxed
+    /// heights are the construction's (George's A-05 2026-12-06).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub top: bool,
     /// A room's table of its underfloor heating circuits (George
     /// 2026-11-28): drawn by the heating plan at `offset` from the room's
     /// label point, moved on its own, on a leader once outside the room.
@@ -1132,6 +1137,7 @@ impl Tag {
             material: false,
             placed: false,
             underside: false,
+            top: false,
             ufh: false,
             ufh_loop: None,
             back: false,

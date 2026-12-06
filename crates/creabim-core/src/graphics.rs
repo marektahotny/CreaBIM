@@ -139,6 +139,12 @@ pub struct PlanRange {
     /// platforms; every other plan leaves them out (sections keep them).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub excavation: bool,
+    /// The roof framing drawing (George 2026-12-06, "výkres krovu", ASR):
+    /// a blind plan cut through the roof space, the masonry and the
+    /// roof's edges in the office's lines (its A-05), which the classic
+    /// krov or the trusses are drawn into; nothing else of the storeys.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roof_framing: bool,
 }
 
 /// A height given by a level and an offset from it, so it moves with the
@@ -172,7 +178,7 @@ impl PlanRange {
     /// A plan that stands for its storey: not seen from above (roof or
     /// site plan) and not the excavation plan.
     pub fn is_storey(&self) -> bool {
-        !self.from_above && !self.excavation
+        !self.from_above && !self.excavation && !self.roof_framing
     }
 
     /// Does it reach past its own level (or look from above)?
