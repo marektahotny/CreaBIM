@@ -309,7 +309,7 @@ fn axis_chains(model: &Model, view: ElementId, level: ElementId, k: f64) -> Vec<
         out.push(chain(
             n0,
             n1,
-            axes.iter().map(|(_, p)| p.clone()).collect(),
+            axes.iter().map(|(_, p)| *p).collect(),
             8.0,
         ));
         let mut mids = vec![];
