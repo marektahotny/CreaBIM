@@ -28,6 +28,10 @@ pub(super) struct CatalogueUi {
     thumbs: HashMap<String, egui::TextureHandle>,
     /// The name the selection is saved under.
     save_name: String,
+    /// Objects added to the element library since the program started
+    /// (from a maker's IFC file): shown with the library's own till the
+    /// next start reads them from their files.
+    pub added: Vec<CatalogueObject>,
 }
 
 /// What a click in the window asks for.
@@ -792,6 +796,16 @@ impl CreaBimApp {
         self.catalogue.user.as_deref().unwrap_or(&[])
     }
 
+    /// Show object `c`, just added to the element library, in the
+    /// catalogue (with the library's own) till the next start reads it.
+    pub(super) fn library_object_added(&mut self, c: CatalogueObject) {
+        self.catalogue.thumbs.remove(&c.key);
+        match self.catalogue.added.iter_mut().find(|a| a.key == c.key) {
+            Some(a) => *a = c,
+            None => self.catalogue.added.push(c),
+        }
+    }
+
     /// Open the catalogue at `category` (all of it with none).
     pub(super) fn open_catalogue_at(&mut self, category: Option<ObjectCategory>) {
         self.catalogue.open = true;
@@ -859,6 +873,12 @@ impl CreaBimApp {
                 .into_iter()
                 .map(|c| (c, None, false))
                 .collect();
+        for a in &self.catalogue.added {
+            match shown.iter_mut().find(|s| s.0.key == a.key) {
+                Some(s) => s.0 = a.clone(),
+                None => shown.push((a.clone(), None, false)),
+            }
+        }
         let user: Vec<CatalogueObject> = self.user_catalogue().to_vec();
         shown.extend(user.into_iter().map(|c| (c, None, true)));
         let model = self.doc.model();
