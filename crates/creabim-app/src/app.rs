@@ -14602,7 +14602,8 @@ impl eframe::App for CreaBimApp {
                 if frame == 16 {
                     raw_input.events.push(egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0.0, v[2]),
+                        // a fourth number scrolls sideways too
+                        delta: egui::vec2(v.get(3).copied().unwrap_or(0.0), v[2]),
                         phase: egui::TouchPhase::Move,
                         modifiers: egui::Modifiers::NONE,
                     });

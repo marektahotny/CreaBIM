@@ -31,7 +31,7 @@ pub fn settings(model: &Model) -> Settings {
 pub fn tables(model: &Model) -> Vec<fireparams::ParamTable> {
     model
         .project_info()
-        .map(|(_, p)| fireparams::effective(&p.fire_params))
+        .map(|(_, p)| statics::project_tables(&p.fire_params))
         .unwrap_or_else(|| fireparams::app_tables().to_vec())
 }
 
@@ -187,7 +187,10 @@ pub fn truss_schedule(model: &Model) -> Schedule {
                     r.map_or("—".into(), |r| comma(r.r.g, 2)),
                     r.map_or("—".into(), |r| o(r.r.q)),
                     r.map_or("—".into(), |r| o(r.r.s)),
-                    "doplní sa z normy".into(),
+                    r.and_then(|r| r.wind).map_or_else(
+                        || "doplní sa z normy".to_string(),
+                        |w| format!("+{} / {}", comma(w.push, 2), comma(w.lift, 2)),
+                    ),
                     r.and_then(|r| r.r.design(&t, "H", snow))
                         .map_or_else(|| "doplní sa z normy".to_string(), |d| comma(d, 2)),
                     if first {
@@ -257,9 +260,14 @@ pub fn plan_items(
                 (
                     r.at - up,
                     format!(
-                        "G {} / S {}",
+                        "G {} / S {}{}",
                         comma(r.down.g, 1),
-                        r.down.s.map_or("—".to_string(), |v| comma(v, 1))
+                        r.down.s.map_or("—".to_string(), |v| comma(v, 1)),
+                        r.wind.map_or(String::new(), |w| format!(
+                            " / W {} {}",
+                            comma(w.push, 1),
+                            comma(w.lift, 1)
+                        ))
                     ),
                 ),
             ] {

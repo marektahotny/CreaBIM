@@ -10932,6 +10932,7 @@
   "the file holds no shape CreaBIM can read": "soubor neobsahuje tvar, který CreaBIM umí přečíst",
   "the object is too detailed: its file would be larger than {} MB": "objekt je příliš podrobný: jeho soubor by měl více než {} MB",
   "{class} is not a class CreaBIM places as an object: the object is kept as IfcFurniture (its library file can name another)": "{class} není třída, kterou CreaBIM vkládá jako objekt: objekt zůstává IfcFurniture (v jeho souboru knihovny lze uvést jinou)",
+  "Wind: most pressing down / lifting, of all cases": "Vítr: nejvíce tlačí dolů / zvedá, ze všech případů",
   "Build-ups of walls, floors, roofs and ceilings": "Skladby stěn, podlah, střech a podhledů",
   "another item is named {name}: projects know it by its name": "jiná položka se jmenuje {name}: projekty ji znají podle názvu",
   "no material has the code {code}": "žádný materiál nemá kód {code}",
