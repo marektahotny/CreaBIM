@@ -125,7 +125,7 @@ impl CreaBimApp {
     /// The project's tables, with the application's under them.
     /// The statics' tables the project has none of yet come from the
     /// template: their rows, every value empty.
-    fn statics_tables(&self) -> Vec<ParamTable> {
+    pub(super) fn statics_tables(&self) -> Vec<ParamTable> {
         let mut tables = self
             .doc
             .model()
@@ -142,7 +142,7 @@ impl CreaBimApp {
 
     /// The parameters window on the statics' tables: those the project
     /// has not got yet come from the template, empty.
-    fn open_statics_params(&mut self) {
+    pub(super) fn open_statics_params(&mut self) {
         let tables = self.statics_tables();
         let shown = tables
             .iter()

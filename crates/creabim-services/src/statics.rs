@@ -79,7 +79,7 @@ pub const T_WIND_ZONES: &str = "wind_zones";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 21] = [
+pub const TABLES: [&str; 22] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -101,6 +101,7 @@ pub const TABLES: [&str; 21] = [
     T_SNOW_ZONES,
     T_WIND_ZONES,
     T_ROOF_LOADS,
+    crate::roofcheck::T_TIMBER_COEF,
 ];
 
 /// The tables to fill from the norms, with their rows' keys and every
@@ -294,6 +295,8 @@ pub fn template() -> Vec<ParamTable> {
                 ("solid", "γM rastlé drevo"),
                 ("glulam", "γM lepené lamelové drevo"),
                 ("connections", "γM spoje"),
+                ("accidental", "γM mimoriadna kombinácia"),
+                ("fire", "γM,fi požiar (STN EN 1995-1-2 + NA)"),
             ],
         ),
         t(
@@ -358,6 +361,7 @@ pub fn template() -> Vec<ParamTable> {
             &["key", "cmin_dur", "delta_c_dev", "text"],
             &[("XC1", ""), ("XC2", ""), ("XC3", ""), ("XC4", "")],
         ),
+        crate::roofcheck::coef_template(),
     ]
 }
 

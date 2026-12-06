@@ -87,6 +87,8 @@ CUSTOM={
  "stacked-copies": '<rect x="2.5" y="2.5" width="13" height="13" rx="1" /><rect x="8.5" y="8.5" width="13" height="13" rx="1" stroke-dasharray="2 1.6" /><path d="m12.5 12.5 5 5M17.5 12.5l-5 5" />',
  "ifc": '<path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /><path d="M16.5 4.5 7.5 9.5" />',
  # the statics' loads and take-down (George 2026-12-03)
+ # the timber roof check: a frame (rafters, collar, post) and a tick
+ "roof-check": '<path d="M2 15 12 6l10 9" /><path d="M5.5 12h13M12 6v6" /><circle cx="18" cy="18" r="5" /><path d="m15.7 18 1.6 1.6 3-3.2" />',
  "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
  "snap-endpoint": '<rect x="6" y="6" width="12" height="12" />',
  "snap-midpoint": '<path d="M12 5.5 19.5 18.5h-15z" />',

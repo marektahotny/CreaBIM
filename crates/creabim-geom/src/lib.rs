@@ -72,6 +72,7 @@ pub mod raster;
 pub mod refs;
 pub mod reports;
 pub mod roofplan;
+pub mod roofreport;
 pub mod roomlegend;
 pub mod rooms;
 pub mod scene;

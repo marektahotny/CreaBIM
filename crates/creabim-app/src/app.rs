@@ -150,6 +150,8 @@ mod recuperationui;
 mod reportsui;
 #[path = "reportui.rs"]
 mod reportui;
+#[path = "roofcheckui.rs"]
+mod roofcheckui;
 #[path = "routecheckui.rs"]
 mod routecheckui;
 #[path = "selectsimilar.rs"]
@@ -537,6 +539,7 @@ pub struct CreaBimApp {
     /// The expansion vessel window, while it is open.
     exp_vessel: Option<creabim_services::expvessel::Settings>,
     statics: Option<staticsui::StaticsState>,
+    roof_check: Option<roofcheckui::RoofCheckState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -805,6 +808,7 @@ impl CreaBimApp {
             radiators: None,
             exp_vessel: None,
             statics: None,
+            roof_check: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -15238,6 +15242,7 @@ impl eframe::App for CreaBimApp {
             radiators_window,
             exp_vessel_window,
             statics_window,
+            roof_check_window,
             cooling_window,
             air_balance_window,
             ducts_window,
@@ -15661,7 +15666,7 @@ mod stem_tests {
     }
 }
 
-fn with_extension(path: &str, ext: &str) -> String {
+pub(crate) fn with_extension(path: &str, ext: &str) -> String {
     let p = std::path::Path::new(path);
     let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
     dir.join(format!("{}.{ext}", stem(path)))

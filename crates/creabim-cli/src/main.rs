@@ -61,6 +61,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+  creabim roof-check <model> <out.pdf> [norm tables .tsv]
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
@@ -383,6 +384,66 @@ fn main() -> ExitCode {
             let r = Report::of_key(which)
                 .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
             std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
+        }),
+        ["roof-check", input, out, rest @ ..] => load(input).and_then(|m| {
+            use creabim_core::results;
+            use creabim_services::{roofcheck, statics};
+            // the norms' tables kept in the application, as the app reads them
+            if let Some(t) = rest.first().and_then(|p| std::fs::read_to_string(p).ok()) {
+                creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            }
+            let mut tables = m
+                .project_info()
+                .map(|(_, p)| creabim_core::fireparams::effective(&p.fire_params))
+                .unwrap_or_else(|| creabim_core::fireparams::app_tables().to_vec());
+            for t in statics::template() {
+                if !tables.iter().any(|x| x.id == t.id) {
+                    tables.push(t);
+                }
+            }
+            let s: roofcheck::Settings = results::settings_of(&m, roofcheck::CALC).unwrap_or_default();
+            let ss: statics::Settings = results::settings_of(&m, "statics").unwrap_or_default();
+            let rc = roofcheck::check(&m, &ss, &s, &tables);
+            for c in &rc.checks {
+                println!(
+                    "{} | {} {} {} | N {:.1} V {:.1} M {:.2} | {} | {}",
+                    c.frame,
+                    c.mark,
+                    c.role,
+                    c.sect,
+                    c.n,
+                    c.v,
+                    c.m,
+                    c.util.map_or("waits".into(), |u| format!("{u:.2}")),
+                    c.combo
+                );
+                for w in &c.waits {
+                    println!("    waits: {w}");
+                }
+            }
+            for r in &rc.reactions {
+                println!("{} | {} | Rz,d {:?} kN", r.frame, r.what, r.rz_d);
+            }
+            if std::env::var_os("CREABIM_ROOF_DEBUG").is_some() {
+                for f in &rc.frames {
+                    println!("{} combos {} supports {:?}", f.name, f.combos.len(), f.supports.iter().map(|s| (s.node, s.holds_x)).collect::<Vec<_>>());
+                    for (i, n) in f.fe.nodes.iter().enumerate() {
+                        println!("  node {i} {:.3} {:.3} {:?}", n.x, n.z, n.fix);
+                    }
+                    for (i, m) in f.fe.members.iter().enumerate() {
+                        println!("  fe {i} {}-{} {:?} owner {}", m.a, m.b, m.hinge, f.members[f.owner[i]].label());
+                    }
+                }
+            }
+            for w in rc.notes.iter().chain(&rc.waits).chain(&rc.left_out) {
+                println!("- {w}");
+            }
+            let name = m
+                .project_info()
+                .map(|(_, p)| p.name.clone())
+                .unwrap_or_default();
+            std::fs::write(out, creabim_geom::roofreport::pdf(&rc, &s, &tables, &name))
+                .map_err(|e| e.to_string())
         }),
         ["fire-check", input, rest @ ..] => load(input).map(|m| {
             slovak_words();

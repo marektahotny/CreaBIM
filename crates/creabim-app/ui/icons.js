@@ -204,6 +204,7 @@ window.ICONS = {
 "lintel": "<rect width=\"20\" height=\"4\" x=\"2\" y=\"5\" rx=\"1\"></rect><path d=\"M5 9v12\" /><path d=\"M19 9v12\" /><path d=\"M2 9l20-4\" />",
 "timber-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 8h8\" /><path d=\"M8 12h8\" /><path d=\"M8 16h5\" /><path d=\"m15 15 3 3\" /><path d=\"m18 15-3 3\" />",
 "steel-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 7h8\" /><path d=\"M12 7v8\" /><path d=\"M8 15h8\" /><path d=\"M8 18h5\" />",
+"roof-check": "<path d=\"M2 15 12 6l10 9\" /><path d=\"M5.5 12h13M12 6v6\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "statics-loads": "<path d=\"M3 13h18\" /><path d=\"M5 13l-2 5h4z\" /><path d=\"M19 13l-2 5h4z\" /><path d=\"M8 3v7\" /><path d=\"m6 8 2 2 2-2\" /><path d=\"M16 3v7\" /><path d=\"m14 8 2 2 2-2\" />",
 "pipe": "<path d=\"M2 8h9a5 5 0 0 1 5 5v9\" /><path d=\"M2 14h7a1 1 0 0 1 1 1v7\" /><path d=\"M2 6v10\" /><path d=\"M8 22h10\" />",
 "pipe-fall": "<path d=\"M2 6l20 4\" /><path d=\"M2 12l20 4\" /><path d=\"M16 20l3 2 3-2\" />",
