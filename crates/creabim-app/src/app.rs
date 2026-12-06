@@ -10734,7 +10734,7 @@ crate::props::row(ui, "File names", |ui| {
                                 .selected_text(now)
                                 .width(ui.available_width())
                                 .show_ui(ui, |ui| {
-                                    for m in creabim_core::kari::CATALOGUE.iter() {
+                                    for m in creabim_core::kari::catalogue().iter() {
                                         let text = format!(
                                             "{}  ({}×{} m, {} kg/ks)",
                                             m.designation(),

@@ -40,6 +40,7 @@ pub mod joins;
 pub mod kari;
 pub mod levels;
 pub mod library;
+pub mod libtable;
 pub mod lock;
 pub mod mapgroup;
 pub mod marks;

@@ -81,6 +81,22 @@ pub const CATALOGUE: [MeshType; 22] = [
     t("KZ 100", 10.0, 100.0, (2.4, 6.0), 12.29, 177.70),
 ];
 
+/// Where the table is from, as the element library names it.
+pub const SOURCE: &str = "WAGNER SERVICECENTRUM s.r.o., typy KARI sietí (BSt 500 M)";
+
+static LIBRARY: crate::libtable::LibTable<MeshType> = crate::libtable::LibTable::new();
+
+/// Give the meshes of the element library (as the program starts).
+pub fn set_library(f: fn() -> Option<Vec<MeshType>>) {
+    LIBRARY.set_library(f);
+}
+
+/// The meshes offered: the table, with the element library's laid over
+/// it (a corrected mesh in its place, new ones after).
+pub fn catalogue() -> &'static [MeshType] {
+    LIBRARY.get(|| &CATALOGUE)
+}
+
 /// The mesh George lays by default: KY 50, 8/150 × 8/150.
 pub const DEFAULT_MESH: &str = "KY 50";
 /// The lap by default, m (see the module's sources).
@@ -117,7 +133,7 @@ impl Default for SlabMesh {
 /// The mesh of the table called `code`.
 pub fn mesh(code: &str) -> Option<&'static MeshType> {
     let key = |s: &str| s.replace(' ', "").to_uppercase();
-    CATALOGUE.iter().find(|m| key(m.code) == key(code))
+    catalogue().iter().find(|m| key(m.code) == key(code))
 }
 
 fn num(v: f64) -> String {

@@ -105,7 +105,7 @@ impl CreaBimApp {
                 {
                     pick = Some(None);
                 }
-                for p in &velox::BOARDS {
+                for p in velox::boards() {
                     let fits = core.is_none_or(|c| p.fits(c));
                     let text = tr("{name} – wall {a}–{b} mm, R = {r} m²K/W")
                         .replace("{name}", &name(p))

@@ -1313,7 +1313,7 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
     use creabim_core::catalogue::radiators as rad;
     let hr_built = crate::recuperation::built_in_catalogue();
     let hr = crate::recuperation::catalogue();
-    vec![
+    let mut out = vec![
         (
             MATERIALS,
             "Materials",
@@ -1399,7 +1399,11 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             hr_built.items.len(),
             hr.items.len(),
         ),
-    ]
+    ];
+    // The building's tables right after its materials and build-ups.
+    let tables = crate::libtables::counts();
+    out.splice(2..2, tables);
+    out
 }
 
 /// Write the built-in devices into `dir` as the library holds them, as a
@@ -1449,6 +1453,7 @@ pub fn all_device_pattern_files() -> std::io::Result<Vec<(String, String)>> {
         BUILD_UPS,
         creabim_core::skbase::built_in_build_ups(),
     )?);
+    out.extend(crate::libtables::pattern_files()?);
     Ok(out)
 }
 
@@ -1713,7 +1718,7 @@ fn own_file(rel: &str) -> bool {
 }
 
 /// Every category's folder.
-pub const CATEGORIES: [&str; 17] = [
+pub const CATEGORIES: [&str; 22] = [
     PIPE_TYPES,
     OBJECTS,
     PUMPS,
@@ -1731,6 +1736,11 @@ pub const CATEGORIES: [&str; 17] = [
     MANIFOLDS,
     MATERIALS,
     BUILD_UPS,
+    crate::libtables::CHIMNEYS,
+    crate::libtables::LINTELS,
+    crate::libtables::VELOX,
+    crate::libtables::KARI,
+    crate::libtables::STEEL,
 ];
 
 /// The check sum of a file as [`WRITTEN`] records it (FNV-1a, 64 bits).
