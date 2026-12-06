@@ -287,6 +287,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::SteelList => "steel-list",
         ScheduleCategory::KariList => "steel-list",
         ScheduleCategory::LoadList => "statics-loads",
+        ScheduleCategory::TrussReactions => "roof-truss",
         ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
@@ -861,6 +862,20 @@ impl CreaBimApp {
                     .hint("Draw in the open plan which part of each slab and roof goes to which wall or beam (or hide it)"),
                 Item::new("new.schedule:37", "List of loads").icon("table-2"),
             ],
+            "tab:trusses" => {
+                use creabim_core::framing::Role;
+                let i = Role::ALL.iter().position(|x| *x == Role::Truss).unwrap_or(0);
+                vec![
+                    Item::new("statics:trusses", "Lay out trusses and their reactions…")
+                        .icon("roof-truss")
+                        .hint("Lay the trusses out on a roof at a spacing (girder and jack trusses at a hip end) and see each one's support reactions"),
+                    Item::new(format!("framing.role:{i}"), "Draw a roof truss")
+                        .icon("beam")
+                        .hint("Click the truss's start and end in plan: its bottom chord bears on the walls under the roof, its top chords follow the roof"),
+                    Item::Separator,
+                    Item::new("new.schedule:39", "Roof truss reactions").icon("table-2"),
+                ]
+            }
             "tab:timber" | "tab:steel" => {
                 use creabim_core::framing::Role;
                 let roles: &[Role] = if key == "tab:timber" {

@@ -392,6 +392,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::LoadList {
         return crate::statics::load_schedule(model);
     }
+    if category == ScheduleCategory::TrussReactions {
+        return crate::statics::truss_schedule(model);
+    }
     if category == ScheduleCategory::FireZones {
         return crate::firezones::schedule(model);
     }
@@ -821,6 +824,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::SteelList
         | ScheduleCategory::KariList
         | ScheduleCategory::LoadList
+        | ScheduleCategory::TrussReactions
         | ScheduleCategory::FloorBuildUps
         | ScheduleCategory::VentilationHrv
         | ScheduleCategory::HeaterList

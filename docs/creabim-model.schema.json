@@ -1400,7 +1400,8 @@
         "kari_list",
         "floor_build_ups",
         "load_list",
-        "heating_scheme"
+        "heating_scheme",
+        "truss_reactions"
       ]
     },
     "Callout": {

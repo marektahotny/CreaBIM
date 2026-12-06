@@ -6,6 +6,8 @@
 
 use super::CreaBimApp;
 use creabim_core::catalogue::heat::{self, HeatKind};
+use creabim_core::results::{CalcValue, ResultSet, Unit};
+use creabim_core::{ElementId, ElementKind, Model};
 use creabim_services::hpsizing::{self, HpInput, Mass};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 
@@ -25,6 +27,122 @@ impl Default for HeatSource {
             input: HpInput::default(),
         }
     }
+}
+
+/// The calculation the window's settings are kept under in the project
+/// (George 2026-12-06: opened again, the window shows what the project
+/// has, not the defaults).
+pub(super) const CALC: &str = "heatsource";
+
+/// What the project keeps of the window: the kind by its id, so a kind
+/// renamed or gone does not spoil the rest.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    kind: String,
+    size: u32,
+    input: HpInput,
+}
+
+impl Kept {
+    fn of(c: &HeatSource) -> Self {
+        Self {
+            kind: c.kind.id().to_string(),
+            size: c.size,
+            input: c.input,
+        }
+    }
+}
+
+/// The heat source placed in the model: its object, kind and size. The
+/// indoor unit (or the boiler) names the kind, its outdoor unit the size;
+/// an outdoor unit alone, then a cylinder alone, stand in for it.
+pub(super) fn placed_source(model: &Model) -> Option<(ElementId, HeatKind, u32)> {
+    let placed: Vec<(ElementId, HeatKind, u32)> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Object(_)))
+        .filter_map(|e| {
+            let key = creabim_core::objects::type_of(model, e)?
+                .catalogue
+                .clone()?;
+            let (k, size) = heat::of_key(&key)?;
+            Some((e.id, k, size))
+        })
+        .collect();
+    let first = |f: &dyn Fn(HeatKind) -> bool| placed.iter().copied().find(|p| f(p.1));
+    let outdoor = first(&heat::is_hp_outdoor);
+    let main = first(&|k| {
+        (k.is_heat_pump() && !heat::is_hp_outdoor(k))
+            || matches!(k, HeatKind::Boiler | HeatKind::BoilerCombi)
+    });
+    match (main, outdoor) {
+        (Some((id, k, _)), Some((_, o, size)))
+            if k.is_heat_pump() && k.is_midea() == o.is_midea() =>
+        {
+            Some((id, k, k.size(size)))
+        }
+        (Some(m), _) => Some(m),
+        (None, Some(o)) => Some(o),
+        (None, None) => first(&|k| k == HeatKind::Cylinder),
+    }
+}
+
+/// What the window found, to keep in the project: its settings, and the
+/// sizing's results on the placed heat source and for the building.
+fn found(model: &Model, c: &HeatSource) -> ResultSet {
+    type V = CalcValue;
+    let mut s = ResultSet::new(CALC, "Zdroj tepla", "STN EN 15450").with_settings(&Kept::of(c));
+    let i = &c.input;
+    let mut v = vec![
+        V::text("source", "Zdroj tepla", heat::describe(c.kind, c.size).name),
+        V::num(
+            "heat_load",
+            "Výpočtový tepelný príkon ΦHL",
+            i.heat_load,
+            Unit::KW,
+        ),
+    ];
+    if c.kind.is_heat_pump() {
+        let r = hpsizing::size(i, &heat::curve_of(curve_kind(c.kind), c.size, i.t_flow));
+        v.extend([
+            V::num("size", "Rozmer", c.size as f64, Unit::KW),
+            V::num("te", "Vonkajšia výpočtová teplota θe", i.te, Unit::C),
+            V::num(
+                "t_flow",
+                "Teplota prívodu vykurovacej vody",
+                i.t_flow,
+                Unit::C,
+            ),
+            V::num("q_te", "Výkon pri θe", r.q_te, Unit::KW),
+            V::num("need_te", "Potreba pri θe", r.need_te, Unit::KW),
+        ]);
+        if let Some(tb) = r.t_biv {
+            v.push(V::num("t_biv", "Bod bivalencie", tb, Unit::C));
+        }
+        v.extend([
+            V::num("backup", "Elektrický dohrev", r.backup, Unit::KW),
+            V::text(
+                "cylinder",
+                "Zásobník TV",
+                format!("{} l", crate::i18n::num(hpsizing::cylinder(i), 0)),
+            ),
+            V::num(
+                "phi_dhw",
+                "Výkon na ohrev TV Φ_DHW",
+                hpsizing::dhw_kw(i),
+                Unit::KW,
+            ),
+            V::num("f_hl", "f_HL", i.f_hl, Unit::None),
+        ]);
+    } else if c.kind == HeatKind::Cylinder {
+        v.push(V::text("cylinder", "Zásobník TV", format!("{} l", c.size)));
+    } else {
+        v.push(V::num("size", "Menovitý výkon", c.size as f64, Unit::KW));
+    }
+    if let Some((id, _, _)) = placed_source(model) {
+        s.put(id, v.clone());
+    }
+    s.put_system("", v);
+    s
 }
 
 /// The project's parameter tables with the app's (STN EN 15450 tables 4
@@ -235,13 +353,43 @@ impl CreaBimApp {
             return false;
         }
         if self.heat_source.is_none() {
-            // its power from the heat loss of the model, not a fixed one
-            let mut c = HeatSource::default();
-            if let Some(i) = self.hp_input_from_model() {
-                c.input = i;
+            let c = self.heat_source_loaded();
+            self.heat_source_opened = Some(c.clone());
+            self.heat_source = Some(c);
+        }
+        true
+    }
+
+    /// The window as the project has it (George 2026-12-06): the heat
+    /// source placed in the model (its kind and size), the settings the
+    /// window last kept in the project, and the heat load and θe of the
+    /// model's heat loss now. With nothing kept, the defaults, the
+    /// cylinder's loss by STN EN 15450 tab. 5 and, with nothing placed,
+    /// the size the bivalence point asks.
+    pub(super) fn heat_source_loaded(&self) -> HeatSource {
+        let model = self.doc.model();
+        let mut c = HeatSource::default();
+        let kept: Option<Kept> = self.saved_settings(CALC);
+        if let Some(k) = &kept {
+            if let Some(kind) = HeatKind::ALL.into_iter().find(|x| x.id() == k.kind) {
+                c.kind = kind;
+                c.size = kind.size(k.size);
             }
-            settle_tank(&mut c);
-            let tables = tables_of(self.doc.model());
+            c.input = k.input;
+        }
+        let placed = placed_source(model);
+        if let Some((_, k, size)) = placed {
+            c.kind = k;
+            c.size = k.size(size);
+        }
+        let from_model = self.hp_input_from_model();
+        if let Some(i) = from_model {
+            c.input.heat_load = i.heat_load;
+            c.input.te = i.te;
+        }
+        settle_tank(&mut c);
+        if kept.is_none() {
+            let tables = tables_of(model);
             // the loss adds to the volume needed, which picks the loss:
             // a few rounds settle it
             for _ in 0..4 {
@@ -249,12 +397,11 @@ impl CreaBimApp {
                     c.input.loss_kwh = l;
                 }
             }
-            if self.hp_input_from_model().is_some() {
+            if placed.is_none() && from_model.is_some() && c.kind.is_heat_pump() {
                 c.size = hpsizing::recommend_of(curve_kind(c.kind), &c.input);
             }
-            self.heat_source = Some(c);
         }
-        true
+        c
     }
 
     /// The heat pump's input from the model's heat loss (STN EN 12831-1,
@@ -346,6 +493,17 @@ impl CreaBimApp {
         let num = crate::i18n::num;
         let mut open = true;
         let mut place = false;
+        let mut write_now = false;
+        // what the project would keep, worked out again only when the
+        // model or the window changed
+        let memo = self
+            .memo
+            .get("heat_source", self.doc.model(), c.clone(), || {
+                let set = found(self.doc.model(), &c);
+                let written = creabim_core::results::is_written(self.doc.model(), &set);
+                (set, written)
+            });
+        let (set, written) = (memo.0.clone(), memo.1);
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Heat source"))
             .id(egui::Id::new("heat.source"))
@@ -354,6 +512,9 @@ impl CreaBimApp {
             .default_size(crate::app::shell::at_least(Vec2::new(480.0, 600.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
+                if super::calcresultsui::write_button(ui, written) {
+                    write_now = true;
+                }
                 egui::ComboBox::from_id_salt("heat.source.kind")
                     .width(ui.available_width() - 8.0)
                     .selected_text(c.kind.name())
@@ -361,7 +522,13 @@ impl CreaBimApp {
                         for k in HeatKind::ALL {
                             if ui.selectable_label(c.kind == k, k.name()).clicked() && c.kind != k {
                                 let was_hp = is_heat_pump(c.kind);
+                                // the new indoor unit's own tank is the
+                                // cylinder; leaving one, the volume needed
+                                if heat::tank_litres(c.kind).is_some() {
+                                    c.input.cyl_l = None;
+                                }
                                 c.kind = k;
+                                settle_tank(&mut c);
                                 c.size = match k {
                                     HeatKind::Cylinder => 200,
                                     HeatKind::Boiler => 20,
@@ -749,6 +916,18 @@ impl CreaBimApp {
                     place = true;
                 }
             });
+        // kept in the project: by the button, when placing, and when the
+        // window closes with something changed since it opened or with
+        // what the project keeps grown out of date (a unit placed since)
+        let changed = self.heat_source_opened.as_ref() != Some(&c)
+            || creabim_core::results::settings_of::<Kept>(self.doc.model(), CALC).is_some();
+        if !written && (write_now || place || (!open && changed)) {
+            self.write_results_said(set);
+            self.memo.forget("heat_source");
+        }
+        if !open {
+            self.heat_source_opened = None;
+        }
         if place {
             // the indoor unit first, then its outdoor one; the windows
             // out of the way meanwhile (crate::app::heatplace)

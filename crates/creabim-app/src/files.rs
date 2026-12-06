@@ -391,15 +391,46 @@ pub fn library_dirs() -> Vec<std::path::PathBuf> {
 /// Check the element library as the program starts (George 2026-12-05:
 /// like the norm tables): its folders are set before any item is used,
 /// and read on a thread of their own, so the window opens no later; a
-/// calculation wanting the types before then waits for them.
+/// calculation wanting the types before then waits for them. First the
+/// program writes every built-in item into its own library folder
+/// (George 2026-12-06: everything is read from the library), never over
+/// a file changed by hand; reading waits for that.
 pub fn start_library() {
+    let own = std::env::var_os("CREABIM_LIBRARY")
+        .is_none()
+        .then(library_home)
+        .flatten();
     creabim_services::extlib::set_dirs(library_dirs());
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
+    let preparing = own
+        .as_ref()
+        .map(|_| creabim_services::extlib::Preparing::start());
     let _ = std::thread::Builder::new()
         .name("library".into())
-        .spawn(|| {
+        .spawn(move || {
+            let t0 = std::time::Instant::now();
+            if let Some(own) = own {
+                let w = creabim_services::extlib::write_built_in(
+                    &own,
+                    concat!(env!("CARGO_PKG_VERSION"), " ", env!("CREABIM_COMMIT")),
+                );
+                drop(preparing);
+                crate::actlog::line(match w {
+                    Ok(w) => format!(
+                        "library: {} built-in items in {}, {} written, {} changed by hand kept, {} removed, {} failed, {:.1} ms",
+                        w.items,
+                        own.display(),
+                        w.written,
+                        w.kept,
+                        w.removed,
+                        w.failed,
+                        t0.elapsed().as_secs_f64() * 1000.0
+                    ),
+                    Err(e) => format!("library: {}: {e}", own.display()),
+                });
+            }
             let t0 = std::time::Instant::now();
             let n = creabim_services::pipe_types::all().len();
             let objects = creabim_core::catalogue::all_starters().len();

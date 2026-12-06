@@ -206,6 +206,7 @@ window.ICONS = {
 "steel-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 7h8\" /><path d=\"M12 7v8\" /><path d=\"M8 15h8\" /><path d=\"M8 18h5\" />",
 "roof-check": "<path d=\"M2 15 12 6l10 9\" /><path d=\"M5.5 12h13M12 6v6\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "statics-loads": "<path d=\"M3 13h18\" /><path d=\"M5 13l-2 5h4z\" /><path d=\"M19 13l-2 5h4z\" /><path d=\"M8 3v7\" /><path d=\"m6 8 2 2 2-2\" /><path d=\"M16 3v7\" /><path d=\"m14 8 2 2 2-2\" />",
+"roof-truss": "<path d=\"M1.5 18h21\" /><path d=\"M1.5 18 12 5.5 22.5 18\" /><path d=\"M6.5 18l2.5-6 3 6 3-6 2.5 6\" />",
 "pipe": "<path d=\"M2 8h9a5 5 0 0 1 5 5v9\" /><path d=\"M2 14h7a1 1 0 0 1 1 1v7\" /><path d=\"M2 6v10\" /><path d=\"M8 22h10\" />",
 "pipe-fall": "<path d=\"M2 6l20 4\" /><path d=\"M2 12l20 4\" /><path d=\"M16 20l3 2 3-2\" />",
 "mountain": "<path d=\"m8 3 4 8 5-5 5 15H2L8 3z\" />",

@@ -2,8 +2,9 @@
 //! the program checked as it started (types of pipe with their fittings
 //! so far, see [`creabim_services::extlib`]): its folders, what each
 //! file gave, which items replace built-in ones and which were left out
-//! and why; a folder to choose (a shared one), and the built-in items
-//! written out as a pattern to copy and change.
+//! and why; a folder to choose (a shared one). The program's own items
+//! are in its own library folder too (written there as it starts, see
+//! [`creabim_services::extlib::write_built_in`]), to copy and change.
 
 use super::CreaBimApp;
 use creabim_services::extlib::{self, Outcome};
@@ -12,7 +13,11 @@ use eframe::egui::{self, Vec2};
 
 /// The window's state, while it is open.
 #[derive(Clone, Debug, Default)]
-pub struct LibraryUi {}
+pub struct LibraryUi {
+    /// Also list the files the same as the built-in items (all of the
+    /// program's own folder, unless changed).
+    show_same: bool,
+}
 
 impl CreaBimApp {
     /// `library:elements` from the Manage tab: open the window.
@@ -34,7 +39,6 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let mut open = true;
         let mut pick = false;
-        let mut pattern = false;
         let mut reveal: Option<std::path::PathBuf> = None;
         // the library was read on its own thread as the program started:
         // asking for the types waits for it, if it is still at it
@@ -78,7 +82,7 @@ impl CreaBimApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(t(
-                        "The program checks the library folders as it starts and reads every item in them: a new item is a new file, not a change of the program. An item with the code of a built-in one replaces it, keeping what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings, a system its kind of calculation); a new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, the program goes on with the built-in items. Changes of the files take effect at the next start.",
+                        "Everything the program has is in the library. As it starts, the program writes each of its built-in items into its own library folder (one file an item, by category) and reads every item from the library folders: a new item is a new file, not a change of the program. A file changed by hand is never overwritten; it replaces the built-in item with its code where it keeps what drawn projects rely on (a pipe type all its sizes, an object what it is and its connections, a pump its duty, a fan or valve its size, a range of radiators every size it makes, a valve its kind, sizes and presettings, a system its kind of calculation). A new code is added; nothing built in is taken away, so drawn projects open and calculate as before. Every item must name the source of its data. A file that is not sound is left out with the reason, and the program goes on with its own item. Changes of the files take effect at the next start.",
                     ))
                     .weak(),
                 );
@@ -113,12 +117,6 @@ impl CreaBimApp {
                             "A folder of your own (a shared one, say) read after the program's own; read from the next start",
                         ))
                         .clicked();
-                    pattern = ui
-                        .button(t("Save the built-in items as a pattern"))
-                        .on_hover_text(t(
-                            "Writes the built-in items into the folder \"vzor\" of the library, which is not read: copy a file from it into the folder of its category (\"potrubia\", \"objekty\", \"cerpadla\", \"ventilatory\", \"ventily-vzt\", \"vyustenia\", \"radiatory\", \"armatury\", \"systemy\"), change it and give it a code (key) of its own",
-                        ))
-                        .clicked();
                 });
                 ui.separator();
                 for (cat, title, built_in, all) in groups {
@@ -145,6 +143,19 @@ impl CreaBimApp {
                     });
                 }
                 ui.add_space(4.0);
+                let mut show_same = self.library.as_ref().is_some_and(|l| l.show_same);
+                if ui
+                    .checkbox(&mut show_same, t("Show the files the same as built-in"))
+                    .changed()
+                {
+                    if let Some(l) = self.library.as_mut() {
+                        l.show_same = show_same;
+                    }
+                }
+                let shown: Vec<&extlib::Note> = notes
+                    .iter()
+                    .filter(|n| show_same || n.outcome != Outcome::Same)
+                    .collect();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -152,6 +163,15 @@ impl CreaBimApp {
                             ui.label(
                                 egui::RichText::new(t(
                                     "The library holds no items: the built-in ones are used.",
+                                ))
+                                .weak(),
+                            );
+                            return;
+                        }
+                        if shown.is_empty() {
+                            ui.label(
+                                egui::RichText::new(t(
+                                    "Every file is the same as the built-in item.",
                                 ))
                                 .weak(),
                             );
@@ -166,7 +186,7 @@ impl CreaBimApp {
                                 ui.label(egui::RichText::new(t("File")).strong());
                                 ui.label(egui::RichText::new(t("Result")).strong());
                                 ui.end_row();
-                                for n in &notes {
+                                for n in &shown {
                                     ui.label(&n.category);
                                     // the file's name, with the item's code
                                     // where a file holds another or several;
@@ -225,29 +245,6 @@ impl CreaBimApp {
                         dir.display()
                     ),
                     Err(e) => e.to_string(),
-                };
-            }
-        }
-        if pattern {
-            let base = crate::files::library_chosen().or_else(crate::files::library_home);
-            if let Some(base) = base {
-                let to = base.join(extlib::PATTERN);
-                let written = pipe_types::write_pattern(&to).and_then(|p| {
-                    Ok((
-                        p,
-                        extlib::write_object_pattern(&to)? + extlib::write_device_patterns(&to)?,
-                    ))
-                });
-                self.status = match written {
-                    Ok((p, o)) => {
-                        let _ = crate::files::open_folder(&to);
-                        format!(
-                            "{} {p} + {o}: {}",
-                            t("Built-in pipe types, objects and devices written as a pattern"),
-                            to.display()
-                        )
-                    }
-                    Err(e) => format!("{}: {e}", to.display()),
                 };
             }
         }

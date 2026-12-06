@@ -11,6 +11,7 @@
 //! needs at its root.
 
 pub mod airbalance;
+pub mod beamcalc;
 pub mod calcresults;
 pub mod circpump;
 pub mod circuits;

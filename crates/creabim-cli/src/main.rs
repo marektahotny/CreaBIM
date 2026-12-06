@@ -60,6 +60,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
+  creabim trusses <model> [layout <spacing m> <out>]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
   creabim roof-check <model> <out.pdf> [norm tables .tsv]
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
@@ -184,6 +185,22 @@ fn main() -> ExitCode {
                 Ok(())
             }),
         ["library-export", dir] => library_export(std::path::Path::new(dir)),
+        ["library-write", dir] => {
+            let dir = std::path::Path::new(dir);
+            creabim_services::extlib::write_built_in(dir, "")
+                .map(|w| {
+                    println!(
+                        "{} built-in items in {}: {} written, {} changed by hand kept, {} removed, {} failed",
+                        w.items,
+                        dir.display(),
+                        w.written,
+                        w.kept,
+                        w.removed,
+                        w.failed
+                    )
+                })
+                .map_err(|e| format!("{}: {e}", dir.display()))
+        }
         ["library-check", dirs @ ..] if !dirs.is_empty() => {
             library_check(dirs.iter().map(std::path::PathBuf::from).collect())
         }
@@ -369,6 +386,37 @@ fn main() -> ExitCode {
             }
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
         }),
+        // the roof trusses laid out on each roof (and saved), and their
+        // reactions as the statics finds them
+        ["trusses", input] => load(input).map(|m| print_trusses(&m)),
+        ["trusses", input, "layout", spacing, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                let s = creabim_core::truss::LayoutSettings {
+                    spacing: spacing.replace(',', ".").parse().map_err(|_| "spacing?")?,
+                    ..Default::default()
+                };
+                let roofs: Vec<_> = doc
+                    .model()
+                    .iter()
+                    .filter(|e| matches!(e.kind, creabim_core::ElementKind::Roof(_)))
+                    .map(|e| e.id)
+                    .collect();
+                for r in roofs {
+                    match creabim_core::truss::place(doc.model(), r, &s) {
+                        Ok((tx, p)) => {
+                            doc.commit(tx).map_err(|e| e.to_string())?;
+                            println!(
+                                "roof: {} common, {} girders, {} jacks, bearing {:.3} m",
+                                p.common, p.girders, p.jacks, p.bearing
+                            );
+                        }
+                        Err(e) => println!("roof: {e}"),
+                    }
+                }
+                print_trusses(doc.model());
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         ["report-docx", input, which, out] => load(input).and_then(|m| {
             use creabim_geom::reports::Report;
             slovak_words();
@@ -738,6 +786,49 @@ fn build_spec(spec: &str, out: Option<&str>) -> Result<(), String> {
 
 fn is_json(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".json")
+}
+
+/// The trusses' reactions, one line a support.
+fn print_trusses(m: &Model) {
+    use creabim_services::statics;
+    let s = creabim_geom::statics::settings(m);
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for tr in &td.trusses {
+        println!(
+            "{} {:?}{} L={:.2} h={:.2} A={:.2} m² own={} ({}) G={:.2} S={} kN",
+            tr.name,
+            tr.kind,
+            if tr.plies > 1 {
+                format!(" {}×", tr.plies)
+            } else {
+                String::new()
+            },
+            tr.length,
+            tr.height,
+            tr.area,
+            o(tr.own),
+            tr.own_source,
+            tr.total.g,
+            o(tr.total.s)
+        );
+        for r in &tr.reactions {
+            println!(
+                "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}",
+                r.t,
+                r.onto_name,
+                r.r.g,
+                o(r.r.s)
+            );
+        }
+        for n in &tr.notes {
+            println!("    ! {n}");
+        }
+    }
+    for w in &td.warnings {
+        println!("! {w}");
+    }
 }
 
 /// Read a project in either format; the history is not needed here.

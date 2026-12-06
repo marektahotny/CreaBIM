@@ -110,6 +110,41 @@ pub fn side_profile_mesh(p: &creabim_core::framing::SideProfile) -> TriMesh {
     m
 }
 
+/// A roof truss's members as laid out by [`creabim_core::truss::geometry`]:
+/// each a board of its section in the truss's plane.
+pub fn truss_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
+    let g = creabim_core::truss::geometry(model, e)?;
+    let mut m = TriMesh::default();
+    for mb in &g.members {
+        let d = mb.b - mb.a;
+        if d.length() < 1e-6 {
+            continue;
+        }
+        let n = d.normalize().perp() * (mb.height / 2.0);
+        let mut poly = vec![mb.a - n, mb.b - n, mb.b + n, mb.a + n];
+        if creabim_core::polygon::signed_area2(&poly) < 0.0 {
+            poly.reverse();
+        }
+        m.append(&slab_mesh(&poly, mb.width / 2.0, mb.width));
+    }
+    // x along the truss, y up, z across
+    let ex = g.dir.extend(0.0);
+    let ey = DVec3::Z;
+    let ez = ex.cross(ey);
+    let turn = |v: [f32; 3]| {
+        let v = DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64);
+        ex * v.x + ey * v.y + ez * v.z
+    };
+    let o = g.origin.extend(0.0);
+    for q in m.positions.iter_mut() {
+        *q = (o + turn(*q)).as_vec3().to_array();
+    }
+    for nn in m.normals.iter_mut() {
+        *nn = turn(*nn).as_vec3().to_array();
+    }
+    (!m.is_empty()).then_some(m)
+}
+
 /// A bolt through collar ties and a rafter: the rod, and a washer and a
 /// nut each side.
 pub fn bolt_mesh(b: &creabim_core::framing::Bolt) -> TriMesh {
@@ -207,6 +242,10 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
         // beam's top (MU37)
         // a timber member with its ends cut as its framing says (George
         // 2026-11-27): its side outline swept across its width
+        // a roof truss: its chords and webs (George 2026-12-06)
+        ElementKind::Beam(_) if creabim_core::truss::is_truss(e) => {
+            (truss_mesh(model, e)?, [0.80, 0.70, 0.52])
+        }
         ElementKind::Beam(b) => match creabim_core::framing::side_profile(model, e) {
             Some(p) => (side_profile_mesh(&p), [0.72, 0.64, 0.52]),
             None => (beam_mesh(model, b), [0.72, 0.64, 0.52]),
