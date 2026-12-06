@@ -1203,7 +1203,7 @@ fn nearest_truss(
             continue;
         }
         let d = v.perp_dot(tr.dir).abs();
-        if d <= TRUSS_REACH && best.map_or(true, |b| d < b.2) {
+        if d <= TRUSS_REACH && best.is_none_or(|b| d < b.2) {
             best = Some((i, t.clamp(0.0, tr.len), d));
         }
     }
@@ -2422,7 +2422,7 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
             v.push(V::text(
                 &format!("r{k}"),
                 &format!("Reakcia {k} ({})", r.onto_name),
-                &format!(
+                format!(
                     "Gk {} | Sk {} kN",
                     f2(r.r.g),
                     r.r.s.map_or("doplní sa z normy".into(), f2)

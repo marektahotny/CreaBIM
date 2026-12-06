@@ -15,6 +15,8 @@
 /// downwards positive): for each support in the order given, each case's
 /// reaction (upwards positive, the load the support carries). None with
 /// fewer than two supports apart.
+// matrix code reads best with its indices
+#[allow(clippy::needless_range_loop)]
 pub fn reactions<const N: usize>(
     x0: f64,
     x1: f64,

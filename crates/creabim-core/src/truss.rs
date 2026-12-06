@@ -771,7 +771,7 @@ fn chord_in(poly: &[DVec2], p: DVec2, d: DVec2) -> Option<(f64, f64)> {
     let mut best: Option<(f64, f64)> = None;
     for w in ts.windows(2) {
         let m = p + d * ((w[0] + w[1]) / 2.0);
-        if crate::polygon::contains(poly, m) && best.map_or(true, |(a, b)| w[1] - w[0] > b - a) {
+        if crate::polygon::contains(poly, m) && best.is_none_or(|(a, b)| w[1] - w[0] > b - a) {
             best = Some((w[0], w[1]));
         }
     }
