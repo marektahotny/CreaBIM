@@ -14,10 +14,10 @@ env:
   CARGO_TERM_COLOR: always
   # App files are built for download only when asked for: a pull request
   # labelled "exe" (Windows) or "exe-mac" (macOS), a run started by hand, or
-  # a push to main. They are published as a draft release (Releases page,
-  # seen by the owner; build-<date>-<version>-<platform>), not as Actions
-  # artifacts: artifacts count towards the 0.5 GB Actions storage of GitHub
-  # Free (charged per GB-hour), release files do not. The cleanup job keeps the two newest
+  # a push to main. They are published as a pre-release (Releases page, tag
+  # build-<date>-<version>-<platform>), not as Actions artifacts: artifacts
+  # count towards the 0.5 GB Actions storage of GitHub Free (charged per
+  # GB-hour), release files do not. The cleanup job keeps the two newest
   # builds of each platform.
   KEEP_EXE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe') }}
   KEEP_MAC: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe-mac') }}
@@ -131,6 +131,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # the release tag needs a commit that does not change workflows
+          fetch-depth: 100
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release -p creabim-app -p creabim-cli
@@ -138,7 +141,7 @@ jobs:
         shell: bash
         # shown as George numbers it: 0.5.1 is 0.5-1, 0.6.0 is 0.6
         run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/; s/^([0-9]+\.[0-9]+)\.([1-9][0-9]*)$/\1-\2/')" >> "$GITHUB_ENV"
-      - name: Publish the app as a draft release
+      - name: Publish the app as a pre-release
         if: env.KEEP_EXE == 'true'
         shell: bash
         env:
@@ -149,8 +152,14 @@ jobs:
           name="creabim-windows-$VERSION"
           7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe
           tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-windows"
+          # GITHUB_TOKEN may not create a tag on a commit that changes
+          # .github/workflows ("Resource not accessible by integration"), so
+          # the tag goes on the newest commit of this build that does not; the
+          # notes name the commit actually built.
+          base=$(git rev-list --no-merges --max-count=100 "$SHA" | while read -r c; do
+            git diff --quiet "$c^" "$c" -- .github/workflows && { echo "$c"; break; }; done)
           url=$(gh release create "$tag" "$name.zip" --repo "$GITHUB_REPOSITORY" \
-            --target "$SHA" --draft \
+            --target "$base" --prerelease --latest=false \
             --title "CreaBIM $VERSION Windows ($(date -u +%Y-%m-%d))" \
             --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Unzip and run creabim-app.exe.")
           echo "Download: $url" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -204,7 +213,7 @@ jobs:
           kill -0 $pid && echo "running after 20 s"
           kill $pid || true
           tail -n 40 ~/Library/Logs/CreaBIM/activity.log || true
-      - name: Publish the app as a draft release
+      - name: Publish the app as a pre-release
         if: env.KEEP_MAC == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -212,17 +221,23 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-macos"
+          # GITHUB_TOKEN may not create a tag on a commit that changes
+          # .github/workflows ("Resource not accessible by integration"), so
+          # the tag goes on the newest commit of this build that does not; the
+          # notes name the commit actually built.
+          base=$(git rev-list --no-merges --max-count=100 "$SHA" | while read -r c; do
+            git diff --quiet "$c^" "$c" -- .github/workflows && { echo "$c"; break; }; done)
           url=$(gh release create "$tag" CreaBIM-*-macos-apple-silicon.dmg CreaBIM-*-macos-apple-silicon.zip \
-            --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft \
+            --repo "$GITHUB_REPOSITORY" --target "$base" --prerelease --latest=false \
             --title "CreaBIM $VERSION macOS Apple Silicon ($(date -u +%Y-%m-%d))" \
             --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.")
           echo "Download: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Actions artifacts count towards the 0.5 GB storage of GitHub Free (charged
   # per GB-hour), so none are kept: app builds still stored as artifacts
-  # (made before builds went to Releases) are moved into a draft release, every
+  # (made before builds went to Releases) are moved into a pre-release, every
   # other artifact older than two hours is deleted (younger ones may belong
-  # to a run still going), and of the build draft releases only the two newest
+  # to a run still going), and of the build pre-releases only the two newest
   # of each platform stay (release files cost no Actions storage).
   artifact-cleanup:
     name: Keep only the two newest builds
@@ -239,7 +254,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Move old app artifacts into draft releases, delete other artifacts
+      - name: Move old app artifacts into pre-releases, delete other artifacts
         run: |
           gh api "repos/$REPO/releases?per_page=100" --jq '.[] | .name' > releases.txt
           : > all.tsv
@@ -263,7 +278,7 @@ jobs:
               if ! grep -qxF "$title" releases.txt; then
                 gh api "repos/$REPO/actions/artifacts/$id/zip" > "$name.zip"
                 gh release create "build-$(date -u -d "$created" +%Y%m%d-%H%M)-$version-$platform" "$name.zip" \
-                  --repo "$REPO" --target "$sha" --draft --title "$title" \
+                  --repo "$REPO" --target "$sha" --prerelease --latest=false --title "$title" \
                   --notes "Build $sha, moved here from the Actions artifact $name. Unzip it." || continue
               fi
             fi
@@ -272,10 +287,8 @@ jobs:
           done < all.tsv
       - name: Keep the two newest builds of each platform
         run: |
-          # draft releases: no git tag is made (a tag on a commit that changes
-          # workflows would need a permission GITHUB_TOKEN cannot have);
-          # tag_name build-<date>-<version>-<platform> sorts by date
-          # (older builds were published as pre-releases with a tag: the tag goes too)
+          # tag_name build-<date>-<version>-<platform> sorts by date; the tag
+          # of a published release is deleted with it
           gh api "repos/$REPO/releases?per_page=100" \
             --jq '.[] | select(.draft or .prerelease) | select(.tag_name | test("^build-[0-9]{8}-[0-9]{4}-")) | [.tag_name, .id, .draft] | @tsv' > builds.tsv
           for platform in windows macos; do
