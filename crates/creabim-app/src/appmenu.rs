@@ -1699,6 +1699,23 @@ impl CreaBimApp {
                                 "As decree 94/2004 Z. z. tells buildings apart (§ 87, § 88, § 94 to § 97): it decides the fire equipment the check asks",
                             ));
                     });
+                    if fs.kind == Kind::School {
+                        crate::props::row_wrapped(ui, "Kind of school", |ui| {
+                            use creabim_core::firesetup::School;
+                            egui::ComboBox::from_id_salt("project.fire_school")
+                                .selected_text(crate::i18n::t(fs.school.label()))
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    for k in School::ALL {
+                                        ui.selectable_value(&mut fs.school, k, crate::i18n::t(k.label()));
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 92 0202, table 6: it decides the level of fire danger and so the portable fire extinguishers",
+                                ));
+                        });
+                    }
                     if fs.kind == Kind::Garage {
                         crate::props::row_wrapped(ui, "Places for vehicles", |ui| {
                             let mut v = fs.garage_places.unwrap_or(0);
