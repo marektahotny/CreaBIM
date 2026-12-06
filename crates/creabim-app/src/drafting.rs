@@ -148,6 +148,20 @@ impl CreaBimApp {
                 "hint": "The annotation style new ones get: text, ends, tag shape and colour",
             }));
         }
+        if tool == Tool::Trim {
+            out.push(seg(crate::trimtool::TrimMode::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    opt(
+                        format!("trim.mode:{i}"),
+                        m.label(),
+                        self.plan.trim.mode == *m,
+                        m.hint(),
+                    )
+                })
+                .collect()));
+        }
         if tool == Tool::Align {
             out.push(seg(crate::aligntool::AlignMode::ALL
                 .iter()
@@ -279,6 +293,13 @@ impl CreaBimApp {
                 } else {
                     self.plan.dim_step_size
                 };
+            }
+            "trim.mode" => {
+                if let Some(m) = index.and_then(|i| crate::trimtool::TrimMode::ALL.get(i)) {
+                    self.plan.trim.mode = *m;
+                    self.plan.trim.clear();
+                    self.status = crate::i18n::tr(m.first_step());
+                }
             }
             "align.mode" => {
                 if let Some(m) = index.and_then(|i| crate::aligntool::AlignMode::ALL.get(i)) {

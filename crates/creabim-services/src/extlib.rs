@@ -500,6 +500,70 @@ pub fn object_pattern_files() -> std::io::Result<Vec<(String, String)>> {
         .collect()
 }
 
+/// What became of an object added to the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Written as a new file.
+    New(PathBuf),
+    /// The file was there with the same object: nothing written.
+    Same(PathBuf),
+    /// The file was there with another object of the code: written over,
+    /// the earlier one kept beside it as `<code>.json.predtym` (not read).
+    Replaced(PathBuf),
+}
+
+/// Add catalogue object `c` (read from a maker's IFC file, say) to the
+/// library folder `dir` as `objekty/<code>.json`, `<code>` its key after
+/// `kniznica/`: checked as the library checks it as it starts, written
+/// whole (never half a file), no larger than the library reads. A file
+/// of the program's own built-in objects is never written over.
+pub fn add_object(dir: &Path, c: &creabim_core::objects::CatalogueObject) -> Result<Added, String> {
+    c.check_library()?;
+    let code = c.key.strip_prefix(OBJECT_PREFIX).ok_or_else(|| {
+        format!("the key of an object added to the library starts {OBJECT_PREFIX}")
+    })?;
+    check_code_len(code, 80)?;
+    if code.is_empty()
+        || !code
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        return Err(format!(
+            "the code {code} is not lower-case letters, digits and hyphens"
+        ));
+    }
+    let rel = format!("{OBJECTS}/{code}.json");
+    if creabim_core::catalogue::built_in_starters()
+        .iter()
+        .any(|b| b.key.rsplit('/').next() == Some(code))
+    {
+        return Err(format!("{rel} is the file of a built-in object"));
+    }
+    let text = serde_json::to_string(c).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(format!(
+            "the object is too detailed: its file would be larger than {} MB",
+            MAX_FILE >> 20
+        ));
+    }
+    let path = in_dir(dir, &rel);
+    let before = std::fs::read(&path).ok();
+    match before {
+        Some(b) if b == text.as_bytes() => Ok(Added::Same(path)),
+        Some(b) => {
+            let mut keep = path.as_os_str().to_owned();
+            keep.push(".predtym");
+            write_whole(Path::new(&keep), &b).map_err(|e| e.to_string())?;
+            write_whole(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(Added::Replaced(path))
+        }
+        None => {
+            write_whole(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(Added::New(path))
+        }
+    }
+}
+
 /// Write `files` (each its path in the library, with `/`, and its text)
 /// into `dir`. Returns how many.
 pub fn write_files(dir: &Path, files: &[(String, String)]) -> std::io::Result<usize> {
@@ -1749,6 +1813,76 @@ mod tests {
         assert!(c.check_library().is_ok());
         c.object.parts[0].mesh.vertices[0].x = 1e6;
         assert!(c.check_library().is_err());
+    }
+
+    /// An object added to the library (from a maker's IFC file) is a file
+    /// of its own: read back as added at the next start, never touched by
+    /// the program's writing of its own items, the earlier one kept when
+    /// it is added again changed, refused where unsound.
+    #[test]
+    fn an_object_added_to_the_library_stays_and_reads_back() {
+        use creabim_core::objects::CatalogueObject;
+        let d = temp("added");
+        write_built_in(&d, "build-1").unwrap();
+        let mut c = creabim_core::catalogue::starter("starter/washbasin").unwrap();
+        c.key = format!("{OBJECT_PREFIX}ifc-maker-a-umyvadlo-60");
+        c.object.catalogue = Some(c.key.clone());
+        c.source = "Maker A; IFC súbor výrobcu maker-a.ifc".into();
+        let path = d.join("objekty").join("ifc-maker-a-umyvadlo-60.json");
+        assert_eq!(add_object(&d, &c), Ok(Added::New(path.clone())));
+        assert_eq!(add_object(&d, &c), Ok(Added::Same(path.clone())));
+        // the program's next build writes its own items, leaves this one
+        let w = write_built_in(&d, "build-2").unwrap();
+        assert_eq!(w.removed, 0, "{w:?}");
+        assert!(path.exists());
+        let (found, notes) = load(
+            OBJECTS,
+            std::slice::from_ref(&d),
+            |c: &CatalogueObject| c.check_library(),
+            |c: &CatalogueObject| &c.key,
+        );
+        assert!(
+            !notes
+                .iter()
+                .any(|n| matches!(n.outcome, Outcome::Rejected(_))),
+            "{notes:?}"
+        );
+        let (merged, notes) = merge_objects(creabim_core::catalogue::built_in_starters(), found);
+        let added: Vec<_> = notes
+            .iter()
+            .filter(|n| n.outcome == Outcome::Added)
+            .collect();
+        assert_eq!(added.len(), 1, "{notes:?}");
+        assert_eq!(added[0].id, c.key);
+        assert!(merged.unwrap().contains(&c));
+        // added again changed: the earlier file kept beside it, not read
+        let mut wider = c.clone();
+        wider.name = "Umývadlo 60 (nové)".into();
+        assert_eq!(add_object(&d, &wider), Ok(Added::Replaced(path.clone())));
+        assert!(d
+            .join("objekty")
+            .join("ifc-maker-a-umyvadlo-60.json.predtym")
+            .exists());
+        let (found, _) = load(
+            OBJECTS,
+            std::slice::from_ref(&d),
+            |c: &CatalogueObject| c.check_library(),
+            |c: &CatalogueObject| &c.key,
+        );
+        assert_eq!(found.iter().filter(|f| f.0.key == c.key).count(), 1);
+        // refused: no source, a built-in object's file, a key of its own
+        let mut bare = c.clone();
+        bare.source.clear();
+        assert!(add_object(&d, &bare).is_err());
+        let mut built = c.clone();
+        built.key = format!("{OBJECT_PREFIX}washbasin");
+        assert!(add_object(&d, &built).is_err());
+        let mut odd = c.clone();
+        odd.key = "kniznica/../x".into();
+        assert!(add_object(&d, &odd).is_err());
+        odd.key = "starter/washbasin".into();
+        assert!(add_object(&d, &odd).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The objects written as a pattern read back as the built-in ones.

@@ -275,6 +275,7 @@ window.ICONS = {
 "sel-sub": "<rect x=\"3\" y=\"3\" width=\"11\" height=\"11\" /><rect x=\"10\" y=\"10\" width=\"11\" height=\"11\" /><path d=\"M12.5 16h6\" />",
 "sel-invert": "<rect x=\"3\" y=\"3\" width=\"11\" height=\"11\" /><rect x=\"10\" y=\"10\" width=\"11\" height=\"11\" /><path d=\"M10 10h4v4h-4z\" />",
 "sel-intersect": "<rect x=\"3\" y=\"3\" width=\"11\" height=\"11\" stroke-dasharray=\"2 2\" /><rect x=\"10\" y=\"10\" width=\"11\" height=\"11\" stroke-dasharray=\"2 2\" /><path d=\"M10 10h4v4h-4z\" />",
+"trim-extend": "<path d=\"M3 17h10\" /><path d=\"M13 3v18\" stroke-dasharray=\"2 2\" /><path d=\"M17 7v10\" /><path d=\"M3 7h6\" /><path d=\"m7 5 2 2-2 2\" /><path d=\"m19 15-2 2-2-2\" />",
 "split": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"1\" /><path d=\"M14 2 10 22\" />",
 "field": "<path d=\"M9 3H7v6l-2 3 2 3v6h2M15 3h2v6l2 3-2 3v6h-2\" />",
 "text-tool": "<path d=\"M4 7V4h16v3M9 20h6M12 4v16\" />",

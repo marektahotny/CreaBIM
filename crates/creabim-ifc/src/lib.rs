@@ -19,4 +19,7 @@ mod tess;
 
 pub use export::{export_ifc4, ExportOptions, IfcBody};
 pub use ifcx::{export_ifcx, import_ifcx};
-pub use import::{import_ifc, import_ifc_materials, ImportError, ImportResult};
+pub use import::{
+    import_ifc, import_ifc_materials, import_library_objects, ImportError, ImportResult,
+    LibraryObjects, IFC_CODE_PREFIX,
+};
