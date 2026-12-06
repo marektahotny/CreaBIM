@@ -306,6 +306,52 @@ pub fn split(model: &Model, e: &Element, p: DVec2) -> Result<Transaction, String
     }
 }
 
+/// The pipes joined end to end with pipe `id` (the run, its branches
+/// and risers, across storeys), of its own system: Revit's Tab on a
+/// pipe run (George 2026-12-06).
+pub fn connected_run(model: &Model, id: ElementId) -> Vec<ElementId> {
+    let world = |p: &creabim_core::mep::Pipe| {
+        let up = model.level(p.level).map_or(0.0, |l| l.elevation);
+        [p.start + glam::DVec3::Z * up, p.end + glam::DVec3::Z * up]
+    };
+    let Some(ElementKind::Pipe(first)) = model.get(id).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let pipes: Vec<(ElementId, [glam::DVec3; 2])> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.system == first.system => Some((e.id, world(p))),
+            _ => None,
+        })
+        .collect();
+    let mut seen = vec![id];
+    let mut i = 0;
+    while i < seen.len() {
+        let Some(ends) = pipes.iter().find(|p| p.0 == seen[i]).map(|p| p.1) else {
+            i += 1;
+            continue;
+        };
+        for (other, o) in &pipes {
+            if seen.contains(other) {
+                continue;
+            }
+            // end to end, or an end on the other's middle (a tee not
+            // split there)
+            let on = |p: glam::DVec3, s: [glam::DVec3; 2]| {
+                let d = s[1] - s[0];
+                let t = ((p - s[0]).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                (s[0] + d * t).distance(p) < 0.003
+            };
+            let meets = ends.iter().any(|a| on(*a, *o)) || o.iter().any(|b| on(*b, ends));
+            if meets {
+                seen.push(*other);
+            }
+        }
+        i += 1;
+    }
+    seen
+}
+
 /// What a click does: the transaction to commit, if any, and the status.
 pub fn click(
     model: &Model,
@@ -545,5 +591,62 @@ mod tests {
             "{:?}",
             p.end
         );
+    }
+
+    #[test]
+    fn the_connected_run_is_its_systems_pipes_end_to_end() {
+        let (mut doc, level) = setup();
+        let a = pipe(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 7.0, 0.3),
+            DVec3::new(2.0, 7.0, 0.3),
+        );
+        let b = pipe(
+            &mut doc,
+            level,
+            DVec3::new(2.0, 7.0, 0.3),
+            DVec3::new(2.0, 7.0, 1.2),
+        );
+        let c = pipe(
+            &mut doc,
+            level,
+            DVec3::new(2.0, 7.0, 1.2),
+            DVec3::new(2.0, 9.0, 1.2),
+        );
+        // a branch teed into a's middle
+        let e = pipe(
+            &mut doc,
+            level,
+            DVec3::new(1.0, 7.0, 0.3),
+            DVec3::new(1.0, 6.0, 0.3),
+        );
+        // apart, and level with a but not touching it
+        let d = pipe(
+            &mut doc,
+            level,
+            DVec3::new(0.0, 7.5, 0.3),
+            DVec3::new(2.0, 7.5, 0.3),
+        );
+        let run = connected_run(doc.model(), a.id);
+        assert_eq!(run.len(), 4);
+        assert!(run.contains(&e.id));
+        assert!(run.contains(&b.id) && run.contains(&c.id) && !run.contains(&d.id));
+    }
+
+    #[test]
+    fn new_pipes_slope_off_down_or_up_as_set() {
+        use crate::pipesui::SlopeDir;
+        let mut d = PipeDraft::for_system(creabim_core::mep::system("SV").unwrap());
+        assert_eq!(d.slope_dir, SlopeDir::Off);
+        d.slope_pct = 0.5;
+        let flat = d.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(4.0, 0.0));
+        assert_eq!(flat.start.z, flat.end.z);
+        d.slope_dir = SlopeDir::Up;
+        let up = d.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(4.0, 0.0));
+        assert!((up.end.z - up.start.z - 0.02).abs() < 1e-9);
+        d.slope_dir = SlopeDir::Down;
+        let down = d.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(4.0, 0.0));
+        assert!((down.start.z - down.end.z - 0.02).abs() < 1e-9);
     }
 }

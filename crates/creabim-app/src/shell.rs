@@ -1074,6 +1074,16 @@ impl CreaBimApp {
                         );
                         items.push(Item::Separator);
                     }
+                    // a pipe's whole run, as Revit's Tab on a pipe
+                    if self.selection.active.is_some_and(|id| {
+                        matches!(self.doc.model().get(id).map(|e| &e.kind), Some(ElementKind::Pipe(_)))
+                    }) {
+                        items.push(
+                            Item::new("pipe.run", "Select the connected run")
+                                .icon("spline")
+                                .hint("Every pipe of its system joined to it end to end: the run, its branches and risers"),
+                        );
+                    }
                     // cutting it up first, where they are found (MU39): Split
                     // for anything, Divide for what has a length
                     items.push(Item::new("split", "Split…").icon("split").hint(
@@ -2538,6 +2548,15 @@ impl CreaBimApp {
             }
             "plan3d" => self.plan_in_3d = !self.plan_in_3d,
             "divide" => self.open_divide(),
+            "pipe.run" => {
+                if let Some(id) = self.selection.active {
+                    let run = crate::trimtool::connected_run(self.doc.model(), id);
+                    let n = run.len();
+                    self.selection.active = Some(id);
+                    self.selection.others = run.into_iter().filter(|x| *x != id).collect();
+                    self.status = format!("{} {n}", crate::i18n::tr("Pipes in the run:"));
+                }
+            }
             "split" => self.start_split(),
             "frame" => self.frame_pane(false),
             "nav.fitsel" => self.frame_selection(),

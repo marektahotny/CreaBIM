@@ -751,7 +751,11 @@ pub fn find(
 fn pipe_heights(id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
     let (a, b) = (p.start.truncate(), p.end.truncate());
     let run = (b - a).normalize_or_zero();
-    let side = if run == DVec2::ZERO { DVec2::X } else { run.perp() };
+    let side = if run == DVec2::ZERO {
+        DVec2::X
+    } else {
+        run.perp()
+    };
     let lower = usize::from(p.end.z < p.start.z);
     [(0, a, p.start.z), (1, b, p.end.z)]
         .into_iter()
@@ -785,7 +789,12 @@ fn pipe_heights(id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
 
 /// A pipe's end `end` set to `z` above its floor; what is joined there
 /// follows.
-fn set_height(model: &Model, d: &TempDim, end: usize, z: f64) -> Result<(Transaction, String), String> {
+fn set_height(
+    model: &Model,
+    d: &TempDim,
+    end: usize,
+    z: f64,
+) -> Result<(Transaction, String), String> {
     let e = model.get(d.owner).ok_or("It is gone.")?;
     let mut n = e.clone();
     let ElementKind::Pipe(p) = &mut n.kind else {
@@ -807,7 +816,10 @@ fn set_height(model: &Model, d: &TempDim, end: usize, z: f64) -> Result<(Transac
             tx = tx.replace(o, f);
         }
     }
-    Ok((tx, format!("{} Z {}", crate::i18n::tr("Height set:"), bare(z))))
+    Ok((
+        tx,
+        format!("{} Z {}", crate::i18n::tr("Height set:"), bare(z)),
+    ))
 }
 
 pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, String), String> {
@@ -1693,11 +1705,22 @@ mod tests {
             Element::new("b", ElementKind::Pipe(b)),
         );
         let (ia, ib) = (ea.id, eb.id);
-        doc.commit(Transaction::new("p").insert(ea).insert(eb)).unwrap();
-        let dims = find(doc.model(), level, ia, DVec2::ZERO, WallRef::default(), None);
+        doc.commit(Transaction::new("p").insert(ea).insert(eb))
+            .unwrap();
+        let dims = find(
+            doc.model(),
+            level,
+            ia,
+            DVec2::ZERO,
+            WallRef::default(),
+            None,
+        );
         assert_eq!(dims.len(), 2);
         assert!(dims.iter().all(|d| (d.value - 0.5).abs() < 1e-12));
-        let end = dims.iter().find(|d| d.how == How::Height { end: 1 }).unwrap();
+        let end = dims
+            .iter()
+            .find(|d| d.how == How::Height { end: 1 })
+            .unwrap();
         let (tx, _) = set(doc.model(), end, 0.46).unwrap();
         doc.commit(tx).unwrap();
         let z = |id: ElementId| match &doc.model().get(id).unwrap().kind {
@@ -1707,7 +1730,14 @@ mod tests {
         assert_eq!(z(ia), (0.5, 0.46));
         // the pipe joined there drops with it; below the floor is fine
         assert!((z(ib).0 - 0.46).abs() < 1e-12);
-        let end = &find(doc.model(), level, ib, DVec2::ZERO, WallRef::default(), None)[1];
+        let end = &find(
+            doc.model(),
+            level,
+            ib,
+            DVec2::ZERO,
+            WallRef::default(),
+            None,
+        )[1];
         assert!(set(doc.model(), end, -0.07).is_ok());
     }
     use creabim_core::{Document, Grid, Level, Wall};
