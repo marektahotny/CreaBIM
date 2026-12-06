@@ -23,6 +23,7 @@ pub mod electrical;
 pub mod evacuation;
 pub mod expansion;
 pub mod expvessel;
+pub mod extlib;
 pub mod extractfans;
 pub mod firewater;
 pub mod fittings;

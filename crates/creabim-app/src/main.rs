@@ -101,6 +101,8 @@ fn main() -> eframe::Result {
     // every edit keeps the underfloor heating's own pipes in step
     // and tags a site object's abbreviation in the site plans
     creabim_core::document::set_settler(settle);
+    // the element library's folders, checked before anything uses them
+    files::start_library();
     // a crash says why in the activity log, with where it happened (MU39:
     // one closed the app with nothing to go on)
     let before = std::panic::take_hook();

@@ -378,6 +378,7 @@ window.ICONS = {
 "pen-weights": "<path d=\"M3 5h18\" stroke-width=\"0.9\" /><path d=\"M3 11h18\" stroke-width=\"2\" /><path d=\"M3 18h18\" stroke-width=\"3.4\" />",
 "levels-manager": "<path d=\"M2 5.5h13M2 12h13M2 18.5h13\" stroke-dasharray=\"3 1.8\" /><path d=\"m19 3 2.5 2.5L19 8 16.5 5.5zM19 9.5l2.5 2.5-2.5 2.5-2.5-2.5zM19 16l2.5 2.5L19 21l-2.5-2.5z\" />",
 "norm-tables": "<path d=\"M4 20V5a3 3 0 0 1 3-3h13v16H7a3 3 0 0 0-3 3 3 3 0 0 0 3 3h13\" /><path d=\"M8 6.5h8.5M8 10h8.5M8 13.5h8.5M12 6.5v7\" />",
+"element-library": "<path d=\"M3 21h18\" /><rect x=\"4\" y=\"3\" width=\"4\" height=\"18\" rx=\"0.5\" /><rect x=\"9.5\" y=\"6\" width=\"4\" height=\"15\" rx=\"0.5\" /><path d=\"M15.5 21v-5a4 4 0 0 1 4-4h1.5\" /><path d=\"M18.5 21v-4.5a1.5 1.5 0 0 1 1.5-1.5h1\" />",
 "stacked-copies": "<rect x=\"2.5\" y=\"2.5\" width=\"13\" height=\"13\" rx=\"1\" /><rect x=\"8.5\" y=\"8.5\" width=\"13\" height=\"13\" rx=\"1\" stroke-dasharray=\"2 1.6\" /><path d=\"m12.5 12.5 5 5M17.5 12.5l-5 5\" />",
 "ifc": "<path d=\"M12 2 3 7v10l9 5 9-5V7z\" /><path d=\"M3 7l9 5 9-5M12 12v10\" /><path d=\"M16.5 4.5 7.5 9.5\" />",
 "orbit-selection": "<rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" stroke-dasharray=\"2 1.4\" /><path d=\"M20.5 9A9 4.5 0 1 1 15 5\" /><path d=\"m14 2.5 2 2.5-2.5 2\" />",

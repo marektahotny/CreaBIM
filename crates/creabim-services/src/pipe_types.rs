@@ -5,7 +5,7 @@
 //! fittings. The data is `data/pipe-types.json`, exported from
 //! PilonDesigner's catalogue by `tools/pipe-types/export.sh`.
 
-use crate::network;
+use crate::{extlib, network};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -158,13 +158,96 @@ pub struct PipeType {
 }
 
 /// Every type, in PilonDesigner's order: the first for a medium is its
-/// default.
+/// default. The built-in types with the external library's
+/// ([`crate::extlib`], folder `potrubia`) laid over them: one with a
+/// built-in code in its place, a new one after them.
 pub fn all() -> &'static [PipeType] {
-    static ALL: OnceLock<Vec<PipeType>> = OnceLock::new();
+    static ALL: OnceLock<&'static [PipeType]> = OnceLock::new();
     ALL.get_or_init(|| {
+        let dirs = extlib::dirs();
+        if dirs.is_empty() {
+            return built_in();
+        }
+        let (found, mut notes) =
+            extlib::load(extlib::PIPE_TYPES, dirs, PipeType::check, |t: &PipeType| {
+                &t.id
+            });
+        if found.is_empty() {
+            extlib::record(notes);
+            return built_in();
+        }
+        let (merged, more) = merge(built_in(), found);
+        notes.extend(more);
+        extlib::record(notes);
+        match merged {
+            Some(m) => Box::leak(m.into_boxed_slice()),
+            None => built_in(),
+        }
+    })
+}
+
+/// The types the program carries itself (`data/pipe-types.json`).
+pub fn built_in() -> &'static [PipeType] {
+    static BUILT_IN: OnceLock<Vec<PipeType>> = OnceLock::new();
+    BUILT_IN.get_or_init(|| {
         serde_json::from_str(include_str!("../data/pipe-types.json"))
             .expect("data/pipe-types.json is a list of pipe types")
     })
+}
+
+/// Write the built-in types into `dir` as the library holds them
+/// (`potrubia/<code>.json`, one type a file), as a pattern to copy and
+/// change; what a type does not give (null, empty, false) left out, so
+/// the file is smaller and reads back the same. Returns how many.
+pub fn write_pattern(dir: &std::path::Path) -> std::io::Result<usize> {
+    let out = dir.join(extlib::PIPE_TYPES);
+    std::fs::create_dir_all(&out)?;
+    for t in built_in() {
+        let mut v = serde_json::to_value(t).map_err(std::io::Error::other)?;
+        extlib::strip_unset(&mut v);
+        let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
+        std::fs::write(out.join(format!("{}.json", t.id)), text)?;
+    }
+    Ok(built_in().len())
+}
+
+/// The built-in types with the library's laid over them, and a note for
+/// each library type; none when nothing changes. A type replacing a
+/// built-in one must keep every size and medium of it, as a project may
+/// have drawn them.
+pub fn merge(
+    built_in: &[PipeType],
+    found: Vec<(PipeType, String)>,
+) -> (Option<Vec<PipeType>>, Vec<extlib::Note>) {
+    let mut out = built_in.to_vec();
+    let mut notes = vec![];
+    let mut changed = false;
+    for (t, from) in found {
+        let note = |outcome| extlib::Note {
+            category: extlib::PIPE_TYPES.to_string(),
+            id: t.id.clone(),
+            from: from.clone(),
+            outcome,
+        };
+        let outcome = match built_in.iter().position(|b| b.id == t.id) {
+            None => {
+                out.push(t.clone());
+                changed = true;
+                extlib::Outcome::Added
+            }
+            Some(i) if built_in[i] == t => extlib::Outcome::Same,
+            Some(i) => match t.keeps(&built_in[i]) {
+                Err(why) => extlib::Outcome::Rejected(why),
+                Ok(()) => {
+                    out[i] = t.clone();
+                    changed = true;
+                    extlib::Outcome::Replaced
+                }
+            },
+        };
+        notes.push(note(outcome));
+    }
+    (changed.then_some(out), notes)
 }
 
 /// The type with this id ("Cu", "HERZ", "PPHT"...).
@@ -303,11 +386,192 @@ impl PipeType {
     pub fn roughness_m(&self) -> f64 {
         self.roughness_mm / 1000.0
     }
+
+    /// Whether a type read from the library is whole and sound: a code,
+    /// a name, the source of its data (the maker's or a standard), a
+    /// medium, sizes rising with real diameters, real numbers throughout.
+    pub fn check(&self) -> Result<(), String> {
+        use extlib::check_number as num;
+        extlib::check_code(&self.id)?;
+        if self.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        let source = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+        if !source(&self.manufacturer) && self.standards.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"manufacturer\" (the maker's catalogue) or \"standards\""
+                    .into(),
+            );
+        }
+        if self.media.is_empty() {
+            return Err("the item has no medium (\"media\")".into());
+        }
+        if self.sizes.is_empty() {
+            return Err("the item has no size (\"sizes\")".into());
+        }
+        num("roughnessMm", self.roughness_mm, 1e-6, 10.0)?;
+        let opt = |what: &str, v: Option<f64>, max: f64| match v {
+            Some(v) => num(what, v, 0.0, max),
+            None => Ok(()),
+        };
+        opt("densityKgDm3", self.density_kg_dm3, 100.0)?;
+        opt("barM", self.bar_m, 100.0)?;
+        opt("maxTempC", self.max_temp_c, 1000.0)?;
+        opt("maxBar", self.max_bar, 1000.0)?;
+        if let Some(b) = self.bend {
+            num("bend.maxOuterMm", b.max_outer_mm, 0.0, 10_000.0)?;
+            num("bend.rTool", b.r_tool, 0.0, 100.0)?;
+            num("bend.rHand", b.r_hand, 0.0, 100.0)?;
+        }
+        for (i, s) in self.sizes.iter().enumerate() {
+            let at = |w: &str| format!("sizes[{i}].{w}");
+            num(&at("nominalMm"), s.nominal_mm, 0.1, 10_000.0)?;
+            num(&at("innerMm"), s.inner_mm, 0.1, 10_000.0)?;
+            num(&at("outerMm"), s.outer_mm, s.inner_mm, 10_000.0)?;
+            opt(&at("kgm"), s.kgm, 10_000.0)?;
+            opt(&at("dn"), s.dn, 10_000.0)?;
+            opt(&at("alMm"), s.al_mm, 100.0)?;
+            opt(&at("waterLm"), s.water_lm, 10_000.0)?;
+            opt(&at("coilM"), s.coil_m, 10_000.0)?;
+            opt(&at("barM"), s.bar_m, 100.0)?;
+            opt(&at("fixM"), s.fix_m, 100.0)?;
+            opt(&at("maxBarClass5"), s.max_bar_class5, 1000.0)?;
+            if i > 0 && s.nominal_mm <= self.sizes[i - 1].nominal_mm {
+                return Err(format!("sizes[{i}]: the sizes must rise (nominalMm)"));
+            }
+        }
+        for (i, f) in self.fittings.iter().enumerate() {
+            let at = |w: &str| format!("fittings[{i}].{w}");
+            num(&at("d1"), f.d1, 0.1, 10_000.0)?;
+            opt(&at("d2"), f.d2, 10_000.0)?;
+            opt(&at("angle"), f.angle, 10_000.0)?;
+            opt(&at("D"), f.outer_d, 10_000.0)?;
+            opt(&at("L"), f.length, 100_000.0)?;
+            opt(&at("kg"), f.kg, 100_000.0)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this type may stand in place of `built_in`: it keeps every
+    /// size and medium of it, so nothing a project drew with it goes.
+    pub fn keeps(&self, built_in: &PipeType) -> Result<(), String> {
+        for s in &built_in.sizes {
+            if !self
+                .sizes
+                .iter()
+                .any(|x| (x.nominal_mm - s.nominal_mm).abs() < 1e-6)
+            {
+                return Err(format!(
+                    "the size {} of the built-in type is missing: a project may have drawn it",
+                    sk(s.nominal_mm)
+                ));
+            }
+        }
+        for m in &built_in.media {
+            if !self.media.contains(m) {
+                return Err(format!("the medium {m:?} of the built-in type is missing"));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_built_in_type_passes_the_library_check() {
+        for t in built_in() {
+            t.check().unwrap_or_else(|e| panic!("{}: {e}", t.id));
+            t.keeps(t).unwrap();
+        }
+    }
+
+    /// The library lays its types over the built-in ones: the same type
+    /// changes nothing, a new one comes last (the default for a medium
+    /// stays), a changed one takes its place only keeping every size.
+    #[test]
+    fn library_types_add_and_replace_but_never_take_away() {
+        let b = built_in();
+        let same = vec![(b[0].clone(), "a".to_string())];
+        let (m, notes) = merge(b, same);
+        assert!(m.is_none());
+        assert_eq!(notes[0].outcome, extlib::Outcome::Same);
+
+        let mut new = b.iter().find(|t| t.id == "PPR").unwrap().clone();
+        new.id = "PPR-X".into();
+        new.name = "PP-R X".into();
+        let mut fixed = b.iter().find(|t| t.id == "HERZ").unwrap().clone();
+        fixed.sizes[0].kgm = Some(0.112);
+        let mut short = b.iter().find(|t| t.id == "Cu").unwrap().clone();
+        short.sizes.pop();
+        let (m, notes) = merge(
+            b,
+            vec![(new, "n".into()), (fixed, "f".into()), (short, "s".into())],
+        );
+        let m = m.unwrap();
+        assert_eq!(m.len(), b.len() + 1);
+        assert_eq!(m.last().unwrap().id, "PPR-X");
+        let herz = m.iter().position(|t| t.id == "HERZ").unwrap();
+        assert_eq!(herz, b.iter().position(|t| t.id == "HERZ").unwrap());
+        assert_eq!(m[herz].sizes[0].kgm, Some(0.112));
+        let cu = m.iter().find(|t| t.id == "Cu").unwrap();
+        assert_eq!(
+            cu,
+            b.iter().find(|t| t.id == "Cu").unwrap(),
+            "Cu kept whole"
+        );
+        let outcomes: Vec<_> = notes.iter().map(|n| n.outcome.clone()).collect();
+        assert_eq!(outcomes[0], extlib::Outcome::Added);
+        assert_eq!(outcomes[1], extlib::Outcome::Replaced);
+        assert!(matches!(outcomes[2], extlib::Outcome::Rejected(_)));
+    }
+
+    /// The pattern written out reads back as the built-in types exactly,
+    /// so a library made from it changes nothing.
+    #[test]
+    fn the_pattern_reads_back_the_same() {
+        let d = std::env::temp_dir().join(format!("creabim-pattern-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(write_pattern(&d).unwrap(), built_in().len());
+        let (found, notes) = extlib::load(
+            extlib::PIPE_TYPES,
+            std::slice::from_ref(&d),
+            PipeType::check,
+            |t: &PipeType| &t.id,
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(found.len(), built_in().len());
+        let (merged, notes) = merge(built_in(), found);
+        assert!(merged.is_none());
+        assert!(notes.iter().all(|n| n.outcome == extlib::Outcome::Same));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unsound_library_types_are_refused() {
+        let good = built_in()[0].clone();
+        let mut t = good.clone();
+        t.manufacturer = None;
+        t.standards = " ".into();
+        assert!(t.check().unwrap_err().contains("source"));
+        let mut t = good.clone();
+        t.sizes[1].inner_mm = t.sizes[1].outer_mm + 1.0;
+        assert!(t.check().is_err());
+        let mut t = good.clone();
+        t.sizes.swap(0, 1);
+        assert!(t.check().is_err());
+        let mut t = good.clone();
+        t.id = "a/b".into();
+        assert!(t.check().is_err());
+        let mut t = good;
+        t.media.clear();
+        assert!(t.check().is_err());
+        // a number JSON cannot hold, or text where a number goes
+        assert!(extlib::parse::<PipeType>(r#"{"id":"X","roughnessMm":1e999}"#).is_err());
+        assert!(extlib::parse::<PipeType>(r#"{"id":"X","roughnessMm":"a"}"#).is_err());
+    }
 
     #[test]
     fn the_catalogue_reads_whole() {

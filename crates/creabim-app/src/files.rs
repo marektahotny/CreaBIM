@@ -346,6 +346,70 @@ pub fn app_tables_path() -> Option<std::path::PathBuf> {
     settings_dir().map(|d| d.join("tabulky-noriem.tsv"))
 }
 
+/// The library folder every installation has: `<settings>/kniznica`.
+pub fn library_home() -> Option<std::path::PathBuf> {
+    settings_dir().map(|d| d.join("kniznica"))
+}
+
+/// The file keeping the library folder chosen in Manage › Element library.
+fn library_folder_file() -> Option<std::path::PathBuf> {
+    settings_dir().map(|d| d.join("kniznica-priecinok.txt"))
+}
+
+/// The library folder chosen in Manage › Element library, if any.
+pub fn library_chosen() -> Option<std::path::PathBuf> {
+    let text = std::fs::read_to_string(library_folder_file()?).ok()?;
+    let p = std::path::PathBuf::from(text.trim());
+    (!text.trim().is_empty()).then_some(p)
+}
+
+/// Keep `dir` as the chosen library folder (read from the next start).
+pub fn set_library_chosen(dir: &Path) -> std::io::Result<()> {
+    let f = library_folder_file().ok_or_else(|| std::io::Error::other("no settings folder"))?;
+    std::fs::create_dir_all(f.parent().unwrap_or(&f))?;
+    std::fs::write(&f, dir.to_string_lossy().as_bytes())
+}
+
+/// The library folders read as the program starts: its own, then the
+/// one chosen (a shared one, say), whose items win; the variable
+/// `CREABIM_LIBRARY` in their place where it is set (tests, dev shots).
+pub fn library_dirs() -> Vec<std::path::PathBuf> {
+    if let Some(v) = std::env::var_os("CREABIM_LIBRARY") {
+        return std::env::split_paths(&v)
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
+    }
+    let mut dirs: Vec<std::path::PathBuf> = library_home().into_iter().collect();
+    if let Some(c) = library_chosen() {
+        if !dirs.contains(&c) {
+            dirs.push(c);
+        }
+    }
+    dirs
+}
+
+/// Check the element library as the program starts (George 2026-12-05:
+/// like the norm tables): its folders are set before any item is used,
+/// and read on a thread of their own, so the window opens no later; a
+/// calculation wanting the types before then waits for them.
+pub fn start_library() {
+    creabim_services::extlib::set_dirs(library_dirs());
+    let _ = std::thread::Builder::new()
+        .name("library".into())
+        .spawn(|| {
+            let t0 = std::time::Instant::now();
+            let n = creabim_services::pipe_types::all().len();
+            let bad = creabim_services::extlib::notes()
+                .iter()
+                .filter(|n| matches!(n.outcome, creabim_services::extlib::Outcome::Rejected(_)))
+                .count();
+            crate::actlog::line(format!(
+                "library: {n} pipe types, {bad} left out, {:.1} ms",
+                t0.elapsed().as_secs_f64() * 1000.0
+            ));
+        });
+}
+
 /// Reads the application's tables, if they were saved.
 pub fn load_app_tables() {
     let tables = app_tables_path()

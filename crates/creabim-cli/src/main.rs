@@ -177,6 +177,10 @@ fn main() -> ExitCode {
                 }
                 Ok(())
             }),
+        ["library-export", dir] => library_export(std::path::Path::new(dir)),
+        ["library-check", dirs @ ..] if !dirs.is_empty() => {
+            library_check(dirs.iter().map(std::path::PathBuf::from).collect())
+        }
         ["sample", out] => creabim_store::save(out, &Document::from_model(starter_house()))
             .map_err(|e| format!("{out}: {e}")),
         ["build", "--check", spec] | ["build", spec, "--check"] => build_spec(spec, None),
@@ -691,6 +695,53 @@ fn slovak_words() {
             .unwrap_or_else(|| english.to_string())
     }
     creabim_core::words::set_slovak(sk);
+}
+
+/// Write the built-in library items into `dir` as the library holds them
+/// (`potrubia/<code>.json`), as a pattern to copy and change.
+fn library_export(dir: &std::path::Path) -> Result<(), String> {
+    let n = creabim_services::pipe_types::write_pattern(dir).map_err(|e| e.to_string())?;
+    println!(
+        "{n} pipe types → {}",
+        dir.join(creabim_services::extlib::PIPE_TYPES).display()
+    );
+    Ok(())
+}
+
+/// Read the library in `dirs` as the program does when it starts and
+/// tell what each file and item gives; an error when any is left out.
+fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
+    use creabim_services::{extlib, pipe_types};
+    extlib::set_dirs(dirs);
+    let t0 = std::time::Instant::now();
+    pipe_types::built_in();
+    let ms_built_in = t0.elapsed().as_secs_f64() * 1000.0;
+    let t0 = std::time::Instant::now();
+    let n = pipe_types::all().len();
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let notes = extlib::notes();
+    let mut bad = 0;
+    for note in &notes {
+        let what = match &note.outcome {
+            extlib::Outcome::Added => "added".to_string(),
+            extlib::Outcome::Replaced => "replaces the built-in one".to_string(),
+            extlib::Outcome::Same => "same as built-in".to_string(),
+            extlib::Outcome::Rejected(why) => {
+                bad += 1;
+                format!("LEFT OUT: {why}")
+            }
+        };
+        println!("{}  {}  {}  {what}", note.category, note.id, note.from);
+    }
+    println!(
+        "{n} pipe types ({} built in, read in {ms_built_in:.1} ms), library read in {ms:.1} ms",
+        pipe_types::built_in().len()
+    );
+    if bad > 0 {
+        Err(format!("{bad} left out"))
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
