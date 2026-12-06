@@ -10782,5 +10782,7 @@
   "the colour must be \"#RRGGBB\"": "farba musí byť „#RRGGBB“",
   "no pipe type has the code {}": "žiadny typ potrubia nemá kód {}",
   "the pipe type {} has no size {}": "typ potrubia {} nemá rozmer {}",
-  "the kind of calculation differs from the built-in system": "druh výpočtu sa líši od vstavaného systému"
+  "the kind of calculation differs from the built-in system": "druh výpočtu sa líši od vstavaného systému",
+ "Snow guards": "Zachytávače snehu",
+ "on the roofs: the snow can't slide off (μ1 as on a flat roof)": "na strechách: sneh sa nezošmykne (μ1 ako pri plochej streche)"
 }
