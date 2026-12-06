@@ -123,6 +123,17 @@ impl Family {
         }
     }
 
+    /// Where its pieces' data are printed (see the module's notes).
+    pub fn source(self) -> &'static str {
+        match self {
+            Family::PorfixNp => "Odborná príručka PORFIX (2023), tabuľka Nosné preklady",
+            Family::PorfixP => "Odborná príručka PORFIX (2023), tabuľka Nenosné preklady",
+            Family::PorfixU => "Odborná príručka PORFIX (2023), U-profily",
+            Family::KpXl => "Wienerberger, technický list Porotherm KP XL",
+            _ => "Wienerberger, technické listy Porotherm KP 7, KP Vario, KP 11,5 a KP 14,5",
+        }
+    }
+
     /// For load-bearing walls (else for partitions).
     pub fn bearing_wall(self) -> bool {
         !matches!(self, Family::PorfixP)
@@ -1200,13 +1211,26 @@ pub fn kp_xl_capacity(id: &str, ring: f64) -> Option<[f64; 3]> {
     Some([0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t))
 }
 
+static LIBRARY: crate::libtable::LibTable<LintelProduct> = crate::libtable::LibTable::new();
+
+/// Give the lintels of the element library (as the program starts).
+pub fn set_library(f: fn() -> Option<Vec<LintelProduct>>) {
+    LIBRARY.set_library(f);
+}
+
+/// The lintels offered: the built-in ones (or the library's in their
+/// place), then the library's own.
+pub fn products() -> &'static [LintelProduct] {
+    LIBRARY.get(|| PRODUCTS)
+}
+
 pub fn product(id: &str) -> Option<&'static LintelProduct> {
-    PRODUCTS.iter().find(|p| p.id == id)
+    products().iter().find(|p| p.id == id)
 }
 
 /// The widths a family comes in, narrowest first.
 pub fn widths(family: Family) -> Vec<f64> {
-    let mut w: Vec<f64> = PRODUCTS
+    let mut w: Vec<f64> = products()
         .iter()
         .filter(|p| p.family == family)
         .map(|p| p.width)
@@ -1219,16 +1243,22 @@ pub fn widths(family: Family) -> Vec<f64> {
 /// The shortest piece of `family`, `width` wide, that spans a clear
 /// opening `span` wide.
 pub fn fit(family: Family, width: f64, span: f64) -> Option<&'static LintelProduct> {
-    PRODUCTS
-        .iter()
-        // a KP XL 30 serves a wider wall too (300 is its least width)
-        .filter(|p| {
-            p.family == family
-                && ((p.width - width).abs() < 1e-6
-                    || (family == Family::KpXl && p.width < width + 1e-6))
-        })
-        .filter(|p| p.max_span + 1e-6 >= span)
-        .min_by(|a, b| a.length.total_cmp(&b.length))
+    // the built-in pieces first, so an opening takes the piece it took
+    // before; the library's own where none of them does
+    let all = products();
+    let (own, more) = all.split_at(PRODUCTS.len().min(all.len()));
+    let best = |list: &'static [LintelProduct]| {
+        list.iter()
+            // a KP XL 30 serves a wider wall too (300 is its least width)
+            .filter(|p| {
+                p.family == family
+                    && ((p.width - width).abs() < 1e-6
+                        || (family == Family::KpXl && p.width < width + 1e-6))
+            })
+            .filter(|p| p.max_span + 1e-6 >= span)
+            .min_by(|a, b| a.length.total_cmp(&b.length))
+    };
+    best(own).or_else(|| best(more))
 }
 
 /// A system lintel's piece, on the beam it is drawn as.
