@@ -560,6 +560,8 @@ pub struct CreaBimApp {
     joinery: Option<joineryui::JoineryEdit>,
     /// The heat source window, while it is open.
     heat_source: Option<heatsourceui::HeatSource>,
+    /// The heat source window as it opened, to tell whether it changed.
+    heat_source_opened: Option<heatsourceui::HeatSource>,
     /// A heat source being placed step by step, its windows tucked away.
     heat_place: Option<heatplace::HeatPlace>,
     /// Windows brought back, to put on top one a frame (their old order).
@@ -792,6 +794,7 @@ impl CreaBimApp {
             masonry: None,
             masonry_pick: None,
             heat_source: None,
+            heat_source_opened: None,
             heat_place: None,
             restore_order: vec![],
             midea_out: None,

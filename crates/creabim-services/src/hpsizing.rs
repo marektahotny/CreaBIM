@@ -39,7 +39,7 @@ pub const HP_DESIGN_FACTORS: &str = "hp_design_factors";
 pub const DHW_CYLINDER_LOSS: &str = "dhw_cylinder_loss";
 
 /// The building's mass, for f_HL (STN EN 15450 table 4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mass {
     /// Suspended ceilings, raised floors, light walls; C_th ≤ 20 Wh/m³K.
     Light,
@@ -90,8 +90,11 @@ pub fn cylinder_loss_of(tables: &[ParamTable], litres: f64) -> Option<f64> {
         .map(|r| r.1)
 }
 
-/// What the heat pump is sized for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the heat pump is sized for; kept in the project with the heat
+/// source window's results (a field missing in what was kept takes its
+/// default).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HpInput {
     /// Design heat load Φ_HL, kW (STN EN 12831-1).
     pub heat_load: f64,
@@ -414,6 +417,19 @@ pub fn recommend(i: &HpInput) -> u32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_input_kept_in_a_project_reads_back_and_missing_fields_take_defaults() {
+        let mut i = HpInput::default();
+        i.mass = Some(Mass::Heavy);
+        i.f_hl = 0.9;
+        i.loss_kwh = 3.1;
+        let text = serde_json::to_string(&i).unwrap();
+        assert_eq!(serde_json::from_str::<HpInput>(&text).unwrap(), i);
+        let part: HpInput = serde_json::from_str(r#"{"persons": 6.0}"#).unwrap();
+        assert_eq!(part.persons, 6.0);
+        assert_eq!(part.t_set, HpInput::default().t_set);
+    }
     use super::*;
     use creabim_core::catalogue::heat::{backup_kw, hp_curve};
 
