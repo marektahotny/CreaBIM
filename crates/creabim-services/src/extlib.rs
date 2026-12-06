@@ -65,6 +65,14 @@ pub const TOWELS: &str = "rebrikove-radiatory";
 /// `creabim_core::catalogue::ufhmanifold::ManifoldRange`.
 pub const MANIFOLDS: &str = "rozdelovace-ufh";
 
+/// The materials of the base a new project takes
+/// (`creabim_core::skbase::BaseMaterial`).
+pub const MATERIALS: &str = "materialy";
+
+/// The build-ups of walls, floors, roofs and ceilings of the base
+/// (`creabim_core::skbase::BuildUp`), their layers by material id.
+pub const BUILD_UPS: &str = "skladby";
+
 /// The pipe insulations (`crate::pipeinsul::Insulation`).
 pub const INSULATION: &str = "izolacie-potrubi";
 
@@ -1043,6 +1051,242 @@ pub fn library_systems() -> Option<Vec<creabim_core::mep::SystemDef>> {
 /// laid over them; none when the library changes nothing. Given to the
 /// catalogue as the program starts
 /// (`creabim_core::catalogue::radiators::set_library`).
+impl Device for creabim_core::skbase::BaseMaterial {
+    type File = Self;
+
+    fn code(&self) -> &str {
+        &self.id
+    }
+
+    /// Whole and sound: a code, a name, a group, a real λ, density and
+    /// sound insulation where given, a colour, the source of its values.
+    fn from_file(f: Self) -> Result<Self, String> {
+        check_code_len(&f.id, 60)?;
+        if f.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        if f.category.trim().is_empty() {
+            return Err("the material has no group (\"category\")".into());
+        }
+        check_number("λ", f.lambda, 1e-4, 1000.0)?;
+        if let Some(d) = f.density {
+            check_number("density", d, 0.1, 30_000.0)?;
+        }
+        if let Some(rw) = f.rw {
+            check_number("Rw", rw, 0.0, 120.0)?;
+        }
+        let hex = f.color.strip_prefix('#').unwrap_or("");
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("the colour {} is not #RRGGBB", f.color));
+        }
+        if f.source.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"source\" (the maker's catalogue or data sheet)"
+                    .into(),
+            );
+        }
+        Ok(f)
+    }
+
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+
+    /// Projects know a material by its name: one in place of a built-in
+    /// keeps it, so a project's own copy stays the one it has.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.name != old.name {
+            return Err(format!(
+                "the name differs from the built-in material's ({}): projects know a material by its name",
+                old.name
+            ));
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        let mut a = self.clone();
+        a.source = old.source.clone();
+        a == *old
+    }
+}
+
+impl Device for creabim_core::skbase::BuildUp {
+    type File = Self;
+
+    fn code(&self) -> &str {
+        &self.id
+    }
+
+    /// Whole and sound: a code, a name, 1 to 30 layers each of a material
+    /// and a real thickness, the source.
+    fn from_file(f: Self) -> Result<Self, String> {
+        check_code_len(&f.id, 80)?;
+        if f.name.trim().is_empty() {
+            return Err("the item has no name".into());
+        }
+        if f.layers.is_empty() || f.layers.len() > 30 {
+            return Err("a build-up has 1 to 30 layers".into());
+        }
+        for l in &f.layers {
+            if l.material.trim().is_empty() {
+                return Err("a layer has no material".into());
+            }
+            check_number("thickness", l.mm, 0.01, 5000.0)?;
+        }
+        if let Some(rw) = f.rw {
+            check_number("Rw", rw, 0.0, 120.0)?;
+        }
+        if let Some(d) = &f.fire_doc {
+            if d.fire.trim().is_empty() || d.source.trim().is_empty() {
+                return Err(
+                    "a fire resistance needs its value and the maker's document giving it".into(),
+                );
+            }
+        }
+        if f.source.trim().is_empty() {
+            return Err(
+                "no source of the data: give \"source\" (the maker's catalogue or data sheet)"
+                    .into(),
+            );
+        }
+        Ok(f)
+    }
+
+    fn to_file(&self) -> Self {
+        self.clone()
+    }
+
+    /// Projects know a build-up by its name: one in place of a built-in
+    /// keeps it and what it is for.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.name != old.name || self.usage != old.usage {
+            return Err(format!(
+                "the name or use differs from the built-in build-up's ({}): projects know a build-up by its name",
+                old.name
+            ));
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        let mut a = self.clone();
+        a.source = old.source.clone();
+        a == *old
+    }
+}
+
+/// The materials and build-ups of the base: the built-in ones with the
+/// library's laid over them, none when the library changes nothing. A
+/// new item whose name another has already is left out (projects know
+/// them by name), as is a build-up with a layer of no known material.
+pub fn library_base() -> Option<BaseLists> {
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let (lists, notes) = base_in(dirs);
+    record(notes);
+    lists
+}
+
+type BaseLists = (
+    Vec<creabim_core::skbase::BaseMaterial>,
+    Vec<creabim_core::skbase::BuildUp>,
+);
+
+/// [`library_base`] of `dirs`, with its notes.
+pub fn base_in(dirs: &[PathBuf]) -> (Option<BaseLists>, Vec<Note>) {
+    use creabim_core::skbase::{self, BaseMaterial, BuildUp};
+    let (found, mut notes) = load_devices::<BaseMaterial>(MATERIALS, dirs);
+    let found = unique_names(
+        MATERIALS,
+        skbase::built_in_materials(),
+        found,
+        &mut notes,
+        |m| (&m.id, &m.name),
+    );
+    let (materials, more) = merge_devices(MATERIALS, skbase::built_in_materials(), found);
+    notes.extend(more);
+    let (found, more) = load_devices::<BuildUp>(BUILD_UPS, dirs);
+    notes.extend(more);
+    let found = unique_names(
+        BUILD_UPS,
+        skbase::built_in_build_ups(),
+        found,
+        &mut notes,
+        |t| (&t.id, &t.name),
+    );
+    let known = materials.as_deref().unwrap_or(skbase::built_in_materials());
+    let found: Vec<(BuildUp, String)> = found
+        .into_iter()
+        .filter(|(t, from)| {
+            match t
+                .layers
+                .iter()
+                .find(|l| !known.iter().any(|m| m.id == l.material))
+            {
+                None => true,
+                Some(l) => {
+                    notes.push(Note {
+                        category: BUILD_UPS.to_string(),
+                        id: t.id.clone(),
+                        from: from.clone(),
+                        outcome: Outcome::Rejected(format!(
+                            "no material has the code {}",
+                            l.material
+                        )),
+                    });
+                    false
+                }
+            }
+        })
+        .collect();
+    let (ups, more) = merge_devices(BUILD_UPS, skbase::built_in_build_ups(), found);
+    notes.extend(more);
+    if materials.is_none() && ups.is_none() {
+        return (None, notes);
+    }
+    (
+        Some((
+            materials.unwrap_or_else(|| skbase::built_in_materials().to_vec()),
+            ups.unwrap_or_else(|| skbase::built_in_build_ups().to_vec()),
+        )),
+        notes,
+    )
+}
+
+/// `found` without the new items (codes not built in) whose name a
+/// built-in item or an earlier new one has, each with a note.
+fn unique_names<T: Device>(
+    category: &str,
+    built_in: &[T],
+    found: Vec<(T, String)>,
+    notes: &mut Vec<Note>,
+    key: impl Fn(&T) -> (&String, &String),
+) -> Vec<(T, String)> {
+    let mut names: Vec<String> = built_in.iter().map(|b| key(b).1.clone()).collect();
+    let mut out = vec![];
+    for (t, from) in found {
+        let (code, name) = key(&t);
+        let new = !built_in.iter().any(|b| key(b).0 == code);
+        if new && names.contains(name) {
+            notes.push(Note {
+                category: category.to_string(),
+                id: code.clone(),
+                from,
+                outcome: Outcome::Rejected(format!(
+                    "another item is named {name}: projects know it by its name"
+                )),
+            });
+            continue;
+        }
+        names.push(name.clone());
+        out.push((t, from));
+    }
+    out
+}
+
 pub fn library_radiators() -> Option<Vec<creabim_core::catalogue::radiators::Range>> {
     use creabim_core::catalogue::radiators::{built_in_ranges, Range};
     let dirs = dirs();
@@ -1070,6 +1314,18 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
     let hr_built = crate::recuperation::built_in_catalogue();
     let hr = crate::recuperation::catalogue();
     vec![
+        (
+            MATERIALS,
+            "Materials",
+            creabim_core::skbase::built_in_materials().len(),
+            creabim_core::skbase::materials().len(),
+        ),
+        (
+            BUILD_UPS,
+            "Build-ups of walls, floors, roofs and ceilings",
+            creabim_core::skbase::built_in_build_ups().len(),
+            creabim_core::skbase::build_ups().len(),
+        ),
         (
             SYSTEMS,
             "Systems (templates)",
@@ -1185,6 +1441,14 @@ pub fn all_device_pattern_files() -> std::io::Result<Vec<(String, String)>> {
     out.extend(device_pattern_files(HR_UNITS, &hr.units)?);
     out.extend(device_pattern_files(HR_ROOM_UNITS, &hr.room_units)?);
     out.extend(device_pattern_files(HR_PARTS, &hr.items)?);
+    out.extend(device_pattern_files(
+        MATERIALS,
+        creabim_core::skbase::built_in_materials(),
+    )?);
+    out.extend(device_pattern_files(
+        BUILD_UPS,
+        creabim_core::skbase::built_in_build_ups(),
+    )?);
     Ok(out)
 }
 
@@ -1449,7 +1713,7 @@ fn own_file(rel: &str) -> bool {
 }
 
 /// Every category's folder.
-pub const CATEGORIES: [&str; 15] = [
+pub const CATEGORIES: [&str; 17] = [
     PIPE_TYPES,
     OBJECTS,
     PUMPS,
@@ -1465,6 +1729,8 @@ pub const CATEGORIES: [&str; 15] = [
     TOWELS,
     INSULATION,
     MANIFOLDS,
+    MATERIALS,
+    BUILD_UPS,
 ];
 
 /// The check sum of a file as [`WRITTEN`] records it (FNV-1a, 64 bits).
@@ -1813,6 +2079,116 @@ mod tests {
         assert!(c.check_library().is_ok());
         c.object.parts[0].mesh.vertices[0].x = 1e6;
         assert!(c.check_library().is_err());
+    }
+
+    /// The base's materials and build-ups, written as the library holds
+    /// them, read back the same; a file changed by hand replaces or adds,
+    /// one that would break what projects know (a name, a use, a material
+    /// that is not there) is left out with the reason.
+    #[test]
+    fn materials_and_build_ups_read_back_and_change_by_hand() {
+        use creabim_core::skbase::{self, BaseMaterial, BuildUp};
+        pattern_round_trip::<BaseMaterial>(MATERIALS, skbase::built_in_materials());
+        pattern_round_trip::<BuildUp>(BUILD_UPS, skbase::built_in_build_ups());
+        let d = temp("base");
+        write_files(
+            &d,
+            &device_pattern_files(MATERIALS, skbase::built_in_materials()).unwrap(),
+        )
+        .unwrap();
+        write_files(
+            &d,
+            &device_pattern_files(BUILD_UPS, skbase::built_in_build_ups()).unwrap(),
+        )
+        .unwrap();
+        let (lists, notes) = base_in(std::slice::from_ref(&d));
+        assert!(lists.is_none());
+        assert!(
+            notes.iter().all(|n| n.outcome == Outcome::Same),
+            "{notes:?}"
+        );
+        assert_eq!(
+            notes.len(),
+            skbase::built_in_materials().len() + skbase::built_in_build_ups().len()
+        );
+        // a better λ of a built-in material, a new material and a new
+        // build-up of it
+        let eps = skbase::built_in_materials()
+            .iter()
+            .find(|m| m.id == "eps-70f")
+            .unwrap();
+        let mut better = eps.to_file();
+        better.lambda = 0.031;
+        better.source = "list výrobcu".into();
+        let mut new = eps.to_file();
+        new.id = "eps-test".into();
+        new.name = "EPS skúšobný".into();
+        let wall = skbase::built_in_build_ups()
+            .iter()
+            .find(|t| t.id == "OBV-300-EPS150")
+            .unwrap();
+        let mut up = wall.to_file();
+        up.id = "OBV-TEST".into();
+        up.name = "Obvodová – skúšobná".into();
+        up.layers[1].material = "eps-test".into();
+        // left out: a renamed built-in, a new one named as another, a
+        // build-up of no known material, one turned into a floor
+        let mut renamed = eps.to_file();
+        renamed.name = "EPS iný".into();
+        let mut twin = eps.to_file();
+        twin.id = "eps-twin".into();
+        let mut unknown = wall.to_file();
+        unknown.id = "OBV-UNKNOWN".into();
+        unknown.name = "Obvodová – neznáma".into();
+        unknown.layers[0].material = "nic".into();
+        let mut floor = wall.to_file();
+        floor.usage = creabim_core::AssemblyUse::Floor;
+        floor.layers[0].mm = 7.0;
+        let e = temp("base-hand");
+        let put = |rel: &str, v: String| write_files(&e, &[(rel.to_string(), v)]).unwrap();
+        put(
+            "materialy/eps-70f.json",
+            serde_json::to_string(&better).unwrap(),
+        );
+        put(
+            "materialy/eps-test.json",
+            serde_json::to_string(&new).unwrap(),
+        );
+        put("skladby/OBV-TEST.json", serde_json::to_string(&up).unwrap());
+        let (lists, notes) = base_in(std::slice::from_ref(&e));
+        let (m, u) = lists.unwrap();
+        assert_eq!(m.iter().find(|x| x.id == "eps-70f").unwrap().lambda, 0.031);
+        assert_eq!(m.last().unwrap().id, "eps-test");
+        assert_eq!(u.last().unwrap().id, "OBV-TEST");
+        assert_eq!(m.len(), skbase::built_in_materials().len() + 1);
+        assert!(
+            notes
+                .iter()
+                .all(|n| !matches!(n.outcome, Outcome::Rejected(_))),
+            "{notes:?}"
+        );
+        let f = temp("base-bad");
+        let put = |rel: &str, v: String| write_files(&f, &[(rel.to_string(), v)]).unwrap();
+        put(
+            "materialy/renamed.json",
+            serde_json::to_string(&renamed).unwrap(),
+        );
+        put("materialy/twin.json", serde_json::to_string(&twin).unwrap());
+        put(
+            "skladby/unknown.json",
+            serde_json::to_string(&unknown).unwrap(),
+        );
+        put("skladby/floor.json", serde_json::to_string(&floor).unwrap());
+        let (lists, notes) = base_in(std::slice::from_ref(&f));
+        assert!(lists.is_none(), "{notes:?}");
+        let rejected = notes
+            .iter()
+            .filter(|n| matches!(n.outcome, Outcome::Rejected(_)))
+            .count();
+        assert_eq!(rejected, 4, "{notes:?}");
+        for x in [d, e, f] {
+            let _ = std::fs::remove_dir_all(&x);
+        }
     }
 
     /// An object added to the library (from a maker's IFC file) is a file
