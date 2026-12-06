@@ -469,10 +469,6 @@ impl CreaBimApp {
     }
 }
 
-/// Where a manual update check looks: the project's releases page. Nothing
-/// is fetched in the background; the page opens in the browser when asked.
-pub(crate) const RELEASES: &str = "https://github.com/marektahotny/CreaBIM/releases";
-
 /// One way to start a project in the New project window.
 pub(crate) struct Start {
     /// The action that opens it.
@@ -577,7 +573,7 @@ impl CreaBimApp {
             Item::Separator,
             Item::new("app.updates", "Check for updates…")
                 .icon("refresh-cw")
-                .hint("Opens the releases page in your browser. CreaBIM never checks by itself: it stays offline."),
+                .hint("Asks our releases on GitHub for a newer version, downloads it, checks it and installs it with a restart. CreaBIM never checks by itself."),
             Item::new("app.settings", "Settings…")
                 .key("Ctrl+,")
                 .icon("settings")
@@ -663,11 +659,8 @@ impl CreaBimApp {
         match head {
             "app.about" => self.open_help("about"),
             "app.updates" => {
-                ctx.open_url(egui::OpenUrl::new_tab(RELEASES));
-                self.status = format!(
-                    "This is CreaBIM {}. The releases page is open in your browser; nothing was downloaded.",
-                    crate::help::version_line().trim_start_matches("Version ")
-                );
+                // our fork's releases, asked on a thread (updateui.rs)
+                self.update_check();
             }
             "app.log" => {
                 self.status = match crate::actlog::path() {
