@@ -2392,10 +2392,12 @@ pub fn design(model: &Model, o: &heatloss::Opts, s: &Settings) -> Design {
             let dt = crate::radiators::delta_t(s.radiator_supply_c, s.radiator_return_c, x.ti);
             use creabim_core::catalogue::radiators::Heater;
             f.suggest = match f.heater {
-                Some(Heater::Towel(_)) => creabim_core::catalogue::towels::TowelRail::all()
-                    .into_iter()
-                    .find(|t| t.output_w(dt) >= f.need_w)
-                    .map(Heater::Towel),
+                Some(Heater::Towel(t)) => {
+                    creabim_core::catalogue::towels::TowelRail::all_of(t.range)
+                        .into_iter()
+                        .find(|t| t.output_w(dt) >= f.need_w)
+                        .map(Heater::Towel)
+                }
                 Some(Heater::Panel(p)) => crate::radiators::pick(
                     f.need_w,
                     dt,
@@ -3129,37 +3131,8 @@ fn accessories(d: &Design, add: &mut impl FnMut(BillLine)) {
             add(line(id, name, code, n, "pcs"));
         }
         if m.config.mixing && !m.mixing_placed {
-            match r {
-                Range::HerzBrass => add(line(
-                    id,
-                    "HERZ Unimix V20 zmiešavacia zostava s čerpadlom G 1\"",
-                    "1732002",
-                    1.0,
-                    "pcs",
-                )),
-                Range::HerzPush => {
-                    add(line(
-                        id,
-                        "HERZ Unimix V20 zmiešavacia zostava s čerpadlom G 1\"",
-                        "1732002",
-                        1.0,
-                        "pcs",
-                    ));
-                    add(line(
-                        id,
-                        "HERZ distančný kus Unimix – PUSH",
-                        "2140812R",
-                        1.0,
-                        "pcs",
-                    ));
-                }
-                _ => add(line(
-                    id,
-                    "Wavin zmiešavacia sada s čerpadlom Wilo Yonos RD25/6",
-                    "XF159988W",
-                    1.0,
-                    "pcs",
-                )),
+            for (name, code, n) in r.mixing_set() {
+                add(line(id, name, code, n, "pcs"));
             }
         }
         if d.regulation && loops > 0.0 {
