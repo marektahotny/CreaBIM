@@ -10701,5 +10701,8 @@
  "Escape routes": "Únikové cesty",
  "Fire brigade access": "Prístup hasičov",
  "Water for fire fighting": "Voda na hasenie požiarov",
- "annex 1 item": "príl. 1 pol."
+ "annex 1 item": "príl. 1 pol.",
+ "Flammable liquids: at most 200 l in a group A housing building, at most 20 l in one room of a dwelling's accessories": "Horľavé kvapaliny: v stavbe na bývanie skupiny A najviac 200 l, v jednej miestnosti príslušenstva bytu najviac 20 l",
+ "Flammable liquids must not be kept in common parts of blocks of flats, in lodging units, in zones with an assembly space, on the roof or in the attic of housing, health care, social and office buildings, nor on enclosed escape routes": "Horľavé kvapaliny sa nesmú ukladať v spoločných častiach bytových domov, v obytných bunkách stavieb na ubytovanie, v požiarnych úsekoch so zhromažďovacím priestorom, na streche a v podkroví stavieb na bývanie a ubytovanie, zdravotníckych, sociálnych a administratívnych, ani na stavebne oddelených únikových cestách",
+ "Flammable liquids in a single or row garage: at most 20 l a parking place, in unbreakable containers": "Horľavé kvapaliny v jednotlivej alebo radovej garáži: najviac 20 l na jedno státie, v nerozbitných prepravných obaloch"
 }

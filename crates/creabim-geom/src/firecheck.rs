@@ -262,7 +262,40 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                     .article("vyhl. 94/2004 § 94 ods. 4"),
                 );
             }
+            liquids(model, k, out);
         }
+    }
+}
+
+/// What decree 38/2026 Z. z. (flammable liquids, in force from 1. 4.
+/// 2026, replacing 96/2004 Z. z.) allows to be kept in a dwelling or a
+/// garage (§ 58 (5), § 60, § 61): stated for the report, not checked
+/// against the model, which holds no liquids.
+fn liquids(model: &Model, k: Kind, out: &mut Vec<Finding>) {
+    let row = |what: &str, article: &str| {
+        Finding::new(Step::Setup, Verdict::Info, tr(what)).article(article)
+    };
+    match k {
+        Kind::HousingA => out.push(row(
+            "Flammable liquids: at most 200 l in a group A housing building, at most 20 l in one room of a dwelling's accessories",
+            "vyhl. 38/2026 § 61",
+        )),
+        Kind::HousingB | Kind::Hotel | Kind::Lodging | Kind::Office | Kind::HealthBeds | Kind::Health | Kind::Social | Kind::Assembly => out.push(row(
+            "Flammable liquids must not be kept in common parts of blocks of flats, in lodging units, in zones with an assembly space, on the roof or in the attic of housing, health care, social and office buildings, nor on enclosed escape routes",
+            "vyhl. 38/2026 § 58 ods. 5",
+        )),
+        _ => {}
+    }
+    let garage = model.iter().any(|e| {
+        matches!(&e.kind, ElementKind::Room(r)
+            if creabim_core::roomtype::RoomType::of(&r.occupancy, &e.name)
+                == creabim_core::roomtype::RoomType::Garage)
+    });
+    if garage || k == Kind::Garage {
+        out.push(row(
+            "Flammable liquids in a single or row garage: at most 20 l a parking place, in unbreakable containers",
+            "vyhl. 38/2026 § 60",
+        ));
     }
 }
 
@@ -2245,6 +2278,17 @@ mod escape_tests {
         };
         assert_eq!(place(-120.0).verdict, Verdict::Fails);
         assert_eq!(place(-30.0).verdict, Verdict::Complies);
+    }
+
+    #[test]
+    fn a_family_house_states_its_flammable_liquids_limit() {
+        let m = house(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.article == "vyhl. 38/2026 § 61"));
     }
 
     #[test]
