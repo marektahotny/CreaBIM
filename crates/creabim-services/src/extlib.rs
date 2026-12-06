@@ -30,6 +30,20 @@ pub const PIPE_TYPES: &str = "potrubia";
 /// folder: each file an object of the catalogue (`CatalogueObject`).
 pub const OBJECTS: &str = "objekty";
 
+/// The category of the circulating pumps and pump groups, and its folder
+/// (`crate::circpump`).
+pub const PUMPS: &str = "cerpadla";
+
+/// The category of the extract fans with their curves (`crate::extractfans`).
+pub const FANS: &str = "ventilatory";
+
+/// The category of the extract valves with their losses and noise.
+pub const AIR_VALVES: &str = "ventily-vzt";
+
+/// The category of the outlets to the outdoors (roof outlets, caps,
+/// louvres).
+pub const AIR_OUTLETS: &str = "vyustenia";
+
 /// The folder the built-in items are written out to as a pattern; it is
 /// not read, so a pattern saved once never holds back a later correction.
 pub const PATTERN: &str = "vzor";
@@ -466,6 +480,243 @@ pub fn check_number(what: &str, v: f64, min: f64, max: f64) -> Result<(), String
     Ok(())
 }
 
+/// A kind of device the program keeps in a table of its own (pumps, fans,
+/// valves): the library adds to the table and may replace an item by its
+/// code where the new one keeps what a drawn project relies on.
+pub trait Device: Clone + PartialEq + 'static {
+    /// The item as a library file holds it.
+    type File: DeserializeOwned + serde::Serialize;
+    fn code(&self) -> &str;
+    /// The item of a file, checked: whole, sound, with its source.
+    fn from_file(f: Self::File) -> Result<Self, String>;
+    /// The item as a file holds it, for the pattern.
+    fn to_file(&self) -> Self::File;
+    /// Whether this item may stand in place of the built-in `old`.
+    fn keeps(&self, old: &Self) -> Result<(), String>;
+    /// The same item whatever source it names.
+    fn same(&self, old: &Self) -> bool;
+}
+
+/// The items of `T`: the built-in ones with the library's laid over them,
+/// the built-in table itself when the library has none. Read once, by
+/// the caller's `OnceLock`.
+pub fn devices<T: Device>(category: &str, built_in: &'static [T]) -> &'static [T] {
+    let dirs = dirs();
+    if dirs.is_empty() {
+        return built_in;
+    }
+    let (found, mut notes) = load_devices::<T>(category, dirs);
+    if found.is_empty() {
+        record(notes);
+        return built_in;
+    }
+    let (merged, more) = merge_devices(category, built_in, found);
+    notes.extend(more);
+    record(notes);
+    match merged {
+        Some(m) => Box::leak(m.into_boxed_slice()),
+        None => built_in,
+    }
+}
+
+/// The items of `T` in `dirs`, checked, with a note for each left out.
+pub fn load_devices<T: Device>(category: &str, dirs: &[PathBuf]) -> (Vec<(T, String)>, Vec<Note>) {
+    let mut items: Vec<(T, String)> = vec![];
+    let mut notes = vec![];
+    for dir in dirs {
+        let (entries, bad) = read_dir(dir, category);
+        notes.extend(bad);
+        for e in entries {
+            let reject = |id: String, why: String| Note {
+                category: category.to_string(),
+                id,
+                from: e.from.clone(),
+                outcome: Outcome::Rejected(why),
+            };
+            let list = match parse::<serde_json::Value>(&e.text) {
+                Err(why) => {
+                    notes.push(reject(String::new(), why));
+                    continue;
+                }
+                Ok(list) => list,
+            };
+            for v in list {
+                let id = v
+                    .get("id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let t = serde_json::from_value::<T::File>(v)
+                    .map_err(|e| format!("the item does not fit its category: {e}"))
+                    .and_then(T::from_file);
+                match t {
+                    Err(why) => notes.push(reject(id, why)),
+                    Ok(t) => match items.iter().position(|(x, _)| x.code() == t.code()) {
+                        Some(i) => items[i] = (t, e.from.clone()),
+                        None => items.push((t, e.from.clone())),
+                    },
+                }
+            }
+        }
+    }
+    (items, notes)
+}
+
+/// The built-in items with the library's laid over them, and a note for
+/// each library item; none when nothing changes. A new code is added
+/// after the built-in items, so a calculation that takes the first item
+/// that fits takes the same built-in one as before wherever one fits.
+pub fn merge_devices<T: Device>(
+    category: &str,
+    built_in: &[T],
+    found: Vec<(T, String)>,
+) -> (Option<Vec<T>>, Vec<Note>) {
+    let mut out = built_in.to_vec();
+    let mut notes = vec![];
+    let mut changed = false;
+    for (t, from) in found {
+        let outcome = match built_in.iter().position(|b| b.code() == t.code()) {
+            None => {
+                out.push(t.clone());
+                changed = true;
+                Outcome::Added
+            }
+            Some(i) if t.same(&built_in[i]) => Outcome::Same,
+            Some(i) => match t.keeps(&built_in[i]) {
+                Err(why) => Outcome::Rejected(why),
+                Ok(()) => {
+                    out[i] = t.clone();
+                    changed = true;
+                    Outcome::Replaced
+                }
+            },
+        };
+        notes.push(Note {
+            category: category.to_string(),
+            id: t.code().to_string(),
+            from,
+            outcome,
+        });
+    }
+    (changed.then_some(out), notes)
+}
+
+/// Write the built-in items of `T` into `dir` as the library holds them
+/// (`<category>/<code>.json`), as a pattern. Returns how many.
+pub fn write_device_pattern<T: Device>(
+    category: &str,
+    dir: &Path,
+    built_in: &[T],
+) -> std::io::Result<usize> {
+    let out = dir.join(category);
+    std::fs::create_dir_all(&out)?;
+    for t in built_in {
+        let mut v = serde_json::to_value(t.to_file()).map_err(std::io::Error::other)?;
+        strip_unset(&mut v);
+        let text = serde_json::to_string_pretty(&v).map_err(std::io::Error::other)?;
+        std::fs::write(out.join(format!("{}.json", t.code())), text)?;
+    }
+    Ok(built_in.len())
+}
+
+/// The device categories: each its folder, its name for people, how many
+/// items are built in and how many with the library's (reading the
+/// library when nothing asked for them yet).
+pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
+    use crate::{circpump, extractfans as xf};
+    vec![
+        (
+            PUMPS,
+            "Circulating pumps and pump groups",
+            circpump::PUMPS.len(),
+            circpump::all().len(),
+        ),
+        (FANS, "Extract fans", xf::FANS.len(), xf::fans().len()),
+        (
+            AIR_VALVES,
+            "Extract valves",
+            xf::VALVES.len(),
+            xf::valves().len(),
+        ),
+        (
+            AIR_OUTLETS,
+            "Outlets to the outdoors",
+            xf::OUTLETS.len(),
+            xf::outlets().len(),
+        ),
+    ]
+}
+
+/// Write the built-in devices into `dir` as the library holds them, as a
+/// pattern. Returns how many.
+pub fn write_device_patterns(dir: &Path) -> std::io::Result<usize> {
+    use crate::{circpump, extractfans as xf};
+    Ok(write_device_pattern(PUMPS, dir, circpump::PUMPS)?
+        + write_device_pattern(FANS, dir, xf::FANS)?
+        + write_device_pattern(AIR_VALVES, dir, xf::VALVES)?
+        + write_device_pattern(AIR_OUTLETS, dir, xf::OUTLETS)?)
+}
+
+/// Text read from a file, kept for the rest of the run (an item of the
+/// library lives as long as the program, as a built-in one does).
+pub fn keep(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// A list read from a file, kept for the rest of the run.
+pub fn keep_list<T>(v: Vec<T>) -> &'static [T] {
+    Box::leak(v.into_boxed_slice())
+}
+
+/// A text of an item: not empty when `needed`, at most `max` characters.
+pub fn check_text(what: &str, s: &str, needed: bool, max: usize) -> Result<(), String> {
+    if needed && s.trim().is_empty() {
+        return Err(format!("the item has no \"{what}\""));
+    }
+    if s.chars().count() > max {
+        return Err(format!("\"{what}\" is longer than {max} characters"));
+    }
+    Ok(())
+}
+
+/// The source of an item's data: the maker's catalogue or data sheet.
+pub fn check_source(s: &str) -> Result<(), String> {
+    if s.trim().is_empty() {
+        return Err(
+            "no source of the data: give \"source\" (the maker's catalogue or data sheet)".into(),
+        );
+    }
+    check_text("source", s, true, 1000)
+}
+
+/// A curve of points (flow, value): 2 to 500 of them, flow rising, every
+/// value finite and within its range.
+pub fn check_curve(what: &str, c: &[(f64, f64)], q_max: f64, v_max: f64) -> Result<(), String> {
+    if c.len() < 2 || c.len() > 500 {
+        return Err(format!("the curve \"{what}\" must have 2 to 500 points"));
+    }
+    for (i, &(q, v)) in c.iter().enumerate() {
+        check_number(&format!("{what}[{i}] (flow)"), q, 0.0, q_max)?;
+        check_number(&format!("{what}[{i}] (value)"), v, 0.0, v_max)?;
+        if i > 0 && q <= c[i - 1].0 {
+            return Err(format!("{what}[{i}]: the flow must rise"));
+        }
+    }
+    Ok(())
+}
+
+/// A price: a real amount in euros (prices are kept only in €).
+pub fn check_price(p: &Option<(f64, String)>) -> Result<(), String> {
+    if let Some((v, cur)) = p {
+        check_number("price", *v, 0.0, 1e7)?;
+        if !cur.trim_start().starts_with('€') {
+            return Err("a price must be in € (\"€\", \"€ bez DPH\", \"€ s DPH\")".into());
+        }
+        check_text("price", cur, true, 40)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +893,118 @@ mod tests {
             notes.iter().all(|n| n.outcome == Outcome::Same),
             "{notes:?}"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Every built-in device written as a pattern reads back the same:
+    /// nothing changes, every value whole (floats bit for bit).
+    fn pattern_round_trip<T: Device>(category: &str, built_in: &'static [T]) {
+        let d = temp(category);
+        let n = write_device_pattern(category, &d, built_in).unwrap();
+        assert_eq!(n, built_in.len());
+        let (found, notes) = load_devices::<T>(category, std::slice::from_ref(&d));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(found.len(), n);
+        for (t, _) in &found {
+            let b = built_in.iter().find(|b| b.code() == t.code()).unwrap();
+            assert!(t == b, "{} differs after the pattern", t.code());
+        }
+        let (merged, notes) = merge_devices(category, built_in, found);
+        assert!(merged.is_none());
+        assert!(
+            notes.iter().all(|n| n.outcome == Outcome::Same),
+            "{notes:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_device_patterns_read_back_the_same() {
+        use crate::{circpump, extractfans as xf};
+        pattern_round_trip(PUMPS, circpump::PUMPS);
+        pattern_round_trip(FANS, xf::FANS);
+        pattern_round_trip(AIR_VALVES, xf::VALVES);
+        pattern_round_trip(AIR_OUTLETS, xf::OUTLETS);
+    }
+
+    #[test]
+    fn library_devices_add_replace_and_reject() {
+        use crate::circpump::CircPump;
+        use crate::extractfans::{Accessory, Fan};
+        let d = temp("devices");
+        let dir = d.join(PUMPS);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a new pump (made up for the test only), a corrected built-in one
+        // and three that are not sound
+        std::fs::write(
+            dir.join("a.json"),
+            r#"[
+              {"id": "TEST-PUMP", "maker": "Test", "name": "T 1", "hMaxM": 2.0,
+               "qMaxM3h": 1.0, "portMm": 130, "motorMm": [100, 90, 90],
+               "duty": "heating", "source": "test data sheet"},
+              {"id": "WILO-STARZ-NOVA-A", "maker": "Wilo", "name": "Star-Z NOVA A",
+               "article": "4132761", "hMaxM": 1.0, "qMaxM3h": 0.4, "p1W": [3, 5],
+               "connection": "G 1", "portMm": 138, "motorMm": [119, 83, 84],
+               "weightKg": 1.05, "valves": true, "duty": "hotWater",
+               "source": "corrected data sheet"},
+              {"id": "NO-SOURCE", "maker": "X", "name": "Y", "hMaxM": 1, "qMaxM3h": 1,
+               "portMm": 80, "motorMm": [1, 1, 1], "duty": "heating", "source": " "},
+              {"id": "WILO-YONOS-PICO-15-1-6", "maker": "Wilo", "name": "Z", "hMaxM": 6,
+               "qMaxM3h": 3.5, "portMm": 130, "motorMm": [1, 1, 1], "duty": "hotWater",
+               "source": "s"},
+              {"id": "BAD-NUMBER", "maker": "X", "name": "Y", "hMaxM": -1, "qMaxM3h": 1,
+               "portMm": 80, "motorMm": [1, 1, 1], "duty": "heating", "source": "s"}
+            ]"#,
+        )
+        .unwrap();
+        let (found, notes) = load_devices::<CircPump>(PUMPS, std::slice::from_ref(&d));
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes.iter().any(|n| n.id == "NO-SOURCE"));
+        assert!(notes.iter().any(|n| n.id == "BAD-NUMBER"));
+        let (merged, notes) = merge_devices(PUMPS, crate::circpump::PUMPS, found);
+        let merged = merged.unwrap();
+        assert_eq!(merged.len(), crate::circpump::PUMPS.len() + 1);
+        // built-in order kept, the new one last
+        assert_eq!(merged.last().unwrap().id, "TEST-PUMP");
+        assert_eq!(merged[0].weight_kg, 1.05);
+        assert_eq!(merged[0].source, "corrected data sheet");
+        let out = |id: &str| notes.iter().find(|n| n.id == id).unwrap().outcome.clone();
+        assert_eq!(out("TEST-PUMP"), Outcome::Added);
+        assert_eq!(out("WILO-STARZ-NOVA-A"), Outcome::Replaced);
+        assert!(matches!(
+            out("WILO-YONOS-PICO-15-1-6"),
+            Outcome::Rejected(_)
+        ));
+
+        // a fan without a speed a project may name, a valve priced in Kč
+        let fans = d.join(FANS);
+        std::fs::create_dir_all(&fans).unwrap();
+        let mut file = <Fan as Device>::to_file(&crate::extractfans::FANS[0]);
+        file.speeds.truncate(1);
+        std::fs::write(fans.join("f.json"), serde_json::to_string(&file).unwrap()).unwrap();
+        let (found, notes) = load_devices::<Fan>(FANS, std::slice::from_ref(&d));
+        assert!(notes.is_empty(), "{notes:?}");
+        let (merged, notes) = merge_devices(FANS, crate::extractfans::FANS, found);
+        assert!(merged.is_none());
+        assert!(
+            matches!(notes[0].outcome, Outcome::Rejected(_)),
+            "{notes:?}"
+        );
+        let valves = d.join(AIR_VALVES);
+        std::fs::create_dir_all(&valves).unwrap();
+        let mut v = <Accessory as Device>::to_file(&crate::extractfans::VALVES[0]);
+        v.id = "NEW-VALVE".into();
+        v.price = Some((150.0, "Kč".into()));
+        std::fs::write(valves.join("v.json"), serde_json::to_string(&v).unwrap()).unwrap();
+        let (found, notes) = load_devices::<Accessory>(AIR_VALVES, std::slice::from_ref(&d));
+        assert!(found.is_empty());
+        assert!(matches!(notes[0].outcome, Outcome::Rejected(_)));
+        // a bad curve: flow not rising
+        v.price = None;
+        v.loss = vec![(50.0, 10.0), (40.0, 20.0)];
+        std::fs::write(valves.join("v.json"), serde_json::to_string(&v).unwrap()).unwrap();
+        let (found, notes) = load_devices::<Accessory>(AIR_VALVES, std::slice::from_ref(&d));
+        assert!(found.is_empty(), "{notes:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

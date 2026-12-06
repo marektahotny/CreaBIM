@@ -30,7 +30,8 @@
 //! read off it is never more than the pump gives.
 
 /// What a pump is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Duty {
     /// Drinking hot water's circulation: a bronze or brass body.
     HotWater,
@@ -40,12 +41,13 @@ pub enum Duty {
 
 /// A pump group: the pump between its maker's ball valves, thermometers
 /// and check valve, with a mixing valve when `mixing`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Group {
     /// DN of its connections.
     pub dn: u32,
     /// The group's kvs, m³/h.
     pub kvs: f64,
+    #[serde(default)]
     pub mixing: bool,
 }
 
@@ -79,6 +81,8 @@ pub struct CircPump {
     pub duty: Duty,
     /// A pump group's valves.
     pub group: Option<Group>,
+    /// Where its data come from: the maker's data sheet or catalogue.
+    pub source: &'static str,
 }
 
 impl CircPump {
@@ -132,6 +136,7 @@ const fn gf(
         about,
         duty: Duty::HotWater,
         group: None,
+        source: "Grundfos: COMFORT PM data booklet 98553150 05.2020; Grundfos Product Center 99164484, 99164488; brožúra COMFORT PM (pumpa.eu 03_CS_MAS00468)",
     }
 }
 
@@ -154,6 +159,7 @@ pub const PUMPS: &[CircPump] = &[
         about: "guľový uzáver a spätná klapka v telese",
         duty: Duty::HotWater,
         group: None,
+        source: "Wilo Star-Z NOVA: technický list Wilo 18. 7. 2025 (pumpa.eu 03_CS_tech-list_1), wilo.com 4132761",
     },
     gf(
         "GF-COMFORT-15-14-BXPM",
@@ -204,6 +210,7 @@ pub const PUMPS: &[CircPump] = &[
         about: "časový spínač, regulácia teploty, termická dezinfekcia",
         duty: Duty::HotWater,
         group: None,
+        source: "Wilo Star-Z NOVA: technický list Wilo 18. 7. 2025 (pumpa.eu 03_CS_tech-list_1), wilo.com 4132761",
     },
     gf(
         "GF-COMFORT-15-14-BPM",
@@ -406,6 +413,7 @@ const fn yonos(
         about: "Δp-c, Δp-v, 3 otáčky; uzávery a spätná klapka zvlášť",
         duty: Duty::Heating,
         group: None,
+        source: "Wilo Yonos PICO: technický list Wilo 24. 7. 2018, wilo.com 4215513 a 4215504",
     }
 }
 
@@ -443,11 +451,146 @@ const fn herz(
         },
         duty: Duty::Heating,
         group: Some(Group { dn, kvs, mixing }),
+        source:
+            "HERZ PUMPFIX: technický list 1 45XX XX, vydanie 0216 (čerpadlo Wilo Yonos PARA RS)",
     }
 }
 
+/// Every pump: the built-in ones ([`PUMPS`]) and after them those of the
+/// element library (`cerpadla`), read once.
+pub fn all() -> &'static [CircPump] {
+    static ALL: std::sync::OnceLock<&'static [CircPump]> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| crate::extlib::devices(crate::extlib::PUMPS, PUMPS))
+}
+
 pub fn by_id(id: &str) -> Option<&'static CircPump> {
-    PUMPS.iter().find(|p| p.id == id)
+    all().iter().find(|p| p.id == id)
+}
+
+/// A pump as the element library holds it (`cerpadla/<id>.json`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PumpFile {
+    pub id: String,
+    pub maker: String,
+    pub name: String,
+    #[serde(default)]
+    pub article: String,
+    /// The highest head, m, at no flow.
+    pub h_max_m: f64,
+    /// The largest flow, m³/h, at no head.
+    pub q_max_m3h: f64,
+    /// Power input, W: least and most.
+    #[serde(default)]
+    pub p1_w: Option<(f64, f64)>,
+    #[serde(default)]
+    pub connection: String,
+    pub port_mm: f64,
+    /// Its motor: how far it stands off the pipe, width, depth, mm.
+    pub motor_mm: (f64, f64, f64),
+    #[serde(default)]
+    pub weight_kg: f64,
+    #[serde(default)]
+    pub valves: bool,
+    #[serde(default)]
+    pub about: String,
+    pub duty: Duty,
+    #[serde(default)]
+    pub group: Option<Group>,
+    pub source: String,
+}
+
+impl crate::extlib::Device for CircPump {
+    type File = PumpFile;
+
+    fn code(&self) -> &str {
+        self.id
+    }
+
+    fn from_file(f: PumpFile) -> Result<Self, String> {
+        use crate::extlib::{check_number as num, check_text as text};
+        crate::extlib::check_code(&f.id)?;
+        text("maker", &f.maker, true, 200)?;
+        text("name", &f.name, true, 200)?;
+        text("article", &f.article, false, 100)?;
+        text("connection", &f.connection, false, 100)?;
+        text("about", &f.about, false, 1000)?;
+        crate::extlib::check_source(&f.source)?;
+        num("hMaxM", f.h_max_m, 0.01, 200.0)?;
+        num("qMaxM3h", f.q_max_m3h, 0.001, 1000.0)?;
+        if let Some((a, b)) = f.p1_w {
+            num("p1W", a, 0.0, 100_000.0)?;
+            num("p1W", b, a, 100_000.0)?;
+        }
+        num("portMm", f.port_mm, 1.0, 5000.0)?;
+        num("motorMm", f.motor_mm.0, 0.0, 5000.0)?;
+        num("motorMm", f.motor_mm.1, 0.0, 5000.0)?;
+        num("motorMm", f.motor_mm.2, 0.0, 5000.0)?;
+        num("weightKg", f.weight_kg, 0.0, 10_000.0)?;
+        if let Some(g) = f.group {
+            num("group.dn", g.dn as f64, 6.0, 1000.0)?;
+            num("group.kvs", g.kvs, 0.01, 10_000.0)?;
+        }
+        Ok(CircPump {
+            id: crate::extlib::keep(f.id),
+            maker: crate::extlib::keep(f.maker),
+            name: crate::extlib::keep(f.name),
+            article: crate::extlib::keep(f.article),
+            h_max_m: f.h_max_m,
+            q_max_m3h: f.q_max_m3h,
+            p1_w: f.p1_w,
+            connection: crate::extlib::keep(f.connection),
+            port_mm: f.port_mm,
+            motor_mm: f.motor_mm,
+            weight_kg: f.weight_kg,
+            valves: f.valves,
+            about: crate::extlib::keep(f.about),
+            duty: f.duty,
+            group: f.group,
+            source: crate::extlib::keep(f.source),
+        })
+    }
+
+    fn to_file(&self) -> PumpFile {
+        PumpFile {
+            id: self.id.into(),
+            maker: self.maker.into(),
+            name: self.name.into(),
+            article: self.article.into(),
+            h_max_m: self.h_max_m,
+            q_max_m3h: self.q_max_m3h,
+            p1_w: self.p1_w,
+            connection: self.connection.into(),
+            port_mm: self.port_mm,
+            motor_mm: self.motor_mm,
+            weight_kg: self.weight_kg,
+            valves: self.valves,
+            about: self.about.into(),
+            duty: self.duty,
+            group: self.group,
+            source: self.source.into(),
+        }
+    }
+
+    /// A pump in place of a built-in one keeps its duty and, for a pump
+    /// group, its kind and size: a project's calculation chose it for them.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.duty != old.duty {
+            return Err("the duty differs from the built-in pump".into());
+        }
+        let kind = |g: Option<Group>| g.map(|g| (g.dn, g.mixing));
+        if kind(self.group) != kind(old.group) {
+            return Err("the pump group's kind or size differs from the built-in one".into());
+        }
+        Ok(())
+    }
+
+    fn same(&self, old: &Self) -> bool {
+        CircPump {
+            source: old.source,
+            ..*self
+        } == *old
+    }
 }
 
 /// The first hot water circulation pump that carries `q_m3h` against
@@ -459,7 +602,7 @@ pub fn select(q_m3h: f64, h_m: f64) -> Option<&'static CircPump> {
 /// The pumps for `duty`: with `group` only the groups (`Some(true)`
 /// mixing ones, `Some(false)` straight ones), else only the bare pumps.
 pub fn of(duty: Duty, group: Option<bool>) -> impl Iterator<Item = &'static CircPump> {
-    PUMPS.iter().filter(move |p| {
+    all().iter().filter(move |p| {
         p.duty == duty
             && match group {
                 None => p.group.is_none(),

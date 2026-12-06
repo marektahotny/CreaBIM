@@ -401,12 +401,16 @@ pub fn start_library() {
             let t0 = std::time::Instant::now();
             let n = creabim_services::pipe_types::all().len();
             let objects = creabim_core::catalogue::all_starters().len();
+            let devices: usize = creabim_services::extlib::device_counts()
+                .iter()
+                .map(|d| d.3)
+                .sum();
             let bad = creabim_services::extlib::notes()
                 .iter()
                 .filter(|n| matches!(n.outcome, creabim_services::extlib::Outcome::Rejected(_)))
                 .count();
             crate::actlog::line(format!(
-                "library: {n} pipe types, {objects} objects, {bad} left out, {:.1} ms",
+                "library: {n} pipe types, {objects} objects, {devices} devices, {bad} left out, {:.1} ms",
                 t0.elapsed().as_secs_f64() * 1000.0
             ));
         });

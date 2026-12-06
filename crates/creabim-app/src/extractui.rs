@@ -125,7 +125,7 @@ impl CreaBimApp {
                         egui::ComboBox::from_id_salt("vzt.extract.fan")
                             .selected_text(shown)
                             .show_ui(ui, |ui| {
-                                for f in xf::FANS {
+                                for f in xf::fans() {
                                     if ui
                                         .selectable_label(
                                             st.fan == f.id,
@@ -160,7 +160,7 @@ impl CreaBimApp {
                             st.fan = if st.central {
                                 xf::CENTRAL_FAN.into()
                             } else {
-                                xf::FANS[0].id.into()
+                                xf::fans()[0].id.into()
                             };
                             st.speed.clear();
                         }
