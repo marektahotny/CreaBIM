@@ -953,9 +953,12 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
         let ran = d.join("ran.txt");
+        // written aside and renamed, so the test never reads it half
+        // written (the shell creates the file before echo fills it)
         let old_body = format!(
-            "echo \"old $CREABIM_UPDATE_FAILED $1\" > '{}'",
-            ran.display()
+            "echo \"old $CREABIM_UPDATE_FAILED $1\" > '{tmp}' && mv '{tmp}' '{ran}'",
+            tmp = d.join("ran.tmp").display(),
+            ran = ran.display()
         );
         for (new_body, starts) in [
             // writes the mark, as the app does on its first frame
