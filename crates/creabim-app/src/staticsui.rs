@@ -10,6 +10,7 @@ use super::CreaBimApp;
 use creabim_core::fireparams::{self, ParamTable};
 use creabim_core::{ElementId, ElementKind};
 use creabim_services::statics::{self, Load, Settings, TakeDown};
+use creabim_services::zonemap;
 use eframe::egui::{self, Vec2};
 
 /// The window's state.
@@ -379,6 +380,158 @@ fn choose(
     changed
 }
 
+const HELP_SITE: &str = "Where the building is: the project's latitude and longitude (Project › Information), else its S-JTSK point from the map downloader. The button takes the snow and wind zones from the zone maps of the national annexes at that point.";
+const HELP_SNOW_ZONE: &str = "The zone of the snow map of STN EN 1991-1-3/NA (1–5). sk = a + A/b, A = the altitude of the site (CSS 01/2026 tab. 5.1). Near the border of two zones read it in the national annex's map.";
+const HELP_ALTITUDE: &str = "The altitude A of the site in m above sea level, for the snow sk = a + A/b and the wind zone. By default the project's ±0,000 (Project › Information); set it by hand when the terrain at the building differs.";
+const HELP_WIND_ZONE: &str = "Wind zone (CSS 01/2026 III-5.3): 1 = vb,0 24 m/s and 2 = 26 m/s by the map of STN EN 1991-1-4/NA; 3 = 700–1300 m above sea level (30 m/s), 4 = above 1300 m (33 m/s). Above 700 m in rugged terrain the map asks for a special assessment.";
+const HELP_CE: &str = "Exposure coefficient Ce (STN EN 1991-1-3, tab. 5.1). Windswept 0,8: flat open land exposed on all sides, with little or no shelter from terrain, buildings or trees. Normal 1,0: the wind does not blow the snow off the roof much, because of the terrain, other buildings or trees. Sheltered 1,2: the building is much lower than the terrain around it or surrounded by high trees or higher buildings.";
+const HELP_TERRAIN: &str = "Terrain category (STN EN 1991-1-4, tab. 4.1; R. Hlinka, ŽU): 0 sea or coast – not used in Slovakia; I lakes and flat horizontal land without obstacles; II land with low vegetation and isolated obstacles; III land covered with vegetation or buildings (villages, forest, suburbs); IV land with at least 15 % covered by buildings higher than 15 m. The terrain on the windward side decides.";
+
+/// The zone maps (private file [`zonemap::FILE`] in the norm tables'
+/// folder or the settings folder), read once per folder.
+fn zone_maps() -> std::sync::Arc<Result<zonemap::ZoneMaps, String>> {
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<
+        Option<(
+            Vec<std::path::PathBuf>,
+            Arc<Result<zonemap::ZoneMaps, String>>,
+        )>,
+    > = Mutex::new(None);
+    let dirs: Vec<std::path::PathBuf> = super::normtablesui::saved_folder()
+        .into_iter()
+        .chain(crate::files::settings_dir())
+        .collect();
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((d, m)) = c.as_ref() {
+        if *d == dirs {
+            return m.clone();
+        }
+    }
+    let read = dirs
+        .iter()
+        .map(|d| d.join(zonemap::FILE))
+        .find(|f| f.is_file())
+        .ok_or_else(|| {
+            format!(
+                "{} – {}",
+                zonemap::FILE,
+                crate::i18n::tr("not in the folder of the norm tables")
+            )
+        })
+        .and_then(|f| {
+            std::fs::read_to_string(&f)
+                .map_err(|e| e.to_string())
+                .and_then(|text| zonemap::ZoneMaps::parse(&text))
+        });
+    let m = Arc::new(read);
+    *c = Some((dirs, m.clone()));
+    m
+}
+
+/// The site in WGS84 degrees and where it came from.
+fn site_wgs84(model: &creabim_core::Model) -> Option<(f64, f64, &'static str)> {
+    let (_, p) = model.project_info()?;
+    if let (Some(lat), Some(lon)) = (p.latitude, p.longitude) {
+        return Some((lat, lon, "Project › Information"));
+    }
+    let [e, n] = p.sjtsk?;
+    let (lat, lon) = creabim_exchange::kataster::jtsk_to_wgs84(e, n);
+    Some((lat, lon, "S-JTSK of the project"))
+}
+
+/// The zones at the site: (snow zone, sAd, vb,0 hit, wind zone).
+struct SiteZones {
+    sk: Option<zonemap::Hit>,
+    sad: Option<zonemap::Hit>,
+    vb0: Option<zonemap::Hit>,
+    wind: Option<u32>,
+}
+
+fn site_zones(maps: &zonemap::ZoneMaps, lat: f64, lon: f64, altitude: f64) -> SiteZones {
+    let vb0 = maps.at("vb0", lat, lon);
+    SiteZones {
+        sk: maps.at("sk", lat, lon),
+        sad: maps.at("sAd", lat, lon),
+        wind: vb0.as_ref().map(|h| zonemap::wind_zone(h.zone, altitude)),
+        vb0,
+    }
+}
+
+fn site_row(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    tables: &[ParamTable],
+    model: &creabim_core::Model,
+    altitude: f64,
+) {
+    let t = crate::i18n::tr;
+    let warn = ui.visuals().warn_fg_color;
+    ui.vertical(|ui| {
+        let Some((lat, lon, from)) = site_wgs84(model) else {
+            ui.weak(t("not set: the latitude and longitude in Project › Information, or the map documents with the S-JTSK point"));
+            return;
+        };
+        ui.label(format!(
+            "{}° N, {}° E ({})",
+            crate::i18n::num(lat, 5),
+            crate::i18n::num(lon, 5),
+            t(from)
+        ));
+        let maps = zone_maps();
+        let maps = match maps.as_ref() {
+            Ok(m) => m,
+            Err(e) => {
+                ui.colored_label(warn, format!("{}: {e}", t("Zone maps")));
+                return;
+            }
+        };
+        let z = site_zones(maps, lat, lon, altitude);
+        if z.sk.is_none() && z.vb0.is_none() {
+            ui.colored_label(warn, t("the site is outside the zone maps of Slovakia"));
+            return;
+        }
+        let hit = |h: &Option<zonemap::Hit>, f: &dyn Fn(&zonemap::Hit) -> String| {
+            h.as_ref().map_or("—".to_string(), |h| {
+                let mut x = f(h);
+                if h.near() {
+                    x += &format!(" ⚠ {} {} km", t("another zone at"), crate::i18n::num(h.edge_km, 1));
+                }
+                x
+            })
+        };
+        ui.label(format!(
+            "{}: {}  ·  sAd: {}  ·  vb,0: {}",
+            t("snow zone"),
+            hit(&z.sk, &|h| h.zone.to_string()),
+            hit(&z.sad, &|h| if h.value == "N/A" { t("not considered") } else { h.zone.to_string() }),
+            hit(&z.vb0, &|h| format!("{} m/s, {} {}", h.value, t("wind zone"), z.wind.unwrap_or(h.zone))),
+        ));
+        if [&z.sk, &z.sad, &z.vb0].iter().any(|h| h.as_ref().is_some_and(|h| h.near())) {
+            ui.colored_label(warn, t("Near the border of a zone: check it in the map of the national annex."));
+        }
+        let has = |id: &str, k: &str| statics::keys(tables, id).iter().any(|x| x.0 == k);
+        let snow = z.sk.as_ref().map(|h| h.zone.to_string()).filter(|k| has(statics::T_SNOW_ZONES, k));
+        let wind = z.wind.map(|w| w.to_string()).filter(|k| has(statics::T_WIND_ZONES, k));
+        let same = snow.as_ref().is_none_or(|k| *k == s.snow_zone)
+            && wind.as_ref().is_none_or(|k| *k == s.wind_zone);
+        if ui
+            .add_enabled(
+                !same && (snow.is_some() || wind.is_some()),
+                egui::Button::new(t("Fill in by the site")),
+            )
+            .on_hover_text(t("Sets the snow zone and the wind zone from the maps at the site (the wind zone rises with the altitude)"))
+            .clicked()
+        {
+            if let Some(k) = snow {
+                s.snow_zone = k;
+            }
+            if let Some(k) = wind {
+                s.wind_zone = k;
+            }
+        }
+    });
+}
+
 fn inputs(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -409,11 +562,17 @@ fn inputs(
         .into_iter()
         .map(|(k, _)| (k, String::new()))
         .collect();
+    let altitude = s.altitude.unwrap_or(td.altitude);
     egui::Grid::new("statics.inputs")
         .num_columns(2)
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
-            ui.label(t("Snow zone (map of STN EN 1991-1-3/NA)"));
+            ui.label(t("Site of the building"))
+                .on_hover_text(t(HELP_SITE));
+            site_row(ui, s, tables, model, altitude);
+            ui.end_row();
+            ui.label(t("Snow zone (map of STN EN 1991-1-3/NA)"))
+                .on_hover_text(t(HELP_SNOW_ZONE));
             choose(
                 ui,
                 "statics.snow",
@@ -422,7 +581,8 @@ fn inputs(
                 Some("not set"),
             );
             ui.end_row();
-            ui.label(t("Altitude of the site"));
+            ui.label(t("Altitude of the site"))
+                .on_hover_text(t(HELP_ALTITUDE));
             ui.horizontal(|ui| {
                 let mut own = s.altitude.is_some();
                 if ui.checkbox(&mut own, t("set by hand")).changed() {
@@ -453,14 +613,14 @@ fn inputs(
                 None => t("set the snow zone"),
             });
             ui.end_row();
-            ui.label(t("Wind zone"));
+            ui.label(t("Wind zone")).on_hover_text(t(HELP_WIND_ZONE));
             let wind = zones(statics::T_WIND_ZONES)
                 .into_iter()
                 .map(|(k, _)| (k, String::new()))
                 .collect::<Vec<_>>();
             choose(ui, "statics.wind", &mut s.wind_zone, &wind, Some("not set"));
             ui.end_row();
-            ui.label(t("Site for snow (Ce)"));
+            ui.label(t("Site for snow (Ce)")).on_hover_text(t(HELP_CE));
             let ce: Vec<_> = statics::keys(tables, statics::T_SNOW_EXPOSURE)
                 .into_iter()
                 .filter(|k| k.0.starts_with("Ce_"))
@@ -473,7 +633,8 @@ fn inputs(
                 t("on the roofs: the snow can't slide off (μ1 as on a flat roof)"),
             );
             ui.end_row();
-            ui.label(t("Terrain category (wind)"));
+            ui.label(t("Terrain category (wind)"))
+                .on_hover_text(t(HELP_TERRAIN));
             choose(
                 ui,
                 "statics.terrain",
