@@ -326,13 +326,7 @@ impl Condensed {
                 }
             }
         }
-        Self {
-            l,
-            r,
-            k,
-            full,
-            rel,
-        }
+        Self { l, r, k, full, rel }
     }
 
     fn krr_solve(&self, rhs: Vec<f64>) -> Vec<f64> {
@@ -354,7 +348,12 @@ impl Condensed {
         let keep: Vec<usize> = (0..12).filter(|i| !self.rel.contains(i)).collect();
         let mut out = f0;
         for &i in &keep {
-            let s: f64 = self.rel.iter().zip(&x).map(|(&r, xv)| self.full[i][r] * xv).sum();
+            let s: f64 = self
+                .rel
+                .iter()
+                .zip(&x)
+                .map(|(&r, xv)| self.full[i][r] * xv)
+                .sum();
             out[i] = f0[i] - s;
         }
         for &i in &self.rel {
@@ -379,7 +378,8 @@ impl Condensed {
     fn to_global(&self, l: &[f64; 12]) -> [f64; 12] {
         let mut out = [0.0; 12];
         for blk in 0..4 {
-            let v = self.r[0] * l[blk * 3] + self.r[1] * l[blk * 3 + 1] + self.r[2] * l[blk * 3 + 2];
+            let v =
+                self.r[0] * l[blk * 3] + self.r[1] * l[blk * 3 + 1] + self.r[2] * l[blk * 3 + 2];
             out[blk * 3] = v.x;
             out[blk * 3 + 1] = v.y;
             out[blk * 3 + 2] = v.z;
@@ -484,7 +484,11 @@ impl Frame {
     pub fn solver(&self) -> Solver<'_> {
         Solver {
             frame: self,
-            cond: self.members.iter().map(|m| Condensed::of(self, m)).collect(),
+            cond: self
+                .members
+                .iter()
+                .map(|m| Condensed::of(self, m))
+                .collect(),
             factors: HashMap::new(),
         }
     }
@@ -531,7 +535,10 @@ impl Solver<'_> {
                     }
                 }
             }
-            let dofs: Vec<usize> = (0..6).map(|d| m.a * 6 + d).chain((0..6).map(|d| m.b * 6 + d)).collect();
+            let dofs: Vec<usize> = (0..6)
+                .map(|d| m.a * 6 + d)
+                .chain((0..6).map(|d| m.b * 6 + d))
+                .collect();
             for (i, &gi) in dofs.iter().enumerate() {
                 let Some(ei) = eq[gi] else { continue };
                 for (j, &gj) in dofs.iter().enumerate() {
@@ -768,7 +775,8 @@ impl Solution {
         // the part after the point on the part before: R = −F − q·s, its
         // moment about the point −(M + (−s,0,0)×F + (−s²/2,0,0)×q)
         let r = -f - q * s;
-        let mr = -(m + DVec3::new(-s, 0.0, 0.0).cross(f) + DVec3::new(-s * s / 2.0, 0.0, 0.0).cross(q));
+        let mr =
+            -(m + DVec3::new(-s, 0.0, 0.0).cross(f) + DVec3::new(-s * s / 2.0, 0.0, 0.0).cross(q));
         Forces {
             n: r.x,
             vy: -r.y,
@@ -845,7 +853,11 @@ mod tests {
             nodes: vec![],
         };
         let s = f.solve(&case).unwrap();
-        assert!((s.reactions[0][2] - 4.0).abs() < 1e-9, "{:?}", s.reactions[0]);
+        assert!(
+            (s.reactions[0][2] - 4.0).abs() < 1e-9,
+            "{:?}",
+            s.reactions[0]
+        );
         assert!((s.reactions[1][2] - 4.0).abs() < 1e-9);
         let m = s.forces(0, 2.0);
         assert!((m.my - 4.0).abs() < 1e-9, "{m:?}");
@@ -853,7 +865,11 @@ mod tests {
         let (_, w) = s.deflection(&f, 0, 2.0);
         let exact = -5.0 * 2.0 * 4f64.powi(4) / (384.0 * 1000.0);
         assert!((w - exact).abs() < 1e-9, "{w} {exact}");
-        assert!((s.disp[0][4] - 2.0 * 64.0 / (24.0 * 1000.0)).abs() < 1e-9, "{:?}", s.disp[0]);
+        assert!(
+            (s.disp[0][4] - 2.0 * 64.0 / (24.0 * 1000.0)).abs() < 1e-9,
+            "{:?}",
+            s.disp[0]
+        );
     }
 
     #[test]
@@ -872,7 +888,11 @@ mod tests {
         };
         let s = f.solve(&case).unwrap();
         assert!((s.disp[1][1] - 1.5 * 27.0 / (3.0 * 500.0)).abs() < 1e-9);
-        assert!((s.reactions[0][5] - -4.5).abs() < 1e-9, "{:?}", s.reactions[0]);
+        assert!(
+            (s.reactions[0][5] - -4.5).abs() < 1e-9,
+            "{:?}",
+            s.reactions[0]
+        );
         assert!((s.forces(0, 0.0).mz.abs() - 4.5).abs() < 1e-9);
     }
 
@@ -891,7 +911,11 @@ mod tests {
             nodes: vec![],
         };
         let s = f.solve(&case).unwrap();
-        assert!((s.reactions[1][2] - 1.5).abs() < 1e-9, "{:?}", s.reactions[1]);
+        assert!(
+            (s.reactions[1][2] - 1.5).abs() < 1e-9,
+            "{:?}",
+            s.reactions[1]
+        );
         assert!(s.ends[0][10].abs() < 1e-9);
         assert!((s.forces(0, 0.0).my - -2.0).abs() < 1e-9);
     }

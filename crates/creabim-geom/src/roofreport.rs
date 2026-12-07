@@ -120,7 +120,13 @@ impl Doc {
         });
     }
 
-    pub(crate) fn line_with(&mut self, pts: Vec<DVec2>, width: f64, gray: f64, dash: Option<[f64; 2]>) {
+    pub(crate) fn line_with(
+        &mut self,
+        pts: Vec<DVec2>,
+        width: f64,
+        gray: f64,
+        dash: Option<[f64; 2]>,
+    ) {
         self.ops().push(Op::Line {
             pts,
             width,

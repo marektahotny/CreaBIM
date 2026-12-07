@@ -1011,18 +1011,6 @@ fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
-mod project_name_tests {
-    #[test]
-    fn a_projects_name_keeps_its_own_dots() {
-        assert_eq!(super::project_name("House-1.1.1.creabim"), "House-1.1.1");
-        assert_eq!(super::project_name("house.creabim.json"), "house");
-        assert_eq!(super::project_name("house.ifc"), "house");
-        assert_eq!(super::project_name("house"), "house");
-        assert_eq!(super::project_name(""), "CreaBIM project");
-    }
-}
-
 /// `creabim steel-frame`: the steel frame's space calculation, printed and
 /// saved as its PDF protocol.
 fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), String> {
@@ -1095,7 +1083,13 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
         let Some(f) = r.feet.get(k) else { continue };
         let show = |f: Option<steelframe::FootForce>| {
             f.map_or("—".into(), |f| {
-                format!("N {:.2} Vx {:.2} Vy {:.2} (k{})", f.n, f.vx, f.vy, f.combo + 1)
+                format!(
+                    "N {:.2} Vx {:.2} Vy {:.2} (k{})",
+                    f.n,
+                    f.vx,
+                    f.vy,
+                    f.combo + 1
+                )
             })
         };
         println!(
@@ -1115,4 +1109,16 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
         .unwrap_or_default();
     let bytes = creabim_geom::steelreport::pdf(&r, &s, &tables, &project);
     std::fs::write(out, bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod project_name_tests {
+    #[test]
+    fn a_projects_name_keeps_its_own_dots() {
+        assert_eq!(super::project_name("House-1.1.1.creabim"), "House-1.1.1");
+        assert_eq!(super::project_name("house.creabim.json"), "house");
+        assert_eq!(super::project_name("house.ifc"), "house");
+        assert_eq!(super::project_name("house"), "house");
+        assert_eq!(super::project_name(""), "CreaBIM project");
+    }
 }

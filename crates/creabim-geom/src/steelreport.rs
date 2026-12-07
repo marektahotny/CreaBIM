@@ -38,27 +38,42 @@ fn scheme(d: &mut Doc, r: &SteelFrame, h: f64) {
     for (mi, m) in r.fe.members.iter().enumerate() {
         let (a, b) = (at(pts[m.a]), at(pts[m.b]));
         let rod = m.rod;
-        d.line_with(vec![a, b], if rod { 0.18 } else { 0.35 }, 0.0, rod.then_some([1.2, 0.8]));
+        d.line_with(
+            vec![a, b],
+            if rod { 0.18 } else { 0.35 },
+            0.0,
+            rod.then_some([1.2, 0.8]),
+        );
         let _ = mi;
     }
     // each drawn member's mark at its middle
     for b in &r.bars {
         let mid = at(project((b.a + b.b) / 2.0));
-        d.put(mid + DVec2::new(0.8, 0.8), 2.0, &b.mark, Anchor::Start, false);
+        d.put(
+            mid + DVec2::new(0.8, 0.8),
+            2.0,
+            &b.mark,
+            Anchor::Start,
+            false,
+        );
     }
     for sp in &r.supports {
         let p = at(pts[sp.node]);
-        let tri = vec![
-            p,
-            p + DVec2::new(-1.4, -2.2),
-            p + DVec2::new(1.4, -2.2),
-            p,
-        ];
+        let tri = vec![p, p + DVec2::new(-1.4, -2.2), p + DVec2::new(1.4, -2.2), p];
         d.line(tri, 0.25);
         if sp.fixed {
-            d.line(vec![p + DVec2::new(-2.0, -2.6), p + DVec2::new(2.0, -2.6)], 0.35);
+            d.line(
+                vec![p + DVec2::new(-2.0, -2.6), p + DVec2::new(2.0, -2.6)],
+                0.35,
+            );
         }
-        d.put(p + DVec2::new(0.0, -5.0), 2.1, &sp.name, Anchor::Middle, true);
+        d.put(
+            p + DVec2::new(0.0, -5.0),
+            2.1,
+            &sp.name,
+            Anchor::Middle,
+            true,
+        );
     }
     d.y = top - h;
 }
@@ -78,7 +93,10 @@ pub fn pdf_with(
     let head = if project.trim().is_empty() {
         "Statický výpočet – oceľová konštrukcia".to_string()
     } else {
-        format!("Statický výpočet – oceľová konštrukcia  ·  {}", project.trim())
+        format!(
+            "Statický výpočet – oceľová konštrukcia  ·  {}",
+            project.trim()
+        )
     };
     let mut d = Doc::new(head, setup);
     d.heading("1. Podklady a predpoklady");
@@ -108,7 +126,10 @@ pub fn pdf_with(
         &format!("E = {} MPa, G = {} MPa", opt(r.e, 0), opt(r.g, 0)),
     );
     if !r.sources.is_empty() {
-        d.para("Zdroje hodnôt z tabuliek noriem sú vypísané na konci protokolu (kap. 7).", 2.6);
+        d.para(
+            "Zdroje hodnôt z tabuliek noriem sú vypísané na konci protokolu (kap. 7).",
+            2.6,
+        );
     }
     if let Some(e) = &r.error {
         d.heading("Výpočet sa nedá vykonať");
@@ -152,8 +173,14 @@ pub fn pdf_with(
         ],
         &rows,
     );
-    d.pair("Celková hmotnosť konštrukcie:", &format!("{} kg", num(r.mass(), 2)));
-    d.pair("Náterová plocha:", &format!("{} m²", num(r.paint_area(), 2)));
+    d.pair(
+        "Celková hmotnosť konštrukcie:",
+        &format!("{} kg", num(r.mass(), 2)),
+    );
+    d.pair(
+        "Náterová plocha:",
+        &format!("{} m²", num(r.paint_area(), 2)),
+    );
     d.subheading("Prierezy");
     let mut seen: Vec<String> = vec![];
     let mut rows = vec![];
@@ -187,10 +214,16 @@ pub fn pdf_with(
 
     d.heading("3. Zaťaženie");
     if !r.roof.form.is_empty() {
-        d.pair("Strecha:", &format!("{}, sklon {}°", r.roof.form, num(r.roof.pitch, 1)));
+        d.pair(
+            "Strecha:",
+            &format!("{}, sklon {}°", r.roof.form, num(r.roof.pitch, 1)),
+        );
     }
     if r.roof.area > 0.0 {
-        d.pair("Zaťažená plocha (pôdorys):", &format!("{} m²", num(r.roof.area, 2)));
+        d.pair(
+            "Zaťažená plocha (pôdorys):",
+            &format!("{} m²", num(r.roof.area, 2)),
+        );
     }
     let rows: Vec<Vec<String>> = r
         .roof
@@ -216,10 +249,15 @@ pub fn pdf_with(
             &rows,
         );
     }
-    d.pair("Stále zaťaženie strechy gk:", &format!("{} kN/m² strechy", num(r.roof.g, 3)));
+    d.pair(
+        "Stále zaťaženie strechy gk:",
+        &format!("{} kN/m² strechy", num(r.roof.g, 3)),
+    );
     d.pair(
         "Sneh na streche s:",
-        &r.roof.s.map_or("—".into(), |v| format!("{} kN/m² pôdorysu", num(v, 3))),
+        &r.roof
+            .s
+            .map_or("—".into(), |v| format!("{} kN/m² pôdorysu", num(v, 3))),
     );
     if !r.roof.s_note.is_empty() {
         d.para(&r.roof.s_note, 2.5);
@@ -267,7 +305,11 @@ pub fn pdf_with(
         })
         .collect();
     d.table(
-        &[("Č.", 10.0, true), ("", 12.0, false), ("Kombinácia", 148.0, false)],
+        &[
+            ("Č.", 10.0, true),
+            ("", 12.0, false),
+            ("Kombinácia", 148.0, false),
+        ],
         &rows,
     );
 
@@ -281,7 +323,8 @@ pub fn pdf_with(
     let mut rows = vec![];
     for (bi, b) in r.bars.iter().enumerate() {
         let Some(e) = r.env.get(bi) else { continue };
-        let pk = |p: steelframe::Peak, places: usize| format!("{} ({})", num(p.v, places), p.combo + 1);
+        let pk =
+            |p: steelframe::Peak, places: usize| format!("{} ({})", num(p.v, places), p.combo + 1);
         let abs = |k: usize| {
             if e.max[k].v.abs() >= e.min[k].v.abs() {
                 e.max[k]
@@ -383,7 +426,11 @@ pub fn pdf_with(
         ] {
             let Some(ff) = ff else { continue };
             rows.push(vec![
-                if what == "max. ťah" { head.clone() } else { String::new() },
+                if what == "max. ťah" {
+                    head.clone()
+                } else {
+                    String::new()
+                },
                 what.into(),
                 num(ff.n, 2),
                 num(ff.vx, 2),
@@ -423,7 +470,13 @@ pub fn pdf_with(
         .map(|(k, sp)| {
             let mut v = vec![sp.name.clone()];
             for &i in &shown {
-                v.push(num(r.feet.get(k).and_then(|f| f.per_case.get(i).copied()).unwrap_or(0.0), 2));
+                v.push(num(
+                    r.feet
+                        .get(k)
+                        .and_then(|f| f.per_case.get(i).copied())
+                        .unwrap_or(0.0),
+                    2,
+                ));
             }
             v
         })

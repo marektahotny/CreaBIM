@@ -154,8 +154,6 @@ mod reportui;
 mod revitaddin;
 #[path = "roofcheckui.rs"]
 mod roofcheckui;
-#[path = "steelframeui.rs"]
-mod steelframeui;
 #[path = "routecheckui.rs"]
 mod routecheckui;
 #[path = "selectsimilar.rs"]
@@ -168,6 +166,8 @@ mod sitesymbolsui;
 mod soakawayui;
 #[path = "staticsui.rs"]
 mod staticsui;
+#[path = "steelframeui.rs"]
+mod steelframeui;
 #[path = "stormfireui.rs"]
 mod stormfireui;
 #[path = "stylesui.rs"]

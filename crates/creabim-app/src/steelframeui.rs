@@ -314,12 +314,11 @@ struct View {
 
 impl View {
     fn fit(r: &SteelFrame, rect: egui::Rect) -> Self {
-        let pts: Vec<glam::DVec2> = r
-            .fe
-            .nodes
-            .iter()
-            .map(|n| creabim_geom::steelreport::project(n.p))
-            .collect();
+        let pts: Vec<glam::DVec2> =
+            r.fe.nodes
+                .iter()
+                .map(|n| creabim_geom::steelreport::project(n.p))
+                .collect();
         let (lo, hi) = pts.iter().fold(
             (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)),
             |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -391,26 +390,29 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
     // between them, scaled so the largest move is a fortieth of the frame
     const STEPS: usize = 10;
     let shapes: Vec<Vec<(DVec3, DVec3)>> = match sol {
-        Some(s) => r
-            .fe
-            .members
-            .iter()
-            .enumerate()
-            .map(|(mi, m)| {
-                let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
-                let (da, db) = (s.disp[m.a], s.disp[m.b]);
-                let (ua, ub) = (DVec3::new(da[0], da[1], da[2]), DVec3::new(db[0], db[1], db[2]));
-                let ax = r.fe.axes(mi);
-                let l = a.distance(b);
-                (0..=STEPS)
-                    .map(|k| {
-                        let x = k as f64 / STEPS as f64;
-                        let (v, w) = s.deflection(&r.fe, mi, x * l);
-                        (a.lerp(b, x), ua.lerp(ub, x) + ax[1] * v + ax[2] * w)
-                    })
-                    .collect()
-            })
-            .collect(),
+        Some(s) => {
+            r.fe.members
+                .iter()
+                .enumerate()
+                .map(|(mi, m)| {
+                    let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
+                    let (da, db) = (s.disp[m.a], s.disp[m.b]);
+                    let (ua, ub) = (
+                        DVec3::new(da[0], da[1], da[2]),
+                        DVec3::new(db[0], db[1], db[2]),
+                    );
+                    let ax = r.fe.axes(mi);
+                    let l = a.distance(b);
+                    (0..=STEPS)
+                        .map(|k| {
+                            let x = k as f64 / STEPS as f64;
+                            let (v, w) = s.deflection(&r.fe, mi, x * l);
+                            (a.lerp(b, x), ua.lerp(ub, x) + ax[1] * v + ax[2] * w)
+                        })
+                        .collect()
+                })
+                .collect()
+        }
         None => vec![],
     };
     let peak = shapes
@@ -418,20 +420,20 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
         .flatten()
         .map(|(_, u)| u.length())
         .fold(0.0, f64::max);
-    let extent = r
-        .fe
-        .nodes
-        .iter()
-        .map(|n| n.p)
-        .fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(lo, hi), p| {
-            (lo.min(p), hi.max(p))
-        });
+    let extent = r.fe.nodes.iter().map(|n| n.p).fold(
+        (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    );
     let size3 = (extent.1 - extent.0).length().max(1.0);
-    let scale = if peak > 1e-12 { size3 / 40.0 / peak } else { 0.0 };
+    let scale = if peak > 1e-12 {
+        size3 / 40.0 / peak
+    } else {
+        0.0
+    };
     let rod_col = Color32::from_rgb(120, 140, 160);
     for (mi, m) in r.fe.members.iter().enumerate() {
         let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
-        let active = sol.map_or(true, |s| s.active.get(mi).copied().unwrap_or(true));
+        let active = sol.is_none_or(|s| s.active.get(mi).copied().unwrap_or(true));
         let stroke = if m.rod {
             Stroke::new(1.0, if active { rod_col } else { faint })
         } else {
@@ -445,7 +447,10 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
         }
         if let Some(shape) = shapes.get(mi).filter(|_| !m.rod || active) {
             let col = Color32::from_rgb(210, 80, 70);
-            let pts: Vec<Pos2> = shape.iter().map(|(p, u)| view.at(*p + *u * scale)).collect();
+            let pts: Vec<Pos2> = shape
+                .iter()
+                .map(|(p, u)| view.at(*p + *u * scale))
+                .collect();
             painter.add(egui::Shape::line(pts, Stroke::new(1.8, col)));
         }
     }
@@ -526,14 +531,21 @@ fn loads_page(ui: &mut egui::Ui, r: &SteelFrame) {
                 ui.end_row();
                 for l in &r.roof.rows {
                     ui.label(&l.name);
-                    ui.label(l.thick.map_or("—".into(), |v| crate::i18n::num(v * 1000.0, 0)));
+                    ui.label(
+                        l.thick
+                            .map_or("—".into(), |v| crate::i18n::num(v * 1000.0, 0)),
+                    );
                     ui.label(l.unit.map_or("—".into(), f2));
                     ui.label(crate::i18n::num(l.gk, 3));
                     ui.end_row();
                 }
             });
     }
-    ui.label(format!("{}: {} kN/m²", t("Permanent load of the roof gk"), f2(r.roof.g)));
+    ui.label(format!(
+        "{}: {} kN/m²",
+        t("Permanent load of the roof gk"),
+        f2(r.roof.g)
+    ));
     ui.label(format!(
         "{}: {}",
         t("Snow on the roof s"),
@@ -707,7 +719,9 @@ fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>
         None,
     );
     ui.add_space(8.0);
-    ui.strong(t("Upright reactions of the load cases (characteristic, pressure on the foundation +) [kN]"));
+    ui.strong(t(
+        "Upright reactions of the load cases (characteristic, pressure on the foundation +) [kN]",
+    ));
     egui::Grid::new("steel_frame.per_case")
         .striped(true)
         .show(ui, |ui| {
@@ -719,7 +733,11 @@ fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>
             for (k, sp) in r.supports.iter().enumerate() {
                 ui.label(&sp.name);
                 for i in 0..r.cases.len() {
-                    let v = r.feet.get(k).and_then(|f| f.per_case.get(i).copied()).unwrap_or(0.0);
+                    let v = r
+                        .feet
+                        .get(k)
+                        .and_then(|f| f.per_case.get(i).copied())
+                        .unwrap_or(0.0);
                     ui.label(f2(v));
                 }
                 ui.end_row();
