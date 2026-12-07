@@ -151,6 +151,7 @@ pub fn truss_schedule(model: &Model) -> Schedule {
             TrussKind::Girder if tr.plies > 1 => format!("{} {}×", tr_("girder"), tr.plies),
             TrussKind::Girder => tr_("girder"),
             TrussKind::Jack => tr_("jack"),
+            TrussKind::Hip => tr_("hip"),
         };
         let mut notes = tr.notes.clone();
         if !tr.own_source.is_empty() {

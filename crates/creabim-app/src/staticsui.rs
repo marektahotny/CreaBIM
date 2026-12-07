@@ -287,7 +287,7 @@ impl CreaBimApp {
                 match creabim_core::truss::place(self.doc.model(), roof, &st.layout) {
                     Ok((tx, p)) => {
                         let r = self.doc.commit(tx);
-                        let said = format!(
+                        let mut said = format!(
                             "{}: {} {}, {} {}, {} {}",
                             t("Roof trusses laid out"),
                             p.common,
@@ -297,6 +297,16 @@ impl CreaBimApp {
                             p.jacks,
                             t("jack trusses")
                         );
+                        if p.hips > 0 {
+                            said.push_str(&format!(", {} {}", p.hips, t("hip trusses")));
+                        }
+                        if p.raised > 0.0 {
+                            said.push_str(&format!(
+                                "; {} {:.0} mm",
+                                t("the roof raised for them to fit under it by"),
+                                p.raised * 1000.0
+                            ));
+                        }
                         self.report(r, said);
                     }
                     Err(e) => self.status = e,
@@ -1055,6 +1065,7 @@ fn truss_page(
                         }
                     }
                     TrussKind::Jack => t("jack"),
+                    TrussKind::Hip => t("hip"),
                 };
                 row.text(kind);
                 row.text(f2(tr.length));
