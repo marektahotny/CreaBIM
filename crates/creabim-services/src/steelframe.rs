@@ -462,6 +462,10 @@ fn drawn(model: &Model, out: &mut SteelFrame) {
             .find(|(id, _)| *id == e.id)
             .map(|m| m.1.clone())
             .unwrap_or_else(|| e.name.clone());
+        let mark = {
+            let n = out.bars.iter().filter(|b| b.mark == mark || b.mark.starts_with(&format!("{mark}/"))).count();
+            if n == 0 { mark } else { format!("{mark}/{}", n + 1) }
+        };
         out.bars.push(Bar {
             id: e.id,
             mark,
@@ -1369,6 +1373,16 @@ pub fn calc(model: &Model, ss: &statics::Settings, s: &Settings, tables: &[Param
         });
     }
     drop(solver);
+    let unsettled = out
+        .combos
+        .iter()
+        .filter(|c| c.sol.as_ref().is_some_and(|s| s.unsettled))
+        .count();
+    if unsettled > 0 {
+        out.notes.push(format!(
+            "V {unsettled} kombináciách sa tyče len na ťah neustálili úplne (tyč na hranici ťah/tlak): použitý posledný stav."
+        ));
+    }
     if let Some(sol) = out.combos.iter().find_map(|c| c.sol.as_ref()) {
         if !sol.loose.is_empty() {
             out.notes.push(format!(

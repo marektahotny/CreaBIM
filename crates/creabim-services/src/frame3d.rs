@@ -152,6 +152,8 @@ pub struct Solution {
     /// Rotations no member holds (every member at the node hinged there):
     /// (node, dof) given a stiffness of nothing worth.
     pub loose: Vec<(usize, usize)>,
+    /// Rods only pulling kept going in and out: left as they last were.
+    pub unsettled: bool,
 }
 
 /// Why a frame cannot be solved.
@@ -702,6 +704,7 @@ impl Solver<'_> {
             q,
             active: active.to_vec(),
             loose: f.loose.clone(),
+            unsettled: false,
         })
     }
 
@@ -710,18 +713,21 @@ impl Solver<'_> {
     pub fn solve(&mut self, case: &Case) -> Result<Solution, Error> {
         let fr = self.frame;
         let mut active = vec![true; fr.members.len()];
-        for _ in 0..30 {
+        let mut flips = vec![0u8; fr.members.len()];
+        let mut last = None;
+        for _ in 0..40 {
             let s = self.linear(case, &active)?;
             let mut changed = false;
             for (mi, m) in fr.members.iter().enumerate() {
-                if !m.tension_only {
+                if !m.tension_only || flips[mi] >= 4 {
                     continue;
                 }
                 if active[mi] {
                     // N at the start: −Fx of the node on the member
                     let n = -s.ends[mi][0];
-                    if n < -1e-9 {
+                    if n < -1e-6 {
                         active[mi] = false;
+                        flips[mi] += 1;
                         changed = true;
                     }
                 } else {
@@ -729,8 +735,9 @@ impl Solver<'_> {
                     let ex = self.cond[mi].r[0];
                     let da = DVec3::new(s.disp[m.a][0], s.disp[m.a][1], s.disp[m.a][2]);
                     let db = DVec3::new(s.disp[m.b][0], s.disp[m.b][1], s.disp[m.b][2]);
-                    if (db - da).dot(ex) > 1e-12 {
+                    if (db - da).dot(ex) > 1e-8 {
                         active[mi] = true;
+                        flips[mi] += 1;
                         changed = true;
                     }
                 }
@@ -738,8 +745,16 @@ impl Solver<'_> {
             if !changed {
                 return Ok(s);
             }
+            last = Some(s);
         }
-        Err(Error::NoSettle)
+        // a rod that kept going in and out stays as it last was
+        match last {
+            Some(mut s) => {
+                s.unsettled = true;
+                Ok(s)
+            }
+            None => Err(Error::NoSettle),
+        }
     }
 }
 
