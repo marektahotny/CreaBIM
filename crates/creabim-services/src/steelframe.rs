@@ -1,0 +1,1697 @@
+//! The steel frame of a shelter as a space frame (Statika › Oceľová
+//! konštrukcia, George 2026-12-07), in the way of his sample (container
+//! shelter, Ing. Kostolanský 10/2023: Nexis 3D model, "Posouzení EC3",
+//! anchorage in Hilti PROFIS by STN EN 1992-4):
+//!
+//! 1. the drawn steel members (columns, beams, bracing rods) become a
+//!    space frame ([`crate::frame3d`]): joined where their axes meet, a
+//!    beam on a beam where their sections touch; each member's ends as
+//!    its Properties set them (pinned, fixed); the rods axial only and,
+//!    as set, only pulling; each column's foot a support;
+//! 2. the loads: self-weight of the sections (the makers' kg/m), the
+//!    roof's build-up and roofing, the snow and the wind on the roof
+//!    over it (the statics' snow zone, altitude, wind zone, terrain),
+//!    each square metre of the roof handed to the nearest beam that
+//!    carries the roofing;
+//! 3. the combinations of STN EN 1990 (6.10) with γ and ψ0 from the
+//!    project's tables, each combination solved on its own (rods that
+//!    only pull make it non-linear);
+//! 4. the members' forces (N, Vy, Vz, Mt, My, Mz) and deflections, and
+//!    each foot's forces on its foundation per combination: what Hilti
+//!    PROFIS takes for the anchors.
+//!
+//! No check of the members (STN EN 1993-1-1) nor of the anchors (STN EN
+//! 1992-4) yet: those wait for the norms (George's choice 2026-12-07,
+//! "Začať 3D rámom a reakciami"). Every value of a norm comes from the
+//! project's tables; nothing here is one.
+
+#![allow(clippy::needless_range_loop)]
+
+use crate::frame3d::{self, Case, Forces, LineLoad, Member, Node, Solution};
+use crate::statics::{self, value, T_COMBINATION, T_PSI};
+use crate::wind::{self, RoofWind};
+use creabim_core::fireparams::ParamTable;
+use creabim_core::framing::{self, EndFix, Role, SectionData, Shape};
+use creabim_core::members::{Roof, RoofFace};
+use creabim_core::results::{CalcValue as V, ResultSet, Unit};
+use creabim_core::{polygon, ElementId, ElementKind, Model};
+use glam::{DVec2, DVec3};
+use serde::{Deserialize, Serialize};
+
+/// The calculation's key among the written results.
+pub const CALC: &str = "steelframe";
+
+/// The steel's elastic constants (E, G, ν), from the project's tables.
+pub const T_STEEL: &str = "stat_steel_material";
+
+/// The rows of [`T_STEEL`], every value empty (doplní sa).
+pub fn steel_template() -> ParamTable {
+    ParamTable {
+        id: T_STEEL.into(),
+        norm: "STN EN 1993-1-1, 3.2.6".into(),
+        edition: String::new(),
+        columns: vec!["key".into(), "value".into(), "text".into()],
+        rows: [
+            ("E", "modul pružnosti E [MPa]"),
+            ("G", "modul pružnosti v šmyku G [MPa]"),
+            ("nu", "Poissonov súčiniteľ ν"),
+        ]
+        .iter()
+        .map(|(k, t)| vec![k.to_string(), String::new(), t.to_string()])
+        .collect(),
+        changed: vec![],
+    }
+}
+
+// -------------------------------------------------------------- settings
+
+/// Which beams carry the roofing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Carry {
+    /// The beams running down the slope (rafters) when there are two or
+    /// more, else those across it; a flat roof: the largest family.
+    #[default]
+    Auto,
+    /// The beams down the slope.
+    Along,
+    /// The beams across the slope (purlins).
+    Across,
+    /// Every beam under the roof.
+    All,
+}
+
+impl Carry {
+    pub const ALL: [Carry; 4] = [Carry::Auto, Carry::Along, Carry::Across, Carry::All];
+    pub fn label(self) -> &'static str {
+        match self {
+            Carry::Auto => "automaticky",
+            Carry::Along => "nosníky v smere spádu (krokvy)",
+            Carry::Across => "nosníky naprieč spádu (väznice)",
+            Carry::All => "všetky nosníky pod strechou",
+        }
+    }
+}
+
+/// What the designer sets, kept with the written results.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The roof's build-up and roofing, kN/m² of the slope, typed; none
+    /// takes the roof's layers and the statics' roofing.
+    pub roof_g: Option<f64>,
+    /// The snow on the roof s, kN/m² of plan, typed; none takes
+    /// μ1·Ce·Ct·sk from the tables.
+    pub snow: Option<f64>,
+    /// The wind on the roof by STN EN 1991-1-4/NA (the tables' cpe).
+    pub wind: bool,
+    pub carry: Carry,
+    /// Bracing rods carry tension only.
+    pub tension_only: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            roof_g: None,
+            snow: None,
+            wind: true,
+            carry: Carry::Auto,
+            tension_only: true,
+        }
+    }
+}
+
+// --------------------------------------------------------------- results
+
+/// A drawn member.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bar {
+    pub id: ElementId,
+    pub mark: String,
+    pub role: Role,
+    pub section: SectionData,
+    pub grade: String,
+    /// Its axis, m.
+    pub a: DVec3,
+    pub b: DVec3,
+    pub ends: [EndFix; 2],
+    /// Its finite members in order from `a`, and where each starts along
+    /// it, m.
+    pub elems: Vec<usize>,
+    pub at: Vec<f64>,
+    /// Carries the roofing.
+    pub carries: bool,
+}
+
+impl Bar {
+    pub fn length(&self) -> f64 {
+        self.a.distance(self.b)
+    }
+    pub fn mass(&self) -> f64 {
+        self.section
+            .mass
+            .unwrap_or(self.section.area * framing::STEEL_DENSITY)
+            * self.length()
+    }
+}
+
+/// A column's foot held by its foundation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Support {
+    /// "P1"…
+    pub name: String,
+    pub node: usize,
+    pub bar: usize,
+    pub fixed: bool,
+}
+
+/// What a load case is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    SelfWeight,
+    Permanent,
+    Snow,
+    Wind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadCase {
+    pub name: String,
+    /// G1, G2, S, Sľ, Sp, W1…
+    pub mark: String,
+    pub kind: Kind,
+    pub case: Case,
+    /// The loads' resultant, kN.
+    pub total: DVec3,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Combo {
+    pub name: String,
+    pub factors: Vec<f64>,
+    /// Ultimate (únosnosť) or characteristic serviceability.
+    pub uls: bool,
+    pub sol: Option<Solution>,
+}
+
+/// One extreme of a member's force: the value, the combination and
+/// where along the member, m.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Peak {
+    pub v: f64,
+    pub combo: usize,
+    pub at: f64,
+}
+
+/// A member's forces over the ULS combinations and its deflection over
+/// the characteristic ones.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Envelope {
+    /// N, Vy, Vz, Mt, My, Mz: the largest and the least.
+    pub max: [Peak; 6],
+    pub min: [Peak; 6],
+    /// The largest deflection between its nodes, m, the span it is
+    /// measured on, m, and the combination.
+    pub w: f64,
+    pub span: f64,
+    pub w_combo: usize,
+}
+
+/// The force of a column's foot on its foundation in one ULS
+/// combination, global axes: N up (tension +), Vx, Vy, Mx, My, Mz.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FootForce {
+    pub combo: usize,
+    pub n: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub mx: f64,
+    pub my: f64,
+    pub mz: f64,
+}
+
+impl FootForce {
+    pub fn v(&self) -> f64 {
+        self.vx.hypot(self.vy)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FootResult {
+    /// Per ULS combination (its index among the combos).
+    pub all: Vec<FootForce>,
+    /// What decides the anchors: the most tension, the most
+    /// compression, the most shear (resultant).
+    pub tension: Option<FootForce>,
+    pub compression: Option<FootForce>,
+    pub shear: Option<FootForce>,
+    /// Characteristic, per load case: Rz on the foundation (down +).
+    pub per_case: Vec<f64>,
+}
+
+/// One row of the roof's load table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadRow {
+    pub name: String,
+    pub thick: Option<f64>,
+    pub unit: Option<f64>,
+    pub gk: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoofLoads {
+    /// The roof element, its form and pitch, °.
+    pub roof: Option<ElementId>,
+    pub form: String,
+    pub pitch: f64,
+    /// Plan area loaded, m².
+    pub area: f64,
+    pub rows: Vec<LoadRow>,
+    /// Permanent kN/m² of slope; snow kN/m² of plan.
+    pub g: f64,
+    pub s: Option<f64>,
+    pub s_note: String,
+    /// The wind: its reference height, qp and the cases' names, or why
+    /// none.
+    pub wind_note: String,
+    pub qp: Option<f64>,
+}
+
+/// The whole calculation.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SteelFrame {
+    pub bars: Vec<Bar>,
+    pub fe: frame3d::Frame,
+    /// The finite members' owner (an index of `bars`).
+    pub owner: Vec<usize>,
+    pub supports: Vec<Support>,
+    pub roof: RoofLoads,
+    pub cases: Vec<LoadCase>,
+    pub combos: Vec<Combo>,
+    pub env: Vec<Envelope>,
+    pub feet: Vec<FootResult>,
+    /// E, G used, MPa.
+    pub e: Option<f64>,
+    pub g: Option<f64>,
+    pub notes: Vec<String>,
+    pub waits: Vec<String>,
+    pub sources: Vec<String>,
+    /// Why the frame could not be solved.
+    pub error: Option<String>,
+}
+
+impl SteelFrame {
+    pub fn mass(&self) -> f64 {
+        self.bars.iter().map(|b| b.mass()).sum()
+    }
+    pub fn paint_area(&self) -> f64 {
+        self.bars
+            .iter()
+            .map(|b| b.section.paint_perimeter() * b.length())
+            .sum()
+    }
+}
+
+/// The force names, in [`Forces`]' order.
+pub const FORCES: [&str; 6] = ["N", "Vy", "Vz", "Mt", "My", "Mz"];
+
+fn force(f: &Forces, k: usize) -> f64 {
+    [f.n, f.vy, f.vz, f.mt, f.my, f.mz][k]
+}
+
+// -------------------------------------------------------------- geometry
+
+fn size(s: &SectionData) -> f64 {
+    s.h.max(s.b)
+}
+
+/// The torsion constant: the maker's, else worked out from the walls
+/// (a closed hollow section by Bredt, thin open walls Σ b·t³/3, a round
+/// bar π·d⁴/32).
+fn torsion(s: &SectionData) -> (f64, bool) {
+    if let Some(it) = creabim_core::steeltables::torsion_constant(&s.name) {
+        return (it, true);
+    }
+    let it = match s.shape {
+        Shape::Hollow => {
+            let t = s.tw;
+            let am = (s.h - t) * (s.b - t);
+            let p = 2.0 * ((s.h - t) + (s.b - t));
+            4.0 * am * am * t / p
+        }
+        Shape::I | Shape::U => (2.0 * s.b * s.tf.powi(3) + (s.h - 2.0 * s.tf) * s.tw.powi(3)) / 3.0,
+        Shape::L => (s.h + s.b - s.tw) * s.tw.powi(3) / 3.0,
+        Shape::Bar => std::f64::consts::PI * s.b.powi(4) / 32.0,
+        Shape::Timber => {
+            let (a, b) = (s.h.max(s.b), s.h.min(s.b));
+            a * b.powi(3) / 3.0 * (1.0 - 0.63 * b / a)
+        }
+    };
+    (it, false)
+}
+
+/// Closest points of segments p0–p1 and q0–q1: (s, t) along each.
+fn closest(p0: DVec3, p1: DVec3, q0: DVec3, q1: DVec3) -> (f64, f64) {
+    let d1 = p1 - p0;
+    let d2 = q1 - q0;
+    let r = p0 - q0;
+    let a = d1.dot(d1);
+    let e = d2.dot(d2);
+    let f = d2.dot(r);
+    if a < 1e-12 || e < 1e-12 {
+        return (0.0, 0.0);
+    }
+    let c = d1.dot(r);
+    let b = d1.dot(d2);
+    let den = a * e - b * b;
+    let mut s = if den > 1e-12 {
+        ((b * f - c * e) / den).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut t = (b * s + f) / e;
+    if t < 0.0 {
+        t = 0.0;
+        s = (-c / a).clamp(0.0, 1.0);
+    } else if t > 1.0 {
+        t = 1.0;
+        s = ((b - c) / a).clamp(0.0, 1.0);
+    }
+    (s, t)
+}
+
+fn param_on(p: DVec3, a: DVec3, b: DVec3) -> f64 {
+    let d = b - a;
+    let l2 = d.length_squared();
+    if l2 < 1e-12 {
+        0.0
+    } else {
+        ((p - a).dot(d) / l2).clamp(0.0, 1.0)
+    }
+}
+
+/// Plan distance from `p` to the plan of segment a–b and the parameter.
+fn plan_dist(p: DVec2, a: DVec2, b: DVec2) -> (f64, f64) {
+    let d = b - a;
+    let l2 = d.length_squared();
+    let t = if l2 < 1e-12 {
+        0.0
+    } else {
+        ((p - a).dot(d) / l2).clamp(0.0, 1.0)
+    };
+    (p.distance(a + d * t), t)
+}
+
+struct Nodes {
+    p: Vec<DVec3>,
+    parent: Vec<usize>,
+}
+
+impl Nodes {
+    fn add(&mut self, p: DVec3) -> usize {
+        self.p.push(p);
+        self.parent.push(self.p.len() - 1);
+        self.p.len() - 1
+    }
+    fn find(&mut self, i: usize) -> usize {
+        let mut i = i;
+        while self.parent[i] != i {
+            self.parent[i] = self.parent[self.parent[i]];
+            i = self.parent[i];
+        }
+        i
+    }
+    /// Join `b` into `a` (a's place stays).
+    fn join(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra != rb {
+            self.parent[rb] = ra;
+        }
+    }
+}
+
+/// The drawn steel members.
+fn drawn(model: &Model, out: &mut SteelFrame) {
+    let marks: Vec<(ElementId, String)> = framing::positions(model, false)
+        .into_iter()
+        .flat_map(|p| p.members.iter().map(|id| (*id, p.mark.clone())).collect::<Vec<_>>())
+        .collect();
+    for e in model.iter() {
+        let Some(f) = framing::of(e) else { continue };
+        if !Role::STEEL.contains(&f.role) {
+            continue;
+        }
+        let Some(sec) = framing::section(&f.section) else {
+            out.notes.push(format!(
+                "{}: prierez „{}“ nie je v katalógu – prvok vynechaný.",
+                e.name, f.section
+            ));
+            continue;
+        };
+        let Some((mut a, mut b)) = framing::axis(model, e) else {
+            continue;
+        };
+        if f.role == Role::SteelColumn && a.z > b.z {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if a.distance(b) < 0.01 {
+            continue;
+        }
+        let mark = marks
+            .iter()
+            .find(|(id, _)| *id == e.id)
+            .map(|m| m.1.clone())
+            .unwrap_or_else(|| e.name.clone());
+        out.bars.push(Bar {
+            id: e.id,
+            mark,
+            role: f.role,
+            section: sec,
+            grade: f.grade.clone(),
+            a,
+            b,
+            ends: f.ends,
+            elems: vec![],
+            at: vec![],
+            carries: false,
+        });
+    }
+}
+
+/// The section's height h direction of a drawn member (its local z).
+fn up_of(model: &Model, bar: &Bar) -> DVec3 {
+    match model.get(bar.id).map(|e| &e.kind) {
+        Some(ElementKind::Beam(b)) => b.up.unwrap_or(DVec3::Z),
+        Some(ElementKind::Column(c)) => {
+            let r = c.rotation.to_radians();
+            DVec3::new(-r.sin(), r.cos(), 0.0)
+        }
+        _ => DVec3::Z,
+    }
+}
+
+/// Build the finite frame from the bars.
+fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
+    let n = out.bars.len();
+    let mut nodes = Nodes {
+        p: vec![],
+        parent: vec![],
+    };
+    // each bar's points along it: (t, node)
+    let mut pts: Vec<Vec<(f64, usize)>> = vec![vec![]; n];
+    let mut ends = vec![[0usize; 2]; n];
+    for (i, b) in out.bars.iter().enumerate() {
+        let na = nodes.add(b.a);
+        let nb = nodes.add(b.b);
+        ends[i] = [na, nb];
+        pts[i].push((0.0, na));
+        pts[i].push((1.0, nb));
+    }
+    let rod = |b: &Bar| b.role == Role::BracingRod;
+    // an end on another member: at its end, or on its axis between
+    for i in 0..n {
+        for k in 0..2 {
+            let p = if k == 0 { out.bars[i].a } else { out.bars[i].b };
+            let mut best: Option<(f64, usize, f64)> = None;
+            for j in 0..n {
+                if j == i || rod(&out.bars[j]) {
+                    continue;
+                }
+                let bj = &out.bars[j];
+                let t = param_on(p, bj.a, bj.b);
+                let q = bj.a + (bj.b - bj.a) * t;
+                let d = p.distance(q);
+                let tol = 0.5 * (size(&out.bars[i].section) + size(&bj.section)) + 0.03;
+                if d <= tol && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, j, t));
+                }
+            }
+            // ends meeting ends (a column's head and a beam's end)
+            for j in 0..n {
+                if j == i {
+                    continue;
+                }
+                for kk in 0..2 {
+                    let q = if kk == 0 { out.bars[j].a } else { out.bars[j].b };
+                    let tol = 0.5 * (size(&out.bars[i].section) + size(&out.bars[j].section)) + 0.03;
+                    if p.distance(q) <= tol.min(0.05) {
+                        nodes.join(ends[j][kk], ends[i][k]);
+                    }
+                }
+            }
+            let Some((_, j, t)) = best else { continue };
+            let lj = out.bars[j].length();
+            let tol = 0.5 * (size(&out.bars[i].section) + size(&out.bars[j].section)) + 0.03;
+            if t * lj <= tol {
+                nodes.join(ends[j][0], ends[i][k]);
+            } else if (1.0 - t) * lj <= tol {
+                nodes.join(ends[j][1], ends[i][k]);
+            } else {
+                // on the axis: the member's end moves onto it
+                let q = out.bars[j].a + (out.bars[j].b - out.bars[j].a) * t;
+                let r = nodes.find(ends[i][k]);
+                nodes.p[r] = q;
+                pts[j].push((t, ends[i][k]));
+            }
+        }
+    }
+    // members crossing each other (a rafter on a purlin): one node
+    for i in 0..n {
+        if rod(&out.bars[i]) {
+            continue;
+        }
+        for j in i + 1..n {
+            if rod(&out.bars[j]) {
+                continue;
+            }
+            let (bi, bj) = (&out.bars[i], &out.bars[j]);
+            let (si, tj) = closest(bi.a, bi.b, bj.a, bj.b);
+            let pi = bi.a + (bi.b - bi.a) * si;
+            let pj = bj.a + (bj.b - bj.a) * tj;
+            let tol = 0.5 * (size(&bi.section) + size(&bj.section)) + 0.03;
+            if pi.distance(pj) > tol {
+                continue;
+            }
+            let (li, lj) = (bi.length(), bj.length());
+            let inner_i = si * li > tol && (1.0 - si) * li > tol;
+            let inner_j = tj * lj > tol && (1.0 - tj) * lj > tol;
+            if !(inner_i && inner_j) {
+                continue; // an end: joined above
+            }
+            if (bi.b - bi.a).normalize().cross((bj.b - bj.a).normalize()).length() < 0.05 {
+                continue; // side by side
+            }
+            let nd = nodes.add((pi + pj) / 2.0);
+            pts[i].push((si, nd));
+            pts[j].push((tj, nd));
+        }
+    }
+    // the finite members
+    let mut index = vec![usize::MAX; nodes.p.len()];
+    let mut fe = frame3d::Frame::default();
+    for i in 0..nodes.p.len() {
+        let r = nodes.find(i);
+        if index[r] == usize::MAX {
+            index[r] = fe.nodes.len();
+            fe.nodes.push(Node::free(nodes.p[r]));
+        }
+        index[i] = index[r];
+    }
+    let steel_g = g;
+    for (bi, b) in out.bars.iter_mut().enumerate() {
+        let mut p = pts[bi].clone();
+        p.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut seq: Vec<(f64, usize)> = vec![];
+        for (t, nd) in p {
+            let id = index[nd];
+            if seq.last().is_some_and(|l| l.1 == id) {
+                continue;
+            }
+            seq.push((t, id));
+        }
+        let l = b.length();
+        let (it, _) = torsion(&b.section);
+        let up = up_of(model, b);
+        let is_rod = b.role == Role::BracingRod;
+        let col = b.role == Role::SteelColumn;
+        b.elems.clear();
+        b.at.clear();
+        for w in seq.windows(2) {
+            let (t0, n0) = w[0];
+            let (t1, n1) = w[1];
+            if n0 == n1 {
+                continue;
+            }
+            let first = b.elems.is_empty();
+            let last = (t1 - 1.0).abs() < 1e-9;
+            // a column's foot is the support's: no hinge in the member
+            let hinge = [
+                first && b.ends[0] == EndFix::Pinned && !col,
+                last && b.ends[1] == EndFix::Pinned,
+            ];
+            b.elems.push(fe.members.len());
+            b.at.push(t0 * l);
+            fe.members.push(Member {
+                a: n0,
+                b: n1,
+                ea: e * b.section.area,
+                eiy: e * b.section.iy,
+                eiz: e * b.section.iz,
+                gj: steel_g * it,
+                up,
+                hinge,
+                rod: is_rod,
+                tension_only: is_rod && s.tension_only,
+            });
+            out.owner.push(bi);
+        }
+    }
+    // the supports: a column's foot nothing else meets
+    let mut k = 0;
+    for (bi, b) in out.bars.iter().enumerate() {
+        if b.role != Role::SteelColumn || b.elems.is_empty() || b.ends[0] == EndFix::Free {
+            continue;
+        }
+        let foot = fe.members[b.elems[0]].a;
+        // nothing but rods meets the foot
+        let held = fe.members.iter().enumerate().any(|(mi, m)| {
+            (m.a == foot || m.b == foot) && out.owner[mi] != bi && !m.rod
+        });
+        if held {
+            continue;
+        }
+        k += 1;
+        let fixed = b.ends[0] == EndFix::Fixed;
+        fe.nodes[foot].fix = if fixed {
+            [true; 6]
+        } else {
+            [true, true, true, false, false, false]
+        };
+        out.supports.push(Support {
+            name: format!("P{k}"),
+            node: foot,
+            bar: bi,
+            fixed,
+        });
+    }
+    out.fe = fe;
+}
+
+// ----------------------------------------------------------------- loads
+
+/// The roof the frame carries: the roof whose eaves hold most of the
+/// beams' midpoints.
+fn roof_over(model: &Model, bars: &[Bar]) -> Option<(ElementId, Roof)> {
+    let mut best: Option<(usize, ElementId, Roof)> = None;
+    for e in model.iter() {
+        let ElementKind::Roof(r) = &e.kind else { continue };
+        if r.boundary.len() < 3 {
+            continue;
+        }
+        let eaves = creabim_core::walls::grown(&r.eave_outline(), 0.3);
+        let n = bars
+            .iter()
+            .filter(|b| b.role == Role::SteelBeam)
+            .filter(|b| polygon::contains(&eaves, ((b.a + b.b) / 2.0).truncate()))
+            .count();
+        if n > 0 && best.as_ref().is_none_or(|b| n > b.0) {
+            best = Some((n, e.id, r.clone()));
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// The convex hull of points (monotone chain), counter-clockwise.
+fn hull(mut p: Vec<DVec2>) -> Vec<DVec2> {
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    p.dedup_by(|a, b| a.distance(*b) < 1e-6);
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: DVec2, a: DVec2, b: DVec2| (a - o).perp_dot(b - o);
+    let mut h: Vec<DVec2> = vec![];
+    for pass in 0..2 {
+        let start = h.len();
+        let it: Box<dyn Iterator<Item = &DVec2>> = if pass == 0 {
+            Box::new(p.iter())
+        } else {
+            Box::new(p.iter().rev())
+        };
+        for &q in it {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+                h.pop();
+            }
+            h.push(q);
+        }
+        h.pop();
+    }
+    h
+}
+
+fn face_at(faces: &[RoofFace], p: DVec2) -> Option<&RoofFace> {
+    faces
+        .iter()
+        .find(|f| polygon::contains(&f.outline, p))
+        .or_else(|| {
+            faces.iter().min_by(|a, b| {
+                let c = |f: &RoofFace| {
+                    f.outline
+                        .iter()
+                        .map(|q| q.distance(p))
+                        .fold(f64::MAX, f64::min)
+                };
+                c(a).total_cmp(&c(b))
+            })
+        })
+}
+
+fn plan_dir(b: &Bar) -> Option<DVec2> {
+    let d = (b.b - b.a).truncate();
+    (d.length() > 0.05).then(|| d.normalize())
+}
+
+/// Pick the beams that carry the roofing.
+fn carriers(bars: &mut [Bar], s: &Settings, slope: Option<DVec2>, inside: &dyn Fn(&Bar) -> bool) -> String {
+    let beams: Vec<usize> = (0..bars.len())
+        .filter(|&i| bars[i].role == Role::SteelBeam && inside(&bars[i]))
+        .collect();
+    let along = |i: usize, d: DVec2| plan_dir(&bars[i]).is_some_and(|p| p.dot(d).abs() > 0.9);
+    let across = |i: usize, d: DVec2| plan_dir(&bars[i]).is_some_and(|p| p.dot(d).abs() < 0.2);
+    let pick: Vec<usize> = match (s.carry, slope) {
+        (Carry::All, _) => beams.clone(),
+        (Carry::Along, Some(d)) => beams.iter().copied().filter(|&i| along(i, d)).collect(),
+        (Carry::Across, Some(d)) => beams.iter().copied().filter(|&i| across(i, d)).collect(),
+        (Carry::Auto, Some(d)) => {
+            let a: Vec<usize> = beams.iter().copied().filter(|&i| along(i, d)).collect();
+            if a.len() >= 2 {
+                a
+            } else {
+                beams.iter().copied().filter(|&i| across(i, d)).collect()
+            }
+        }
+        (_, None) => {
+            // flat: the family of directions with most beams
+            let mut fam: Vec<(DVec2, Vec<usize>)> = vec![];
+            for &i in &beams {
+                let Some(d) = plan_dir(&bars[i]) else { continue };
+                match fam.iter_mut().find(|f| f.0.dot(d).abs() > 0.9) {
+                    Some(f) => f.1.push(i),
+                    None => fam.push((d, vec![i])),
+                }
+            }
+            fam.into_iter()
+                .max_by_key(|f| f.1.len())
+                .map(|f| f.1)
+                .unwrap_or_default()
+        }
+    };
+    for &i in &pick {
+        bars[i].carries = true;
+    }
+    match (s.carry, pick.is_empty()) {
+        (_, true) => "žiadny nosník nenesie krytinu".into(),
+        (Carry::Auto, _) => format!("krytinu nesú {} nosníky (automaticky)", pick.len()),
+        (c, _) => format!("krytinu nesú {} nosníky: {}", pick.len(), c.label()),
+    }
+}
+
+/// The roof's load table: typed, or its layers and the roofing.
+fn roof_rows(model: &Model, roof: Option<ElementId>, ss: &statics::Settings, s: &Settings, tables: &[ParamTable]) -> (Vec<LoadRow>, f64) {
+    if let Some(g) = s.roof_g {
+        return (
+            vec![LoadRow {
+                name: "skladba strechy a krytina (zadané)".into(),
+                thick: None,
+                unit: None,
+                gk: g,
+            }],
+            g,
+        );
+    }
+    let mut rows = vec![];
+    if let Some(r) = roof {
+        let (_, parts) = statics::build_up(model, r);
+        for p in parts {
+            rows.push(LoadRow {
+                name: p.name,
+                thick: Some(p.size),
+                unit: p.unit_weight,
+                gk: p.load,
+            });
+        }
+    }
+    if !ss.roofing.trim().is_empty() {
+        if let Some(v) = value(tables, statics::T_ROOF_LOADS, ss.roofing.trim(), "value") {
+            rows.push(LoadRow {
+                name: format!("krytina ({})", ss.roofing.trim()),
+                thick: None,
+                unit: None,
+                gk: v,
+            });
+        }
+    }
+    let g = rows.iter().map(|r| r.gk).sum();
+    (rows, g)
+}
+
+/// The snow per m² of plan at a pitch, or why none.
+fn snow_at(model: &Model, ss: &statics::Settings, s: &Settings, tables: &[ParamTable], pitch: f64) -> (Option<f64>, String) {
+    if let Some(v) = s.snow {
+        return (Some(v), "zadané".into());
+    }
+    let altitude = ss.altitude.unwrap_or_else(|| {
+        model
+            .project_info()
+            .map(|(_, p)| p.elevation)
+            .unwrap_or(0.0)
+    });
+    let sk = statics::ground_snow(tables, &ss.snow_zone, altitude);
+    let mu = statics::mu1(tables, if ss.snow_guards { 0.0 } else { pitch });
+    let ce = value(tables, statics::T_SNOW_EXPOSURE, &ss.exposure, "value");
+    let ct = value(tables, statics::T_SNOW_EXPOSURE, "Ct", "value");
+    match (sk, mu, ce, ct) {
+        (Some(sk), Some(mu), Some(ce), Some(ct)) => (
+            Some(mu * ce * ct * sk),
+            format!("s = μ1·Ce·Ct·sk = {:.2}·{:.2}·{:.2}·{:.2}", mu, ce, ct, sk).replace('.', ","),
+        ),
+        _ => (
+            None,
+            format!(
+                "sneh: {} – doplní sa (Statika › Zaťaženia: snehová oblasť, nadmorská výška; tabuľky noriem), alebo zadaj s",
+                [
+                    sk.is_none().then_some("sk"),
+                    mu.is_none().then_some("μ1"),
+                    ce.is_none().then_some("Ce"),
+                    ct.is_none().then_some("Ct"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ")
+            ),
+        ),
+    }
+}
+
+/// The load cases: self-weight, then the roof's permanent load, snow and
+/// wind handed to the carrying beams.
+fn loads(model: &Model, out: &mut SteelFrame, ss: &statics::Settings, s: &Settings, tables: &[ParamTable]) {
+    let fe = &out.fe;
+    let nm = fe.members.len();
+    // self-weight
+    let mut g1 = Case::default();
+    for (mi, &bi) in out.owner.iter().enumerate() {
+        let b = &out.bars[bi];
+        let kg = b.section.mass.unwrap_or(b.section.area * framing::STEEL_DENSITY);
+        g1.lines.push(LineLoad {
+            member: mi,
+            q: DVec3::new(0.0, 0.0, -kg * statics::GRAVITY / 1000.0),
+        });
+    }
+    let mut cases = vec![LoadCase {
+        name: "Vlastná tiaž".into(),
+        mark: "G1".into(),
+        kind: Kind::SelfWeight,
+        total: g1.total(fe),
+        case: g1,
+    }];
+    // the roof
+    let roof = roof_over(model, &out.bars);
+    let (roof_id, faces, eaves, base) = match &roof {
+        Some((id, r)) => (Some(*id), r.faces(), r.eave_outline(), r.base(model)),
+        None => (None, vec![], vec![], 0.0),
+    };
+    let (rows, g_roof) = roof_rows(model, roof_id, ss, s, tables);
+    out.roof.roof = roof_id;
+    out.roof.rows = rows;
+    out.roof.g = g_roof;
+    // the main slope
+    let main = faces
+        .iter()
+        .max_by(|a, b| {
+            polygon::signed_area2(&a.outline)
+                .abs()
+                .total_cmp(&polygon::signed_area2(&b.outline).abs())
+        });
+    let slope = main.and_then(|f| (f.g.length() > 1e-3).then(|| f.g.normalize()));
+    out.roof.pitch = main.map_or(0.0, |f| f.g.length().atan().to_degrees());
+    out.roof.form = roof
+        .as_ref()
+        .map(|(_, r)| wind::Form::of(r).label().to_string())
+        .unwrap_or_default();
+    // the beams under it carry it
+    let area_poly: Vec<DVec2> = if eaves.len() >= 3 {
+        eaves.clone()
+    } else if s.roof_g.is_some() || s.snow.is_some() {
+        // no roof drawn: the beams' outline in plan
+        let pts: Vec<DVec2> = out
+            .bars
+            .iter()
+            .filter(|b| b.role == Role::SteelBeam)
+            .flat_map(|b| [b.a.truncate(), b.b.truncate()])
+            .collect();
+        hull(pts)
+    } else {
+        vec![]
+    };
+    if area_poly.len() < 3 {
+        out.notes.push(
+            "Nad oceľovými nosníkmi nie je nakreslená strecha: zaťaženie strechy, sneh a vietor sa nepočítajú (nakresli strechu alebo zadaj gk a s).".into(),
+        );
+        out.cases = cases;
+        return;
+    }
+    let roof_top = |p: DVec2| face_at(&faces, p).map(|f| base + f.z(p));
+    let grown = creabim_core::walls::grown(&area_poly, 0.3);
+    let near_roof = |b: &Bar| {
+        let m = (b.a + b.b) / 2.0;
+        if !polygon::contains(&grown, m.truncate()) {
+            return false;
+        }
+        match roof_top(m.truncate()) {
+            Some(z) => m.z + b.section.h / 2.0 >= z - 0.6 && m.z <= z + 0.6,
+            None => true,
+        }
+    };
+    let mut note = carriers(&mut out.bars, s, slope, &near_roof);
+    if !out.bars.iter().any(|b| b.carries) {
+        // heights not matching the roof: by plan only
+        let in_plan = |b: &Bar| polygon::contains(&grown, ((b.a + b.b) / 2.0).truncate());
+        note = carriers(&mut out.bars, s, slope, &in_plan);
+        if out.bars.iter().any(|b| b.carries) {
+            note += " (výška strechy nesedí s nosníkmi – podľa pôdorysu)";
+        }
+    }
+    out.notes.push(format!("Strecha: {note}."));
+    let carry: Vec<usize> = (0..out.bars.len()).filter(|&i| out.bars[i].carries).collect();
+    if carry.is_empty() {
+        out.cases = cases;
+        return;
+    }
+    // snow and wind
+    let (s0, s_note) = snow_at(model, ss, s, tables, out.roof.pitch);
+    out.roof.s = s0;
+    out.roof.s_note = s_note.clone();
+    if s0.is_none() {
+        out.waits.push(s_note);
+    }
+    let rw: Option<RoofWind> = match (&roof, s.wind) {
+        (Some((_, r)), true) => match statics::roof_wind(r, base, tables, ss) {
+            Ok(w) => {
+                out.roof.qp = Some(w.qp);
+                out.roof.wind_note = format!(
+                    "{}; ze = {:.2} m, qp(ze) = {:.3} kN/m² (zvislá zložka tlaku na strechu)",
+                    w.form.label(),
+                    w.ze,
+                    w.qp
+                )
+                .replace('.', ",");
+                Some(w)
+            }
+            Err(e) => {
+                out.roof.wind_note = format!("vietor: {e}");
+                out.waits.push(format!("vietor na strechu: {e}"));
+                None
+            }
+        },
+        (None, true) => {
+            out.roof.wind_note = "vietor: strecha nie je nakreslená".into();
+            None
+        }
+        _ => {
+            out.roof.wind_note = "vietor vypnutý v nastavení".into();
+            None
+        }
+    };
+    let drift = value(tables, crate::roofcheck::T_TIMBER_COEF, "snow_drift", "value");
+    let duo = matches!(roof.as_ref().map(|(_, r)| wind::Form::of(r)), Some(wind::Form::Duo));
+    let n_snow = if s0.is_some() {
+        if duo && drift.is_some() && s.snow.is_none() {
+            3
+        } else {
+            1
+        }
+    } else {
+        0
+    };
+    let n_wind = rw.as_ref().map_or(0, |w| w.names.len().min(wind::CASES));
+    // the force on each finite member per case: [G2, S…, W…]
+    let nc = 1 + n_snow + n_wind;
+    let mut acc = vec![vec![DVec3::ZERO; nm]; nc];
+    let (lo, hi) = area_poly.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let ext = hi - lo;
+    let step = (ext.x.max(ext.y) / 200.0).clamp(0.02, 0.10);
+    // cells that fit the extent exactly
+    let (nx, ny) = (
+        (ext.x / step).ceil().max(1.0) as usize,
+        (ext.y / step).ceil().max(1.0) as usize,
+    );
+    let (sx, sy) = (ext.x / nx as f64, ext.y / ny as f64);
+    let da = sx * sy;
+    let mut area = 0.0;
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let p = lo + DVec2::new((ix as f64 + 0.5) * sx, (iy as f64 + 0.5) * sy);
+            if !polygon::contains(&area_poly, p) {
+                continue;
+            }
+            area += da;
+            // the nearest carrying beam
+            let Some((bi, t)) = carry
+                .iter()
+                .map(|&i| {
+                    let (d, t) = plan_dist(p, out.bars[i].a.truncate(), out.bars[i].b.truncate());
+                    (d, i, t)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, i, t)| (i, t))
+            else {
+                continue;
+            };
+            let b = &out.bars[bi];
+            let along = t * b.length();
+            let k = b.at.iter().rposition(|a| *a <= along + 1e-9).unwrap_or(0);
+            let Some(&mi) = b.elems.get(k) else { continue };
+            let f = face_at(&faces, p);
+            let pitch = f.map_or(out.roof.pitch, |f| f.g.length().atan().to_degrees());
+            let cos = pitch.to_radians().cos().max(0.05);
+            acc[0][mi].z -= g_roof / cos * da;
+            if let Some(s0) = s0 {
+                let sp = if s.snow.is_some() {
+                    s0
+                } else {
+                    snow_at(model, ss, s, tables, pitch).0.unwrap_or(s0)
+                };
+                acc[1][mi].z -= sp * da;
+                if n_snow == 3 {
+                    let k = drift.unwrap_or(1.0);
+                    let side = match (f, slope) {
+                        (Some(f), Some(d)) => f.g.dot(d) >= 0.0,
+                        _ => true,
+                    };
+                    acc[2][mi].z -= sp * da * if side { k } else { 1.0 };
+                    acc[3][mi].z -= sp * da * if side { 1.0 } else { k };
+                }
+            }
+            if let Some(w) = &rw {
+                let v = w.at(p);
+                for c in 0..n_wind {
+                    acc[1 + n_snow + c][mi].z -= v[c] * da;
+                }
+            }
+        }
+    }
+    out.roof.area = area;
+    let to_case = |a: &[DVec3]| -> Case {
+        Case {
+            lines: a
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.length() > 0.0)
+                .map(|(mi, f)| LineLoad {
+                    member: mi,
+                    q: *f / fe.length(&fe.members[mi]).max(1e-9),
+                })
+                .collect(),
+            nodes: vec![],
+        }
+    };
+    let mk = |name: &str, mark: &str, kind: Kind, a: &[DVec3]| {
+        let c = to_case(a);
+        LoadCase {
+            name: name.into(),
+            mark: mark.into(),
+            kind,
+            total: c.total(fe),
+            case: c,
+        }
+    };
+    cases.push(mk("Stále – skladba strechy", "G2", Kind::Permanent, &acc[0]));
+    if n_snow >= 1 {
+        cases.push(mk("Sneh", "S", Kind::Snow, &acc[1]));
+    }
+    if n_snow == 3 {
+        cases.push(mk("Sneh – jedna strana odľahčená", "Sľ", Kind::Snow, &acc[2]));
+        cases.push(mk("Sneh – druhá strana odľahčená", "Sp", Kind::Snow, &acc[3]));
+    }
+    if let Some(w) = &rw {
+        for c in 0..n_wind {
+            cases.push(mk(
+                &format!("Vietor – {}", w.names[c]),
+                &format!("W{}", c + 1),
+                Kind::Wind,
+                &acc[1 + n_snow + c],
+            ));
+        }
+    }
+    out.cases = cases;
+}
+
+// ---------------------------------------------------------- combinations
+
+/// The combinations of STN EN 1990 (6.10, or 6.10a/b) and the
+/// characteristic ones.
+fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<(String, Vec<f64>, bool)>, Vec<String>) {
+    let mut waits = vec![];
+    let nc = out.cases.len();
+    let c = |k: &str| value(tables, T_COMBINATION, k, "value");
+    let expr = tables
+        .iter()
+        .find(|t| t.id == T_COMBINATION)
+        .map(|t| t.cell("expression", "value").trim().to_string())
+        .unwrap_or_default();
+    let (gs, gi, gq) = (c("gamma_G_sup"), c("gamma_G_inf"), c("gamma_Q"));
+    let g_idx: Vec<usize> = (0..nc)
+        .filter(|&i| matches!(out.cases[i].kind, Kind::SelfWeight | Kind::Permanent))
+        .collect();
+    let snows: Vec<usize> = (0..nc).filter(|&i| out.cases[i].kind == Kind::Snow).collect();
+    let winds: Vec<usize> = (0..nc).filter(|&i| out.cases[i].kind == Kind::Wind).collect();
+    let snow_key = if altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    };
+    let psi0 = |k: &str| value(tables, T_PSI, k, "psi0");
+    let (p0s, p0w) = (psi0(snow_key), psi0("wind"));
+    if !snows.is_empty() && !winds.is_empty() && (p0s.is_none() || p0w.is_none()) {
+        waits.push(format!(
+            "ψ0 snehu a vetra ({})",
+            crate::roofcheck::source(tables, T_PSI)
+        ));
+    }
+    let name = |f: &[f64]| -> String {
+        let mut parts = vec![];
+        for (i, k) in f.iter().enumerate() {
+            if *k != 0.0 {
+                parts.push(format!("{:.2}·{}", k, out.cases[i].mark).replace('.', ","));
+            }
+        }
+        parts.join(" + ")
+    };
+    let g = |k: f64| -> Vec<f64> {
+        let mut f = vec![0.0; nc];
+        for &i in &g_idx {
+            f[i] = k;
+        }
+        f
+    };
+    // (lead, its ψ0, the others with their ψ0)
+    type Lead = (usize, Option<f64>, Vec<(usize, f64)>);
+    let mut leads: Vec<Lead> = vec![];
+    for &k in &snows {
+        leads.push((k, p0s, vec![]));
+        if let Some(p) = p0w {
+            for &w in &winds {
+                leads.push((k, p0s, vec![(w, p)]));
+            }
+        }
+    }
+    for &w in &winds {
+        leads.push((w, p0w, vec![]));
+        if let Some(p) = p0s {
+            for &k in &snows {
+                leads.push((w, p0w, vec![(k, p)]));
+            }
+        }
+    }
+    let mut out_c: Vec<(String, Vec<f64>, bool)> = vec![];
+    let mut push = |f: Vec<f64>, uls: bool| {
+        if !out_c.iter().any(|o| o.1 == f && o.2 == uls) {
+            out_c.push((name(&f), f, uls));
+        }
+    };
+    match (gs, gq) {
+        (Some(gs), Some(gq)) => {
+            push(g(gs), true);
+            for (lead, p0, acc) in &leads {
+                if expr == "6.10ab" {
+                    if let (Some(p0), Some(xi)) = (p0, c("xi")) {
+                        let mut a = g(gs);
+                        a[*lead] = gq * p0;
+                        let mut b = g(xi * gs);
+                        b[*lead] = gq;
+                        for (i, p) in acc {
+                            a[*i] = gq * p;
+                            b[*i] = gq * p;
+                        }
+                        push(a, true);
+                        push(b, true);
+                    }
+                } else {
+                    let mut f = g(gs);
+                    f[*lead] = gq;
+                    for (i, p) in acc {
+                        f[*i] = gq * p;
+                    }
+                    push(f, true);
+                }
+                // the permanent load favourable (a lifting wind)
+                if let (Some(gi), true) = (gi, acc.is_empty()) {
+                    let mut f = g(gi);
+                    f[*lead] = gq;
+                    push(f, true);
+                }
+            }
+        }
+        _ => waits.push(format!(
+            "súčinitele zaťaženia γG, γQ ({})",
+            crate::roofcheck::source(tables, T_COMBINATION)
+        )),
+    }
+    if expr.is_empty() && gs.is_some() {
+        waits.push("výraz kombinácie 6.10 / 6.10ab (STN EN 1990 + NA)".into());
+    }
+    // characteristic: G, G + each lead with the others by ψ0
+    push(g(1.0), false);
+    for (lead, _, acc) in &leads {
+        let mut f = g(1.0);
+        f[*lead] = 1.0;
+        for (i, p) in acc {
+            f[*i] = *p;
+        }
+        push(f, false);
+    }
+    (out_c, waits)
+}
+
+// ------------------------------------------------------------------ main
+
+/// The calculation.
+pub fn calc(model: &Model, ss: &statics::Settings, s: &Settings, tables: &[ParamTable]) -> SteelFrame {
+    let mut out = SteelFrame::default();
+    drawn(model, &mut out);
+    if out.bars.is_empty() {
+        out.notes
+            .push("V modeli nie sú oceľové prvky (Statika › Oceľ: stĺp, nosník, zavetrovacia tyč).".into());
+        return out;
+    }
+    for id in [
+        T_STEEL,
+        T_COMBINATION,
+        T_PSI,
+        statics::T_SNOW_ZONES,
+        statics::T_SNOW_SHAPE,
+        statics::T_SNOW_EXPOSURE,
+        statics::T_WIND_ZONES,
+        statics::T_WIND_TERRAIN,
+        statics::T_WIND_BASIC,
+        statics::T_ROOF_LOADS,
+    ]
+    .into_iter()
+    .chain(wind::TABLES)
+    {
+        if let Some(t) = tables.iter().find(|t| t.id == id) {
+            if !t.edition.trim().is_empty() {
+                out.sources
+                    .push(format!("{} ({}): {}", t.norm, t.id, t.edition.trim()));
+            }
+        }
+    }
+    let e = value(tables, T_STEEL, "E", "value");
+    let g = value(tables, T_STEEL, "G", "value").or_else(|| {
+        let nu = value(tables, T_STEEL, "nu", "value")?;
+        Some(e? / (2.0 * (1.0 + nu)))
+    });
+    out.e = e;
+    out.g = g;
+    let (Some(e), Some(g)) = (e, g) else {
+        out.waits.push(format!(
+            "modul pružnosti ocele E a G ({})",
+            crate::roofcheck::source(tables, T_STEEL)
+        ));
+        out.error = Some("Chýba modul pružnosti ocele E, G (Hodnoty noriem statiky › stat_steel_material).".into());
+        return out;
+    };
+    // MPa → kN/m²
+    assemble(model, &mut out, s, e * 1000.0, g * 1000.0);
+    let made: Vec<String> = out
+        .bars
+        .iter()
+        .filter(|b| !torsion(&b.section).1)
+        .map(|b| b.section.name.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !made.is_empty() {
+        out.notes.push(format!(
+            "It (krútenie) vypočítané z rozmerov prierezu, výrobca ho neuvádza: {}.",
+            made.join(", ")
+        ));
+    }
+    if out.supports.is_empty() {
+        out.error = Some("Žiadny oceľový stĺp nemá voľnú pätu: konštrukcia nemá podpery.".into());
+        return out;
+    }
+    loads(model, &mut out, ss, s, tables);
+    let altitude = ss.altitude.unwrap_or_else(|| {
+        model
+            .project_info()
+            .map(|(_, p)| p.elevation)
+            .unwrap_or(0.0)
+    });
+    let (list, waits) = combos(&out, tables, altitude);
+    out.waits.extend(waits);
+    let mut solver = out.fe.solver();
+    // each case alone (characteristic reactions)
+    let mut per_case: Vec<Option<Solution>> = vec![];
+    for c in &out.cases {
+        match solver.solve(&c.case) {
+            Ok(sol) => per_case.push(Some(sol)),
+            Err(err) => {
+                out.error = Some(describe(&out, &err));
+                per_case.push(None);
+            }
+        }
+    }
+    if out.error.is_some() {
+        return out;
+    }
+    for (name, f, uls) in list {
+        let mut case = Case::default();
+        for (i, k) in f.iter().enumerate() {
+            case.add_scaled(&out.cases[i].case, *k);
+        }
+        let sol = match solver.solve(&case) {
+            Ok(s) => Some(s),
+            Err(err) => {
+                out.error = Some(describe(&out, &err));
+                None
+            }
+        };
+        out.combos.push(Combo {
+            name,
+            factors: f,
+            uls,
+            sol,
+        });
+    }
+    drop(solver);
+    if let Some(sol) = out.combos.iter().find_map(|c| c.sol.as_ref()) {
+        if !sol.loose.is_empty() {
+            out.notes.push(format!(
+                "{} uzlov má všetky prvky pripojené kĺbovo (natočenie nedrží nič, bez vplyvu na sily).",
+                sol.loose.iter().map(|l| l.0).collect::<std::collections::BTreeSet<_>>().len()
+            ));
+        }
+    }
+    envelopes(&mut out);
+    feet(&mut out, &per_case);
+    out
+}
+
+fn describe(out: &SteelFrame, e: &frame3d::Error) -> String {
+    match e {
+        frame3d::Error::Mechanism { node, dof } => {
+            let p = out.fe.nodes.get(*node).map_or(DVec3::ZERO, |n| n.p);
+            let what: Vec<String> = out
+                .fe
+                .members
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.a == *node || m.b == *node)
+                .map(|(mi, _)| out.bars[out.owner[mi]].mark.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let n = |v: f64| format!("{v:.2}").replace('.', ",");
+            format!(
+                "Konštrukcia je pohyblivá v smere {} v uzle [{}; {}; {}] m ({}): doplň stuženie alebo nastav votknutie konca prvku / päty stĺpa (Vlastnosti › Konce).",
+                ["x", "y", "z"][*dof],
+                n(p.x),
+                n(p.y),
+                n(p.z),
+                what.join(", ")
+            )
+        }
+        frame3d::Error::NoSettle => {
+            "Tyče len na ťah sa neustálili (striedavo vypadávajú): skús ich počítať aj na tlak.".into()
+        }
+    }
+}
+
+fn envelopes(out: &mut SteelFrame) {
+    let mut env = vec![Envelope::default(); out.bars.len()];
+    let mut seen = vec![false; out.bars.len()];
+    for (ci, c) in out.combos.iter().enumerate() {
+        let Some(sol) = &c.sol else { continue };
+        for (bi, b) in out.bars.iter().enumerate() {
+            for (k, &mi) in b.elems.iter().enumerate() {
+                let l = out.fe.length(&out.fe.members[mi]);
+                if c.uls {
+                    for st in 0..=10 {
+                        let s = l * st as f64 / 10.0;
+                        let f = if sol.active.get(mi).copied().unwrap_or(true) {
+                            sol.forces(mi, s)
+                        } else {
+                            Forces::default()
+                        };
+                        for q in 0..6 {
+                            let v = force(&f, q);
+                            let at = b.at[k] + s;
+                            let e = &mut env[bi];
+                            if !seen[bi] || v > e.max[q].v {
+                                e.max[q] = Peak { v, combo: ci, at };
+                            }
+                            if !seen[bi] || v < e.min[q].v {
+                                e.min[q] = Peak { v, combo: ci, at };
+                            }
+                        }
+                        seen[bi] = true;
+                    }
+                } else if b.role != Role::BracingRod {
+                    for st in 1..10 {
+                        let s = l * st as f64 / 10.0;
+                        let (v, w) = sol.deflection(&out.fe, mi, s);
+                        let d = v.hypot(w);
+                        if d > env[bi].w {
+                            env[bi].w = d;
+                            env[bi].span = l;
+                            env[bi].w_combo = ci;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.env = env;
+}
+
+fn feet(out: &mut SteelFrame, per_case: &[Option<Solution>]) {
+    let mut res = vec![];
+    for sp in &out.supports {
+        let mut r = FootResult::default();
+        for (ci, c) in out.combos.iter().enumerate() {
+            if !c.uls {
+                continue;
+            }
+            let Some(sol) = &c.sol else { continue };
+            let x = sol.reactions[sp.node];
+            // the foot's force on its foundation: the reaction's opposite
+            let f = FootForce {
+                combo: ci,
+                n: x[2],
+                vx: -x[0],
+                vy: -x[1],
+                mx: -x[3],
+                my: -x[4],
+                mz: -x[5],
+            };
+            // N tension +: the foot pulls up when the support pulls down
+            let f = FootForce { n: -f.n, ..f };
+            r.all.push(f);
+        }
+        r.tension = r
+            .all
+            .iter()
+            .copied()
+            .max_by(|a, b| a.n.total_cmp(&b.n));
+        r.compression = r
+            .all
+            .iter()
+            .copied()
+            .min_by(|a, b| a.n.total_cmp(&b.n));
+        r.shear = r
+            .all
+            .iter()
+            .copied()
+            .max_by(|a, b| a.v().total_cmp(&b.v()));
+        r.per_case = per_case
+            .iter()
+            .map(|s| s.as_ref().map_or(0.0, |s| s.reactions[sp.node][2]))
+            .collect();
+        res.push(r);
+    }
+    out.feet = res;
+}
+
+/// The written results: each member's force extremes, each foot's forces
+/// on its foundation.
+pub fn results(r: &SteelFrame, s: &Settings) -> ResultSet {
+    let mut set = ResultSet::new(CALC, "Oceľová konštrukcia – 3D výpočet", "STN EN 1990, STN EN 1991");
+    for (bi, b) in r.bars.iter().enumerate() {
+        let Some(e) = r.env.get(bi) else { continue };
+        let mut v = vec![
+            V::num("n_max", "N max (ťah +)", e.max[0].v, Unit::None),
+            V::num("n_min", "N min (tlak −)", e.min[0].v, Unit::None),
+        ];
+        if b.role != Role::BracingRod {
+            let my = if e.max[4].v.abs() >= e.min[4].v.abs() { e.max[4].v } else { e.min[4].v };
+            let mz = if e.max[5].v.abs() >= e.min[5].v.abs() { e.max[5].v } else { e.min[5].v };
+            v.push(V::num("my", "My max [kNm]", my, Unit::None));
+            v.push(V::num("mz", "Mz max [kNm]", mz, Unit::None));
+            v.push(V::num("w", "Priehyb [mm]", e.w * 1000.0, Unit::None));
+        }
+        set.put(b.id, v);
+    }
+    for (k, sp) in r.supports.iter().enumerate() {
+        let Some(f) = r.feet.get(k) else { continue };
+        let mut v = vec![V::text("support", "Podpera", sp.name.clone())];
+        if let Some(t) = f.tension {
+            v.push(V::num("n_tension", "Ťah do základu N [kN]", t.n, Unit::None));
+        }
+        if let Some(c) = f.compression {
+            v.push(V::num("n_compression", "Tlak na základ N [kN]", -c.n, Unit::None));
+        }
+        if let Some(h) = f.shear {
+            v.push(V::num("v", "Šmyk V [kN]", h.v(), Unit::None));
+        }
+        set.put(r.bars[sp.bar].id, v);
+    }
+    set.with_settings(s)
+}
+
+/// A shelter like the sample's (container shelter, Kostolanský
+/// 10/2023: posts K80/60/3, rafters K120/60/3 at the gables and between,
+/// perimeter beams K80/60/3, crossed rods R10): `bays` × `spacing` long,
+/// `depth` deep, the posts `h_back` and `h_front` high, a mono-pitch roof
+/// over it. The sample's own dimensions are not printed in the pages
+/// sent; these stand in for them.
+pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_front: f64) -> Model {
+    use creabim_core::framing::Framing;
+    use creabim_core::members::{Profile, RoofShape};
+    use creabim_core::{Beam, Column, Element, Level, Transaction};
+    let lv = Element::new(
+        "Stojisko",
+        ElementKind::Level(Level {
+            elevation: 0.0,
+            height: 10.0,
+        }),
+    );
+    let l = lv.id;
+    let mut m = Model::from_elements([lv]).expect("a level");
+    let len = bays as f64 * spacing;
+    let beam = |name: &str, role: Role, sec: &str, a: DVec3, b: DVec3| -> Element {
+        let mut f = Framing::new(role);
+        f.section = sec.into();
+        let h = framing::section(sec).map_or(0.1, |s| s.h);
+        let mut bm = Beam::new(l, a.truncate(), b.truncate());
+        bm.top_offset = 10.0 - (a.z + h / 2.0);
+        bm.rise = [0.0, b.z - a.z];
+        let mut e = Element::new(name, ElementKind::Beam(bm));
+        framing::apply(&mut e, f);
+        e
+    };
+    let post = |name: &str, x: f64, y: f64, h: f64| -> Element {
+        let mut f = Framing::new(Role::SteelColumn);
+        f.section = "RHS 80×60×3".into();
+        let mut c = Column::new(l, DVec2::new(x, y), Profile::Rectangle { width: 0.06, depth: 0.08 });
+        c.height = Some(h);
+        let mut e = Element::new(name, ElementKind::Column(c));
+        framing::apply(&mut e, f);
+        e
+    };
+    let mut tx = Transaction::new("Vzorové stojisko");
+    // the posts: back row (y = depth) high, front row (y = 0) low; their
+    // heads at the beams' axes
+    let zb = h_back;
+    let zf = h_front;
+    for i in 0..=bays {
+        let x = i as f64 * spacing;
+        tx = tx.insert(post("Stĺp zadný", x, depth, zb));
+        tx = tx.insert(post("Stĺp predný", x, 0.0, zf));
+    }
+    // perimeter beams along both long sides at the posts' heads
+    tx = tx.insert(beam("Väznica zadná", Role::SteelBeam, "RHS 80×60×3", DVec3::new(0.0, depth, zb), DVec3::new(len, depth, zb)));
+    tx = tx.insert(beam("Väznica predná", Role::SteelBeam, "RHS 80×60×3", DVec3::new(0.0, 0.0, zf), DVec3::new(len, 0.0, zf)));
+    // rafters from front to back over each pair of posts
+    for i in 0..=bays {
+        let x = i as f64 * spacing;
+        tx = tx.insert(beam("Nosník strechy", Role::SteelBeam, "RHS 120×60×3", DVec3::new(x, 0.0, zf), DVec3::new(x, depth, zb)));
+    }
+    // crossed rods in the back wall's end bays, in both gables
+    let rod = |a: DVec3, b: DVec3| {
+        let mut f = Framing::new(Role::BracingRod);
+        f.section = "Ø 10".into();
+        f.turnbuckle = false;
+        let mut bm = Beam::new(l, a.truncate(), b.truncate());
+        bm.top_offset = 10.0 - (a.z + 0.005);
+        bm.rise = [0.0, b.z - a.z];
+        let mut e = Element::new("Tyč", ElementKind::Beam(bm));
+        framing::apply(&mut e, f);
+        e
+    };
+    for (x0, x1) in [(0.0, spacing), (len - spacing, len)] {
+        tx = tx.insert(rod(DVec3::new(x0, depth, 0.0), DVec3::new(x1, depth, zb)));
+        tx = tx.insert(rod(DVec3::new(x1, depth, 0.0), DVec3::new(x0, depth, zb)));
+    }
+    // and one bay of the front
+    tx = tx.insert(rod(DVec3::new(0.0, 0.0, 0.0), DVec3::new(spacing, 0.0, zf)));
+    tx = tx.insert(rod(DVec3::new(spacing, 0.0, 0.0), DVec3::new(0.0, 0.0, zf)));
+    for x in [0.0, len] {
+        tx = tx.insert(rod(DVec3::new(x, 0.0, 0.0), DVec3::new(x, depth, zb)));
+        tx = tx.insert(rod(DVec3::new(x, depth, 0.0), DVec3::new(x, 0.0, zf)));
+    }
+    // the roof: mono-pitch, rising to the back, its base at the front
+    // beams' top
+    let pitch = ((zb - zf) / depth).atan().to_degrees();
+    let mut r = Roof::new(
+        l,
+        vec![
+            DVec2::new(0.0, 0.0),
+            DVec2::new(len, 0.0),
+            DVec2::new(len, depth),
+            DVec2::new(0.0, depth),
+        ],
+        RoofShape::Shed,
+    );
+    r.edge = 0;
+    r.pitch = pitch;
+    r.overhang = 0.0;
+    r.thickness = 0.04;
+    r.base_offset = zf + 0.06 + 0.03;
+    tx = tx.insert(Element::new("Strecha", ElementKind::Roof(r)));
+    tx.apply(&mut m).expect("the sample shelter");
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tables() -> Vec<ParamTable> {
+        // made-up values (not the norms'): the method only
+        let text = "#table stat_steel_material\n#columns key\tvalue\ttext\nE\t210000\t\nG\t81000\t\n\
+#table stat_combination\n#columns key\tvalue\ttext\ngamma_G_sup\t1,35\t\ngamma_G_inf\t1,0\t\ngamma_Q\t1,5\t\nexpression\t6.10\t\n";
+        creabim_core::fireparams::parse(text)
+    }
+
+    #[test]
+    fn the_sample_shelter_stands_and_carries_its_roof() {
+        let m = sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        let s = Settings {
+            roof_g: Some(0.20),
+            snow: Some(1.0),
+            wind: false,
+            ..Default::default()
+        };
+        let r = calc(&m, &statics::Settings::default(), &s, &tables());
+        assert!(r.error.is_none(), "{:?} {:?}", r.error, r.notes);
+        assert_eq!(r.supports.len(), 10);
+        // the roof's plan 6 × 4 m: the permanent and the snow add up
+        let g2 = r.cases.iter().find(|c| c.mark == "G2").unwrap();
+        let sn = r.cases.iter().find(|c| c.mark == "S").unwrap();
+        let cos = r.roof.pitch.to_radians().cos();
+        assert!((g2.total.z + 0.2 * 24.0 / cos).abs() < 0.05, "{:?}", g2.total);
+        assert!((sn.total.z + 24.0).abs() < 0.05, "{:?}", sn.total);
+        // the supports take it all (characteristic, snow alone)
+        let rz: f64 = r.feet.iter().map(|f| f.per_case[2]).sum();
+        assert!((rz - 24.0).abs() < 1e-6, "{rz}");
+        // the rafters carry, not the perimeter beams
+        assert_eq!(r.bars.iter().filter(|b| b.carries).count(), 5);
+        // a middle rafter under 1,35·G + 1,5·S: about q·L²/8 on its
+        // span (simply supported on the posts' heads)
+        let raf = r
+            .bars
+            .iter()
+            .position(|b| b.carries && b.a.x > 2.9 && b.a.x < 3.1)
+            .unwrap();
+        let span = 4.0f64.hypot(0.4);
+        let q = (1.35 * 0.2 * 1.5 / cos + 1.5 * 1.0 * 1.5) * (4.0 / span);
+        let want = q * span * span / 8.0;
+        let my = r.env[raf].max[4].v;
+        assert!((my - want).abs() / want < 0.15, "{my} {want}");
+    }
+}

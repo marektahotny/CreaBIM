@@ -1,0 +1,965 @@
+//! A space frame (priestorový prútový model), linear and elastic, the
+//! way a steel shelter is computed (George 2026-12-07, his sample: Nexis
+//! 3D model of a container shelter, Ing. Kostolanský 10/2023): the
+//! stiffness method for straight Bernoulli–Navier members with six
+//! unknowns at each node (three displacements, three rotations), hinges
+//! at a member's ends (the bending moments released) by static
+//! condensation, rods that carry only an axial force and, if so set,
+//! only tension (iterated: a rod in compression drops out), uniform loads
+//! along members and forces at nodes.
+//!
+//! Mechanics only: no value of a norm. Units are the caller's own,
+//! consistent (m, kN, kN/m, kNm). Global z up.
+//!
+//! A member's local axes: x from its start to its end, z the section's
+//! height h (the reference the caller gives, squared to x), y = z × x;
+//! Iy is about y (the strong axis of a beam lying with h upright).
+
+#![allow(clippy::needless_range_loop)] // index loops over matrices and dofs
+
+use glam::DVec3;
+use std::collections::HashMap;
+
+/// A node: its place and which of (ux, uy, uz, φx, φy, φz) a support
+/// holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Node {
+    pub p: DVec3,
+    pub fix: [bool; 6],
+}
+
+impl Node {
+    pub fn free(p: DVec3) -> Self {
+        Self { p, fix: [false; 6] }
+    }
+}
+
+/// A member from node `a` to node `b`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Member {
+    pub a: usize,
+    pub b: usize,
+    /// E·A, E·Iy, E·Iz, G·It.
+    pub ea: f64,
+    pub eiy: f64,
+    pub eiz: f64,
+    pub gj: f64,
+    /// Which way the section's height h points (its local z), global;
+    /// squared to the member's axis here.
+    pub up: DVec3,
+    /// A hinge at the start and at the end: both bending moments
+    /// released there.
+    pub hinge: [bool; 2],
+    /// A rod: only an axial force (hinged both ends, no torsion).
+    pub rod: bool,
+    /// A rod that only pulls: it drops out where it would be pressed.
+    pub tension_only: bool,
+}
+
+/// A load along a member, uniform over its whole length: global
+/// components per m of the member's length.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineLoad {
+    pub member: usize,
+    pub q: DVec3,
+}
+
+/// A force and a moment at a node, global.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NodeLoad {
+    pub node: usize,
+    pub f: DVec3,
+    pub m: DVec3,
+}
+
+/// One load case (or a combination's loads, factored).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Case {
+    pub lines: Vec<LineLoad>,
+    pub nodes: Vec<NodeLoad>,
+}
+
+impl Case {
+    /// `self` + `k` · `o`.
+    pub fn add_scaled(&mut self, o: &Case, k: f64) {
+        if k == 0.0 {
+            return;
+        }
+        self.lines.extend(o.lines.iter().map(|l| LineLoad {
+            member: l.member,
+            q: l.q * k,
+        }));
+        self.nodes.extend(o.nodes.iter().map(|n| NodeLoad {
+            node: n.node,
+            f: n.f * k,
+            m: n.m * k,
+        }));
+    }
+
+    /// The loads' resultant force, global.
+    pub fn total(&self, f: &Frame) -> DVec3 {
+        let mut t = DVec3::ZERO;
+        for l in &self.lines {
+            if let Some(m) = f.members.get(l.member) {
+                t += l.q * f.length(m);
+            }
+        }
+        for n in &self.nodes {
+            t += n.f;
+        }
+        t
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub nodes: Vec<Node>,
+    pub members: Vec<Member>,
+}
+
+/// What a member carries at a point along it: N (tension +), and the
+/// shear forces and moments the part before the point puts on the part
+/// after it, in the member's own axes (My + pulls the fibres on −z: a
+/// beam lying with z up sags with My +).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Forces {
+    pub n: f64,
+    pub vy: f64,
+    pub vz: f64,
+    pub mt: f64,
+    pub my: f64,
+    pub mz: f64,
+}
+
+/// The solution of one case or combination.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Solution {
+    /// Each node's (ux, uy, uz, φx, φy, φz), global.
+    pub disp: Vec<[f64; 6]>,
+    /// Each node's support reaction (Rx, Ry, Rz, Mx, My, Mz), global: the
+    /// support's force on the frame; zero where nothing holds.
+    pub reactions: Vec<[f64; 6]>,
+    /// Each member's end forces in its own axes, the node's on the member:
+    /// (Fx, Fy, Fz, Mx, My, Mz) at the start, then at the end.
+    pub ends: Vec<[f64; 12]>,
+    /// Each member's local end displacements (released rotations
+    /// recovered).
+    pub local: Vec<[f64; 12]>,
+    /// Each member's uniform load in its own axes.
+    pub q: Vec<DVec3>,
+    /// The members that carry (a tension-only rod pressed is out).
+    pub active: Vec<bool>,
+    /// Rotations no member holds (every member at the node hinged there):
+    /// (node, dof) given a stiffness of nothing worth.
+    pub loose: Vec<(usize, usize)>,
+}
+
+/// Why a frame cannot be solved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// Nothing holds the frame where it could move (a mechanism): the
+    /// node and the displacement (0 ux, 1 uy, 2 uz).
+    Mechanism { node: usize, dof: usize },
+    /// Rods only pulling never settled.
+    NoSettle,
+}
+
+/// A member's length, its local axes (rows: x, y, z in global terms).
+fn axes(f: &Frame, m: &Member) -> (f64, [DVec3; 3]) {
+    let a = f.nodes[m.a].p;
+    let b = f.nodes[m.b].p;
+    let l = a.distance(b);
+    let ex = if l > 1e-12 { (b - a) / l } else { DVec3::X };
+    let mut ez = m.up - ex * m.up.dot(ex);
+    if ez.length() < 1e-6 {
+        // the reference along the axis: an upright member takes global x,
+        // anything else global z
+        let r = if ex.z.abs() > 0.9 { DVec3::X } else { DVec3::Z };
+        ez = r - ex * r.dot(ex);
+    }
+    let ez = ez.normalize();
+    let ey = ez.cross(ex);
+    (l, [ex, ey, ez])
+}
+
+type M12 = [[f64; 12]; 12];
+
+/// What a slack rod (pressed, only pulling) keeps of its stiffness.
+pub const SLACK: f64 = 1e-6;
+
+/// The local stiffness of a member with both ends fixed.
+fn local_k(m: &Member, l: f64) -> M12 {
+    let mut k = [[0.0; 12]; 12];
+    let ea = m.ea / l;
+    k[0][0] = ea;
+    k[0][6] = -ea;
+    k[6][6] = ea;
+    let gj = if m.rod { 0.0 } else { m.gj / l };
+    k[3][3] = gj;
+    k[3][9] = -gj;
+    k[9][9] = gj;
+    // bending in the x–y plane (v, φz): E·Iz
+    let ei = m.eiz;
+    k[1][1] = 12.0 * ei / l.powi(3);
+    k[1][5] = 6.0 * ei / l.powi(2);
+    k[1][7] = -12.0 * ei / l.powi(3);
+    k[1][11] = 6.0 * ei / l.powi(2);
+    k[5][5] = 4.0 * ei / l;
+    k[5][7] = -6.0 * ei / l.powi(2);
+    k[5][11] = 2.0 * ei / l;
+    k[7][7] = 12.0 * ei / l.powi(3);
+    k[7][11] = -6.0 * ei / l.powi(2);
+    k[11][11] = 4.0 * ei / l;
+    // bending in the x–z plane (w, φy): E·Iy, φy = −w'
+    let ei = m.eiy;
+    k[2][2] = 12.0 * ei / l.powi(3);
+    k[2][4] = -6.0 * ei / l.powi(2);
+    k[2][8] = -12.0 * ei / l.powi(3);
+    k[2][10] = -6.0 * ei / l.powi(2);
+    k[4][4] = 4.0 * ei / l;
+    k[4][8] = 6.0 * ei / l.powi(2);
+    k[4][10] = 2.0 * ei / l;
+    k[8][8] = 12.0 * ei / l.powi(3);
+    k[8][10] = 6.0 * ei / l.powi(2);
+    k[10][10] = 4.0 * ei / l;
+    for i in 0..12 {
+        for j in 0..i {
+            k[i][j] = k[j][i];
+        }
+    }
+    k
+}
+
+/// The end forces of a member with both ends fixed under a uniform load
+/// `q` in its own axes (the nodes' forces on the member).
+fn fixed_end(q: DVec3, l: f64) -> [f64; 12] {
+    let mut f = [0.0; 12];
+    f[0] = -q.x * l / 2.0;
+    f[6] = -q.x * l / 2.0;
+    f[1] = -q.y * l / 2.0;
+    f[7] = -q.y * l / 2.0;
+    f[5] = -q.y * l * l / 12.0;
+    f[11] = q.y * l * l / 12.0;
+    f[2] = -q.z * l / 2.0;
+    f[8] = -q.z * l / 2.0;
+    f[4] = q.z * l * l / 12.0;
+    f[10] = -q.z * l * l / 12.0;
+    f
+}
+
+/// The released local dofs of a member.
+fn released(m: &Member) -> Vec<usize> {
+    let mut r = vec![];
+    if m.rod || m.hinge[0] {
+        r.extend([4, 5]);
+    }
+    if m.rod || m.hinge[1] {
+        r.extend([10, 11]);
+    }
+    r
+}
+
+/// Solve the small dense system `a`·x = `b` (Gauss, partial pivoting).
+fn small_solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        if a[p][c].abs() < 1e-300 {
+            return None;
+        }
+        a.swap(c, p);
+        b.swap(c, p);
+        for r in c + 1..n {
+            let k = a[r][c] / a[c][c];
+            for j in c..n {
+                a[r][j] -= k * a[c][j];
+            }
+            b[r] -= k * b[c];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        let s: f64 = (i + 1..n).map(|j| a[i][j] * x[j]).sum();
+        x[i] = (b[i] - s) / a[i][i];
+    }
+    Some(x)
+}
+
+/// A member condensed: its stiffness with the released dofs taken out
+/// (rows and columns zero), and how to recover them.
+#[derive(Clone, Debug)]
+struct Condensed {
+    l: f64,
+    r: [DVec3; 3],
+    k: M12,
+    full: M12,
+    rel: Vec<usize>,
+}
+
+impl Condensed {
+    fn of(f: &Frame, m: &Member) -> Self {
+        let (l, r) = axes(f, m);
+        let full = local_k(m, l);
+        let rel = released(m);
+        let mut k = full;
+        if !rel.is_empty() {
+            let keep: Vec<usize> = (0..12).filter(|i| !rel.contains(i)).collect();
+            // K' = Kkk − Kkr·Krr⁻¹·Krk, column by column
+            for &j in &keep {
+                let rhs: Vec<f64> = rel.iter().map(|&r| full[r][j]).collect();
+                let krr: Vec<Vec<f64>> = rel
+                    .iter()
+                    .map(|&a| rel.iter().map(|&b| full[a][b]).collect())
+                    .collect();
+                let x = small_solve(krr, rhs).unwrap_or(vec![0.0; rel.len()]);
+                for &i in &keep {
+                    let s: f64 = rel.iter().zip(&x).map(|(&r, xv)| full[i][r] * xv).sum();
+                    k[i][j] = full[i][j] - s;
+                }
+            }
+            for &i in &rel {
+                for j in 0..12 {
+                    k[i][j] = 0.0;
+                    k[j][i] = 0.0;
+                }
+            }
+        }
+        Self {
+            l,
+            r,
+            k,
+            full,
+            rel,
+        }
+    }
+
+    fn krr_solve(&self, rhs: Vec<f64>) -> Vec<f64> {
+        let krr: Vec<Vec<f64>> = self
+            .rel
+            .iter()
+            .map(|&a| self.rel.iter().map(|&b| self.full[a][b]).collect())
+            .collect();
+        small_solve(krr, rhs).unwrap_or(vec![0.0; self.rel.len()])
+    }
+
+    /// The fixed-end forces of a uniform local load, condensed.
+    fn fixed(&self, q: DVec3) -> [f64; 12] {
+        let f0 = fixed_end(q, self.l);
+        if self.rel.is_empty() {
+            return f0;
+        }
+        let x = self.krr_solve(self.rel.iter().map(|&r| f0[r]).collect());
+        let keep: Vec<usize> = (0..12).filter(|i| !self.rel.contains(i)).collect();
+        let mut out = f0;
+        for &i in &keep {
+            let s: f64 = self.rel.iter().zip(&x).map(|(&r, xv)| self.full[i][r] * xv).sum();
+            out[i] = f0[i] - s;
+        }
+        for &i in &self.rel {
+            out[i] = 0.0;
+        }
+        out
+    }
+
+    /// Global → local, a 12-vector.
+    fn to_local(&self, g: &[f64; 12]) -> [f64; 12] {
+        let mut out = [0.0; 12];
+        for blk in 0..4 {
+            let v = DVec3::new(g[blk * 3], g[blk * 3 + 1], g[blk * 3 + 2]);
+            for i in 0..3 {
+                out[blk * 3 + i] = self.r[i].dot(v);
+            }
+        }
+        out
+    }
+
+    /// Local → global, a 12-vector.
+    fn to_global(&self, l: &[f64; 12]) -> [f64; 12] {
+        let mut out = [0.0; 12];
+        for blk in 0..4 {
+            let v = self.r[0] * l[blk * 3] + self.r[1] * l[blk * 3 + 1] + self.r[2] * l[blk * 3 + 2];
+            out[blk * 3] = v.x;
+            out[blk * 3 + 1] = v.y;
+            out[blk * 3 + 2] = v.z;
+        }
+        out
+    }
+
+    /// The member's global stiffness: Tᵀ·k·T.
+    fn global_k(&self) -> M12 {
+        let mut out = [[0.0; 12]; 12];
+        // columns of T: unit vectors
+        let mut kt = [[0.0; 12]; 12]; // k·T
+        for j in 0..12 {
+            let mut e = [0.0; 12];
+            e[j] = 1.0;
+            let tj = self.to_local(&e);
+            for i in 0..12 {
+                kt[i][j] = (0..12).map(|c| self.k[i][c] * tj[c]).sum();
+            }
+        }
+        for j in 0..12 {
+            let col: [f64; 12] = std::array::from_fn(|i| kt[i][j]);
+            let g = self.to_global(&col);
+            for i in 0..12 {
+                out[i][j] = g[i];
+            }
+        }
+        out
+    }
+
+    /// The released rotations from the kept displacements and the load.
+    fn recover(&self, u: &mut [f64; 12], q: DVec3) {
+        if self.rel.is_empty() {
+            return;
+        }
+        let f0 = fixed_end(q, self.l);
+        let rhs: Vec<f64> = self
+            .rel
+            .iter()
+            .map(|&r| {
+                let s: f64 = (0..12)
+                    .filter(|c| !self.rel.contains(c))
+                    .map(|c| self.full[r][c] * u[c])
+                    .sum();
+                -(s + f0[r])
+            })
+            .collect();
+        let x = self.krr_solve(rhs);
+        for (&r, v) in self.rel.iter().zip(x) {
+            u[r] = v;
+        }
+    }
+}
+
+/// A factorised stiffness (L·D·Lᵀ) of the free dofs.
+#[derive(Clone, Debug)]
+struct Factor {
+    /// Global dof → equation (none where held).
+    eq: Vec<Option<usize>>,
+    l: Vec<Vec<f64>>,
+    d: Vec<f64>,
+    loose: Vec<(usize, usize)>,
+}
+
+impl Factor {
+    fn solve(&self, b: &[f64]) -> Vec<f64> {
+        let n = self.d.len();
+        let mut y = b.to_vec();
+        for i in 0..n {
+            let s: f64 = (0..i).map(|j| self.l[i][j] * y[j]).sum();
+            y[i] -= s;
+        }
+        for i in 0..n {
+            y[i] /= self.d[i];
+        }
+        for i in (0..n).rev() {
+            let s: f64 = (i + 1..n).map(|j| self.l[j][i] * y[j]).sum();
+            y[i] -= s;
+        }
+        y
+    }
+}
+
+/// A frame ready to solve many load cases: its members condensed, and
+/// a factorisation for each set of rods carrying.
+pub struct Solver<'a> {
+    pub frame: &'a Frame,
+    cond: Vec<Condensed>,
+    factors: HashMap<Vec<bool>, Result<Factor, Error>>,
+}
+
+impl Frame {
+    pub fn length(&self, m: &Member) -> f64 {
+        self.nodes[m.a].p.distance(self.nodes[m.b].p)
+    }
+
+    /// A member's local axes (x, y, z).
+    pub fn axes(&self, i: usize) -> [DVec3; 3] {
+        axes(self, &self.members[i]).1
+    }
+
+    pub fn solver(&self) -> Solver<'_> {
+        Solver {
+            frame: self,
+            cond: self.members.iter().map(|m| Condensed::of(self, m)).collect(),
+            factors: HashMap::new(),
+        }
+    }
+
+    /// Solve one case (a shortcut for a single use).
+    pub fn solve(&self, case: &Case) -> Result<Solution, Error> {
+        self.solver().solve(case)
+    }
+}
+
+impl Solver<'_> {
+    fn factor(&mut self, active: &[bool]) -> Result<Factor, Error> {
+        if let Some(f) = self.factors.get(active) {
+            return f.clone();
+        }
+        let f = self.build(active);
+        self.factors.insert(active.to_vec(), f.clone());
+        f
+    }
+
+    fn build(&self, active: &[bool]) -> Result<Factor, Error> {
+        let fr = self.frame;
+        let nd = fr.nodes.len() * 6;
+        let mut eq = vec![None; nd];
+        let mut n = 0;
+        for (i, node) in fr.nodes.iter().enumerate() {
+            for d in 0..6 {
+                if !node.fix[d] {
+                    eq[i * 6 + d] = Some(n);
+                    n += 1;
+                }
+            }
+        }
+        let mut k = vec![vec![0.0; n]; n];
+        for (mi, m) in fr.members.iter().enumerate() {
+            let mut g = self.cond[mi].global_k();
+            if !active[mi] {
+                // a slack rod: next to nothing, so a frame braced only by
+                // slack rods does not fall apart under loads that press
+                // them all
+                for r in g.iter_mut() {
+                    for v in r.iter_mut() {
+                        *v *= SLACK;
+                    }
+                }
+            }
+            let dofs: Vec<usize> = (0..6).map(|d| m.a * 6 + d).chain((0..6).map(|d| m.b * 6 + d)).collect();
+            for (i, &gi) in dofs.iter().enumerate() {
+                let Some(ei) = eq[gi] else { continue };
+                for (j, &gj) in dofs.iter().enumerate() {
+                    if let Some(ej) = eq[gj] {
+                        k[ei][ej] += g[i][j];
+                    }
+                }
+            }
+        }
+        // the scale of stiffness, for "nothing worth"
+        let (mut kt, mut kr) = (0.0f64, 0.0f64);
+        for (gi, e) in eq.iter().enumerate() {
+            if let Some(e) = e {
+                if gi % 6 < 3 {
+                    kt = kt.max(k[*e][*e]);
+                } else {
+                    kr = kr.max(k[*e][*e]);
+                }
+            }
+        }
+        let kr = kr.max(1.0);
+        let spring = kr * 1e-9;
+        let back: Vec<usize> = {
+            let mut b = vec![0; n];
+            for (gi, e) in eq.iter().enumerate() {
+                if let Some(e) = e {
+                    b[*e] = gi;
+                }
+            }
+            b
+        };
+        // L·D·Lᵀ in place; a rotation with no stiffness gets a spring
+        let mut loose = vec![];
+        let mut d = vec![0.0; n];
+        let mut l = vec![vec![0.0; n]; n];
+        for j in 0..n {
+            let mut djj = k[j][j];
+            for p in 0..j {
+                djj -= l[j][p] * l[j][p] * d[p];
+            }
+            let gi = back[j];
+            let orig = k[j][j].abs().max(if gi % 6 < 3 { kt } else { kr });
+            if djj <= orig * 1e-11 {
+                if gi % 6 >= 3 {
+                    djj += spring.max(orig * 1e-9);
+                    loose.push((gi / 6, gi % 6));
+                } else {
+                    return Err(Error::Mechanism {
+                        node: gi / 6,
+                        dof: gi % 6,
+                    });
+                }
+            }
+            d[j] = djj;
+            l[j][j] = 1.0;
+            for i in j + 1..n {
+                let mut s = k[i][j];
+                for p in 0..j {
+                    s -= l[i][p] * l[j][p] * d[p];
+                }
+                l[i][j] = s / djj;
+            }
+        }
+        Ok(Factor { eq, l, d, loose })
+    }
+
+    fn linear(&mut self, case: &Case, active: &[bool]) -> Result<Solution, Error> {
+        let fr = self.frame;
+        let f = self.factor(active)?;
+        let nd = fr.nodes.len() * 6;
+        let mut p = vec![0.0; nd];
+        for nl in &case.nodes {
+            for i in 0..3 {
+                p[nl.node * 6 + i] += nl.f[i];
+                p[nl.node * 6 + 3 + i] += nl.m[i];
+            }
+        }
+        let mut q = vec![DVec3::ZERO; fr.members.len()];
+        for ll in &case.lines {
+            if ll.member < q.len() {
+                let c = &self.cond[ll.member];
+                q[ll.member] += DVec3::new(c.r[0].dot(ll.q), c.r[1].dot(ll.q), c.r[2].dot(ll.q));
+            }
+        }
+        // a member out still hands its load to its ends (a rod's own
+        // weight), as on a simply supported span
+        let mut f0s = vec![[0.0; 12]; fr.members.len()];
+        for (mi, m) in fr.members.iter().enumerate() {
+            if q[mi] == DVec3::ZERO {
+                continue;
+            }
+            let c = &self.cond[mi];
+            let f0 = if active[mi] {
+                c.fixed(q[mi])
+            } else {
+                let mut f = [0.0; 12];
+                f[0] = -q[mi].x * c.l / 2.0;
+                f[6] = f[0];
+                f[1] = -q[mi].y * c.l / 2.0;
+                f[7] = f[1];
+                f[2] = -q[mi].z * c.l / 2.0;
+                f[8] = f[2];
+                f
+            };
+            f0s[mi] = f0;
+            let g = c.to_global(&f0);
+            for d in 0..6 {
+                p[m.a * 6 + d] -= g[d];
+                p[m.b * 6 + d] -= g[6 + d];
+            }
+        }
+        let n = f.d.len();
+        let mut b = vec![0.0; n];
+        for (gi, e) in f.eq.iter().enumerate() {
+            if let Some(e) = e {
+                b[*e] = p[gi];
+            }
+        }
+        let x = f.solve(&b);
+        let mut disp = vec![[0.0; 6]; fr.nodes.len()];
+        for (gi, e) in f.eq.iter().enumerate() {
+            if let Some(e) = e {
+                disp[gi / 6][gi % 6] = x[*e];
+            }
+        }
+        let mut ends = vec![[0.0; 12]; fr.members.len()];
+        let mut local = vec![[0.0; 12]; fr.members.len()];
+        let mut reactions = vec![[0.0; 6]; fr.nodes.len()];
+        for (mi, m) in fr.members.iter().enumerate() {
+            let c = &self.cond[mi];
+            let mut ug = [0.0; 12];
+            ug[..6].copy_from_slice(&disp[m.a]);
+            ug[6..].copy_from_slice(&disp[m.b]);
+            let mut ul = c.to_local(&ug);
+            let mut fl = f0s[mi];
+            let k = if active[mi] { 1.0 } else { SLACK };
+            for i in 0..12 {
+                fl[i] += k * (0..12).map(|j| c.k[i][j] * ul[j]).sum::<f64>();
+            }
+            if active[mi] {
+                c.recover(&mut ul, q[mi]);
+            }
+            ends[mi] = fl;
+            local[mi] = ul;
+            let g = c.to_global(&fl);
+            for d in 0..6 {
+                if fr.nodes[m.a].fix[d] {
+                    reactions[m.a][d] += g[d];
+                }
+                if fr.nodes[m.b].fix[d] {
+                    reactions[m.b][d] += g[6 + d];
+                }
+            }
+        }
+        for nl in &case.nodes {
+            for i in 0..3 {
+                if fr.nodes[nl.node].fix[i] {
+                    reactions[nl.node][i] -= nl.f[i];
+                }
+                if fr.nodes[nl.node].fix[3 + i] {
+                    reactions[nl.node][3 + i] -= nl.m[i];
+                }
+            }
+        }
+        Ok(Solution {
+            disp,
+            reactions,
+            ends,
+            local,
+            q,
+            active: active.to_vec(),
+            loose: f.loose.clone(),
+        })
+    }
+
+    /// Solve a case: rods that only pull drop out while pressed and come
+    /// back while stretched, until it settles.
+    pub fn solve(&mut self, case: &Case) -> Result<Solution, Error> {
+        let fr = self.frame;
+        let mut active = vec![true; fr.members.len()];
+        for _ in 0..30 {
+            let s = self.linear(case, &active)?;
+            let mut changed = false;
+            for (mi, m) in fr.members.iter().enumerate() {
+                if !m.tension_only {
+                    continue;
+                }
+                if active[mi] {
+                    // N at the start: −Fx of the node on the member
+                    let n = -s.ends[mi][0];
+                    if n < -1e-9 {
+                        active[mi] = false;
+                        changed = true;
+                    }
+                } else {
+                    // stretched again: its ends move apart
+                    let ex = self.cond[mi].r[0];
+                    let da = DVec3::new(s.disp[m.a][0], s.disp[m.a][1], s.disp[m.a][2]);
+                    let db = DVec3::new(s.disp[m.b][0], s.disp[m.b][1], s.disp[m.b][2]);
+                    if (db - da).dot(ex) > 1e-12 {
+                        active[mi] = true;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Ok(s);
+            }
+        }
+        Err(Error::NoSettle)
+    }
+}
+
+impl Solution {
+    /// What member `i` carries at `s` m from its start.
+    pub fn forces(&self, i: usize, s: f64) -> Forces {
+        let fa = &self.ends[i];
+        let q = self.q[i];
+        let f = DVec3::new(fa[0], fa[1], fa[2]);
+        let m = DVec3::new(fa[3], fa[4], fa[5]);
+        // the part after the point on the part before: R = −F − q·s, its
+        // moment about the point −(M + (−s,0,0)×F + (−s²/2,0,0)×q)
+        let r = -f - q * s;
+        let mr = -(m + DVec3::new(-s, 0.0, 0.0).cross(f) + DVec3::new(-s * s / 2.0, 0.0, 0.0).cross(q));
+        Forces {
+            n: r.x,
+            vy: -r.y,
+            vz: -r.z,
+            mt: -mr.x,
+            my: -mr.y,
+            mz: -mr.z,
+        }
+    }
+
+    /// Member `i`'s deflection at `s` from the line between its ends, in
+    /// its own y and z, m.
+    pub fn deflection(&self, f: &Frame, i: usize, s: f64) -> (f64, f64) {
+        let m = &f.members[i];
+        if m.rod {
+            return (0.0, 0.0);
+        }
+        let l = f.length(m).max(1e-9);
+        let u = &self.local[i];
+        let x = (s / l).clamp(0.0, 1.0);
+        let n2 = l * (x - 2.0 * x * x + x.powi(3));
+        let n4 = l * (-x * x + x.powi(3));
+        let q = self.q[i];
+        let part = |qv: f64, ei: f64| {
+            if ei > 0.0 {
+                qv * s * s * (l - s).powi(2) / (24.0 * ei)
+            } else {
+                0.0
+            }
+        };
+        // v with φz = v', w with φy = −w'; the chord's part taken off
+        let v = n2 * u[5] + n4 * u[11] + part(q.y, m.eiz);
+        let w = -n2 * u[4] - n4 * u[10] + part(q.z, m.eiy);
+        if !self.active.get(i).copied().unwrap_or(true) {
+            return (0.0, 0.0);
+        }
+        (v, w)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beam(l: f64, hinge: [bool; 2]) -> Frame {
+        Frame {
+            nodes: vec![Node::free(DVec3::ZERO), Node::free(DVec3::new(l, 0.0, 0.0))],
+            members: vec![Member {
+                a: 0,
+                b: 1,
+                ea: 1e6,
+                eiy: 1000.0,
+                eiz: 500.0,
+                gj: 300.0,
+                up: DVec3::Z,
+                hinge,
+                rod: false,
+                tension_only: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn simple_span_by_hand() {
+        // pinned both ends: M = qL²/8, w = 5qL⁴/(384 EI), R = qL/2
+        let mut f = beam(4.0, [false; 2]);
+        f.nodes[0].fix = [true, true, true, true, false, false];
+        f.nodes[1].fix = [false, true, true, false, false, false];
+        let case = Case {
+            lines: vec![LineLoad {
+                member: 0,
+                q: DVec3::new(0.0, 0.0, -2.0),
+            }],
+            nodes: vec![],
+        };
+        let s = f.solve(&case).unwrap();
+        assert!((s.reactions[0][2] - 4.0).abs() < 1e-9, "{:?}", s.reactions[0]);
+        assert!((s.reactions[1][2] - 4.0).abs() < 1e-9);
+        let m = s.forces(0, 2.0);
+        assert!((m.my - 4.0).abs() < 1e-9, "{m:?}");
+        assert!(m.vz.abs() < 1e-9);
+        let (_, w) = s.deflection(&f, 0, 2.0);
+        let exact = -5.0 * 2.0 * 4f64.powi(4) / (384.0 * 1000.0);
+        assert!((w - exact).abs() < 1e-9, "{w} {exact}");
+        assert!((s.disp[0][4] - 2.0 * 64.0 / (24.0 * 1000.0)).abs() < 1e-9, "{:?}", s.disp[0]);
+    }
+
+    #[test]
+    fn cantilever_sideways_uses_iz() {
+        // fixed at the start, a force F along y at the end: v = FL³/(3EIz),
+        // the moment at the root F·L
+        let mut f = beam(3.0, [false; 2]);
+        f.nodes[0].fix = [true; 6];
+        let case = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 1,
+                f: DVec3::new(0.0, 1.5, 0.0),
+                m: DVec3::ZERO,
+            }],
+        };
+        let s = f.solve(&case).unwrap();
+        assert!((s.disp[1][1] - 1.5 * 27.0 / (3.0 * 500.0)).abs() < 1e-9);
+        assert!((s.reactions[0][5] - -4.5).abs() < 1e-9, "{:?}", s.reactions[0]);
+        assert!((s.forces(0, 0.0).mz.abs() - 4.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hinged_end_takes_no_moment() {
+        // propped cantilever by a hinge at the end: fixed at 0, held at L
+        // by a support with the member hinged there → R_B = 3qL/8
+        let mut f = beam(4.0, [false, true]);
+        f.nodes[0].fix = [true; 6];
+        f.nodes[1].fix = [false, true, true, true, true, true];
+        let case = Case {
+            lines: vec![LineLoad {
+                member: 0,
+                q: DVec3::new(0.0, 0.0, -1.0),
+            }],
+            nodes: vec![],
+        };
+        let s = f.solve(&case).unwrap();
+        assert!((s.reactions[1][2] - 1.5).abs() < 1e-9, "{:?}", s.reactions[1]);
+        assert!(s.ends[0][10].abs() < 1e-9);
+        assert!((s.forces(0, 0.0).my - -2.0).abs() < 1e-9);
+    }
+
+    /// A portal braced by a cross of rods that only pull.
+    fn braced(tension_only: bool) -> Frame {
+        let p = |x: f64, z: f64| Node::free(DVec3::new(x, 0.0, z));
+        let mut nodes = vec![p(0.0, 0.0), p(0.0, 3.0), p(4.0, 3.0), p(4.0, 0.0)];
+        nodes[0].fix = [true, true, true, false, false, true];
+        nodes[3].fix = [true, true, true, false, false, true];
+        // the frame's own plane: held across
+        nodes[1].fix[1] = true;
+        nodes[2].fix[1] = true;
+        let col = |a, b| Member {
+            a,
+            b,
+            ea: 1e10,
+            eiy: 100.0,
+            eiz: 100.0,
+            gj: 100.0,
+            up: DVec3::Y,
+            hinge: [true, true],
+            rod: false,
+            tension_only: false,
+        };
+        let rod = |a, b| Member {
+            a,
+            b,
+            ea: 1e4,
+            eiy: 1.0,
+            eiz: 1.0,
+            gj: 0.0,
+            up: DVec3::Y,
+            hinge: [true, true],
+            rod: true,
+            tension_only,
+        };
+        Frame {
+            nodes,
+            members: vec![col(0, 1), col(1, 2), col(3, 2), rod(0, 2), rod(1, 3)],
+        }
+    }
+
+    #[test]
+    fn rods_only_pull() {
+        let push = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 1,
+                f: DVec3::new(10.0, 0.0, 0.0),
+                m: DVec3::ZERO,
+            }],
+        };
+        // both rods: each takes half the shear
+        let f = braced(false);
+        let s = f.solve(&push).unwrap();
+        let l = 5.0;
+        let n3 = -s.ends[3][0];
+        let n4 = -s.ends[4][0];
+        assert!((n3 - 5.0 * l / 4.0).abs() < 1e-4, "{n3}");
+        assert!((n4 + 5.0 * l / 4.0).abs() < 1e-4, "{n4}");
+        // tension only: the pressed one drops out, the other takes all
+        let f = braced(true);
+        let s = f.solve(&push).unwrap();
+        assert!(!s.active[4]);
+        assert!((-s.ends[3][0] - 10.0 * l / 4.0).abs() < 1e-4);
+        // the uplift at the foot under the stretched rod
+        assert!((s.reactions[3][2] + s.reactions[0][2]).abs() < 1e-6);
+        assert!((s.reactions[0][0] + s.reactions[3][0] + 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_mechanism_is_named() {
+        let mut f = braced(false);
+        f.members.truncate(3);
+        let push = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 1,
+                f: DVec3::new(1.0, 0.0, 0.0),
+                m: DVec3::ZERO,
+            }],
+        };
+        assert!(matches!(f.solve(&push), Err(Error::Mechanism { .. })));
+    }
+}

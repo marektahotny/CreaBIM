@@ -13,13 +13,13 @@ use creabim_services::frame2d::{self, Station};
 use creabim_services::roofcheck::{self, Check, Frame, RoofCheck, Settings, NC, W0};
 use glam::DVec2;
 
-const PAGE: DVec2 = DVec2::new(210.0, 297.0);
-const LEFT: f64 = 20.0;
-const RIGHT: f64 = 190.0;
-const TOP: f64 = 280.0;
-const BOTTOM: f64 = 18.0;
+pub(crate) const PAGE: DVec2 = DVec2::new(210.0, 297.0);
+pub(crate) const LEFT: f64 = 20.0;
+pub(crate) const RIGHT: f64 = 190.0;
+pub(crate) const TOP: f64 = 280.0;
+pub(crate) const BOTTOM: f64 = 18.0;
 
-fn num(v: f64, places: usize) -> String {
+pub(crate) fn num(v: f64, places: usize) -> String {
     let s = format!("{v:.places$}").replace('.', ",");
     if s.starts_with('-') && s[1..].chars().all(|c| c == '0' || c == ',') {
         s[1..].to_string()
@@ -28,7 +28,7 @@ fn num(v: f64, places: usize) -> String {
     }
 }
 
-fn opt(v: Option<f64>, places: usize) -> String {
+pub(crate) fn opt(v: Option<f64>, places: usize) -> String {
     v.map_or("—".into(), |v| num(v, places))
 }
 
@@ -51,9 +51,9 @@ enum Op {
 }
 
 /// The pages, filled from the top down.
-struct Doc {
+pub(crate) struct Doc {
     pages: Vec<Vec<Op>>,
-    y: f64,
+    pub(crate) y: f64,
     head: String,
     /// The face the text is set in (the drawings' own: the built-in
     /// Helvetica has no č, ľ, ť).
@@ -61,7 +61,7 @@ struct Doc {
 }
 
 impl Doc {
-    fn new(head: String, setup: crate::font::TextSetup) -> Self {
+    pub(crate) fn new(head: String, setup: crate::font::TextSetup) -> Self {
         let mut d = Doc {
             pages: vec![],
             y: TOP,
@@ -72,7 +72,7 @@ impl Doc {
         d
     }
 
-    fn page(&mut self) {
+    pub(crate) fn page(&mut self) {
         self.pages.push(vec![]);
         self.y = TOP;
         let head = self.head.clone();
@@ -88,11 +88,11 @@ impl Doc {
         self.pages.last_mut().expect("a page")
     }
 
-    fn put(&mut self, at: DVec2, size: f64, text: &str, anchor: Anchor, bold: bool) {
+    pub(crate) fn put(&mut self, at: DVec2, size: f64, text: &str, anchor: Anchor, bold: bool) {
         self.put_angle(at, size, text, anchor, 0.0, bold);
     }
 
-    fn put_angle(
+    pub(crate) fn put_angle(
         &mut self,
         at: DVec2,
         size: f64,
@@ -111,7 +111,7 @@ impl Doc {
         });
     }
 
-    fn line(&mut self, pts: Vec<DVec2>, width: f64) {
+    pub(crate) fn line(&mut self, pts: Vec<DVec2>, width: f64) {
         self.ops().push(Op::Line {
             pts,
             width,
@@ -120,7 +120,7 @@ impl Doc {
         });
     }
 
-    fn line_with(&mut self, pts: Vec<DVec2>, width: f64, gray: f64, dash: Option<[f64; 2]>) {
+    pub(crate) fn line_with(&mut self, pts: Vec<DVec2>, width: f64, gray: f64, dash: Option<[f64; 2]>) {
         self.ops().push(Op::Line {
             pts,
             width,
@@ -130,20 +130,20 @@ impl Doc {
     }
 
     /// Room for `h` mm on this page, else a new one.
-    fn need(&mut self, h: f64) {
+    pub(crate) fn need(&mut self, h: f64) {
         if self.y - h < BOTTOM + 6.0 {
             self.page();
         }
     }
 
-    fn heading(&mut self, text: &str) {
+    pub(crate) fn heading(&mut self, text: &str) {
         self.need(22.0);
         self.y -= 3.0;
         self.put(DVec2::new(LEFT, self.y), 4.2, text, Anchor::Start, true);
         self.y -= 7.0;
     }
 
-    fn subheading(&mut self, text: &str) {
+    pub(crate) fn subheading(&mut self, text: &str) {
         self.need(16.0);
         self.y -= 1.5;
         self.put(DVec2::new(LEFT, self.y), 3.2, text, Anchor::Start, true);
@@ -151,7 +151,7 @@ impl Doc {
     }
 
     /// Text wrapped to the page's width.
-    fn para(&mut self, text: &str, size: f64) {
+    pub(crate) fn para(&mut self, text: &str, size: f64) {
         let width = RIGHT - LEFT;
         let mut line = String::new();
         for word in text.split_whitespace() {
@@ -177,7 +177,7 @@ impl Doc {
     }
 
     /// Two columns: a label and a value.
-    fn pair(&mut self, label: &str, value: &str) {
+    pub(crate) fn pair(&mut self, label: &str, value: &str) {
         self.need(5.0);
         self.put(DVec2::new(LEFT, self.y), 2.6, label, Anchor::Start, false);
         self.put(
@@ -191,7 +191,7 @@ impl Doc {
     }
 
     /// A table with a bold head row, ruled; numbers to the right.
-    fn table(&mut self, cols: &[(&str, f64, bool)], rows: &[Vec<String>]) {
+    pub(crate) fn table(&mut self, cols: &[(&str, f64, bool)], rows: &[Vec<String>]) {
         let size = 2.5;
         let row_h = 4.6;
         let total: f64 = cols.iter().map(|c| c.1).sum();
@@ -246,7 +246,7 @@ impl Doc {
         self.y -= 2.0;
     }
 
-    fn write(self) -> Vec<u8> {
+    pub(crate) fn write(self) -> Vec<u8> {
         let mut pdf = PdfWriter::with_setup(self.setup);
         let n = self.pages.len();
         for (i, ops) in self.pages.into_iter().enumerate() {

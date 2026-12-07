@@ -63,6 +63,9 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
   creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
+  creabim steel-frame <model|sample> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300 g=0,2 s=1,0]
+                                       the steel frame as a space frame: forces,
+                                       deflections, the feet's forces for the anchors
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
@@ -448,6 +451,14 @@ fn main() -> ExitCode {
                 .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
             std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
         }),
+        ["steel-frame", input, out, rest @ ..] => {
+            let m = if *input == "sample" {
+                Ok(creabim_services::steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2))
+            } else {
+                load(input)
+            };
+            m.and_then(|m| steel_frame(&m, out, rest))
+        }
         ["roof-check", input, out, rest @ ..] => load(input).and_then(|m| {
             use creabim_core::results;
             use creabim_services::{roofcheck, statics};
@@ -1010,4 +1021,98 @@ mod project_name_tests {
         assert_eq!(super::project_name("house"), "house");
         assert_eq!(super::project_name(""), "CreaBIM project");
     }
+}
+
+/// `creabim steel-frame`: the steel frame's space calculation, printed and
+/// saved as its PDF protocol.
+fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), String> {
+    use creabim_core::results;
+    use creabim_services::{statics, steelframe};
+    let mut app = vec![];
+    for p in rest.iter().filter(|p| !p.contains('=')) {
+        if let Ok(t) = std::fs::read_to_string(p) {
+            app.extend(creabim_core::fireparams::parse(&t));
+        }
+    }
+    if !app.is_empty() {
+        creabim_core::fireparams::set_app_tables(app);
+    }
+    let mut tables = m
+        .project_info()
+        .map(|(_, p)| creabim_core::fireparams::effective(&p.fire_params))
+        .unwrap_or_else(|| creabim_core::fireparams::app_tables().to_vec());
+    for t in statics::template() {
+        if !tables.iter().any(|x| x.id == t.id) {
+            tables.push(t);
+        }
+    }
+    let mut s: steelframe::Settings = results::settings_of(m, steelframe::CALC).unwrap_or_default();
+    let mut ss: statics::Settings = results::settings_of(m, "statics").unwrap_or_default();
+    let num = |v: &str| v.replace(',', ".").parse::<f64>().ok();
+    for a in rest.iter().filter_map(|a| a.split_once('=')) {
+        match a {
+            ("wind", v) => ss.wind_zone = v.into(),
+            ("terrain", v) => ss.terrain = v.into(),
+            ("snow", v) => ss.snow_zone = v.into(),
+            ("alt", v) => ss.altitude = num(v),
+            ("g", v) => s.roof_g = num(v),
+            ("s", v) => s.snow = num(v),
+            ("nowind", _) => s.wind = false,
+            _ => {}
+        }
+    }
+    let r = steelframe::calc(m, &ss, &s, &tables);
+    println!(
+        "{} members, {} nodes, {} supports, {} cases, {} combinations; {:.2} kg",
+        r.bars.len(),
+        r.fe.nodes.len(),
+        r.supports.len(),
+        r.cases.len(),
+        r.combos.len(),
+        r.mass()
+    );
+    for c in &r.cases {
+        println!("  {} {}: ΣFz {:.2} kN", c.mark, c.name, c.total.z);
+    }
+    for (bi, b) in r.bars.iter().enumerate() {
+        if let Some(e) = r.env.get(bi) {
+            println!(
+                "{} {} | N {:.2}/{:.2} | My {:.2}/{:.2} | Mz {:.2}/{:.2} | w {:.1} mm on {:.2} m",
+                b.mark,
+                b.section.name,
+                e.max[0].v,
+                e.min[0].v,
+                e.max[4].v,
+                e.min[4].v,
+                e.max[5].v,
+                e.min[5].v,
+                e.w * 1000.0,
+                e.span
+            );
+        }
+    }
+    for (k, sp) in r.supports.iter().enumerate() {
+        let Some(f) = r.feet.get(k) else { continue };
+        let show = |f: Option<steelframe::FootForce>| {
+            f.map_or("—".into(), |f| {
+                format!("N {:.2} Vx {:.2} Vy {:.2} (k{})", f.n, f.vx, f.vy, f.combo + 1)
+            })
+        };
+        println!(
+            "{} | ťah {} | tlak {} | šmyk {}",
+            sp.name,
+            show(f.tension),
+            show(f.compression),
+            show(f.shear)
+        );
+    }
+    for w in r.notes.iter().chain(&r.waits).chain(r.error.iter()) {
+        println!("- {w}");
+    }
+    let project = m
+        .project_info()
+        .map(|(_, p)| p.name.clone())
+        .unwrap_or_default();
+    let bytes = creabim_geom::steelreport::pdf(&r, &s, &tables, &project);
+    std::fs::write(out, bytes).map_err(|e| e.to_string())
 }

@@ -75,6 +75,7 @@ pub mod refs;
 pub mod reports;
 pub mod roofplan;
 pub mod roofreport;
+pub mod steelreport;
 pub mod roomlegend;
 pub mod rooms;
 pub mod scene;

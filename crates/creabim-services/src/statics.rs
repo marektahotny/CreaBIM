@@ -82,7 +82,7 @@ pub const T_WIND_ZONES: &str = "wind_zones";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 30] = [
+pub const TABLES: [&str; 31] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -105,6 +105,7 @@ pub const TABLES: [&str; 30] = [
     T_WIND_ZONES,
     T_ROOF_LOADS,
     crate::roofcheck::T_TIMBER_COEF,
+    crate::steelframe::T_STEEL,
     wind::T_CPE_WALLS,
     wind::T_CPE_FLAT,
     wind::T_CPE_MONO0,
@@ -373,6 +374,7 @@ pub fn template() -> Vec<ParamTable> {
             &[("XC1", ""), ("XC2", ""), ("XC3", ""), ("XC4", "")],
         ),
         crate::roofcheck::coef_template(),
+        crate::steelframe::steel_template(),
     ];
     out.extend(wind_template());
     out
