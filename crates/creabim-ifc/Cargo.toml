@@ -15,4 +15,5 @@ uuid.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+roxmltree = "0.21"
 thiserror.workspace = true

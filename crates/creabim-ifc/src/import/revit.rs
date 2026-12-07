@@ -36,59 +36,59 @@ pub const FILE_ENDING: &str = ".creabim-revit.json";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct FamilyFile {
-    format: String,
-    version: u32,
-    revit: String,
-    file: String,
-    family: String,
-    category: String,
-    category_name: String,
-    placed_on: String,
-    ceiling_height: f64,
-    types: Vec<TypeFile>,
-    notes: Vec<String>,
+pub(super) struct FamilyFile {
+    pub(super) format: String,
+    pub(super) version: u32,
+    pub(super) revit: String,
+    pub(super) file: String,
+    pub(super) family: String,
+    pub(super) category: String,
+    pub(super) category_name: String,
+    pub(super) placed_on: String,
+    pub(super) ceiling_height: f64,
+    pub(super) types: Vec<TypeFile>,
+    pub(super) notes: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct TypeFile {
-    name: String,
-    manufacturer: String,
-    model: String,
-    url: String,
-    description: String,
-    type_comments: String,
-    ifc_export_as: String,
-    ifc_export_type: String,
-    parts: Vec<PartFile>,
-    connectors: Vec<ConnectorFile>,
-    notes: Vec<String>,
+pub(super) struct TypeFile {
+    pub(super) name: String,
+    pub(super) manufacturer: String,
+    pub(super) model: String,
+    pub(super) url: String,
+    pub(super) description: String,
+    pub(super) type_comments: String,
+    pub(super) ifc_export_as: String,
+    pub(super) ifc_export_type: String,
+    pub(super) parts: Vec<PartFile>,
+    pub(super) connectors: Vec<ConnectorFile>,
+    pub(super) notes: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
-struct PartFile {
-    material: String,
-    color: Option<[u8; 3]>,
-    transparency: f64,
-    vertices: Vec<f64>,
-    triangles: Vec<u32>,
+pub(super) struct PartFile {
+    pub(super) material: String,
+    pub(super) color: Option<[u8; 3]>,
+    pub(super) transparency: f64,
+    pub(super) vertices: Vec<f64>,
+    pub(super) triangles: Vec<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct ConnectorFile {
-    domain: String,
-    system: String,
-    diameter: Option<f64>,
-    width: Option<f64>,
-    height: Option<f64>,
-    description: String,
-    origin: [f64; 3],
-    voltage: Option<f64>,
-    apparent_load: Option<f64>,
-    poles: Option<f64>,
+pub(super) struct ConnectorFile {
+    pub(super) domain: String,
+    pub(super) system: String,
+    pub(super) diameter: Option<f64>,
+    pub(super) width: Option<f64>,
+    pub(super) height: Option<f64>,
+    pub(super) description: String,
+    pub(super) origin: [f64; 3],
+    pub(super) voltage: Option<f64>,
+    pub(super) apparent_load: Option<f64>,
+    pub(super) poles: Option<f64>,
 }
 
 /// Nominal sizes a connector's diameter is read as.
@@ -109,6 +109,12 @@ pub fn import_revit_family(text: &str) -> Result<LibraryObjects, String> {
             f.version
         ));
     }
+    Ok(objects_of(&f))
+}
+
+/// The objects of a family, one per type (also of a family read without
+/// Revit, see [`super::rfa`]).
+pub(super) fn objects_of(f: &FamilyFile) -> LibraryObjects {
     let mut out = LibraryObjects {
         schema: format!("Revit {}", f.revit),
         ..Default::default()
@@ -119,7 +125,7 @@ pub fn import_revit_family(text: &str) -> Result<LibraryObjects, String> {
     let mut used: BTreeSet<String> = BTreeSet::new();
     let family = f.family.trim().replace('_', " ");
     for t in &f.types {
-        match object_of(&f, t, &family, &mut used, &mut out.notes) {
+        match object_of(f, t, &family, &mut used, &mut out.notes) {
             Ok(c) => out.objects.push(c),
             Err(why) => out.notes.push(format!("{} {}: {why}", f.file, t.name)),
         }
@@ -138,7 +144,7 @@ pub fn import_revit_family(text: &str) -> Result<LibraryObjects, String> {
             false
         }
     });
-    Ok(out)
+    out
 }
 
 fn object_of(
@@ -298,6 +304,67 @@ fn object_of(
 
 /// Where an object of a family comes from: the maker and model the family
 /// names, and the family file and type.
+/// The kinds of pipe an object's connection may be of, as the parts name
+/// them (cold and hot water, circulation, sewer, heating supply and return,
+/// gas, cooling).
+pub const CONNECTION_SYSTEMS: [&str; 8] = ["SV", "TV", "C", "K", "UKP", "UKS", "P", "CH"];
+/// The sizes a connection may be of (DN).
+pub const CONNECTION_DNS: [u32; 15] = DNS;
+
+/// A pipe connection of an object: its kind of pipe, size and place (the
+/// pipe's end, in the object's axes, metres).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Connection {
+    pub system: &'static str,
+    pub dn: u32,
+    pub at: DVec3,
+}
+
+/// The pipe connections of `c` (its `Connection <system> DN<n>` parts),
+/// each at its part's top centre, where the calculations join pipes.
+pub fn connections_of(c: &CatalogueObject) -> Vec<Connection> {
+    c.object
+        .parts
+        .iter()
+        .filter_map(|p| {
+            let mut w = p.name.strip_prefix("Connection ")?.split(' ');
+            let system = w.next()?;
+            let system = *CONNECTION_SYSTEMS.iter().find(|s| **s == system)?;
+            let dn = w.next()?.strip_prefix("DN")?.parse().ok()?;
+            let first = *p.mesh.vertices.first()?;
+            let (lo, hi) = p
+                .mesh
+                .vertices
+                .iter()
+                .fold((first, first), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            Some(Connection {
+                system,
+                dn,
+                at: ((lo + hi) / 2.0).truncate().extend(hi.z),
+            })
+        })
+        .collect()
+}
+
+/// Give `c` the pipe connections `list` in place of those it has.
+pub fn set_connections(c: &mut CatalogueObject, list: &[Connection]) {
+    let mut keep = vec![];
+    let mut materials = vec![];
+    for (i, p) in c.object.parts.drain(..).enumerate() {
+        if p.name.starts_with("Connection ") {
+            continue;
+        }
+        materials.push(c.materials.get(i).cloned().flatten());
+        keep.push(p);
+    }
+    for k in list {
+        keep.push(stub(&format!("Connection {} DN{}", k.system, k.dn), k.at));
+        materials.push(Some(brass()));
+    }
+    c.object.parts = keep;
+    c.materials = materials;
+}
+
 fn source(maker: &str, file: &str, type_name: &str) -> String {
     let fam = if type_name.is_empty() {
         format!("Revit rodina {file}")

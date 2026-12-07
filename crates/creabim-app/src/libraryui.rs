@@ -19,7 +19,13 @@ pub struct LibraryUi {
     show_same: bool,
     /// A maker's IFC file read, its objects to add to the library.
     ifc: Option<IfcObjects>,
+    /// Revit families being read (on a thread of their own: a family
+    /// takes some seconds without Revit), the result when done.
+    reading: Option<Reading>,
 }
+
+/// Where the thread reading Revit families leaves what it read.
+type Reading = std::sync::Arc<std::sync::Mutex<Option<Result<IfcObjects, String>>>>;
 
 /// The objects read from a maker's IFC file, each to add or not, with
 /// what could not be read.
@@ -29,6 +35,8 @@ struct IfcObjects {
     schema: String,
     objects: Vec<(creabim_core::objects::CatalogueObject, bool)>,
     notes: Vec<String>,
+    /// The object whose pipe connections are shown to edit.
+    editing: Option<usize>,
 }
 
 /// The largest IFC file read into the library, bytes.
@@ -52,6 +60,7 @@ fn read_ifc(path: &std::path::Path) -> Result<IfcObjects, String> {
         schema: r.schema,
         objects: r.objects.into_iter().map(|c| (c, true)).collect(),
         notes: r.notes,
+        editing: None,
     })
 }
 
@@ -69,6 +78,7 @@ fn read_revit(paths: &[std::path::PathBuf]) -> Result<IfcObjects, String> {
         schema: String::new(),
         objects: vec![],
         notes: vec![],
+        editing: None,
     };
     let mut names = vec![];
     let mut keys: std::collections::BTreeSet<String> = Default::default();
@@ -85,15 +95,26 @@ fn read_revit(paths: &[std::path::PathBuf]) -> Result<IfcObjects, String> {
                 .file_stem()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            // exported by the add-in in Revit since the family last changed:
+            // that (with its connections); else read without Revit
+            let modified =
+                |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
             match revit_export_dir()
                 .map(|d| d.join(format!("{stem}{}", creabim_ifc::REVIT_FILE_ENDING)))
-                .filter(|f| f.is_file())
+                .filter(|f| f.is_file() && modified(f) >= modified(path))
             {
                 Some(f) => f,
                 None => {
-                    out.notes.push(format!(
-                        "{name}: the family is not exported yet: in Revit, tab CreaBIM › Export of families for CreaBIM"
-                    ));
+                    match read_rfa(path) {
+                        Ok(r) => {
+                            if out.schema.is_empty() {
+                                out.schema = r.schema.clone();
+                            }
+                            take(&mut out, &mut keys, r);
+                            names.push(name);
+                        }
+                        Err(e) => out.notes.push(format!("{name}: {e}")),
+                    }
                     continue;
                 }
             }
@@ -112,21 +133,9 @@ fn read_revit(paths: &[std::path::PathBuf]) -> Result<IfcObjects, String> {
         match creabim_ifc::import_revit_family(&text) {
             Ok(r) => {
                 if out.schema.is_empty() {
-                    out.schema = r.schema;
+                    out.schema = r.schema.clone();
                 }
-                out.notes.extend(r.notes);
-                for mut c in r.objects {
-                    // two families may give one code: each keeps its own
-                    let base = c.key.clone();
-                    let mut n = 2;
-                    while keys.contains(&c.key) {
-                        c.key = format!("{base}-{n}");
-                        n += 1;
-                    }
-                    c.object.catalogue = Some(c.key.clone());
-                    keys.insert(c.key.clone());
-                    out.objects.push((c, true));
-                }
+                take(&mut out, &mut keys, r);
                 names.push(name);
             }
             Err(e) => out.notes.push(format!("{name}: {e}")),
@@ -137,6 +146,108 @@ fn read_revit(paths: &[std::path::PathBuf]) -> Result<IfcObjects, String> {
     }
     out.file = names.join(", ");
     Ok(out)
+}
+
+/// The objects and notes of one family into those read so far: two
+/// families may give one code, each keeps its own.
+fn take(
+    out: &mut IfcObjects,
+    keys: &mut std::collections::BTreeSet<String>,
+    r: creabim_ifc::LibraryObjects,
+) {
+    out.notes.extend(r.notes);
+    for mut c in r.objects {
+        let base = c.key.clone();
+        let mut n = 2;
+        while keys.contains(&c.key) {
+            c.key = format!("{base}-{n}");
+            n += 1;
+        }
+        c.object.catalogue = Some(c.key.clone());
+        keys.insert(c.key.clone());
+        out.objects.push((c, true));
+    }
+}
+
+/// CreaBIM's reader of Revit families without Revit (tools/rfa-reader),
+/// carried beside the program; `CREABIM_RFA_READER` names another.
+fn rfa_reader() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("CREABIM_RFA_READER") {
+        return Some(p.into());
+    }
+    let exe = std::env::current_exe().ok()?;
+    let name = if cfg!(windows) {
+        "creabim-rfa.exe"
+    } else {
+        "creabim-rfa"
+    };
+    Some(exe.parent()?.join(name)).filter(|p| p.is_file())
+}
+
+/// The longest a family is read, seconds (one takes some seconds).
+const RFA_TIMEOUT: u64 = 180;
+
+/// Read the Revit family at `path` without Revit: the reader writes what
+/// it reads of it, this turns that into objects of the library. The reader
+/// runs as a program of its own, so a family it cannot cope with never
+/// takes CreaBIM down with it.
+fn read_rfa(path: &std::path::Path) -> Result<creabim_ifc::LibraryObjects, String> {
+    use std::io::Read;
+    let reader = rfa_reader().ok_or_else(|| {
+        "the reader of Revit families (creabim-rfa.exe) is not beside the program: it comes with the program's build".to_string()
+    })?;
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > MAX_IFC {
+        return Err(format!("the file is larger than {} MB", MAX_IFC >> 20));
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let out = std::env::temp_dir().join(format!("creabim-rfa-{}-{stamp}.json", std::process::id()));
+    let mut cmd = std::process::Command::new(&reader);
+    cmd.arg(path)
+        .arg(&out)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // no console window flashing up
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{}: {e}", reader.display()))?;
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None if start.elapsed().as_secs() > RFA_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&out);
+                return Err(format!("the family was not read in {RFA_TIMEOUT} s"));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    let mut why = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = (&mut e).take(4096).read_to_string(&mut why);
+    }
+    let text = std::fs::read(&out);
+    let _ = std::fs::remove_file(&out);
+    if !status.success() {
+        let why = why.trim();
+        return Err(if why.is_empty() {
+            "the family could not be read without Revit".to_string()
+        } else {
+            format!("the family could not be read without Revit ({why})")
+        });
+    }
+    let text = text.map_err(|e| e.to_string())?;
+    creabim_ifc::import_rfa_read(&String::from_utf8_lossy(&text))
 }
 
 impl CreaBimApp {
@@ -154,6 +265,10 @@ impl CreaBimApp {
             if let Some(p) = std::env::var_os("CREABIM_SHOT_LIBRARY_RFA") {
                 let paths: Vec<_> = std::env::split_paths(&p).collect();
                 l.ifc = read_revit(&paths).ok();
+                // with the first object's pipe connections showing
+                if let Some(i) = l.ifc.as_mut() {
+                    i.editing = Some(0);
+                }
             }
             let add = l.ifc.is_some() && std::env::var_os("CREABIM_SHOT_LIBRARY_IFC_ADD").is_some();
             self.library = Some(l);
@@ -263,7 +378,7 @@ impl CreaBimApp {
                     pick_rfa = ui
                         .button(t("Add objects from Revit families…"))
                         .on_hover_text(t(
-                            "Each type of a Revit family (.rfa) becomes an object of the library: its shape and materials as Revit makes them, its pipe connections (cold and hot water, sewer, heating), its source the maker and model the family names and the family file itself. Revit works out the shape: export the families first in Revit, tab CreaBIM › Export of families for CreaBIM; then choose them (or the files the export wrote) here.",
+                            "Each type of a Revit family (.rfa) becomes an object of the library: its shape, its source the maker and model the family names and the family file itself. Revit is not needed: the family is read as it was saved (a type of other sizes only where it could be worked out). Its pipe connections (cold and hot water, sewer, heating) are given here, from the maker's data sheet, before the objects are added. Families exported in Revit with CreaBIM's add-in (tab CreaBIM) bring their materials and connections with them.",
                         ))
                         .clicked();
                     let years = super::revitaddin::built();
@@ -275,6 +390,13 @@ impl CreaBimApp {
                         .on_disabled_hover_text(t("This build of the program carries no add-in for Revit"))
                         .clicked();
                 });
+                if self.library.as_ref().is_some_and(|l| l.reading.is_some()) {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t("Reading the Revit families…"));
+                    });
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
                 if let Some(ifc) = self.library.as_mut().and_then(|l| l.ifc.as_mut()) {
                     ifc_section(ui, ifc, &mut add_ifc, &mut drop_ifc);
                 }
@@ -495,25 +617,48 @@ impl CreaBimApp {
                 dialog = dialog.set_directory(d);
             }
             if let Some(paths) = dialog.pick_files() {
-                let read = read_revit(&paths);
-                crate::actlog::line(format!(
-                    "Library: Revit {} files: {}",
-                    paths.len(),
-                    match &read {
-                        Ok(r) => format!("{} objects, {} notes", r.objects.len(), r.notes.len()),
-                        Err(e) => e.clone(),
-                    }
-                ));
-                match read {
-                    Ok(r) => {
-                        if let Some(l) = self.library.as_mut() {
-                            l.ifc = Some(r);
+                // some seconds a family without Revit: on a thread of its own
+                let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let (into, ctx2) = (slot.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let read = read_revit(&paths);
+                    crate::actlog::line(format!(
+                        "Library: Revit {} files: {}",
+                        paths.len(),
+                        match &read {
+                            Ok(r) =>
+                                format!("{} objects, {} notes", r.objects.len(), r.notes.len()),
+                            Err(e) => e.clone(),
                         }
+                    ));
+                    if let Ok(mut s) = into.lock() {
+                        *s = Some(read);
                     }
-                    Err(e) => {
-                        self.status =
-                            format!("{}: {}", t("Couldn't read the Revit families"), t(&e));
+                    ctx2.request_repaint();
+                });
+                if let Some(l) = self.library.as_mut() {
+                    l.ifc = None;
+                    l.reading = Some(slot);
+                }
+            }
+        }
+        let done = self
+            .library
+            .as_ref()
+            .and_then(|l| l.reading.as_ref())
+            .and_then(|r| r.lock().ok().and_then(|mut s| s.take()));
+        if let Some(read) = done {
+            if let Some(l) = self.library.as_mut() {
+                l.reading = None;
+            }
+            match read {
+                Ok(r) => {
+                    if let Some(l) = self.library.as_mut() {
+                        l.ifc = Some(r);
                     }
+                }
+                Err(e) => {
+                    self.status = format!("{}: {}", t("Couldn't read the Revit families"), t(&e));
                 }
             }
         }
@@ -615,16 +760,25 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 egui::Grid::new("element.library.ifc.grid")
-                    .num_columns(7)
+                    .num_columns(8)
                     .striped(true)
                     .spacing([10.0, 3.0])
                     .show(ui, |ui| {
-                        for h in ["", "Name", "Source of the data", "Group", "How placed", "IFC class", "Size"] {
+                        for h in ["", "Connections", "Name", "Source of the data", "Group", "How placed", "IFC class", "Size"] {
                             ui.label(egui::RichText::new(t(h)).strong());
                         }
                         ui.end_row();
-                        for (c, on) in &mut ifc.objects {
+                        for (i, (c, on)) in ifc.objects.iter_mut().enumerate() {
                             ui.checkbox(on, "").on_hover_text(c.key.as_str());
+                            let n = creabim_ifc::connections_of(c).len();
+                            let open = ifc.editing == Some(i);
+                            if ui
+                                .selectable_label(open, format!("{n} ›"))
+                                .on_hover_text(t("Show the pipe connections to give or change"))
+                                .clicked()
+                            {
+                                ifc.editing = if open { None } else { Some(i) };
+                            }
                             ui.add_sized([180.0, 20.0], egui::TextEdit::singleline(&mut c.name));
                             ui.add_sized([260.0, 20.0], egui::TextEdit::singleline(&mut c.source));
                             let o = &mut c.object;
@@ -654,6 +808,9 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
                         }
                     });
             });
+        if let Some(c) = ifc.editing.and_then(|i| ifc.objects.get_mut(i)).map(|o| &mut o.0) {
+            connections_section(ui, c);
+        }
         for n in &ifc.notes {
             ui.label(egui::RichText::new(t(n)).weak());
         }
@@ -673,4 +830,86 @@ fn ifc_section(ui: &mut egui::Ui, ifc: &mut IfcObjects, add: &mut bool, cancel: 
             *cancel = ui.button(t("Cancel")).clicked();
         });
     });
+}
+
+/// The pipe connections of object `c` to give or change: each its kind of
+/// pipe, size and place (from the maker's data sheet).
+fn connections_section(ui: &mut egui::Ui, c: &mut creabim_core::objects::CatalogueObject) {
+    let t = crate::i18n::tr;
+    let mut list = creabim_ifc::connections_of(c);
+    let before = list.clone();
+    let size = c.object.size();
+    ui.group(|ui| {
+        ui.label(egui::RichText::new(format!("{} {}", t("Pipe connections of"), c.name)).strong());
+        ui.label(
+            egui::RichText::new(t(
+                "Where each pipe joins the object, in mm, as the maker's data sheet gives it: across from the middle of its back (to the right +), out from the wall, and the height above the floor of the pipe's end. The water, sewer and heating calculations join pipes there.",
+            ))
+            .weak(),
+        );
+        let mut drop = None;
+        egui::Grid::new(("element.library.conns", c.key.as_str()))
+            .num_columns(6)
+            .spacing([10.0, 3.0])
+            .show(ui, |ui| {
+                for h in ["Pipe", "DN", "Across (mm)", "Out from the wall (mm)", "Height (mm)", ""] {
+                    ui.label(egui::RichText::new(t(h)).strong());
+                }
+                ui.end_row();
+                for (k, conn) in list.iter_mut().enumerate() {
+                    egui::ComboBox::from_id_salt(("element.library.conn.sys", c.key.as_str(), k))
+                        .selected_text(t(system_label(conn.system)))
+                        .show_ui(ui, |ui| {
+                            for s in creabim_ifc::CONNECTION_SYSTEMS {
+                                ui.selectable_value(&mut conn.system, s, t(system_label(s)));
+                            }
+                        });
+                    egui::ComboBox::from_id_salt(("element.library.conn.dn", c.key.as_str(), k))
+                        .selected_text(format!("DN {}", conn.dn))
+                        .show_ui(ui, |ui| {
+                            for d in creabim_ifc::CONNECTION_DNS {
+                                ui.selectable_value(&mut conn.dn, d, format!("DN {d}"));
+                            }
+                        });
+                    let mut x = (conn.at.x * 1000.0).round();
+                    let mut y = (-conn.at.y * 1000.0).round();
+                    let mut z = (conn.at.z * 1000.0).round();
+                    ui.add(egui::DragValue::new(&mut x).speed(1.0).range(-5000.0..=5000.0));
+                    ui.add(egui::DragValue::new(&mut y).speed(1.0).range(-1000.0..=5000.0));
+                    ui.add(egui::DragValue::new(&mut z).speed(1.0).range(-1000.0..=10000.0));
+                    conn.at = glam::DVec3::new(x / 1000.0, -y / 1000.0, z / 1000.0);
+                    if ui.small_button(t("Remove")).clicked() {
+                        drop = Some(k);
+                    }
+                    ui.end_row();
+                }
+            });
+        if let Some(k) = drop {
+            list.remove(k);
+        }
+        if ui.button(t("Add a connection")).clicked() {
+            list.push(creabim_ifc::Connection {
+                system: "SV",
+                dn: 15,
+                at: glam::DVec3::new(0.0, 0.0, (size.z / 2.0 * 100.0).round() / 100.0),
+            });
+        }
+    });
+    if list != before {
+        creabim_ifc::set_connections(c, &list);
+    }
+}
+
+/// A kind of pipe as the window names it.
+fn system_label(s: &str) -> &'static str {
+    match s {
+        "SV" => "Cold water (SV)",
+        "TV" => "Hot water (TV)",
+        "C" => "Circulation (C)",
+        "K" => "Sewer (K)",
+        "UKP" => "Heating supply",
+        "UKS" => "Heating return",
+        "P" => "Gas (P)",
+        _ => "Cooling (CH)",
+    }
 }
