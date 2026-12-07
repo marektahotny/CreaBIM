@@ -1068,6 +1068,18 @@ fn clean_up_pieces_with(
     };
     let eps = 1e-4;
     let boxes: Vec<_> = polys.iter().map(|p| bb(&p.points)).collect();
+    // which way round each piece runs: its inside lies to the left of its
+    // edges when 1, to the right when -1
+    let turn: Vec<f64> = polys
+        .iter()
+        .map(|p| {
+            let n = p.points.len();
+            (0..n)
+                .map(|k| p.points[k].perp_dot(p.points[(k + 1) % n]))
+                .sum::<f64>()
+                .signum()
+        })
+        .collect();
     for (i, piece) in polys.iter().enumerate() {
         let touching: Vec<usize> = (0..polys.len())
             .filter(|&j| near(boxes[i], boxes[j], 2.0 * eps))
@@ -1113,6 +1125,20 @@ fn clean_up_pieces_with(
                     if on_line(p) && on_line(q) {
                         let (tp, tq) = ((p - a).dot(d), (q - a).dot(d));
                         let (lo, hi) = (tp.min(tq).max(0.0), tp.max(tq).min(len));
+                        // the other's inside on the same side of the line
+                        // as this one's: the two overlap there (walls
+                        // joined over one another), and beyond the line is
+                        // air, not a joint: the thick line stays, drawn
+                        // once, by the first of them (George 2026-12-07: a
+                        // thick wall ending in two thin ones mitred over
+                        // its end left that end open)
+                        let along = (q - p).normalize_or_zero();
+                        if turn[i] * turn[j] * d.dot(along) > 0.5 {
+                            if merge && j < i && hi > lo + eps {
+                                covered.push((lo, hi));
+                            }
+                            continue;
+                        }
                         if hi > lo + eps {
                             if merge {
                                 covered.push((lo, hi));
@@ -4039,6 +4065,88 @@ mod tests {
     }
 
     use super::*;
+
+    /// George 2026-12-07 (KVL Radiológia): a thick wall ending in the
+    /// face of two thin ones, mitred over its end, left that end open: the
+    /// three cuts' edges there lie on one line on the same side and each
+    /// took the others' for a joint. It is air there: one thick line runs
+    /// on along the whole face.
+    #[test]
+    fn a_wall_end_under_walls_joined_over_it_keeps_its_thick_line() {
+        // (start, end, thickness) of each wall, the face's y, its x range
+        let cases: [(&[(DVec2, DVec2, f64)], f64, (f64, f64)); 3] = [
+            // the project's own walls
+            (
+                &[
+                    (DVec2::new(5.571, -2.932), DVec2::new(5.571, 5.7828), 0.65),
+                    (DVec2::new(5.247, 5.7078), DVec2::new(2.517, 5.7078), 0.15),
+                    (DVec2::new(5.896, 5.7078), DVec2::new(8.147, 5.7078), 0.15),
+                ],
+                5.7828,
+                (2.6, 8.1),
+            ),
+            // a plain tee, drawn to the far face
+            (
+                &[
+                    (DVec2::ZERO, DVec2::new(10.0, 0.0), 0.4),
+                    (DVec2::new(5.0, -4.0), DVec2::new(5.0, 0.2), 0.3),
+                ],
+                0.2,
+                (0.0, 10.0),
+            ),
+            (
+                &[
+                    (DVec2::ZERO, DVec2::new(10.0, 0.0), 0.15),
+                    (DVec2::new(5.0, -4.0), DVec2::new(5.0, 0.075), 0.45),
+                ],
+                0.075,
+                (0.0, 10.0),
+            ),
+        ];
+        for (walls, y, (x0, x1)) in cases {
+            use creabim_core::{Element, Level, Transaction, Wall};
+            let mut m = Model::new();
+            let lv = Element::new(
+                "L",
+                ElementKind::Level(Level {
+                    elevation: 0.0,
+                    height: 3.0,
+                }),
+            );
+            let l = lv.id;
+            let mut tx = Transaction::new("t").insert(lv);
+            for (a, b, t) in walls {
+                tx = tx.insert(Element::new(
+                    "w",
+                    ElementKind::Wall(Wall::new(l, *a, *b, *t, 3.0)),
+                ));
+            }
+            tx.apply(&mut m).unwrap();
+            let v = plan_view(&m, l, 1.2);
+            let mut face: Vec<(f64, f64)> = v
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    PlanItem::Line {
+                        pen: Pen::Cut,
+                        a,
+                        b,
+                        ..
+                    } if (a.y - y).abs() < 1e-4 && (b.y - y).abs() < 1e-4 => {
+                        Some((a.x.min(b.x), a.x.max(b.x)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            face.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let mut reach = x0;
+            for (lo, hi) in &face {
+                assert!(*lo <= reach + 1e-4, "a gap at {reach}..{lo}: {face:?}");
+                reach = reach.max(*hi);
+            }
+            assert!(reach >= x1, "{face:?}");
+        }
+    }
 
     fn cut_footings(model: &Model, level: &str, cut: f64) -> usize {
         let level = model
