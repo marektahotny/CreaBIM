@@ -828,8 +828,8 @@ fn carriers(
     }
     match (s.carry, pick.is_empty()) {
         (_, true) => "žiadny nosník nenesie krytinu".into(),
-        (Carry::Auto, _) => format!("krytinu nesú {} nosníky (automaticky)", pick.len()),
-        (c, _) => format!("krytinu nesú {} nosníky: {}", pick.len(), c.label()),
+        (Carry::Auto, _) => format!("krytinu nesie nosníkov: {} (automaticky)", pick.len()),
+        (c, _) => format!("krytinu nesie nosníkov: {} – {}", pick.len(), c.label()),
     }
 }
 
@@ -1482,7 +1482,7 @@ pub fn calc(
     if let Some(sol) = out.combos.iter().find_map(|c| c.sol.as_ref()) {
         if !sol.loose.is_empty() {
             out.notes.push(format!(
-                "{} uzlov má všetky prvky pripojené kĺbovo (natočenie nedrží nič, bez vplyvu na sily).",
+                "Uzly, ktorých všetky prvky sú pripojené kĺbovo (natočenie nedrží nič, bez vplyvu na sily): {}.",
                 sol.loose.iter().map(|l| l.0).collect::<std::collections::BTreeSet<_>>().len()
             ));
         }
