@@ -1043,23 +1043,9 @@ pub fn member_plan(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
                 Pen::Projection
             };
             // every face's edges, each once, with how many faces share it
-            let mut seen: Vec<(DVec2, DVec2, usize)> = Vec::new();
-            for f in r.faces() {
-                let n = f.outline.len();
-                for i in 0..n {
-                    let (a, b) = (f.outline[i], f.outline[(i + 1) % n]);
-                    if a.distance(b) <= 1e-6 {
-                        continue;
-                    }
-                    match seen.iter_mut().find(|(p, q, _)| {
-                        (p.distance(a) < 1e-6 && q.distance(b) < 1e-6)
-                            || (p.distance(b) < 1e-6 && q.distance(a) < 1e-6)
-                    }) {
-                        Some(s) => s.2 += 1,
-                        None => seen.push((a, b, 1)),
-                    }
-                }
-            }
+            // (no seam within one slope: George 2026-12-07)
+            let seen: Vec<(DVec2, DVec2, usize)> =
+                r.edges().into_iter().map(|x| (x.a, x.b, x.faces)).collect();
             // above the cut only its outline, the edges of one face: no
             // ridges, hips or valleys (George 2026-11-21)
             for (a, b, faces) in seen {
