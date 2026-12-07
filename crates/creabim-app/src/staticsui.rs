@@ -387,16 +387,14 @@ const HELP_WIND_ZONE: &str = "Wind zone (CSS 01/2026 III-5.3): 1 = vb,0 24 m/s a
 const HELP_CE: &str = "Exposure coefficient Ce (STN EN 1991-1-3, tab. 5.1). Windswept 0,8: flat open land exposed on all sides, with little or no shelter from terrain, buildings or trees. Normal 1,0: the wind does not blow the snow off the roof much, because of the terrain, other buildings or trees. Sheltered 1,2: the building is much lower than the terrain around it or surrounded by high trees or higher buildings.";
 const HELP_TERRAIN: &str = "Terrain category (STN EN 1991-1-4, tab. 4.1; R. Hlinka, ŽU): 0 sea or coast – not used in Slovakia; I lakes and flat horizontal land without obstacles; II land with low vegetation and isolated obstacles; III land covered with vegetation or buildings (villages, forest, suburbs); IV land with at least 15 % covered by buildings higher than 15 m. The terrain on the windward side decides.";
 
+/// The zone maps as read, or why not.
+type ReadMaps = std::sync::Arc<Result<zonemap::ZoneMaps, String>>;
+
 /// The zone maps (private file [`zonemap::FILE`] in the norm tables'
 /// folder or the settings folder), read once per folder.
-fn zone_maps() -> std::sync::Arc<Result<zonemap::ZoneMaps, String>> {
+fn zone_maps() -> ReadMaps {
     use std::sync::{Arc, Mutex};
-    static CACHE: Mutex<
-        Option<(
-            Vec<std::path::PathBuf>,
-            Arc<Result<zonemap::ZoneMaps, String>>,
-        )>,
-    > = Mutex::new(None);
+    static CACHE: Mutex<Option<(Vec<std::path::PathBuf>, ReadMaps)>> = Mutex::new(None);
     let dirs: Vec<std::path::PathBuf> = super::normtablesui::saved_folder()
         .into_iter()
         .chain(crate::files::settings_dir())
