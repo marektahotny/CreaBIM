@@ -74,6 +74,7 @@ pub mod water;
 pub mod waterdemand;
 pub mod waternorm;
 pub mod wind;
+pub mod zonemap;
 
 pub use fluid::Fluid;
 pub use network::{Network, Node, NodeId, NodeKind, PipeSize};
