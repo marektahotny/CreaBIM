@@ -4074,7 +4074,8 @@ mod tests {
     #[test]
     fn a_wall_end_under_walls_joined_over_it_keeps_its_thick_line() {
         // (start, end, thickness) of each wall, the face's y, its x range
-        let cases: [(&[(DVec2, DVec2, f64)], f64, (f64, f64)); 3] = [
+        type Case<'a> = (&'a [(DVec2, DVec2, f64)], f64, (f64, f64));
+        let cases: [Case; 3] = [
             // the project's own walls
             (
                 &[
