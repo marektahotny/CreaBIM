@@ -14668,6 +14668,22 @@ impl eframe::App for CreaBimApp {
                         });
                     }
                 }
+                // "dbl:x,y" double-clicks there (two clicks a frame apart)
+                if let Some(m) = one.trim().strip_prefix("dbl:") {
+                    let v: Vec<f32> = m.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+                    if v.len() == 2 && (at_frame - 2..=at_frame + 3).contains(&frame) {
+                        let at = egui::pos2(v[0], v[1]);
+                        raw_input.events.push(egui::Event::PointerMoved(at));
+                        if frame >= at_frame {
+                            raw_input.events.push(egui::Event::PointerButton {
+                                pos: at,
+                                button: egui::PointerButton::Primary,
+                                pressed: (frame - at_frame).is_multiple_of(2),
+                                modifiers: egui::Modifiers::NONE,
+                            });
+                        }
+                    }
+                }
                 // "enter" presses Enter instead of a click
                 if one.trim() == "enter" && (at_frame..=at_frame + 1).contains(&frame) {
                     raw_input.events.push(egui::Event::Key {

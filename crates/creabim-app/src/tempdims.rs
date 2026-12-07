@@ -74,6 +74,9 @@ pub struct TempState {
     /// Where the pane was last clicked (drawing units): a dimension between
     /// two levels moves the level at the end nearer it (A5-2).
     pub click: Option<DVec2>,
+    /// The selected wall's angle being typed into (George 2026-12-07):
+    /// in which view, for which wall, which of its angles.
+    pub angle: Option<(ElementId, ElementId, usize)>,
 }
 
 /// A placed dimension whose two ends are on levels (in a section or
@@ -1074,12 +1077,27 @@ pub fn draw_angles(
     angles: &[creabim_core::walls::WallAngle],
     dark: bool,
 ) {
+    draw_angles_with(painter, xf, angles, dark, None, None);
+}
+
+/// [`draw_angles`], with the angle `edit.0` showing what is typed into it
+/// (`edit.1`) on a white chip, and the chip under `over` outlined; returns
+/// where each value's chip is on screen.
+fn draw_angles_with(
+    painter: &Painter,
+    xf: &crate::planview::Xf,
+    angles: &[creabim_core::walls::WallAngle],
+    dark: bool,
+    edit: Option<(usize, &str)>,
+    over: Option<Pos2>,
+) -> Vec<Rect> {
     let ink = blue(dark);
     let stroke = Stroke::new(1.2, ink);
     let k = 1.0 / xf.scale.max(1e-6) as f64;
     let mut used: Vec<Rect> = vec![];
-    for a in angles {
+    for (i, a) in angles.iter().enumerate() {
         let sq = is_square(a.degrees);
+        let typing = edit.filter(|e| e.0 == i).map(|e| e.1);
         let r = 40.0 * k;
         if sq {
             let q = 11.0 * k;
@@ -1105,7 +1123,11 @@ pub fn draw_angles(
             painter.add(egui::Shape::line(pts, stroke));
         }
         let bis = (a.mine + a.theirs).normalize_or(a.mine.perp());
-        let text = angle_text(a.degrees);
+        let text = match typing {
+            Some("") => "|°".to_string(),
+            Some(t) => format!("{}|°", t.replace('.', ",")),
+            None => angle_text(a.degrees),
+        };
         let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
         let size = galley.size() + Vec2::new(10.0, 4.0);
         // the chip just past the arc, on the line halving the angle
@@ -1125,43 +1147,189 @@ pub fn draw_angles(
         }
         let rect = Rect::from_center_size(c, size);
         used.push(rect);
-        let ground = if sq {
-            CHIP
+        let hot = over.is_some_and(|p| rect.expand(2.0).contains(p));
+        let (ground, number, edge) = if typing.is_some() {
+            let (g, t) = chip(true);
+            (g, t, CHIP)
+        } else if sq {
+            (CHIP, Color32::WHITE, Color32::WHITE)
         } else {
-            Color32::from_rgb(215, 105, 15)
+            (
+                Color32::from_rgb(215, 105, 15),
+                Color32::WHITE,
+                Color32::WHITE,
+            )
         };
         painter.rect(
             rect,
             5.0,
             ground,
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(if hot || typing.is_some() { 2.0 } else { 1.0 }, edge),
             egui::StrokeKind::Inside,
         );
-        painter.galley_with_override_text_color(
-            rect.min + Vec2::new(5.0, 2.0),
-            galley,
-            Color32::WHITE,
-        );
+        painter.galley_with_override_text_color(rect.min + Vec2::new(5.0, 2.0), galley, number);
     }
+    used
+}
+
+/// The typed angle in degrees, as written with a comma or a point and
+/// with or without the degree mark.
+pub fn parse_angle(t: &str) -> Option<f64> {
+    let t = t.trim().trim_end_matches('°').trim().replace(',', ".");
+    let v: f64 = t.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+/// Turn the selected wall `id` so it meets the other wall of `a` at `deg`
+/// degrees (George 2026-12-07): the wall turns about the corner, as a
+/// temporary length dimension moves the selected element; the other wall
+/// stays, the walls joined to the turned wall's far end follow it.
+pub fn set_angle(
+    model: &Model,
+    id: ElementId,
+    a: &creabim_core::walls::WallAngle,
+    deg: f64,
+) -> Result<(Transaction, String), String> {
+    if !(deg > 0.0 && deg < 180.0) {
+        return Err("Type an angle more than 0° and less than 180°.".into());
+    }
+    let delta = deg - a.degrees;
+    if delta.abs() < 1e-6 {
+        return Err("Already that angle.".into());
+    }
+    // `mine` turned from `theirs` counter-clockwise (+) or clockwise (−)
+    let side = if a.theirs.perp_dot(a.mine) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let keep: HashSet<ElementId> = [a.other].into_iter().collect();
+    let tx = creabim_geom::annotate::turned_about(model, id, a.at, side * delta, &keep)?;
+    let msg = format!(
+        "Turned {} to {} from {}. Ctrl+Z to undo.",
+        name_of(model, id),
+        angle_text(deg),
+        name_of(model, a.other)
+    );
+    Ok((tx, msg))
 }
 
 /// The selected wall's angles to the walls it meets, drawn in a plan.
+/// As a temporary length dimension's (George 2026-12-07), a click on an
+/// angle's value lets a new one be typed: Enter turns the wall about the
+/// corner to it, the other wall staying; Tab goes on to the next angle,
+/// Esc stops. Some(result) when this frame's input was theirs. `live`
+/// is off while the wall's end is dragged: then they are only drawn.
+#[allow(clippy::too_many_arguments)]
 pub fn wall_angles(
-    painter: &Painter,
-    model: &Model,
+    ui: &egui::Ui,
+    doc: &mut creabim_core::Document,
+    view: ElementId,
     level: ElementId,
     id: ElementId,
     xf: &crate::planview::Xf,
-    dark: bool,
-) {
-    let Some(ElementKind::Wall(w)) = model.get(id).map(|e| &e.kind) else {
-        return;
+    painter: &Painter,
+    response: &egui::Response,
+    temp: &mut TempState,
+    status: &mut Option<String>,
+    hint: &mut Option<&'static str>,
+    live: bool,
+) -> Option<Option<String>> {
+    let dark = crate::theme::Palette::of(ui.ctx()).dark;
+    let angles = match doc.model().get(id).map(|e| &e.kind) {
+        Some(ElementKind::Wall(w)) if w.level == level => {
+            walls::corner_angles(doc.model(), Some(id), w)
+        }
+        _ => vec![],
     };
-    if w.level != level {
-        return;
+    let editing = temp
+        .angle
+        .filter(|(v, w, i)| live && *v == view && *w == id && *i < angles.len());
+    if temp.angle.is_some_and(|e| e.0 == view) && editing.is_none() {
+        temp.angle = None;
+        temp.typed.clear();
     }
-    let angles = walls::corner_angles(model, Some(id), w);
-    draw_angles(painter, xf, &angles, dark);
+    if angles.is_empty() {
+        return None;
+    }
+    let pointer = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| live && response.rect.contains(*p));
+    let typed = temp.typed.fields[0].clone();
+    let chips = draw_angles_with(
+        painter,
+        xf,
+        &angles,
+        dark,
+        editing.map(|e| (e.2, typed.as_str())),
+        pointer,
+    );
+    if !live {
+        return None;
+    }
+    let over = pointer.and_then(|p| chips.iter().position(|r| r.expand(2.0).contains(p)));
+    if over.is_some() {
+        *hint = Some("Click the angle and type a new one: the wall turns about the corner, the other wall stays");
+    }
+    if let (Some(i), true) = (over, response.clicked()) {
+        ui.ctx().request_repaint();
+        temp.editing = None;
+        temp.angle = Some((view, id, i));
+        temp.typed.clear();
+        *status = Some(format!(
+            "Type the angle to {}, then Enter. Tab: the next angle; Esc: stop.",
+            name_of(doc.model(), angles[i].other)
+        ));
+        return Some(None);
+    }
+    let (_, _, i) = editing?;
+    if ui.ctx().egui_wants_keyboard_input() {
+        return None;
+    }
+    let typing = temp.typed.typing();
+    let stop = ui.input_mut(|inp| {
+        if !typing {
+            inp.consume_key(egui::Modifiers::NONE, egui::Key::Backspace);
+        }
+        inp.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
+        !typing && inp.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+    });
+    if stop {
+        temp.angle = None;
+        temp.typed.clear();
+        *status = None;
+        return Some(None);
+    }
+    let keys = temp.typed.keys(ui.ctx());
+    if keys != crate::tracker::Keys::None {
+        ui.ctx().request_repaint();
+    }
+    if temp.typed.active != 0 {
+        // Tab: on to the next angle
+        temp.typed.clear();
+        temp.angle = Some((view, id, (i + 1) % angles.len()));
+        return Some(None);
+    }
+    if keys != crate::tracker::Keys::Enter {
+        return None;
+    }
+    let value = parse_angle(&temp.typed.fields[0]);
+    temp.typed.clear();
+    temp.angle = None;
+    let Some(v) = value else {
+        *status = Some("That doesn't read as an angle.".into());
+        return Some(None);
+    };
+    match set_angle(doc.model(), id, &angles[i], v) {
+        Ok((tx, msg)) => {
+            if let Err(e) = doc.commit(tx) {
+                return Some(Some(e.to_string()));
+            }
+            *status = Some(msg);
+        }
+        Err(m) => *status = Some(m),
+    }
+    Some(None)
 }
 
 /// The blue of temporary dimensions, for the theme.
@@ -1614,6 +1782,7 @@ pub fn interact(
             }
         } else {
             temp.editing = Some((view, id, i));
+            temp.angle = None;
             temp.typed.clear();
             *status = Some(if matches!(dims[i].how, How::Height { .. }) {
                 crate::i18n::tr("Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.")
@@ -1688,6 +1857,73 @@ pub fn interact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_a_walls_angle_turns_it_about_the_corner_the_other_wall_staying() {
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 2.7,
+            }),
+        );
+        let lid = level.id;
+        let wall = |n: &str, a: DVec2, b: DVec2| {
+            Element::new(n, ElementKind::Wall(Wall::new(lid, a, b, 0.3, 2.7)))
+        };
+        // W2 leaves the corner at 92° to W1; W3 is joined to W2's far end
+        let far = DVec2::from_angle(92f64.to_radians()) * 4.0;
+        let (w1, w2, w3) = (
+            wall("W1", DVec2::new(5.0, 0.0), DVec2::ZERO),
+            wall("W2", DVec2::ZERO, far),
+            wall("W3", far, DVec2::new(5.0, far.y)),
+        );
+        let (i1, i2, i3) = (w1.id, w2.id, w3.id);
+        let mut doc = Document::new();
+        doc.commit(
+            Transaction::new("p")
+                .insert(level)
+                .insert(w1)
+                .insert(w2)
+                .insert(w3),
+        )
+        .unwrap();
+        let ends = |doc: &Document, id: ElementId| match &doc.model().get(id).unwrap().kind {
+            ElementKind::Wall(w) => (w.start, w.end),
+            _ => unreachable!(),
+        };
+        let angle_to = |doc: &Document, other: ElementId| {
+            let ElementKind::Wall(w) = &doc.model().get(i2).unwrap().kind else {
+                unreachable!()
+            };
+            walls::corner_angles(doc.model(), Some(i2), w)
+                .into_iter()
+                .find(|a| a.other == other)
+                .unwrap()
+        };
+        let a = angle_to(&doc, i1);
+        assert!((a.degrees - 92.0).abs() < 1e-6);
+        assert_eq!(angle_text(a.degrees), "92,00° (+2,00°)");
+        let before = ends(&doc, i1);
+        let (tx, _) = set_angle(doc.model(), i2, &a, 90.0).unwrap();
+        doc.commit(tx).unwrap();
+        // square now; W1 untouched, W2 still starts at the corner, W3 followed
+        assert!(is_square(angle_to(&doc, i1).degrees));
+        assert_eq!(ends(&doc, i1), before);
+        let (s2, e2) = ends(&doc, i2);
+        assert!(s2.distance(DVec2::ZERO) < 1e-9);
+        assert!(e2.distance(DVec2::new(0.0, 4.0)) < 1e-9);
+        assert!(ends(&doc, i3).0.distance(e2) < 1e-9);
+        // typed the other way round too
+        let (tx, _) = set_angle(doc.model(), i2, &angle_to(&doc, i1), 75.5).unwrap();
+        doc.commit(tx).unwrap();
+        assert!((angle_to(&doc, i1).degrees - 75.5).abs() < 1e-6);
+        assert!(set_angle(doc.model(), i2, &angle_to(&doc, i1), 180.0).is_err());
+        assert!(set_angle(doc.model(), i2, &angle_to(&doc, i1), 75.5).is_err());
+        assert_eq!(parse_angle("89,5°"), Some(89.5));
+        assert_eq!(parse_angle(" 90 "), Some(90.0));
+        assert_eq!(parse_angle("x"), None);
+    }
 
     #[test]
     fn a_pipes_end_heights_show_and_typing_one_makes_a_fall_the_joined_pipe_following() {
