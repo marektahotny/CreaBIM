@@ -3154,6 +3154,94 @@ mod tests {
         assert!(g.height > 2.0 && g.height < 3.0, "{}", g.height);
     }
 
+    /// A roof too low for the trusses' bottom chords out to its edge is
+    /// raised just enough when they are laid out (George 2026-12-07), and
+    /// their top chords then stay under it.
+    #[test]
+    fn a_roof_too_low_is_raised_for_the_trusses() {
+        let mut m = v05_house(false);
+        let roof = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Roof(_)))
+            .unwrap()
+            .clone();
+        let mut low = roof.clone();
+        if let ElementKind::Roof(r) = &mut low.kind {
+            r.base_offset -= 0.3;
+        }
+        creabim_core::Transaction::new("low")
+            .replace(roof.clone(), low)
+            .apply(&mut m)
+            .unwrap();
+        let (tx, p) = truss::place(&m, roof.id, &truss::LayoutSettings::default()).unwrap();
+        assert!(p.raised > 0.05 && p.raised < 0.3, "{p:?}");
+        tx.apply(&mut m).unwrap();
+        for e in m.iter().filter(|e| truss::is_truss(e)) {
+            let g = truss::geometry(&m, e).unwrap();
+            assert!(
+                g.warnings.iter().all(|w| !w.contains("okraji")),
+                "{:?}",
+                g.warnings
+            );
+        }
+        // done again, nothing more to raise
+        let (_, again) = truss::place(&m, roof.id, &truss::LayoutSettings::default()).unwrap();
+        assert_eq!(again.raised, 0.0);
+    }
+
+    /// A hip roof laid out as the makers do (Sobrino – Zeleneč 2021,
+    /// George 2026-12-07): a hip truss on each hip, jack trusses square to
+    /// the eaves, none crossing another, each on two supports.
+    #[test]
+    fn a_hip_roof_gets_hip_trusses_and_jacks_that_never_cross() {
+        let mut m = v05_house(false);
+        let roof = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Roof(_)))
+            .unwrap()
+            .clone();
+        let mut hip = roof.clone();
+        if let ElementKind::Roof(r) = &mut hip.kind {
+            r.shape = creabim_core::members::RoofShape::Hip;
+        }
+        creabim_core::Transaction::new("hip")
+            .replace(roof.clone(), hip)
+            .apply(&mut m)
+            .unwrap();
+        let (tx, p) = truss::place(&m, roof.id, &truss::LayoutSettings::default()).unwrap();
+        assert_eq!(p.hips, 4, "{p:?}");
+        assert_eq!(p.girders, 2, "{p:?}");
+        assert!(p.jacks >= 10, "{p:?}");
+        tx.apply(&mut m).unwrap();
+        let chords: Vec<(creabim_core::ElementId, DVec2, DVec2)> = m
+            .iter()
+            .filter(|e| truss::is_truss(e))
+            .filter_map(|e| match &e.kind {
+                ElementKind::Beam(b) => Some((e.id, b.start, b.end)),
+                _ => None,
+            })
+            .collect();
+        for (i, a) in chords.iter().enumerate() {
+            let e = m.get(a.0).unwrap();
+            assert!(truss::supports(&m, e).len() >= 2, "{:?} on one support", a);
+            for b in &chords[i + 1..] {
+                // crossing inside both (meeting at an end is how they hang)
+                let (d, f) = (a.2 - a.1, b.2 - b.1);
+                let den = d.perp_dot(f);
+                if den.abs() < 1e-9 {
+                    continue;
+                }
+                let t = (b.1 - a.1).perp_dot(f) / den;
+                let u = (b.1 - a.1).perp_dot(d) / den;
+                let inside = |x: f64, len: f64| x * len > 0.05 && (1.0 - x) * len > 0.05;
+                assert!(
+                    !(inside(t, d.length()) && inside(u, f.length())),
+                    "{a:?} crosses {b:?}"
+                );
+            }
+        }
+    }
+
     /// How far a truss sits from the middle of the 12 m house.
     fn middle(m: &Model, id: creabim_core::ElementId) -> f64 {
         match m.get(id).map(|e| &e.kind) {

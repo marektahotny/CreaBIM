@@ -30,16 +30,25 @@ pub enum TrussKind {
     Girder,
     /// A jack truss (pultový / krátky väzník): from the eaves to a girder.
     Jack,
+    /// A hip truss (nárožný väzník, the makers' R): along a hip from its
+    /// eaves corner onto the girder; the corner jacks hang on it.
+    Hip,
 }
 
 impl TrussKind {
-    pub const ALL: [TrussKind; 3] = [TrussKind::Common, TrussKind::Girder, TrussKind::Jack];
+    pub const ALL: [TrussKind; 4] = [
+        TrussKind::Common,
+        TrussKind::Girder,
+        TrussKind::Jack,
+        TrussKind::Hip,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             TrussKind::Common => "Common truss",
             TrussKind::Girder => "Girder truss",
             TrussKind::Jack => "Jack truss",
+            TrussKind::Hip => "Hip truss",
         }
     }
 }
@@ -465,10 +474,26 @@ pub fn geometry(model: &Model, e: &Element) -> Option<Geometry> {
         g.height = bh;
         return Some(g);
     }
-    // the top chord's axis: under the roof by half its height (plumb)
+    // the top chord's axis: under the roof by half its height square to
+    // the slope, so its top face meets the roof's underside and never
+    // stands through it (George 2026-12-07): plumb that is th / 2 / cos α,
+    // at a bend the larger of the two slopes' (the chord kept under both)
+    let plumb = |i: usize| -> f64 {
+        let slope = |j: usize| -> Option<f64> {
+            let (p, q) = (top.get(j)?, top.get(j + 1)?);
+            let dx = q.x - p.x;
+            (dx.abs() > 1e-9).then(|| ((q.y - p.y) / dx).abs())
+        };
+        let k = [i.checked_sub(1).and_then(slope), slope(i)]
+            .into_iter()
+            .flatten()
+            .fold(0.0, f64::max);
+        th / 2.0 * (1.0 + k * k).sqrt()
+    };
     let axis: Vec<DVec2> = top
         .iter()
-        .map(|p| DVec2::new(p.x, p.y - th / 2.0))
+        .enumerate()
+        .map(|(i, p)| DVec2::new(p.x, p.y - plumb(i)))
         .collect();
     // where the top chord's underside clears the bottom chord's top
     let clear = |x: f64| y_at(&axis, x).map(|y| y - th / 2.0 - chord_top);
@@ -503,7 +528,9 @@ pub fn geometry(model: &Model, e: &Element) -> Option<Geometry> {
     }
     // the bottom chord out to the roof's edge, the roof meeting it inside
     for (h, edge) in [(h0, 0.0), (h1, len)] {
-        let short = -clear(edge).unwrap_or(0.0);
+        // the makers' heel: the roof at least HEEL_OVER_CHORD over the
+        // bottom chord at its end (their top chord runs into it there)
+        let short = y_at(&top, edge).map_or(0.0, |z| chord_top + HEEL_OVER_CHORD - z);
         if short > 0.005 && (h - edge).abs() > 0.01 {
             g.warnings.push(format!(
                 "pri okraji strechy chýba nad spodnou pásnicou {:.0} mm (strecha nižšie): zvýš strechu alebo skráť pásnicu",
@@ -779,6 +806,30 @@ fn chord_in(poly: &[DVec2], p: DVec2, d: DVec2) -> Option<(f64, f64)> {
     best
 }
 
+/// The hips of roof `r` in plan, each from its low end to its high end:
+/// the sloping folds the roof falls away from on both sides (a valley's
+/// sides rise from it).
+fn hip_lines(r: &crate::Roof, prof: &crate::walls::TopProfile) -> Vec<(DVec2, DVec2)> {
+    let mut out = vec![];
+    for e in r.edges() {
+        if e.faces != 2 || (e.za - e.zb).abs() < 1e-3 {
+            continue;
+        }
+        let (low, high) = if e.za < e.zb { (e.a, e.b) } else { (e.b, e.a) };
+        let mid = (low + high) / 2.0;
+        let n = (high - low).normalize_or_zero().perp() * 0.1;
+        let z_mid = prof.z_at(mid);
+        let falls = |p: DVec2| match (prof.z_at(p), z_mid) {
+            (Some(z), Some(m)) => z < m - 1e-4,
+            _ => true,
+        };
+        if falls(mid + n) && falls(mid - n) {
+            out.push((low, high));
+        }
+    }
+    out
+}
+
 /// The trusses for roof `roof`: parallel across it at `s.spacing`, each
 /// bottom chord from eaves to eaves; where a hip end leaves them lower
 /// than `s.min_height` the last tall one is a girder and jack trusses run
@@ -871,42 +922,144 @@ pub fn layout(model: &Model, roof: ElementId, bearing: f64, s: &LayoutSettings) 
             plies: if girder { s.girder_plies.max(1) } else { 1 },
         });
     }
-    // jack trusses from each hip end's eaves onto its girder
+    // the hip ends as the makers lay them out (L.A.D. plus, TRUSS4,
+    // Sobrino – Zeleneč 2021, George 2026-12-07): a hip truss along each
+    // hip from its eaves corner onto the girder; jack trusses from the
+    // end's eaves in rows at the spacing from the end's middle out; in the
+    // corners jack trusses square to the side eaves at the spacing back
+    // from the girder, from the eaves onto the hip truss; a row meeting a
+    // hip truss stops on it, the others run onto the girder
+    let hips = hip_lines(r, &prof);
     for (girder, end_side) in [(ft, -1.0), (lt, 1.0)] {
         if (end_side < 0.0 && !hip_start) || (end_side > 0.0 && !hip_end) {
             continue;
         }
         let (go, ga, gb, _) = lines[girder];
         let gd = (gb - ga).normalize_or_zero();
-        // across the girder, at the spacing, where it is over the
-        // building (a jack past the walls would have nothing to sit on)
-        let (u0, u1) = match chord_in(&r.boundary, ga, gd) {
-            Some((t0, t1)) => (t0.max(0.0), t1.min(ga.distance(gb))),
-            None => (0.0, ga.distance(gb)),
+        let glen = ga.distance(gb);
+        let out_dir = step_dir * end_side;
+        // how far out from the girder towards this end
+        let beyond = |p: DVec2| (proj(p) - go) * end_side;
+        // this end's hips: low end out past the girder, crossing its line
+        let mut hip_trusses: Vec<(DVec2, DVec2)> = vec![];
+        for (low, high) in &hips {
+            if beyond(*low) <= 0.05 {
+                continue;
+            }
+            let d = *high - *low;
+            let den = d.dot(out_dir);
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            // where the hip meets the girder's line (or its top, short of it)
+            let t = (beyond(*low) / -den).min(1.0);
+            if t <= 0.0 {
+                continue;
+            }
+            let end = *low + d * t;
+            if low.distance(end) < 0.3 {
+                continue;
+            }
+            hip_trusses.push((*low, end));
+            out.push(Planned {
+                start: *low,
+                end,
+                kind: TrussKind::Hip,
+                plies: 1,
+            });
+        }
+        // where along the girder (from ga) a hip truss reaches out to
+        // offset `o` from it
+        let hip_at = |h: &(DVec2, DVec2), o: f64| -> Option<DVec2> {
+            let (lo_o, hi_o) = (beyond(h.0), beyond(h.1));
+            if (lo_o - hi_o).abs() < 1e-9 || o > lo_o + 1e-9 || o < hi_o - 1e-9 {
+                return None;
+            }
+            Some(h.0 + (h.1 - h.0) * ((lo_o - o) / (lo_o - hi_o)))
         };
-        let n = ((u1 - u0) / spacing).ceil() as i64;
-        // evenly between the walls, none closer than half a step to them
-        let n = n.max(1) as usize;
-        for k in 0..n {
-            let u = u0 + (u1 - u0) * (k as f64 + 0.5) / n as f64;
+        // the corner jacks: lines parallel to the girder, a spacing apart
+        // back from it, each from its side eaves in to the hip truss
+        let end_wall = r
+            .boundary
+            .iter()
+            .map(|p| beyond(*p))
+            .fold(f64::MIN, f64::max);
+        for h in &hip_trusses {
+            let mut k = 1;
+            loop {
+                let o = spacing * k as f64;
+                k += 1;
+                let Some(on) = hip_at(h, o) else { break };
+                // in over the walls clear of the end wall, or it has
+                // nothing to sit on (or lies along the wall)
+                if o > beyond(h.0) - 0.3
+                    || o > end_wall - 0.2
+                    || !crate::polygon::contains(&r.boundary, on)
+                {
+                    break;
+                }
+                // out to the side eaves the hip's corner is on
+                let side = if (h.0 - on).dot(gd) >= 0.0 { gd } else { -gd };
+                let Some((_, t1)) = chord_in(&eaves, on + side * 0.01, side) else {
+                    continue;
+                };
+                let edge = on + side * (0.01 + t1.max(0.0));
+                if edge.distance(on) < 0.3 {
+                    continue;
+                }
+                out.push(Planned {
+                    start: edge,
+                    end: on,
+                    kind: TrussKind::Jack,
+                    plies: 1,
+                });
+            }
+        }
+        // the end's rows: from its middle out at the spacing, over the
+        // building (a jack past the walls would have nothing to sit on),
+        // none nearer a wall than 300 mm
+        let (u0, u1) = match chord_in(&r.boundary, ga, gd) {
+            Some((t0, t1)) => (t0.max(0.0), t1.min(glen)),
+            None => (0.0, glen),
+        };
+        if u1 - u0 < 0.6 {
+            continue;
+        }
+        let mid = (u0 + u1) / 2.0;
+        let mut us: Vec<f64> = vec![mid];
+        let mut k = 1.0;
+        while mid + k * spacing <= u1 - 0.3 {
+            us.push(mid - k * spacing);
+            us.push(mid + k * spacing);
+            k += 1.0;
+        }
+        us.sort_by(f64::total_cmp);
+        for u in us {
             let on = ga + gd * u;
-            // out towards the hip's eaves
-            let out_dir = step_dir * end_side;
             let Some((_, t1)) = chord_in(&eaves, on + out_dir * 0.01, out_dir) else {
                 continue;
             };
             let edge = on + out_dir * (0.01 + t1.max(0.0));
-            if edge.distance(on) < 0.3 {
+            // onto a hip truss it meets before the girder (never across it)
+            let mut end = on;
+            for h in &hip_trusses {
+                if let Some(t) = cross(edge, on, h.0, h.1) {
+                    let at = edge + (on - edge) * t;
+                    if beyond(at) > 0.05 && edge.distance(at) < edge.distance(end) {
+                        end = at;
+                    }
+                }
+            }
+            if edge.distance(end) < 0.3 {
                 continue;
             }
             out.push(Planned {
                 start: edge,
-                end: on,
+                end,
                 kind: TrussKind::Jack,
                 plies: 1,
             });
         }
-        let _ = go;
     }
     lines.clear();
     out
@@ -974,14 +1127,53 @@ pub fn seat(model: &Model, b: &mut crate::Beam) {
     }
 }
 
+/// The height a truss stands at its end, from its bottom chord's
+/// underside to the top of its top chord, over the bottom chord's depth:
+/// the makers' trusses with the bottom chord out to the roof's edge stand
+/// 160 mm there on a 120 mm chord (L.A.D. plus, TRUSS4: Duban – Dlhá
+/// 2019 V01, Sobrino – Zeleneč 2021 V01, Kuchta – Dolné Dubové 2021 V01).
+pub const HEEL_OVER_CHORD: f64 = 0.040;
+
+/// How much roof `roof` has to go up for the trusses `plan` (bottom
+/// chords' underside at `bearing`) to fit under it: at each truss's ends
+/// its underside at least [`HEEL_OVER_CHORD`] over the bottom chord. Not
+/// less than 0.
+pub fn raise_for(
+    model: &Model,
+    roof: ElementId,
+    bearing: f64,
+    s: &LayoutSettings,
+    plan: &[Planned],
+) -> f64 {
+    let prof = crate::walls::TopProfile {
+        faces: crate::walls::undersides(model, &[roof]),
+    };
+    let ch = wh(&s.chord).map_or(0.15, |x| x.1);
+    let need = bearing + ch + HEEL_OVER_CHORD;
+    let mut raise: f64 = 0.0;
+    for p in plan {
+        let d = (p.end - p.start).normalize_or_zero();
+        // a hair inside each end: the edge itself may be just off the roof
+        for at in [p.start + d * 0.01, p.end - d * 0.01] {
+            if let Some(z) = prof.z_at(at) {
+                raise = raise.max(need - z);
+            }
+        }
+    }
+    raise.max(0.0)
+}
+
 /// What [`place`] did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placed {
     pub common: usize,
     pub girders: usize,
     pub jacks: usize,
+    pub hips: usize,
     pub removed: usize,
     pub bearing: f64,
+    /// How much the roof was raised for the trusses to fit under it, m.
+    pub raised: f64,
 }
 
 /// The trusses of roof `roof` laid out by `s` (see [`layout`]) as new
@@ -1006,6 +1198,17 @@ pub fn place(
         return Err("Strecha je na väzníky príliš nízka alebo malá.".into());
     }
     let mut tx = crate::Transaction::new("Roof trusses");
+    // the roof raised as little as it takes for every truss to fit under
+    // it out to its ends (George 2026-12-07: "keď treba, strechu o ten
+    // kúsok pridvihni")
+    let raise = (raise_for(model, roof, bearing, s, &plan) * 1000.0).ceil() / 1000.0;
+    if raise > 0.0 {
+        let mut after = re.clone();
+        if let ElementKind::Roof(r) = &mut after.kind {
+            r.base_offset += raise;
+        }
+        tx = tx.replace(re.clone(), after);
+    }
     let old: Vec<ElementId> = model
         .iter()
         .filter(|e| of(e).is_some() && roof_of(model, e) == Some(roof))
@@ -1014,6 +1217,7 @@ pub fn place(
     let mut done = Placed {
         removed: old.len(),
         bearing,
+        raised: raise.max(0.0),
         ..Default::default()
     };
     tx = tx.remove_all_cascade(model, &old);
@@ -1058,6 +1262,7 @@ pub fn place(
             TrussKind::Common => done.common += 1,
             TrussKind::Girder => done.girders += 1,
             TrussKind::Jack => done.jacks += 1,
+            TrussKind::Hip => done.hips += 1,
         }
         tx = tx.insert(Element::new("Priehradový väzník", ElementKind::Beam(b)));
     }

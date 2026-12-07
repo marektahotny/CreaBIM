@@ -422,8 +422,8 @@ fn main() -> ExitCode {
                         Ok((tx, p)) => {
                             doc.commit(tx).map_err(|e| e.to_string())?;
                             println!(
-                                "roof: {} common, {} girders, {} jacks, bearing {:.3} m",
-                                p.common, p.girders, p.jacks, p.bearing
+                                "roof: {} common, {} girders, {} jacks, bearing {:.3} m, roof raised {:.0} mm",
+                                p.common, p.girders, p.jacks, p.bearing, p.raised * 1000.0
                             );
                         }
                         Err(e) => println!("roof: {e}"),
