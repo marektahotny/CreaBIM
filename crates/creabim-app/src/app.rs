@@ -14717,7 +14717,15 @@ impl eframe::App for CreaBimApp {
         // Tab while a line is drawn moves the tracker to its next field
         // (2.10): taken here, before egui moves the keyboard focus with it
         let hosting = crate::memberstool::hosted(self.plan.tool) && self.plan.pending.is_none();
-        if (self.plan.pending.is_some() || hosting) && !ctx.egui_wants_keyboard_input() {
+        // Tab while the dimensions from what is drawn show (George
+        // 2026-12-07): the next side takes a typed value, unless the
+        // pointer is over several hosts, which Tab goes through
+        let dims_tab = self.plan.draw_dims.shown
+            && self.plan.pending.is_none()
+            && crate::drawdims::shows(self.plan.tool)
+            && !(hosting && self.plan.draw_dims.host_many);
+        if (self.plan.pending.is_some() || hosting || dims_tab) && !ctx.egui_wants_keyboard_input()
+        {
             let mut presses = 0;
             raw_input.events.retain(|e| match e {
                 egui::Event::Key {
@@ -14732,7 +14740,10 @@ impl eframe::App for CreaBimApp {
                 _ => true,
             });
             for _ in 0..presses {
-                if hosting {
+                if dims_tab {
+                    self.plan.draw_dims.tabs += 1;
+                    ctx.request_repaint();
+                } else if hosting {
                     // a host tool: the next host under the pointer
                     self.plan.host_cycle += 1;
                     ctx.request_repaint();

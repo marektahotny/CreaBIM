@@ -19,6 +19,7 @@ mod centres;
 mod choices;
 mod commands;
 mod detailtool;
+mod drawdims;
 mod drawfont;
 mod editmode;
 mod files;
