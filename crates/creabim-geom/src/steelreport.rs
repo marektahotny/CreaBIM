@@ -108,10 +108,7 @@ pub fn pdf_with(
         &format!("E = {} MPa, G = {} MPa", opt(r.e, 0), opt(r.g, 0)),
     );
     if !r.sources.is_empty() {
-        d.subheading("Zdroje hodnôt");
-        for src in &r.sources {
-            d.para(&format!("• {src}"), 2.5);
-        }
+        d.para("Zdroje hodnôt z tabuliek noriem sú vypísané na konci protokolu (kap. 7).", 2.6);
     }
     if let Some(e) = &r.error {
         d.heading("Výpočet sa nedá vykonať");
@@ -119,6 +116,7 @@ pub fn pdf_with(
         for w in &r.waits {
             d.para(&format!("• {w}"), 2.6);
         }
+        sources(&mut d, r);
         return d.write();
     }
 
@@ -337,7 +335,8 @@ pub fn pdf_with(
                 b.section.name.clone(),
                 num(e.w * 1000.0, 1),
                 num(e.span, 3),
-                if e.w > 1e-6 {
+                // below 0,1 mm the ratio says nothing
+                if e.w >= 1e-4 {
                     format!("L/{}", num(e.span / e.w, 0))
                 } else {
                     "—".into()
@@ -459,6 +458,67 @@ pub fn pdf_with(
     for w in &r.waits {
         d.para(&format!("• {w}"), 2.6);
     }
+    sources(&mut d, r);
     let _ = (LEFT, RIGHT);
     d.write()
+}
+
+/// Where each norm value came from, as the tables name it.
+fn sources(d: &mut Doc, r: &SteelFrame) {
+    if r.sources.is_empty() {
+        return;
+    }
+    d.heading("7. Zdroje hodnôt");
+    for src in &r.sources {
+        d.para(&format!("• {src}"), 2.4);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use creabim_services::{statics, steelframe};
+
+    /// The sample shelter prints; CREABIM_STEEL_TSV (several paths joined
+    /// by ';') gives the private norm tables, CREABIM_STEEL_PDF keeps it.
+    #[test]
+    fn the_sample_shelter_prints() {
+        let m = steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        let mut tables: Vec<ParamTable> = std::env::var("CREABIM_STEEL_TSV")
+            .ok()
+            .map(|ps| {
+                ps.split(';')
+                    .filter_map(|p| std::fs::read_to_string(p).ok())
+                    .flat_map(|t| creabim_core::fireparams::parse(&t))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for t in statics::template() {
+            if !tables.iter().any(|x| x.id == t.id) {
+                tables.push(t);
+            }
+        }
+        let ss = statics::Settings {
+            snow_zone: "2".into(),
+            wind_zone: "2".into(),
+            terrain: "III".into(),
+            altitude: Some(150.0),
+            ..Default::default()
+        };
+        let s = steelframe::Settings {
+            roof_g: Some(0.2),
+            ..Default::default()
+        };
+        let r = steelframe::calc(&m, &ss, &s, &tables);
+        let face = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+        let setup = crate::font::TextSetup {
+            font: face.map(std::sync::Arc::new),
+            stretch: 1.0,
+        };
+        let bytes = pdf_with(&r, &s, &tables, "Vzor – kontajnerové stojisko", setup);
+        assert!(bytes.starts_with(b"%PDF"));
+        if let Ok(path) = std::env::var("CREABIM_STEEL_PDF") {
+            std::fs::write(path, &bytes).unwrap();
+        }
+    }
 }

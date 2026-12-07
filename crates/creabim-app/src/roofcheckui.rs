@@ -95,7 +95,7 @@ impl CreaBimApp {
 
     /// The statics' settings the check reads (snow zone, altitude,
     /// roofing): the open statics window's, else the last written.
-    fn roof_statics_settings(&self) -> statics::Settings {
+    pub(super) fn roof_statics_settings(&self) -> statics::Settings {
         self.statics
             .as_ref()
             .map(|s| s.s.clone())

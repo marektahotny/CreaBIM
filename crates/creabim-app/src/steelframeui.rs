@@ -1,0 +1,802 @@
+//! The steel frame computed in space (Statika › Oceľová konštrukcia,
+//! George 2026-12-07), in the way of his sample (container shelter,
+//! Kostolanský 10/2023, Nexis): the drawn steel columns, beams and
+//! bracing rods become a space frame, loaded with their self-weight,
+//! the roof's build-up, snow and wind, combined by STN EN 1990, and
+//! solved for each combination ([`creabim_services::steelframe`]).
+//! The window shows the scheme with the deformed shape, the loads, the
+//! members' forces and the forces of each column's foot on its
+//! foundation (the input of Hilti PROFIS), writes them to the members
+//! and saves the protocol as a PDF. No member or anchor check yet: they
+//! wait for STN EN 1993-1-1 and STN EN 1992-4.
+
+use super::CreaBimApp;
+use creabim_core::fireparams::ParamTable;
+use creabim_core::framing::Role;
+use creabim_core::ElementId;
+use creabim_services::steelframe::{self, Carry, FootForce, Settings, SteelFrame, FORCES};
+use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
+use glam::DVec3;
+
+/// The window's state.
+#[derive(Clone, Debug, Default)]
+pub struct SteelFrameState {
+    pub s: Settings,
+    pub page: usize,
+    /// The combination whose deformed shape is drawn, by index.
+    pub combo: usize,
+    /// The deformed shape drawn over the scheme.
+    pub deformed: bool,
+    /// The calculation for the model's revision, both settings and the
+    /// tables.
+    cache: Option<(u64, Settings, String, usize, SteelFrame)>,
+}
+
+const PAGES: [&str; 5] = [
+    "Static scheme",
+    "Loads",
+    "Internal forces",
+    "Forces on the foundations",
+    "Sources and missing values",
+];
+
+/// Two places, a nought without its sign.
+fn f2(v: f64) -> String {
+    crate::i18n::num(if v.abs() < 0.005 { 0.0 } else { v }, 2)
+}
+
+fn carry_label(c: Carry) -> &'static str {
+    match c {
+        Carry::Auto => "automatic",
+        Carry::Along => "beams along the slope (rafters)",
+        Carry::Across => "beams across the slope (purlins)",
+        Carry::All => "all beams under the roof",
+    }
+}
+
+fn tables_key(t: &[ParamTable]) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for x in t {
+        x.id.hash(&mut h);
+        x.rows.hash(&mut h);
+    }
+    h.finish() as usize
+}
+
+impl CreaBimApp {
+    /// `statics:steel`: open the window; `statics:steel-pdf`: save the
+    /// protocol; `statics:steel-pageN`: the window on that page.
+    pub(super) fn steel_frame_action(&mut self, head: &str, arg: &str) -> bool {
+        if head != "statics" {
+            return false;
+        }
+        match arg {
+            "steel" => {
+                if self.steel_frame.is_none() {
+                    self.steel_frame = Some(SteelFrameState {
+                        s: self.saved_settings(steelframe::CALC).unwrap_or_default(),
+                        deformed: true,
+                        ..Default::default()
+                    });
+                }
+            }
+            "steel-pdf" => self.steel_frame_pdf(),
+            _ if arg.starts_with("steel-combo") => {
+                // "steel-combo3": the scheme with that combination's shape
+                let n = arg[11..].parse::<usize>().unwrap_or(1).max(1);
+                self.steel_frame_action("statics", "steel");
+                if let Some(st) = self.steel_frame.as_mut() {
+                    st.page = 0;
+                    st.combo = n - 1;
+                }
+            }
+            _ => {
+                let Some(n) = arg
+                    .strip_prefix("steel-page")
+                    .and_then(|n| n.parse::<usize>().ok())
+                else {
+                    return false;
+                };
+                self.steel_frame_action("statics", "steel");
+                if let Some(st) = self.steel_frame.as_mut() {
+                    st.page = n.min(PAGES.len() - 1);
+                }
+            }
+        }
+        true
+    }
+
+    /// The calculation as the window's settings (or the last written
+    /// ones) say.
+    fn steel_frame_now(&self) -> (Settings, SteelFrame, Vec<ParamTable>) {
+        let s = self
+            .steel_frame
+            .as_ref()
+            .map(|r| r.s.clone())
+            .or_else(|| self.saved_settings(steelframe::CALC))
+            .unwrap_or_default();
+        let tables = self.statics_tables();
+        let r = steelframe::calc(self.doc.model(), &self.roof_statics_settings(), &s, &tables);
+        (s, r, tables)
+    }
+
+    /// Save the protocol as a PDF next to the project.
+    pub(super) fn steel_frame_pdf(&mut self) {
+        let t = crate::i18n::tr;
+        let (s, r, tables) = self.steel_frame_now();
+        if r.bars.is_empty() {
+            self.status = t("No steel to compute: draw the steel columns, beams and bracing rods first (Statics › Steel).");
+            return;
+        }
+        let project = self
+            .doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.name.clone())
+            .unwrap_or_default();
+        let bytes = creabim_geom::steelreport::pdf(&r, &s, &tables, &project);
+        let default = super::with_extension(&self.path, "ocelova-konstrukcia.pdf");
+        let Some(out) = self.export_to(default) else {
+            return;
+        };
+        let res = std::fs::write(&out, bytes);
+        self.report(res, format!("{} {out}", t("Saved")));
+    }
+
+    /// The window, while it is open.
+    pub(super) fn steel_frame_window(&mut self, ctx: &egui::Context) {
+        let Some(mut st) = self.steel_frame.take() else {
+            return;
+        };
+        let t = crate::i18n::tr;
+        let tables = self.statics_tables();
+        let tk = tables_key(&tables);
+        let ss = self.roof_statics_settings();
+        let sk = serde_json::to_string(&ss).unwrap_or_default();
+        let rev = self.doc.model().revision();
+        let fresh = matches!(&st.cache, Some((r, s, k2, k, _)) if *r == rev && *s == st.s && *k2 == sk && *k == tk);
+        if !fresh {
+            let r = steelframe::calc(self.doc.model(), &ss, &st.s, &tables);
+            st.cache = Some((rev, st.s.clone(), sk, tk, r));
+        }
+        let Some((_, _, _, _, r)) = st.cache.clone() else {
+            self.steel_frame = Some(st);
+            return;
+        };
+        let found = steelframe::results(&r, &st.s);
+        let written = self.is_written(&found);
+        let (mut write_now, mut params, mut pdf) = (false, false, false);
+        let mut open = true;
+        let mut pick: Option<Vec<ElementId>> = None;
+        let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
+        super::shell::window(t("Steel frame – space calculation"))
+            .id(egui::Id::new("steel_frame"))
+            .open(&mut open)
+            .default_pos(area.center() - Vec2::new(480.0, 330.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(980.0, 680.0)))
+            .constrain_to(area)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if super::calcresultsui::write_button(ui, written) {
+                        write_now = true;
+                    }
+                    if ui
+                        .button(t("Protocol as PDF…"))
+                        .on_hover_text(t("The calculation in the form of the sample: static scheme, material list, sections, loads, combinations, the members' forces and deflections, and the forces on the foundations for the anchors"))
+                        .clicked()
+                    {
+                        pdf = true;
+                    }
+                    if ui
+                        .button(t("Fill in the norm values…"))
+                        .on_hover_text(t("The statics' tables of the norms (STN EN 1990, 1991, 1993): every value is empty until you type it from the standard"))
+                        .clicked()
+                    {
+                        params = true;
+                    }
+                });
+                settings(ui, &mut st.s, &r);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, p) in PAGES.iter().enumerate() {
+                        ui.selectable_value(&mut st.page, i, t(p));
+                    }
+                });
+                ui.separator();
+                if let Some(e) = &r.error {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| match st.page {
+                    0 => scheme_page(ui, &mut st, &r),
+                    1 => loads_page(ui, &r),
+                    2 => forces_page(ui, &r, &mut pick),
+                    3 => feet_page(ui, &r, &mut pick),
+                    _ => sources_page(ui, &r),
+                });
+            });
+        if write_now {
+            self.write_results_said(found);
+        }
+        if let Some(ids) = pick {
+            self.selection.clear();
+            self.selection.extend(ids, false);
+            self.frame_selection();
+        }
+        if params {
+            self.open_statics_params();
+        }
+        if pdf {
+            self.steel_frame_pdf();
+        }
+        self.steel_frame = if open { Some(st) } else { None };
+    }
+}
+
+/// The loads and how the frame is taken.
+fn settings(ui: &mut egui::Ui, s: &mut Settings, r: &SteelFrame) {
+    let t = crate::i18n::tr;
+    egui::Grid::new("steel_frame.settings")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(t("Roof build-up and roofing gk"));
+            ui.horizontal(|ui| {
+                let mut typed = s.roof_g.is_some();
+                if ui
+                    .checkbox(&mut typed, t("typed"))
+                    .on_hover_text(t("Off: from the roof's build-up layers and the roofing of the statics window"))
+                    .changed()
+                {
+                    s.roof_g = typed.then_some(r.roof.g.max(0.01));
+                }
+                if let Some(g) = s.roof_g.as_mut() {
+                    ui.add(egui::DragValue::new(g).speed(0.01).range(0.0..=20.0).max_decimals(3).suffix(" kN/m²"));
+                } else {
+                    ui.label(format!("{} kN/m²", f2(r.roof.g.max(0.0))));
+                }
+            });
+            ui.end_row();
+            ui.label(t("Snow on the roof s"));
+            ui.horizontal(|ui| {
+                let mut typed = s.snow.is_some();
+                if ui
+                    .checkbox(&mut typed, t("typed"))
+                    .on_hover_text(t("Off: s = μ1·Ce·Ct·sk from the norm tables and the project's snow zone and altitude"))
+                    .changed()
+                {
+                    s.snow = typed.then_some(r.roof.s.unwrap_or(1.0));
+                }
+                if let Some(v) = s.snow.as_mut() {
+                    ui.add(egui::DragValue::new(v).speed(0.01).range(0.0..=20.0).max_decimals(3).suffix(" kN/m²"));
+                } else {
+                    ui.label(r.roof.s.map_or("—".into(), |v| format!("{} kN/m²", f2(v))));
+                    if !r.roof.s_note.is_empty() {
+                        ui.weak(&r.roof.s_note);
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(t("Wind on the roof"));
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut s.wind, t("by STN EN 1991-1-4/NA"))
+                    .on_hover_text(t("The upright part of the pressure on the roof by the cpe tables 7.2/NA–7.5/NA, with the project's wind zone and terrain (Statics › Loads)"));
+                if s.wind && !r.roof.wind_note.is_empty() {
+                    ui.weak(&r.roof.wind_note);
+                }
+            });
+            ui.end_row();
+            ui.label(t("The roofing lies on"));
+            egui::ComboBox::from_id_salt("steel_frame.carry")
+                .selected_text(t(carry_label(s.carry)))
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    for c in Carry::ALL {
+                        ui.selectable_value(&mut s.carry, c, t(carry_label(c)));
+                    }
+                })
+                .response
+                .on_hover_text(t("Which beams carry the roof: its load goes to the nearest of them in the plan; automatic takes the beams along the slope when there are any"));
+            ui.end_row();
+            ui.label(t("Bracing rods"));
+            ui.checkbox(&mut s.tension_only, t("tension only"))
+                .on_hover_text(t("A rod that would be pressed drops out of the frame (slender rods buckle), as the crossed rods of the sample; off: rods take compression too"));
+            ui.end_row();
+        });
+}
+
+/// A cabinet view of the frame, fitted to `rect`.
+struct View {
+    lo: glam::DVec2,
+    mid: glam::DVec2,
+    k: f64,
+    centre: Pos2,
+}
+
+impl View {
+    fn fit(r: &SteelFrame, rect: egui::Rect) -> Self {
+        let pts: Vec<glam::DVec2> = r
+            .fe
+            .nodes
+            .iter()
+            .map(|n| creabim_geom::steelreport::project(n.p))
+            .collect();
+        let (lo, hi) = pts.iter().fold(
+            (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)),
+            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+        );
+        let span = (hi - lo).max(glam::DVec2::splat(0.5));
+        let k = ((rect.width() as f64 - 80.0) / span.x).min((rect.height() as f64 - 70.0) / span.y);
+        Self {
+            lo,
+            mid: (lo + hi) / 2.0,
+            k,
+            centre: rect.center(),
+        }
+    }
+    fn at(&self, p: DVec3) -> Pos2 {
+        let q = creabim_geom::steelreport::project(p) - self.mid;
+        let _ = self.lo;
+        self.centre + Vec2::new((q.x * self.k) as f32, (-q.y * self.k) as f32)
+    }
+}
+
+fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
+    let t = crate::i18n::tr;
+    if r.bars.is_empty() {
+        for n in &r.notes {
+            ui.label(n);
+        }
+        return;
+    }
+    let combos: Vec<usize> = (0..r.combos.len()).collect();
+    st.combo = st.combo.min(r.combos.len().saturating_sub(1));
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut st.deformed, t("deformed shape"));
+        egui::ComboBox::from_id_salt("steel_frame.combo")
+            .selected_text(
+                r.combos
+                    .get(st.combo)
+                    .map(|c| format!("{} {}", st.combo + 1, c.name))
+                    .unwrap_or_default(),
+            )
+            .width(360.0)
+            .show_ui(ui, |ui| {
+                for i in combos {
+                    let c = &r.combos[i];
+                    let kind = if c.uls { t("ULS") } else { t("SLS") };
+                    ui.selectable_value(&mut st.combo, i, format!("{} {kind}: {}", i + 1, c.name));
+                }
+            });
+        ui.weak(format!(
+            "{} {} kg, {} {} m²",
+            t("mass"),
+            f2(r.mass()),
+            t("paint"),
+            f2(r.paint_area())
+        ));
+    });
+    let size = Vec2::new(ui.available_width().max(300.0), 380.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let ink = ui.visuals().text_color();
+    let faint = ink.gamma_multiply(0.45);
+    let view = View::fit(r, rect);
+    let sol = r
+        .combos
+        .get(st.combo)
+        .and_then(|c| c.sol.as_ref())
+        .filter(|_| st.deformed);
+    // the deformed shape: each member's ends moved and its bending
+    // between them, scaled so the largest move is a fortieth of the frame
+    const STEPS: usize = 10;
+    let shapes: Vec<Vec<(DVec3, DVec3)>> = match sol {
+        Some(s) => r
+            .fe
+            .members
+            .iter()
+            .enumerate()
+            .map(|(mi, m)| {
+                let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
+                let (da, db) = (s.disp[m.a], s.disp[m.b]);
+                let (ua, ub) = (DVec3::new(da[0], da[1], da[2]), DVec3::new(db[0], db[1], db[2]));
+                let ax = r.fe.axes(mi);
+                let l = a.distance(b);
+                (0..=STEPS)
+                    .map(|k| {
+                        let x = k as f64 / STEPS as f64;
+                        let (v, w) = s.deflection(&r.fe, mi, x * l);
+                        (a.lerp(b, x), ua.lerp(ub, x) + ax[1] * v + ax[2] * w)
+                    })
+                    .collect()
+            })
+            .collect(),
+        None => vec![],
+    };
+    let peak = shapes
+        .iter()
+        .flatten()
+        .map(|(_, u)| u.length())
+        .fold(0.0, f64::max);
+    let extent = r
+        .fe
+        .nodes
+        .iter()
+        .map(|n| n.p)
+        .fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+    let size3 = (extent.1 - extent.0).length().max(1.0);
+    let scale = if peak > 1e-12 { size3 / 40.0 / peak } else { 0.0 };
+    let rod_col = Color32::from_rgb(120, 140, 160);
+    for (mi, m) in r.fe.members.iter().enumerate() {
+        let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
+        let active = sol.map_or(true, |s| s.active.get(mi).copied().unwrap_or(true));
+        let stroke = if m.rod {
+            Stroke::new(1.0, if active { rod_col } else { faint })
+        } else {
+            Stroke::new(2.0, if sol.is_some() { faint } else { ink })
+        };
+        let (pa, pb) = (view.at(a), view.at(b));
+        if m.rod && !active {
+            painter.extend(egui::Shape::dashed_line(&[pa, pb], stroke, 4.0, 3.0));
+        } else {
+            painter.line_segment([pa, pb], stroke);
+        }
+        if let Some(shape) = shapes.get(mi).filter(|_| !m.rod || active) {
+            let col = Color32::from_rgb(210, 80, 70);
+            let pts: Vec<Pos2> = shape.iter().map(|(p, u)| view.at(*p + *u * scale)).collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.8, col)));
+        }
+    }
+    for b in &r.bars {
+        let p = view.at((b.a + b.b) / 2.0);
+        painter.text(
+            p + Vec2::new(3.0, -3.0),
+            egui::Align2::LEFT_BOTTOM,
+            &b.mark,
+            egui::FontId::proportional(10.0),
+            ink,
+        );
+    }
+    for sp in &r.supports {
+        let p = view.at(r.fe.nodes[sp.node].p);
+        let tri = vec![p, p + Vec2::new(-6.0, 10.0), p + Vec2::new(6.0, 10.0)];
+        painter.add(egui::Shape::convex_polygon(
+            tri,
+            if sp.fixed { ink } else { Color32::TRANSPARENT },
+            Stroke::new(1.5, ink),
+        ));
+        painter.text(
+            p + Vec2::new(0.0, 12.0),
+            egui::Align2::CENTER_TOP,
+            &sp.name,
+            egui::FontId::proportional(11.0),
+            ink,
+        );
+    }
+    if let Some(s) = sol {
+        painter.text(
+            rect.left_top() + Vec2::new(8.0, 8.0),
+            egui::Align2::LEFT_TOP,
+            format!(
+                "{}: max {} mm ({} ×{})",
+                t("deformed shape"),
+                crate::i18n::num(peak * 1000.0, 1),
+                t("drawn"),
+                crate::i18n::num(scale, 0)
+            ),
+            egui::FontId::proportional(12.0),
+            ink,
+        );
+        if s.unsettled {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                t("The rods carrying tension only did not settle in this combination: the last state is shown."),
+            );
+        }
+    }
+    ui.add_space(6.0);
+    ui.weak(t("Thick: columns and beams; thin: bracing rods (dashed: pressed, out of the frame in this combination); filled triangle: fixed foot."));
+    for n in &r.notes {
+        ui.weak(format!("• {n}"));
+    }
+}
+
+fn loads_page(ui: &mut egui::Ui, r: &SteelFrame) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    ui.strong(t("Roof"));
+    ui.label(format!(
+        "{} – {} {}°, {} {} m²",
+        r.roof.form,
+        t("pitch"),
+        crate::i18n::num(r.roof.pitch, 1),
+        t("loaded area (plan)"),
+        f2(r.roof.area)
+    ));
+    if !r.roof.rows.is_empty() {
+        egui::Grid::new("steel_frame.roof_rows")
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong(t("Roof build-up"));
+                ui.strong("h [mm]");
+                ui.strong("γ [kN/m³]");
+                ui.strong("gk [kN/m²]");
+                ui.end_row();
+                for l in &r.roof.rows {
+                    ui.label(&l.name);
+                    ui.label(l.thick.map_or("—".into(), |v| crate::i18n::num(v * 1000.0, 0)));
+                    ui.label(l.unit.map_or("—".into(), f2));
+                    ui.label(crate::i18n::num(l.gk, 3));
+                    ui.end_row();
+                }
+            });
+    }
+    ui.label(format!("{}: {} kN/m²", t("Permanent load of the roof gk"), f2(r.roof.g)));
+    ui.label(format!(
+        "{}: {}",
+        t("Snow on the roof s"),
+        r.roof.s.map_or("—".into(), |v| format!("{} kN/m²", f2(v)))
+    ));
+    if !r.roof.s_note.is_empty() {
+        ui.weak(&r.roof.s_note);
+    }
+    if !r.roof.wind_note.is_empty() {
+        ui.weak(&r.roof.wind_note);
+    }
+    ui.add_space(6.0);
+    ui.strong(t("Load cases"));
+    let cols = [
+        Col::text("Case"),
+        Col::text("Name"),
+        Col::num("ΣFx", "kN"),
+        Col::num("ΣFy", "kN"),
+        Col::num("ΣFz", "kN"),
+    ];
+    sheet::show(
+        ui,
+        "steel_frame.cases",
+        &cols,
+        r.cases.len(),
+        |row, i| {
+            let c = &r.cases[i];
+            row.text(c.mark.clone());
+            row.text(c.name.clone());
+            row.text(f2(c.total.x));
+            row.text(f2(c.total.y));
+            row.text(f2(c.total.z));
+        },
+        None,
+    );
+    ui.add_space(6.0);
+    ui.strong(t("Combinations"));
+    egui::Grid::new("steel_frame.combos")
+        .striped(true)
+        .show(ui, |ui| {
+            for (i, c) in r.combos.iter().enumerate() {
+                ui.label(format!("{}", i + 1));
+                ui.label(if c.uls { t("ULS") } else { t("SLS") });
+                ui.label(&c.name);
+                ui.end_row();
+            }
+        });
+}
+
+fn forces_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    let mut cols = vec![Col::text("Member"), Col::text("Section")];
+    cols.push(Col::num("N max", "kN"));
+    cols.push(Col::num("N min", "kN"));
+    for (k, f) in FORCES.iter().enumerate().skip(1) {
+        cols.push(Col::num(f, if k >= 3 { "kNm" } else { "kN" }));
+    }
+    cols.push(Col::num("w", "mm"));
+    cols.push(Col::text("L / w"));
+    sheet::show(
+        ui,
+        "steel_frame.forces",
+        &cols,
+        r.bars.len(),
+        |row, i| {
+            let b = &r.bars[i];
+            let e = r.env.get(i).cloned().unwrap_or_default();
+            row.cell(|ui| {
+                if ui
+                    .link(&b.mark)
+                    .on_hover_text(t("Select it in the model"))
+                    .clicked()
+                {
+                    *pick = Some(vec![b.id]);
+                }
+            });
+            row.text(b.section.name.clone());
+            let with = |p: steelframe::Peak| format!("{} ({})", f2(p.v), p.combo + 1);
+            row.text(with(e.max[0]));
+            row.text(with(e.min[0]));
+            for k in 1..6 {
+                if b.role == Role::BracingRod {
+                    row.text("—".to_string());
+                    continue;
+                }
+                let p = if e.max[k].v.abs() >= e.min[k].v.abs() {
+                    e.max[k]
+                } else {
+                    e.min[k]
+                };
+                row.text(with(p));
+            }
+            if b.role == Role::BracingRod {
+                row.text("—".to_string());
+                row.text("—".to_string());
+            } else {
+                row.text(crate::i18n::num(e.w * 1000.0, 1));
+                // below 0,1 mm the ratio says nothing
+                row.text(if e.w >= 1e-4 {
+                    format!("L/{}", (e.span / e.w).round())
+                } else {
+                    "—".into()
+                });
+            }
+        },
+        None,
+    );
+    ui.weak(t("The worst of the ultimate combinations (their numbers in brackets): N tension +; Vy, Vz, Mt, My, Mz in the member's axes, My + sagging. Deflection: between the member's nodes, from the chord of its ends, characteristic combinations. Its limits wait for STN EN 1990 / 1993-1-1 + NA."));
+}
+
+fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    ui.label(t("The force of each column's foot on its foundation in global axes: N up = tension (pulls the anchors), Vx, Vy horizontal. For each support the combination with the most tension, the most compression and the most shear: the input of the anchors' design (Hilti PROFIS)."));
+    let mut rows: Vec<(usize, &str, FootForce)> = vec![];
+    for (k, f) in r.feet.iter().enumerate() {
+        for (what, ff) in [
+            ("most tension", f.tension),
+            ("most compression", f.compression),
+            ("most shear", f.shear),
+        ] {
+            if let Some(ff) = ff {
+                rows.push((k, what, ff));
+            }
+        }
+    }
+    let cols = [
+        Col::text("Support"),
+        Col::text("Governs"),
+        Col::num("N, tension +", "kN"),
+        Col::num("Vx", "kN"),
+        Col::num("Vy", "kN"),
+        Col::num("V", "kN"),
+        Col::num("Mx", "kNm"),
+        Col::num("My", "kNm"),
+        Col::num("Mz", "kNm"),
+        Col::text("Combination"),
+    ];
+    sheet::show(
+        ui,
+        "steel_frame.feet",
+        &cols,
+        rows.len(),
+        |row, i| {
+            let (k, what, f) = rows[i];
+            let sp = &r.supports[k];
+            row.cell(|ui| {
+                if ui
+                    .link(format!("{} {}", sp.name, r.bars[sp.bar].mark))
+                    .on_hover_text(t("Select it in the model"))
+                    .clicked()
+                {
+                    *pick = Some(vec![r.bars[sp.bar].id]);
+                }
+            });
+            row.text(t(what));
+            row.text(f2(f.n));
+            row.text(f2(f.vx));
+            row.text(f2(f.vy));
+            row.text(f2(f.v()));
+            row.text(f2(f.mx));
+            row.text(f2(f.my));
+            row.text(f2(f.mz));
+            row.text(format!(
+                "{} {}",
+                f.combo + 1,
+                r.combos.get(f.combo).map(|c| c.name.as_str()).unwrap_or("")
+            ));
+        },
+        None,
+    );
+    ui.add_space(8.0);
+    ui.strong(t("Upright reactions of the load cases (characteristic, pressure on the foundation +) [kN]"));
+    egui::Grid::new("steel_frame.per_case")
+        .striped(true)
+        .show(ui, |ui| {
+            ui.strong(t("Support"));
+            for c in &r.cases {
+                ui.strong(&c.mark);
+            }
+            ui.end_row();
+            for (k, sp) in r.supports.iter().enumerate() {
+                ui.label(&sp.name);
+                for i in 0..r.cases.len() {
+                    let v = r.feet.get(k).and_then(|f| f.per_case.get(i).copied()).unwrap_or(0.0);
+                    ui.label(f2(v));
+                }
+                ui.end_row();
+            }
+        });
+}
+
+fn sources_page(ui: &mut egui::Ui, r: &SteelFrame) {
+    let t = crate::i18n::tr;
+    ui.strong(t("What the calculation does not hold yet"));
+    let warn = ui.visuals().warn_fg_color;
+    for w in [
+        "The check of the members by STN EN 1993-1-1 (section, buckling, lateral-torsional buckling, interaction): waits for the standard and its NA.",
+        "The check of the anchors by STN EN 1992-4: the forces on the foundations are the input of Hilti PROFIS; the base plate, welds and footing are not checked.",
+        "Wind on the walls and infill and the coefficients of canopies (STN EN 1991-1-4, 7.3, 7.4): the roof takes the upright part of the pressure by tab. 7.2/NA–7.5/NA.",
+    ] {
+        ui.colored_label(warn, format!("• {}", t(w)));
+    }
+    for w in &r.waits {
+        ui.colored_label(warn, format!("• {w}"));
+    }
+    ui.add_space(6.0);
+    ui.strong(t("Where the values come from"));
+    for s in &r.sources {
+        ui.label(format!("• {s}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The sample shelter as a project with the results written, for a
+    /// look in the app: `CREABIM_STEEL_SAMPLE=<.creabim>
+    /// CREABIM_STEEL_TSV=<a.tsv:b.tsv> cargo test -p creabim-app
+    /// steel_sample_project -- --ignored`.
+    #[test]
+    #[ignore]
+    fn steel_sample_project() {
+        let Ok(out) = std::env::var("CREABIM_STEEL_SAMPLE") else {
+            return;
+        };
+        use creabim_services::{statics, steelframe};
+        let mut m = steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        let mut tables = vec![];
+        for p in std::env::var("CREABIM_STEEL_TSV")
+            .unwrap_or_default()
+            .split(':')
+        {
+            if let Ok(t) = std::fs::read_to_string(p) {
+                tables.extend(creabim_core::fireparams::parse(&t));
+            }
+        }
+        for t in statics::template() {
+            if !tables.iter().any(|x| x.id == t.id) {
+                tables.push(t);
+            }
+        }
+        let ss = statics::Settings {
+            wind_zone: "2".into(),
+            terrain: "III".into(),
+            snow_zone: "2".into(),
+            altitude: Some(150.0),
+            ..Default::default()
+        };
+        let td = statics::take_down(&m, &ss, &tables);
+        let set = statics::results(&td, &tables, &ss).with_settings(&ss);
+        creabim_core::results::write(&m, set, "2026-12-07")
+            .apply(&mut m)
+            .unwrap();
+        let s = steelframe::Settings {
+            roof_g: Some(0.2),
+            ..Default::default()
+        };
+        let r = steelframe::calc(&m, &ss, &s, &tables);
+        creabim_core::results::write(&m, steelframe::results(&r, &s), "2026-12-07")
+            .apply(&mut m)
+            .unwrap();
+        let doc = creabim_core::Document::from_model(m);
+        creabim_store::save(&out, &doc).unwrap();
+    }
+}
