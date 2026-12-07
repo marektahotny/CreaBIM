@@ -1051,6 +1051,8 @@ pub fn draw_from_house(
     dark: bool,
 ) {
     let ink = blue(dark);
+    let mut taken: Vec<Rect> = chips_taken(painter.ctx());
+    let before = taken.len();
     for (a, b) in dims {
         let (p, q) = (xf.to_screen(*a), xf.to_screen(*b));
         painter.extend(egui::Shape::dashed_line(
@@ -1066,9 +1068,12 @@ pub fn draw_from_house(
         let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
         let size = galley.size() + Vec2::new(8.0, 4.0);
         let r = Rect::from_center_size(p + (q - p) / 2.0, size);
+        let r = r.translate(clear_of(r, q - p, &taken));
+        taken.push(r);
         painter.rect_filled(r, 3.0, ink);
         painter.galley(r.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
     }
+    chips_add(painter.ctx(), &taken[before..]);
 }
 
 pub fn draw_angles(
@@ -1095,6 +1100,7 @@ fn draw_angles_with(
     let stroke = Stroke::new(1.2, ink);
     let k = 1.0 / xf.scale.max(1e-6) as f64;
     let mut used: Vec<Rect> = vec![];
+    let others = chips_taken(painter.ctx());
     for (i, a) in angles.iter().enumerate() {
         let sq = is_square(a.degrees);
         let typing = edit.filter(|e| e.0 == i).map(|e| e.1);
@@ -1136,9 +1142,10 @@ fn draw_angles_with(
         let edge = (size.x / 2.0 / out.x.abs().max(1e-3)).min(size.y / 2.0 / out.y.abs().max(1e-3));
         let mut c = c0 + out * (40.0 + 4.0 + edge);
         // pushed further out past one already drawn at the same corner
-        for _ in 0..6 {
+        for _ in 0..8 {
             if !used
                 .iter()
+                .chain(&others)
                 .any(|u| u.intersects(Rect::from_center_size(c, size)))
             {
                 break;
@@ -1169,6 +1176,7 @@ fn draw_angles_with(
         );
         painter.galley_with_override_text_color(rect.min + Vec2::new(5.0, 2.0), galley, number);
     }
+    chips_add(painter.ctx(), &used);
     used
 }
 
@@ -1408,6 +1416,62 @@ fn layout(
         )
     });
     (Spot { value, lock }, g)
+}
+
+/// The value chips drawn so far in this frame, in any view (length
+/// values, angle values, the dimensions while drawing): each next one
+/// keeps clear of them.
+pub fn chips_taken(ctx: &egui::Context) -> Vec<Rect> {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<(u64, Vec<Rect>)>(egui::Id::new("tempdims.chips")))
+        .filter(|(f, _)| *f == frame)
+        .map(|(_, r)| r)
+        .unwrap_or_default()
+}
+
+/// Note the chips drawn (see [`chips_taken`]).
+pub fn chips_add(ctx: &egui::Context, rects: &[Rect]) {
+    let mut all = chips_taken(ctx);
+    all.extend_from_slice(rects);
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("tempdims.chips"), (frame, all)));
+}
+
+/// How far to slide a value chip `r` along its dimension line (`along`,
+/// on screen) so it covers none of the chips in `taken`: nothing when it
+/// is clear, else the nearest step either way that is (George 2026-12-07:
+/// a vertical and a horizontal dimension's values on each other).
+pub fn clear_of(r: Rect, along: Vec2, taken: &[Rect]) -> Vec2 {
+    let hits = |r: Rect| taken.iter().any(|t| t.expand(2.0).intersects(r));
+    if !hits(r) {
+        return Vec2::ZERO;
+    }
+    let d = along.normalized();
+    if !d.is_finite() || d == Vec2::ZERO {
+        return Vec2::ZERO;
+    }
+    let step = 4.0;
+    for k in 1..=60 {
+        for sign in [1.0, -1.0] {
+            let off = d * (step * k as f32 * sign);
+            if !hits(r.translate(off)) {
+                return off;
+            }
+        }
+    }
+    Vec2::ZERO
+}
+
+#[test]
+fn chips_keep_clear() {
+    let a = Rect::from_center_size(Pos2::new(100.0, 100.0), Vec2::new(40.0, 18.0));
+    // a vertical dimension's chip on the same spot slides up or down
+    let off = clear_of(a, Vec2::new(0.0, 50.0), &[a]);
+    assert!(off.x == 0.0 && off.y.abs() >= 18.0);
+    assert!(!a.expand(2.0).intersects(a.translate(off)));
+    // clear already: stays
+    let far = a.translate(Vec2::new(200.0, 0.0));
+    assert_eq!(clear_of(far, Vec2::X, &[a]), Vec2::ZERO);
 }
 
 /// A small padlock, closed or open.
@@ -1652,6 +1716,10 @@ pub fn interact(
         .input(|i| i.pointer.hover_pos())
         .filter(|p| response.rect.contains(*p));
     let mut clicked: Option<(usize, bool)> = None;
+    // the value chips already placed: the next keeps clear of them
+    // (George 2026-12-07, a vertical and a horizontal value on each other)
+    let mut taken: Vec<Rect> = chips_taken(ui.ctx());
+    let before = taken.len();
     // grips win over values (A4-7): where a value box would come within
     // 12 px of a grip, the dimension line steps further out
     let grips: Vec<Pos2> = crate::handles::handles_in(doc.model(), id, None, false)
@@ -1727,7 +1795,12 @@ pub fn interact(
                 && d.other
                     .and_then(|o| holds::place_of(doc.model(), o))
                     .is_some());
-        let (spot, galley) = layout(painter, a, b, &text, lockable);
+        let (mut spot, galley) = layout(painter, a, b, &text, lockable);
+        let whole = spot.lock.map_or(spot.value, |l| spot.value.union(l));
+        let shift = clear_of(whole, b - a, &taken);
+        spot.value = spot.value.translate(shift);
+        spot.lock = spot.lock.map(|l| l.translate(shift));
+        taken.push(whole.translate(shift));
         let over_value = pointer.is_some_and(|p| spot.value.expand(2.0).contains(p));
         let over_lock =
             pointer.is_some_and(|p| spot.lock.is_some_and(|l| l.expand(2.0).contains(p)));
@@ -1771,6 +1844,7 @@ pub fn interact(
             clicked = Some((i, over_lock));
         }
     }
+    chips_add(ui.ctx(), &taken[before..]);
     if let Some((i, lock)) = clicked {
         ui.ctx().request_repaint();
         if lock {

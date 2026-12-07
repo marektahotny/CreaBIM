@@ -685,6 +685,9 @@ pub struct PlanState {
     pub step_prompt: Option<String>,
     /// The tracker's typed length and angle while a line is drawn (2.10).
     pub tracker: crate::tracker::Tracker,
+    /// The dimensions from what is being drawn to the construction beside
+    /// it, and what is typed into them (George 2026-12-07).
+    pub draw_dims: crate::drawdims::DrawDims,
     /// The temporary dimension being typed into (2.10 part 3).
     pub temp: crate::tempdims::TempState,
     /// The host a host tool's click goes on, as the pointer shows it, and
@@ -883,6 +886,7 @@ impl Default for PlanState {
             step_prompt: None,
             temp: Default::default(),
             tracker: Default::default(),
+            draw_dims: Default::default(),
             ref_cache: Default::default(),
             calibrate: None,
             stretch: None,
@@ -2176,6 +2180,7 @@ fn show_pane(
         if host_hits.len() < 2 {
             state.host_cycle = 0;
         }
+        state.draw_dims.host_many = host_hits.len() >= 2;
     }
     let guides = if host.is_some() { vec![] } else { guides };
     let tracked = response
@@ -2328,6 +2333,20 @@ fn show_pane(
             pointer_world
         }
     };
+    // temporary dimensions while drawing: from the point being placed (or
+    // what a click would place) to the construction beside it, and a
+    // typed value setting one of them (George 2026-12-07, as Revit's)
+    let (draw_dims, draw_enter, hover_world) = draw_dims_here(
+        ui,
+        doc,
+        kind,
+        tool,
+        view,
+        hover_world,
+        detail_last,
+        &response,
+        state,
+    );
 
     // the Slab tool's modes, and Line / Arc while clicking a slab outline
     if let PaneKind::Plan { level } = kind {
@@ -3349,6 +3368,10 @@ fn show_pane(
             }
         }
     }
+    if !draw_dims.is_empty() {
+        let dark = crate::theme::Palette::of(ui.ctx()).dark;
+        crate::drawdims::draw(&painter, &xf, &draw_dims, &state.draw_dims, dark);
+    }
     // the object about to be placed, under the pointer
     if let (Tool::Object, PaneKind::Plan { level }, Some(h)) = (tool, kind, hover_world) {
         if ui.input(|i| !i.modifiers.command && i.key_pressed(egui::Key::Space))
@@ -3884,6 +3907,17 @@ fn show_pane(
         if let Err(e) = plan_tool(doc, level, tool, p, state, selection) {
             error = Some(e.to_string());
         }
+    } else if let (true, Some(p), PaneKind::Plan { level }) = (draw_enter, hover_world, kind) {
+        // a typed distance from the construction places the point
+        state.draw_dims.clear();
+        let placed = if crate::detailtool::drafts(tool) {
+            crate::detailtool::detail_click(doc, view, p, p, 1e-6, state, selection)
+        } else {
+            plan_tool(doc, level, tool, p, state, selection)
+        };
+        if let Err(e) = placed {
+            error = Some(e.to_string());
+        }
     }
     // Calibrate: two clicks on the reference, then its distance (MU19);
     // right-click or Esc stops it (MU23)
@@ -4092,6 +4126,7 @@ fn show_pane(
     }
     if response.clicked() {
         state.tracker.clear();
+        state.draw_dims.clear();
         let p = hover_world?;
         let at = response.interact_pointer_pos().unwrap_or_default();
         let raw = xf.to_world(at);
@@ -4389,6 +4424,109 @@ pub fn clip_to_rect(a: Pos2, b: Pos2, r: Rect) -> Option<(Pos2, Pos2)> {
         }
     }
     (t0 < t1).then(|| (a + d * t0, a + d * t1))
+}
+
+/// The temporary dimensions while drawing in this pane (George
+/// 2026-12-07): the dimensions, whether a typed value was entered, and
+/// the point a click places (moved to the typed value). Only in a plan,
+/// under the pointer, with a tool that places something, and not while
+/// temporary dimensions are turned off.
+#[allow(clippy::too_many_arguments)]
+fn draw_dims_here(
+    ui: &egui::Ui,
+    doc: &Document,
+    kind: PaneKind,
+    tool: Tool,
+    view: ElementId,
+    hover_world: Option<DVec2>,
+    detail_last: Option<DVec2>,
+    response: &egui::Response,
+    state: &mut PlanState,
+) -> (Vec<crate::drawdims::DrawDim>, bool, Option<DVec2>) {
+    use crate::drawdims;
+    if state.draw_dims.tool != Some(tool) {
+        state.draw_dims.clear();
+        state.draw_dims.tool = Some(tool);
+    }
+    let (PaneKind::Plan { level }, Some(h), true) = (kind, hover_world, response.hovered()) else {
+        return (vec![], false, hover_world);
+    };
+    let _ = view;
+    if !drawdims::shows(tool) || state.temp_dims_off || state.modal.is_some() {
+        state.draw_dims.shown = false;
+        state.draw_dims.clear();
+        return (vec![], false, hover_world);
+    }
+    let _p = crate::app::Perf::new("plan: draw dims");
+    let model = doc.model();
+    let lines = drawdims::lines(model, level, state.temp_ref);
+    let outline_last = state
+        .outline
+        .as_ref()
+        .filter(|o| o.level == level)
+        .and_then(|o| o.points.last().copied());
+    let from = state.pending.or(detail_last).or(outline_last);
+    // typed only for a point a click places on its own: a line's next
+    // point has the tracker, an outline tool's digits pick its mode
+    let typable = from.is_none() && !tool.draws_outline() && state.outline.is_none();
+    if !typable {
+        state.draw_dims.clear();
+    }
+    let along = drawdims::along_host(tool);
+    let host_dir = state.host_pick.and_then(|id| match &model.get(id)?.kind {
+        ElementKind::Wall(w) if w.length() > 1e-9 => Some(w.direction()),
+        _ => None,
+    });
+    let fr = match (along, host_dir) {
+        (true, Some(d)) => (d, d.perp()),
+        (true, None) => {
+            state.draw_dims.shown = false;
+            return (vec![], false, hover_world);
+        }
+        _ => drawdims::frame(from, h),
+    };
+    // a line being drawn: not back along itself to where it started
+    let back = from.map(|a| (a - h).normalize_or_zero());
+    let sides: Vec<usize> = (0..if along { 2 } else { 4 })
+        .filter(|s| {
+            let d = [fr.0, -fr.0, fr.1, -fr.1][*s];
+            back.is_none_or(|b| d.dot(b) < 0.7)
+        })
+        .collect();
+    let sides = &sides[..];
+    // what a click would place, round its point: kept while a value is
+    // typed (the ghost is then shown at the moved point)
+    let extent = if state.draw_dims.typing() {
+        state.draw_dims.extent
+    } else if crate::ghost::shows(tool) && from.is_none() {
+        crate::ghost::cached(model, level, tool, h, state).and_then(|g| {
+            drawdims::extent_of(
+                g.parts
+                    .iter()
+                    .flat_map(|p| p.points.iter().map(|q| q.truncate())),
+                h,
+                fr,
+            )
+        })
+    } else {
+        None
+    };
+    state.draw_dims.extent = extent;
+    let extent = extent.unwrap_or([0.0; 4]);
+    let mut dims = drawdims::measure(&lines, h, fr, extent, sides);
+    for _ in 0..std::mem::take(&mut state.draw_dims.tabs) {
+        state.draw_dims.next_side(&dims);
+    }
+    let enter = typable && state.draw_dims.keys(ui.ctx(), &dims);
+    let moved = state.draw_dims.moved(h, &dims);
+    if moved.distance(h) > 1e-9 {
+        // shown at the typed value: the typed side is what was typed
+        let keep = state.draw_dims.side;
+        dims = drawdims::measure(&lines, moved, fr, extent, sides);
+        state.draw_dims.side = keep.or(state.draw_dims.side);
+    }
+    state.draw_dims.shown = !dims.is_empty();
+    (dims, enter, Some(moved))
 }
 
 /// A click with a drawing tool in a plan (or on a level in the 3D view).
