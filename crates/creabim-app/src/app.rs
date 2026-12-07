@@ -14670,6 +14670,22 @@ impl eframe::App for CreaBimApp {
                         });
                     }
                 }
+                // "dbl:x,y" double-clicks there (two clicks a frame apart)
+                if let Some(m) = one.trim().strip_prefix("dbl:") {
+                    let v: Vec<f32> = m.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+                    if v.len() == 2 && (at_frame - 2..=at_frame + 3).contains(&frame) {
+                        let at = egui::pos2(v[0], v[1]);
+                        raw_input.events.push(egui::Event::PointerMoved(at));
+                        if frame >= at_frame {
+                            raw_input.events.push(egui::Event::PointerButton {
+                                pos: at,
+                                button: egui::PointerButton::Primary,
+                                pressed: (frame - at_frame).is_multiple_of(2),
+                                modifiers: egui::Modifiers::NONE,
+                            });
+                        }
+                    }
+                }
                 // "enter" presses Enter instead of a click
                 if one.trim() == "enter" && (at_frame..=at_frame + 1).contains(&frame) {
                     raw_input.events.push(egui::Event::Key {
@@ -15797,6 +15813,14 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     // 2026-12-04)
     if let Some((name, v)) = creabim_geom::docset::excavation_view(&model) {
         tx = tx.insert(Element::new(name, ElementKind::View(v)));
+        any = true;
+    }
+    // and, once it has a roof or roof timber, its roof framing drawing
+    // (výkres krovu) with its marks, on no sheet (George 2026-12-06)
+    if let Some(made) = creabim_geom::krovplan::view_with_marks(&model) {
+        for e in made {
+            tx = tx.insert(e);
+        }
         any = true;
     }
     // every project lists its material take-off under Schedules

@@ -1096,6 +1096,41 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
         b.sheet(number(asr, "VVZ", &mut n), tr("Lintel list"), &[v]);
     }
 
+    // the roof framing drawing (výkres krovu, George 2026-12-06): a blind
+    // plan with the krov or the trusses, its marks, and the list of
+    // timber beside it, once a roof or roof timber is drawn; numbered
+    // after the other ASR sheets, so theirs stay as they were
+    let krov = b
+        .find(|_, v| crate::krovplan::is_roof_framing(v))
+        .or_else(|| {
+            let made = crate::krovplan::view_with_marks(&b.m)?;
+            let mut it = made.into_iter();
+            let view = it.next()?;
+            b.made.views += 1;
+            let id = b.add(view);
+            for m in it {
+                b.add(m);
+            }
+            Some(id)
+        });
+    if let Some(krov) = krov {
+        let placed =
+            b.m.iter()
+                .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == krov));
+        if !placed {
+            let timber = schedule(&mut b, ScheduleCategory::TimberList, "Timber list");
+            let mut no = number(asr, "VYS", &mut n);
+            while b
+                .m
+                .iter()
+                .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number == no))
+            {
+                no = number(asr, "VYS", &mut n);
+            }
+            b.sheet(no, tr(crate::krovplan::NAME), &[krov, timber]);
+        }
+    }
+
     // D S01 ZTI and VYK: a services plan a storey with the legend
     let object = |pick: &dyn Fn(&str) -> bool| {
         model.iter().any(|e| {

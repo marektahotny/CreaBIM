@@ -1930,6 +1930,159 @@ pub fn driven(
     Ok(tx)
 }
 
+/// Turn `id` about `pivot` by `degrees` counter-clockwise in a plan, as a
+/// typed angle does (George 2026-12-07): a door or window turns its wall;
+/// the walls joined to what turns follow it, those in `keep` stay as they
+/// are.
+pub fn turned_about(
+    model: &Model,
+    id: ElementId,
+    pivot: DVec2,
+    degrees: f64,
+    keep: &std::collections::HashSet<ElementId>,
+) -> Result<creabim_core::Transaction, String> {
+    let e = model.get(id).ok_or("It is gone.")?;
+    let e = match &e.kind {
+        ElementKind::Opening(o) => model.get(o.host).ok_or("It is not in a wall.")?,
+        _ => e,
+    };
+    if keep.contains(&e.id) {
+        return Err("Both arms are on the same element: nothing to turn.".into());
+    }
+    let t = creabim_core::transform::Xform::Rotate {
+        center: pivot,
+        degrees,
+    };
+    let mut now = creabim_core::transform::transformed(model, e, &t)
+        .ok_or_else(|| format!("{} can not be turned by a dimension.", e.name))?;
+    if let (ElementKind::Wall(ow), ElementKind::Wall(nw)) = (&e.kind, &mut now.kind) {
+        keep_ends_on_bodies(model, e.id, ow, nw);
+    }
+    let mut moved = vec![now];
+    let follow = creabim_core::joins::follow(model, &mut moved);
+    let mut tx = creabim_core::Transaction::new("Set angle");
+    for n in moved {
+        if let Some(o) = model.get(n.id) {
+            tx = tx.replace(o.clone(), n);
+        }
+    }
+    for (o, n) in follow {
+        if !keep.contains(&o.id) && o != n {
+            tx = tx.replace(o, n);
+        }
+    }
+    Ok(tx)
+}
+
+/// A turned wall's ends that stood against another wall's side (a T)
+/// run on or back along the turned wall to stand against it the same way
+/// again, so no gap opens nor does the wall poke into the other.
+fn keep_ends_on_bodies(model: &Model, id: ElementId, before: &Wall, after: &mut Wall) {
+    if before.is_arc() || after.is_arc() {
+        return;
+    }
+    let dir = after.direction();
+    for at_end in [false, true] {
+        let p = if at_end { before.end } else { before.start };
+        // the other wall whose side the end is on, and how far off its
+        // centre line (signed): its face, or its centre line
+        let on = model
+            .iter()
+            .filter(|o| o.id != id)
+            .filter_map(|o| match &o.kind {
+                ElementKind::Wall(w) if w.level == before.level && !w.is_arc() => Some(w),
+                _ => None,
+            })
+            .filter_map(|w| {
+                let (d, len) = (w.direction(), w.length());
+                if d.perp_dot(before.direction()).abs() < 1e-3 {
+                    return None;
+                }
+                let u = (p - w.start).dot(d);
+                let s = (p - w.start).dot(d.perp());
+                let reach = w.thickness.max(before.thickness);
+                (u > reach && u < len - reach && s.abs() <= w.thickness / 2.0 + 1e-3)
+                    .then_some((w, s))
+            })
+            .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+        let Some((w, s)) = on else {
+            continue;
+        };
+        // along the turned wall from its other end to that line again
+        let from = if at_end { after.start } else { after.end };
+        let way = if at_end { dir } else { -dir };
+        let n = w.direction().perp();
+        let den = way.dot(n);
+        if den.abs() < 1e-6 {
+            continue;
+        }
+        let t = (s - (from - w.start).dot(n)) / den;
+        if t < 0.05 {
+            continue;
+        }
+        if at_end {
+            after.end = from + way * t;
+        } else {
+            after.start = from + way * t;
+        }
+    }
+}
+
+/// A typed angle (degrees) in a placed angle dimension in a plan: one arm
+/// turns about the vertex to make it true (George 2026-12-07), the other
+/// stays. As [`driven`] picks the end that moves: the arm on what is
+/// selected (`prefer`), else the second arm's, else the first's.
+pub fn angle_driven(
+    model: &Model,
+    view: &View,
+    d: &creabim_core::Dimension,
+    value: f64,
+    prefer: &[ElementId],
+) -> Result<creabim_core::Transaction, String> {
+    if !matches!(view.kind, ViewKind::Plan { .. }) {
+        return Err("An angle dimension turns what it measures in plans only.".into());
+    }
+    if d.kind != DimensionKind::Angular {
+        return Err("It is not an angle dimension.".into());
+    }
+    if !(value > 0.0 && value < 360.0) {
+        return Err("Type an angle more than 0° and less than 360°.".into());
+    }
+    let c =
+        resolve(model, view, d.center.as_ref().ok_or("It has no vertex.")?).ok_or("It is gone.")?;
+    let a = resolve(model, view, &d.a).ok_or("It is gone.")?;
+    let b = resolve(model, view, &d.b).ok_or("It is gone.")?;
+    let now = crate::annotation::sweep(c, a, b).to_degrees();
+    let delta = value - now;
+    if delta.abs() < 1e-6 {
+        return Err("Already that angle.".into());
+    }
+    // what each arm stands on: a door or window counts as its wall
+    let host = |p: &HostPoint| {
+        p.host.map(|h| match model.get(h).map(|e| &e.kind) {
+            Some(ElementKind::Opening(o)) => o.host,
+            _ => h,
+        })
+    };
+    let (ha, hb) = (host(&d.a), host(&d.b));
+    if ha == hb {
+        return Err(if ha.is_some() {
+            "Both arms are on the same element: nothing to turn.".into()
+        } else {
+            "Neither arm is on an element: nothing to turn.".into()
+        });
+    }
+    let chosen = |h: Option<ElementId>| h.is_some_and(|id| prefer.contains(&id));
+    let take_b = chosen(hb) || (!chosen(ha) && hb.is_some());
+    let (id, keep, by) = match (take_b, ha, hb) {
+        (true, _, Some(b)) => (b, ha, delta),
+        (false, Some(a), _) => (a, hb, -delta),
+        _ => return Err("Neither arm is on an element: nothing to turn.".into()),
+    };
+    let keep: std::collections::HashSet<ElementId> = keep.into_iter().collect();
+    turned_about(model, id, c, by, &keep)
+}
+
 /// [`driven`] in a section: `by` in the drawing, x along the section and
 /// y up. A height moves the element up or down (a footing deeper, a
 /// slab's top, an object, a column's base, a pipe's run); a distance
@@ -2696,6 +2849,10 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 // a material tag reads the build-up (Annotate step 5)
                 let (text, round) = if t.material {
                     (material_text(model, t.host), false)
+                } else if t.top {
+                    // read where its leader ends (a gable's crown rises)
+                    let at = t.end.map(|e| c.truncate() + e);
+                    (crate::framing::top_text(model, t.host, at), false)
                 } else if t.underside {
                     (crate::framing::underside_text(model, t.host), false)
                 } else {

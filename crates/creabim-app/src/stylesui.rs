@@ -336,6 +336,7 @@ pub(super) fn range_ui(
         *r = PlanRange {
             view_depth: depth,
             excavation: r.excavation,
+            roof_framing: r.roof_framing,
             ..Default::default()
         };
         match now {
@@ -412,6 +413,12 @@ pub(super) fn range_ui(
             }
         }
         _ => {}
+    }
+    if crate::props::switch(ui, &mut r.roof_framing, "Roof framing drawing")
+        .on_hover_text(crate::i18n::t("A blind plan through the roof space in the lines of the krov drawing: the masonry and the roof's edges, with the roof timber or the trusses drawn into it, and no rooms, furniture, floors or pipes."))
+        .changed()
+    {
+        label = Some("View range");
     }
     if crate::props::switch(ui, &mut r.excavation, "Excavation plan")
         .on_hover_text(crate::i18n::t("The only plan that draws the earthworks: the building pit and the platforms. Other plans leave them out, sections show them."))
