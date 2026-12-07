@@ -10999,5 +10999,21 @@
   "is not a Windows program": "není program pro Windows",
   "the check stopped": "kontrola se zastavila",
   "the download stopped": "stahování se zastavilo",
-  "the program has no folder": "program nemá složku"
+  "the program has no folder": "program nemá složku",
+ "Click the angle and type a new one: the wall turns about the corner, the other wall stays": "Klikněte na úhel a zadejte nový: stěna se otočí kolem rohu, druhá stěna zůstane",
+ "Type the angle to {}, then Enter. Tab: the next angle; Esc: stop.": "Zadejte úhel k {}, pak Enter. Tab: další úhel; Esc: konec.",
+ "That doesn't read as an angle.": "To nelze přečíst jako úhel.",
+ "Type an angle more than 0° and less than 180°.": "Zadejte úhel větší než 0° a menší než 180°.",
+ "Type an angle more than 0° and less than 360°.": "Zadejte úhel větší než 0° a menší než 360°.",
+ "Already that angle.": "Úhel už je takový.",
+ "Turned {} to {} from {}. Ctrl+Z to undo.": "{} otočena na {} od {}. Ctrl+Z vrátí zpět.",
+ "Both arms are on the same element: nothing to turn.": "Obě ramena jsou na stejném prvku: není co otočit.",
+ "Neither arm is on an element: nothing to turn.": "Ani jedno rameno není na prvku: není co otočit.",
+ "{} can not be turned by a dimension.": "{} nelze kótou otočit.",
+ "An angle dimension turns what it measures in plans only.": "Úhlová kóta otáčí to, co měří, jen v půdorysech.",
+ "It is not an angle dimension.": "Není to úhlová kóta.",
+ "It has no vertex.": "Nemá vrchol.",
+ "Type the angle in degrees, then Enter: the arm on the selected element (else the second arm) turns about the vertex. Esc leaves it.": "Zadejte úhel ve stupních, pak Enter: rameno na vybraném prvku (jinak druhé rameno) se otočí kolem vrcholu. Esc ji nechá být.",
+ "Turned to the typed angle. Ctrl+Z to undo.": "Otočeno na zadaný úhel. Ctrl+Z vrátí zpět.",
+ "Set angle": "Nastavit úhel"
 }

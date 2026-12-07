@@ -1051,6 +1051,7 @@ impl PlanState {
             || self.modal.is_some()
             || !self.details.path.is_empty()
             || self.temp.editing.is_some()
+            || self.temp.angle.is_some()
     }
 }
 
@@ -2483,8 +2484,28 @@ fn show_pane(
         selection.others.is_empty(),
         state.modal.is_none(),
     ) {
-        let dark = crate::theme::Palette::of(ui.ctx()).dark;
-        crate::tempdims::wall_angles(&painter, doc.model(), level, id, &xf, dark);
+        // a click on an angle's value types a new one (George 2026-12-07)
+        let live = state.grip.is_none()
+            && state.edit.is_none()
+            && state.anno_drag.is_none()
+            && state.boxsel.is_none()
+            && !response.dragged();
+        if let Some(r) = crate::tempdims::wall_angles(
+            ui,
+            doc,
+            view,
+            level,
+            id,
+            &xf,
+            &painter,
+            &response,
+            &mut state.temp,
+            &mut state.status,
+            &mut state.hint,
+            live,
+        ) {
+            return r;
+        }
     }
     if let Some(space) = space {
         let to_model = |pos: Pos2, _axis: Option<creabim_core::Axis>, pivot: DVec3| {
@@ -9087,7 +9108,45 @@ fn edit_dimension_value(
             let inside = (0..4).all(|j| (q[(j + 1) % 4] - q[j]).perp_dot(w - q[j]) >= 0.0);
             inside.then(|| (*id, i, g.text_at, text.clone()))
         });
+        // an angle's number (George 2026-12-07): typing it turns an arm
+        let found = found.or_else(|| {
+            if !matches!(
+                doc.model().get(view).map(|e| &e.kind),
+                Some(ElementKind::View(v)) if matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+            ) {
+                return None;
+            }
+            drawing.items.iter().find_map(|it| {
+                let PlanItem::Annotation { id, item } = it else {
+                    return None;
+                };
+                let angular = matches!(
+                    &doc.model().get(*id)?.kind,
+                    ElementKind::Dimension(d)
+                        if d.view == view && d.kind == creabim_core::DimensionKind::Angular
+                );
+                if !angular {
+                    return None;
+                }
+                let t = item.marks(mm).texts.into_iter().next()?;
+                let along = DVec2::from_angle(t.angle);
+                let half_w = item.look.width(&t.text) * mm / 2.0 + mm;
+                let half_h = item.look.size * mm / 2.0 + mm;
+                let d = w - t.at;
+                (d.dot(along).abs() <= half_w && d.dot(along.perp()).abs() <= half_h)
+                    .then(|| (*id, 0, t.at, t.text.clone()))
+            })
+        });
         let (id, stretch, at, text) = found?;
+        let angle = matches!(
+            doc.model().get(id).map(|e| &e.kind),
+            Some(ElementKind::Dimension(d)) if d.kind == creabim_core::DimensionKind::Angular
+        );
+        let text = if angle {
+            text.trim_end_matches('°').to_string()
+        } else {
+            text
+        };
         state.dim_edit = Some(DimEdit {
             view,
             id,
@@ -9097,9 +9156,11 @@ fn edit_dimension_value(
             prefer: state.dim_edit_prefer.clone(),
             fresh: true,
         });
-        state.status = Some(
-            "Type the distance, then Enter: the element at the end of the stretch moves. Esc leaves it.".into(),
-        );
+        state.status = Some(if angle {
+            "Type the angle in degrees, then Enter: the arm on the selected element (else the second arm) turns about the vertex. Esc leaves it.".into()
+        } else {
+            "Type the distance, then Enter: the element at the end of the stretch moves. Esc leaves it.".into()
+        });
         return Some(None);
     }
     let edit = state.dim_edit.as_mut().filter(|e| e.view == view)?;
@@ -9112,6 +9173,15 @@ fn edit_dimension_value(
             let r = ui.add(egui::TextEdit::singleline(&mut edit.text).desired_width(80.0));
             if edit.fresh {
                 r.request_focus();
+                // all of it selected, so the number typed replaces it
+                let mut state = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(edit.text.chars().count()),
+                    )));
+                state.store(ui.ctx(), r.id);
                 edit.fresh = false;
             } else if r.lost_focus() {
                 done = Some(ui.input(|i| i.key_pressed(egui::Key::Enter)));
@@ -9123,14 +9193,30 @@ fn edit_dimension_value(
         state.status = Some("The dimension is left as it was.".into());
         return Some(None);
     }
-    let Some(value) = crate::units::parse(&edit.text) else {
-        state.status = Some("That is not a distance.".into());
+    let angle = matches!(
+        doc.model().get(edit.id).map(|e| &e.kind),
+        Some(ElementKind::Dimension(d)) if d.kind == creabim_core::DimensionKind::Angular
+    );
+    let value = if angle {
+        crate::tempdims::parse_angle(&edit.text)
+    } else {
+        crate::units::parse(&edit.text)
+    };
+    let Some(value) = value else {
+        state.status = Some(if angle {
+            "That doesn't read as an angle.".into()
+        } else {
+            "That is not a distance.".into()
+        });
         return Some(None);
     };
     let tx = match (
         doc.model().get(edit.id).map(|e| &e.kind),
         doc.model().get(view).map(|e| &e.kind),
     ) {
+        (Some(ElementKind::Dimension(d)), Some(ElementKind::View(v))) if angle => {
+            annotate::angle_driven(doc.model(), v, d, value, &edit.prefer)
+        }
         (Some(ElementKind::Dimension(d)), Some(ElementKind::View(v))) => {
             annotate::driven(doc.model(), v, d, edit.stretch, value, &edit.prefer)
         }
@@ -9141,7 +9227,11 @@ fn edit_dimension_value(
             if let Err(e) = doc.commit(tx) {
                 return Some(Some(e.to_string()));
             }
-            state.status = Some("Moved to the typed distance. Ctrl+Z to undo.".into());
+            state.status = Some(if angle {
+                "Turned to the typed angle. Ctrl+Z to undo.".into()
+            } else {
+                "Moved to the typed distance. Ctrl+Z to undo.".into()
+            });
         }
         Err(e) => state.status = Some(e),
     }
