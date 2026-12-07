@@ -27,8 +27,9 @@ pub const RELEASES: &str = "https://github.com/marektahotny/CreaBIM/releases";
 const MAX_ZIP: u64 = 512 << 20;
 const MAX_EXE: u64 = 1 << 30;
 /// The programs of a Windows build's zip: the app first, then the command
-/// line tool. Only these names are taken out of the zip.
-pub const PROGRAMS: [&str; 2] = ["creabim-app.exe", "creabim.exe"];
+/// line tool and the reader of Revit families (builds from 0.9.7). Only
+/// these names are taken out of the zip; all but the app may be missing.
+pub const PROGRAMS: [&str; 3] = ["creabim-app.exe", "creabim.exe", "creabim-rfa.exe"];
 /// The folder beside the exe the update works in.
 pub const FOLDER: &str = "aktualizacia";
 /// Its sub-folders: the zip downloaded, the programs unpacked, the
@@ -819,6 +820,7 @@ mod tests {
         std::fs::write(new.join("creabim-app.exe"), b"new app").unwrap();
         // no command-line tool beside the app before: it is added
         std::fs::write(new.join("creabim.exe"), b"new cli").unwrap();
+        std::fs::write(new.join("creabim-rfa.exe"), b"new rfa").unwrap();
         let pairs: Vec<(PathBuf, PathBuf)> =
             PROGRAMS.iter().map(|p| (new.join(p), d.join(p))).collect();
         let s = swap_in(&pairs, &backup, Version(0, 9, 6)).unwrap();
@@ -841,6 +843,7 @@ mod tests {
             b"old app"
         );
         assert!(!d.join("creabim.exe").exists());
+        assert!(!d.join("creabim-rfa.exe").exists());
         // a failing step (its new file missing) leaves everything as it was
         std::fs::write(new.join("creabim-app.exe"), b"new app").unwrap();
         let _ = std::fs::remove_file(new.join("creabim.exe"));

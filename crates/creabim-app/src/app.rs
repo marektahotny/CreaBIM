@@ -150,6 +150,8 @@ mod recuperationui;
 mod reportsui;
 #[path = "reportui.rs"]
 mod reportui;
+#[path = "revitaddin.rs"]
+mod revitaddin;
 #[path = "roofcheckui.rs"]
 mod roofcheckui;
 #[path = "routecheckui.rs"]

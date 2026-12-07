@@ -183,10 +183,8 @@ impl CreaBimApp {
             .unwrap_or(update::PROGRAMS[0])
             .to_string();
         let mut pairs = Vec::new();
-        for (name, target) in [
-            (app.as_str(), exe.clone()),
-            (update::PROGRAMS[1], dir.join(update::PROGRAMS[1])),
-        ] {
+        let others = update::PROGRAMS[1..].iter().map(|p| (*p, dir.join(p)));
+        for (name, target) in std::iter::once((app.as_str(), exe.clone())).chain(others) {
             let kept = backup.join(update::backup_name(name, back));
             if kept.is_file() {
                 pairs.push((kept, target));

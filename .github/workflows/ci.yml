@@ -136,6 +136,30 @@ jobs:
           fetch-depth: 100
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Revit add-in and reader of Revit families (element library)
+        shell: pwsh
+        # built for each Revit version (2024 .NET Framework 4.8, 2025-2026
+        # .NET 8, 2027 .NET 10) and carried in the app (build.rs), which
+        # installs it from Manage > Element library
+        run: |
+          $dotnet = "dotnet"
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) {
+            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+            & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0 -InstallDir "$env:RUNNER_TEMP\dotnet10"
+            $dotnet = "$env:RUNNER_TEMP\dotnet10\dotnet.exe"
+          }
+          foreach ($v in 2024, 2025, 2026, 2027) {
+            & $dotnet build tools/revit-addin/CreaBim.RevitExport.csproj -c Release --no-incremental "-p:RevitVersion=$v"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          "CREABIM_REVIT_ADDIN=$pwd\tools\revit-addin\bin\Release" >> $env:GITHUB_ENV
+          # the reader of Revit families without Revit (RvtIO), carried
+          # beside the app as creabim-rfa.exe (self-contained, one file)
+          & $dotnet publish tools/rfa-reader/CreaBim.RfaReader.csproj -c Release -r win-x64 -o tools/rfa-reader/publish
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # it runs (without arguments it says how it is used, exit 1)
+          $p = Start-Process -FilePath tools/rfa-reader/publish/creabim-rfa.exe -Wait -PassThru -NoNewWindow -RedirectStandardError "$env:RUNNER_TEMP\rfa.err"
+          if ($p.ExitCode -ne 1) { Write-Error "creabim-rfa.exe does not run ($($p.ExitCode))"; exit 1 }
       - run: cargo build --release -p creabim-app -p creabim-cli
       - name: Version
         shell: bash
@@ -150,7 +174,7 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           name="creabim-windows-$VERSION"
-          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe
+          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe ./tools/rfa-reader/publish/creabim-rfa.exe
           tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-windows"
           # GITHUB_TOKEN may not create a tag on a commit that changes
           # .github/workflows ("Resource not accessible by integration"), so
