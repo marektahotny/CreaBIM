@@ -615,6 +615,30 @@ impl RoofFace {
     pub fn z(&self, p: DVec2) -> f64 {
         self.c + self.g.dot(p)
     }
+
+    /// Whether `o` lies in the same plane: one slope cut into two pieces
+    /// (a wing's valleys meeting it split the main slope under the wing).
+    pub fn same_plane(&self, o: &RoofFace) -> bool {
+        self.g.distance(o.g) < 1e-6 && (self.c - o.c).abs() < 1e-4
+    }
+}
+
+/// One edge of a roof's faces in plan, with the heights at its ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoofEdge {
+    pub a: DVec2,
+    pub b: DVec2,
+    /// How many faces share it: 1 an eave or verge, 2 a fold.
+    pub faces: usize,
+    pub za: f64,
+    pub zb: f64,
+}
+
+impl RoofEdge {
+    /// An eave: the edge of one face, level.
+    pub fn is_eave(&self) -> bool {
+        self.faces == 1 && (self.za - self.zb).abs() < 1e-3
+    }
 }
 
 impl Roof {
@@ -743,6 +767,91 @@ impl Roof {
 
     pub fn faces(&self) -> Vec<RoofFace> {
         self.faces_over(self.eave_outline())
+    }
+
+    /// Every edge of the roof's faces once, with how many faces share it:
+    /// the eaves and verges, ridges, hips and valleys. A seam between two
+    /// pieces of one slope is no edge (George 2026-12-07: a wing's ridge
+    /// was drawn on up to the main ridge, where the main slope's two
+    /// pieces either side of the wing meet).
+    pub fn edges(&self) -> Vec<RoofEdge> {
+        let faces = self.faces();
+        let mut seen: Vec<(RoofEdge, Vec<usize>)> = vec![];
+        for (k, f) in faces.iter().enumerate() {
+            let n = f.outline.len();
+            for i in 0..n {
+                let (a, b) = (f.outline[i], f.outline[(i + 1) % n]);
+                if a.distance(b) <= 1e-6 {
+                    continue;
+                }
+                match seen.iter_mut().find(|(s, _)| {
+                    (s.a.distance(a) < 1e-6 && s.b.distance(b) < 1e-6)
+                        || (s.a.distance(b) < 1e-6 && s.b.distance(a) < 1e-6)
+                }) {
+                    Some((s, by)) => {
+                        s.faces += 1;
+                        by.push(k);
+                    }
+                    None => seen.push((
+                        RoofEdge {
+                            a,
+                            b,
+                            faces: 1,
+                            za: f.z(a),
+                            zb: f.z(b),
+                        },
+                        vec![k],
+                    )),
+                }
+            }
+        }
+        let mut out: Vec<RoofEdge> = seen
+            .into_iter()
+            .filter(|(s, by)| !(s.faces == 2 && faces[by[0]].same_plane(&faces[by[1]])))
+            .map(|(s, _)| s)
+            .collect();
+        // where the seam left a ridge in two pieces in line, one again
+        loop {
+            let ends = |p: DVec2, out: &[RoofEdge]| {
+                out.iter()
+                    .filter(|e| e.a.distance(p) < 1e-6 || e.b.distance(p) < 1e-6)
+                    .count()
+            };
+            let mut joined = None;
+            'find: for i in 0..out.len() {
+                for j in i + 1..out.len() {
+                    let (x, y) = (out[i], out[j]);
+                    if x.faces != y.faces {
+                        continue;
+                    }
+                    for (p, far_x, zx) in [(x.a, x.b, x.zb), (x.b, x.a, x.za)] {
+                        for (q, far_y, zy) in [(y.a, y.b, y.zb), (y.b, y.a, y.za)] {
+                            let line = (p - far_x)
+                                .normalize_or_zero()
+                                .perp_dot((far_y - q).normalize_or_zero());
+                            if p.distance(q) < 1e-6 && line.abs() < 1e-9 && ends(p, &out) == 2 {
+                                joined = Some((
+                                    i,
+                                    j,
+                                    RoofEdge {
+                                        a: far_x,
+                                        b: far_y,
+                                        faces: x.faces,
+                                        za: zx,
+                                        zb: zy,
+                                    },
+                                ));
+                                break 'find;
+                            }
+                        }
+                    }
+                }
+            }
+            let Some((i, j, e)) = joined else { break };
+            out[i] = e;
+            out.remove(j);
+        }
+        out
     }
 
     /// The pieces of the underside over outline `eaves`.
@@ -3224,6 +3333,51 @@ mod tests {
         // the ridge line runs from (3,3) to (7,3)
         assert!((r.underside_at(DVec2::new(5.0, 3.0)) - 3.0).abs() < 1e-9);
         assert!((r.underside_at(DVec2::new(1.0, 3.0)) - 1.0).abs() < 1e-9);
+    }
+
+    /// Baláž's roof (George 2026-12-07): a hip roof with a front wing; the
+    /// main front slope cut in two by the wing has no seam drawn up from
+    /// the wing's ridge to the main ridge.
+    #[test]
+    fn a_wing_leaves_no_seam_up_to_the_main_ridge() {
+        let (_, ground, _) = two_levels();
+        let boundary = vec![
+            DVec2::new(0.0, 11.85),
+            DVec2::new(0.0, 0.0),
+            DVec2::new(5.775, 0.0),
+            DVec2::new(5.775, -1.35),
+            DVec2::new(8.175, -1.35),
+            DVec2::new(8.175, 0.0),
+            DVec2::new(14.675, 0.0),
+            DVec2::new(14.675, 11.85),
+        ];
+        let mut r = Roof::new(ground, boundary, RoofShape::Hip);
+        r.pitch = 25.0;
+        r.overhang = 0.78;
+        let faces = r.faces();
+        let seams = faces
+            .iter()
+            .enumerate()
+            .flat_map(|(i, a)| faces[i + 1..].iter().map(move |b| (a, b)))
+            .filter(|(a, b)| a.same_plane(b))
+            .count();
+        assert!(seams > 0, "the skeleton cuts the front slope in two");
+        let x = 6.975;
+        for e in r.edges() {
+            let upright = (e.a.x - x).abs() < 1e-3 && (e.b.x - x).abs() < 1e-3;
+            assert!(
+                !(upright && e.a.y.max(e.b.y) > 2.0),
+                "no line from the wing up to the main ridge: {e:?}"
+            );
+        }
+        // the folds that remain: the main ridge (one line, though the seam
+        // met it), 4 hips, the wing's 2 hips, 2 valleys and its short ridge
+        let folds = r.edges().iter().filter(|e| e.faces == 2).count();
+        assert_eq!(folds, 10, "{:?}", r.edges());
+        assert!(r
+            .edges()
+            .iter()
+            .any(|e| (e.a.distance(e.b) - 2.825).abs() < 1e-6 && (e.za - e.zb).abs() < 1e-9));
     }
 
     #[test]

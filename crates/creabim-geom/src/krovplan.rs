@@ -439,13 +439,10 @@ pub fn member_tags(model: &Model, view: ElementId, v: &View, ids: &[ElementId]) 
     out
 }
 
-/// The walls under the roof framing drawing's level: the load-bearing
-/// walls of the highest storey below it that has any, whose crown lies
-/// under the cut `cut` (m from ±0,000).
-fn walls_under(model: &Model, level: ElementId, cut: f64) -> Vec<ElementId> {
+/// The highest storey below `level` that has walls.
+fn storey_below(model: &Model, level: ElementId) -> Option<ElementId> {
     let z0 = elevation(model, level);
-    let rules = creabim_core::masonry::rules(model);
-    let below = model
+    model
         .levels()
         .filter(|(e, l)| {
             l.elevation < z0 - 1e-6
@@ -454,7 +451,62 @@ fn walls_under(model: &Model, level: ElementId, cut: f64) -> Vec<ElementId> {
                     .any(|x| matches!(&x.kind, ElementKind::Wall(w) if w.level == e.id))
         })
         .max_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
-        .map(|(e, _)| e.id);
+        .map(|(e, _)| e.id)
+}
+
+/// The beams under the roof that carry it where no wall does (a porch's
+/// or a wing's beams on its posts): not lintels in a wall, ring beams or
+/// timber, of the storey below or this one, their top under the cut.
+fn beams_under(model: &Model, level: ElementId, cut: f64) -> Vec<ElementId> {
+    let below = storey_below(model, level);
+    model
+        .iter()
+        .filter(|e| match &e.kind {
+            ElementKind::Beam(b) => {
+                (Some(b.level) == below || b.level == level)
+                    && b.lintel.is_none()
+                    && b.piece.is_none()
+                    && b.framing.is_none()
+                    && !creabim_core::truss::is_truss(e)
+                    && !creabim_core::structural::is_ring_beam(e)
+                    && b.length() > 1e-6
+                    && b.top(model) <= cut + 1e-6
+            }
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// The posts under the roof (not in a wall, not timber): those of the
+/// storey below or this one, or running up through the storey below,
+/// their top under the cut.
+fn columns_under(model: &Model, level: ElementId, cut: f64) -> Vec<ElementId> {
+    let below = storey_below(model, level);
+    model
+        .iter()
+        .filter(|e| match &e.kind {
+            ElementKind::Column(c) => {
+                c.piece.is_none()
+                    && c.framing.is_none()
+                    && c.in_wall.is_none()
+                    && (Some(c.level) == below
+                        || c.level == level
+                        || below.is_some_and(|b| c.crosses(model, b, 1.0)))
+                    && c.span(model).1 <= cut + 1e-6
+            }
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// The walls under the roof framing drawing's level: the load-bearing
+/// walls of the highest storey below it that has any, whose crown lies
+/// under the cut `cut` (m from ±0,000).
+fn walls_under(model: &Model, level: ElementId, cut: f64) -> Vec<ElementId> {
+    let rules = creabim_core::masonry::rules(model);
+    let below = storey_below(model, level);
     model
         .iter()
         .filter(|e| match &e.kind {
@@ -558,26 +610,13 @@ fn gable_tags(model: &Model, view: ElementId, level: ElementId, k: f64) -> Vec<E
     out
 }
 
-/// Every roof edge once, with how many faces share it.
+/// Every roof edge once, with how many faces share it (a seam within one
+/// slope left out, see [`creabim_core::Roof::edges`]).
 fn roof_edges(r: &creabim_core::Roof) -> Vec<(DVec2, DVec2, usize, f64, f64)> {
-    let mut seen: Vec<(DVec2, DVec2, usize, f64, f64)> = vec![];
-    for f in r.faces() {
-        let n = f.outline.len();
-        for i in 0..n {
-            let (a, b) = (f.outline[i], f.outline[(i + 1) % n]);
-            if a.distance(b) <= 1e-6 {
-                continue;
-            }
-            match seen.iter_mut().find(|(p, q, ..)| {
-                (p.distance(a) < 1e-6 && q.distance(b) < 1e-6)
-                    || (p.distance(b) < 1e-6 && q.distance(a) < 1e-6)
-            }) {
-                Some(s) => s.2 += 1,
-                None => seen.push((a, b, 1, f.z(a), f.z(b))),
-            }
-        }
-    }
-    seen
+    r.edges()
+        .into_iter()
+        .map(|e| (e.a, e.b, e.faces, e.za, e.zb))
+        .collect()
 }
 
 /// The roof's folds' heights (the ridges and the eaves): spot levels kept
@@ -736,7 +775,8 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
     // the walls under the roof as their load-bearing core, thin and solid
     let drawn: HashSet<ElementId> = items.iter().map(|it| it.id()).collect();
     let joins = creabim_core::wall_joins(model);
-    for wid in walls_under(model, level, cut) {
+    let under = walls_under(model, level, cut);
+    for &wid in &under {
         if drawn.contains(&wid) {
             continue;
         }
@@ -762,7 +802,7 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
         }
         // a free end closed across
         for u in [0.0, len] {
-            if !joined_at(model, wid, w.start + d * u) {
+            if !joined_at(model, wid, w.start + d * u, &under) {
                 items.push(PlanItem::Line {
                     id: wid,
                     pen: Pen::Projection,
@@ -770,6 +810,40 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
                     b: at(u, s1),
                 });
             }
+        }
+    }
+    // the beams carrying the roof where no wall does (the wing's beams on
+    // its posts), their load-bearing core thin and solid, joined into one
+    // outline where they meet; the posts under them dashed (George
+    // 2026-12-07)
+    let (beam_id, beams): (Vec<ElementId>, Vec<Vec<DVec2>>) = beams_under(model, level, cut)
+        .into_iter()
+        .filter_map(|id| match model.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Beam(b)) => Some((id, b.outline())),
+            _ => None,
+        })
+        .unzip();
+    for (k, a, b) in outer_edges(&beams) {
+        items.push(PlanItem::Line {
+            id: beam_id[k],
+            pen: Pen::Projection,
+            a,
+            b,
+        });
+    }
+    for id in columns_under(model, level, cut) {
+        let Some(ElementKind::Column(c)) = model.get(id).map(|e| &e.kind) else {
+            continue;
+        };
+        items.retain(|it| it.id() != id);
+        let o = c.outline();
+        for i in 0..o.len() {
+            items.push(PlanItem::Line {
+                id,
+                pen: Pen::Hidden,
+                a: o[i],
+                b: o[(i + 1) % o.len()],
+            });
         }
     }
     // a crown that rises (a gable's ring beam up to the ridge): its axis
@@ -883,13 +957,108 @@ fn rise_mark(id: ElementId, low: DVec2, high: DVec2, k: f64, out: &mut Vec<PlanI
     }
 }
 
-/// Does another wall meet wall `id` at its end `p`?
-fn joined_at(model: &Model, id: ElementId, p: DVec2) -> bool {
-    model.iter().any(|e| {
-        e.id != id
-            && matches!(&e.kind, ElementKind::Wall(w)
-                if w.start.distance(p) < w.thickness.max(0.05)
-                    || w.end.distance(p) < w.thickness.max(0.05))
+/// The edges of the outlines' union, each piece with the outline it is
+/// of: a piece of an edge goes where just past it lies another outline
+/// (a joint of two beams, or one running into another), even when they
+/// meet a few millimetres off as drawn by hand.
+fn outer_edges(outlines: &[Vec<DVec2>]) -> Vec<(usize, DVec2, DVec2)> {
+    const PAST: f64 = 0.005;
+    let mut out = vec![];
+    for (k, o) in outlines.iter().enumerate() {
+        let n = o.len();
+        if n < 3 {
+            continue;
+        }
+        let ccw = creabim_core::polygon::signed_area2(o) > 0.0;
+        for i in 0..n {
+            let (a, b) = (o[i], o[(i + 1) % n]);
+            let d = b - a;
+            let len = d.length();
+            if len < 1e-9 {
+                continue;
+            }
+            // outward: right of the edge for a counter-clockwise outline
+            let away = if ccw { -d.perp() } else { d.perp() } / len;
+            // cut where the other outlines' edges cross it
+            let mut ts = vec![0.0, 1.0];
+            for (j, q) in outlines.iter().enumerate() {
+                if j == k {
+                    continue;
+                }
+                for m in 0..q.len() {
+                    let (p, r) = (q[m], q[(m + 1) % q.len()]);
+                    let e = r - p;
+                    let den = d.perp_dot(e);
+                    if den.abs() < 1e-12 {
+                        // in line: its ends cut it
+                        for c in [p, r] {
+                            if (c - a).perp_dot(d).abs() / len < PAST {
+                                ts.push(((c - a).dot(d) / (len * len)).clamp(0.0, 1.0));
+                            }
+                        }
+                        continue;
+                    }
+                    let t = (p - a).perp_dot(e) / den;
+                    let u = (p - a).perp_dot(d) / den;
+                    if (0.0..=1.0).contains(&t) && (-1e-9..=1.0 + 1e-9).contains(&u) {
+                        ts.push(t);
+                    }
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            ts.dedup_by(|x, y| (*x - *y).abs() * len < 1e-6);
+            let mut last: Option<(DVec2, DVec2)> = None;
+            for w in ts.windows(2) {
+                let (p, q) = (a + d * w[0], a + d * w[1]);
+                let past = (p + q) / 2.0 + away * PAST;
+                let covered = outlines
+                    .iter()
+                    .enumerate()
+                    .any(|(j, x)| j != k && creabim_core::polygon::contains(x, past));
+                if covered {
+                    if let Some(l) = last.take() {
+                        out.push((k, l.0, l.1));
+                    }
+                    continue;
+                }
+                last = match last {
+                    Some((s, e)) if e.distance(p) < 1e-9 => Some((s, q)),
+                    Some(l) => {
+                        out.push((k, l.0, l.1));
+                        Some((p, q))
+                    }
+                    None => Some((p, q)),
+                };
+            }
+            if let Some(l) = last {
+                out.push((k, l.0, l.1));
+            }
+        }
+    }
+    out
+}
+
+/// Does another of the walls drawn (`drawn`) meet wall `id` at its end
+/// `p`: an end of it there, or its body? A wall meeting it that the
+/// drawing leaves out (a partition) leaves the end open, so it is closed
+/// across (George 2026-12-07).
+fn joined_at(model: &Model, id: ElementId, p: DVec2, drawn: &[ElementId]) -> bool {
+    drawn.iter().filter(|o| **o != id).any(|o| {
+        let Some(ElementKind::Wall(w)) = model.get(*o).map(|e| &e.kind) else {
+            return false;
+        };
+        let reach = w.thickness.max(0.05);
+        if w.start.distance(p) < reach || w.end.distance(p) < reach {
+            return true;
+        }
+        // butting into its side
+        let d = w.end - w.start;
+        let len2 = d.length_squared();
+        if len2 < 1e-12 || w.is_arc() {
+            return false;
+        }
+        let t = ((p - w.start).dot(d) / len2).clamp(0.0, 1.0);
+        (w.start + d * t).distance(p) < w.thickness / 2.0 + 0.05
     })
 }
 
@@ -968,6 +1137,75 @@ mod tests {
             unreachable!()
         };
         assert!(!v.graphics.range.is_storey());
+    }
+
+    /// Baláž's wing beams on their posts (George 2026-12-07): drawn as one
+    /// outline, no line across where they meet, though drawn a little off.
+    #[test]
+    fn beams_meeting_show_one_outline() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                DVec2::new(x0, y0),
+                DVec2::new(x1, y0),
+                DVec2::new(x1, y1),
+                DVec2::new(x0, y1),
+            ]
+        };
+        // a leg down to the cross beam, the cross beam 1,6 mm into it
+        let beams = vec![
+            rect(5.775, -1.15, 5.975, 0.0),
+            rect(5.775, -1.3484, 8.175, -1.1484),
+        ];
+        let edges = outer_edges(&beams);
+        let across = |y: f64, x0: f64, x1: f64| {
+            edges.iter().any(|(_, a, b)| {
+                (a.y - y).abs() < 1e-3
+                    && (b.y - y).abs() < 1e-3
+                    && a.x.min(b.x) < x0 + 1e-3
+                    && a.x.max(b.x) > x1 - 1e-3
+            })
+        };
+        assert!(!across(-1.15, 5.8, 5.95), "no joint line: {edges:?}");
+        assert!(!across(-1.1484, 5.8, 5.95), "no joint line: {edges:?}");
+        assert!(across(-1.1484, 5.975, 8.175), "the cross beam's inner face");
+        assert!(across(-1.3484, 5.775, 8.175), "the cross beam's outer face");
+    }
+
+    /// A load-bearing wall meeting only a partition (left out of the
+    /// drawing) is closed across its end there.
+    #[test]
+    fn a_wall_end_at_a_partition_is_closed() {
+        let level = Element::new(
+            "L",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = level.id;
+        let w = |a: DVec2, b: DVec2| {
+            Element::new(
+                "Wall",
+                ElementKind::Wall(creabim_core::Wall::new(l, a, b, 0.3, 3.0)),
+            )
+        };
+        let walls = [
+            w(DVec2::ZERO, DVec2::new(5.0, 0.0)),
+            w(DVec2::new(0.0, -2.0), DVec2::new(0.0, 2.0)),
+            w(DVec2::new(5.0, -2.0), DVec2::new(5.0, 2.0)),
+        ];
+        let (bearing, cross) = (walls[0].id, walls[1].id);
+        let m = Model::from_elements(std::iter::once(level).chain(walls)).unwrap();
+        // the partition (walls[2]) is not drawn
+        let drawn = [bearing, cross];
+        assert!(
+            joined_at(&m, bearing, DVec2::ZERO, &drawn),
+            "butts into a drawn wall"
+        );
+        assert!(
+            !joined_at(&m, bearing, DVec2::new(5.0, 0.0), &drawn),
+            "only a partition there"
+        );
     }
 
     #[test]
