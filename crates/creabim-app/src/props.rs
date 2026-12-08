@@ -943,6 +943,12 @@ impl Combo {
         self
     }
 
+    /// The most its list is tall before it scrolls.
+    pub fn height(mut self, h: f32) -> Self {
+        self.inner = self.inner.height(h);
+        self
+    }
+
     /// Its own id where rows share a label (each layer's "Material").
     pub fn id_salt(mut self, salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         self.inner = egui::ComboBox::from_id_salt(("props.combo", self.label.clone(), salt))

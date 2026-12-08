@@ -4673,13 +4673,13 @@ impl CreaBimApp {
         if let Some((view, level)) = self.active_plan() {
             let u = self.view(view).map(|v| v.underlay).unwrap_or_default();
             let value = self
-                .underlay_choices(level)
+                .underlay_choices(view, level)
                 .into_iter()
                 .find(|c| c.0 == u)
                 .map_or("None".to_string(), |c| c.1);
             options.push(json!({
                 "kind": "menu", "key": "underlay", "label": "Underlay", "value": value,
-                "icon": "layers", "hint": "Show another level faintly under this plan, to trace and snap to",
+                "icon": "layers", "hint": "Show another level or any floor plan, of any profession, faintly under this plan, to trace and snap to",
             }));
         }
         options.extend(

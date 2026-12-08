@@ -11154,30 +11154,43 @@ crate::props::row(ui, "File names", |ui| {
                                 );
                                 label = "View cut top"
                             }
-                            let choices = self.underlay_choices(*level);
-                            let current = choices
+                            // every floor plan of the project, by
+                            // profession (George 2026-12-08)
+                            let groups = self.underlay_groups(id, *level);
+                            let current = groups
                                 .iter()
+                                .flat_map(|(_, c)| c)
                                 .find(|(u, _)| *u == v.underlay)
                                 .map_or("None".to_string(), |(_, l)| l.clone());
                             crate::app::helpui::combo(ui, "Underlay")
                                 .selected_text(crate::i18n::tw(current))
+                                .height(480.0)
                                 .show_ui(ui, |ui| {
-                                    for (u, l) in &choices {
-                                        if ui
-                                            .selectable_value(
-                                                &mut v.underlay,
-                                                *u,
-                                                crate::i18n::tw(l),
-                                            )
-                                            .changed()
-                                        {
-                                            label = "View underlay"
+                                    for (header, choices) in &groups {
+                                        if !header.is_empty() {
+                                            ui.separator();
+                                            ui.label(
+                                                egui::RichText::new(crate::i18n::tr(header))
+                                                    .strong(),
+                                            );
+                                        }
+                                        for (u, l) in choices {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut v.underlay,
+                                                    *u,
+                                                    crate::i18n::tw(l),
+                                                )
+                                                .changed()
+                                            {
+                                                label = "View underlay"
+                                            }
                                         }
                                     }
                                 });
                             ui.label(
                             egui::RichText::new(
-                                crate::i18n::t("Another level or the site plan (with its cadastre) drawn faintly under this one, to trace and snap to. Not printed."),
+                                crate::i18n::t("Another level, the site plan (with its cadastre) or any floor plan of any profession drawn faintly under this one, to trace and snap to. Not printed."),
                             )
                             .weak(),
                         );
@@ -14606,15 +14619,18 @@ impl eframe::App for CreaBimApp {
             }
         }
         // for a shot: the wheel turned by "dy" points over "x,y" at frame
-        // 16 (`CREABIM_SHOT_SCROLL` = "x,y,dy"), to see what lies below
+        // 16 (`CREABIM_SHOT_SCROLL` = "x,y,dy[,dx[,frame]]"), to see what lies below
         if let Ok(d) = std::env::var("CREABIM_SHOT_SCROLL") {
             let v: Vec<f32> = d.split(',').filter_map(|t| t.trim().parse().ok()).collect();
             let frame = ctx.cumulative_frame_nr();
-            if v.len() >= 3 && (14..=18).contains(&frame) {
+            // a fifth number turns it at that frame instead (after clicks,
+            // to scroll an opened drop-down)
+            let at = v.get(4).map_or(16, |f| *f as u64);
+            if v.len() >= 3 && (at - 2..=at + 2).contains(&frame) {
                 raw_input
                     .events
                     .push(egui::Event::PointerMoved(egui::pos2(v[0], v[1])));
-                if frame == 16 {
+                if frame == at {
                     raw_input.events.push(egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         // a fourth number scrolls sideways too
