@@ -1273,6 +1273,7 @@ fn beam(c: &mut Ctx, b: &f::Beam, at: &Path) {
         wrap: None,
         piece: None,
         framing: None,
+        rebar: None,
     };
     let mut e = Element::new(name_of(&b.name, &b.id), ElementKind::Beam(beam));
     if !stamp(c, &mut e, &b.r#type, f::TypeCategory::Beam, at) {

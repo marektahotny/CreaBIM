@@ -144,6 +144,8 @@ mod profilesui;
 mod radiatorsui;
 #[path = "railcheckui.rs"]
 mod railcheckui;
+#[path = "rebarui.rs"]
+mod rebarui;
 #[path = "recuperationui.rs"]
 mod recuperationui;
 #[path = "reportsui.rs"]
@@ -13029,6 +13031,14 @@ crate::props::row(ui, "File names", |ui| {
                     // insulation and render round a column or beam
                     if matches!(k, ElementKind::Column(_) | ElementKind::Beam(_)) {
                         let l = self.wrap_fields(ui, &e, k);
+                        if !l.is_empty() {
+                            label = l;
+                        }
+                    }
+                    // a cast lintel's or ring beam's bar marks (George
+                    // 2026-12-09)
+                    if matches!(k, ElementKind::Beam(_)) {
+                        let l = self.rebar_fields(ui, &e, k);
                         if !l.is_empty() {
                             label = l;
                         }

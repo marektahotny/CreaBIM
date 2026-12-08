@@ -2765,6 +2765,25 @@ pub fn ring_ends(model: &Model, id: ElementId, w: &Wall) -> (f64, f64) {
     (ends[0], ends[1])
 }
 
+/// Whether the cast lintel `b` meets a ring beam on its wall at one of
+/// its ends: merged with it into one "železobetónový preklad" (George
+/// 2026-11-25), so its top bars run on into the ring beam's.
+pub fn lintel_in_ring(model: &Model, b: &Beam) -> bool {
+    let Some(wid) = ring_wall(model, b) else {
+        return false;
+    };
+    let ends = [b.start, b.end];
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Beam(r) if e.name == RING_BEAM && r.lintel.is_none() => {
+            [r.start, r.end]
+                .iter()
+                .any(|p| ends.iter().any(|q| p.distance(*q) < 0.05))
+                && ring_wall(model, r) == Some(wid)
+        }
+        _ => false,
+    })
+}
+
 /// The wall a ring beam lies on: parallel, its middle line in the core,
 /// the most of it along the wall.
 pub fn ring_wall(model: &Model, b: &Beam) -> Option<ElementId> {

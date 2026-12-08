@@ -3074,6 +3074,58 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
     });
     // RC lintels (STN EN 1992-1-1, crate::rclintel) and system lintels
     let rc = crate::rclintel::check_all(model, t, tables, s);
+    // their bar marks (George 2026-12-09: the reinforcement drawing's
+    // first stage), designed or typed by hand
+    let marks = crate::rcbars::element_bars(model, &rc, tables, s);
+    let marks_of = |id: ElementId| -> Vec<(String, String)> {
+        match &marks {
+            Err(m) if rc.norm.is_some() => vec![(
+                "Pozície výstuže".into(),
+                format!("chýba v tabuľkách: {}", m.join(", ")),
+            )],
+            Err(_) => vec![],
+            Ok(all) => all
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| {
+                    let word = if model.get(id).is_some_and(
+                        |e| matches!(&e.kind, ElementKind::Beam(x) if x.lintel.is_some()),
+                    ) {
+                        "PREKLADU"
+                    } else {
+                        "VENCA"
+                    };
+                    let mut v: Vec<(String, String)> = b
+                        .bars
+                        .iter()
+                        .map(|bar| {
+                            (
+                                if b.manual {
+                                    "Pozícia (zadaná ručne)".into()
+                                } else {
+                                    "Pozícia".into()
+                                },
+                                format!(
+                                    "{} – {}",
+                                    crate::rcbars::mark_text(bar, word),
+                                    crate::rcbars::shape_text(bar)
+                                ),
+                            )
+                        })
+                        .collect();
+                    for sh in &b.short {
+                        v.push(("Ručne zadaná výstuž".into(), format!("NEVYHOVUJE – {sh}")));
+                    }
+                    v
+                })
+                .unwrap_or_default(),
+        }
+    };
+    let short_of = |id: ElementId| -> bool {
+        marks
+            .as_ref()
+            .is_ok_and(|all| all.iter().any(|b| b.id == id && !b.ok()))
+    };
     let mut items = vec![];
     for l in &t.lintels {
         let cast = model.get(l.id).and_then(|e| match &e.kind {
@@ -3120,12 +3172,13 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         match found {
             Some(Ok(c)) => {
                 let u = c.utilisation();
+                let ok = c.ok() && !short_of(l.id);
                 let mut v: Vec<(String, String)> = vec![
                     (
                         "Posudok".into(),
                         format!(
                             "{} – využitie {:.0} %",
-                            if c.ok() { "VYHOVUJE" } else { "NEVYHOVUJE" },
+                            if ok { "VYHOVUJE" } else { "NEVYHOVUJE" },
                             u * 100.0
                         ),
                     ),
@@ -3171,6 +3224,40 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 for n in &c.notes {
                     v.push(("Poznámka".into(), n.clone()));
                 }
+                // its sizes (George 2026-12-09: "treba posúdiť aj rozmery
+                // prekladov ... väčšinou sú so zateplením")
+                if let Some(t) = formwork_insulation(model, l.id) {
+                    v.insert(3, ("Zateplenie v debnení".into(), t));
+                }
+                let usual = creabim_core::masonry::CastLintel::usual(c.ln).depth;
+                match c.suggest_h {
+                    Some(h) if h.is_finite() => v.push((
+                        "Návrh rozmerov".into(),
+                        format!(
+                            "pri šírke {:.0} mm vyhovuje výška h = {:.0} mm (teraz {:.0} mm): zväčšiť výšku v Properties prekladu",
+                            c.b * 1000.0,
+                            h * 1000.0,
+                            c.h * 1000.0
+                        ),
+                    )),
+                    Some(_) => v.push((
+                        "Návrh rozmerov".into(),
+                        format!(
+                            "ani výška 1200 mm pri šírke {:.0} mm nevyhovuje: zmeniť šírku, rozpätie alebo konštrukciu",
+                            c.b * 1000.0
+                        ),
+                    )),
+                    None if c.h + 1e-9 < usual => v.push((
+                        "Rozmery".into(),
+                        format!(
+                            "výška {:.0} mm je pod predbežnou L/12 = {:.0} mm (VUT Brno, rozhodnutie 2026-11-25); posudok vyhovuje",
+                            c.h * 1000.0,
+                            usual * 1000.0
+                        ),
+                    )),
+                    None => {}
+                }
+                v.extend(marks_of(l.id));
                 items.push((l.name.clone(), v));
             }
             Some(Err(e)) => items.push((
@@ -3193,7 +3280,12 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             (
                 "Posudok".into(),
                 format!(
-                    "VYHOVUJE – obvodové viazanie, využitie {:.0} %",
+                    "{} – obvodové viazanie, využitie {:.0} %",
+                    if short_of(r.id) {
+                        "NEVYHOVUJE"
+                    } else {
+                        "VYHOVUJE"
+                    },
                     r.as_req / r.as_prov * 100.0
                 ),
             ),
@@ -3235,6 +3327,10 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         for n in &r.notes {
             v.push(("Poznámka".into(), n.clone()));
         }
+        if let Some(t) = formwork_insulation(model, r.id) {
+            v.insert(3, ("Zateplenie v debnení".into(), t));
+        }
+        v.extend(marks_of(r.id));
         items.push((r.name.clone(), v));
     }
     let mut waiting = rc.missing.clone();
@@ -3299,6 +3395,32 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         done: false,
     });
     out
+}
+
+/// The insulation laid into a cast lintel's or ring beam's formwork: the
+/// concrete is the wall's core less it (George 2026-11-25).
+fn formwork_insulation(model: &Model, id: ElementId) -> Option<String> {
+    let e = model.get(id)?;
+    let ElementKind::Beam(b) = &e.kind else {
+        return None;
+    };
+    let w = b.wrap.as_ref()?;
+    let name = w
+        .insulation
+        .and_then(|m| model.get(m))
+        .map_or("izolácia".to_string(), |m| m.name.clone());
+    let ext = creabim_core::wrap::exterior_side(model, e).unwrap_or(0);
+    let mut parts = vec![];
+    if w.sides[ext] > 1e-6 {
+        parts.push(format!("{:.0} mm zvonka", w.sides[ext] * 1000.0));
+    }
+    if b.lintel.is_some() && w.sides[2] > 1e-6 {
+        parts.push(format!("{:.0} mm zospodu", w.sides[2] * 1000.0));
+    }
+    if let Some(f) = &w.formwork {
+        parts.push(format!("debnenie VELOX {}", f.product().name));
+    }
+    (!parts.is_empty()).then(|| format!("{name} {}", parts.join(", ")))
 }
 
 #[cfg(test)]

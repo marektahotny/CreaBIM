@@ -297,6 +297,11 @@ impl Norm {
         self.fbd * self.eta1 * eta2 * self.fctd
     }
 
+    /// fbd (8.2) of a bar φ mm with η1 `eta1`, MPa.
+    pub fn bond(&self, phi: f64, eta1: f64) -> f64 {
+        self.fbd(phi) / self.eta1 * eta1
+    }
+
     /// φ*s and smax of tab. 7.2N / 7.3N at σs for the wk limit:
     /// interpolated, none past the table.
     fn crack_limits(&self, sigma: f64) -> (Option<f64>, Option<f64>) {
@@ -357,6 +362,9 @@ pub struct LintelCheck {
     /// Each check: its name, what it compares, the utilisation (≤ 1 ok).
     pub items: Vec<(String, String, f64)>,
     pub notes: Vec<String>,
+    /// When it fails: the least depth (by 50 mm, at the same width) at
+    /// which it holds, m; none found up to 1,2 m is `Some(NAN)`.
+    pub suggest_h: Option<f64>,
 }
 
 impl LintelCheck {
@@ -902,7 +910,29 @@ pub fn check_lintel(
         cnom: c_w,
         items,
         notes,
+        suggest_h: None,
     })
+}
+
+/// The least depth from `h` up, by 50 mm to 1,2 m, at which the lintel
+/// holds; NAN when none does.
+fn deeper(
+    n: &Norm,
+    tables: &[ParamTable],
+    s: &Settings,
+    row: &statics::LineRow,
+    b: f64,
+    h: f64,
+    bearing: f64,
+) -> f64 {
+    let mut d = ((h * 1000.0 / 50.0 + 1e-9).floor() + 1.0) * 0.05;
+    while d <= 1.2 + 1e-9 {
+        if check_lintel(n, tables, s, row, b, d, bearing).is_ok_and(|c| c.ok()) {
+            return (d * 1000.0).round() / 1000.0;
+        }
+        d += 0.05;
+    }
+    f64::NAN
 }
 
 /// Checks a ring beam as a peripheral tie: Ftie,per = li·q1 ≤ Q2, its
@@ -992,10 +1022,15 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         let Some(cast) = b.lintel.as_ref().and_then(|x| x.cast) else {
             continue;
         };
-        lintels.push((
-            l.id,
-            check_lintel(&norm, tables, s, l, b.width, b.depth, cast.bearing),
-        ));
+        let mut c = check_lintel(&norm, tables, s, l, b.width, b.depth, cast.bearing);
+        // a section that fails: the depth that holds (George 2026-12-09:
+        // "treba posúdiť aj rozmery prekladov")
+        if let Ok(c) = &mut c {
+            if !c.ok() {
+                c.suggest_h = Some(deeper(&norm, tables, s, l, b.width, b.depth, cast.bearing));
+            }
+        }
+        lintels.push((l.id, c));
     }
     let mut rings = vec![];
     for e in model
@@ -1091,6 +1126,7 @@ mod tests {
                     &["rho_l_max", "0,02"],
                     &["fbd_coef", "2,25"],
                     &["eta1_good", "1"],
+                    &["eta1_other", "0,7"],
                     &["eta2_limit", "32"],
                     &["lb_min_t", "0,3"],
                 ],
@@ -1119,7 +1155,19 @@ mod tests {
                     &["tie_q2", "70"],
                 ],
             ),
-            t(T_ANCHOR, &["key", "value"], &[&["alpha1_hook", "0,7"]]),
+            t(
+                T_ANCHOR,
+                &["key", "value"],
+                &[
+                    &["alpha1_hook", "0,7"],
+                    &["lap_alpha6_max", "1,5"],
+                    &["lap_l0_min_a", "0,3"],
+                    &["lap_l0_min_phi", "15"],
+                    &["lap_l0_min_mm", "200"],
+                    &["link_tail_bend", "10"],
+                    &["link_tail_bend_min", "70"],
+                ],
+            ),
             t(T_LD, &["key", "K"], &[&["simple", "1,0"]]),
             t(T_WMAX, &["key", "rc_qp"], &[&["X0_XC1", "0,4"]]),
             t(
@@ -1294,5 +1342,99 @@ mod tests {
             &TakeDown::default(),
         );
         assert!((c.f_tie - 40.0).abs() < 1e-9);
+    }
+
+    /// The bar marks of the hand-checked lintel: 2,0 m long, cover 25.
+    #[test]
+    fn a_lintels_bar_marks() {
+        use creabim_core::rebar::{Role, Shape};
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let r = crate::rcbars::RebarNorm::of(&tables).unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 10.0,
+            q: Some(3.0),
+            s: Some(0.0),
+        };
+        let c = check_lintel(
+            &n,
+            &tables,
+            &s,
+            &row(1.5, 0.3, rest, vec![]),
+            0.25,
+            0.3,
+            0.25,
+        )
+        .unwrap();
+        let bars = crate::rcbars::lintel_bars(&n, &r, &c, 2.0, false);
+        let bottom = bars.iter().find(|b| b.role == Role::Bottom).unwrap();
+        assert_eq!(bottom.length(), 1950.0);
+        assert_eq!((bottom.count, bottom.phi), c.bottom);
+        let st = bars.iter().find(|b| b.role == Role::Stirrups).unwrap();
+        // 200 × 250 outer + 2 × 80 = 1060 → 1100
+        assert!(
+            matches!(st.shape, Shape::Stirrup { width, height, .. } if width == 200.0 && height == 250.0)
+        );
+        assert_eq!(st.length(), 1100.0);
+        // R12 lapped, good bond: lb,rqd = 12/4 · 434,8/2,25 = 579,7; ×1,5
+        assert_eq!(r.lap(&n, 12.0, true), 870.0);
+        // merged with a ring beam: the top bars run on a lap each side
+        let bars = crate::rcbars::lintel_bars(&n, &r, &c, 2.0, true);
+        let top = bars.iter().find(|b| b.role == Role::Top).unwrap();
+        let lap = r.lap(&n, top.phi, false);
+        assert_eq!(
+            top.length(),
+            creabim_core::rebar::ceil50(1950.0 + 2.0 * lap)
+        );
+    }
+
+    #[test]
+    fn a_ring_beams_bar_marks() {
+        use creabim_core::rebar::Role;
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let r = crate::rcbars::RebarNorm::of(&tables).unwrap();
+        let ring = check_ring(
+            &n,
+            ElementId::new(),
+            "V1",
+            10.0,
+            0.25,
+            0.25,
+            &TakeDown::default(),
+        );
+        let bars = crate::rcbars::ring_bars(&n, &r, &ring, &Settings::default());
+        assert_eq!(bars.iter().map(|b| b.count).take(2).sum::<usize>(), 4);
+        // 10 m in one 12 m bar: no lap
+        assert!((bars[0].metres() - 20.0).abs() < 1e-9);
+        let st = bars.iter().find(|b| b.role == Role::Stirrups).unwrap();
+        // d = 250 − 25 − 8 − 4 = 213; 0,75·d = 160 → 150 mm
+        assert_eq!(st.spacing, Some(150.0));
+        assert_eq!(st.count, 67);
+    }
+
+    /// A lintel too shallow for its load: the depth that holds.
+    #[test]
+    fn a_failing_lintel_gets_a_depth() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 40.0,
+            q: Some(10.0),
+            s: Some(0.0),
+        };
+        let r = row(3.5, 0.25, rest, vec![]);
+        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.25, 0.25).unwrap();
+        assert!(!c.ok());
+        let h = deeper(&n, &tables, &s, &r, 0.25, 0.25, 0.25);
+        assert!(h > 0.25 && h <= 1.2, "{h}");
+        assert!(check_lintel(&n, &tables, &s, &r, 0.25, h, 0.25)
+            .unwrap()
+            .ok());
+        assert!(!check_lintel(&n, &tables, &s, &r, 0.25, h - 0.05, 0.25)
+            .unwrap()
+            .ok());
     }
 }
