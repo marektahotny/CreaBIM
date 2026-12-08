@@ -865,10 +865,14 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
             let ElementKind::Wall(w) = &e.kind else {
                 return Err("It is not a wall.".into());
             };
+            // from the end of its location line, where the grip is: a
+            // centreline point there would shift the end across by the
+            // line's offset and turn the wall (George 2026-12-08)
+            let (a, b) = creabim_core::walls::location_line(model, w);
             let (from, dir) = if end {
-                (w.end, w.direction())
+                (b, w.direction())
             } else {
-                (w.start, -w.direction())
+                (a, -w.direction())
             };
             let z = model.level(w.level).map_or(0.0, |l| l.elevation);
             let (orig, joined) = crate::handles::originals(model, d.owner, kind);
@@ -2136,6 +2140,52 @@ mod tests {
             panic!()
         };
         assert!((w.length() - (len + 0.5)).abs() < 1e-6, "{}", w.length());
+    }
+
+    #[test]
+    fn typing_the_length_of_a_wall_off_its_centreline_keeps_its_direction() {
+        // George 2026-12-08: a 650 mm wall drawn along its core's exterior
+        // face turned when its length was typed
+        let (mut doc, lid, _, wid) = setup();
+        let mut e = doc.model().get(wid).unwrap().clone();
+        let before = e.clone();
+        if let ElementKind::Wall(w) = &mut e.kind {
+            w.thickness = 0.65;
+            w.location = creabim_core::LocationLine::CoreExterior;
+        }
+        doc.commit(Transaction::new("thick").replace(before, e))
+            .unwrap();
+        let ElementKind::Wall(w0) = doc.model().get(wid).unwrap().kind.clone() else {
+            panic!()
+        };
+        let dims = find(
+            doc.model(),
+            lid,
+            wid,
+            DVec2::new(1e3, 1e3),
+            WallRef::CoreFace,
+            None,
+        );
+        let d = dims
+            .iter()
+            .find(|d| matches!(d.how, How::Length { .. }))
+            .expect("a wall's own length");
+        let (tx, _) = set(doc.model(), d, d.value + 0.3).unwrap();
+        doc.commit(tx).unwrap();
+        let ElementKind::Wall(w) = &doc.model().get(wid).unwrap().kind else {
+            panic!()
+        };
+        assert!(
+            (w.length() - (w0.length() + 0.3)).abs() < 1e-6,
+            "{}",
+            w.length()
+        );
+        assert!(
+            w.direction().distance(w0.direction()) < 1e-9,
+            "{:?} → {:?}",
+            w0.direction(),
+            w.direction()
+        );
     }
 
     #[test]
