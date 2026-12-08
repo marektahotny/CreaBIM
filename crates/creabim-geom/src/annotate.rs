@@ -57,26 +57,6 @@ fn host_wall(model: &Model, id: ElementId) -> Option<(&Wall, f64)> {
     }
 }
 
-/// A point `s` across wall `w` (left of start → end positive) put on the
-/// wall's face, core face, layer boundary or centreline when it lies
-/// within 3 mm of one: a dimension point clicked onto a face but kept a
-/// hair inside it (George 2026-12-08: 649 across a 650 mm wall, the point
-/// 0,67 mm in) measures from the face itself.
-fn onto_wall_line(model: &Model, w: &Wall, s: f64) -> f64 {
-    use creabim_core::walls::{boundary_offset, ref_offsets, WallRef};
-    const NEAR: f64 = 0.003;
-    let mut lines = ref_offsets(model, w, WallRef::Face);
-    lines.extend(ref_offsets(model, w, WallRef::CoreFace));
-    lines.push(0.0);
-    lines.extend((1..16).map_while(|k| boundary_offset(model, w, k)));
-    lines
-        .into_iter()
-        .map(|l| (l, (l - s).abs()))
-        .filter(|(_, d)| *d <= NEAR)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map_or(s, |(l, _)| l)
-}
-
 /// Where a dimension point sits in a view's drawing, if it can be drawn there.
 pub fn resolve(model: &Model, view: &View, p: &HostPoint) -> Option<DVec2> {
     let Some(host) = p.host else {
@@ -108,7 +88,7 @@ pub fn resolve(model: &Model, view: &View, p: &HostPoint) -> Option<DVec2> {
                 (_, true) => w.length() + p.local.x,
                 (_, false) => base + p.local.x,
             };
-            Some(on_wall(w, u, onto_wall_line(model, w, p.local.y)))
+            Some(on_wall(w, u, creabim_core::walls::across_of(model, w, p)))
         }
         // a plan's spot level on an element without its own axes (a roof,
         // the terrain, a stair) stays where it was put
@@ -238,6 +218,10 @@ fn unproject(model: &Model, view: &View, at: DVec2) -> Option<DVec3> {
     })
 }
 
+/// How far from a line of a wall a dimension point put on the wall may be
+/// and still be tied to it: what a click on a face can miss by.
+const TOUCH: f64 = 0.02;
+
 /// A dimension point attached to `host`, expressed in the host's frame so
 /// it follows the host. `at` is a drawing point in `view`.
 pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) -> HostPoint {
@@ -248,12 +232,15 @@ pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) ->
             from_end: false,
             body: None,
             step: None,
+            across: None,
         }),
         (ElementKind::Wall(_) | ElementKind::Opening(_), ViewKind::Plan { .. }) => {
             let (w, base) = host_wall(model, h)?;
             let d = w.direction();
             let u = (at - w.start).dot(d);
-            let s = onto_wall_line(model, w, (at - w.start).dot(d.perp()));
+            let s = (at - w.start).dot(d.perp());
+            // tied to the line of the wall it touched (George 2026-12-08)
+            let across = creabim_core::walls::line_at(model, w, s, TOUCH);
             // points nearer a wall's end are kept relative to the end, so
             // they follow it when the wall is lengthened; points nearer a
             // door's or window's far jamb, from that jamb
@@ -266,10 +253,14 @@ pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) ->
             };
             Some(HostPoint {
                 host: Some(h),
-                local: DVec2::new(if from_end { u - end } else { u - base }, s),
+                local: DVec2::new(
+                    if from_end { u - end } else { u - base },
+                    across.map_or(s, |l| creabim_core::walls::offset_of(model, w, l)),
+                ),
                 from_end,
                 body: None,
                 step: None,
+                across,
             })
         }
         (ElementKind::Level(_), _) => None,
@@ -283,6 +274,7 @@ pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) ->
                 from_end: false,
                 body: Some(frame.inverse().transform_point3(world)),
                 step: None,
+                across: None,
             })
         }
     });
@@ -323,6 +315,7 @@ fn stair_point(
         } else {
             i as u32
         }),
+        across: None,
     })
 }
 

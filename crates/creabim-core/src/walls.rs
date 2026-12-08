@@ -114,6 +114,57 @@ pub fn ref_offsets(model: &Model, wall: &Wall, r: WallRef) -> Vec<f64> {
     }
 }
 
+/// The lines of `wall` a dimension point can be tied to, each with where
+/// it lies across the wall from its centreline: the faces, the core's
+/// faces, the lines between layers and the centreline, faces first.
+pub fn dimension_lines(model: &Model, wall: &Wall) -> Vec<(LocationLine, f64)> {
+    let mut lines: Vec<LocationLine> = vec![
+        LocationLine::ExteriorFace,
+        LocationLine::InteriorFace,
+        LocationLine::CoreExterior,
+        LocationLine::CoreInterior,
+    ];
+    // between layers: the last boundary is the interior face, listed already
+    lines.extend(
+        (1..u8::MAX)
+            .take_while(|k| boundary_offset(model, wall, *k as usize + 1).is_some())
+            .map(LocationLine::Boundary),
+    );
+    lines.push(LocationLine::Centre);
+    lines
+        .into_iter()
+        .map(|l| (l, offset_of(model, wall, l)))
+        .collect()
+}
+
+/// The line of `wall` that a point `s` across it (left of start → end
+/// positive) lies on: the nearest within `near`.
+pub fn line_at(model: &Model, wall: &Wall, s: f64, near: f64) -> Option<LocationLine> {
+    dimension_lines(model, wall)
+        .into_iter()
+        .map(|(l, o)| (l, (o - s).abs()))
+        .filter(|(_, d)| *d <= near + 1e-12)
+        // the first of lines lying together (a face before its core face)
+        .fold(
+            None,
+            |best: Option<(LocationLine, f64)>, (l, d)| match best {
+                Some((_, b)) if b <= d + 1e-9 => best,
+                _ => Some((l, d)),
+            },
+        )
+        .map(|(l, _)| l)
+}
+
+/// Where a dimension point on `wall` (or on a door or window in it) lies
+/// across it: on the line it was tied to; a point from an older file
+/// without one is put on the line within 3 mm of it, else stays.
+pub fn across_of(model: &Model, wall: &Wall, p: &crate::HostPoint) -> f64 {
+    match p.across.or_else(|| line_at(model, wall, p.local.y, 0.003)) {
+        Some(l) => offset_of(model, wall, l),
+        None => p.local.y,
+    }
+}
+
 /// Where the line between layer `k - 1` and layer `k` (from the exterior)
 /// lies across `wall`, from its centreline; `None` past its layers or for
 /// a wall without them.

@@ -2396,6 +2396,7 @@ mod level_tests {
             from_end: false,
             body: None,
             step: None,
+            across: None,
         };
         let dim = Element::new(
             "Dimension",

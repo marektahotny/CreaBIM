@@ -621,6 +621,7 @@ fn a_typed_dimension_moves_what_its_end_is_on() {
                         from_end: false,
                         body: None,
                         step: None,
+                        across: None,
                     },
                 )?;
                 Some((e.id, p))
@@ -678,6 +679,7 @@ fn an_eq_chain_moves_the_point_between_to_the_middle() {
                         from_end: false,
                         body: None,
                         step: None,
+                        across: None,
                     },
                 )?;
                 Some((e.id, p))
@@ -1123,6 +1125,7 @@ fn spot_levels_in_plans_read_the_height_of_what_they_stand_on() {
         from_end: false,
         body: None,
         step: None,
+        across: None,
     };
     let spot = Dimension::spot(roof_plan, on_roof, HostPoint::free(at + DVec2::ONE), None);
     let spot = add(&mut doc, Element::new("Spot", ElementKind::Dimension(spot)));
@@ -1360,14 +1363,34 @@ fn a_dimension_point_a_hair_off_a_wall_face_measures_from_the_face() {
     d.b.local.y -= 0.0005;
     let s = stretches(m, &v, &d);
     assert!((s[0].2.distance(s[0].3) - 0.65).abs() < 1e-9, "{s:?}");
-    // 5 mm in stays where it is
-    let c = attach(m, &v, Some(id), DVec2::new(2.32, 2.0));
-    let d = Dimension::linear(
-        plan,
-        attach(m, &v, Some(id), DVec2::new(1.675, 2.0)),
-        c,
-        0.5,
-    );
+    // a click 15 mm off the face is tied to the face too
+    let c = attach(m, &v, Some(id), DVec2::new(2.31, 2.0));
+    assert!(c.across.is_some());
+    let a = attach(m, &v, Some(id), DVec2::new(1.675, 2.0));
+    let d = Dimension::linear(plan, a, c, 0.5);
     let s = stretches(m, &v, &d);
+    assert!((s[0].2.distance(s[0].3) - 0.65).abs() < 1e-9, "{s:?}");
+    // 40 mm in, on no line of the wall: where it was put
+    let c = attach(m, &v, Some(id), DVec2::new(2.285, 2.0));
+    assert!(c.across.is_none());
+    let d2 = Dimension::linear(plan, a, c, 0.5);
+    let s = stretches(m, &v, &d2);
+    assert!((s[0].2.distance(s[0].3) - 0.61).abs() < 1e-9, "{s:?}");
+    // an older file's point, tied to no line, 5 mm off: where it was put
+    let mut old = d.clone();
+    old.b.across = None;
+    old.b.local.y = d.b.local.y + 0.005;
+    let s = stretches(m, &v, &old);
     assert!((s[0].2.distance(s[0].3) - 0.645).abs() < 1e-9, "{s:?}");
+    // tied to the faces, it follows them when the wall is made thinner
+    let mut doc2 = Document::from_model(m.clone());
+    let before = doc2.model().get(id).unwrap().clone();
+    let mut after = before.clone();
+    if let ElementKind::Wall(w) = &mut after.kind {
+        w.thickness = 0.5;
+    }
+    doc2.commit(creabim_core::Transaction::new("thinner").replace(before, after))
+        .unwrap();
+    let s = stretches(doc2.model(), &v, &d);
+    assert!((s[0].2.distance(s[0].3) - 0.5).abs() < 1e-9, "{s:?}");
 }

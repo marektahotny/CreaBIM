@@ -2166,6 +2166,7 @@ fn annotate(b: &mut Builder, views: &Views) {
         from_end,
         body: None,
         step: None,
+        across: None,
     };
     let dim = |view: ElementId, a: HostPoint, bb: HostPoint, offset: f64| {
         Element::new(
@@ -2287,6 +2288,7 @@ fn annotate(b: &mut Builder, views: &Views) {
             from_end: false,
             body: None,
             step: None,
+            across: None,
         };
         for (a, ha, c, hc) in [
             ("Foundation", 0.0, "Ground Floor", 0.0),
