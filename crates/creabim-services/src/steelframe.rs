@@ -27,7 +27,7 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use crate::frame3d::{self, Case, Forces, LineLoad, Member, Node, Solution};
+use crate::frame3d::{self, Case, Forces, LineLoad, Member, Node, NodeLoad, Solution};
 use crate::statics::{self, value, T_COMBINATION, T_PSI};
 use crate::wind::{self, RoofWind};
 use creabim_core::fireparams::ParamTable;
@@ -529,7 +529,9 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
     for i in 0..n {
         for k in 0..2 {
             let p = if k == 0 { out.bars[i].a } else { out.bars[i].b };
-            let mut best: Option<(f64, usize, f64)> = None;
+            // every member it touches: a ring's corner lies on the other
+            // ring beam's end and on the post's axis at once
+            let mut near: Vec<(f64, usize, f64)> = vec![];
             for j in 0..n {
                 if j == i || rod(&out.bars[j]) {
                     continue;
@@ -539,10 +541,11 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
                 let q = bj.a + (bj.b - bj.a) * t;
                 let d = p.distance(q);
                 let tol = 0.5 * (size(&out.bars[i].section) + size(&bj.section)) + 0.03;
-                if d <= tol && best.is_none_or(|b| d < b.0) {
-                    best = Some((d, j, t));
+                if d <= tol {
+                    near.push((d, j, t));
                 }
             }
+            near.sort_by(|x, y| x.0.total_cmp(&y.0));
             // ends meeting ends (a column's head and a beam's end)
             for j in 0..n {
                 if j == i {
@@ -561,19 +564,25 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
                     }
                 }
             }
-            let Some((_, j, t)) = best else { continue };
-            let lj = out.bars[j].length();
-            let tol = 0.5 * (size(&out.bars[i].section) + size(&out.bars[j].section)) + 0.03;
-            if t * lj <= tol {
-                nodes.join(ends[j][0], ends[i][k]);
-            } else if (1.0 - t) * lj <= tol {
-                nodes.join(ends[j][1], ends[i][k]);
-            } else {
-                // on the axis: the member's end moves onto it
-                let q = out.bars[j].a + (out.bars[j].b - out.bars[j].a) * t;
-                let r = nodes.find(ends[i][k]);
-                nodes.p[r] = q;
-                pts[j].push((t, ends[i][k]));
+            let mut moved = false;
+            for (_, j, t) in near {
+                let lj = out.bars[j].length();
+                let tol = 0.5 * (size(&out.bars[i].section) + size(&out.bars[j].section)) + 0.03;
+                if t * lj <= tol {
+                    nodes.join(ends[j][0], ends[i][k]);
+                } else if (1.0 - t) * lj <= tol {
+                    nodes.join(ends[j][1], ends[i][k]);
+                } else {
+                    // on the axis: the member's end moves onto it (onto
+                    // the nearest only)
+                    if !moved {
+                        let q = out.bars[j].a + (out.bars[j].b - out.bars[j].a) * t;
+                        let r = nodes.find(ends[i][k]);
+                        nodes.p[r] = q;
+                        moved = true;
+                    }
+                    pts[j].push((t, ends[i][k]));
+                }
             }
         }
     }
@@ -611,6 +620,17 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
             let nd = nodes.add((pi + pj) / 2.0);
             pts[i].push((si, nd));
             pts[j].push((tj, nd));
+        }
+    }
+    // points that came to lie on one another (a rod's end and a crossing
+    // on the same post): one node, else a member of no length
+    let count = nodes.p.len();
+    for a in 0..count {
+        for b in a + 1..count {
+            let (ra, rb) = (nodes.find(a), nodes.find(b));
+            if ra != rb && nodes.p[ra].distance(nodes.p[rb]) < 1e-3 {
+                nodes.join(ra, rb);
+            }
         }
     }
     // the finite members
@@ -823,6 +843,24 @@ fn carriers(
                 .unwrap_or_default()
         }
     };
+    // a beam right under another in plan (a ring under the end rafter)
+    // carries nothing: the roof lies on the upper one
+    let mid_z = |b: &Bar| (b.a.z + b.b.z) / 2.0;
+    let under = |i: usize, j: usize| {
+        let (bi, bj) = (&bars[i], &bars[j]);
+        let (Some(di), Some(dj)) = (plan_dir(bi), plan_dir(bj)) else {
+            return false;
+        };
+        di.dot(dj).abs() > 0.99
+            && plan_dist(bi.a.truncate(), bj.a.truncate(), bj.b.truncate()).0 < 0.1
+            && plan_dist(bi.b.truncate(), bj.a.truncate(), bj.b.truncate()).0 < 0.1
+            && mid_z(bj) > mid_z(bi) + 0.05
+    };
+    let pick: Vec<usize> = pick
+        .iter()
+        .copied()
+        .filter(|&i| !pick.iter().any(|&j| j != i && under(i, j)))
+        .collect();
     for &i in &pick {
         bars[i].carries = true;
     }
@@ -1084,7 +1122,9 @@ fn loads(
     let n_wind = rw.as_ref().map_or(0, |w| w.names.len().min(wind::CASES));
     // the force on each finite member per case: [G2, S…, W…]
     let nc = 1 + n_snow + n_wind;
-    let mut acc = vec![vec![DVec3::ZERO; nm]; nc];
+    // a slot per finite member (its line load), then per node (the roof
+    // past a carrier's end: on that end's node)
+    let mut acc = vec![vec![DVec3::ZERO; nm + fe.nodes.len()]; nc];
     let (lo, hi) = area_poly.iter().fold(
         (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -1119,9 +1159,22 @@ fn loads(
                 continue;
             };
             let b = &out.bars[bi];
-            let along = t * b.length();
-            let k = b.at.iter().rposition(|a| *a <= along + 1e-9).unwrap_or(0);
-            let Some(&mi) = b.elems.get(k) else { continue };
+            let (Some(&first), Some(&last)) = (b.elems.first(), b.elems.last()) else {
+                continue;
+            };
+            // past the beam's end (an overhang): onto the end's node
+            let (pa, pb) = (b.a.truncate(), b.b.truncate());
+            let raw = (p - pa).dot(pb - pa) / (pb - pa).length_squared().max(1e-12);
+            let mi = if raw < 0.0 {
+                nm + fe.members[first].a
+            } else if raw > 1.0 {
+                nm + fe.members[last].b
+            } else {
+                let along = t * b.length();
+                let k = b.at.iter().rposition(|a| *a <= along + 1e-9).unwrap_or(0);
+                let Some(&mi) = b.elems.get(k) else { continue };
+                mi
+            };
             let f = face_at(&faces, p);
             let pitch = f.map_or(out.roof.pitch, |f| f.g.length().atan().to_degrees());
             let cos = pitch.to_radians().cos().max(0.05);
@@ -1154,7 +1207,7 @@ fn loads(
     out.roof.area = area;
     let to_case = |a: &[DVec3]| -> Case {
         Case {
-            lines: a
+            lines: a[..nm]
                 .iter()
                 .enumerate()
                 .filter(|(_, f)| f.length() > 0.0)
@@ -1163,7 +1216,16 @@ fn loads(
                     q: *f / fe.length(&fe.members[mi]).max(1e-9),
                 })
                 .collect(),
-            nodes: vec![],
+            nodes: a[nm..]
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.length() > 0.0)
+                .map(|(node, f)| NodeLoad {
+                    node,
+                    f: *f,
+                    m: DVec3::ZERO,
+                })
+                .collect(),
         }
     };
     let mk = |name: &str, mark: &str, kind: Kind, a: &[DVec3]| {
@@ -1664,13 +1726,110 @@ pub fn results(r: &SteelFrame, s: &Settings) -> ResultSet {
     set.with_settings(s)
 }
 
+/// A steel shelter to build: two rows of posts (front low, back high) at
+/// the bays' lines, rafters over each pair of posts from front to back,
+/// a perimeter ring, crossed rods and a mono-pitch roof over it all.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shelter {
+    pub bays: usize,
+    /// The bays' width along the rows, m.
+    pub spacing: f64,
+    /// Front row to back row (the rafters' span in plan), m.
+    pub depth: f64,
+    /// The rafters' axis over the back and the front row, m.
+    pub h_back: f64,
+    pub h_front: f64,
+    /// A level ring of perimeter beams at this height round all four
+    /// sides; none: beams along both rows at the posts' heads.
+    pub ring: Option<f64>,
+    /// Posts between the rows in each gable (x = 0, x = length): their
+    /// distance from the front row, m.
+    pub gable_posts: [Vec<f64>; 2],
+    /// Bays of the front and the back row (by index) with crossed rods.
+    pub row_rods: [Vec<usize>; 2],
+    /// Stretches of each gable with crossed rods, from the front, m.
+    pub gable_rods: [Vec<(f64, f64)>; 2],
+    /// The roof past the front and back rows (along the slope) and past
+    /// the gables, in plan, m.
+    pub overhang: [f64; 2],
+    pub overhang_gable: f64,
+    /// Roof over the rafters' axis at the eave line: half the rafter and
+    /// what lies between it and the roof's underside, m.
+    pub roof_above_axis: f64,
+}
+
 /// A shelter like the sample's (container shelter, Kostolanský
 /// 10/2023: posts K80/60/3, rafters K120/60/3 at the gables and between,
 /// perimeter beams K80/60/3, crossed rods R10): `bays` × `spacing` long,
 /// `depth` deep, the posts `h_back` and `h_front` high, a mono-pitch roof
-/// over it. The sample's own dimensions are not printed in the pages
-/// sent; these stand in for them.
+/// over it. Not the sample's own dimensions: see [`bosaniho_shelter`].
 pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_front: f64) -> Model {
+    shelter(&Shelter {
+        bays,
+        spacing,
+        depth,
+        h_back,
+        h_front,
+        ring: None,
+        gable_posts: [vec![], vec![]],
+        row_rods: [vec![0], vec![0, bays - 1]],
+        gable_rods: [vec![(0.0, depth)], vec![(0.0, depth)]],
+        overhang: [0.0, 0.0],
+        overhang_gable: 0.0,
+        roof_above_axis: 0.09,
+    })
+}
+
+/// The container shelter of the sample calculation (Kostolanský
+/// 10/2023) as drawn by George: Kontajnerové stojisko, Bošániho ulica
+/// 7-13, Bratislava, PD 11/2023, drawings A-3 (ground plan), A-4 (roof
+/// plan), A-5 (sections). Posts every 1 375 mm along the two long walls
+/// (5 500 mm), rafters spanning 4 160 mm between them at 6°, two more
+/// posts in each end wall (1 385 / 2 775 and 1 195 / 2 775 mm from the
+/// high wall), the ring at +2,190, rods (item 5) in the long walls'
+/// bay at the A-3 top and in the end walls' bay by the low wall, roof
+/// 4 960 × 5 700 mm (400 mm past both long walls, 100 mm past the end
+/// walls). The rafters' axis: roof top +2,874 at the high edge less the
+/// fall over 400 mm and the 146 mm of roof over the rafter's top (A-5,
+/// B-B), less half the rafter. Here the rows run along x (the long
+/// walls), the front row is the low wall.
+pub fn bosaniho_shelter() -> Model {
+    let tan = 6f64.to_radians().tan();
+    let depth = 4.16;
+    // the rafter's top under the roof's top: 146 mm (A-5, B-B)
+    let above = 0.146 + 0.06;
+    let h_back = 2.874 - 0.4 * tan - above;
+    let h_front = h_back - depth * tan;
+    // from the high wall (A-3) to from the low one
+    let from_front = |d: f64| depth - d;
+    shelter(&Shelter {
+        bays: 4,
+        spacing: 1.375,
+        depth,
+        h_back,
+        h_front,
+        ring: Some(2.19),
+        // A-3: the bottom wall's posts at 1 385 and 2 775 from the high
+        // wall, the top wall's at 1 195 and 2 775
+        gable_posts: [
+            vec![from_front(2.775), from_front(1.385)],
+            vec![from_front(2.775), from_front(1.195)],
+        ],
+        // item 5 (A-3, A-5): the long walls' last bay, the end walls'
+        // bay by the low wall (2 775 – 4 160 from the high one)
+        row_rods: [vec![3], vec![3]],
+        gable_rods: [
+            vec![(0.0, from_front(2.775))],
+            vec![(0.0, from_front(2.775))],
+        ],
+        overhang: [0.4, 0.4],
+        overhang_gable: 0.1,
+        roof_above_axis: above,
+    })
+}
+
+/// The shelter `s` as a model.
+pub fn shelter(s: &Shelter) -> Model {
     use creabim_core::framing::Framing;
     use creabim_core::members::{Profile, RoofShape};
     use creabim_core::{Beam, Column, Element, Level, Transaction};
@@ -1683,6 +1842,7 @@ pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_fron
     );
     let l = lv.id;
     let mut m = Model::from_elements([lv]).expect("a level");
+    let (bays, spacing, depth) = (s.bays, s.spacing, s.depth);
     let len = bays as f64 * spacing;
     let beam = |name: &str, role: Role, sec: &str, a: DVec3, b: DVec3| -> Element {
         let mut f = Framing::new(role);
@@ -1713,29 +1873,51 @@ pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_fron
     };
     let mut tx = Transaction::new("Vzorové stojisko");
     // the posts: back row (y = depth) high, front row (y = 0) low; their
-    // heads at the beams' axes
-    let zb = h_back;
-    let zf = h_front;
+    // heads at the rafters' axes
+    let (zb, zf) = (s.h_back, s.h_front);
+    let z_at = |y: f64| zf + (zb - zf) * y / depth;
     for i in 0..=bays {
         let x = i as f64 * spacing;
         tx = tx.insert(post("Stĺp zadný", x, depth, zb));
         tx = tx.insert(post("Stĺp predný", x, 0.0, zf));
     }
-    // perimeter beams along both long sides at the posts' heads
-    tx = tx.insert(beam(
-        "Väznica zadná",
-        Role::SteelBeam,
-        "RHS 80×60×3",
-        DVec3::new(0.0, depth, zb),
-        DVec3::new(len, depth, zb),
-    ));
-    tx = tx.insert(beam(
-        "Väznica predná",
-        Role::SteelBeam,
-        "RHS 80×60×3",
-        DVec3::new(0.0, 0.0, zf),
-        DVec3::new(len, 0.0, zf),
-    ));
+    for (k, ys) in s.gable_posts.iter().enumerate() {
+        let x = if k == 0 { 0.0 } else { len };
+        for &y in ys {
+            tx = tx.insert(post("Stĺp v štíte", x, y, z_at(y)));
+        }
+    }
+    // the perimeter beams: a level ring, or along both rows at the heads
+    match s.ring {
+        Some(z) => {
+            let c = [
+                DVec3::new(0.0, 0.0, z),
+                DVec3::new(len, 0.0, z),
+                DVec3::new(len, depth, z),
+                DVec3::new(0.0, depth, z),
+            ];
+            for i in 0..4 {
+                tx = tx.insert(beam(
+                    "Obvodový nosník",
+                    Role::SteelBeam,
+                    "RHS 80×60×3",
+                    c[i],
+                    c[(i + 1) % 4],
+                ));
+            }
+        }
+        None => {
+            for (name, y, z) in [("Väznica zadná", depth, zb), ("Väznica predná", 0.0, zf)] {
+                tx = tx.insert(beam(
+                    name,
+                    Role::SteelBeam,
+                    "RHS 80×60×3",
+                    DVec3::new(0.0, y, z),
+                    DVec3::new(len, y, z),
+                ));
+            }
+        }
+    }
     // rafters from front to back over each pair of posts
     for i in 0..=bays {
         let x = i as f64 * spacing;
@@ -1747,7 +1929,6 @@ pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_fron
             DVec3::new(x, depth, zb),
         ));
     }
-    // crossed rods in the back wall's end bays, in both gables
     let rod = |a: DVec3, b: DVec3| {
         let mut f = Framing::new(Role::BracingRod);
         f.section = "Ø 10".into();
@@ -1759,27 +1940,34 @@ pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_fron
         framing::apply(&mut e, f);
         e
     };
-    for (x0, x1) in [(0.0, spacing), (len - spacing, len)] {
-        tx = tx.insert(rod(DVec3::new(x0, depth, 0.0), DVec3::new(x1, depth, zb)));
-        tx = tx.insert(rod(DVec3::new(x1, depth, 0.0), DVec3::new(x0, depth, zb)));
+    // the rods reach the ring, else the heads
+    let top = |y: f64| s.ring.unwrap_or_else(|| z_at(y));
+    for (k, bays_with) in s.row_rods.iter().enumerate() {
+        let y = if k == 0 { 0.0 } else { depth };
+        for &b in bays_with {
+            let (x0, x1) = (b as f64 * spacing, (b + 1) as f64 * spacing);
+            tx = tx.insert(rod(DVec3::new(x0, y, 0.0), DVec3::new(x1, y, top(y))));
+            tx = tx.insert(rod(DVec3::new(x1, y, 0.0), DVec3::new(x0, y, top(y))));
+        }
     }
-    // and one bay of the front
-    tx = tx.insert(rod(DVec3::new(0.0, 0.0, 0.0), DVec3::new(spacing, 0.0, zf)));
-    tx = tx.insert(rod(DVec3::new(spacing, 0.0, 0.0), DVec3::new(0.0, 0.0, zf)));
-    for x in [0.0, len] {
-        tx = tx.insert(rod(DVec3::new(x, 0.0, 0.0), DVec3::new(x, depth, zb)));
-        tx = tx.insert(rod(DVec3::new(x, depth, 0.0), DVec3::new(x, 0.0, zf)));
+    for (k, spans) in s.gable_rods.iter().enumerate() {
+        let x = if k == 0 { 0.0 } else { len };
+        for &(y0, y1) in spans {
+            tx = tx.insert(rod(DVec3::new(x, y0, 0.0), DVec3::new(x, y1, top(y1))));
+            tx = tx.insert(rod(DVec3::new(x, y1, 0.0), DVec3::new(x, y0, top(y0))));
+        }
     }
-    // the roof: mono-pitch, rising to the back, its base at the front
-    // beams' top
-    let pitch = ((zb - zf) / depth).atan().to_degrees();
+    // the roof: mono-pitch, rising to the back, over the overhangs
+    let tan = (zb - zf) / depth;
+    let pitch = tan.atan().to_degrees();
+    let (of, ob, og) = (s.overhang[0], s.overhang[1], s.overhang_gable);
     let mut r = Roof::new(
         l,
         vec![
-            DVec2::new(0.0, 0.0),
-            DVec2::new(len, 0.0),
-            DVec2::new(len, depth),
-            DVec2::new(0.0, depth),
+            DVec2::new(-og, -of),
+            DVec2::new(len + og, -of),
+            DVec2::new(len + og, depth + ob),
+            DVec2::new(-og, depth + ob),
         ],
         RoofShape::Shed,
     );
@@ -1787,9 +1975,9 @@ pub fn sample_shelter(bays: usize, spacing: f64, depth: f64, h_back: f64, h_fron
     r.pitch = pitch;
     r.overhang = 0.0;
     r.thickness = 0.04;
-    r.base_offset = zf + 0.06 + 0.03;
+    r.base_offset = zf + s.roof_above_axis - of * tan;
     tx = tx.insert(Element::new("Strecha", ElementKind::Roof(r)));
-    tx.apply(&mut m).expect("the sample shelter");
+    tx.apply(&mut m).expect("the shelter");
     m
 }
 
@@ -1843,5 +2031,33 @@ mod tests {
         let want = q * span * span / 8.0;
         let my = r.env[raf].max[4].v;
         assert!((my - want).abs() / want < 0.15, "{my} {want}");
+    }
+
+    /// George's shelter (Bošániho, PD 11/2023) with the structural
+    /// engineer's loads (Kostolanský 10/2023, Nexis): 0,3 kN/m permanent
+    /// and 1,4 kN/m snow on the rafters at 1,375 m, combined without
+    /// wind (1,35·G + 1,5·S). Nexis: a middle rafter My 5,66 kNm, about
+    /// 17 mm down.
+    #[test]
+    fn the_bosaniho_shelter_matches_the_engineers_rafter() {
+        let m = bosaniho_shelter();
+        let s = Settings {
+            roof_g: Some(0.3 / 1.375),
+            snow: Some(1.4 / 1.375),
+            wind: false,
+            ..Default::default()
+        };
+        let r = calc(&m, &statics::Settings::default(), &s, &tables());
+        assert!(r.error.is_none(), "{:?}", r.error);
+        assert_eq!(r.supports.len(), 14);
+        // the rafters carry, not the ring under the end ones
+        assert_eq!(r.bars.iter().filter(|b| b.carries).count(), 5);
+        let raf = r
+            .bars
+            .iter()
+            .position(|b| b.carries && b.a.x > 2.7 && b.a.x < 2.8)
+            .unwrap();
+        let my = r.env[raf].max[4].v;
+        assert!((my - 5.66).abs() / 5.66 < 0.03, "{my}");
     }
 }

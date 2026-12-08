@@ -454,6 +454,8 @@ fn main() -> ExitCode {
         ["steel-frame", input, out, rest @ ..] => {
             let m = if *input == "sample" {
                 Ok(creabim_services::steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2))
+            } else if *input == "bosaniho" {
+                Ok(creabim_services::steelframe::bosaniho_shelter())
             } else {
                 load(input)
             };
@@ -1017,7 +1019,7 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
     use creabim_core::results;
     use creabim_services::{statics, steelframe};
     let mut app = vec![];
-    for p in rest.iter().filter(|p| !p.contains('=')) {
+    for p in rest.iter().filter(|p| !p.contains('=') && **p != "nowind") {
         if let Ok(t) = std::fs::read_to_string(p) {
             app.extend(creabim_core::fireparams::parse(&t));
         }
@@ -1045,9 +1047,11 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
             ("alt", v) => ss.altitude = num(v),
             ("g", v) => s.roof_g = num(v),
             ("s", v) => s.snow = num(v),
-            ("nowind", _) => s.wind = false,
             _ => {}
         }
+    }
+    if rest.contains(&"nowind") {
+        s.wind = false;
     }
     let r = steelframe::calc(m, &ss, &s, &tables);
     println!(

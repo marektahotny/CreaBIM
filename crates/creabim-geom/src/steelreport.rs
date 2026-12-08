@@ -536,7 +536,13 @@ mod tests {
     /// by ';') gives the private norm tables, CREABIM_STEEL_PDF keeps it.
     #[test]
     fn the_sample_shelter_prints() {
-        let m = steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        // CREABIM_STEEL_WHICH=bosaniho: George's shelter (PD 11/2023)
+        let bos = std::env::var("CREABIM_STEEL_WHICH").is_ok_and(|w| w == "bosaniho");
+        let m = if bos {
+            steelframe::bosaniho_shelter()
+        } else {
+            steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2)
+        };
         let mut tables: Vec<ParamTable> = std::env::var("CREABIM_STEEL_TSV")
             .ok()
             .map(|ps| {
@@ -555,11 +561,12 @@ mod tests {
             snow_zone: "2".into(),
             wind_zone: "2".into(),
             terrain: "III".into(),
-            altitude: Some(150.0),
+            altitude: Some(if bos { 204.0 } else { 150.0 }),
             ..Default::default()
         };
         let s = steelframe::Settings {
-            roof_g: Some(0.2),
+            // the engineer's 0,3 kN/m on the rafters at 1,375 m
+            roof_g: Some(if bos { 0.3 / 1.375 } else { 0.2 }),
             ..Default::default()
         };
         let r = steelframe::calc(&m, &ss, &s, &tables);
@@ -568,7 +575,12 @@ mod tests {
             font: face.map(std::sync::Arc::new),
             stretch: 1.0,
         };
-        let bytes = pdf_with(&r, &s, &tables, "Vzor – kontajnerové stojisko", setup);
+        let name = if bos {
+            "Kontajnerové stojisko, Bošániho ulica, Bratislava (PD 11/2023)"
+        } else {
+            "Vzor – kontajnerové stojisko"
+        };
+        let bytes = pdf_with(&r, &s, &tables, name, setup);
         assert!(bytes.starts_with(b"%PDF"));
         if let Ok(path) = std::env::var("CREABIM_STEEL_PDF") {
             std::fs::write(path, &bytes).unwrap();
