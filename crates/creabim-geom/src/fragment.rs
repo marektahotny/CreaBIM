@@ -1738,6 +1738,33 @@ pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ord
         }
         return (o, notes);
     }
+    let bi = inside_air(kind);
+    // Fragment's own bi radio, so that its V(fe.podiel_vnutorneho_vzduchu)
+    // is the bi the share below is taken with
+    o.insert(
+        "podiel_vnutorneho_vzduchu_ExaktNormat",
+        field("radio").with("value", Value::from("normativ")),
+    );
+    o.insert(
+        "podiel_vnutorneho_vzduchu_Normat",
+        field("radio").with("value", Value::from(fmt(bi))),
+    );
+    // units moving more air than the normative change: Fragment's exact
+    // n ("Intenzita výmeny vzduchu – Exaktne"), n = Q / (bi · V_b), the
+    // whole change through the exchangers (George 2026-12-08: the number
+    // of units must show in PEHA)
+    let n = if rec.flow > air + 1e-9 {
+        let n = rec.flow / (bi * volume);
+        o.insert(
+            "Intenzita_vymeny_vzduchu_ExaktNormat",
+            field("radio").with("value", Value::from("exaktne")),
+        );
+        o.insert("Intenzita_vymeny_vzduchu_Exaktne", number(n));
+        o.insert("Intenzita_vymeny_vzduchu", number(n));
+        Some(n)
+    } else {
+        None
+    };
     let r = (rec.flow / air).min(1.0);
     o.insert(
         "pomerRekuperacia_ExaktNormat",
@@ -1750,16 +1777,28 @@ pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ord
         Some(eta) => {
             o.insert("ucinnostRekuperacia", number(eta));
             let fmt = |v: f64| fmt(v).replace('.', ",");
-            notes.push(format!(
-                "Rekuperácia: {} m³/h z {} m³/h výmeny vzduchu (n {} · bi {} · Vb {} m³) → podiel r = {}, účinnosť η = {}.",
-                fmt(rec.flow),
-                fmt(air),
-                fmt(AIR_CHANGE),
-                fmt(inside_air(kind)),
-                fmt(volume),
-                fmt(r),
-                fmt(eta)
-            ));
+            notes.push(match n {
+                None => format!(
+                    "Rekuperácia: {} m³/h z {} m³/h výmeny vzduchu (n {} · bi {} · Vb {} m³) → podiel r = {}, účinnosť η = {}.",
+                    fmt(rec.flow),
+                    fmt(air),
+                    fmt(AIR_CHANGE),
+                    fmt(bi),
+                    fmt(volume),
+                    fmt(r),
+                    fmt(eta)
+                ),
+                Some(n) => format!(
+                    "Rekuperácia: {} m³/h je viac ako normatívna výmena {} m³/h (n {} · bi {} · Vb {} m³) → intenzita výmeny n = {} 1/h (Exaktne), podiel r = 1, účinnosť η = {}.",
+                    fmt(rec.flow),
+                    fmt(air),
+                    fmt(AIR_CHANGE),
+                    fmt(bi),
+                    fmt(volume),
+                    fmt(n),
+                    fmt(eta)
+                ),
+            });
         }
         None => notes.push(format!(
             "Rekuperácia: podiel r = {} zapísaný; účinnosť η jednotky nie je v katalógu – zadaj ju vo Fragmente.",
@@ -2350,6 +2389,43 @@ mod tests {
             "{text}"
         );
         assert!(notes[0].contains("r = 0,328"), "{notes:?}");
+        // normative n kept, Fragment's bi radio set to the bi used
+        assert!(!text.contains("Intenzita_vymeny_vzduchu"), "{text}");
+        assert!(
+            text.contains(r#""podiel_vnutorneho_vzduchu_Normat":{"type":"radio","value":"0.75"}"#),
+            "{text}"
+        );
+        // 10 units, 250 m³/h > 152,338 m³/h: exact n = 250 / (0,75 · 406,234)
+        let rec = recuperation::Recovery {
+            flow: 250.0,
+            efficiency: Some(0.72),
+            room_units: 10,
+            ..Default::default()
+        };
+        let (o, notes) = ventilation(406.234, 0, &rec);
+        let text = o.to_json();
+        let n: f64 = 250.0 / (0.75 * 406.234);
+        assert!((n - 0.8205).abs() < 1e-4);
+        assert!(
+            text.contains(
+                r#""Intenzita_vymeny_vzduchu_ExaktNormat":{"type":"radio","value":"exaktne"}"#
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                r#""Intenzita_vymeny_vzduchu_Exaktne":{"type":"number","value":"0.821"}"#
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#""pomerRekuperacia":{"type":"number","value":"1"}"#),
+            "{text}"
+        );
+        assert!(notes[0].contains("n = 0,821"), "{notes:?}");
+        // Fragment's H_v = n · 0,333 · bi · V · (i + r(1 − η)) = 0,333 · Q · (1 − η)
+        let hv = n * 0.333 * 0.75 * 406.234 * (1.0 - 0.72);
+        assert!((hv - 0.333 * 250.0 * 0.28).abs() < 1e-9);
         // no units: Fragment's own (natural ventilation, r 0) stays
         let (o, notes) = ventilation(406.234, 0, &recuperation::Recovery::default());
         assert_eq!(o.to_json(), "{}");
