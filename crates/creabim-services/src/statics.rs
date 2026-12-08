@@ -327,6 +327,7 @@ pub fn template() -> Vec<ParamTable> {
             &["key", "w_inst", "w_net_fin", "w_fin", "text"],
             &[
                 ("beam", "nosník na dvoch podperách: l / hodnota"),
+                ("roof_member", "prvky krovov – väznice, krokvy: l / hodnota"),
                 ("cantilever", "konzola: l / hodnota"),
             ],
         ),
