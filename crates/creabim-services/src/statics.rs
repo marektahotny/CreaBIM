@@ -732,6 +732,8 @@ pub fn build_up(model: &Model, id: ElementId) -> (f64, Vec<Part>) {
         ElementKind::Roof(r) => (r.material, r.thickness),
         ElementKind::Footing(f) => (f.material, f.thickness),
         ElementKind::Beam(b) => (b.material, b.depth),
+        // a ceiling (podhľad) with only its material and thickness
+        ElementKind::Ceiling(c) => (c.material, c.thickness),
         _ => (None, 0.0),
     };
     let mut parts = vec![];
@@ -913,6 +915,15 @@ pub struct TrussRow {
     /// Everything on it, kN by case (own weight, roof, ceiling, the jack
     /// trusses hung on it).
     pub total: Load,
+    /// What its permanent load Gk is made of, kN: the roof's build-up
+    /// (with the roofing and the battens), the ceilings hung under it
+    /// (podhľad with its insulation) and the trusses hung on it; its own
+    /// weight is [`TrussRow::own`].
+    pub g_roof: f64,
+    pub g_ceiling: f64,
+    pub g_hung: f64,
+    /// The ceilings it carries, by mark or name.
+    pub ceilings: Vec<String>,
     pub reactions: Vec<Reaction>,
     pub notes: Vec<String>,
 }
@@ -1417,6 +1428,10 @@ struct TrussIn {
     wind: Vec<(f64, [f64; wind::CASES])>,
     area: f64,
     hung: Load,
+    /// The roof's and the ceilings' permanent load on it, kN.
+    g_roof: f64,
+    g_ceiling: f64,
+    ceilings: Vec<String>,
 }
 
 /// The truss nearest `p` square to it, and how far along it: of roof
@@ -1615,6 +1630,9 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 wind: vec![],
                 area: 0.0,
                 hung: Load::ZERO,
+                g_roof: 0.0,
+                g_ceiling: 0.0,
+                ceilings: vec![],
             })
         })
         .collect();
@@ -1968,6 +1986,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     tr.wind.push((t, v));
                 }
                 tr.loads.push((t, per_m2.scaled(da)));
+                tr.g_roof += per_m2.g * da;
                 tr.area += da;
                 share(&mut row, tr.id, p, da);
                 claimed = true;
@@ -2008,7 +2027,14 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             };
             let (z0, _) = c.span(model);
             let (g, _) = build_up(model, e.id);
-            if g <= 0.0 || outline.len() < 3 {
+            if outline.len() < 3 {
+                continue;
+            }
+            if g <= 0.0 {
+                out.warnings.push(format!(
+                    "Podhľad {}: jeho materiály nemajú objemovú hmotnosť – do väzníkov nie je započítaný.",
+                    e.mark.clone().unwrap_or_else(|| e.name.clone())
+                ));
                 continue;
             }
             let (min, max) = outline.iter().fold(
@@ -2025,6 +2051,11 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                         continue;
                     }
                     if let Some((k, t)) = nearest_truss(&trusses, None, Some(z0), p) {
+                        let name = e.mark.clone().unwrap_or_else(|| e.name.clone());
+                        if !trusses[k].ceilings.contains(&name) {
+                            trusses[k].ceilings.push(name);
+                        }
+                        trusses[k].g_ceiling += g * da;
                         trusses[k].loads.push((
                             t,
                             Load {
@@ -2079,6 +2110,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             own: None,
             own_source: String::new(),
             total: Load::ZERO,
+            g_roof: tin.g_roof,
+            g_ceiling: tin.g_ceiling,
+            g_hung: tin.hung.g,
+            ceilings: tin.ceilings.clone(),
             reactions: vec![],
             notes: vec![],
         };
@@ -2110,6 +2145,28 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             },
         };
         row.own = own;
+        // what its permanent load is made of (George 2026-12-08: "či
+        // započítavame aj podhľad")
+        {
+            let mut gk = vec![];
+            if let Some(w) = own {
+                gk.push(format!("vl. tiaž {}", f2(w)));
+            }
+            gk.push(format!("strecha {}", f2(tin.g_roof)));
+            if tin.g_ceiling > 0.0 {
+                gk.push(format!(
+                    "podhľad s izoláciou {} ({})",
+                    f2(tin.g_ceiling),
+                    tin.ceilings.join(", ")
+                ));
+            } else {
+                gk.push("podhľad 0 (žiadny pod ním)".into());
+            }
+            if tin.hung.g.abs() > 1e-6 {
+                gk.push(format!("zavesené väzníky {}", f2(tin.hung.g)));
+            }
+            row.notes.insert(0, format!("Gk = {} kN", gk.join(" + ")));
+        }
         let mut loads: Vec<(f64, Load)> = tin.loads.clone();
         if let Some(w) = own {
             let n = (tin.len / 0.1).ceil().max(1.0) as usize;
@@ -3304,6 +3361,78 @@ mod tests {
         assert!(
             (wall_g - truss_r).abs() < 0.05 * roof_g + 1e-6,
             "{wall_g} {truss_r}"
+        );
+    }
+
+    #[test]
+    fn a_ceiling_hung_under_the_trusses_goes_into_their_reactions() {
+        use creabim_core::{Ceiling, Element, Hatch, Material, Transaction};
+        let m0 = with_trusses(v05_house(false));
+        let (t, st) = roof_tables();
+        let before = take_down(&m0, &st, &t);
+        // a plasterboard ceiling of only a material (no build-up), its
+        // top at the bottom chord, over the walls' inside (12 × 8,5 less
+        // the 0,15 of the walls' halves)
+        let mut m = m0.clone();
+        let mut mat = Material::new(Hatch::Diagonal, [0.8, 0.8, 0.8]);
+        mat.density = Some(933.0);
+        let me = Element::new("SDK", ElementKind::Material(mat));
+        let level = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Level(_)))
+            .unwrap()
+            .id;
+        let (x0, x1, y0, y1) = (0.15, 11.85, 0.15, 8.35);
+        let c = Ceiling {
+            level,
+            boundary: vec![
+                DVec2::new(x0, y0),
+                DVec2::new(x1, y0),
+                DVec2::new(x1, y1),
+                DVec2::new(x0, y1),
+            ],
+            room: None,
+            height: 2.8 - 0.015,
+            thickness: 0.015,
+            material: Some(me.id),
+            grid: 0.0,
+            assembly: None,
+            roof_space: None,
+        };
+        let mut ce = Element::new("Podhľad", ElementKind::Ceiling(c));
+        ce.mark = Some("S-1".into());
+        Transaction::new("t")
+            .insert(me)
+            .insert(ce)
+            .apply(&mut m)
+            .unwrap();
+        let after = take_down(&m, &st, &t);
+        let g = 0.015 * 933.0 * GRAVITY / 1000.0;
+        let want = g * (x1 - x0) * (y1 - y0);
+        let ceiling: f64 = after.trusses.iter().map(|r| r.g_ceiling).sum();
+        assert!((ceiling - want).abs() < 0.03 * want, "{ceiling} {want}");
+        let sum = |td: &TakeDown| -> f64 {
+            td.trusses
+                .iter()
+                .flat_map(|t| t.reactions.iter())
+                .map(|r| r.r.g)
+                .sum()
+        };
+        let more = sum(&after) - sum(&before);
+        assert!((more - ceiling).abs() < 1e-6, "{more} {ceiling}");
+        // each truss tells what its Gk is made of
+        let mid = after.trusses.iter().find(|r| r.g_ceiling > 0.0).unwrap();
+        assert!(
+            mid.notes[0].starts_with("Gk = vl. tiaž")
+                && mid.notes[0].contains("podhľad s izoláciou"),
+            "{:?}",
+            mid.notes
+        );
+        let parts = mid.own.unwrap() + mid.g_roof + mid.g_ceiling + mid.g_hung;
+        assert!(
+            (parts - mid.total.g).abs() < 1e-6,
+            "{parts} {}",
+            mid.total.g
         );
     }
 
