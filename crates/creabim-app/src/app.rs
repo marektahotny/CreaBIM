@@ -10906,7 +10906,11 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     ui.separator();
                     ui.label(egui::RichText::new(crate::i18n::t("Frame")).strong());
-                    if num(ui, "Frame width", &mut o.frame.width, 0.01, 0.5) {
+                    // a door's frame as it is drawn: the typed width sets
+                    // its jambs and the structural opening follows
+                    let mut fw = (creabim_core::joinery::frame_width(o) * 1e4).round() / 1e4;
+                    if num(ui, "Frame width", &mut fw, 0.01, 0.5) {
+                        creabim_core::joinery::set_frame_width(o, fw);
                         label = "Frame width"
                     }
                     if num(ui, "Frame depth", &mut o.frame.depth, 0.02, 1.0) {

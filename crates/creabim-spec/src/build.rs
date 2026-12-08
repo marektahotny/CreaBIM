@@ -947,6 +947,7 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
                 self_closing: d.self_closing,
                 smoke_tight: d.smoke_tight,
             }),
+            jamb: None,
         })
     });
     let opening = core::Opening {
