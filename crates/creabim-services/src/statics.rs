@@ -609,7 +609,8 @@ pub struct Settings {
     /// The ground's design bearing resistance from the geological survey,
     /// kPa (kN/m²); none until the survey gives it.
     pub ground_rd: Option<f64>,
-    /// The stirrups' diameter of RC lintels, mm (PORFIX: Ø6).
+    /// The stirrups' diameter of RC lintels, mm (George 2026-12-08: most
+    /// often Ø8).
     pub stirrup: f64,
     /// The concrete's largest aggregate dg, mm: the bars' clear spacing
     /// dg + k2 (8.2(2)).
@@ -633,7 +634,7 @@ impl Default for Settings {
             concrete_exposure: "XC1".into(),
             concrete: "C20/25".into(),
             ground_rd: None,
-            stirrup: 6.0,
+            stirrup: 8.0,
             aggregate: 16.0,
             step: 0.1,
         }

@@ -1221,11 +1221,11 @@ mod tests {
         let qd = 1.35 * g + 1.5 * 3.0;
         assert!((c.m_ed - qd * 1.75 * 1.75 / 8.0).abs() < 1e-6, "{}", c.m_ed);
         assert!((c.v_ed - qd * 1.75 / 2.0).abs() < 1e-6);
-        // d = 300 − (10 + 15 + 6) − φ/2: cnom to the stirrup 25 mm
+        // cnom to the stirrup 15 + 10 = 25 mm (S4, XC1, C20/25)
         assert!((c.cnom - 25.0).abs() < 1e-9);
         assert!(c.ok(), "{:#?}", c.items);
         assert!(c.as_prov >= c.as_req && c.as_prov >= c.as_min);
-        assert!(c.reinforcement().contains("strmene Ø6"));
+        assert!(c.reinforcement().contains("strmene Ø8"));
     }
 
     /// A tall wall over a short opening: only the triangle's masonry.
