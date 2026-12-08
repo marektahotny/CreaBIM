@@ -706,6 +706,23 @@ fn inputs(
                 None,
             );
             ui.end_row();
+            ui.label(t("Stirrups of RC lintels"));
+            egui::ComboBox::from_id_salt("statics.stirrup")
+                .selected_text(format!("Ø{:.0}", s.stirrup))
+                .show_ui(ui, |ui| {
+                    for d in [6.0, 8.0, 10.0] {
+                        ui.selectable_value(&mut s.stirrup, d, format!("Ø{d:.0}"));
+                    }
+                });
+            ui.end_row();
+            ui.label(t("Largest aggregate of the concrete dg"));
+            ui.add(
+                egui::DragValue::new(&mut s.aggregate)
+                    .range(4.0..=32.0)
+                    .speed(1.0)
+                    .suffix(" mm"),
+            );
+            ui.end_row();
             ui.label(t("Design bearing resistance of the ground Rd"));
             ui.horizontal(|ui| {
                 let mut own = s.ground_rd.is_some();
@@ -972,7 +989,39 @@ fn checks_page(
                 if c.items.is_empty() {
                     ui.weak(t("Nothing of it in the model."));
                 }
-                for (name, vals) in &c.items {
+                let warn = ui.visuals().warn_fg_color;
+                for (i, (name, vals)) in c.items.iter().enumerate() {
+                    if c.done {
+                        // a computed element: its verdict, open for the steps
+                        let verdict = vals
+                            .iter()
+                            .find(|v| v.0 == "Posudok")
+                            .map(|v| v.1.clone())
+                            .unwrap_or_default();
+                        let bad = verdict.starts_with("NEVYHOVUJE") || verdict.starts_with("nedá sa");
+                        let head = egui::RichText::new(format!("{name}: {verdict}"));
+                        let head = if bad { head.color(warn) } else { head.strong() };
+                        egui::CollapsingHeader::new(head)
+                            .id_salt(("rc", i))
+                            // for a shot: the element open (`CREABIM_SHOT_OPEN=<its name>`)
+                            .default_open(
+                                std::env::var("CREABIM_SHOT_OPEN").is_ok_and(|n| name.contains(&n)),
+                            )
+                            .show(ui, |ui| {
+                                egui::Grid::new(("rcg", i)).num_columns(2).striped(true).show(ui, |ui| {
+                                    for (k, v) in vals.iter().filter(|v| v.0 != "Posudok") {
+                                        ui.label(k);
+                                        if v.contains("NEVYHOVUJE") {
+                                            ui.colored_label(warn, v);
+                                        } else {
+                                            ui.label(v);
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                            });
+                        continue;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
                         for (k, v) in vals {
@@ -981,9 +1030,10 @@ fn checks_page(
                     });
                 }
                 ui.add_space(4.0);
-                ui.label(format!("{} {}", t("It will give:"), c.results.join(", ")));
-                let warn = ui.visuals().warn_fg_color;
-                if c.waiting.is_empty() {
+                if !c.results.is_empty() {
+                    ui.label(format!("{} {}", t("It will give:"), c.results.join(", ")));
+                }
+                if c.waiting.is_empty() && !c.done {
                     ui.colored_label(ui.visuals().text_color(), t("All its norm values are filled in; the calculation is to be programmed by the norm."));
                 }
                 for w in &c.waiting {

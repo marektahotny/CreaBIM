@@ -9736,6 +9736,8 @@
  "Each point of a slab or a roof goes to its nearest support (a load-bearing wall or a beam under it; a roof to the walls under its eaves): the 45° envelope of a rectangle. A wall's load goes to the wall or strip footing on its line under it. The values are characteristic; the design values come when γ and ψ are filled in.": "Každý bod stropu nebo střechy připadne nejbližší podpoře (nosné stěně nebo průvlaku pod ním; střecha stěnám pod okapy): u obdélníku roznos pod 45°. Zatížení stěny přejde do stěny nebo základového pasu pod ní v její ose. Hodnoty jsou charakteristické; návrhové přibudou po doplnění γ a ψ.",
  "Ed (kN/m)": "Ed (kN/m)",
  "Exposure class of concrete": "Stupeň vlivu prostředí betonu",
+ "Largest aggregate of the concrete dg": "Největší zrno kameniva betonu dg",
+ "Stirrups of RC lintels": "Třmínky ŽB překladů",
  "Fill in the norm values…": "Doplnit hodnoty z norem…",
  "Grid of the load areas": "Rastr zatěžovacích ploch",
  "Imposed load of a room": "Užitné zatížení místnosti",
