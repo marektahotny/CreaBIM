@@ -440,6 +440,7 @@ pub fn sample_house() -> Model {
         from_end,
         body: None,
         step: None,
+        across: None,
     };
     let (south, west) = (ground_walls[0], ground_walls[3]);
     let face = -0.15;
@@ -490,6 +491,7 @@ pub fn sample_house() -> Model {
             from_end: false,
             body: None,
             step: None,
+            across: None,
         };
         tx = tx
             .insert(dim(section, level(g, 0.0), level(f, 0.0), 0.0))

@@ -891,6 +891,7 @@ fn spot_point(model: &Model, view: &View, level: ElementId, p: DVec2) -> HostPoi
             from_end: false,
             body: None,
             step: None,
+            across: None,
         }
     }
 }

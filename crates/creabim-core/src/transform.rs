@@ -783,7 +783,7 @@ fn drawn_at(model: &Model, p: &crate::HostPoint) -> Option<DVec2> {
             } else {
                 p.local.x
             };
-            Some(w.start + d * u + d.perp() * p.local.y)
+            Some(w.start + d * u + d.perp() * crate::walls::across_of(model, w, p))
         }
         ElementKind::Opening(o) => match &model.get(o.host)?.kind {
             ElementKind::Wall(w) => {
@@ -793,7 +793,11 @@ fn drawn_at(model: &Model, p: &crate::HostPoint) -> Option<DVec2> {
                 } else {
                     o.offset
                 };
-                Some(w.start + d * (from + p.local.x) + d.perp() * p.local.y)
+                Some(
+                    w.start
+                        + d * (from + p.local.x)
+                        + d.perp() * crate::walls::across_of(model, w, p),
+                )
             }
             _ => None,
         },

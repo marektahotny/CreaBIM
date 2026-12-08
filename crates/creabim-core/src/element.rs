@@ -875,6 +875,14 @@ pub struct HostPoint {
     /// other); so the dimension follows the steps (George 2026-11-24).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<u32>,
+    /// On a wall (or a door or window in it) in a plan: the line of the
+    /// wall the point was put on, its face, core face, a layer boundary or
+    /// its centreline. Where it lies across the wall is read from that
+    /// line, never from `local.y`, so the dimension is tied to the very
+    /// line it touched and follows it when the wall gets thicker or is
+    /// flipped (George 2026-12-08: no millimetre slips).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across: Option<LocationLine>,
 }
 
 impl HostPoint {
@@ -885,6 +893,7 @@ impl HostPoint {
             from_end: false,
             body: None,
             step: None,
+            across: None,
         }
     }
 }
@@ -3775,6 +3784,7 @@ mod tests {
             from_end: false,
             body: Some(DVec3::new(1.0, -1.0, 3.0)),
             step: None,
+            across: None,
         };
         let text = serde_json::to_string(&on).unwrap();
         assert_eq!(serde_json::from_str::<HostPoint>(&text).unwrap(), on);

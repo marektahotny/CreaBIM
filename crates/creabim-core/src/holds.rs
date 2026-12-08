@@ -97,7 +97,7 @@ pub fn plan_point(model: &Model, p: &crate::HostPoint) -> Option<DVec2> {
                 p.local.x
             };
             let d = w.direction();
-            Some(w.start + d * u + d.perp() * p.local.y)
+            Some(w.start + d * u + d.perp() * crate::walls::across_of(model, w, p))
         }
         ElementKind::Column(c) => {
             let b = p.body?.truncate();
