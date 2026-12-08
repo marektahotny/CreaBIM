@@ -354,6 +354,7 @@ impl Tool {
             Tool::Dimension => "Click two points to measure, then click where the dimension line goes. Points snap to levels.",
             Tool::Guide => "Click two points for a guide on the section plane. It shows here, in 3D and in any section on the same plane.",
             Tool::Level => "Click where the new level line starts (it sets the height; it snaps to model points), then where it ends. Its floor plan is made with it.",
+            Tool::Beam => "Steel or timber member (Statika tab): click its start and its end on the columns and beams seen, e.g. a bracing rod from a post's foot to the ring beam's corner. Its depth is taken from the member clicked.",
             Tool::Sketch => "Click the corners of a sketch on the section plane. Click the first corner to close it, Enter or right-click to leave it open. L, A and C draw lines, arcs and circles. Then E extrudes it.",
             t => t.hint(),
         }
@@ -465,6 +466,10 @@ pub struct PlanState {
     pub tool: Tool,
     /// First click of a two-click tool (wall start, slab corner).
     pub pending: Option<DVec2>,
+    /// A member drawn in a section or elevation: how deep behind the
+    /// section plane its first point lies (on the member clicked).
+    pub pending_depth: Option<f64>,
+    pub pending_depth_sure: bool,
     pub wall_thickness: f64,
     /// The line new walls are drawn along, and which side their exterior
     /// is on (the right of the direction drawn, or flipped its left).
@@ -797,6 +802,8 @@ impl Default for PlanState {
             hint: None,
             tool: Tool::Select,
             pending: None,
+            pending_depth: None,
+            pending_depth_sure: false,
             wall_thickness: 0.2,
             wall_location: Default::default(),
             wall_flip: false,
@@ -3848,6 +3855,13 @@ fn show_pane(
         if matches!(tool, Tool::Section | Tool::Elevation) {
             preview_cross_section(&painter, &xf, a, b, accent);
         }
+        // a member up a wall seen (a bracing rod): its axis
+        if tool == Tool::Beam && state.members.framing.is_some() {
+            painter.line_segment(
+                [xf.to_screen(a), xf.to_screen(b)],
+                Stroke::new(2.0, crate::theme::interaction()),
+            );
+        }
     }
 
     // Fill room: what a click would fill, or where the walls are open
@@ -5585,6 +5599,17 @@ fn section_tool(
             }
             Some(_) => Ok(()),
         },
+        // a steel or timber member (a bracing rod up a wall) from one
+        // point of the frame seen to another (George 2026-12-08)
+        Tool::Beam => match state.members.framing.clone() {
+            Some(f) => framing_in_section(doc, start, end, &f, p, picked, state, selection),
+            None => {
+                state.status = Some(
+                    "In a section or elevation only steel and timber members are drawn (Statika tab).".into(),
+                );
+                Ok(())
+            }
+        },
         Tool::Section | Tool::Elevation => match state.pending.take() {
             None => {
                 state.pending = Some(p);
@@ -5682,6 +5707,161 @@ fn structural_view(
         Some(ElementKind::View(v)) => Some(creabim_core::viewmodes::Purpose::of(v)),
         _ => None,
     }
+}
+
+/// How deep behind the section plane (`start` → `end`, looking to its
+/// left side's perpendicular) the member `id` lies where the drawing's
+/// x is `x`: a column at its centre, a beam at its axis there.
+fn member_depth(
+    model: &creabim_core::Model,
+    id: ElementId,
+    start: DVec2,
+    end: DVec2,
+    x: f64,
+) -> Option<(f64, bool)> {
+    let dir = (end - start).normalize_or_zero();
+    let look = dir.perp();
+    let depth = |p: DVec2| (p - start).dot(look);
+    match &model.get(id)?.kind {
+        ElementKind::Column(c) => Some((depth(c.position), true)),
+        ElementKind::Beam(b) => {
+            let (ua, ub) = ((b.start - start).dot(dir), (b.end - start).dot(dir));
+            // seen end-on: its near end, unsure
+            if (ub - ua).abs() < 0.2 * b.length().max(1e-6) {
+                return Some((depth(b.start).min(depth(b.end)), false));
+            }
+            let t = ((x - ua) / (ub - ua)).clamp(0.0, 1.0);
+            Some((depth(b.start + (b.end - b.start) * t), true))
+        }
+        _ => None,
+    }
+}
+
+/// The frame's node nearest `q` as the view sees it: the ends of the
+/// members' axes and where two axes cross, about as deep as `q`; `q`
+/// itself when none is within 0,2 m. A rod drawn to a post's foot or a
+/// ring beam's corner so meets the axes exactly.
+fn frame_node(model: &creabim_core::Model, start: DVec2, end: DVec2, q: DVec3) -> DVec3 {
+    let dir = (end - start).normalize_or_zero();
+    let look = dir.perp();
+    let axes: Vec<(DVec3, DVec3)> = model
+        .iter()
+        .filter(|e| creabim_core::framing::of(e).is_some())
+        .filter_map(|e| creabim_core::framing::axis(model, e))
+        .collect();
+    let mut nodes: Vec<DVec3> = axes.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    for (i, (a, b)) in axes.iter().enumerate() {
+        for (c, d) in &axes[i + 1..] {
+            // the closest points of the two axes
+            let (u, v) = (*b - *a, *d - *c);
+            let w = *a - *c;
+            let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+            let den = uu * vv - uv * uv;
+            if den < 1e-12 {
+                continue;
+            }
+            let s = ((uv * v.dot(w) - vv * u.dot(w)) / den).clamp(0.0, 1.0);
+            let t = ((uu * v.dot(w) - uv * u.dot(w)) / den).clamp(0.0, 1.0);
+            let (p1, p2) = (*a + u * s, *c + v * t);
+            if p1.distance(p2) < 0.02 {
+                nodes.push((p1 + p2) / 2.0);
+            }
+        }
+    }
+    let seen = |p: DVec3| DVec2::new((p.truncate() - start).dot(dir), p.z);
+    let depth = |p: DVec3| (p.truncate() - start).dot(look);
+    nodes
+        .into_iter()
+        .filter(|n| (depth(*n) - depth(q)).abs() < 0.25)
+        .map(|n| (seen(n).distance(seen(q)), n))
+        .filter(|(d, _)| *d < 0.2)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(q, |(_, n)| n)
+}
+
+/// A framing member drawn in a section or elevation: two clicks on the
+/// members seen (a post's foot, a ring beam's corner…). The depth comes
+/// from the member clicked; the second point keeps the first one's
+/// depth when it hits nothing, and the other way round.
+#[allow(clippy::too_many_arguments)]
+fn framing_in_section(
+    doc: &mut Document,
+    start: DVec2,
+    end: DVec2,
+    f: &creabim_core::framing::Framing,
+    p: DVec2,
+    picked: Option<ElementId>,
+    state: &mut PlanState,
+    selection: &mut Selection,
+) -> Result<(), creabim_core::ModelError> {
+    let depth = picked.and_then(|id| member_depth(doc.model(), id, start, end, p.x));
+    let Some(a) = state.pending.take() else {
+        state.pending = Some(p);
+        state.pending_depth_sure = depth.is_some_and(|d| d.1);
+        state.pending_depth = depth.map(|d| d.0);
+        state.status = Some(match depth {
+            Some(_) => "Click the member's other end.".into(),
+            None => "Click the other end on a column or beam: its depth is taken from it.".into(),
+        });
+        return Ok(());
+    };
+    let first = state
+        .pending_depth
+        .take()
+        .map(|d| (d, state.pending_depth_sure));
+    if a.distance(p) < 0.05 {
+        return Ok(());
+    }
+    // a sure depth (a column, a beam seen along) wins over an end-on
+    // beam's near end
+    let sure = |d: Option<(f64, bool)>| d.filter(|d| d.1).map(|d| d.0);
+    let any = |d: Option<(f64, bool)>| d.map(|d| d.0);
+    let d0 = sure(first).or(sure(depth)).or(any(first)).or(any(depth));
+    let d1 = sure(depth).or(sure(first)).or(any(depth)).or(any(first));
+    let (Some(d0), Some(d1)) = (d0, d1) else {
+        state.status = Some(
+            "Click on a column or beam seen in the view: the member's depth is taken from it."
+                .into(),
+        );
+        return Ok(());
+    };
+    let dir = (end - start).normalize_or_zero();
+    let look = dir.perp();
+    let at = |q: DVec2, d: f64| (start + dir * q.x + look * d).extend(q.y);
+    let (pa, pb) = (
+        frame_node(doc.model(), start, end, at(a, d0)),
+        frame_node(doc.model(), start, end, at(p, d1)),
+    );
+    let Some((level, _)) = crate::sketch::level_below(doc, pa.z.min(pb.z)) else {
+        return Ok(());
+    };
+    let mut b = creabim_core::Beam::new(level, pa.truncate(), pb.truncate());
+    crate::app::framingui::make_beam(&mut b, f, 0.0);
+    if pa.truncate().distance(pb.truncate()) < 1e-3 {
+        state.status = Some("A member straight up is drawn as a column.".into());
+        return Ok(());
+    }
+    // the axis through both points: its top line half a section above
+    // them, square to it
+    b.rise = [0.0, pb.z - pa.z];
+    b.up = crate::app::framingui::up_of(&b);
+    let lift = b.up.unwrap_or(DVec3::Z) * (b.depth / 2.0);
+    let (ta, tb) = (pa + lift, pb + lift);
+    b.start = ta.truncate();
+    b.end = tb.truncate();
+    b.top_offset = 0.0;
+    let top = b.top(doc.model());
+    b.top_offset = top - ta.z;
+    b.rise = [0.0, tb.z - ta.z];
+    let name = crate::app::framingui::name_of(f);
+    let e = state.typed(doc.model(), Element::new(name, ElementKind::Beam(b)));
+    state.status = Some("Member added. Click its next start, or Esc.".into());
+    crate::memberstool::add_tagged(
+        doc,
+        selection,
+        e,
+        Transaction::new("Draw member in section"),
+    )
 }
 
 /// Add a section or elevation view along `a` → `b`, named in sequence;
@@ -11713,6 +11893,84 @@ mod tests {
             hit_test(&items, DVec2::new(2.0, 0.0), 0.05, 0.05),
             Some(footing)
         );
+    }
+
+    #[test]
+    fn a_bracing_rod_is_drawn_in_an_elevation_on_the_posts_seen() {
+        use creabim_core::framing::{self, Framing, Role};
+        let m = creabim_services::steelframe::bosaniho_shelter();
+        let mut doc = Document::from_model(m);
+        let find = |doc: &Document, role: Role, at: DVec2, z: Option<f64>| {
+            doc.model()
+                .iter()
+                .find(|e| {
+                    framing::of(e).is_some_and(|f| f.role == role)
+                        && framing::axis(doc.model(), e).is_some_and(|(a, b)| {
+                            let mid = (a + b) / 2.0;
+                            match z {
+                                None => a.truncate().distance(at) < 0.01,
+                                Some(z) => {
+                                    mid.truncate().distance(at) < 0.8 && (mid.z - z).abs() < 0.1
+                                }
+                            }
+                        })
+                })
+                .map(|e| e.id)
+                .unwrap()
+        };
+        // the front wall (y = 0) seen from the front, looking to +y
+        let (start, end) = (DVec2::new(-1.0, -2.0), DVec2::new(7.0, -2.0));
+        let post = find(&doc, Role::SteelColumn, DVec2::new(1.375, 0.0), None);
+        let ring = find(&doc, Role::SteelBeam, DVec2::new(2.75, 0.0), Some(2.15));
+        let mut state = PlanState::default();
+        let mut rod = Framing::new(Role::BracingRod);
+        rod.section = "Ø 10".into();
+        state.members.framing = Some(rod);
+        let mut sel = Selection::default();
+        let before = doc.model().iter().count();
+        // the post's foot, then the ring beam over the next post
+        let (a, b) = (DVec2::new(2.375, 0.0), DVec2::new(3.75, 2.19));
+        section_tool(
+            &mut doc,
+            start,
+            end,
+            Tool::Beam,
+            a,
+            Some(post),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        section_tool(
+            &mut doc,
+            start,
+            end,
+            Tool::Beam,
+            b,
+            Some(ring),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        assert!(doc.model().iter().count() > before, "{:?}", state.status);
+        let e = doc
+            .model()
+            .iter()
+            .filter(|e| framing::of(e).is_some_and(|f| f.role == Role::BracingRod))
+            .find(|e| {
+                framing::axis(doc.model(), e).is_some_and(|(p, q)| {
+                    // on the frame's nodes (the post's head 1 mm under the ring)
+                    p.distance(DVec3::new(1.375, 0.0, 0.0)) < 2e-3
+                        && q.distance(DVec3::new(2.75, 0.0, 2.19)) < 2e-3
+                })
+            });
+        let all: Vec<_> = doc
+            .model()
+            .iter()
+            .filter(|e| framing::of(e).is_some_and(|f| f.role == Role::BracingRod))
+            .filter_map(|e| framing::axis(doc.model(), e))
+            .collect();
+        assert!(e.is_some(), "{all:?}");
     }
 
     #[test]

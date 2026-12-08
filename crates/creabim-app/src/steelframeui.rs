@@ -859,6 +859,20 @@ mod tests {
         creabim_core::results::write(&m, steelframe::results(&r, &s), "2026-12-07")
             .apply(&mut m)
             .unwrap();
+        if bos {
+            // the front seen, for drawing rods in it
+            let v = creabim_core::View::section(
+                glam::DVec2::new(-1.0, -1.0),
+                glam::DVec2::new(6.5, -1.0),
+                30.0,
+                false,
+            );
+            let e = creabim_core::Element::new("Pohľad predný", creabim_core::ElementKind::View(v));
+            creabim_core::Transaction::new("view")
+                .insert(e)
+                .apply(&mut m)
+                .unwrap();
+        }
         let doc = creabim_core::Document::from_model(m);
         creabim_store::save(&out, &doc).unwrap();
     }
