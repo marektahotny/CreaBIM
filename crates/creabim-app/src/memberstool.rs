@@ -383,7 +383,7 @@ pub fn outline_element(
 
 /// A roof timber or steel member `e` added with `tx`, tagged at once in
 /// the plans of its level: its mark and underside.
-fn add_tagged(
+pub(crate) fn add_tagged(
     doc: &mut Document,
     selection: &mut Selection,
     e: Element,

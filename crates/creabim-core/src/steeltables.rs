@@ -531,8 +531,12 @@ const FERONA: &[Row] = &[
     ("RHS 60×40×3", Shape::Hollow, 4.383, [60.0, 40.0, 3.0, 3.0, 0.0], 5.41, [25.38, 8.46], Some(10.53), [13.45, 6.73], Some(7.95)), // detail/28154
     ("RHS 80×40×3", Shape::Hollow, 5.343, [80.0, 40.0, 3.0, 3.0, 0.0], 6.61, [52.25, 13.06], Some(16.54), [17.57, 8.78], Some(10.17)), // detail/32225
     ("RHS 80×50×3", Shape::Hollow, 5.495, [80.0, 50.0, 3.0, 3.0, 0.0], 7.21, [61.15, 15.29], Some(18.85), [29.44, 11.77], Some(13.62)), // detail/32431
+    // Ferona prints 6,313 kg/m, yet its own minimum order 6 m = 36,771 kg
+    // and A·ρ give 6,13 (the steel shelter sample's Nexis list too, 6,131)
+    ("RHS 80×60×3", Shape::Hollow, 6.313, [80.0, 60.0, 3.0, 3.0, 0.0], 7.81, [70.05, 17.51], Some(21.16), [44.91, 14.97], Some(17.38)), // detail/34125
     ("RHS 100×50×4", Shape::Hollow, 8.336, [100.0, 50.0, 4.0, 4.0, 0.0], 10.948, [134.138, 26.83], Some(34.1), [44.949, 17.98], Some(20.93)), // detail/44141
     ("RHS 100×60×4", Shape::Hollow, 9.49, [100.0, 60.0, 4.0, 4.0, 0.0], 11.75, [152.58, 30.52], Some(37.94), [68.68, 22.89], Some(26.6)), // detail/32974
+    ("RHS 120×60×3", Shape::Hollow, 7.772, [120.0, 60.0, 3.0, 3.0, 0.0], 10.20, [189.12, 31.52], Some(39.18), [64.40, 21.47], Some(24.21)), // detail/28632
     ("RHS 120×60×4", Shape::Hollow, 10.187, [120.0, 60.0, 4.0, 4.0, 0.0], 13.35, [240.74, 40.12], Some(50.49), [81.25, 27.08], Some(31.08)), // detail/32931
     ("RHS 120×80×4", Shape::Hollow, 11.355, [120.0, 80.0, 4.0, 4.0, 0.0], 14.95, [294.59, 49.1], Some(59.77), [157.29, 39.32], Some(45.23)), // detail/40418
     ("RHS 140×80×3", Shape::Hollow, 9.603, [140.0, 80.0, 3.0, 3.0, 0.0], 12.61, [334.4, 47.77], Some(58.2), [141.26, 35.31], Some(39.64)), // detail/34662
@@ -545,6 +549,22 @@ const FERONA: &[Row] = &[
     ("L 60×60×6", Shape::L, 5.42, [60.0, 60.0, 6.0, 6.0, 8.0], 6.91, [22.8, 5.29], None, [22.8, 5.29], None), // detail/31939
     ("L 80×80×8", Shape::L, 9.63, [80.0, 80.0, 8.0, 8.0, 10.0], 12.3, [72.2, 12.6], None, [72.2, 12.6], None), // detail/32991
 ];
+
+/// The torsion constant It, cm⁴, where Ferona prints it ("Polární moment
+/// It", read 7. 12. 2026 for the steel shelter calc).
+const FERONA_IT: &[(&str, f64)] = &[
+    ("RHS 80×60×3", 88.35),   // detail/34125
+    ("RHS 120×60×3", 156.34), // detail/28632
+    ("RHS 120×60×4", 201.12), // detail/32931
+];
+
+/// A section's torsion constant It, m⁴, as its maker prints it.
+pub fn torsion_constant(name: &str) -> Option<f64> {
+    FERONA_IT
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v * 1e-8)
+}
 
 static LIBRARY: crate::libtable::LibTable<SectionData> = crate::libtable::LibTable::new();
 
@@ -605,7 +625,7 @@ mod tests {
         assert_eq!(s.mass, Some(30.4));
         assert!((s.h - 0.152).abs() < 1e-12 && (s.b - 0.16).abs() < 1e-12);
         assert!((s.iy - 1673e-8).abs() < 1e-14);
-        assert_eq!(rolled().len(), 45 + 22);
+        assert_eq!(rolled().len(), 45 + 24);
         // the carport's report: K80/50/3, Ferona 5,495 kg/m
         let r = rolled()
             .into_iter()

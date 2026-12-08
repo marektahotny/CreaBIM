@@ -90,6 +90,8 @@ CUSTOM={
  # the timber roof check: a frame (rafters, collar, post) and a tick
  "roof-check": '<path d="M2 15 12 6l10 9" /><path d="M5.5 12h13M12 6v6" /><circle cx="18" cy="18" r="5" /><path d="m15.7 18 1.6 1.6 3-3.2" />',
  "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
+ # the steel frame computed in space: posts, beams, crossed rods (George 2026-12-07)
+ "steel-frame-3d": '<path d="M3 22V9h13v13" /><path d="M3 9l5-5h13v13l-5 5" /><path d="M3 9l13 13M16 9 3 22" stroke-dasharray="2 1.5" /><path d="M1 22h4M14 22h4" />',
  # a prefabricated roof truss (George 2026-12-06)
  "roof-truss": '<path d="M1.5 18h21" /><path d="M1.5 18 12 5.5 22.5 18" /><path d="M6.5 18l2.5-6 3 6 3-6 2.5 6" />',
  "snap-endpoint": '<rect x="6" y="6" width="12" height="12" />',

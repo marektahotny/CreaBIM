@@ -1,0 +1,929 @@
+//! The protocol of the steel frame's space calculation (Statika › Oceľová
+//! konštrukcia, George 2026-12-07) as a PDF, in the order of his sample
+//! (container shelter, Kostolanský 10/2023, Nexis): static scheme,
+//! material list, load cases, combinations, the members' forces and
+//! deflections, and each foot's forces on its foundation, the input of
+//! the anchors' design (Hilti PROFIS). No member or anchor check: what
+//! it waits for is said at the end.
+
+use crate::paper::Anchor;
+use crate::roofreport::{num, opt, Doc, LEFT, RIGHT};
+use creabim_core::fireparams::ParamTable;
+use creabim_core::framing::Role;
+use creabim_services::steelframe::{self, Kind, Quantity, Settings, SteelFrame, FORCES};
+use glam::{DVec2, DVec3};
+
+/// A cabinet view of the model: x to the right, y back at 30°, z up.
+pub fn project(p: DVec3) -> DVec2 {
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    DVec2::new(p.x + 0.5 * p.y * c, p.z + 0.5 * p.y * s)
+}
+
+fn scheme(d: &mut Doc, r: &SteelFrame, h: f64) {
+    let pts: Vec<DVec2> = r.fe.nodes.iter().map(|n| project(n.p)).collect();
+    if pts.is_empty() {
+        return;
+    }
+    let (lo, hi) = pts.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let span = (hi - lo).max(DVec2::splat(0.5));
+    let w = RIGHT - LEFT - 10.0;
+    let k = (w / span.x).min((h - 8.0) / span.y);
+    d.need(h);
+    let top = d.y;
+    let origin = DVec2::new(LEFT + 5.0 + (w - span.x * k) / 2.0, top - h + 6.0);
+    let at = |p: DVec2| origin + (p - lo) * k;
+    for (mi, m) in r.fe.members.iter().enumerate() {
+        let (a, b) = (at(pts[m.a]), at(pts[m.b]));
+        let rod = m.rod;
+        d.line_with(
+            vec![a, b],
+            if rod { 0.18 } else { 0.35 },
+            0.0,
+            rod.then_some([1.2, 0.8]),
+        );
+        let _ = mi;
+    }
+    // each drawn member's mark at its middle
+    for b in &r.bars {
+        let mid = at(project((b.a + b.b) / 2.0));
+        d.put(
+            mid + DVec2::new(0.8, 0.8),
+            2.0,
+            &b.mark,
+            Anchor::Start,
+            false,
+        );
+    }
+    for sp in &r.supports {
+        let p = at(pts[sp.node]);
+        let tri = vec![p, p + DVec2::new(-1.4, -2.2), p + DVec2::new(1.4, -2.2), p];
+        d.line(tri, 0.25);
+        if sp.fixed {
+            d.line(
+                vec![p + DVec2::new(-2.0, -2.6), p + DVec2::new(2.0, -2.6)],
+                0.35,
+            );
+        }
+        d.put(
+            p + DVec2::new(0.0, -5.0),
+            2.1,
+            &sp.name,
+            Anchor::Middle,
+            true,
+        );
+    }
+    d.y = top - h;
+}
+
+/// One 3D diagram of the frame (the sample's Nexis pictures): the
+/// members thin, the values drawn off each axis with hatching, each
+/// drawn member's extreme value written at it.
+fn diagram(d: &mut Doc, r: &SteelFrame, q: Quantity, h: f64) {
+    let dg = steelframe::diagram(r, q, None);
+    let what = if q.is_move() {
+        format!(
+            "Deformácie – {} [{}], obálka charakteristických kombinácií (MSP)",
+            q.symbol(),
+            q.unit()
+        )
+    } else {
+        format!(
+            "Vnútorné sily – {}{} [{}], obálka kombinácií MSÚ",
+            q.symbol(),
+            if q == Quantity::Mt {
+                " (krútiaci moment)"
+            } else {
+                ""
+            },
+            q.unit()
+        )
+    };
+    d.need(h);
+    let top = d.y;
+    d.put(DVec2::new(LEFT, top), 2.8, &what, Anchor::Start, true);
+    let pts: Vec<DVec3> = r.fe.nodes.iter().map(|n| n.p).collect();
+    if pts.is_empty() {
+        d.y = top - h;
+        return;
+    }
+    let (mlo, mhi) = pts.iter().fold(
+        (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    // the diagram's largest ordinate: a tenth of the model's size
+    let size = (mhi - mlo).max_element().max(0.5);
+    let scale = if dg.peak > 1e-9 {
+        size / 9.0 / dg.peak
+    } else {
+        0.0
+    };
+    let mut all: Vec<DVec2> = pts.iter().map(|p| project(*p)).collect();
+    for md in &dg.members {
+        for (p, v) in md.pts.iter().zip(&md.vals) {
+            all.push(project(*p + md.dir * v * scale));
+        }
+    }
+    let (lo, hi) = all.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let span = (hi - lo).max(DVec2::splat(0.5));
+    let w = RIGHT - LEFT - 10.0;
+    let k = (w / span.x).min((h - 14.0) / span.y);
+    let origin = DVec2::new(LEFT + 5.0 + (w - span.x * k) / 2.0, top - h + 6.0);
+    let at = |p: DVec3| origin + (project(p) - lo) * k;
+    for m in &r.fe.members {
+        let (a, b) = (at(pts[m.a]), at(pts[m.b]));
+        d.line_with(vec![a, b], if m.rod { 0.15 } else { 0.3 }, 0.0, None);
+    }
+    // members carrying nothing of it keep their plain line
+    for md in dg
+        .members
+        .iter()
+        .filter(|md| md.vals.iter().any(|v| v.abs() > dg.peak * 1e-3))
+    {
+        let tips: Vec<DVec2> = md
+            .pts
+            .iter()
+            .zip(&md.vals)
+            .map(|(p, v)| at(*p + md.dir * v * scale))
+            .collect();
+        for (p, t) in md.pts.iter().zip(&tips) {
+            if t.distance(at(*p)) > 0.15 {
+                d.line_with(vec![at(*p), *t], 0.12, 0.45, None);
+            }
+        }
+        let mut outline = vec![at(md.pts[0])];
+        outline.extend(tips.iter().copied());
+        outline.push(at(*md.pts.last().expect("points")));
+        d.line_with(outline, 0.25, 0.0, None);
+    }
+    // each drawn member's extreme, where it is
+    let mut best: Vec<Option<(f64, DVec3)>> = vec![None; r.bars.len()];
+    for md in &dg.members {
+        let Some(&bi) = r.owner.get(md.member) else {
+            continue;
+        };
+        for (p, v) in md.pts.iter().zip(&md.vals) {
+            if best[bi].is_none_or(|(b, _)| v.abs() > b.abs()) {
+                best[bi] = Some((*v, *p + md.dir * v * scale));
+            }
+        }
+    }
+    let places = if q.is_move() { 1 } else { 2 };
+    let mut placed: Vec<DVec2> = vec![];
+    for (v, p) in best.into_iter().flatten() {
+        if v.abs() < dg.peak * 0.02 {
+            continue;
+        }
+        let at = at(p);
+        // one label where several members share an extreme point
+        if placed.iter().any(|o| o.distance(at) < 4.0) {
+            continue;
+        }
+        placed.push(at);
+        d.put(
+            at + DVec2::new(0.6, 0.6),
+            1.9,
+            &num(v, places),
+            Anchor::Start,
+            false,
+        );
+    }
+    d.put(
+        DVec2::new(RIGHT, top - h + 2.0),
+        2.2,
+        &format!(
+            "max |{}| = {} {}",
+            q.symbol(),
+            num(dg.peak, places),
+            q.unit()
+        ),
+        Anchor::End,
+        false,
+    );
+    d.y = top - h;
+}
+
+/// The protocol.
+pub fn pdf(r: &SteelFrame, s: &Settings, tables: &[ParamTable], project: &str) -> Vec<u8> {
+    pdf_with(r, s, tables, project, crate::font::setup())
+}
+
+pub fn pdf_with(
+    r: &SteelFrame,
+    s: &Settings,
+    _tables: &[ParamTable],
+    project: &str,
+    setup: crate::font::TextSetup,
+) -> Vec<u8> {
+    let head = if project.trim().is_empty() {
+        "Statický výpočet – oceľová konštrukcia".to_string()
+    } else {
+        format!(
+            "Statický výpočet – oceľová konštrukcia  ·  {}",
+            project.trim()
+        )
+    };
+    let mut d = Doc::new(head, setup);
+    d.heading("1. Podklady a predpoklady");
+    d.para(
+        "Konštrukcia je vypočítaná ako priestorový prútový model metódou deformačnou (lineárne, \
+         pružne, teória 1. rádu): osi prútov z modelu, uzly v ich priesečníkoch (excentricity \
+         zanedbané), konce prútov a päty stĺpov podľa vlastností prvkov (kĺb / votknutie), \
+         zavetrovacie tyče len osová sila. Zaťaženie strechy sa delí na nosníky, ktoré nesú \
+         krytinu, podľa najbližšieho nosníka v pôdoryse. Kombinácie podľa STN EN 1990 (6.10).",
+        2.7,
+    );
+    for n in &r.notes {
+        d.para(&format!("• {n}"), 2.6);
+    }
+    d.subheading("Nastavenie výpočtu");
+    d.pair("Krytinu nesú:", s.carry.label());
+    d.pair(
+        "Zavetrovacie tyče:",
+        if s.tension_only {
+            "len ťah (stlačená tyč vypadne)"
+        } else {
+            "ťah aj tlak"
+        },
+    );
+    d.pair(
+        "Oceľ:",
+        &format!("E = {} MPa, G = {} MPa", opt(r.e, 0), opt(r.g, 0)),
+    );
+    if !r.sources.is_empty() {
+        d.para(
+            "Zdroje hodnôt z tabuliek noriem sú vypísané na konci protokolu (kap. 7).",
+            2.6,
+        );
+    }
+    if let Some(e) = &r.error {
+        d.heading("Výpočet sa nedá vykonať");
+        d.para(e, 2.8);
+        for w in &r.waits {
+            d.para(&format!("• {w}"), 2.6);
+        }
+        sources(&mut d, r);
+        return d.write();
+    }
+
+    d.heading("2. Statická schéma");
+    scheme(&mut d, r, 95.0);
+    d.subheading("Výpis materiálu");
+    let mut rows = vec![];
+    for b in &r.bars {
+        rows.push(vec![
+            b.mark.clone(),
+            match b.role {
+                Role::SteelColumn => "stĺp".into(),
+                Role::BracingRod => "tyč".into(),
+                _ if b.carries => "nosník strechy".into(),
+                _ => "nosník".into(),
+            },
+            b.section.name.clone(),
+            b.grade.clone(),
+            num(b.section.mass.unwrap_or(0.0), 3),
+            num(b.length(), 3),
+            num(b.mass(), 2),
+        ]);
+    }
+    d.table(
+        &[
+            ("Ozn.", 18.0, false),
+            ("Prvok", 30.0, false),
+            ("Prierez", 32.0, false),
+            ("Akosť", 18.0, false),
+            ("kg/m", 20.0, true),
+            ("Dĺžka [m]", 24.0, true),
+            ("Hmotnosť [kg]", 28.0, true),
+        ],
+        &rows,
+    );
+    d.pair(
+        "Celková hmotnosť konštrukcie:",
+        &format!("{} kg", num(r.mass(), 2)),
+    );
+    d.pair(
+        "Náterová plocha:",
+        &format!("{} m²", num(r.paint_area(), 2)),
+    );
+    d.subheading("Prierezy");
+    let mut seen: Vec<String> = vec![];
+    let mut rows = vec![];
+    for b in &r.bars {
+        if seen.contains(&b.section.name) {
+            continue;
+        }
+        seen.push(b.section.name.clone());
+        let sct = &b.section;
+        rows.push(vec![
+            sct.name.clone(),
+            num(sct.area * 1e4, 2),
+            num(sct.iy * 1e8, 2),
+            num(sct.iz * 1e8, 2),
+            creabim_core::steeltables::torsion_constant(&sct.name)
+                .map_or("vypočítané".into(), |v| num(v * 1e8, 2)),
+            sct.source.to_string(),
+        ]);
+    }
+    d.table(
+        &[
+            ("Prierez", 32.0, false),
+            ("A [cm²]", 20.0, true),
+            ("Iy [cm⁴]", 22.0, true),
+            ("Iz [cm⁴]", 22.0, true),
+            ("It [cm⁴]", 24.0, true),
+            ("Zdroj", 50.0, false),
+        ],
+        &rows,
+    );
+
+    d.heading("3. Zaťaženie");
+    if !r.roof.form.is_empty() {
+        d.pair(
+            "Strecha:",
+            &format!("{}, sklon {}°", r.roof.form, num(r.roof.pitch, 1)),
+        );
+    }
+    if r.roof.area > 0.0 {
+        d.pair(
+            "Zaťažená plocha (pôdorys):",
+            &format!("{} m²", num(r.roof.area, 2)),
+        );
+    }
+    let rows: Vec<Vec<String>> = r
+        .roof
+        .rows
+        .iter()
+        .map(|x| {
+            vec![
+                x.name.clone(),
+                x.thick.map_or(String::new(), |t| num(t * 1000.0, 0)),
+                x.unit.map_or(String::new(), |u| num(u, 2)),
+                num(x.gk, 3),
+            ]
+        })
+        .collect();
+    if !rows.is_empty() {
+        d.table(
+            &[
+                ("Skladba strechy", 80.0, false),
+                ("hr. [mm]", 22.0, true),
+                ("γ [kN/m³]", 24.0, true),
+                ("gk [kN/m²]", 26.0, true),
+            ],
+            &rows,
+        );
+    }
+    d.pair(
+        "Stále zaťaženie strechy gk:",
+        &format!("{} kN/m² strechy", num(r.roof.g, 3)),
+    );
+    d.pair(
+        "Sneh na streche s:",
+        &r.roof
+            .s
+            .map_or("—".into(), |v| format!("{} kN/m² pôdorysu", num(v, 3))),
+    );
+    if !r.roof.s_note.is_empty() {
+        d.para(&r.roof.s_note, 2.5);
+    }
+    if !r.roof.wind_note.is_empty() {
+        d.para(&format!("Vietor: {}", r.roof.wind_note), 2.5);
+    }
+    d.subheading("Zaťažovacie stavy");
+    let rows: Vec<Vec<String>> = r
+        .cases
+        .iter()
+        .map(|c| {
+            vec![
+                c.mark.clone(),
+                c.name.clone(),
+                match c.kind {
+                    Kind::SelfWeight | Kind::Permanent => "stále".into(),
+                    Kind::Snow => "premenné – sneh".into(),
+                    Kind::Wind => "premenné – vietor".into(),
+                },
+                num(c.total.z, 2),
+            ]
+        })
+        .collect();
+    d.table(
+        &[
+            ("ZS", 12.0, false),
+            ("Názov", 100.0, false),
+            ("Druh", 34.0, false),
+            ("ΣFz [kN]", 24.0, true),
+        ],
+        &rows,
+    );
+    d.subheading("Kombinácie");
+    let rows: Vec<Vec<String>> = r
+        .combos
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            vec![
+                format!("{}", i + 1),
+                if c.uls { "MSÚ".into() } else { "MSP".into() },
+                c.name.clone(),
+            ]
+        })
+        .collect();
+    d.table(
+        &[
+            ("Č.", 10.0, true),
+            ("", 12.0, false),
+            ("Kombinácia", 148.0, false),
+        ],
+        &rows,
+    );
+
+    d.page();
+    d.heading("4. Vnútorné sily – obálka MSÚ");
+    d.para(
+        "N ťah +; Vy, Vz, Mt, My, Mz v osiach prvku (z = výška prierezu h; My + = ťah na spodných \
+         vláknach). Najväčšia a najmenšia hodnota z kombinácií MSÚ, v zátvorke číslo kombinácie.",
+        2.5,
+    );
+    let mut rows = vec![];
+    for (bi, b) in r.bars.iter().enumerate() {
+        let Some(e) = r.env.get(bi) else { continue };
+        let pk =
+            |p: steelframe::Peak, places: usize| format!("{} ({})", num(p.v, places), p.combo + 1);
+        let abs = |k: usize| {
+            if e.max[k].v.abs() >= e.min[k].v.abs() {
+                e.max[k]
+            } else {
+                e.min[k]
+            }
+        };
+        let rod = b.role == Role::BracingRod;
+        rows.push(vec![
+            b.mark.clone(),
+            b.section.name.clone(),
+            pk(e.max[0], 2),
+            pk(e.min[0], 2),
+            if rod { "—".into() } else { pk(abs(1), 2) },
+            if rod { "—".into() } else { pk(abs(2), 2) },
+            if rod { "—".into() } else { pk(abs(3), 2) },
+            if rod { "—".into() } else { pk(abs(4), 2) },
+            if rod { "—".into() } else { pk(abs(5), 2) },
+        ]);
+    }
+    d.table(
+        &[
+            ("Ozn.", 13.0, false),
+            ("Prierez", 25.0, false),
+            ("N max", 19.0, true),
+            ("N min", 19.0, true),
+            ("Vy [kN]", 18.0, true),
+            ("Vz [kN]", 18.0, true),
+            ("Mt [kNm]", 19.0, true),
+            ("My [kNm]", 19.0, true),
+            ("Mz [kNm]", 19.0, true),
+        ],
+        &rows,
+    );
+    let _ = FORCES;
+    d.subheading("Priehyby – charakteristické kombinácie (MSP)");
+    d.para(
+        "Najväčší priehyb prvku medzi jeho uzlami (od spojnice koncov). Limity priehybu čakajú na \
+         STN EN 1990 / 1993-1-1 + NA.",
+        2.5,
+    );
+    let rows: Vec<Vec<String>> = r
+        .bars
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.role != Role::BracingRod)
+        .filter_map(|(bi, b)| {
+            let e = r.env.get(bi)?;
+            Some(vec![
+                b.mark.clone(),
+                b.section.name.clone(),
+                num(e.w * 1000.0, 1),
+                num(e.span, 3),
+                // below 0,1 mm the ratio says nothing
+                if e.w >= 1e-4 {
+                    format!("L/{}", num(e.span / e.w, 0))
+                } else {
+                    "—".into()
+                },
+                format!("{}", e.w_combo + 1),
+            ])
+        })
+        .collect();
+    d.table(
+        &[
+            ("Ozn.", 16.0, false),
+            ("Prierez", 32.0, false),
+            ("w [mm]", 22.0, true),
+            ("L [m]", 22.0, true),
+            ("L / w", 24.0, true),
+            ("Komb.", 18.0, true),
+        ],
+        &rows,
+    );
+
+    d.page();
+    d.subheading("Priestorové diagramy vnútorných síl a deformácií");
+    d.para(
+        "Hodnoty vynesené kolmo na os prútu (sily v rovine, v ktorej pôsobia; posuny v smere \
+         osi, ku ktorej patria), v každom bode prútu hodnota s najväčšou absolútnou veľkosťou \
+         zo všetkých kombinácií. Pri každom prvku je napísaná jeho extrémna hodnota.",
+        2.5,
+    );
+    for q in Quantity::ALL {
+        diagram(&mut d, r, q, 112.0);
+    }
+
+    check(&mut d, r, s);
+
+    d.page();
+    d.heading("6. Sily do základov – podklad pre kotvenie");
+    d.para(
+        "Sila päty stĺpa na základ v globálnych osiach (x, y vodorovne, N zvislo: ťah + = päta \
+         ťahá kotvy, tlak −). Pre každú podperu kombinácia s najväčším ťahom, najväčším tlakom a \
+         najväčším šmykom – zadanie pre Hilti PROFIS (osi kotevnej platne natočiť podľa stĺpa).",
+        2.5,
+    );
+    let mut rows = vec![];
+    for (k, sp) in r.supports.iter().enumerate() {
+        let Some(f) = r.feet.get(k) else { continue };
+        let p = r.fe.nodes[sp.node].p;
+        let head = format!(
+            "{} {} [{}; {}]",
+            sp.name,
+            r.bars[sp.bar].mark,
+            num(p.x, 2),
+            num(p.y, 2)
+        );
+        for (what, ff) in [
+            ("max. ťah", f.tension),
+            ("max. tlak", f.compression),
+            ("max. šmyk", f.shear),
+        ] {
+            let Some(ff) = ff else { continue };
+            rows.push(vec![
+                if what == "max. ťah" {
+                    head.clone()
+                } else {
+                    String::new()
+                },
+                what.into(),
+                num(ff.n, 2),
+                num(ff.vx, 2),
+                num(ff.vy, 2),
+                num(ff.mx, 2),
+                num(ff.my, 2),
+                num(ff.mz, 2),
+                format!("{}", ff.combo + 1),
+            ]);
+        }
+    }
+    d.table(
+        &[
+            ("Podpera", 38.0, false),
+            ("", 17.0, false),
+            ("N [kN]", 16.0, true),
+            ("Vx [kN]", 16.0, true),
+            ("Vy [kN]", 16.0, true),
+            ("Mx", 14.0, true),
+            ("My", 14.0, true),
+            ("Mz", 14.0, true),
+            ("Komb.", 15.0, true),
+        ],
+        &rows,
+    );
+    d.subheading("Zvislé reakcie od zaťažovacích stavov (charakteristické, tlak na základ +) [kN]");
+    let mut cols: Vec<(String, f64, bool)> = vec![("Podpera".into(), 20.0, false)];
+    let shown: Vec<usize> = (0..r.cases.len()).take(9).collect();
+    for &i in &shown {
+        cols.push((r.cases[i].mark.clone(), 16.0, true));
+    }
+    let cols_ref: Vec<(&str, f64, bool)> = cols.iter().map(|c| (c.0.as_str(), c.1, c.2)).collect();
+    let rows: Vec<Vec<String>> = r
+        .supports
+        .iter()
+        .enumerate()
+        .map(|(k, sp)| {
+            let mut v = vec![sp.name.clone()];
+            for &i in &shown {
+                v.push(num(
+                    r.feet
+                        .get(k)
+                        .and_then(|f| f.per_case.get(i).copied())
+                        .unwrap_or(0.0),
+                    2,
+                ));
+            }
+            v
+        })
+        .collect();
+    d.table(&cols_ref, &rows);
+    if r.cases.len() > shown.len() {
+        d.para(
+            &format!(
+                "Ďalších {} zaťažovacích stavov vetra je v okne výpočtu.",
+                r.cases.len() - shown.len()
+            ),
+            2.4,
+        );
+    }
+
+    d.heading("7. Čo výpočet zatiaľ neobsahuje");
+    d.para(
+        "• Posúdenie prierezov I, U, L (tab. 7.4, klopenie s Mcr), spojov a styčníkov (STN EN \
+         1993-1-8), závitov tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
+        2.6,
+    );
+    d.para(
+        "• Posúdenie kotvenia podľa STN EN 1992-4 – sily vyššie sú podklad pre Hilti PROFIS; \
+         kotevná platňa, zvary a základ (vytrhnutie, únosnosť zeminy) nie sú posúdené.",
+        2.6,
+    );
+    if !(s.wind && s.canopy) {
+        d.para(
+            "• Vietor na steny a výplne a súčinitele pre prístrešky (STN EN 1991-1-4, 7.3, 7.4) – \
+             na strechu je použitá zvislá zložka tlaku podľa tab. 7.2/NA–7.5/NA.",
+            2.6,
+        );
+    }
+    for w in &r.waits {
+        d.para(&format!("• {w}"), 2.6);
+    }
+    sources(&mut d, r);
+    let _ = (LEFT, RIGHT);
+    d.write()
+}
+
+/// The members' check by STN EN 1993-1-1:2024.
+fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
+    if r.checks.is_empty() {
+        return;
+    }
+    d.page();
+    d.heading("5. Posúdenie prvkov – STN EN 1993-1-1:2024");
+    d.para(
+        "Posúdenie podľa STN EN 1993-1-1:2024 (2. generácia Eurokódov). Národná príloha k nej \
+         zatiaľ nevyšla, preto sú použité odporúčané hodnoty normy (γM0 = γM1 = 1,00 pri fy podľa \
+         výrobkovej normy). Zaťaženia a kombinácie sú podľa STN EN 1990 a STN EN 1991 \
+         (1. generácia, s NA) – kombinácia generácií je zvolená vedome, do vydania 2. generácie \
+         EN 1990/1991.",
+        2.6,
+    );
+    d.para(
+        "Odolnosť prierezov 8.2 (ťah, tlak, šmyk s krútením 8.2.6–8.2.7, ohyb s osovou silou \
+         okolo oboch osí 8.2.9.1(6) a (9), trieda 3 pružne 8.2.9.2; trieda podľa tab. 7.3 pre \
+         stav v každom bode). Vzper 8.3.1 (krivky tab. 8.2, 8.3) a ohyb s tlakom 8.3.3 \
+         (vzorce 8.88, 8.89, faktory tab. 8.7–8.9, χLT = 1 – duté prierezy nie sú náchylné na \
+         klopenie, 8.3.2.1(2)). Vzperná dĺžka Lcr = dĺžka prvku medzi stĺpmi / koncami (β = 1,0, \
+         strata stability bez naklonenia – naklonenie je zahrnuté v globálnej analýze).",
+        2.6,
+    );
+    if let Some(a) = &r.analysis {
+        let alpha = a.alpha_min.map_or("—".into(), |v| num(v, 2));
+        let combo = r.combos.get(a.alpha_combo).map_or(String::new(), |c| {
+            format!(" (kombinácia {}: {})", a.alpha_combo + 1, c.name)
+        });
+        d.para(&format!("Najmenšie αcr = {alpha}{combo}."), 2.6);
+        let method = if a.ksw > 1.0 {
+            format!(
+                "analýza 1. rádu, vodorovné zaťaženia a imperfekcia zväčšené ksw = 1/(1 − 1/αcr) ≤ {} (7.2.1(12)B)",
+                num(a.ksw, 2)
+            )
+        } else if a.ns_ok {
+            "M1 – analýza 1. rádu (αcr ≥ k0, 7.2.2(5))".into()
+        } else {
+            "M2 – analýza 1. rádu s imperfekciou naklonením (7.2.2(6))".into()
+        };
+        d.para(&format!("Metóda: {method}."), 2.6);
+        if a.phi > 0.0 {
+            d.para(
+                &format!(
+                    "Imperfekcia naklonením (7.3.2): φ = φ0·αh·αm = 1/200 · {} · {} = 1/{} (H = {} m, m = {}); \
+                     ako sily φ·NEd v hlave a päte stĺpov, v {} kombináciách s FH,d < 0,15 FV,d, v každom smere zvlášť.",
+                    num(a.alpha_h, 2),
+                    num(a.alpha_m, 2),
+                    (1.0 / a.phi).round(),
+                    num(a.h, 2),
+                    a.m,
+                    a.with_imperf
+                ),
+                2.6,
+            );
+        }
+    }
+    d.pair(
+        "Duté prierezy:",
+        if s.hot_finished {
+            "zhotovené za tepla (EN 10210), vzperná krivka podľa tab. 8.3"
+        } else {
+            "tvarované za studena (EN 10219 – jäkly Ferona), vzperná krivka c (tab. 8.3)"
+        },
+    );
+    d.pair(
+        "Priehyb:",
+        &s.defl_limit.map_or(
+            "limit norma neuvádza (9.2) – len vypísaný v kap. 4".into(),
+            |x| format!("limit L/{} dohodnutý pre projekt (9.2)", x.round()),
+        ),
+    );
+    let mut rows = vec![];
+    for (b, c) in r.bars.iter().zip(&r.checks) {
+        let Some(c) = c else { continue };
+        let pct = |v: f64| {
+            if v.is_finite() {
+                format!("{} %", (v * 100.0).round())
+            } else {
+                "—".into()
+            }
+        };
+        if c.verdict == steelframe::Verdict::NotChecked {
+            rows.push(vec![
+                b.mark.clone(),
+                b.section.name.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                c.note.clone(),
+                String::new(),
+            ]);
+            continue;
+        }
+        let lcr = c.lcr.iter().fold(0.0f64, |a, v| a.max(*v));
+        rows.push(vec![
+            b.mark.clone(),
+            b.section.name.clone(),
+            format!("{}", c.class),
+            num(lcr, 2),
+            pct(c.section),
+            c.member.map_or("—".into(), pct),
+            format!(" {} {}", pct(c.util), c.what),
+            c.verdict.short().into(),
+            c.proposal
+                .as_ref()
+                .map_or(String::new(), |(n, u)| format!("{n} ({})", pct(*u))),
+        ]);
+    }
+    d.table(
+        &[
+            ("Ozn.", 13.0, false),
+            ("Prierez", 25.0, false),
+            ("Trieda", 11.0, true),
+            ("Lcr [m]", 14.0, true),
+            ("Prierez", 14.0, true),
+            ("Prút", 11.0, true),
+            ("Rozhoduje", 31.0, false),
+            ("Výsledok", 28.0, false),
+            ("Najľahší vyhovujúci", 34.0, false),
+        ],
+        &rows,
+    );
+    d.para(
+        "Využitie: prierez = najväčšie z kritérií 8.2 v bodoch prvku, prút = vzper a ohyb s tlakom \
+         8.3; rozhoduje najväčšie zo všetkých kombinácií MSÚ. Najľahší vyhovujúci = najľahší \
+         prierez rovnakého druhu z ponuky (Ferona), ktorý vyhovie s tými istými vnútornými silami \
+         – po zmene prierezu treba výpočet zopakovať (zmení sa vlastná tiaž, tuhosť, αcr a \
+         rozdelenie síl) a overiť spoje a kotvenie.",
+        2.4,
+    );
+}
+
+/// Where each norm value came from, as the tables name it.
+fn sources(d: &mut Doc, r: &SteelFrame) {
+    if r.sources.is_empty() {
+        return;
+    }
+    d.heading("8. Zdroje hodnôt");
+    for src in &r.sources {
+        d.para(&format!("• {src}"), 2.4);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use creabim_services::{statics, steelframe};
+
+    /// The sample shelter prints; CREABIM_STEEL_TSV (several paths joined
+    /// by ';') gives the private norm tables, CREABIM_STEEL_PDF keeps it.
+    #[test]
+    fn the_sample_shelter_prints() {
+        // CREABIM_STEEL_WHICH=bosaniho: George's shelter (PD 11/2023)
+        let bos = std::env::var("CREABIM_STEEL_WHICH").is_ok_and(|w| w == "bosaniho");
+        let m = if bos {
+            steelframe::bosaniho_shelter()
+        } else {
+            steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2)
+        };
+        let mut tables: Vec<ParamTable> = std::env::var("CREABIM_STEEL_TSV")
+            .ok()
+            .map(|ps| {
+                ps.split(';')
+                    .filter_map(|p| std::fs::read_to_string(p).ok())
+                    .flat_map(|t| creabim_core::fireparams::parse(&t))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for t in statics::template() {
+            if !tables.iter().any(|x| x.id == t.id) {
+                tables.push(t);
+            }
+        }
+        let ss = statics::Settings {
+            snow_zone: "2".into(),
+            wind_zone: "2".into(),
+            terrain: "III".into(),
+            altitude: Some(if bos { 204.0 } else { 150.0 }),
+            ..Default::default()
+        };
+        let s = steelframe::Settings {
+            // the engineer's 0,3 kN/m on the rafters at 1,375 m
+            roof_g: Some(if bos { 0.3 / 1.375 } else { 0.2 }),
+            // PD 11/2023: galvanised mesh 30/30/3 in every wall
+            mesh: bos.then_some((30.0, 3.0)),
+            ..Default::default()
+        };
+        let r = steelframe::calc(&m, &ss, &s, &tables);
+        if std::env::var("CREABIM_STEEL_PRINT").is_ok() {
+            println!("wind: {}", r.roof.wind_note);
+            for n in r.notes.iter().chain(&r.waits) {
+                println!("note: {n}");
+            }
+            for c in &r.cases {
+                println!("case {} {}: {:.2?}", c.mark, c.name, c.total);
+            }
+            for (sp, f) in r.supports.iter().zip(&r.feet) {
+                let p = r.fe.nodes[sp.node].p;
+                let g = |x: &Option<steelframe::FootForce>| {
+                    x.as_ref().map_or(String::new(), |x| {
+                        format!(
+                            "N {:6.2} Vx {:5.2} Vy {:5.2} V {:5.2} [{}]",
+                            x.n,
+                            x.vx,
+                            x.vy,
+                            x.v(),
+                            x.combo
+                        )
+                    })
+                };
+                println!(
+                    "{} ({:.2},{:.2}) tah {} | tlak {} | V {}",
+                    sp.name,
+                    p.x,
+                    p.y,
+                    g(&f.tension),
+                    g(&f.compression),
+                    g(&f.shear)
+                );
+            }
+            if let Some(a) = &r.analysis {
+                println!("analysis: {a:?}");
+            }
+            println!("combos {}", r.combos.len());
+            for (b, c) in r.bars.iter().zip(&r.checks) {
+                if let Some(c) = c {
+                    println!(
+                        "{} {} {}: cl {} u {:.3} {} [{}] sec {:.3} mem {:?} lcr {:?} {} {:?} {}",
+                        b.mark,
+                        b.role.label(),
+                        b.section.name,
+                        c.class,
+                        c.util,
+                        c.what,
+                        r.combos.get(c.combo).map_or("", |x| x.name.as_str()),
+                        c.section,
+                        c.member,
+                        c.lcr,
+                        c.verdict.label(),
+                        c.proposal,
+                        c.note
+                    );
+                }
+            }
+        }
+        let face = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+        let setup = crate::font::TextSetup {
+            font: face.map(std::sync::Arc::new),
+            stretch: 1.0,
+        };
+        let name = if bos {
+            "Kontajnerové stojisko, Bošániho ulica, Bratislava (PD 11/2023)"
+        } else {
+            "Vzor – kontajnerové stojisko"
+        };
+        let bytes = pdf_with(&r, &s, &tables, name, setup);
+        assert!(bytes.starts_with(b"%PDF"));
+        if let Ok(path) = std::env::var("CREABIM_STEEL_PDF") {
+            std::fs::write(path, &bytes).unwrap();
+        }
+    }
+}

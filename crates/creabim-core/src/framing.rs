@@ -669,8 +669,9 @@ pub fn timber_sections() -> Vec<SectionData> {
 }
 
 /// Round bars offered for bracing rods, Ø in mm: the threads the
-/// turnbuckles take (see [`TURNBUCKLES`]).
-pub const BARS: [u32; 6] = [12, 16, 20, 24, 27, 30];
+/// turnbuckles take (see [`TURNBUCKLES`]), and Ø 10 of the steel shelter
+/// sample (Kostolanský 10/2023, "R10"), which no TENDITORE takes.
+pub const BARS: [u32; 7] = [10, 12, 16, 20, 24, 27, 30];
 
 /// A turnbuckle for a bracing rod.
 #[derive(Clone, Copy, Debug, PartialEq)]
