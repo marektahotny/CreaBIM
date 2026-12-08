@@ -266,3 +266,15 @@ zvyšok nad ním), `rotation._y` = smer steny v pôdoryse; otvory v nej
 strecha: obdĺžnik rovnakej plochy (dĺžka × šírka z tabuľky) v rohu
 obrysu, `rotation._x` = 90°, `_z` = −smer dlhšej strany; PV1 vedľa PVT.
 Šikmé strechy sú v Staviteli vodorovne.
+
+### `tepelno_technicke / hodnotenie / txt_popis_budovy` – Popis budovy
+
+Textové pole „Popis budovy“ (textarea) sa vyplní z modelu
+(`creabim-geom/src/fragmentdesc.rs`): účel a druh budovy, umiestnenie
+(obec, k. ú., parcela), vonkajšie rozmery a zastavaná plocha, podlažnosť,
+vykurovaná plocha a objem, založenie, obvodové steny, strecha, obalové
+konštrukcie s U váženým plochou a ich skladbami, tepelné izolácie, okná
+(Uw) a dvere (Ud), zdroj tepla, spôsob vykurovania, príprava TV,
+vetranie a pri rodinných a bytových domoch veta, že chladenie, vetranie
+a osvetlenie sa nehodnotia. Čo v modeli nie je, sa vynechá a export to
+vypíše medzi upozorneniami.

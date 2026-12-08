@@ -44,6 +44,7 @@ pub mod flashingtable;
 pub mod floorbuildup;
 pub mod font;
 pub mod fragment;
+pub mod fragmentdesc;
 pub mod fragmentplace;
 pub mod framing;
 pub mod gbxml;
