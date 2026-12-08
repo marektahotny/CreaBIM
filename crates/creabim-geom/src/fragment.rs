@@ -220,6 +220,11 @@ pub struct Surface {
     /// [`STAVITEL_POINTS`] corners: Fragment's builder draws it as a
     /// "voľný polygón" instead of the rectangle of the same area.
     pub shape: Option<Vec<DVec2>>,
+    /// A floor, a ceiling or a roof: the plan outlines it covers, and
+    /// whether they are its true extent (flat, not split by area into
+    /// PV1/PVT), so that the builder may draw them.
+    pub regions: Vec<Vec<DVec2>>,
+    pub drawable: bool,
 }
 
 /// Corners of Fragment's "voľný polygón" (points A…L).
@@ -646,25 +651,6 @@ pub fn envelope(model: &Model) -> Envelope {
             ElementKind::Slab(sl) => elevation(sl.level),
             _ => rooms_at + of.iter().map(|i| all[*i].height).fold(0.0_f64, f64::max),
         };
-        let (lo, hi) = outline.iter().fold(
-            (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
-            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-        );
-        let place = if hi.x - lo.x + 1e-6 >= hi.y - lo.y {
-            Place {
-                origin: DVec2::new(lo.x, hi.y),
-                angle: 0.0,
-                base: at,
-                horizontal: true,
-            }
-        } else {
-            Place {
-                origin: lo,
-                angle: std::f64::consts::FRAC_PI_2,
-                base: at,
-                horizontal: true,
-            }
-        };
         let parts: Vec<(SurfaceKind, f64)> = if kind == SurfaceKind::FloorOther {
             // within 2 m of the outer walls' inner face, and no deeper
             // than 0,5 m under the outside ground: PV1; the rest PVT
@@ -682,72 +668,40 @@ pub fn envelope(model: &Model) -> Envelope {
             vec![(kind, plan * slope)]
         };
         // a single part, flat and as big as what it covers: its true
-        // outline, cut into pieces Fragment's builder can draw (George
-        // 2026-12-08: the ceiling looked unfinished as rectangles)
-        let shapes: Option<Vec<Vec<DVec2>>> = (parts.len() == 1 && (slope - 1.0).abs() < 1e-9)
+        // outline, drawn in Fragment's builder (George 2026-12-08: the
+        // ceiling looked unfinished as rectangles); the drawing and the
+        // place come after floors/ceilings of one storey are merged
+        let drawn: Option<Vec<Vec<DVec2>>> = (parts.len() == 1 && (slope - 1.0).abs() < 1e-9)
             .then(|| {
-                let pieces: Vec<Vec<DVec2>> = if others || matches!(e.kind, ElementKind::Roof(_)) {
-                    regions.clone()
+                if others || matches!(e.kind, ElementKind::Roof(_)) {
+                    Some(regions.clone())
                 } else if holes.is_empty() {
-                    vec![outline.clone()]
+                    Some(vec![outline.clone()])
                 } else {
-                    return None;
-                };
-                let mut out = vec![];
-                for p in &pieces {
-                    out.extend(stavitel_pieces(p, 3)?);
+                    None
                 }
-                let sum: f64 = out
-                    .iter()
-                    .map(|p| polygon::signed_area2(p).abs() / 2.0)
-                    .sum();
-                ((sum - plan).abs() <= 0.005 * plan.max(1.0) && !out.is_empty()).then_some(out)
             })
             .flatten();
-        if let Some(shapes) = shapes {
-            let n = shapes.len();
-            for (j, piece) in shapes.into_iter().enumerate() {
-                let mut s = surface(model, e, kind, &storey);
-                if n > 1 {
-                    s.name = format!("{} {}/{n}", s.name, j + 1);
-                }
-                let area = polygon::signed_area2(&piece).abs() / 2.0;
-                let (l, w) = rectangle(&piece, area);
-                s.length = l;
-                s.width = w;
-                s.gross = area;
-                let (lo, hi) = piece.iter().fold(
-                    (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
-                    |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-                );
-                s.place = Some(Place {
-                    origin: DVec2::new(lo.x, hi.y),
-                    angle: 0.0,
-                    base: at,
-                    horizontal: true,
-                });
-                s.shape = Some(piece);
-                out.surfaces.push(s);
-            }
-            continue;
-        }
-        // the parts' rectangles side by side (PV1 next to PVT)
-        let mut beside = 0.0;
         for (kind, area) in parts {
-            if area < 0.01 {
+            if area < 0.01 || outline.len() < 3 && drawn.is_none() {
+                if area >= 0.01 {
+                    let mut s = surface(model, e, kind, &storey);
+                    (s.length, s.width) = rectangle(&outline, area);
+                    s.gross = area;
+                    out.surfaces.push(s);
+                }
                 continue;
             }
             let mut s = surface(model, e, kind, &storey);
-            let (l, w) = rectangle(&outline, area);
-            s.length = l;
-            s.width = w;
             s.gross = area;
-            let e1 = DVec2::new(place.angle.cos(), place.angle.sin());
-            s.place = (outline.len() > 2).then_some(Place {
-                origin: place.origin - e1.perp() * beside,
-                ..place
+            s.drawable = drawn.is_some();
+            s.regions = drawn.clone().unwrap_or_else(|| vec![outline.clone()]);
+            s.place = Some(Place {
+                origin: DVec2::ZERO,
+                angle: 0.0,
+                base: at,
+                horizontal: true,
             });
-            beside += w;
             out.surfaces.push(s);
         }
     }
@@ -790,7 +744,327 @@ pub fn envelope(model: &Model) -> Envelope {
             "Plochy k zemine a k nevykurovaným priestorom majú bx = 1: nastav ich vo Fragmente (redukčné faktory bx).".into(),
         );
     }
+    merge_horizontal(&mut out);
+    draw_horizontal(&mut out);
     out
+}
+
+/// What a merged floor, ceiling or roof is called.
+fn horizontal_name(kind: SurfaceKind) -> &'static str {
+    use SurfaceKind::*;
+    match kind {
+        Roof => "Strecha",
+        UnderUnheated | InnerUp => "Strop",
+        _ => "Podlaha",
+    }
+}
+
+/// Floors (ceilings, flat roofs) of one storey of the same kind at the
+/// same height become one surface (George 2026-12-08: floors are drawn
+/// apart for their finishes, ceilings for their boards, yet Fragment
+/// wants the floor and the ceiling): its U is the area-weighted mean, so
+/// Σ U·A stays exactly what the parts give; R and the thickness follow.
+fn merge_horizontal(out: &mut Envelope) {
+    let key = |s: &Surface| {
+        s.place
+            .filter(|p| p.horizontal && s.kind.horizontal())
+            .map(|p| {
+                (
+                    s.storey.clone(),
+                    s.kind.code(),
+                    (p.base * 1000.0).round() as i64,
+                )
+            })
+    };
+    let mut done: Vec<bool> = vec![false; out.surfaces.len()];
+    let mut merged: Vec<Surface> = vec![];
+    for i in 0..out.surfaces.len() {
+        if done[i] {
+            continue;
+        }
+        done[i] = true;
+        let Some(k) = key(&out.surfaces[i]) else {
+            merged.push(out.surfaces[i].clone());
+            continue;
+        };
+        let mut group = vec![i];
+        for (j, other) in out.surfaces.iter().enumerate().skip(i + 1) {
+            if !done[j] && key(other).as_ref() == Some(&k) {
+                done[j] = true;
+                group.push(j);
+            }
+        }
+        if group.len() == 1 {
+            merged.push(out.surfaces[i].clone());
+            continue;
+        }
+        let parts: Vec<&Surface> = group.iter().map(|j| &out.surfaces[*j]).collect();
+        let area: f64 = parts.iter().map(|s| s.gross).sum();
+        let big = parts
+            .iter()
+            .max_by(|a, b| a.gross.total_cmp(&b.gross))
+            .expect("a part");
+        let mut s = (*big).clone();
+        s.gross = area;
+        s.name = format!("{} {}", horizontal_name(s.kind), s.storey);
+        s.u = parts
+            .iter()
+            .map(|p| p.u.map(|u| u * p.gross))
+            .sum::<Option<f64>>()
+            .filter(|_| area > 0.0)
+            .map(|ua| ua / area);
+        // the surface resistances of the largest part: same kind, same flow
+        s.r = match (s.u, big.u, big.r) {
+            (Some(u), Some(bu), Some(br)) if u > 0.0 && bu > 0.0 => Some(1.0 / u - (1.0 / bu - br)),
+            _ => None,
+        };
+        s.thickness = parts.iter().map(|p| p.thickness * p.gross).sum::<f64>() / area.max(1e-9);
+        // each build-up once, with its area and U
+        let mut names: Vec<(String, f64, Option<f64>)> = vec![];
+        for p in &parts {
+            match names.iter_mut().find(|n| n.0 == p.assembly) {
+                Some(n) => n.1 += p.gross,
+                None => names.push((p.assembly.clone(), p.gross, p.u)),
+            }
+        }
+        let fmt_c = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
+        let list: Vec<String> = names
+            .iter()
+            .map(|(n, a, u)| {
+                let n = if n.is_empty() {
+                    "bez skladby"
+                } else {
+                    n.as_str()
+                };
+                match u {
+                    Some(u) => format!("{n} {} m² U {}", fmt_c(*a, 2), fmt_c(*u, 3)),
+                    None => format!("{n} {} m²", fmt_c(*a, 2)),
+                }
+            })
+            .collect();
+        s.assembly = if names.len() == 1 {
+            names[0].0.clone()
+        } else {
+            format!("Vážený priemer: {}", list.join("; "))
+        };
+        s.layers = if names.len() == 1 {
+            big.layers.clone()
+        } else {
+            String::new()
+        };
+        s.regions = parts.iter().flat_map(|p| p.regions.clone()).collect();
+        s.drawable = parts.iter().all(|p| p.drawable);
+        out.warnings.push(format!(
+            "{} ({}): {} častí zlúčených do jednej plochy {} m², U = {} W/(m²K) vážené plochou ({}).",
+            s.name,
+            s.kind.abbr(),
+            parts.len(),
+            fmt_c(area, 2),
+            s.u.map_or("?".into(), |u| fmt_c(u, 3)),
+            list.join("; ")
+        ));
+        merged.push(s);
+    }
+    out.surfaces = merged;
+}
+
+/// The plan outline of tiles that meet edge to edge (slabs or ceilings
+/// drawn room by room): the edges two tiles share cancel, what is left
+/// must close into one loop of the same area; none otherwise.
+fn union_outline(regions: &[Vec<DVec2>]) -> Option<Vec<DVec2>> {
+    const TOL: f64 = 0.005;
+    let area = |p: &[DVec2]| polygon::signed_area2(p).abs() / 2.0;
+    let regions: Vec<Vec<DVec2>> = regions
+        .iter()
+        .map(|r| clean_outline(r))
+        .filter(|r| r.len() >= 3)
+        .collect();
+    match regions.len() {
+        0 => return None,
+        1 => return Some(regions[0].clone()),
+        _ => {}
+    }
+    let mut pts: Vec<DVec2> = vec![];
+    let mut id = |p: DVec2| match pts.iter().position(|q| q.distance(p) <= TOL) {
+        Some(i) => i,
+        None => {
+            pts.push(p);
+            pts.len() - 1
+        }
+    };
+    let mut loops: Vec<Vec<usize>> = vec![];
+    for r in &regions {
+        let mut ids: Vec<usize> = r.iter().map(|p| id(*p)).collect();
+        if polygon::signed_area2(r) < 0.0 {
+            ids.reverse();
+        }
+        ids.dedup();
+        while ids.len() > 1 && ids[0] == ids[ids.len() - 1] {
+            ids.pop();
+        }
+        if ids.len() >= 3 {
+            loops.push(ids);
+        }
+    }
+    // every edge split where another tile's corner lies on it
+    let mut edges: Vec<(usize, usize)> = vec![];
+    for l in &loops {
+        for i in 0..l.len() {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            let (pa, pb) = (pts[a], pts[b]);
+            let d = pb - pa;
+            let len2 = d.length_squared();
+            let mut on: Vec<(f64, usize)> = (0..pts.len())
+                .filter(|v| *v != a && *v != b)
+                .filter_map(|v| {
+                    let t = (pts[v] - pa).dot(d) / len2.max(1e-12);
+                    let foot = pa + d * t;
+                    (t > 0.0 && t < 1.0 && foot.distance(pts[v]) <= TOL).then_some((t, v))
+                })
+                .collect();
+            on.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut prev = a;
+            for (_, v) in on {
+                edges.push((prev, v));
+                prev = v;
+            }
+            edges.push((prev, b));
+        }
+    }
+    // shared edges run both ways: they cancel
+    let mut left: Vec<(usize, usize)> = vec![];
+    for e in edges {
+        if let Some(k) = left.iter().position(|f| *f == (e.1, e.0)) {
+            left.swap_remove(k);
+        } else if left.contains(&e) {
+            return None; // tiles overlap
+        } else {
+            left.push(e);
+        }
+    }
+    let first = *left.first()?;
+    let mut ring = vec![first.0];
+    let mut at = first.1;
+    let mut used = 1;
+    while at != first.0 {
+        let mut next = left.iter().filter(|e| e.0 == at);
+        let e = next.next()?;
+        if next.next().is_some() {
+            return None; // tiles touching at a corner only
+        }
+        ring.push(at);
+        at = e.1;
+        used += 1;
+        if used > left.len() {
+            return None;
+        }
+    }
+    if used != left.len() {
+        return None; // a hole or a second island
+    }
+    let ring = clean_outline(&ring.iter().map(|i| pts[*i]).collect::<Vec<_>>());
+    let sum: f64 = regions.iter().map(|r| area(r)).sum();
+    ((area(&ring) - sum).abs() <= 0.005 * sum.max(1.0)).then_some(ring)
+}
+
+/// Where each floor, ceiling and roof goes in Fragment's builder: its
+/// true outline as "voľný polygón" (cut into pieces of at most 12
+/// corners) where it is drawable, else the rectangle of its area at its
+/// outline's corner, PV1 and PVT of one floor side by side.
+fn draw_horizontal(out: &mut Envelope) {
+    let area = |p: &[DVec2]| polygon::signed_area2(p).abs() / 2.0;
+    let mut beside: Vec<((String, i64, i64), f64)> = vec![];
+    let mut drawn: Vec<Surface> = vec![];
+    for s in std::mem::take(&mut out.surfaces) {
+        let Some(base) = s.place.filter(|p| p.horizontal).map(|p| p.base) else {
+            drawn.push(s);
+            continue;
+        };
+        if s.regions.is_empty() {
+            drawn.push(s);
+            continue;
+        }
+        if s.drawable {
+            // one outline if the tiles make one, else each tile itself
+            let pieces = union_outline(&s.regions)
+                .map(|u| vec![u])
+                .unwrap_or_else(|| s.regions.clone())
+                .iter()
+                .map(|r| stavitel_pieces(r, 3))
+                .collect::<Option<Vec<_>>>()
+                .map(|v| v.into_iter().flatten().collect::<Vec<_>>())
+                .filter(|v| !v.is_empty())
+                .filter(|v| {
+                    let sum: f64 = v.iter().map(|p| area(p)).sum();
+                    (sum - s.gross).abs() <= 0.005 * s.gross.max(1.0)
+                });
+            if let Some(pieces) = pieces {
+                let n = pieces.len();
+                for (j, piece) in pieces.into_iter().enumerate() {
+                    let mut t = s.clone();
+                    if n > 1 {
+                        t.name = format!("{} {}/{n}", s.name, j + 1);
+                    }
+                    t.gross = area(&piece);
+                    (t.length, t.width) = rectangle(&piece, t.gross);
+                    let (lo, hi) = bounds(&piece);
+                    t.place = Some(Place {
+                        origin: DVec2::new(lo.x, hi.y),
+                        angle: 0.0,
+                        base,
+                        horizontal: true,
+                    });
+                    t.shape = Some(piece);
+                    t.regions = vec![];
+                    drawn.push(t);
+                }
+                continue;
+            }
+        }
+        // the rectangle of its area along the longer side of what it covers
+        let all: Vec<DVec2> = s.regions.iter().flatten().copied().collect();
+        let (lo, hi) = bounds(&all);
+        let mut t = s;
+        (t.length, t.width) = rectangle(&all, t.gross);
+        let (origin, angle) = if hi.x - lo.x + 1e-6 >= hi.y - lo.y {
+            (DVec2::new(lo.x, hi.y), 0.0)
+        } else {
+            (lo, std::f64::consts::FRAC_PI_2)
+        };
+        let k = (
+            t.storey.clone(),
+            (base * 1000.0).round() as i64,
+            ((lo.x + hi.y) * 1000.0).round() as i64,
+        );
+        let off = match beside.iter_mut().find(|b| b.0 == k) {
+            Some(b) => {
+                let o = b.1;
+                b.1 += t.width;
+                o
+            }
+            None => {
+                beside.push((k, t.width));
+                0.0
+            }
+        };
+        let e1 = DVec2::new(angle.cos(), angle.sin());
+        t.place = Some(Place {
+            origin: origin - e1.perp() * off,
+            angle,
+            base,
+            horizontal: true,
+        });
+        t.regions = vec![];
+        drawn.push(t);
+    }
+    out.surfaces = drawn;
+}
+
+fn bounds(pts: &[DVec2]) -> (DVec2, DVec2) {
+    pts.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    )
 }
 
 /// A surface of element `e` with its build-up's U and layers; its size
@@ -814,6 +1088,8 @@ fn surface(model: &Model, e: &creabim_core::Element, kind: SurfaceKind, storey: 
         openings: vec![],
         place: None,
         shape: None,
+        regions: vec![],
+        drawable: false,
     }
 }
 
@@ -2323,6 +2599,98 @@ mod tests {
         let text = project_json(&m, &env).to_json();
         assert!(text.contains(r#"vyber_tvar_plocha\":\"polygon"#));
         assert!(text.contains(r#"polygon_plocha_bod_Lx"#));
+    }
+
+    /// George 2026-12-08: floors are drawn slab by slab for their
+    /// finishes, ceilings for their boards; Fragment gets one floor and
+    /// one ceiling per storey, U weighted by area (Σ U·A kept), the
+    /// ceiling's tiles joined into one outline.
+    #[test]
+    fn floors_and_ceilings_of_a_storey_go_to_fragment_as_one() {
+        let v = |x: f64, y: f64| DVec2::new(x, y);
+        // RD Baláž's three ceilings, edge to edge (1 mm apart at 6,862/6,863)
+        let tiles = vec![
+            vec![
+                v(-0.15, 12.0),
+                v(-0.15, -0.15),
+                v(7.75, -0.15),
+                v(7.75, 3.237),
+                v(9.613, 3.237),
+                v(9.613, -0.15),
+                v(14.825, -0.15),
+                v(14.825, 12.0),
+                v(9.588, 12.0),
+                v(9.588, 9.688),
+                v(8.463, 9.688),
+                v(8.463, 6.862),
+                v(5.5, 6.863),
+                v(5.5, 12.0),
+            ],
+            vec![
+                v(7.75, -0.15),
+                v(9.613, -0.15),
+                v(9.613, 3.237),
+                v(7.75, 3.237),
+            ],
+            vec![
+                v(9.588, 12.0),
+                v(5.5, 12.0),
+                v(5.5, 6.863),
+                v(8.463, 6.862),
+                v(8.463, 9.688),
+                v(9.588, 9.688),
+            ],
+        ];
+        let whole = union_outline(&tiles).expect("one outline");
+        assert_eq!(whole.len(), 4, "{whole:?}");
+        let area = polygon::signed_area2(&whole).abs() / 2.0;
+        assert!((area - 14.975 * 12.15).abs() < 0.01, "{area}");
+        // two apart: no single outline
+        let apart = vec![
+            vec![v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
+            vec![v(2.0, 0.0), v(3.0, 0.0), v(3.0, 1.0), v(2.0, 1.0)],
+        ];
+        assert!(union_outline(&apart).is_none());
+        // merging: two floors of one storey, U 0,25 on 30 m², 0,20 on 10 m²
+        let floor = |u: f64, a: f64, x: f64| Surface {
+            kind: SurfaceKind::FloorOther,
+            name: "Slab".into(),
+            storey: "1. NP".into(),
+            length: 0.0,
+            width: 0.0,
+            gross: a,
+            azimuth: None,
+            u: Some(u),
+            r: Some(1.0 / u - 0.21),
+            thickness: 500.0,
+            assembly: format!("Podlaha U {u}"),
+            layers: String::new(),
+            openings: vec![],
+            place: Some(Place {
+                origin: DVec2::ZERO,
+                angle: 0.0,
+                base: 0.0,
+                horizontal: true,
+            }),
+            shape: None,
+            regions: vec![vec![v(x, 0.0), v(x + 1.0, 0.0), v(x + 1.0, 1.0), v(x, 1.0)]],
+            drawable: false,
+        };
+        let mut env = Envelope {
+            surfaces: vec![floor(0.25, 30.0, 0.0), floor(0.20, 10.0, 1.0)],
+            ..Default::default()
+        };
+        merge_horizontal(&mut env);
+        assert_eq!(env.surfaces.len(), 1);
+        let s = &env.surfaces[0];
+        assert_eq!(s.name, "Podlaha 1. NP");
+        assert!((s.gross - 40.0).abs() < 1e-9);
+        // Σ U·A = 0,25·30 + 0,20·10 = 9,5 → U = 0,2375
+        assert!((s.u.unwrap() - 0.2375).abs() < 1e-9);
+        assert!((s.r.unwrap() - (1.0 / 0.2375 - 0.21)).abs() < 1e-9);
+        assert!(s.assembly.starts_with("Vážený priemer"), "{}", s.assembly);
+        draw_horizontal(&mut env);
+        assert!(env.surfaces[0].place.is_some());
     }
 
     /// vyhl. 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3: tables C, D
