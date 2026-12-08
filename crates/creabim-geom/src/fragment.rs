@@ -216,6 +216,90 @@ pub struct Surface {
     /// Where it stands in the building, for Fragment's 3D builder
     /// ("Stavitel"); none where it is not known.
     pub place: Option<Place>,
+    /// Its true outline in plan (a floor, a ceiling, a flat roof), at most
+    /// [`STAVITEL_POINTS`] corners: Fragment's builder draws it as a
+    /// "voľný polygón" instead of the rectangle of the same area.
+    pub shape: Option<Vec<DVec2>>,
+}
+
+/// Corners of Fragment's "voľný polygón" (points A…L).
+pub const STAVITEL_POINTS: usize = 12;
+
+/// The outline without repeated corners and corners on a straight run.
+fn clean_outline(poly: &[DVec2]) -> Vec<DVec2> {
+    let mut pts: Vec<DVec2> = vec![];
+    for p in poly {
+        if pts.last().is_none_or(|q| q.distance(*p) > 1e-4) {
+            pts.push(*p);
+        }
+    }
+    while pts.len() > 1 && pts[0].distance(pts[pts.len() - 1]) <= 1e-4 {
+        pts.pop();
+    }
+    loop {
+        let n = pts.len();
+        if n < 4 {
+            return pts;
+        }
+        let straight = (0..n).find(|&i| {
+            let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            let (u, v) = (b - a, c - b);
+            u.perp_dot(v).abs() <= 1e-6 * (u.length() * v.length()).max(1e-9) && u.dot(v) > 0.0
+        });
+        match straight {
+            Some(i) => {
+                pts.remove(i);
+            }
+            None => return pts,
+        }
+    }
+}
+
+/// `poly` cut into pieces of at most [`STAVITEL_POINTS`] corners, by
+/// straight cuts across its longer side through one of its own corners;
+/// none where it cannot be.
+fn stavitel_pieces(poly: &[DVec2], depth: u32) -> Option<Vec<Vec<DVec2>>> {
+    let poly = clean_outline(poly);
+    if poly.len() < 3 {
+        return Some(vec![]);
+    }
+    if poly.len() <= STAVITEL_POINTS {
+        return Some(vec![poly]);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let (lo, hi) = poly.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let along_x = hi.x - lo.x >= hi.y - lo.y;
+    let axis = |p: &DVec2| if along_x { p.x } else { p.y };
+    let mid = (axis(&lo) + axis(&hi)) / 2.0;
+    // the corner nearest the middle, not on the edge of the box
+    let cut = poly
+        .iter()
+        .map(axis)
+        .filter(|c| *c > axis(&lo) + 0.05 && *c < axis(&hi) - 0.05)
+        .min_by(|a, b| (a - mid).abs().total_cmp(&(b - mid).abs()))?;
+    let big = 1e6;
+    let (a_hi, b_lo) = if along_x {
+        (DVec2::new(cut, big), DVec2::new(cut, -big))
+    } else {
+        (DVec2::new(big, cut), DVec2::new(-big, cut))
+    };
+    let area = |p: &[DVec2]| polygon::signed_area2(p).abs() / 2.0;
+    let whole = area(&poly);
+    let mut out = vec![];
+    for half in [
+        crate::thermalcut::clip_box(&poly, DVec2::splat(-big), a_hi),
+        crate::thermalcut::clip_box(&poly, b_lo, DVec2::splat(big)),
+    ] {
+        out.extend(stavitel_pieces(&half, depth - 1)?);
+    }
+    let sum: f64 = out.iter().map(|p| area(p)).sum();
+    // a half that fell apart into parts joined by seams on the cut
+    ((sum - whole).abs() <= 1e-6 * whole.max(1.0)).then_some(out)
 }
 
 /// Where a surface stands: a wall from its left end seen from outside
@@ -597,6 +681,56 @@ pub fn envelope(model: &Model) -> Envelope {
         } else {
             vec![(kind, plan * slope)]
         };
+        // a single part, flat and as big as what it covers: its true
+        // outline, cut into pieces Fragment's builder can draw (George
+        // 2026-12-08: the ceiling looked unfinished as rectangles)
+        let shapes: Option<Vec<Vec<DVec2>>> = (parts.len() == 1 && (slope - 1.0).abs() < 1e-9)
+            .then(|| {
+                let pieces: Vec<Vec<DVec2>> = if others || matches!(e.kind, ElementKind::Roof(_)) {
+                    regions.clone()
+                } else if holes.is_empty() {
+                    vec![outline.clone()]
+                } else {
+                    return None;
+                };
+                let mut out = vec![];
+                for p in &pieces {
+                    out.extend(stavitel_pieces(p, 3)?);
+                }
+                let sum: f64 = out
+                    .iter()
+                    .map(|p| polygon::signed_area2(p).abs() / 2.0)
+                    .sum();
+                ((sum - plan).abs() <= 0.005 * plan.max(1.0) && !out.is_empty()).then_some(out)
+            })
+            .flatten();
+        if let Some(shapes) = shapes {
+            let n = shapes.len();
+            for (j, piece) in shapes.into_iter().enumerate() {
+                let mut s = surface(model, e, kind, &storey);
+                if n > 1 {
+                    s.name = format!("{} {}/{n}", s.name, j + 1);
+                }
+                let area = polygon::signed_area2(&piece).abs() / 2.0;
+                let (l, w) = rectangle(&piece, area);
+                s.length = l;
+                s.width = w;
+                s.gross = area;
+                let (lo, hi) = piece.iter().fold(
+                    (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+                    |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+                );
+                s.place = Some(Place {
+                    origin: DVec2::new(lo.x, hi.y),
+                    angle: 0.0,
+                    base: at,
+                    horizontal: true,
+                });
+                s.shape = Some(piece);
+                out.surfaces.push(s);
+            }
+            continue;
+        }
         // the parts' rectangles side by side (PV1 next to PVT)
         let mut beside = 0.0;
         for (kind, area) in parts {
@@ -679,6 +813,7 @@ fn surface(model: &Model, e: &creabim_core::Element, kind: SurfaceKind, storey: 
         layers,
         openings: vec![],
         place: None,
+        shape: None,
     }
 }
 
@@ -1271,21 +1406,70 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         st.insert(format!("dlzka_{k}"), tel(s.length));
         st.insert(format!("fix_dlzka_{k}"), tel(1.0));
         st.insert(format!("sirka_{k}"), tel(s.width));
-        st.insert(format!("fix_sirka_{k}"), tel(0.0));
+        // a drawn outline: as Fragment's builder fills it in ("z 3D")
+        let drawn = s.place.is_some()
+            && s.shape
+                .as_ref()
+                .is_some_and(|p| (3..=STAVITEL_POINTS).contains(&p.len()));
+        let fix = if drawn { s.gross } else { 0.0 };
+        st.insert(format!("fix_sirka_{k}"), tel(fix));
         st.insert(format!("orient_{k}"), orientation(s.azimuth));
         st.insert(format!("plocha_{k}"), tel(net));
-        st.insert(format!("fix_plocha_{k}"), tel(0.0));
-        st.insert(format!("z3D_{k}"), checkbox(false));
-        let shape = json!({
-            "tvar2D": {
-                "vyber_tvar_plocha": "obdlznik",
-                "obdlznik_plocha_usek_AyBy_By_Cy": round3(s.width),
-                "obdlznik_plocha_usek_AxDx_Dx_Cx": round3(s.length),
-                "areas_perimeter": {"obsah": round3(s.gross), "obvod": round3(2.0 * (s.length + s.width))},
-            },
-            "tvar3D": {"pole": [stavitel(s, zero)]},
+        st.insert(format!("fix_plocha_{k}"), tel(fix));
+        let tvar2d = match (&s.shape, &s.place) {
+            (Some(poly), Some(p)) if drawn => {
+                // the outline in the surface's own frame: x along its
+                // direction, y away to its right seen from above (as the
+                // rectangle's side AB), A first, padded to 12 corners by
+                // repeating the last
+                let e1 = DVec2::new(p.angle.cos(), p.angle.sin());
+                let local: Vec<DVec2> = poly
+                    .iter()
+                    .map(|q| {
+                        let d = *q - p.origin;
+                        DVec2::new(d.dot(e1), -d.dot(e1.perp()))
+                    })
+                    .collect();
+                let mut o = Ordered::new().with("vyber_tvar_plocha", Value::from("polygon"));
+                for i in 0..STAVITEL_POINTS {
+                    let q = local[i.min(local.len() - 1)];
+                    let letter = (b'A' + i as u8) as char;
+                    o.insert(format!("polygon_plocha_bod_{letter}x"), json!(round3(q.x)));
+                    o.insert(format!("polygon_plocha_bod_{letter}y"), json!(round3(q.y)));
+                }
+                let obvod: f64 = (0..local.len())
+                    .map(|i| local[i].distance(local[(i + 1) % local.len()]))
+                    .sum();
+                Some(
+                    o.with(
+                        "areas_perimeter",
+                        Ordered::new()
+                            .with("obsah", json!(round3(s.gross)))
+                            .with("obvod", json!(round3(obvod))),
+                    ),
+                )
+            }
+            _ => None,
+        };
+        // Fragment takes a drawn shape's area from the builder ("z 3D")
+        st.insert(format!("z3D_{k}"), checkbox(tvar2d.is_some()));
+        let tvar2d = tvar2d.unwrap_or_else(|| {
+            Ordered::new()
+                .with("vyber_tvar_plocha", Value::from("obdlznik"))
+                .with("obdlznik_plocha_usek_AyBy_By_Cy", json!(round3(s.width)))
+                .with("obdlznik_plocha_usek_AxDx_Dx_Cx", json!(round3(s.length)))
+                .with(
+                    "areas_perimeter",
+                    Ordered::new()
+                        .with("obsah", json!(round3(s.gross)))
+                        .with("obvod", json!(round3(2.0 * (s.length + s.width)))),
+                )
         });
-        st.insert(format!("tvar2D3D_{k}"), textarea(&shape.to_string()));
+        let shape = Ordered::new().with("tvar2D", tvar2d).with(
+            "tvar3D",
+            Ordered::new().with("pole", Value::Array(vec![stavitel(s, zero)])),
+        );
+        st.insert(format!("tvar2D3D_{k}"), textarea(&shape.to_json()));
         st.insert(format!("u_{k}"), tel(u));
         st.insert(format!("fix_u_{k}"), tel(0.0));
         st.insert(format!("ua_{k}"), tel(ua));
@@ -1586,6 +1770,112 @@ pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ord
     (o, notes)
 }
 
+/// Whether a building kind rates forced ventilation and cooling (vyhl.
+/// 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3, table C).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VentRating {
+    /// "nehodnotí sa": the fans' and cooling's electricity count nowhere.
+    NotRated,
+    /// "nie je určené": no scale of its own, the energy still counts.
+    NoScale,
+    /// A scale of its own; counts when the cooled and forced-ventilated
+    /// rooms make up at least 80 % of the floor area (pozn. b)).
+    Rated,
+}
+
+/// What vyhl. 364/2012 Z. z. (v znení 35/2020 Z. z.), príloha 3 rates for
+/// one of Fragment's building kinds ([`building_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rating {
+    /// Name as the decree's tables write it.
+    pub name: &'static str,
+    /// Table F, globálny ukazovateľ – primárna energia: upper limits of
+    /// classes A0 and A1, kWh/(m²·a).
+    pub a0: f64,
+    pub a1: f64,
+    /// Table C, nútené vetranie a chladenie.
+    pub ventilation: VentRating,
+    /// Table D, osvetlenie: rodinné and bytové domy "nehodnotí sa".
+    pub lighting: bool,
+}
+
+/// [`Rating`] of a building kind 0–7 (other numbers: a family house).
+pub fn rating(kind: i64) -> Rating {
+    use VentRating::*;
+    let r = |name, a0, a1, ventilation, lighting| Rating {
+        name,
+        a0,
+        a1,
+        ventilation,
+        lighting,
+    };
+    match kind {
+        1 => r("bytové domy", 32.0, 63.0, NotRated, false),
+        2 => r("administratívne budovy", 61.0, 122.0, Rated, true),
+        3 => r(
+            "budovy škôl a školských zariadení",
+            34.0,
+            68.0,
+            NoScale,
+            true,
+        ),
+        4 => r("budovy nemocníc", 98.0, 196.0, Rated, true),
+        5 => r("budovy hotelov a reštaurácií", 82.0, 164.0, Rated, true),
+        6 => r(
+            "športové haly a iné budovy určené na šport",
+            46.0,
+            92.0,
+            NoScale,
+            true,
+        ),
+        7 => r(
+            "budovy pre veľkoobchodné a maloobchodné služby",
+            107.0,
+            214.0,
+            Rated,
+            true,
+        ),
+        _ => r("rodinné domy", 54.0, 108.0, NotRated, false),
+    }
+}
+
+/// One line for the export's notes: what the building kind rates.
+pub fn rating_note(kind: i64) -> String {
+    let r = rating(kind);
+    let mut rated = vec!["vykurovanie", "príprava teplej vody"];
+    match r.ventilation {
+        VentRating::NotRated => {}
+        VentRating::NoScale => rated.push("nútené vetranie a chladenie (bez vlastnej škály)"),
+        VentRating::Rated => rated.push(
+            "nútené vetranie a chladenie (ak chladené a nútene vetrané miestnosti majú ≥ 80 % podlahovej plochy)",
+        ),
+    }
+    if r.lighting {
+        rated.push("osvetlenie");
+    }
+    let mut out = format!(
+        "Druh budovy: {} – hodnotí sa {}; A0 ≤ {} kWh/(m²a), A1 ≤ {} (vyhl. 364/2012 Z. z., príloha 3).",
+        r.name,
+        rated.join(", "),
+        fmt(r.a0),
+        fmt(r.a1)
+    );
+    let mut not = vec![];
+    if r.ventilation == VentRating::NotRated {
+        not.push("chladenie a vetranie");
+    }
+    if !r.lighting {
+        not.push("osvetlenie");
+    }
+    if !not.is_empty() {
+        out.push_str(&format!(
+            " Riadky {} sa nehodnotia – v tabuľke 30 Fragmentu nechaj 0; rekuperácia sa prejaví len v potrebe tepla na vykurovanie.",
+            not.join(" a ")
+        ));
+    }
+    out
+}
+
 /// The project file, as text, and what it could not tell.
 pub fn export(model: &Model) -> (String, Vec<String>) {
     let env = envelope(model);
@@ -1610,6 +1900,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
         ),
         None => "Fragment: obec z Informácií o projekte (katastrálne územie, adresa) sa v zozname Fragmentu nenašla – vyber Kraj, Okres a Obec vo Fragmente.".to_string(),
     });
+    warnings.push(rating_note(building_kind(&use_)));
     warnings.extend(ventilation(volume, building_kind(&use_), &recuperation::recovery(model)).1);
     (project_json(model, &env).to_json(), warnings)
 }
@@ -1927,6 +2218,104 @@ mod tests {
         // numbers of the form are text, of the table numbers
         assert!(v["vyhrievane_plochy"]["podlazia"]["pocet_podlazi"]["value"].is_string());
         assert!(st["dlzka_1"]["value"].is_number());
+    }
+
+    /// George 2026-12-08: in Fragment's builder the ceiling looked
+    /// unfinished (equal-area rectangles at the outline's corner). RD
+    /// Baláž's main ceiling has 14 corners: cut into pieces of ≤ 12
+    /// corners, the same area, drawn as "voľný polygón".
+    #[test]
+    fn ceilings_go_to_the_builder_in_their_true_shape() {
+        let v = |x: f64, y: f64| DVec2::new(x, y);
+        let ceiling = [
+            v(-0.15, 12.0),
+            v(-0.15, -0.15),
+            v(7.75, -0.15),
+            v(7.75, 3.237),
+            v(9.613, 3.237),
+            v(9.613, -0.15),
+            v(14.825, -0.15),
+            v(14.825, 12.0),
+            v(9.588, 12.0),
+            v(9.588, 9.688),
+            v(8.463, 9.688),
+            v(8.463, 6.862),
+            v(5.5, 6.863),
+            v(5.5, 12.0),
+        ];
+        let area = |p: &[DVec2]| polygon::signed_area2(p).abs() / 2.0;
+        let pieces = stavitel_pieces(&ceiling, 3).expect("pieces");
+        assert!(pieces.len() >= 2);
+        assert!(pieces.iter().all(|p| p.len() <= STAVITEL_POINTS));
+        let sum: f64 = pieces.iter().map(|p| area(p)).sum();
+        assert!((sum - area(&ceiling)).abs() < 1e-6, "{sum}");
+        // a rectangle stays one piece without corners on its straight runs
+        let r = clean_outline(&[
+            v(0.0, 0.0),
+            v(2.0, 0.0),
+            v(4.0, 0.0),
+            v(4.0, 3.0),
+            v(0.0, 3.0),
+        ]);
+        assert_eq!(r.len(), 4);
+        // in the file: a horizontal surface with its outline is a polygon
+        // of 12 points in its own frame, its area from the builder
+        // (a flat roof: a pitched one keeps its rectangle of the sloped area)
+        let mut doc = Document::from_model(house_for_file());
+        let mut tx = Transaction::new("flat");
+        for before in doc.model().iter() {
+            if let ElementKind::Roof(_) = &before.kind {
+                let mut after = before.clone();
+                if let ElementKind::Roof(r) = &mut after.kind {
+                    r.shape = creabim_core::RoofShape::Flat;
+                }
+                tx = tx.replace(before.clone(), after);
+            }
+        }
+        doc.commit(tx).unwrap();
+        let m = doc.model().clone();
+        let env = envelope(&m);
+        let drawn: Vec<&Surface> = env.surfaces.iter().filter(|s| s.shape.is_some()).collect();
+        assert!(!drawn.is_empty());
+        for s in &drawn {
+            let poly = s.shape.as_ref().unwrap();
+            assert!((area(poly) - s.gross).abs() < 1e-6);
+        }
+        let text = project_json(&m, &env).to_json();
+        assert!(text.contains(r#"vyber_tvar_plocha\":\"polygon"#));
+        assert!(text.contains(r#"polygon_plocha_bod_Lx"#));
+    }
+
+    /// vyhl. 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3: tables C, D
+    /// and F (read 2026-12-08 from slov-lex 20200310_5228660-2.pdf).
+    #[test]
+    fn building_kinds_rate_what_the_decree_rates() {
+        let rd = rating(building_kind("Rodinný dom"));
+        assert_eq!(
+            (rd.a0, rd.a1, rd.ventilation, rd.lighting),
+            (54.0, 108.0, VentRating::NotRated, false)
+        );
+        let bd = rating(building_kind("Bytový dom"));
+        assert_eq!(
+            (bd.a0, bd.ventilation, bd.lighting),
+            (32.0, VentRating::NotRated, false)
+        );
+        assert_eq!(
+            rating(building_kind("administratívna budova")).ventilation,
+            VentRating::Rated
+        );
+        assert_eq!(
+            rating(building_kind("základná škola")).ventilation,
+            VentRating::NoScale
+        );
+        assert_eq!(rating(7).a0, 107.0);
+        let note = rating_note(0);
+        assert!(
+            note.contains("chladenie a vetranie a osvetlenie sa nehodnotia"),
+            "{note}"
+        );
+        assert!(note.contains("A0 ≤ 54"), "{note}");
+        assert!(!rating_note(2).contains("nehodnotia"));
     }
 
     #[test]
