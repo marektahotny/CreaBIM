@@ -11223,5 +11223,13 @@
  "support CD": "nosné CD",
  "substructure": "konstrukce",
  "whole ceiling": "celý podhled",
- "Ceiling substructure": "Nosná konstrukce podhledu"
+ "Ceiling substructure": "Nosná konstrukce podhledu",
+ "Softwood – sawn timber (C, graded in bending)": "Jehličnaté – řezivo (C, tříděné ohybem)",
+ "Softwood – lamellas (T, graded in tension)": "Jehličnaté – lamely (T, tříděné tahem)",
+ "Hardwood (D, graded in bending)": "Listnaté (D, tříděné ohybem)",
+ "Glued laminated timber (GL)": "Lepené lamelové dřevo (GL)",
+ "softwood": "jehličnaté řezivo",
+ "softwood lamellas": "jehličnaté lamely",
+ "hardwood": "listnaté",
+ "glulam": "lepené lamelové"
 }
