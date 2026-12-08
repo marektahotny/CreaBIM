@@ -43,12 +43,13 @@ pub(super) struct StylesUi {
 const PREVIEW: &str = "Preview style";
 
 /// The categories object styles are set for: those with linework.
-pub(super) const STYLED: [Category; 20] = [
+pub(super) const STYLED: [Category; 21] = [
     Category::Walls,
     Category::Slabs,
     Category::Roofs,
     Category::Columns,
     Category::Beams,
+    Category::RoofFraming,
     Category::Footings,
     Category::Doors,
     Category::Windows,
