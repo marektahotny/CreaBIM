@@ -2828,6 +2828,7 @@ mod core_tests {
                 wrap: Default::default(),
                 thermal: None,
                 plinth: None,
+                r_required: None,
             }),
         );
         let mut a = wall(lid, (0.0, 0.0), (0.0, 5.0), 0.48);

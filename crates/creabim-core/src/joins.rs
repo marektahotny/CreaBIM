@@ -1931,6 +1931,7 @@ mod tests {
                 wrap: Default::default(),
                 thermal: None,
                 plinth: None,
+                r_required: None,
             }),
         );
         let aid = a.id;

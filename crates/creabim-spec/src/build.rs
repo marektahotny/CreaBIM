@@ -603,6 +603,7 @@ fn assembly(c: &mut Ctx, a: &f::Assembly, at: &Path) {
         wrap: Default::default(),
         thermal: None,
         plinth: None,
+        r_required: None,
     };
     c.insert(
         &a.id,

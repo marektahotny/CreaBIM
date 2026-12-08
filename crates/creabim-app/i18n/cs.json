@@ -11198,5 +11198,20 @@
  "wind zone": "větrná oblast",
  "Near the border of a zone: check it in the map of the national annex.": "Blízko hranice oblasti: ověř ji v mapě národní přílohy.",
  "Fill in by the site": "Předvyplnit podle místa stavby",
- "Sets the snow zone and the wind zone from the maps at the site (the wind zone rises with the altitude)": "Nastaví sněhovou a větrnou oblast z map v místě stavby (větrná oblast stoupá s nadmořskou výškou)"
+ "Sets the snow zone and the wind zone from the maps at the site (the wind zone rises with the altitude)": "Nastaví sněhovou a větrnou oblast z map v místě stavby (větrná oblast stoupá s nadmořskou výškou)",
+ "Required thermal resistance R ≥": "Požadovaný tepelný odpor R ≥",
+ "No requirement": "Bez požadavku",
+ "(kept with the build-up)": "(uloženo u skladby)",
+ "Required thermal resistance": "Požadovaný tepelný odpor",
+ "R of the layers (Σ d/λ)": "R vrstev (Σ d/λ)",
+ "λ missing": "chybí λ",
+ "RT with the timber; e": "RT se dřevem; e",
+ "R with the timber (RT − Rsi − Rse); U": "R se dřevem (RT − Rsi − Rse); U",
+ "R with the timber": "R se dřevem",
+ "Timber in the insulation": "Dřevo v tepelné izolaci",
+ "none found in the model": "v modelu žádné",
+ "designer's requirement": "požadavek projektanta",
+ "Pcs": "Ks",
+ "Share": "Podíl",
+ "the member has no material": "prvek nemá materiál"
 }

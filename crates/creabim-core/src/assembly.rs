@@ -211,6 +211,12 @@ pub struct Assembly {
     /// finished ground ([`crate::plinth`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plinth: Option<crate::plinth::Plinth>,
+    /// The least thermal resistance R it must have, m²K/W, as the
+    /// designer requires it (George 2026-12-08: a ceiling under a truss
+    /// roof R ≥ 10); checked with the timber in its insulation
+    /// ([`crate::thermal::bridged`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r_required: Option<f64>,
 }
 
 /// Which layers of a wall turn round the core's edge into the reveal of
@@ -388,6 +394,7 @@ impl Assembly {
             wrap: RevealWrap::default(),
             thermal: None,
             plinth: None,
+            r_required: None,
         }
     }
 

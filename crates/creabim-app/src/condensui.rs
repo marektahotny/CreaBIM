@@ -194,6 +194,12 @@ impl CreaBimApp {
             (thermcheck::tables_of(model), asms)
         });
         let (tables, asms) = (&memo.0, &memo.1);
+        // the build-up's R with the timber in its insulation (STN EN ISO
+        // 6946, 6.7.2), again only when the model or the choice changed
+        let rc = self.memo.get("condens.r", model, s.assembly, || {
+            r_check(model, s.assembly)
+        });
+        let mut required: Option<Option<f64>> = None;
         let need = [
             thermcheck::RS,
             thermcheck::FORMULAS,
@@ -297,6 +303,38 @@ impl CreaBimApp {
                                 calc = true;
                             }
                         });
+                        if let Some(rc) = rc.as_ref() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(t("Required thermal resistance R ≥"));
+                                match rc.required {
+                                    None => {
+                                        if ui.button(t("enter")).clicked() {
+                                            required = Some(Some(10.0));
+                                        }
+                                    }
+                                    Some(r) => {
+                                        let mut v = r;
+                                        let resp = ui.add(
+                                            egui::DragValue::new(&mut v)
+                                                .speed(0.05)
+                                                .range(0.0..=50.0)
+                                                .max_decimals(2)
+                                                .suffix(" m²·K/W"),
+                                        );
+                                        if resp.changed() && (v - r).abs() > 1e-9 {
+                                            required = Some(Some(v));
+                                        }
+                                        if ui.small_button(t("No requirement")).clicked() {
+                                            required = Some(None);
+                                        }
+                                    }
+                                }
+                                ui.weak(t("(kept with the build-up)"));
+                            });
+                            ui.add_space(4.0);
+                            r_table(ui, rc);
+                            ui.add_space(6.0);
+                        }
                         if let Some(e) = &s.error {
                             ui.colored_label(ui.visuals().error_fg_color, e);
                         }
@@ -341,11 +379,201 @@ impl CreaBimApp {
                 }
             }
         }
+        if let (Some(r), Some(id)) = (required, s.assembly) {
+            if let Some(before) = self.doc.model().get(id).cloned() {
+                let mut after = before.clone();
+                if let ElementKind::Assembly(a) = &mut after.kind {
+                    a.r_required = r;
+                }
+                let tx =
+                    creabim_core::Transaction::new(crate::i18n::tr("Required thermal resistance"))
+                        .replace(before, after);
+                if let Err(e) = self.doc.commit_merged(tx) {
+                    self.status = e.to_string();
+                }
+            }
+        }
         if !open {
             self.memo.forget("condens");
+            self.memo.forget("condens.r");
         }
         self.condens = open.then_some(s);
     }
+}
+
+/// A build-up's R: by its layers, and with the timber set into its
+/// insulation in the ceilings and roofs built of it (STN EN ISO 6946,
+/// 6.7.2), against the R it must have.
+#[derive(Debug)]
+pub struct RCheck {
+    pub thermal: creabim_core::thermal::Thermal,
+    pub timbers: Vec<creabim_core::thermal::Timber>,
+    pub bridged: Option<creabim_core::thermal::Bridged>,
+    /// The ceilings and roofs it is in, by mark or name.
+    pub elements: Vec<String>,
+    pub required: Option<f64>,
+}
+
+pub fn r_check(model: &Model, id: Option<ElementId>) -> Option<RCheck> {
+    use creabim_core::thermal;
+    let e = model.get(id?)?;
+    let ElementKind::Assembly(a) = &e.kind else {
+        return None;
+    };
+    let th = thermal::of_assembly(model, a, None);
+    let (timbers, on) = thermal::timbers_of_assembly(model, e.id);
+    let bridged = thermal::bridged(&th, &timbers);
+    let elements = on
+        .iter()
+        .filter_map(|i| model.get(*i))
+        .map(|x| x.mark.clone().unwrap_or_else(|| x.name.clone()))
+        .collect();
+    Some(RCheck {
+        thermal: th,
+        timbers,
+        bridged,
+        elements,
+        required: a.r_required,
+    })
+}
+
+/// R by the layers, with the timber, and the check.
+fn r_table(ui: &mut egui::Ui, rc: &RCheck) {
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let th = &rc.thermal;
+    let mut rows: Vec<(String, String, String)> = vec![];
+    let r_of = |r: f64| format!("{} m²·K/W", num(r, 3));
+    match th.u {
+        Some(u) => {
+            rows.push((
+                t("R of the layers (Σ d/λ)"),
+                r_of(th.r),
+                "STN EN ISO 6946".into(),
+            ));
+            rows.push((
+                "RT = Rsi + R + Rse; U".to_string(),
+                format!("{}; {} W/(m²·K)", r_of(th.r_total), num(u, 3)),
+                format!("Rsi {} / Rse {}", num(th.rsi, 2), num(th.rse, 2)),
+            ));
+        }
+        None => {
+            let names: Vec<String> = th.missing().iter().map(|l| l.name.clone()).collect();
+            rows.push((
+                t("R of the layers (Σ d/λ)"),
+                t("λ missing"),
+                names.join(", "),
+            ));
+        }
+    }
+    let mut ok = None;
+    if let Some(b) = &rc.bridged {
+        rows.push((
+            "R'T / R''T".into(),
+            format!("{} / {} m²·K/W", num(b.r_upper, 3), num(b.r_lower, 3)),
+            "STN EN ISO 6946, 6.7.2".into(),
+        ));
+        rows.push((
+            t("RT with the timber; e"),
+            format!("{}; {} %", r_of(b.r_total), num(b.error * 100.0, 1)),
+            "STN EN ISO 6946, 6.7.2".into(),
+        ));
+        rows.push((
+            t("R with the timber (RT − Rsi − Rse); U"),
+            format!("{}; {} W/(m²·K)", r_of(b.r), num(b.u, 3)),
+            rc.elements.join(", "),
+        ));
+        ok = rc.required.map(|req| (req, b.r));
+    } else if th.u.is_some() {
+        if !rc.timbers.is_empty() {
+            let missing: Vec<String> = rc
+                .timbers
+                .iter()
+                .filter(|x| x.lambda.is_none())
+                .map(|x| x.material.clone())
+                .collect();
+            if !missing.is_empty() {
+                rows.push((t("R with the timber"), t("λ missing"), missing.join(", ")));
+            }
+        } else if !rc.elements.is_empty() {
+            rows.push((
+                t("Timber in the insulation"),
+                t("none found in the model"),
+                rc.elements.join(", "),
+            ));
+        }
+        if rc.timbers.iter().all(|x| x.lambda.is_some()) {
+            ok = rc.required.map(|req| (req, th.r));
+        }
+    }
+    if let Some((req, r)) = ok {
+        rows.push((
+            format!("R ≥ {}", num(req, 2)),
+            if r >= req - 1e-9 {
+                t("meets")
+            } else {
+                t("does not meet")
+            },
+            t("designer's requirement"),
+        ));
+    }
+    let cols = [
+        Col::text("Physical quantity"),
+        Col::num("Value", ""),
+        Col::text("Source"),
+    ];
+    sheet::show(
+        ui,
+        "condens.r",
+        &cols,
+        rows.len(),
+        |row, i| {
+            let r = &rows[i];
+            row.text(r.0.clone());
+            row.strong(r.1.clone());
+            row.weak(r.2.clone());
+        },
+        None,
+    );
+    if rc.bridged.is_none() {
+        return;
+    }
+    let cols = [
+        Col::text("Timber in the insulation"),
+        Col::num("Pcs", ""),
+        Col::text("λ"),
+        Col::num("Depth", "mm"),
+        Col::num("Share", "%"),
+    ];
+    let ts = &rc.timbers;
+    sheet::show(
+        ui,
+        "condens.timber",
+        &cols,
+        ts.len(),
+        |row, i| {
+            let x = &ts[i];
+            row.text(format!("{} {}", t(x.role.label()), x.section));
+            row.text(x.count.to_string());
+            row.text(format!(
+                "{} ({}{})",
+                x.lambda.map_or("—".into(), |l| num(l, 3)),
+                x.material,
+                if x.assumed {
+                    format!(", {}", t("the member has no material"))
+                } else {
+                    String::new()
+                }
+            ));
+            row.text(format!(
+                "{} – {}",
+                num(x.from * 1000.0, 0),
+                num(x.to * 1000.0, 0)
+            ));
+            row.text(num(x.fraction * 100.0, 2));
+        },
+        None,
+    );
 }
 
 /// The coldest row with condensation, else the first.
