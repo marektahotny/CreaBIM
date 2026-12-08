@@ -104,6 +104,25 @@ impl Looks {
             let Some(cat) = Category::of(e, &cutters) else {
                 continue;
             };
+            // the krov looks as the beams and columns it was before it had
+            // a category of its own, till styled or overridden itself
+            let cat = match cat {
+                Category::RoofFraming
+                    if pack.object_style(cat, None).is_none()
+                        && !v
+                            .look
+                            .overrides
+                            .iter()
+                            .any(|o| o.target == Target::Category(cat)) =>
+                {
+                    if matches!(e.kind, ElementKind::Column(_)) {
+                        Category::Columns
+                    } else {
+                        Category::Beams
+                    }
+                }
+                c => c,
+            };
             let material = creabim_core::material_of(model, e);
             let mut l = Look::default();
             let apply = |l: &mut Look, s: &styles::ObjectStyle| {
