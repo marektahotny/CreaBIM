@@ -40,7 +40,7 @@ impl VisTarget {
 }
 
 /// The quick switches of a Visibility menu: groups of categories, by key.
-pub(super) const QUICK: [(&str, &str, &str, &[Category]); 4] = [
+pub(super) const QUICK: [(&str, &str, &str, &[Category]); 5] = [
     ("grids", "Grids", "grid-3x3", &[Category::Grids]),
     (
         "annotation",
@@ -56,12 +56,24 @@ pub(super) const QUICK: [(&str, &str, &str, &[Category]); 4] = [
     ),
     ("guides", "Guides", "slash", &[Category::Guides]),
     ("sketches", "Sketches", "pen-tool", &[Category::Sketches]),
+    // not a 2D object: its own switch, off by default in a storey's plan
+    // (George 2026-12-08)
+    (
+        "framing",
+        "Roof framing (krov)",
+        "roof-truss",
+        &[Category::RoofFraming],
+    ),
 ];
 
 /// What a quick switch covers, with "all" for every 2D object.
 fn quick_group(key: &str, in_3d: bool) -> Vec<Category> {
     if key == "all" {
-        let mut all: Vec<Category> = QUICK.iter().flat_map(|q| q.3.iter().copied()).collect();
+        let mut all: Vec<Category> = QUICK
+            .iter()
+            .filter(|q| q.0 != "framing")
+            .flat_map(|q| q.3.iter().copied())
+            .collect();
         if in_3d {
             all.push(Category::Openings);
         }
@@ -83,6 +95,7 @@ fn quick_hint(key: &str) -> &'static str {
         "annotation" => "Dimensions, tags, notes, level lines and section marks",
         "guides" => "Construction guides; Shift+G hides or shows them in every view",
         "grids" => "Grid lines and their bubbles",
+        "framing" => "Rafters, purlins, wall plates, posts and roof trusses with their marks. A storey's plan leaves them out unless switched on here; the roof's outline stays",
         _ => "",
     }
 }
@@ -103,7 +116,8 @@ impl CreaBimApp {
     /// What `t` leaves out now.
     pub(super) fn view_hidden(&self, t: VisTarget) -> Option<ViewHidden> {
         match t {
-            VisTarget::View(id) => self.view(id).map(|v| v.hidden.clone()),
+            // with what is off by default in it, as it draws
+            VisTarget::View(id) => self.view(id).map(|v| ViewHidden::of_view(v).into_owned()),
             VisTarget::Window3d => Some(self.vis3d.clone()),
         }
     }
@@ -767,9 +781,8 @@ impl CreaBimApp {
                     "unhideall" => {
                         self.set_view_hidden(t, "Show hidden elements", |h| h.elements.clear())
                     }
-                    "reset" => {
-                        self.set_view_hidden(t, "Show everything", |h| *h = ViewHidden::default())
-                    }
+                    "reset" => self
+                        .set_view_hidden(t, "Show everything", |h| *h = ViewHidden::everything()),
                     _ => return false,
                 }
                 true
@@ -1131,7 +1144,7 @@ impl CreaBimApp {
                 }) {
                     change = Some((
                         "Show everything".into(),
-                        Box::new(|h| *h = ViewHidden::default()),
+                        Box::new(|h| *h = ViewHidden::everything()),
                     ));
                 }
             });

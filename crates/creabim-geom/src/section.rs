@@ -1198,7 +1198,8 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     let style = v.style;
     // what the view leaves out: gone from the model it is drawn from, and
     // from the drawing (for what has to stay in that model, like levels)
-    let mut hidden = v.hidden.hidden_set(model);
+    // (with what is off by default in it: the krov in a storey's plan)
+    let mut hidden = creabim_core::visibility::ViewHidden::of_view(v).hidden_set(model);
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
     // a trade's plan marks the sections cut in it, its own, though its

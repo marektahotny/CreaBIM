@@ -5144,7 +5144,7 @@ fn pick_scene(doc: &Document, view: ElementId) -> Vec<SceneItem> {
     // model its drawing was made from
     let (hidden, axo) = match doc.model().get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => (
-            v.hidden.hidden_set(doc.model()),
+            creabim_core::visibility::ViewHidden::of_view(v).hidden_set(doc.model()),
             matches!(v.kind, creabim_core::ViewKind::Axonometric { .. }),
         ),
         _ => Default::default(),
@@ -7588,9 +7588,10 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             // over the cut too
             let cutters = creabim_core::visibility::cutters(model);
             for e in model.iter() {
-                if creabim_core::visibility::Category::of(e, &cutters)
-                    .is_some_and(|c| creabim_core::viewmodes::BUILDING.contains(&c))
-                {
+                if creabim_core::visibility::Category::of(e, &cutters).is_some_and(|c| {
+                    creabim_core::viewmodes::BUILDING.contains(&c)
+                        || c == creabim_core::visibility::Category::RoofFraming
+                }) {
                     out.entry(e.id).or_default().thin = true;
                 }
             }

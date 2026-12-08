@@ -2528,7 +2528,7 @@ pub struct View {
     #[serde(default)]
     pub style: ViewStyle,
     /// Categories, elements and grid groups this view leaves out.
-    #[serde(default, skip_serializing_if = "ViewHidden::is_empty")]
+    #[serde(default, skip_serializing_if = "ViewHidden::is_default")]
     pub hidden: ViewHidden,
     /// Another level drawn faintly under a plan, to trace and snap to.
     #[serde(default, skip_serializing_if = "Underlay::is_none")]

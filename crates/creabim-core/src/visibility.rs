@@ -49,6 +49,11 @@ pub enum Category {
     Ceilings,
     /// Pipes and ducts of building services.
     Pipes,
+    /// The roof's timber (krov): rafters, purlins, wall plates, posts,
+    /// collar ties and the prefabricated trusses with their marks, on a
+    /// layer of their own (George 2026-12-08). A storey's plan leaves it
+    /// out unless the view turns it on (see [`ViewHidden::shown`]).
+    RoofFraming,
     /// A category from a newer CreaBIM, kept so older versions still read
     /// the file.
     #[serde(other)]
@@ -56,7 +61,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 27] = [
+    pub const ALL: [Category; 28] = [
         Category::Walls,
         Category::Slabs,
         Category::Doors,
@@ -84,6 +89,7 @@ impl Category {
         Category::Rooms,
         Category::Ceilings,
         Category::Pipes,
+        Category::RoofFraming,
     ];
 
     pub fn label(self) -> &'static str {
@@ -115,6 +121,7 @@ impl Category {
             Category::Rooms => "Rooms and room separators",
             Category::Ceilings => "Ceilings",
             Category::Pipes => "Pipes and ducts",
+            Category::RoofFraming => "Roof framing (krov)",
             Category::Other => "Other",
         }
     }
@@ -145,6 +152,8 @@ impl Category {
             ElementKind::Note(_) => Category::Notes,
             ElementKind::Sketch(_) => Category::Sketches,
             ElementKind::Guide(_) => Category::Guides,
+            ElementKind::Column(c) if is_roof_timber(c.framing.as_ref()) => Category::RoofFraming,
+            ElementKind::Beam(b) if is_roof_timber(b.framing.as_ref()) => Category::RoofFraming,
             ElementKind::Column(_) => Category::Columns,
             ElementKind::Beam(_) => Category::Beams,
             ElementKind::Roof(_) | ElementKind::Flashing(_) => Category::Roofs,
@@ -160,6 +169,27 @@ impl Category {
             ElementKind::Pipe(_) | ElementKind::Valve(_) => Category::Pipes,
             _ => return None,
         })
+    }
+}
+
+/// A member of the roof's timber (not a steel frame's).
+fn is_roof_timber(f: Option<&crate::framing::Framing>) -> bool {
+    f.is_some_and(|f| f.role.is_timber())
+}
+
+impl Category {
+    /// Off unless a view turns it on, in the plans of a storey: the krov,
+    /// which a plan whose range reaches up to the roof's outline would
+    /// otherwise draw over the rooms (George 2026-12-08).
+    pub fn off_by_default(self, view: &crate::View) -> bool {
+        self == Category::RoofFraming
+            && matches!(view.kind, ViewKind::Plan { .. })
+            && view.graphics.range.is_storey()
+    }
+
+    /// Can it be off by default in some view?
+    pub fn may_be_off_by_default(self) -> bool {
+        self == Category::RoofFraming
     }
 }
 
@@ -184,9 +214,30 @@ pub struct ViewHidden {
     /// Grid groups whose lines are left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grid_groups: Vec<ElementId>,
+    /// Categories off by default in this kind of view (see
+    /// [`Category::off_by_default`]) that it shows all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<Category>,
 }
 
 impl ViewHidden {
+    /// Everything shown, also what is off by default in a view.
+    pub fn everything() -> Self {
+        Self {
+            shown: Category::ALL
+                .into_iter()
+                .filter(|c| c.may_be_off_by_default())
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Nothing left out and nothing shown by choice: nothing to store.
+    pub fn is_default(&self) -> bool {
+        self.is_empty() && self.shown.is_empty()
+    }
+
+    /// Nothing left out (what is shown by choice leaves nothing out).
     pub fn is_empty(&self) -> bool {
         self.categories.is_empty() && self.elements.is_empty() && self.grid_groups.is_empty()
     }
@@ -197,9 +248,30 @@ impl ViewHidden {
 
     pub fn set_category(&mut self, c: Category, hidden: bool) {
         self.categories.retain(|x| *x != c);
+        self.shown.retain(|x| *x != c);
         if hidden {
             self.categories.push(c);
+        } else if c.may_be_off_by_default() {
+            self.shown.push(c);
         }
+    }
+
+    /// What `view` leaves out with the categories off by default in it
+    /// added, unless it turned them on: what it draws by and what its
+    /// visibility settings show.
+    pub fn of_view(view: &crate::View) -> std::borrow::Cow<'_, ViewHidden> {
+        let h = &view.hidden;
+        let add: Vec<Category> = Category::ALL
+            .into_iter()
+            .filter(|c| c.off_by_default(view))
+            .filter(|c| !h.shown.contains(c) && !h.categories.contains(c))
+            .collect();
+        if add.is_empty() {
+            return std::borrow::Cow::Borrowed(h);
+        }
+        let mut out = h.clone();
+        out.categories.extend(add);
+        std::borrow::Cow::Owned(out)
     }
 
     pub fn set_element(&mut self, id: ElementId, hidden: bool) {
@@ -368,6 +440,81 @@ mod tests {
         assert_eq!(copy.levels().count(), m.levels().count());
         h.set_element(wall.id, false);
         assert!(h.is_empty());
+    }
+
+    #[test]
+    fn a_storeys_plan_leaves_the_krov_out_till_switched_on() {
+        use crate::framing::{self, Framing, Role};
+        let mut m = crate::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let mut rafter = Element::new(
+            "Krokva",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::ZERO, glam::DVec2::X)),
+        );
+        framing::apply(&mut rafter, Framing::new(Role::Rafter));
+        let mut steel = Element::new(
+            "HEA",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::Y, glam::DVec2::ONE)),
+        );
+        framing::apply(&mut steel, Framing::new(Role::SteelBeam));
+        let plain = Element::new(
+            "Trám",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::NEG_Y, glam::DVec2::X)),
+        );
+        for e in [&rafter, &steel, &plain] {
+            m.insert(e.clone()).unwrap();
+        }
+        let cut = cutters(&m);
+        assert_eq!(Category::of(&rafter, &cut), Some(Category::RoofFraming));
+        assert_eq!(Category::of(&steel, &cut), Some(Category::Beams));
+        assert_eq!(Category::of(&plain, &cut), Some(Category::Beams));
+
+        // a storey's plan: the krov is off, the rest of the beams stay
+        let mut plan = crate::View::plan(level);
+        let set = ViewHidden::of_view(&plan).hidden_set(&m);
+        assert!(set.contains(&rafter.id));
+        assert!(!set.contains(&steel.id) && !set.contains(&plain.id));
+        assert!(ViewHidden::of_view(&plan).hides_category(Category::RoofFraming));
+        // and nothing of it is stored on the view
+        assert!(plan.hidden.is_default());
+
+        // switched on, it shows, and stays so in the file
+        plan.hidden.set_category(Category::RoofFraming, false);
+        assert!(!ViewHidden::of_view(&plan).hides_category(Category::RoofFraming));
+        let back: crate::View =
+            serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+        assert!(!ViewHidden::of_view(&back)
+            .hidden_set(&m)
+            .contains(&rafter.id));
+        // and off again
+        plan.hidden.set_category(Category::RoofFraming, true);
+        assert!(ViewHidden::of_view(&plan)
+            .hidden_set(&m)
+            .contains(&rafter.id));
+        // "show everything" shows it too
+        plan.hidden = ViewHidden::everything();
+        assert!(!ViewHidden::of_view(&plan).hides_category(Category::RoofFraming));
+
+        // the krov drawing, a roof plan, a section and 3D show it
+        let mut krov = crate::View::plan(level);
+        krov.graphics.range.roof_framing = true;
+        let mut roof = crate::View::plan(level);
+        roof.graphics.range.from_above = true;
+        let mut section = crate::View::plan(level);
+        section.kind = ViewKind::Section {
+            start: glam::DVec2::ZERO,
+            end: glam::DVec2::X,
+            depth: 1.0,
+            cut: true,
+        };
+        let mut axo = crate::View::plan(level);
+        axo.kind = ViewKind::Axonometric {
+            azimuth: 30.0,
+            altitude: 30.0,
+        };
+        for v in [&krov, &roof, &section, &axo] {
+            assert!(!ViewHidden::of_view(v).hidden_set(&m).contains(&rafter.id));
+        }
     }
 
     #[test]

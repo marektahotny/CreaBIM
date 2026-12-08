@@ -202,6 +202,17 @@ osadené jednotky rekuperácie (Návrh rekuperácie), export zapíše do
 | `pomerRekuperacia_Exaktne`, `pomerRekuperacia` | r = prietok cez výmenníky / (n · bi · V_b), najviac 1 |
 | `pomerInfiltracia` | 1 − r |
 | `ucinnostRekuperacia` | η vážená prietokom, ak ju katalóg pozná |
+| `podiel_vnutorneho_vzduchu_Normat` | bi, s ktorým sa r počítalo (0,75 / 0,8) |
+| `Intenzita_vymeny_vzduchu_ExaktNormat`, `_Exaktne` | len ak jednotky dajú viac vzduchu ako n · bi · V_b: `exaktne`, n = Q / (bi · V_b) |
+
+Ak je prietok jednotiek väčší ako normatívna výmena (pri RD Baláž
+0,5 · 0,75 · 406,234 = 152,338 m³/h, t. j. od 8 jednotiek VENTO), celá
+výmena ide cez výmenníky (r = 1) a Fragment dostane skutočnú intenzitu
+výmeny n, takže H_v = 0,333 · Q · (1 − η) a počet jednotiek sa v PEHA
+prejaví aj nad touto hranicou (George 2026-12-08). Overené v ISOVER PEHA
+8. 12. 2026: polia sú vo formulári `tepelno_technicke`, fieldset
+`hodnotenie`, PEHA ich pri načítaní prevezme a H_v ide priamo do
+potreby tepla na vykurovanie.
 
 Prietok: lokálna jednotka v obvodovej stene `qRekuperacia` (pár
 v protichode 2 × to), centrálna jednotka súčet prívodných vyústok.
