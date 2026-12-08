@@ -658,17 +658,48 @@ fn crossing(p: DVec2, a: DVec2, q: DVec2, b: DVec2) -> Option<DVec2> {
     meet(p, a, q, b).map(|s| p + a * s)
 }
 
-/// Do the ends `p` (of a wall arriving along `d_in`) and `q` (of a wall
-/// leaving along `d_out`) meet in an L? They do when they coincide, or
-/// when both lie within `reach` of where the centrelines cross.
-fn ends_meet(p: DVec2, d_in: DVec2, q: DVec2, d_out: DVec2, reach: f64) -> bool {
+/// Do the ends `p` (of a wall arriving along `d_in`, half as thick as
+/// `t`, `len` long) and `q` (of a wall leaving along `d_out`, half as
+/// thick as `t_other`, `len_other` long) meet in an L? They do when they coincide, or when both lie
+/// within `reach` of where the centrelines cross and neither runs on past
+/// the other's far face there: a wall starting on the face of another
+/// wall near its end and running away from it (George 2026-12-08, a short
+/// wall drawn down off the outer face by the building's corner) meets
+/// that wall at a T, not in an L that turned it round into the wall.
+fn ends_meet(
+    p: DVec2,
+    d_in: DVec2,
+    (t, len): (f64, f64),
+    q: DVec2,
+    d_out: DVec2,
+    (t_other, len_other): (f64, f64),
+    reach: f64,
+) -> bool {
     if p.distance(q) < TOL {
         return true;
     }
-    if d_in.perp_dot(d_out).abs() < 0.05 {
+    let sin = d_in.perp_dot(d_out).abs();
+    if sin < 0.05 {
         return false; // (nearly) parallel: no corner to meet at
     }
-    crossing(p, d_in, q, d_out).is_some_and(|x| x.distance(p) <= reach && x.distance(q) <= reach)
+    crossing(p, d_in, q, d_out).is_some_and(|x| {
+        // how far each end runs on past the crossing (negative: short of it)
+        let (mine, other) = ((p - x).dot(d_in), (x - q).dot(d_out));
+        let (to_mine, to_other) = (t / sin, t_other / sin);
+        // one wall runs on past the far face of the other, which ends on
+        // or outside its face: the other starts off its side, a T
+        let side_on = |past: f64, to_far: f64, short: f64, to_face: f64| {
+            past > to_far + TOL && -short >= to_face - TOL
+        };
+        x.distance(p) <= reach
+            && x.distance(q) <= reach
+            // the corner lies along each wall or ahead of its end, never
+            // behind the wall's other end
+            && mine < len
+            && other < len_other
+            && !side_on(other, to_mine, mine, to_other)
+            && !side_on(mine, to_other, other, to_mine)
+    })
 }
 
 /// The other wall ends that meet `p`, the end of a wall arriving along
@@ -697,7 +728,15 @@ fn meeting<'a>(
             let reach = w.thickness.max(o.wall.thickness);
             if q.distance(p) < TOL {
                 exact.push((o, d_out));
-            } else if ends_meet(p, d_in, q, d_out, reach) {
+            } else if ends_meet(
+                p,
+                d_in,
+                (w.thickness / 2.0, w.length()),
+                q,
+                d_out,
+                (o.wall.thickness / 2.0, o.wall.length()),
+                reach,
+            ) {
                 near.push((o, d_out));
             }
         }
@@ -1948,6 +1987,23 @@ mod tests {
         let j = wall_joins(&m);
         let b = j[&ids[1]].clone();
         assert!((b.end[0] + 0.1).abs() < 1e-9 && (b.end[1] + 0.1).abs() < 1e-9);
+        assert_eq!(j[&ids[0]], WallEnds::default());
+    }
+
+    #[test]
+    fn a_short_wall_off_a_face_by_the_corner_is_not_turned_round() {
+        // George 2026-12-08: a short wall drawn down off the outer face of
+        // a wall, close to that wall's end: its corner reach took it for an
+        // L and turned it up into the wall (a twisted outline)
+        let (m, ids) = model(&[
+            (DVec2::ZERO, DVec2::new(6.0, 0.0)),
+            (DVec2::new(0.15, -0.1), DVec2::new(0.15, -0.2)),
+        ]);
+        let j = wall_joins(&m);
+        let fp = j[&ids[1]].footprint(&wall(&m, ids[1]));
+        for p in fp {
+            assert!(p.y <= -0.1 + 1e-9 && p.y >= -0.2 - 1e-9, "{fp:?}");
+        }
         assert_eq!(j[&ids[0]], WallEnds::default());
     }
 
