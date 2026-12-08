@@ -10,7 +10,7 @@ use crate::paper::Anchor;
 use crate::roofreport::{num, opt, Doc, LEFT, RIGHT};
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::Role;
-use creabim_services::steelframe::{self, Kind, Settings, SteelFrame, FORCES};
+use creabim_services::steelframe::{self, Kind, Quantity, Settings, SteelFrame, FORCES};
 use glam::{DVec2, DVec3};
 
 /// A cabinet view of the model: x to the right, y back at 30°, z up.
@@ -75,6 +75,136 @@ fn scheme(d: &mut Doc, r: &SteelFrame, h: f64) {
             true,
         );
     }
+    d.y = top - h;
+}
+
+/// One 3D diagram of the frame (the sample's Nexis pictures): the
+/// members thin, the values drawn off each axis with hatching, each
+/// drawn member's extreme value written at it.
+fn diagram(d: &mut Doc, r: &SteelFrame, q: Quantity, h: f64) {
+    let dg = steelframe::diagram(r, q, None);
+    let what = if q.is_move() {
+        format!(
+            "Deformácie – {} [{}], obálka charakteristických kombinácií (MSP)",
+            q.symbol(),
+            q.unit()
+        )
+    } else {
+        format!(
+            "Vnútorné sily – {}{} [{}], obálka kombinácií MSÚ",
+            q.symbol(),
+            if q == Quantity::Mt {
+                " (krútiaci moment)"
+            } else {
+                ""
+            },
+            q.unit()
+        )
+    };
+    d.need(h);
+    let top = d.y;
+    d.put(DVec2::new(LEFT, top), 2.8, &what, Anchor::Start, true);
+    let pts: Vec<DVec3> = r.fe.nodes.iter().map(|n| n.p).collect();
+    if pts.is_empty() {
+        d.y = top - h;
+        return;
+    }
+    let (mlo, mhi) = pts.iter().fold(
+        (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    // the diagram's largest ordinate: a tenth of the model's size
+    let size = (mhi - mlo).max_element().max(0.5);
+    let scale = if dg.peak > 1e-9 {
+        size / 9.0 / dg.peak
+    } else {
+        0.0
+    };
+    let mut all: Vec<DVec2> = pts.iter().map(|p| project(*p)).collect();
+    for md in &dg.members {
+        for (p, v) in md.pts.iter().zip(&md.vals) {
+            all.push(project(*p + md.dir * v * scale));
+        }
+    }
+    let (lo, hi) = all.iter().fold(
+        (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let span = (hi - lo).max(DVec2::splat(0.5));
+    let w = RIGHT - LEFT - 10.0;
+    let k = (w / span.x).min((h - 14.0) / span.y);
+    let origin = DVec2::new(LEFT + 5.0 + (w - span.x * k) / 2.0, top - h + 6.0);
+    let at = |p: DVec3| origin + (project(p) - lo) * k;
+    for m in &r.fe.members {
+        let (a, b) = (at(pts[m.a]), at(pts[m.b]));
+        d.line_with(vec![a, b], if m.rod { 0.15 } else { 0.3 }, 0.0, None);
+    }
+    // members carrying nothing of it keep their plain line
+    for md in dg
+        .members
+        .iter()
+        .filter(|md| md.vals.iter().any(|v| v.abs() > dg.peak * 1e-3))
+    {
+        let tips: Vec<DVec2> = md
+            .pts
+            .iter()
+            .zip(&md.vals)
+            .map(|(p, v)| at(*p + md.dir * v * scale))
+            .collect();
+        for (p, t) in md.pts.iter().zip(&tips) {
+            if t.distance(at(*p)) > 0.15 {
+                d.line_with(vec![at(*p), *t], 0.12, 0.45, None);
+            }
+        }
+        let mut outline = vec![at(md.pts[0])];
+        outline.extend(tips.iter().copied());
+        outline.push(at(*md.pts.last().expect("points")));
+        d.line_with(outline, 0.25, 0.0, None);
+    }
+    // each drawn member's extreme, where it is
+    let mut best: Vec<Option<(f64, DVec3)>> = vec![None; r.bars.len()];
+    for md in &dg.members {
+        let Some(&bi) = r.owner.get(md.member) else {
+            continue;
+        };
+        for (p, v) in md.pts.iter().zip(&md.vals) {
+            if best[bi].is_none_or(|(b, _)| v.abs() > b.abs()) {
+                best[bi] = Some((*v, *p + md.dir * v * scale));
+            }
+        }
+    }
+    let places = if q.is_move() { 1 } else { 2 };
+    let mut placed: Vec<DVec2> = vec![];
+    for (v, p) in best.into_iter().flatten() {
+        if v.abs() < dg.peak * 0.02 {
+            continue;
+        }
+        let at = at(p);
+        // one label where several members share an extreme point
+        if placed.iter().any(|o| o.distance(at) < 4.0) {
+            continue;
+        }
+        placed.push(at);
+        d.put(
+            at + DVec2::new(0.6, 0.6),
+            1.9,
+            &num(v, places),
+            Anchor::Start,
+            false,
+        );
+    }
+    d.put(
+        DVec2::new(RIGHT, top - h + 2.0),
+        2.2,
+        &format!(
+            "max |{}| = {} {}",
+            q.symbol(),
+            num(dg.peak, places),
+            q.unit()
+        ),
+        Anchor::End,
+        false,
+    );
     d.y = top - h;
 }
 
@@ -399,6 +529,18 @@ pub fn pdf_with(
         ],
         &rows,
     );
+
+    d.page();
+    d.subheading("Priestorové diagramy vnútorných síl a deformácií");
+    d.para(
+        "Hodnoty vynesené kolmo na os prútu (sily v rovine, v ktorej pôsobia; posuny v smere \
+         osi, ku ktorej patria), v každom bode prútu hodnota s najväčšou absolútnou veľkosťou \
+         zo všetkých kombinácií. Pri každom prvku je napísaná jeho extrémna hodnota.",
+        2.5,
+    );
+    for q in Quantity::ALL {
+        diagram(&mut d, r, q, 112.0);
+    }
 
     check(&mut d, r, s);
 

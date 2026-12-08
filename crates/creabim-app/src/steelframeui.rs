@@ -15,7 +15,9 @@ use super::CreaBimApp;
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::Role;
 use creabim_core::ElementId;
-use creabim_services::steelframe::{self, Carry, FootForce, Settings, SteelFrame, Verdict, FORCES};
+use creabim_services::steelframe::{
+    self, Carry, Diagram, FootForce, Quantity, Settings, SteelFrame, Verdict, FORCES,
+};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use glam::DVec3;
 
@@ -28,6 +30,12 @@ pub struct SteelFrameState {
     pub combo: usize,
     /// The deformed shape drawn over the scheme.
     pub deformed: bool,
+    /// The diagram drawn along the members (forces or moves) of the
+    /// combination, none: the scheme alone.
+    pub diagram: Option<Quantity>,
+    /// Counts the calculations, so that a kept diagram knows its own.
+    serial: u64,
+    diagram_cache: Option<(u64, usize, Quantity, std::rc::Rc<Diagram>)>,
     /// The calculation for the model's revision, both settings and the
     /// tables.
     cache: Option<(u64, Settings, String, usize, SteelFrame)>,
@@ -91,6 +99,17 @@ impl CreaBimApp {
                 if let Some(st) = self.steel_frame.as_mut() {
                     st.page = 0;
                     st.combo = n - 1;
+                }
+            }
+            _ if arg.starts_with("steel-diagram-") => {
+                // "steel-diagram-My": the scheme with that diagram
+                let q = Quantity::ALL
+                    .into_iter()
+                    .find(|q| q.symbol().eq_ignore_ascii_case(&arg[14..]));
+                self.steel_frame_action("statics", "steel");
+                if let Some(st) = self.steel_frame.as_mut() {
+                    st.page = 0;
+                    st.diagram = q;
                 }
             }
             _ => {
@@ -161,6 +180,7 @@ impl CreaBimApp {
         if !fresh {
             let r = steelframe::calc(self.doc.model(), &ss, &st.s, &tables);
             st.cache = Some((rev, st.s.clone(), sk, tk, r));
+            st.serial += 1;
         }
         let Some((_, _, _, _, r)) = st.cache.clone() else {
             self.steel_frame = Some(st);
@@ -391,7 +411,11 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
     let combos: Vec<usize> = (0..r.combos.len()).collect();
     st.combo = st.combo.min(r.combos.len().saturating_sub(1));
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut st.deformed, t("deformed shape"));
+        // the diagram drawn instead of the deformed shape
+        ui.add_enabled(
+            st.diagram.is_none(),
+            egui::Checkbox::new(&mut st.deformed, t("deformed shape")),
+        );
         egui::ComboBox::from_id_salt("steel_frame.combo")
             .selected_text(
                 r.combos
@@ -407,6 +431,16 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
                     ui.selectable_value(&mut st.combo, i, format!("{} {kind}: {}", i + 1, c.name));
                 }
             });
+        ui.label(t("Diagram"));
+        egui::ComboBox::from_id_salt("steel_frame.diagram")
+            .selected_text(st.diagram.map(quantity_label).unwrap_or_else(|| t("none")))
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut st.diagram, None, t("none"));
+                for q in Quantity::ALL {
+                    ui.selectable_value(&mut st.diagram, Some(q), quantity_label(q));
+                }
+            });
         ui.weak(format!(
             "{} {} kg, {} {} m²",
             t("mass"),
@@ -415,7 +449,7 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
             f2(r.paint_area())
         ));
     });
-    let size = Vec2::new(ui.available_width().max(300.0), 380.0);
+    let size = Vec2::new(ui.available_width().max(300.0), 440.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
@@ -426,7 +460,7 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
         .combos
         .get(st.combo)
         .and_then(|c| c.sol.as_ref())
-        .filter(|_| st.deformed);
+        .filter(|_| st.deformed && st.diagram.is_none());
     // the deformed shape: each member's ends moved and its bending
     // between them, scaled so the largest move is a fortieth of the frame
     const STEPS: usize = 10;
@@ -495,6 +529,21 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
             painter.add(egui::Shape::line(pts, Stroke::new(1.8, col)));
         }
     }
+    // the chosen diagram of the combination (the sample's Nexis pictures)
+    let dg = st.diagram.map(|q| {
+        let key = (st.serial, st.combo, q);
+        match &st.diagram_cache {
+            Some((a, b, c, d)) if (*a, *b, *c) == key => d.clone(),
+            _ => {
+                let d = std::rc::Rc::new(steelframe::diagram(r, q, Some(st.combo)));
+                st.diagram_cache = Some((key.0, key.1, key.2, d.clone()));
+                d
+            }
+        }
+    });
+    if let (Some(q), Some(dg)) = (st.diagram, dg.as_ref()) {
+        draw_diagram(&painter, &view, r, q, dg, size3, ink);
+    }
     for b in &r.bars {
         let p = view.at((b.a + b.b) / 2.0);
         painter.text(
@@ -502,7 +551,7 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
             egui::Align2::LEFT_BOTTOM,
             &b.mark,
             egui::FontId::proportional(10.0),
-            ink,
+            if dg.is_some() { faint } else { ink },
         );
     }
     for sp in &r.supports {
@@ -547,6 +596,105 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
     for n in &r.notes {
         ui.weak(format!("• {n}"));
     }
+}
+
+/// "My – ohybový moment [kNm]" and the like.
+fn quantity_label(q: Quantity) -> String {
+    let t = crate::i18n::tr;
+    let what = match q {
+        Quantity::N => t("axial force"),
+        Quantity::Vy | Quantity::Vz => t("shear force"),
+        Quantity::Mt => t("torque"),
+        Quantity::My | Quantity::Mz => t("bending moment"),
+        Quantity::Ux | Quantity::Uy | Quantity::Uz => t("displacement"),
+    };
+    format!("{} – {what} [{}]", q.symbol(), q.unit())
+}
+
+/// The diagram off each member's axis: hatching, its outline, and each
+/// drawn member's extreme value.
+fn draw_diagram(
+    painter: &egui::Painter,
+    view: &View,
+    r: &SteelFrame,
+    q: Quantity,
+    dg: &Diagram,
+    size3: f64,
+    ink: Color32,
+) {
+    let scale = if dg.peak > 1e-9 {
+        size3 / 12.0 / dg.peak
+    } else {
+        0.0
+    };
+    let col = if q.is_move() {
+        Color32::from_rgb(40, 120, 200)
+    } else {
+        Color32::from_rgb(200, 90, 40)
+    };
+    let hatch = Stroke::new(1.0, col.gamma_multiply(0.55));
+    let mut best: Vec<Option<(f64, DVec3)>> = vec![None; r.bars.len()];
+    // members carrying nothing of it keep their plain line
+    for md in dg
+        .members
+        .iter()
+        .filter(|md| md.vals.iter().any(|v| v.abs() > dg.peak * 1e-3))
+    {
+        let tips: Vec<Pos2> = md
+            .pts
+            .iter()
+            .zip(&md.vals)
+            .map(|(p, v)| view.at(*p + md.dir * v * scale))
+            .collect();
+        for (p, t) in md.pts.iter().zip(&tips) {
+            painter.line_segment([view.at(*p), *t], hatch);
+        }
+        let mut outline = vec![view.at(md.pts[0])];
+        outline.extend(tips.iter().copied());
+        if let Some(last) = md.pts.last() {
+            outline.push(view.at(*last));
+        }
+        painter.add(egui::Shape::line(outline, Stroke::new(1.6, col)));
+        if let Some(&bi) = r.owner.get(md.member) {
+            for (p, v) in md.pts.iter().zip(&md.vals) {
+                if best[bi].is_none_or(|(b, _)| v.abs() > b.abs()) {
+                    best[bi] = Some((*v, *p + md.dir * v * scale));
+                }
+            }
+        }
+    }
+    let places = if q.is_move() { 1 } else { 2 };
+    let mut placed: Vec<Pos2> = vec![];
+    for (v, p) in best.into_iter().flatten() {
+        if v.abs() < dg.peak * 0.02 {
+            continue;
+        }
+        let at = view.at(p);
+        if placed.iter().any(|o| o.distance(at) < 22.0) {
+            continue;
+        }
+        placed.push(at);
+        painter.text(
+            at + Vec2::new(3.0, -2.0),
+            egui::Align2::LEFT_BOTTOM,
+            crate::i18n::num(v, places),
+            egui::FontId::proportional(11.0),
+            ink,
+        );
+    }
+    painter.text(
+        painter.clip_rect().right_top() + Vec2::new(-8.0, 8.0),
+        egui::Align2::RIGHT_TOP,
+        format!(
+            "{}: max |{}| = {} {}",
+            quantity_label(q),
+            q.symbol(),
+            crate::i18n::num(dg.peak, places),
+            q.unit()
+        ),
+        egui::FontId::proportional(12.0),
+        col,
+    );
 }
 
 fn loads_page(ui: &mut egui::Ui, r: &SteelFrame) {

@@ -2035,6 +2035,182 @@ fn num(v: f64, d: usize) -> String {
     format!("{v:.d$}").replace('.', ",")
 }
 
+// ------------------------------------------------------------- diagrams
+
+/// What a diagram along the members shows (George 2026-12-08: the 3D
+/// pictures of the sample's Nexis report).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quantity {
+    #[default]
+    N,
+    Vy,
+    Vz,
+    /// The torque Mt (Nexis' Mx).
+    Mt,
+    My,
+    Mz,
+    Ux,
+    Uy,
+    Uz,
+}
+
+impl Quantity {
+    pub const ALL: [Quantity; 9] = [
+        Quantity::N,
+        Quantity::Vy,
+        Quantity::Vz,
+        Quantity::Mt,
+        Quantity::My,
+        Quantity::Mz,
+        Quantity::Ux,
+        Quantity::Uy,
+        Quantity::Uz,
+    ];
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Quantity::N => "N",
+            Quantity::Vy => "Vy",
+            Quantity::Vz => "Vz",
+            Quantity::Mt => "Mt",
+            Quantity::My => "My",
+            Quantity::Mz => "Mz",
+            Quantity::Ux => "ux",
+            Quantity::Uy => "uy",
+            Quantity::Uz => "uz",
+        }
+    }
+    pub fn unit(self) -> &'static str {
+        match self {
+            Quantity::N | Quantity::Vy | Quantity::Vz => "kN",
+            Quantity::Mt | Quantity::My | Quantity::Mz => "kNm",
+            _ => "mm",
+        }
+    }
+    /// A displacement (from the serviceability combinations).
+    pub fn is_move(self) -> bool {
+        matches!(self, Quantity::Ux | Quantity::Uy | Quantity::Uz)
+    }
+}
+
+/// One finite member's diagram: points along its axis, the value at
+/// each and the way it is drawn off the axis (a unit vector).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemberDiagram {
+    pub member: usize,
+    pub pts: Vec<DVec3>,
+    pub vals: Vec<f64>,
+    pub dir: DVec3,
+}
+
+/// A diagram of the whole frame: its members and the largest |value|.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Diagram {
+    pub members: Vec<MemberDiagram>,
+    pub peak: f64,
+}
+
+/// The diagram of `q` in combination `combo`, or (none) the envelope:
+/// at each point the value of the largest size over the ultimate
+/// combinations (forces) or the serviceability ones (displacements).
+pub fn diagram(r: &SteelFrame, q: Quantity, combo: Option<usize>) -> Diagram {
+    const STEPS: usize = 10;
+    let pick: Vec<&Solution> = match combo {
+        Some(c) => r
+            .combos
+            .get(c)
+            .and_then(|c| c.sol.as_ref())
+            .into_iter()
+            .collect(),
+        None => r
+            .combos
+            .iter()
+            .filter(|c| c.uls != q.is_move())
+            .filter_map(|c| c.sol.as_ref())
+            .collect(),
+    };
+    let mut out = Diagram::default();
+    for (mi, m) in r.fe.members.iter().enumerate() {
+        let (a, b) = (r.fe.nodes[m.a].p, r.fe.nodes[m.b].p);
+        let l = a.distance(b);
+        let ax = r.fe.axes(mi);
+        // forces off the axis in the member's own plane of them (a
+        // sagging My below, on its pulled side); moves along their own
+        // axis, across a member lying along it
+        let dir = match q {
+            Quantity::Vy | Quantity::Mz => ax[1],
+            Quantity::My => -ax[2],
+            Quantity::N | Quantity::Vz | Quantity::Mt => ax[2],
+            Quantity::Ux | Quantity::Uy | Quantity::Uz => {
+                let g = match q {
+                    Quantity::Ux => DVec3::X,
+                    Quantity::Uy => DVec3::Y,
+                    _ => DVec3::Z,
+                };
+                if ax[0].dot(g).abs() > 0.9 {
+                    if ax[2].dot(g).abs() < 0.9 {
+                        ax[2]
+                    } else {
+                        ax[1]
+                    }
+                } else {
+                    (g - ax[0] * ax[0].dot(g)).normalize()
+                }
+            }
+        };
+        let mut vals = vec![0.0f64; STEPS + 1];
+        let mut any = false;
+        for s in &pick {
+            if !s.active.get(mi).copied().unwrap_or(true) {
+                continue;
+            }
+            any = true;
+            let (da, db) = (s.disp[m.a], s.disp[m.b]);
+            for (k, v) in vals.iter_mut().enumerate() {
+                let x = k as f64 / STEPS as f64;
+                let val = if q.is_move() {
+                    let (dv, dw) = s.deflection(&r.fe, mi, x * l);
+                    let u = DVec3::new(da[0], da[1], da[2])
+                        .lerp(DVec3::new(db[0], db[1], db[2]), x)
+                        + ax[1] * dv
+                        + ax[2] * dw;
+                    1000.0
+                        * match q {
+                            Quantity::Ux => u.x,
+                            Quantity::Uy => u.y,
+                            _ => u.z,
+                        }
+                } else {
+                    let f = s.forces(mi, x * l);
+                    match q {
+                        Quantity::N => f.n,
+                        Quantity::Vy => f.vy,
+                        Quantity::Vz => f.vz,
+                        Quantity::Mt => f.mt,
+                        Quantity::My => f.my,
+                        _ => f.mz,
+                    }
+                };
+                if val.abs() > v.abs() {
+                    *v = val;
+                }
+            }
+        }
+        if !any {
+            continue;
+        }
+        out.peak = vals.iter().fold(out.peak, |p, v| p.max(v.abs()));
+        out.members.push(MemberDiagram {
+            member: mi,
+            pts: (0..=STEPS)
+                .map(|k| a.lerp(b, k as f64 / STEPS as f64))
+                .collect(),
+            vals,
+            dir,
+        });
+    }
+    out
+}
+
 // ------------------------------------------------- STN EN 1993-1-1 check
 
 /// The global analysis by STN EN 1993-1-1:2024, 7.2–7.3.
@@ -3112,6 +3288,24 @@ mod tests {
             .unwrap();
         let my = r.env[raf].max[4].v;
         assert!((my - 5.66).abs() / 5.66 < 0.03, "{my}");
+        // the 3D diagram's envelope reaches the same moment, sagging
+        // drawn below the rafter
+        let dg = diagram(&r, Quantity::My, None);
+        assert!(
+            (dg.peak - my).abs() < 1e-6 * my.max(1.0),
+            "{} {my}",
+            dg.peak
+        );
+        let md = dg
+            .members
+            .iter()
+            .filter(|d| r.owner[d.member] == raf)
+            .max_by(|a, b| a.vals[5].abs().total_cmp(&b.vals[5].abs()))
+            .unwrap();
+        assert!(md.dir.z < 0.0, "{:?}", md.dir);
+        // the rafter's deflection, the serviceability envelope (mm)
+        let uz = diagram(&r, Quantity::Uz, None);
+        assert!((uz.peak - 17.6).abs() < 1.0, "{}", uz.peak);
     }
 
     #[test]
