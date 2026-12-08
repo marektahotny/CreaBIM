@@ -1586,6 +1586,112 @@ pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ord
     (o, notes)
 }
 
+/// Whether a building kind rates forced ventilation and cooling (vyhl.
+/// 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3, table C).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VentRating {
+    /// "nehodnotí sa": the fans' and cooling's electricity count nowhere.
+    NotRated,
+    /// "nie je určené": no scale of its own, the energy still counts.
+    NoScale,
+    /// A scale of its own; counts when the cooled and forced-ventilated
+    /// rooms make up at least 80 % of the floor area (pozn. b)).
+    Rated,
+}
+
+/// What vyhl. 364/2012 Z. z. (v znení 35/2020 Z. z.), príloha 3 rates for
+/// one of Fragment's building kinds ([`building_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rating {
+    /// Name as the decree's tables write it.
+    pub name: &'static str,
+    /// Table F, globálny ukazovateľ – primárna energia: upper limits of
+    /// classes A0 and A1, kWh/(m²·a).
+    pub a0: f64,
+    pub a1: f64,
+    /// Table C, nútené vetranie a chladenie.
+    pub ventilation: VentRating,
+    /// Table D, osvetlenie: rodinné and bytové domy "nehodnotí sa".
+    pub lighting: bool,
+}
+
+/// [`Rating`] of a building kind 0–7 (other numbers: a family house).
+pub fn rating(kind: i64) -> Rating {
+    use VentRating::*;
+    let r = |name, a0, a1, ventilation, lighting| Rating {
+        name,
+        a0,
+        a1,
+        ventilation,
+        lighting,
+    };
+    match kind {
+        1 => r("bytové domy", 32.0, 63.0, NotRated, false),
+        2 => r("administratívne budovy", 61.0, 122.0, Rated, true),
+        3 => r(
+            "budovy škôl a školských zariadení",
+            34.0,
+            68.0,
+            NoScale,
+            true,
+        ),
+        4 => r("budovy nemocníc", 98.0, 196.0, Rated, true),
+        5 => r("budovy hotelov a reštaurácií", 82.0, 164.0, Rated, true),
+        6 => r(
+            "športové haly a iné budovy určené na šport",
+            46.0,
+            92.0,
+            NoScale,
+            true,
+        ),
+        7 => r(
+            "budovy pre veľkoobchodné a maloobchodné služby",
+            107.0,
+            214.0,
+            Rated,
+            true,
+        ),
+        _ => r("rodinné domy", 54.0, 108.0, NotRated, false),
+    }
+}
+
+/// One line for the export's notes: what the building kind rates.
+pub fn rating_note(kind: i64) -> String {
+    let r = rating(kind);
+    let mut rated = vec!["vykurovanie", "príprava teplej vody"];
+    match r.ventilation {
+        VentRating::NotRated => {}
+        VentRating::NoScale => rated.push("nútené vetranie a chladenie (bez vlastnej škály)"),
+        VentRating::Rated => rated.push(
+            "nútené vetranie a chladenie (ak chladené a nútene vetrané miestnosti majú ≥ 80 % podlahovej plochy)",
+        ),
+    }
+    if r.lighting {
+        rated.push("osvetlenie");
+    }
+    let mut out = format!(
+        "Druh budovy: {} – hodnotí sa {}; A0 ≤ {} kWh/(m²a), A1 ≤ {} (vyhl. 364/2012 Z. z., príloha 3).",
+        r.name,
+        rated.join(", "),
+        fmt(r.a0),
+        fmt(r.a1)
+    );
+    let mut not = vec![];
+    if r.ventilation == VentRating::NotRated {
+        not.push("chladenie a vetranie");
+    }
+    if !r.lighting {
+        not.push("osvetlenie");
+    }
+    if !not.is_empty() {
+        out.push_str(&format!(
+            " Riadky {} sa nehodnotia – v tabuľke 30 Fragmentu nechaj 0; rekuperácia sa prejaví len v potrebe tepla na vykurovanie.",
+            not.join(" a ")
+        ));
+    }
+    out
+}
+
 /// The project file, as text, and what it could not tell.
 pub fn export(model: &Model) -> (String, Vec<String>) {
     let env = envelope(model);
@@ -1610,6 +1716,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
         ),
         None => "Fragment: obec z Informácií o projekte (katastrálne územie, adresa) sa v zozname Fragmentu nenašla – vyber Kraj, Okres a Obec vo Fragmente.".to_string(),
     });
+    warnings.push(rating_note(building_kind(&use_)));
     warnings.extend(ventilation(volume, building_kind(&use_), &recuperation::recovery(model)).1);
     (project_json(model, &env).to_json(), warnings)
 }
@@ -1927,6 +2034,38 @@ mod tests {
         // numbers of the form are text, of the table numbers
         assert!(v["vyhrievane_plochy"]["podlazia"]["pocet_podlazi"]["value"].is_string());
         assert!(st["dlzka_1"]["value"].is_number());
+    }
+
+    /// vyhl. 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3: tables C, D
+    /// and F (read 2026-12-08 from slov-lex 20200310_5228660-2.pdf).
+    #[test]
+    fn building_kinds_rate_what_the_decree_rates() {
+        let rd = rating(building_kind("Rodinný dom"));
+        assert_eq!(
+            (rd.a0, rd.a1, rd.ventilation, rd.lighting),
+            (54.0, 108.0, VentRating::NotRated, false)
+        );
+        let bd = rating(building_kind("Bytový dom"));
+        assert_eq!(
+            (bd.a0, bd.ventilation, bd.lighting),
+            (32.0, VentRating::NotRated, false)
+        );
+        assert_eq!(
+            rating(building_kind("administratívna budova")).ventilation,
+            VentRating::Rated
+        );
+        assert_eq!(
+            rating(building_kind("základná škola")).ventilation,
+            VentRating::NoScale
+        );
+        assert_eq!(rating(7).a0, 107.0);
+        let note = rating_note(0);
+        assert!(
+            note.contains("chladenie a vetranie a osvetlenie sa nehodnotia"),
+            "{note}"
+        );
+        assert!(note.contains("A0 ≤ 54"), "{note}");
+        assert!(!rating_note(2).contains("nehodnotia"));
     }
 
     #[test]
