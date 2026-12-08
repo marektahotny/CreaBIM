@@ -526,6 +526,11 @@ pub(super) fn seat_fields(
             });
         }
         if changed {
+            // another frame: its own allowance again, not the width typed
+            // for the one before
+            if o.door.as_ref().is_some_and(|x| x.frame != d.frame) {
+                d.jamb = None;
+            }
             joinery::apply_door(o, d);
             label = "Door leaf and frame";
         } else if o.door.is_some()

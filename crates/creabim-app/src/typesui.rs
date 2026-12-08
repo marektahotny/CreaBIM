@@ -368,7 +368,17 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
             if len_field(ui, "Sill", &mut o.sill, 0.0, 20.0) {
                 label = "Type sill";
             }
-            if len_field(ui, "Frame width", &mut o.frame.width, 0.01, 0.5) {
+            // a door type's frame as drawn: the jambs it types set the
+            // structural opening, the leaf stays
+            if let Some(d) = &mut o.door {
+                let mut fw = (d.members(o.width, o.height).0 * 1e4).round() / 1e4;
+                if len_field(ui, "Frame width", &mut fw, 0.01, 0.5) {
+                    d.jamb = Some((fw * 1000.0).round() / 1000.0);
+                    (o.width, o.height) = d.opening();
+                    o.frame.width = fw;
+                    label = "Type frame";
+                }
+            } else if len_field(ui, "Frame width", &mut o.frame.width, 0.01, 0.5) {
                 label = "Type frame";
             }
             if len_field(ui, "Frame depth", &mut o.frame.depth, 0.02, 1.0) {

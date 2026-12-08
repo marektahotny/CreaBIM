@@ -10496,6 +10496,7 @@ fn place_opening(
         nom_width: width,
         nom_height: height,
         fire: None,
+        jamb: None,
     });
     if let Some(d) = &leaf {
         (width, height) = d.opening();

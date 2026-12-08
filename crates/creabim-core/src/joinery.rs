@@ -837,6 +837,11 @@ pub struct DoorSpec {
     /// A fire door's rating.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire: Option<FireDoor>,
+    /// The frame's width at each jamb as typed in (Šírka rámu), m; the
+    /// structural opening is the leaf and both jambs. None: the frame's
+    /// own allowance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jamb: Option<f64>,
 }
 
 impl DoorSpec {
@@ -850,12 +855,18 @@ impl DoorSpec {
             nom_width: mm((w - aw).max(0.3)),
             nom_height: mm((h - ah).max(1.0)),
             fire: None,
+            jamb: None,
         }
     }
 
-    /// The structural opening it needs.
+    /// The structural opening it needs: a frame width typed in sets its
+    /// jambs, the head stays the frame's.
     pub fn opening(&self) -> (f64, f64) {
-        self.frame.opening_for(self.nom_width, self.nom_height)
+        let (w, h) = self.frame.opening_for(self.nom_width, self.nom_height);
+        match self.jamb {
+            Some(j) if j.is_finite() && j > 0.0 => (mm(self.nom_width + 2.0 * j), h),
+            _ => (w, h),
+        }
     }
 
     /// The frame's width at each jamb and its head's height in an
@@ -905,7 +916,23 @@ pub fn apply_door(o: &mut Opening, spec: DoorSpec) {
     o.offset = (o.offset + (o.width - w) / 2.0).max(0.0);
     o.width = w;
     o.height = h;
+    // the frame's own width kept with it, as IFC and the lists read it
+    o.frame.width = spec.members(w, h).0;
     o.door = Some(spec);
+}
+
+/// Give door `o` a frame `jamb` wide at each jamb (Šírka rámu): its leaf
+/// stays, the structural opening follows. A window or a door without a
+/// leaf size takes it as its frame's width.
+pub fn set_frame_width(o: &mut Opening, jamb: f64) {
+    match (&o.door, o.kind) {
+        (Some(d), OpeningKind::Door) => {
+            let mut d = d.clone();
+            d.jamb = Some(mm(jamb.max(0.01)));
+            apply_door(o, d);
+        }
+        _ => o.frame.width = jamb,
+    }
 }
 
 /// An outer window sill of sheet metal, as the list of sheet-metal work
@@ -1182,6 +1209,48 @@ mod tests {
         };
         assert_eq!(fire.mark(), "800/1970 EW 30/D3-C S200");
         assert!(fire.leaf_thickness() > 0.05);
+    }
+
+    /// George 2026-12-08: a steel frame's width typed 50 mm on a 600 leaf
+    /// is drawn 50 mm at each jamb and the opening becomes 700 wide; another
+    /// frame takes its own allowance again.
+    #[test]
+    fn a_typed_frame_width_sets_the_jambs_and_the_opening() {
+        let m = crate::sample::sample_house();
+        let mut o = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                crate::ElementKind::Opening(o) if o.kind == OpeningKind::Door => Some(o.clone()),
+                _ => None,
+            })
+            .unwrap();
+        o.offset = 1.0;
+        let d = DoorSpec {
+            nom_width: 0.6,
+            nom_height: 1.97,
+            ..DoorSpec::fitting(DoorFrame::Steel, 0.75, 2.05)
+        };
+        apply_door(&mut o, d);
+        assert_eq!((o.width, o.height), (0.75, 2.05));
+        assert!((frame_width(&o) - 0.075).abs() < 1e-9);
+        let mid = o.offset + o.width / 2.0;
+        set_frame_width(&mut o, 0.05);
+        assert_eq!((o.width, o.height), (0.7, 2.05));
+        assert!((frame_width(&o) - 0.05).abs() < 1e-9);
+        assert!((o.frame.width - 0.05).abs() < 1e-9);
+        assert!((o.offset + o.width / 2.0 - mid).abs() < 1e-9);
+        // a wider leaf keeps the typed frame
+        let mut d = o.door.clone().unwrap();
+        d.nom_width = 0.8;
+        apply_door(&mut o, d);
+        assert_eq!(o.width, 0.9);
+        // an old file without the field reads as the frame's allowance
+        let old: DoorSpec = serde_json::from_str(
+            r#"{"frame":"steel","leaf":"timber","nom_width":0.6,"nom_height":1.97}"#,
+        )
+        .unwrap();
+        assert_eq!(old.jamb, None);
+        assert_eq!(old.opening(), (0.75, 2.05));
     }
 
     #[test]
