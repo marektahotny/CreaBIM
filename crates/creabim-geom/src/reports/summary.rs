@@ -92,6 +92,94 @@ fn build_ups(cx: &Ctx, pick: impl Fn(&ElementKind) -> bool) -> Vec<String> {
     out
 }
 
+/// The thermal resistance of the ceilings' and roofs' build-ups with the
+/// timber in their insulation (STN EN ISO 6946, 6.7.2), and against the
+/// R the designer requires (George 2026-12-08).
+fn r_checks(cx: &Ctx) -> Vec<String> {
+    use creabim_core::framing::Role;
+    use creabim_core::thermal;
+    let m = cx.model;
+    let mut seen = vec![];
+    let mut out = vec![];
+    for e in m.iter() {
+        if !matches!(e.kind, ElementKind::Ceiling(_) | ElementKind::Roof(_)) {
+            continue;
+        }
+        let Some((t, a)) = creabim_core::assembly_of(m, e) else {
+            continue;
+        };
+        if seen.contains(&t.id) {
+            continue;
+        }
+        seen.push(t.id);
+        let th = thermal::of_assembly(m, a, None);
+        if th.u.is_none() {
+            continue;
+        }
+        let (timbers, _) = thermal::timbers_of_assembly(m, t.id);
+        let br = thermal::bridged(&th, &timbers);
+        if br.is_none() && a.r_required.is_none() {
+            continue;
+        }
+        let mut s = format!("{}: tepelný odpor R = ", t.name.trim());
+        let r = match &br {
+            Some(b) => {
+                let what: Vec<String> = b
+                    .timbers
+                    .iter()
+                    .map(|x| {
+                        let role = match x.role {
+                            Role::Truss => "spodné pásy priehradových väzníkov",
+                            Role::Rafter => "krokvy",
+                            Role::HipRafter => "nárožné krokvy",
+                            Role::ValleyRafter => "úžlabné krokvy",
+                            Role::Collar => "kliešte",
+                            Role::TieBeam => "väzné trámy",
+                            Role::Purlin | Role::RidgePurlin => "väznice",
+                            _ => "drevené prvky",
+                        };
+                        format!(
+                            "{role} {} ({} % plochy)",
+                            x.section,
+                            n(x.fraction * 100.0, 2)
+                        )
+                    })
+                    .collect();
+                s.push_str(&format!(
+                    "{} m²·K/W so započítaním dreva v tepelnej izolácii – {} – kombinovanou \
+                     metódou podľa STN EN ISO 6946, U = {} W/(m²·K)",
+                    n(b.r, 2),
+                    what.join(", "),
+                    n(b.u, 3)
+                ));
+                b.r
+            }
+            None => {
+                s.push_str(&format!(
+                    "{} m²·K/W, U = {} W/(m²·K)",
+                    n(th.r, 2),
+                    n(th.u.unwrap_or_default(), 3)
+                ));
+                th.r
+            }
+        };
+        if let Some(req) = a.r_required {
+            s.push_str(&format!(
+                "; požadovaný R ≥ {} m²·K/W – {}",
+                n(req, 2),
+                if r >= req - 1e-9 {
+                    "vyhovuje"
+                } else {
+                    "nevyhovuje"
+                }
+            ));
+        }
+        s.push('.');
+        out.push(s);
+    }
+    out
+}
+
 /// The layers of one function in elements of a kind: "material hr. t mm".
 fn layers_of(cx: &Ctx, pick: impl Fn(&ElementKind) -> bool, f: LayerFunction) -> Vec<String> {
     let m = cx.model;
@@ -679,6 +767,14 @@ pub fn doc(cx: &Ctx) -> Doc {
                 LayerFunction::Insulation,
             ),
         ),
+        (
+            "Podhľady",
+            layers_of(
+                cx,
+                |k| matches!(k, ElementKind::Ceiling(_)),
+                LayerFunction::Insulation,
+            ),
+        ),
     ] {
         if !list.is_empty() {
             ins.push(vec![Run::plain(format!("{label}: {}", list.join(", ")))]);
@@ -689,6 +785,12 @@ pub fn doc(cx: &Ctx) -> Doc {
     } else {
         Block::Bullets(ins)
     });
+    let checks = r_checks(cx);
+    if !checks.is_empty() {
+        b.push(Block::Bullets(
+            checks.into_iter().map(|c| vec![Run::plain(c)]).collect(),
+        ));
+    }
     b.push(Block::Minor("Oplotenie objektu".into()));
     b.extend(cx.blocks("b.7.oplotenie", "7) Oplotenie", fill("oplotenie pozemku")));
 

@@ -8,6 +8,7 @@ pub mod annotation;
 pub mod assembly;
 pub mod autovalves;
 pub mod catalogue;
+pub mod ceilinggrid;
 pub mod checks;
 pub mod chimney;
 pub mod constraint;

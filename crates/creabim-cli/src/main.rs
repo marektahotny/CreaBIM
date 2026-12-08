@@ -396,6 +396,25 @@ fn main() -> ExitCode {
         // the roof trusses laid out on each roof (and saved), and their
         // reactions as the statics finds them
         ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        // each ceiling's and roof's build-up: R and U, with the timber
+        // set into its insulation (STN EN ISO 6946, 6.7.2)
+        ["thermal", input] => load(input).map(|m| print_thermal(&m)),
+        // the ceilings' metal substructure as the take-off lists it
+        ["ceiling-grid", input] => load(input).map(|m| {
+            for l in creabim_core::takeoff::grid_lines(&m) {
+                println!(
+                    "{:<10} {}",
+                    if l.quantity.count > 0 {
+                        format!("{} ks", l.quantity.count)
+                    } else if l.quantity.length > 0.0 {
+                        format!("{:.1} m", l.quantity.length)
+                    } else {
+                        String::new()
+                    },
+                    l.label.unwrap_or_default()
+                );
+            }
+        }),
         // with the norm tables from files and a wind zone and terrain
         // category set (to check the wind on a project without them)
         ["trusses", input, "wind", zone, terrain, files @ ..] => load(input).map(|m| {
@@ -835,6 +854,60 @@ fn is_json(path: &str) -> bool {
 }
 
 /// The trusses' reactions, one line a support.
+fn print_thermal(m: &Model) {
+    use creabim_core::thermal;
+    for e in m.iter() {
+        let creabim_core::ElementKind::Assembly(a) = &e.kind else {
+            continue;
+        };
+        let (timbers, on) = thermal::timbers_of_assembly(m, e.id);
+        if on.is_empty() {
+            continue;
+        }
+        let th = thermal::of_assembly(m, a, None);
+        println!(
+            "{}: R {:.3} RT {:.3} U {} (Rsi {:.2} Rse {:.2}), {} prvkov, požadované R {}",
+            e.name,
+            th.r,
+            th.r_total,
+            th.u.map_or("—".into(), |u| format!("{u:.4}")),
+            th.rsi,
+            th.rse,
+            on.len(),
+            a.r_required.map_or("—".into(), |r| format!("{r:.2}"))
+        );
+        for t in &timbers {
+            println!(
+                "    {:?} {} ×{} {} λ {} hĺbka {:.0}–{:.0} mm podiel {:.2} %{}",
+                t.role,
+                t.section,
+                t.count,
+                t.material,
+                t.lambda.map_or("—".into(), |l| format!("{l}")),
+                t.from * 1000.0,
+                t.to * 1000.0,
+                t.fraction * 100.0,
+                if t.assumed {
+                    " (prvok bez materiálu)"
+                } else {
+                    ""
+                }
+            );
+        }
+        if let Some(b) = thermal::bridged(&th, &timbers) {
+            println!(
+                "    s drevom: R'T {:.3} R''T {:.3} RT {:.3} R {:.3} U {:.4} e {:.1} %",
+                b.r_upper,
+                b.r_lower,
+                b.r_total,
+                b.r,
+                b.u,
+                b.error * 100.0
+            );
+        }
+    }
+}
+
 fn print_trusses(m: &Model, wind: Option<(String, String)>) {
     use creabim_services::statics;
     let mut s = creabim_geom::statics::settings(m);
