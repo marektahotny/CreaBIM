@@ -1838,10 +1838,14 @@ pub fn project_json(model: &Model, env: &Envelope) -> Ordered {
         .with("Skladba", Ordered::new().with("stavby", st))
         .with(
             "tepelno_technicke",
-            Ordered::new().with(
-                "hodnotenie",
-                ventilation(volume, kind, &recuperation::recovery(model)).0,
-            ),
+            Ordered::new().with("hodnotenie", {
+                let mut h = ventilation(volume, kind, &recuperation::recovery(model)).0;
+                h.insert(
+                    "txt_popis_budovy",
+                    textarea(&crate::fragmentdesc::building_description(model, env, kind).0),
+                );
+                h
+            }),
         )
         .with(
             "cenove_hodnotenie",
@@ -2217,6 +2221,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
     });
     warnings.push(rating_note(building_kind(&use_)));
     warnings.extend(ventilation(volume, building_kind(&use_), &recuperation::recovery(model)).1);
+    warnings.extend(crate::fragmentdesc::building_description(model, &env, building_kind(&use_)).1);
     (project_json(model, &env).to_json(), warnings)
 }
 
@@ -2605,6 +2610,20 @@ mod tests {
     /// finishes, ceilings for their boards; Fragment gets one floor and
     /// one ceiling per storey, U weighted by area (Σ U·A kept), the
     /// ceiling's tiles joined into one outline.
+    #[test]
+    fn the_building_description_goes_to_its_field() {
+        let m = house_for_file();
+        let (text, _) = export(&m);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let d = v["tepelno_technicke"]["hodnotenie"]["txt_popis_budovy"].clone();
+        assert_eq!(d["type"], "textarea");
+        let d = d["value"].as_str().unwrap();
+        assert!(d.starts_with("Novostavba"), "{d}");
+        assert!(d.contains("Podlažnosť:"), "{d}");
+        assert!(d.contains("obvodová stena U = "), "{d}");
+        assert!(d.contains("okná Uw = 0,60"), "{d}");
+    }
+
     #[test]
     fn floors_and_ceilings_of_a_storey_go_to_fragment_as_one() {
         let v = |x: f64, y: f64| DVec2::new(x, y);

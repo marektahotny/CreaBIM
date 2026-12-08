@@ -15,7 +15,7 @@ fn p(t: impl Into<String>) -> Block {
     super::docx::para(t)
 }
 
-fn lower_first(s: &str) -> String {
+pub(crate) fn lower_first(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_lowercase().chain(c).collect(),
@@ -24,7 +24,7 @@ fn lower_first(s: &str) -> String {
 }
 
 /// The kind of building's name without its code ("Jednobytové budovy").
-fn kind_name(cx: &Ctx) -> Option<String> {
+pub(crate) fn kind_name(cx: &Ctx) -> Option<String> {
     let k = cx.info.building_kind.trim();
     if k.is_empty() {
         return None;
@@ -37,7 +37,7 @@ fn kind_name(cx: &Ctx) -> Option<String> {
 }
 
 /// The types of the walls, outer first: (outer, type name, layers).
-fn wall_types(cx: &Ctx) -> Vec<(bool, String, String, f64)> {
+pub(crate) fn wall_types(cx: &Ctx) -> Vec<(bool, String, String, f64)> {
     let m = cx.model;
     let mut outer = std::collections::HashSet::new();
     for (id, ..) in creabim_core::levels::sorted(m) {
@@ -93,7 +93,11 @@ fn build_ups(cx: &Ctx, pick: impl Fn(&ElementKind) -> bool) -> Vec<String> {
 }
 
 /// The layers of one function in elements of a kind: "material hr. t mm".
-fn layers_of(cx: &Ctx, pick: impl Fn(&ElementKind) -> bool, f: LayerFunction) -> Vec<String> {
+pub(crate) fn layers_of(
+    cx: &Ctx,
+    pick: impl Fn(&ElementKind) -> bool,
+    f: LayerFunction,
+) -> Vec<String> {
     let m = cx.model;
     let mut out: Vec<String> = vec![];
     for e in m.iter() {
@@ -116,7 +120,7 @@ fn layers_of(cx: &Ctx, pick: impl Fn(&ElementKind) -> bool, f: LayerFunction) ->
     out
 }
 
-fn foundations(cx: &Ctx) -> String {
+pub(crate) fn foundations(cx: &Ctx) -> String {
     use creabim_core::footing::FootingKind;
     let m = cx.model;
     let mut kinds: Vec<String> = vec![];
@@ -170,7 +174,7 @@ fn roof_words(shape: RoofShape) -> &'static str {
     }
 }
 
-fn roofs(cx: &Ctx) -> Vec<String> {
+pub(crate) fn roofs(cx: &Ctx) -> Vec<String> {
     let m = cx.model;
     let mut out = vec![];
     for e in m.iter() {
