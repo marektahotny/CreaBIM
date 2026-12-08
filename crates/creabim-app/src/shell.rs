@@ -2877,6 +2877,9 @@ impl CreaBimApp {
             "sheet" if measures => {
                 Some("on a sheet, double-click a view to dimension or tag inside it")
             }
+            "3d" | "schedule" if t == Tool::Measure => {
+                Some("Measure works in plans, sections and sheets")
+            }
             "3d" if measures || t == Tool::Note || t == Tool::Text => {
                 Some("annotation goes in plans, sections and sheets, not the 3D view")
             }
