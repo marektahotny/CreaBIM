@@ -61,6 +61,10 @@ Zvoľte **Dĺžka oblúka**. Kliknite na oblúk alebo na jeho začiatok, bod na 
 
 ![Polomer a dĺžka oblúka na otváraní dverí](img/dimensions.jpg)
 
+## Merať {#measure}
+
+Vyberte **Merať** na karte Anotácia a kliknite dva body v pôdoryse alebo reze: zobrazí sa vzdialenosť medzi nimi, jej vodorovný (Δx) a zvislý (Δy) priemet a uhol, a zostane do ďalšieho kliknutia. Do výkresu sa nič nepridá. Prichytáva sa ako pri kreslení; `Shift` drží vodorovne alebo zvisle; `Esc` zruší. Na liste meria papier 1:1 v mm.
+
 ## Vzhľad {#how-they-look}
 
 Vo voľbách nástroja vyberte **Štýl** pre nové kóty; štýl alebo *Vlastnú farbu* umiestnenej kóty zmeníte vo *Vlastnostiach*. Pozri [Štýly popisov](styles).

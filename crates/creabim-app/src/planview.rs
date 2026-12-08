@@ -120,8 +120,10 @@ pub enum Tool {
     /// crosses slashed, their sizes written at its end (George
     /// 2026-11-30).
     PipeSizes,
-    /// Measure on a sheet: two clicks, the paper distance 1:1 in mm, no
-    /// dimension made (George 2026-11-29).
+    /// Measure: two clicks, the distance between them, its run across and
+    /// up and its angle; nothing is added. On a sheet 1:1 in paper mm
+    /// (George 2026-11-29), in plans and sections in the model's units
+    /// (George 2026-12-08: "čisto len meranie").
     Measure,
     /// Trim/Extend to corner or to a reference, and Split, as in Revit
     /// (George 2026-12-06).
@@ -129,7 +131,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 59] = [
+    pub const ALL: [Tool; 60] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -189,6 +191,7 @@ impl Tool {
         Tool::Trim,
         Tool::UfhZone,
         Tool::PipeSizes,
+        Tool::Measure,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -263,7 +266,7 @@ impl Tool {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Tool::Measure => "Click two points on the sheet: the distance between them shows 1:1 in paper mm, with its run across and up. Nothing is added. Shift: level or plumb.",
+            Tool::Measure => "Click two points: the distance between them shows with its run across and up and its angle. Nothing is added to the drawing. On a sheet it is 1:1 in paper mm. Shift: level or plumb.",
             Tool::Select => "Click an element to select it. Drag a selected element to move it. M (Move) moves it by a base point; over a view, G moves it with the pointer, R rotates, S scales, Shift+D duplicates.",
             Tool::Wall => "Click to start, click again to place each wall. Esc or right-click ends the chain. Shift keeps it orthogonal.",
             Tool::Door => "Click on a wall to place a door.",
@@ -696,6 +699,9 @@ pub struct PlanState {
     /// saved in the project.
     /// What the project's references show, read (Trace & Reference v2).
     pub ref_cache: crate::trace::RefCache,
+    /// The last distance measured with Measure, in that view: shown until
+    /// the next click or another tool.
+    pub measured: Option<(ElementId, DVec2, DVec2)>,
     /// Scale by two points: the reference being scaled and the point
     /// picked on it so far (the base point); with the second, `stretch`
     /// follows the pointer (George, 2026-11-29).
@@ -888,6 +894,7 @@ impl Default for PlanState {
             tracker: Default::default(),
             draw_dims: Default::default(),
             ref_cache: Default::default(),
+            measured: None,
             calibrate: None,
             stretch: None,
             stretch_click: false,
@@ -3551,6 +3558,20 @@ fn show_pane(
             );
         }
     }
+    // Measure (George 2026-12-08): the distance being measured, or the
+    // last one measured in this view, with its run across and up
+    if tool == Tool::Measure && matches!(kind, PaneKind::Plan { .. } | PaneKind::Section { .. }) {
+        let line = match (state.pending, hover_world) {
+            (Some(a), Some(b)) => Some((a, b)),
+            _ => state.measured.filter(|m| m.0 == view).map(|m| (m.1, m.2)),
+        };
+        if let Some((a, b)) = line {
+            let pal = crate::theme::Palette::of(ui.ctx());
+            draw_measure(&painter, &|p| xf.to_screen(p), a, b, &pal);
+        }
+    } else if tool != Tool::Measure {
+        state.measured = None;
+    }
     // preview of the tool in progress
     if let (Some(a), Some(b)) = (state.pending, hover_world) {
         let accent = Stroke::new(1.5, crate::theme::interaction());
@@ -3880,9 +3901,12 @@ fn show_pane(
         crate::handles::plain_pill(&painter, at + Vec2::new(16.0, 18.0), &text, &look);
     }
     // the tracker's pill by the pointer
-    if let (true, Some(a), Some(b), Some(at)) =
-        (line_tool, state.pending, hover_world, response.hover_pos())
-    {
+    if let (true, Some(a), Some(b), Some(at)) = (
+        line_tool,
+        state.pending.or(detail_last),
+        hover_world,
+        response.hover_pos(),
+    ) {
         let look = crate::handles::PillLook::of(&crate::theme::Palette::of(ui.ctx()));
         crate::tracker::draw(
             &painter,
@@ -3893,6 +3917,17 @@ fn show_pane(
             &snap_cfg.step_label(),
             &look,
         );
+        // a line or polyline drawn: its segment's length by its middle,
+        // as a wall's (George 2026-12-08)
+        if matches!(tool, Tool::Line | Tool::Polyline) && a.distance(b) > 1e-6 {
+            painter.text(
+                xf.to_screen((a + b) / 2.0) + Vec2::new(0.0, -12.0),
+                egui::Align2::CENTER_BOTTOM,
+                crate::units::len(a.distance(b)),
+                egui::FontId::proportional(13.0),
+                crate::theme::interaction(),
+            );
+        }
     }
 
     let mut error = None;
@@ -4229,6 +4264,27 @@ fn show_pane(
                 selection,
             ),
             (_, Tool::Tag) => tag_tool(doc, view, &view_def, picked(), raw, state, selection),
+            (PaneKind::Plan { .. } | PaneKind::Section { .. }, Tool::Measure) => {
+                match state.pending.take() {
+                    None => {
+                        state.pending = Some(p);
+                        state.measured = None;
+                        state.status = Some(crate::i18n::tr(
+                            "Measure: click the second point. Esc cancels.",
+                        ));
+                    }
+                    Some(a) => {
+                        state.measured = Some((view, a, p));
+                        state.status = Some(format!(
+                            "{} {}. {}",
+                            crate::i18n::tr("Measured:"),
+                            measure_text(a, p),
+                            crate::i18n::tr("Click again for a new measurement."),
+                        ));
+                    }
+                }
+                Ok(())
+            }
             (PaneKind::Plan { .. } | PaneKind::Section { .. }, Tool::Callout) => {
                 // the new callout is selected where it was drawn; its view
                 // opens from Properties or with a double-click
@@ -10742,6 +10798,79 @@ fn rest_on(
             }
         }
         _ => state.rest = Some((p, now)),
+    }
+}
+
+/// What Measure shows for the distance from `a` to `b`: its length, its
+/// run across and up, and its angle.
+fn measure_text(a: DVec2, b: DVec2) -> String {
+    let d = b - a;
+    let deg = d.y.atan2(d.x).to_degrees().rem_euclid(360.0);
+    format!(
+        "{} (Δx {}, Δy {}, {}°)",
+        crate::units::len(d.length()),
+        crate::units::len(d.x.abs()),
+        crate::units::len(d.y.abs()),
+        crate::i18n::num(deg, 1)
+    )
+}
+
+/// The distance Measure is taking or took from `a` to `b`: the line, its
+/// runs across and up dashed, both ends marked and the values on pills.
+fn draw_measure(
+    painter: &egui::Painter,
+    to_screen: &dyn Fn(DVec2) -> Pos2,
+    a: DVec2,
+    b: DVec2,
+    pal: &crate::theme::Palette,
+) {
+    let ink = crate::theme::interaction();
+    let (sa, sb) = (to_screen(a), to_screen(b));
+    let corner = DVec2::new(b.x, a.y);
+    let sc = to_screen(corner);
+    let d = b - a;
+    let both = d.x.abs() > 1e-3 && d.y.abs() > 1e-3;
+    if both {
+        let thin = Stroke::new(1.0, ink.gamma_multiply(0.6));
+        painter.extend(egui::Shape::dashed_line(&[sa, sc, sb], thin, 6.0, 4.0));
+    }
+    painter.line_segment([sa, sb], Stroke::new(1.5, ink));
+    for p in [sa, sb] {
+        let s = Stroke::new(1.5, ink);
+        painter.line_segment([p - Vec2::new(5.0, 5.0), p + Vec2::new(5.0, 5.0)], s);
+        painter.line_segment([p - Vec2::new(5.0, -5.0), p + Vec2::new(5.0, -5.0)], s);
+    }
+    let look = crate::handles::PillLook::of(pal);
+    let centred = |at: Pos2, text: &str| {
+        let w = painter
+            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.5), look.text)
+            .size();
+        crate::handles::plain_pill(painter, at - (w + Vec2::new(14.0, 6.0)) / 2.0, text, &look);
+    };
+    centred(
+        sa + (sb - sa) / 2.0,
+        &format!(
+            "{} {}",
+            crate::i18n::tr("Length"),
+            crate::units::len(d.length())
+        ),
+    );
+    if both {
+        centred(
+            sa + (sc - sa) / 2.0,
+            &format!("Δx {}", crate::units::len(d.x.abs())),
+        );
+        centred(
+            sc + (sb - sc) / 2.0,
+            &format!("Δy {}", crate::units::len(d.y.abs())),
+        );
+        let deg = d.y.atan2(d.x).to_degrees().rem_euclid(360.0);
+        crate::handles::plain_pill(
+            painter,
+            sb + Vec2::new(14.0, 14.0),
+            &format!("{} {}°", crate::i18n::tr("Angle"), crate::i18n::num(deg, 1)),
+            &look,
+        );
     }
 }
 

@@ -1268,3 +1268,106 @@ fn level_heads_and_lines_stay_off_sheets_unless_asked() {
     let n = levels(m, &d);
     assert_eq!(levels(m, &creabim_geom::section::for_sheet(m, view, d)), n);
 }
+
+/// George 2026-12-08: a 650 mm wall drawn along its core's exterior face,
+/// its end on a permanent dimension typed anew: it gets longer or shorter
+/// along itself and never turns.
+#[test]
+fn a_typed_dimension_to_a_wall_end_keeps_the_wall_direction() {
+    use creabim_core::{Dimension, LocationLine};
+    use creabim_geom::annotate::{attach, driven};
+    let mut doc = Document::from_model(sample::sample_house());
+    let plan = named(doc.model(), "Ground Floor plan");
+    let ElementKind::View(v) = doc.model().get(plan).unwrap().kind.clone() else {
+        unreachable!()
+    };
+    let level = match &v.kind {
+        creabim_core::ViewKind::Plan { level, .. } => *level,
+        _ => unreachable!(),
+    };
+    // a free wall in the middle of the house
+    let mut w =
+        creabim_core::Wall::new(level, DVec2::new(2.0, 1.5), DVec2::new(2.0, 3.1), 0.65, 2.7);
+    w.location = LocationLine::CoreExterior;
+    let e = creabim_core::Element::new("W", ElementKind::Wall(w.clone()));
+    let id = e.id;
+    doc.commit(creabim_core::Transaction::new("wall").insert(e))
+        .unwrap();
+    let ElementKind::Wall(w0) = doc.model().get(id).unwrap().kind.clone() else {
+        unreachable!()
+    };
+    let end = w0.end;
+    let d = Dimension::linear(
+        plan,
+        attach(doc.model(), &v, Some(id), w0.start),
+        attach(doc.model(), &v, Some(id), end),
+        0.5,
+    );
+    // both ends on the wall: refused, change its size instead
+    assert!(driven(doc.model(), &v, &d, 0, 1.6, &[]).is_err());
+    let from = end + w0.direction() * 1.0;
+    let d = Dimension::linear(
+        plan,
+        creabim_core::HostPoint::free(from),
+        attach(doc.model(), &v, Some(id), end),
+        0.5,
+    );
+    let tx = driven(doc.model(), &v, &d, 0, 1.3, &[id]).unwrap();
+    doc.commit(tx).unwrap();
+    let ElementKind::Wall(w1) = &doc.model().get(id).unwrap().kind else {
+        unreachable!()
+    };
+    assert!(
+        w1.direction().distance(w0.direction()) < 1e-9,
+        "{:?} → {:?}",
+        w0.direction(),
+        w1.direction()
+    );
+    assert!(
+        (w1.length() - (w0.length() - 0.3)).abs() < 1e-6,
+        "{}",
+        w1.length()
+    );
+}
+
+/// George 2026-12-08: a chain point clicked onto a 650 mm wall's face but
+/// kept 0,67 mm inside it read 649; a point within 3 mm of a face is on it.
+#[test]
+fn a_dimension_point_a_hair_off_a_wall_face_measures_from_the_face() {
+    use creabim_core::Dimension;
+    use creabim_geom::annotate::{attach, stretches};
+    let mut doc = Document::from_model(sample::sample_house());
+    let plan = named(doc.model(), "Ground Floor plan");
+    let ElementKind::View(v) = doc.model().get(plan).unwrap().kind.clone() else {
+        unreachable!()
+    };
+    let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+        unreachable!()
+    };
+    let w = creabim_core::Wall::new(level, DVec2::new(2.0, 1.5), DVec2::new(2.0, 3.1), 0.65, 2.7);
+    let e = creabim_core::Element::new("W", ElementKind::Wall(w));
+    let id = e.id;
+    doc.commit(creabim_core::Transaction::new("wall").insert(e))
+        .unwrap();
+    let m = doc.model();
+    // left face x = 1.675, right face x = 2.325; one point 0,67 mm inside
+    let a = attach(m, &v, Some(id), DVec2::new(1.675, 2.0));
+    let b = attach(m, &v, Some(id), DVec2::new(2.325 - 0.00067, 2.0));
+    let mut d = Dimension::linear(plan, a, b, 0.5);
+    let s = stretches(m, &v, &d);
+    assert!((s[0].2.distance(s[0].3) - 0.65).abs() < 1e-9, "{s:?}");
+    // a point stored that way in an older file reads from the face too
+    d.b.local.y -= 0.0005;
+    let s = stretches(m, &v, &d);
+    assert!((s[0].2.distance(s[0].3) - 0.65).abs() < 1e-9, "{s:?}");
+    // 5 mm in stays where it is
+    let c = attach(m, &v, Some(id), DVec2::new(2.32, 2.0));
+    let d = Dimension::linear(
+        plan,
+        attach(m, &v, Some(id), DVec2::new(1.675, 2.0)),
+        c,
+        0.5,
+    );
+    let s = stretches(m, &v, &d);
+    assert!((s[0].2.distance(s[0].3) - 0.645).abs() < 1e-9, "{s:?}");
+}

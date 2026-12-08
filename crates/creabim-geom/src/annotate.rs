@@ -57,6 +57,26 @@ fn host_wall(model: &Model, id: ElementId) -> Option<(&Wall, f64)> {
     }
 }
 
+/// A point `s` across wall `w` (left of start → end positive) put on the
+/// wall's face, core face, layer boundary or centreline when it lies
+/// within 3 mm of one: a dimension point clicked onto a face but kept a
+/// hair inside it (George 2026-12-08: 649 across a 650 mm wall, the point
+/// 0,67 mm in) measures from the face itself.
+fn onto_wall_line(model: &Model, w: &Wall, s: f64) -> f64 {
+    use creabim_core::walls::{boundary_offset, ref_offsets, WallRef};
+    const NEAR: f64 = 0.003;
+    let mut lines = ref_offsets(model, w, WallRef::Face);
+    lines.extend(ref_offsets(model, w, WallRef::CoreFace));
+    lines.push(0.0);
+    lines.extend((1..16).map_while(|k| boundary_offset(model, w, k)));
+    lines
+        .into_iter()
+        .map(|l| (l, (l - s).abs()))
+        .filter(|(_, d)| *d <= NEAR)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(s, |(l, _)| l)
+}
+
 /// Where a dimension point sits in a view's drawing, if it can be drawn there.
 pub fn resolve(model: &Model, view: &View, p: &HostPoint) -> Option<DVec2> {
     let Some(host) = p.host else {
@@ -88,7 +108,7 @@ pub fn resolve(model: &Model, view: &View, p: &HostPoint) -> Option<DVec2> {
                 (_, true) => w.length() + p.local.x,
                 (_, false) => base + p.local.x,
             };
-            Some(on_wall(w, u, p.local.y))
+            Some(on_wall(w, u, onto_wall_line(model, w, p.local.y)))
         }
         // a plan's spot level on an element without its own axes (a roof,
         // the terrain, a stair) stays where it was put
@@ -233,7 +253,7 @@ pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) ->
             let (w, base) = host_wall(model, h)?;
             let d = w.direction();
             let u = (at - w.start).dot(d);
-            let s = (at - w.start).dot(d.perp());
+            let s = onto_wall_line(model, w, (at - w.start).dot(d.perp()));
             // points nearer a wall's end are kept relative to the end, so
             // they follow it when the wall is lengthened; points nearer a
             // door's or window's far jamb, from that jamb

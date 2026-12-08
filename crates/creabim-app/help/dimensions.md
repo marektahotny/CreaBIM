@@ -61,6 +61,10 @@ Pick **Arc length**. Click an arc, or its start, a point on it and its end, then
 
 ![A radius and an arc length on a door swing](img/dimensions.jpg)
 
+## Measure
+
+Pick **Measure** on the Annotate tab and click two points in a plan or section: the distance between them shows with its run across (Δx) and up (Δy) and its angle, and stays until the next click. Nothing is added to the drawing. It snaps as drawing does; `Shift` keeps it level or plumb; `Esc` cancels. On a sheet it measures the paper 1:1 in mm.
+
 ## How they look
 
 Pick a **Style** in the tool options for new dimensions; change a placed one's style or *Own colour* in *Properties*. See [Annotation styles](styles).
