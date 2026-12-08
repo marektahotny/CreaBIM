@@ -741,6 +741,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
     }
     out.extend(kari_lines(model));
     out.extend(velox_lines(model));
+    out.extend(grid_lines(model));
     out.extend(paving_lines(model));
     out
 }
@@ -932,6 +933,75 @@ pub fn velox_lines(model: &Model) -> Vec<Line> {
                 perimeter: 0.0,
                 label: Some(format!("{unit} – {label}")),
             }
+        })
+        .collect()
+}
+
+/// A suspended ceiling's metal substructure (George 2026-12-08): each
+/// part of the maker's system its build-up names
+/// ([`crate::Assembly::grid`]), as much as the maker's calculator gives
+/// per m² of the ceilings on a storey, waste not counted.
+pub fn grid_lines(model: &Model) -> Vec<Line> {
+    use crate::ceilinggrid::{self, Unit};
+    // (level, system, item) → (first ceiling, m²)
+    type Key = (ElementId, &'static str, usize);
+    let mut sums: Vec<(Key, ElementId, f64)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Ceiling(c) = &e.kind else {
+            continue;
+        };
+        let Some((_, a)) = crate::assembly::assembly_of(model, e) else {
+            continue;
+        };
+        let Some(sys) = a.grid.as_deref().and_then(ceilinggrid::system) else {
+            continue;
+        };
+        let Some(outline) = c.outline(model) else {
+            continue;
+        };
+        let area = crate::polygon::signed_area2(&outline).abs() / 2.0;
+        for k in 0..sys.items.len() {
+            let key = (c.level, sys.key, k);
+            match sums.iter_mut().find(|s| s.0 == key) {
+                Some(s) => s.2 += area,
+                None => sums.push((key, e.id, area)),
+            }
+        }
+    }
+    sums.into_iter()
+        .filter_map(|((level, key, k), element, area)| {
+            let sys = ceilinggrid::system(key)?;
+            let item = sys.items[k];
+            let amount = item.per_m2 * area;
+            // the ceiling's area stays on its layers' lines
+            let mut q = Quantity::default();
+            let shown = match item.unit {
+                Unit::Metre => {
+                    q.length = amount;
+                    format!("{:.1}", amount).replace('.', ",")
+                }
+                Unit::Piece => {
+                    q.count = (amount - 1e-6).ceil().max(0.0) as usize;
+                    q.count.to_string()
+                }
+                Unit::Kilogram => format!("{:.1}", amount).replace('.', ","),
+            };
+            Some(Line {
+                element,
+                category: "Ceilings",
+                level: Some(level),
+                material: None,
+                layer: None,
+                thickness: 0.0,
+                quantity: q,
+                perimeter: 0.0,
+                label: Some(format!(
+                    "{shown} {} – {}: {}",
+                    item.unit.label(),
+                    sys.name,
+                    item.name
+                )),
+            })
         })
         .collect()
 }

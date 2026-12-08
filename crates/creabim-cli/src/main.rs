@@ -399,6 +399,22 @@ fn main() -> ExitCode {
         // each ceiling's and roof's build-up: R and U, with the timber
         // set into its insulation (STN EN ISO 6946, 6.7.2)
         ["thermal", input] => load(input).map(|m| print_thermal(&m)),
+        // the ceilings' metal substructure as the take-off lists it
+        ["ceiling-grid", input] => load(input).map(|m| {
+            for l in creabim_core::takeoff::grid_lines(&m) {
+                println!(
+                    "{:<10} {}",
+                    if l.quantity.count > 0 {
+                        format!("{} ks", l.quantity.count)
+                    } else if l.quantity.length > 0.0 {
+                        format!("{:.1} m", l.quantity.length)
+                    } else {
+                        String::new()
+                    },
+                    l.label.unwrap_or_default()
+                );
+            }
+        }),
         // with the norm tables from files and a wind zone and terrain
         // category set (to check the wind on a project without them)
         ["trusses", input, "wind", zone, terrain, files @ ..] => load(input).map(|m| {

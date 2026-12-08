@@ -217,6 +217,12 @@ pub struct Assembly {
     /// ([`crate::thermal::bridged`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r_required: Option<f64>,
+    /// A ceiling's metal substructure, a maker's system by its key
+    /// ([`crate::ceilinggrid::SYSTEMS`]): its weight and its parts (CD/UD
+    /// profiles, hangers, connectors, screws) go to the loads and the
+    /// take-off (George 2026-12-08).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
 }
 
 /// Which layers of a wall turn round the core's edge into the reveal of
@@ -395,6 +401,7 @@ impl Assembly {
             thermal: None,
             plinth: None,
             r_required: None,
+            grid: None,
         }
     }
 

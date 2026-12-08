@@ -27,7 +27,7 @@ pub(super) enum AsmAsk {
     Duplicate(ElementId),
     Delete(ElementId),
     Rename(ElementId, String),
-    Edit(ElementId, &'static str, Assembly),
+    Edit(ElementId, &'static str, Box<Assembly>),
     SelectUsers(ElementId),
     Assign(Option<ElementId>),
     /// A library material a build-up is about to use.
@@ -692,7 +692,7 @@ impl CreaBimApp {
             .button(crate::i18n::t("Open in the assembly editor"))
             .clicked();
         if let Some((label, new)) = edit {
-            self.run_asm(AsmAsk::Edit(id, label, new));
+            self.run_asm(AsmAsk::Edit(id, label, Box::new(new)));
         }
         if open {
             self.open_assemblies(Some(id));
@@ -864,7 +864,7 @@ impl CreaBimApp {
                 {
                     let mut new = a.clone();
                     new.description = description;
-                    asks.push(AsmAsk::Edit(id, "Assembly description", new));
+                    asks.push(AsmAsk::Edit(id, "Assembly description", Box::new(new)));
                 }
                 // the fire resistance the fire checks compare (walls, roofs)
                 if matches!(a.usage, AssemblyUse::Wall | AssemblyUse::Roof) {
@@ -884,9 +884,64 @@ impl CreaBimApp {
                         {
                             let mut new = a.clone();
                             new.fire_resistance = fire;
-                            asks.push(AsmAsk::Edit(id, "Assembly fire resistance", new));
+                            asks.push(AsmAsk::Edit(id, "Assembly fire resistance", Box::new(new)));
                         }
                     });
+                }
+                // a ceiling's metal substructure, the maker's system
+                // (George 2026-12-08)
+                if a.usage == AssemblyUse::Ceiling {
+                    use creabim_core::ceilinggrid;
+                    let mut grid = a.grid.clone();
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::tr("Substructure"));
+                        let shown = grid
+                            .as_deref()
+                            .and_then(ceilinggrid::system)
+                            .map_or(crate::i18n::tr("none"), |s| s.name.to_string());
+                        egui::ComboBox::from_id_salt(("asm.grid", id))
+                            .selected_text(shown)
+                            .width(300.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut grid, None, crate::i18n::tr("none"));
+                                for s in &ceilinggrid::SYSTEMS {
+                                    ui.selectable_value(&mut grid, Some(s.key.to_string()), s.name)
+                                        .on_hover_text(format!(
+                                            "{} · {}",
+                                            s.fire,
+                                            s.source()
+                                        ));
+                                }
+                            })
+                            .response
+                            .on_hover_text(crate::i18n::tr(
+                                "The maker's CD/UD grid with its hangers, connectors and screws: its weight goes to the loads (roof trusses), its parts to the take-off.",
+                            ));
+                    });
+                    if let Some(s) = grid.as_deref().and_then(ceilinggrid::system) {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} {} cm · {} {} cm · {} {} cm · {} {} kg/m² ({} {} kg/m²) · {}",
+                                crate::i18n::tr("hangers"),
+                                crate::i18n::num(s.hangers * 100.0, 0),
+                                crate::i18n::tr("main CD"),
+                                crate::i18n::num(s.main * 100.0, 0),
+                                crate::i18n::tr("support CD"),
+                                crate::i18n::num(s.support * 100.0, 0),
+                                crate::i18n::tr("substructure"),
+                                crate::i18n::num(s.substructure_weight(), 1),
+                                crate::i18n::tr("whole ceiling"),
+                                crate::i18n::num(s.weight, 1),
+                                s.fire
+                            ))
+                            .weak(),
+                        );
+                    }
+                    if grid != a.grid {
+                        let mut new = a.clone();
+                        new.grid = grid;
+                        asks.push(AsmAsk::Edit(id, "Ceiling substructure", Box::new(new)));
+                    }
                 }
                 // which layers turn into the windows' reveals
                 if a.usage == AssemblyUse::Wall {
@@ -908,7 +963,7 @@ impl CreaBimApp {
                     if wrap != a.wrap {
                         let mut new = a.clone();
                         new.wrap = wrap;
-                        asks.push(AsmAsk::Edit(id, "Window reveals", new));
+                        asks.push(AsmAsk::Edit(id, "Window reveals", Box::new(new)));
                     }
                 }
                 // the plinth: XPS on a membrane below a line over the ground
@@ -917,19 +972,19 @@ impl CreaBimApp {
                         if let Some(m) = add {
                             asks.push(AsmAsk::AddMaterial(Box::new(m)));
                         }
-                        asks.push(AsmAsk::Edit(id, "Plinth", new));
+                        asks.push(AsmAsk::Edit(id, "Plinth", Box::new(new)));
                     }
                 }
                 ui.add_space(6.0);
                 strip(ui, model, a, ui.available_width().min(460.0), 44.0);
                 ui.add_space(6.0);
                 if let Some((label, new)) = layer_table(ui, model, id, a, false) {
-                    asks.push(AsmAsk::Edit(id, label, new));
+                    asks.push(AsmAsk::Edit(id, label, Box::new(new)));
                 }
                 ui.add_space(8.0);
                 ui.separator();
                 if let Some((label, new)) = thermal_panel(ui, model, id, a) {
-                    asks.push(AsmAsk::Edit(id, label, new));
+                    asks.push(AsmAsk::Edit(id, label, Box::new(new)));
                 }
                 ui.add_space(6.0);
                 let (c0, c1) = a.core();
@@ -1076,7 +1131,7 @@ impl CreaBimApp {
                     self.status = format!("Can't: {e}.");
                     return;
                 }
-                if let Some(tx) = assembly::edit(self.doc.model(), id, a, label) {
+                if let Some(tx) = assembly::edit(self.doc.model(), id, *a, label) {
                     let n = tx.ops.len().saturating_sub(1);
                     let r = self.doc.commit_merged(tx);
                     self.report(

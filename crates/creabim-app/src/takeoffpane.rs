@@ -142,7 +142,11 @@ pub fn show(
     let mut state: PaneState = ui
         .ctx()
         .data_mut(|d| d.get_temp::<PaneState>(state_id))
-        .unwrap_or_default();
+        .unwrap_or_else(|| PaneState {
+            // a headless screenshot: the take-off found by this text
+            filter: std::env::var("CREABIM_SHOT_TAKEOFF_FIND").unwrap_or_default(),
+            ..Default::default()
+        });
     let layout: Layout = match doc.model().get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => v.takeoff.clone(),
         _ => Layout::default(),

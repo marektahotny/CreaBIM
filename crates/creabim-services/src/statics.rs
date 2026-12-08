@@ -755,6 +755,26 @@ pub fn build_up(model: &Model, id: ElementId) -> (f64, Vec<Part>) {
                     load: w.unwrap_or(0.0) * l.thickness,
                 });
             }
+            // a ceiling's metal substructure (CD/UD, hangers...): the
+            // maker's system weight less its board's (George 2026-12-08)
+            if let Some(g) = asm
+                .grid
+                .as_deref()
+                .and_then(creabim_core::ceilinggrid::system)
+            {
+                let kg = g.substructure_weight();
+                parts.push(Part {
+                    name: format!(
+                        "{} – nosná konštrukcia ({} − {} kg/m²)",
+                        g.name,
+                        f2(g.weight),
+                        f2(g.board_weight)
+                    ),
+                    size: 0.0,
+                    unit_weight: None,
+                    load: kg * GRAVITY / 1000.0,
+                });
+            }
         }
         None => {
             let (name, w) = unit(own.0);

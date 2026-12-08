@@ -2829,6 +2829,7 @@ mod core_tests {
                 thermal: None,
                 plinth: None,
                 r_required: None,
+                grid: None,
             }),
         );
         let mut a = wall(lid, (0.0, 0.0), (0.0, 5.0), 0.48);

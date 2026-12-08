@@ -11213,5 +11213,13 @@
  "designer's requirement": "požadavek projektanta",
  "Pcs": "Ks",
  "Share": "Podíl",
- "the member has no material": "prvek nemá materiál"
+ "the member has no material": "prvek nemá materiál",
+ "Substructure": "Nosná konstrukce",
+ "The maker's CD/UD grid with its hangers, connectors and screws: its weight goes to the loads (roof trusses), its parts to the take-off.": "Rošt CD/UD výrobce se závěsy, spojkami a šrouby: jeho hmotnost jde do zatížení (vazníky), jeho díly do výkazu materiálu.",
+ "hangers": "závěsy",
+ "main CD": "hlavní CD",
+ "support CD": "nosné CD",
+ "substructure": "konstrukce",
+ "whole ceiling": "celý podhled",
+ "Ceiling substructure": "Nosná konstrukce podhledu"
 }
