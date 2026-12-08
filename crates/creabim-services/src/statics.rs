@@ -378,6 +378,7 @@ pub fn template() -> Vec<ParamTable> {
     ];
     out.extend(wind_template());
     out.extend(crate::openwind::templates());
+    out.extend(crate::steelcheck::templates());
     out
 }
 

@@ -249,6 +249,42 @@ fn fixed_end(q: DVec3, l: f64) -> [f64; 12] {
     f
 }
 
+/// The local geometric stiffness of a member carrying the axial force
+/// `n` (tension +): the consistent one of a Bernoulli–Navier member, or
+/// where an end is released (a hinge, a rod) only the chord's turning
+/// (P–Δ), the member's own bow left to its buckling check.
+fn local_kg(n: f64, l: f64, chord_only: bool) -> M12 {
+    let mut k = [[0.0; 12]; 12];
+    let c = n / l;
+    if chord_only {
+        for (a, b) in [(1, 7), (2, 8)] {
+            k[a][a] = c;
+            k[b][b] = c;
+            k[a][b] = -c;
+            k[b][a] = -c;
+        }
+        return k;
+    }
+    // v, φz (1, 5, 7, 11) and w, φy (2, 4, 8, 10), φy = −w'
+    let base = [
+        [1.2, l / 10.0, -1.2, l / 10.0],
+        [l / 10.0, 2.0 * l * l / 15.0, -l / 10.0, -l * l / 30.0],
+        [-1.2, -l / 10.0, 1.2, -l / 10.0],
+        [l / 10.0, -l * l / 30.0, -l / 10.0, 2.0 * l * l / 15.0],
+    ];
+    for (dofs, sign) in [
+        ([1, 5, 7, 11], [1.0, 1.0, 1.0, 1.0]),
+        ([2, 4, 8, 10], [1.0, -1.0, 1.0, -1.0]),
+    ] {
+        for i in 0..4 {
+            for j in 0..4 {
+                k[dofs[i]][dofs[j]] = c * base[i][j] * sign[i] * sign[j];
+            }
+        }
+    }
+    k
+}
+
 /// The released local dofs of a member.
 fn released(m: &Member) -> Vec<usize> {
     let mut r = vec![];
@@ -389,6 +425,11 @@ impl Condensed {
 
     /// The member's global stiffness: Tᵀ·k·T.
     fn global_k(&self) -> M12 {
+        self.to_global_matrix(&self.k)
+    }
+
+    /// A local 12×12 matrix in global terms: Tᵀ·k·T.
+    fn to_global_matrix(&self, k: &M12) -> M12 {
         let mut out = [[0.0; 12]; 12];
         // columns of T: unit vectors
         let mut kt = [[0.0; 12]; 12]; // k·T
@@ -397,7 +438,7 @@ impl Condensed {
             e[j] = 1.0;
             let tj = self.to_local(&e);
             for i in 0..12 {
-                kt[i][j] = (0..12).map(|c| self.k[i][c] * tj[c]).sum();
+                kt[i][j] = (0..12).map(|c| k[i][c] * tj[c]).sum();
             }
         }
         for j in 0..12 {
@@ -715,6 +756,154 @@ impl Solver<'_> {
         })
     }
 
+    /// The pairs of tension-only rods crossing each other (an X).
+    fn crossed_rods(&self) -> Vec<(usize, usize)> {
+        let fr = self.frame;
+        let rods: Vec<usize> = (0..fr.members.len())
+            .filter(|&i| fr.members[i].tension_only)
+            .collect();
+        let mut out = vec![];
+        for (k, &i) in rods.iter().enumerate() {
+            for &j in &rods[k + 1..] {
+                let (a0, a1) = (fr.nodes[fr.members[i].a].p, fr.nodes[fr.members[i].b].p);
+                let (b0, b1) = (fr.nodes[fr.members[j].a].p, fr.nodes[fr.members[j].b].p);
+                let (u, v) = (a1 - a0, b1 - b0);
+                let w = a0 - b0;
+                let (aa, bb, cc, dd, ee) = (u.dot(u), u.dot(v), v.dot(v), u.dot(w), v.dot(w));
+                let den = aa * cc - bb * bb;
+                if den <= 1e-12 * aa * cc {
+                    continue;
+                }
+                let s = (bb * ee - cc * dd) / den;
+                let t = (aa * ee - bb * dd) / den;
+                if !(0.05..=0.95).contains(&s) || !(0.05..=0.95).contains(&t) {
+                    continue;
+                }
+                if (a0 + u * s).distance(b0 + v * t) < 0.05 {
+                    out.push((i, j));
+                }
+            }
+        }
+        out
+    }
+
+    /// The elastic critical load factor αcr of a solved case: the least
+    /// factor on its loads at which the frame buckles, from its members'
+    /// axial forces (K + αcr·Kg(N))·x = 0, the rods out of it as they
+    /// were. None when nothing is pressed or the iteration did not settle.
+    pub fn alpha_cr(&mut self, sol: &Solution) -> Option<f64> {
+        let fr = self.frame;
+        // a slack rod of a crossed pair whose other rod is slack too
+        // takes part (unloaded): as the frame sways one of the two pulls
+        // and holds it, in either direction; a lone slack rod holds only
+        // one way and stays out
+        let mut active = sol.active.clone();
+        for (i, j) in self.crossed_rods() {
+            if !active[i] && !active[j] {
+                active[i] = true;
+            }
+        }
+        let f = self.factor(&active).ok()?;
+        let n = f.d.len();
+        // each member's geometric stiffness, global, with its equations
+        let mut parts: Vec<([Option<usize>; 12], M12)> = vec![];
+        let mut pressed = false;
+        for (mi, m) in fr.members.iter().enumerate() {
+            if !active.get(mi).copied().unwrap_or(true) {
+                continue;
+            }
+            let c = &self.cond[mi];
+            let nf = if sol.active.get(mi).copied().unwrap_or(true) {
+                -sol.ends[mi][0]
+            } else {
+                0.0
+            };
+            if nf.abs() < 1e-9 {
+                continue;
+            }
+            pressed |= nf < 0.0;
+            let kg = local_kg(nf, c.l, !c.rel.is_empty() || m.rod);
+            let g = c.to_global_matrix(&kg);
+            let eqs: [Option<usize>; 12] = std::array::from_fn(|i| {
+                let node = if i < 6 { m.a } else { m.b };
+                f.eq[node * 6 + i % 6]
+            });
+            parts.push((eqs, g));
+        }
+        if !pressed || n == 0 {
+            return None;
+        }
+        // y = −Kg·x
+        let minus_kg = |x: &[f64]| -> Vec<f64> {
+            let mut y = vec![0.0; n];
+            for (eqs, g) in &parts {
+                for i in 0..12 {
+                    let Some(ei) = eqs[i] else { continue };
+                    let mut s = 0.0;
+                    for j in 0..12 {
+                        if let Some(ej) = eqs[j] {
+                            s += g[i][j] * x[ej];
+                        }
+                    }
+                    y[ei] -= s;
+                }
+            }
+            y
+        };
+        // xᵀ·K·x = Σ d·(Lᵀx)²
+        let x_k_x = |x: &[f64]| -> f64 {
+            (0..n)
+                .map(|i| {
+                    let t: f64 = x[i] + (i + 1..n).map(|j| f.l[j][i] * x[j]).sum::<f64>();
+                    f.d[i] * t * t
+                })
+                .sum()
+        };
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(p, q)| p * q).sum::<f64>();
+        let norm = |v: &mut Vec<f64>| {
+            let s = dot(v, v).sqrt();
+            if s > 0.0 {
+                v.iter_mut().for_each(|x| *x /= s);
+            }
+            s
+        };
+        // the largest μ = 1/α of K⁻¹·(−Kg): first its size, then shifted
+        // by it so that the largest positive one leads
+        let mut x: Vec<f64> = (0..n)
+            .map(|i| 1.0 + ((i * 7919) % 13) as f64 / 13.0)
+            .collect();
+        norm(&mut x);
+        let mut size = 0.0;
+        for _ in 0..60 {
+            let mut y = f.solve(&minus_kg(&x));
+            size = norm(&mut y);
+            x = y;
+        }
+        if size <= 0.0 {
+            return None;
+        }
+        let mut last = f64::NAN;
+        for it in 0..2000 {
+            let mut y = f.solve(&minus_kg(&x));
+            for i in 0..n {
+                y[i] += size * x[i];
+            }
+            norm(&mut y);
+            x = y;
+            let kx = x_k_x(&x);
+            if kx <= 0.0 {
+                return None;
+            }
+            let mu = dot(&x, &minus_kg(&x)) / kx;
+            if it > 20 && ((mu - last).abs() <= 1e-9 * mu.abs().max(1e-12)) {
+                last = mu;
+                break;
+            }
+            last = mu;
+        }
+        (last > 0.0).then(|| 1.0 / last)
+    }
+
     /// Solve a case: rods that only pull drop out while pressed and come
     /// back while stretched, until it settles.
     pub fn solve(&mut self, case: &Case) -> Result<Solution, Error> {
@@ -837,6 +1026,119 @@ mod tests {
                 tension_only: false,
             }],
         }
+    }
+
+    #[test]
+    fn a_pinned_column_buckles_at_eulers_load() {
+        // L 4 m in 4 members, EI 1000, P 10 kN: Ncr = π²EI/L², αcr = Ncr/P
+        let l = 4.0;
+        let nodes: Vec<Node> = (0..=4)
+            .map(|i| Node::free(DVec3::new(0.0, 0.0, l * i as f64 / 4.0)))
+            .collect();
+        let members: Vec<Member> = (0..4)
+            .map(|i| Member {
+                a: i,
+                b: i + 1,
+                ea: 1e7,
+                eiy: 1000.0,
+                eiz: 2000.0,
+                gj: 300.0,
+                up: DVec3::X,
+                hinge: [false; 2],
+                rod: false,
+                tension_only: false,
+            })
+            .collect();
+        let mut f = Frame { nodes, members };
+        f.nodes[0].fix = [true, true, true, true, false, false];
+        f.nodes[4].fix = [true, true, false, false, false, true];
+        let case = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 4,
+                f: DVec3::new(0.0, 0.0, -10.0),
+                m: DVec3::ZERO,
+            }],
+        };
+        let mut sv = f.solver();
+        let s = sv.solve(&case).unwrap();
+        let a = sv.alpha_cr(&s).unwrap();
+        let exact = std::f64::consts::PI.powi(2) * 1000.0 / (l * l) / 10.0;
+        assert!((a / exact - 1.0).abs() < 0.01, "{a} {exact}");
+        // pulled: nothing buckles
+        let up = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 4,
+                f: DVec3::new(0.0, 0.0, 10.0),
+                m: DVec3::ZERO,
+            }],
+        };
+        let s = sv.solve(&up).unwrap();
+        assert!(sv.alpha_cr(&s).is_none());
+    }
+
+    #[test]
+    fn a_leaning_post_sways_by_its_chord() {
+        // a cantilever post (fixed foot) holds a hinged post by a hinged
+        // beam; both pressed by P: sway αcr = (3EI/H³)·H / (2P)
+        let h = 3.0;
+        let ei = 1000.0;
+        let nodes = vec![
+            Node::free(DVec3::ZERO),
+            Node::free(DVec3::new(0.0, 0.0, h)),
+            Node::free(DVec3::new(4.0, 0.0, 0.0)),
+            Node::free(DVec3::new(4.0, 0.0, h)),
+        ];
+        let mk = |a, b, hinge| Member {
+            a,
+            b,
+            ea: 1e8,
+            eiy: ei,
+            eiz: ei,
+            gj: 1000.0,
+            up: DVec3::X,
+            hinge,
+            rod: false,
+            tension_only: false,
+        };
+        let mut f = Frame {
+            nodes,
+            members: vec![
+                mk(0, 1, [false; 2]),
+                mk(2, 3, [true; 2]),
+                mk(1, 3, [true; 2]),
+            ],
+        };
+        f.members[2].up = DVec3::Z;
+        f.nodes[0].fix = [true; 6];
+        f.nodes[2].fix = [true, true, true, true, false, false];
+        f.nodes[1].fix[1] = true;
+        f.nodes[3].fix[1] = true;
+        f.nodes[1].fix[3] = true;
+        f.nodes[1].fix[5] = true;
+        let p = 1.0;
+        let case = Case {
+            lines: vec![],
+            nodes: vec![
+                NodeLoad {
+                    node: 1,
+                    f: DVec3::new(0.0, 0.0, -p),
+                    m: DVec3::ZERO,
+                },
+                NodeLoad {
+                    node: 3,
+                    f: DVec3::new(0.0, 0.0, -p),
+                    m: DVec3::ZERO,
+                },
+            ],
+        };
+        let mut sv = f.solver();
+        let s = sv.solve(&case).unwrap();
+        let a = sv.alpha_cr(&s).unwrap();
+        // the cantilever's own P–δ lowers it a little below the chord value
+        let chord = 3.0 * ei / h.powi(3) * h / (2.0 * p);
+        assert!(a < chord * 1.001 && a > chord * 0.9, "{a} {chord}");
     }
 
     #[test]

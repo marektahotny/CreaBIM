@@ -64,6 +64,7 @@ pub mod servicepart;
 pub mod settings;
 mod sizing;
 pub mod statics;
+pub mod steelcheck;
 pub mod steelframe;
 pub mod storm;
 pub mod thermcheck;

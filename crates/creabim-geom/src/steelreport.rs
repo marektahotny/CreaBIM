@@ -400,8 +400,10 @@ pub fn pdf_with(
         &rows,
     );
 
+    check(&mut d, r, s);
+
     d.page();
-    d.heading("5. Sily do základov – podklad pre kotvenie");
+    d.heading("6. Sily do základov – podklad pre kotvenie");
     d.para(
         "Sila päty stĺpa na základ v globálnych osiach (x, y vodorovne, N zvislo: ťah + = päta \
          ťahá kotvy, tlak −). Pre každú podperu kombinácia s najväčším ťahom, najväčším tlakom a \
@@ -492,10 +494,10 @@ pub fn pdf_with(
         );
     }
 
-    d.heading("6. Čo výpočet zatiaľ neobsahuje");
+    d.heading("7. Čo výpočet zatiaľ neobsahuje");
     d.para(
-        "• Posúdenie prútov podľa STN EN 1993-1-1 (prierez, vzper, klopenie, interakcia) – čaká \
-         na normu a jej NA.",
+        "• Posúdenie prierezov I, U, L (tab. 7.4, klopenie s Mcr), spojov a styčníkov (STN EN \
+         1993-1-8), závitov tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
         2.6,
     );
     d.para(
@@ -503,11 +505,13 @@ pub fn pdf_with(
          kotevná platňa, zvary a základ (vytrhnutie, únosnosť zeminy) nie sú posúdené.",
         2.6,
     );
-    d.para(
-        "• Vietor na steny a výplne a súčinitele pre prístrešky (STN EN 1991-1-4, 7.3, 7.4) – \
-         na strechu je použitá zvislá zložka tlaku podľa tab. 7.2/NA–7.5/NA.",
-        2.6,
-    );
+    if !(s.wind && s.canopy) {
+        d.para(
+            "• Vietor na steny a výplne a súčinitele pre prístrešky (STN EN 1991-1-4, 7.3, 7.4) – \
+             na strechu je použitá zvislá zložka tlaku podľa tab. 7.2/NA–7.5/NA.",
+            2.6,
+        );
+    }
     for w in &r.waits {
         d.para(&format!("• {w}"), 2.6);
     }
@@ -516,12 +520,147 @@ pub fn pdf_with(
     d.write()
 }
 
+/// The members' check by STN EN 1993-1-1:2024.
+fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
+    if r.checks.is_empty() {
+        return;
+    }
+    d.page();
+    d.heading("5. Posúdenie prvkov – STN EN 1993-1-1:2024");
+    d.para(
+        "Posúdenie podľa STN EN 1993-1-1:2024 (2. generácia Eurokódov). Národná príloha k nej \
+         zatiaľ nevyšla, preto sú použité odporúčané hodnoty normy (γM0 = γM1 = 1,00 pri fy podľa \
+         výrobkovej normy). Zaťaženia a kombinácie sú podľa STN EN 1990 a STN EN 1991 \
+         (1. generácia, s NA) – kombinácia generácií je zvolená vedome, do vydania 2. generácie \
+         EN 1990/1991.",
+        2.6,
+    );
+    d.para(
+        "Odolnosť prierezov 8.2 (ťah, tlak, šmyk s krútením 8.2.6–8.2.7, ohyb s osovou silou \
+         okolo oboch osí 8.2.9.1(6) a (9), trieda 3 pružne 8.2.9.2; trieda podľa tab. 7.3 pre \
+         stav v každom bode). Vzper 8.3.1 (krivky tab. 8.2, 8.3) a ohyb s tlakom 8.3.3 \
+         (vzorce 8.88, 8.89, faktory tab. 8.7–8.9, χLT = 1 – duté prierezy nie sú náchylné na \
+         klopenie, 8.3.2.1(2)). Vzperná dĺžka Lcr = dĺžka prvku medzi stĺpmi / koncami (β = 1,0, \
+         strata stability bez naklonenia – naklonenie je zahrnuté v globálnej analýze).",
+        2.6,
+    );
+    if let Some(a) = &r.analysis {
+        let alpha = a.alpha_min.map_or("—".into(), |v| num(v, 2));
+        let combo = r.combos.get(a.alpha_combo).map_or(String::new(), |c| {
+            format!(" (kombinácia {}: {})", a.alpha_combo + 1, c.name)
+        });
+        d.para(&format!("Najmenšie αcr = {alpha}{combo}."), 2.6);
+        let method = if a.ksw > 1.0 {
+            format!(
+                "analýza 1. rádu, vodorovné zaťaženia a imperfekcia zväčšené ksw = 1/(1 − 1/αcr) ≤ {} (7.2.1(12)B)",
+                num(a.ksw, 2)
+            )
+        } else if a.ns_ok {
+            "M1 – analýza 1. rádu (αcr ≥ k0, 7.2.2(5))".into()
+        } else {
+            "M2 – analýza 1. rádu s imperfekciou naklonením (7.2.2(6))".into()
+        };
+        d.para(&format!("Metóda: {method}."), 2.6);
+        if a.phi > 0.0 {
+            d.para(
+                &format!(
+                    "Imperfekcia naklonením (7.3.2): φ = φ0·αh·αm = 1/200 · {} · {} = 1/{} (H = {} m, m = {}); \
+                     ako sily φ·NEd v hlave a päte stĺpov, v {} kombináciách s FH,d < 0,15 FV,d, v každom smere zvlášť.",
+                    num(a.alpha_h, 2),
+                    num(a.alpha_m, 2),
+                    (1.0 / a.phi).round(),
+                    num(a.h, 2),
+                    a.m,
+                    a.with_imperf
+                ),
+                2.6,
+            );
+        }
+    }
+    d.pair(
+        "Duté prierezy:",
+        if s.hot_finished {
+            "zhotovené za tepla (EN 10210), vzperná krivka podľa tab. 8.3"
+        } else {
+            "tvarované za studena (EN 10219 – jäkly Ferona), vzperná krivka c (tab. 8.3)"
+        },
+    );
+    d.pair(
+        "Priehyb:",
+        &s.defl_limit.map_or(
+            "limit norma neuvádza (9.2) – len vypísaný v kap. 4".into(),
+            |x| format!("limit L/{} dohodnutý pre projekt (9.2)", x.round()),
+        ),
+    );
+    let mut rows = vec![];
+    for (b, c) in r.bars.iter().zip(&r.checks) {
+        let Some(c) = c else { continue };
+        let pct = |v: f64| {
+            if v.is_finite() {
+                format!("{} %", (v * 100.0).round())
+            } else {
+                "—".into()
+            }
+        };
+        if c.verdict == steelframe::Verdict::NotChecked {
+            rows.push(vec![
+                b.mark.clone(),
+                b.section.name.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                c.note.clone(),
+                String::new(),
+            ]);
+            continue;
+        }
+        let lcr = c.lcr.iter().fold(0.0f64, |a, v| a.max(*v));
+        rows.push(vec![
+            b.mark.clone(),
+            b.section.name.clone(),
+            format!("{}", c.class),
+            num(lcr, 2),
+            pct(c.section),
+            c.member.map_or("—".into(), pct),
+            format!(" {} {}", pct(c.util), c.what),
+            c.verdict.short().into(),
+            c.proposal
+                .as_ref()
+                .map_or(String::new(), |(n, u)| format!("{n} ({})", pct(*u))),
+        ]);
+    }
+    d.table(
+        &[
+            ("Ozn.", 13.0, false),
+            ("Prierez", 25.0, false),
+            ("Trieda", 11.0, true),
+            ("Lcr [m]", 14.0, true),
+            ("Prierez", 14.0, true),
+            ("Prút", 11.0, true),
+            ("Rozhoduje", 31.0, false),
+            ("Výsledok", 28.0, false),
+            ("Najľahší vyhovujúci", 34.0, false),
+        ],
+        &rows,
+    );
+    d.para(
+        "Využitie: prierez = najväčšie z kritérií 8.2 v bodoch prvku, prút = vzper a ohyb s tlakom \
+         8.3; rozhoduje najväčšie zo všetkých kombinácií MSÚ. Najľahší vyhovujúci = najľahší \
+         prierez rovnakého druhu z ponuky (Ferona), ktorý vyhovie s tými istými vnútornými silami \
+         – po zmene prierezu treba výpočet zopakovať (zmení sa vlastná tiaž, tuhosť, αcr a \
+         rozdelenie síl) a overiť spoje a kotvenie.",
+        2.4,
+    );
+}
+
 /// Where each norm value came from, as the tables name it.
 fn sources(d: &mut Doc, r: &SteelFrame) {
     if r.sources.is_empty() {
         return;
     }
-    d.heading("7. Zdroje hodnôt");
+    d.heading("8. Zdroje hodnôt");
     for src in &r.sources {
         d.para(&format!("• {src}"), 2.4);
     }
@@ -603,6 +742,30 @@ mod tests {
                     g(&f.compression),
                     g(&f.shear)
                 );
+            }
+            if let Some(a) = &r.analysis {
+                println!("analysis: {a:?}");
+            }
+            println!("combos {}", r.combos.len());
+            for (b, c) in r.bars.iter().zip(&r.checks) {
+                if let Some(c) = c {
+                    println!(
+                        "{} {} {}: cl {} u {:.3} {} [{}] sec {:.3} mem {:?} lcr {:?} {} {:?} {}",
+                        b.mark,
+                        b.role.label(),
+                        b.section.name,
+                        c.class,
+                        c.util,
+                        c.what,
+                        r.combos.get(c.combo).map_or("", |x| x.name.as_str()),
+                        c.section,
+                        c.member,
+                        c.lcr,
+                        c.verdict.label(),
+                        c.proposal,
+                        c.note
+                    );
+                }
             }
         }
         let face = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec());

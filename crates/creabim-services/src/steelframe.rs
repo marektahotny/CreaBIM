@@ -116,6 +116,13 @@ pub struct Settings {
     pub carry: Carry,
     /// Bracing rods carry tension only.
     pub tension_only: bool,
+    /// The hollow sections are hot finished (EN 10210, buckling curve
+    /// of tab. 8.3 "zhotovené za tepla"); off: cold formed (EN 10219,
+    /// Ferona's jäkly).
+    pub hot_finished: bool,
+    /// The deflection limit agreed for the project, L/x of beams (STN EN
+    /// 1993-1-1:2024 9.2 gives none); none: only shown.
+    pub defl_limit: Option<f64>,
 }
 
 impl Default for Settings {
@@ -129,6 +136,8 @@ impl Default for Settings {
             mesh: None,
             carry: Carry::Auto,
             tension_only: true,
+            hot_finished: false,
+            defl_limit: None,
         }
     }
 }
@@ -204,6 +213,10 @@ pub struct Combo {
     /// Ultimate (únosnosť) or characteristic serviceability.
     pub uls: bool,
     pub sol: Option<Solution>,
+    /// The sway imperfection added (7.3.2), its direction's name.
+    pub imperf: Option<String>,
+    /// The elastic critical load factor αcr (7.2.1).
+    pub alpha_cr: Option<f64>,
 }
 
 /// One extreme of a member's force: the value, the combination and
@@ -302,6 +315,12 @@ pub struct SteelFrame {
     pub combos: Vec<Combo>,
     pub env: Vec<Envelope>,
     pub feet: Vec<FootResult>,
+    /// The members' check by STN EN 1993-1-1 (per bar; none where the
+    /// norm's tables are missing).
+    pub checks: Vec<Option<BarCheck>>,
+    /// The global analysis (7.2): least αcr, its combination, the sway
+    /// imperfection φ.
+    pub analysis: Option<Analysis>,
     /// E, G used, MPa.
     pub e: Option<f64>,
     pub g: Option<f64>,
@@ -1857,6 +1876,7 @@ pub fn calc(
     .into_iter()
     .chain(wind::TABLES)
     .chain(crate::openwind::TABLES)
+    .chain(crate::steelcheck::TABLES)
     {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
@@ -1944,7 +1964,23 @@ pub fn calc(
             factors: f,
             uls,
             sol,
+            imperf: None,
+            alpha_cr: None,
         });
+    }
+    // 7.2.1, 7.3.2: αcr of each ULS combination, the sway imperfection
+    let norm = crate::steelcheck::Norm::of(tables);
+    if out.error.is_none() {
+        if let Ok(n) = &norm {
+            out.analysis = Some(global(
+                &out.fe,
+                &out.bars,
+                &out.cases,
+                &mut out.combos,
+                &mut solver,
+                n,
+            ));
+        }
     }
     drop(solver);
     let unsettled = out
@@ -1967,7 +2003,549 @@ pub fn calc(
     }
     envelopes(&mut out);
     feet(&mut out, &per_case);
+    match &norm {
+        Ok(n) => {
+            out.checks = check_members(&out, s, n, e);
+            if let Some(a) = &out.analysis {
+                if a.alpha_min.is_some_and(|v| v < n.ksw_min) {
+                    out.notes.push(format!(
+                        "αcr = {} < {} (STN EN 1993-1-1:2024, 7.2.1(12)B): konštrukcia je veľmi citlivá na naklonenie, potrebná presnejšia analýza 2. rádu (metóda M3/M4) – CreaBIM ju nerobí, posúdenie prvkov neplatí. Doplň stuženie (napr. tiahla v rovine strechy).",
+                        num(a.alpha_min.unwrap_or(0.0), 1),
+                        num(n.ksw_min, 0)
+                    ));
+                } else if a.ksw > 1.0 {
+                    out.notes.push(format!(
+                        "αcr = {} < {} (7.2.1(5)): účinky 2. rádu podľa 7.2.1(12)B – vodorovné zaťaženia (vietor, imperfekcia) zväčšené súčiniteľom ksw = 1/(1 − 1/αcr), najviac {}. Predpoklad: osové sily v priečliach nie sú významné (7.5).",
+                        num(a.alpha_min.unwrap_or(0.0), 1),
+                        num(n.alpha_sw, 0),
+                        num(a.ksw, 2)
+                    ));
+                }
+            }
+        }
+        Err(miss) => out.waits.push(format!(
+            "posúdenie prvkov podľa STN EN 1993-1-1 – v tabuľkách chýba: {}",
+            miss.join(", ")
+        )),
+    }
     out
+}
+
+fn num(v: f64, d: usize) -> String {
+    format!("{v:.d$}").replace('.', ",")
+}
+
+// ------------------------------------------------- STN EN 1993-1-1 check
+
+/// The global analysis by STN EN 1993-1-1:2024, 7.2–7.3.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    /// The least αcr over the ULS combinations and that combination.
+    pub alpha_min: Option<f64>,
+    pub alpha_combo: usize,
+    /// The sway imperfection: the height H, αh, the columns counted m,
+    /// αm and φ (the largest used).
+    pub h: f64,
+    pub alpha_h: f64,
+    pub m: usize,
+    pub alpha_m: f64,
+    pub phi: f64,
+    /// The combinations given the imperfection (7.8 not met).
+    pub with_imperf: usize,
+    /// αcr ≥ k0 too (7.2.1(4)): method M1, else M2.
+    pub ns_ok: bool,
+    /// The largest ksw used (7.2.1(12)B), 0 none.
+    pub ksw: f64,
+}
+
+/// αcr of every ULS combination; the sway imperfection (7.3.2) as
+/// equivalent horizontal forces φ·NEd at each column's head and foot
+/// (fig. 7.5) where FH,d < 0,15·FV,d (7.8): new combinations, each
+/// direction alone.
+fn global(
+    fe: &frame3d::Frame,
+    bars: &[Bar],
+    cases: &[LoadCase],
+    combos: &mut Vec<Combo>,
+    solver: &mut frame3d::Solver,
+    n: &crate::steelcheck::Norm,
+) -> Analysis {
+    // the columns: head element and end, head node, foot node
+    let mut cols = vec![];
+    let mut h = 0.0f64;
+    for b in bars {
+        if b.role != Role::SteelColumn || b.elems.is_empty() {
+            continue;
+        }
+        let up = b.b.z >= b.a.z;
+        let (eh, ef) = if up {
+            (*b.elems.last().unwrap(), b.elems[0])
+        } else {
+            (b.elems[0], *b.elems.last().unwrap())
+        };
+        let mh = &fe.members[eh];
+        let mf = &fe.members[ef];
+        // the head: the element's end nearer the bar's top
+        let top = if up { b.b } else { b.a };
+        let (head, at_b) = if fe.nodes[mh.b].p.distance(top) <= fe.nodes[mh.a].p.distance(top) {
+            (mh.b, true)
+        } else {
+            (mh.a, false)
+        };
+        let bottom = if up { b.a } else { b.b };
+        let foot = if fe.nodes[mf.a].p.distance(bottom) <= fe.nodes[mf.b].p.distance(bottom) {
+            mf.a
+        } else {
+            mf.b
+        };
+        h = h.max((b.b.z - b.a.z).abs());
+        cols.push((eh, at_b, head, foot));
+    }
+    let mut a = Analysis {
+        h,
+        alpha_h: if h > 0.0 {
+            (2.0 / h.sqrt()).min(1.0)
+        } else {
+            1.0
+        },
+        ..Default::default()
+    };
+    let base = combos.len();
+    for ci in 0..base {
+        if !combos[ci].uls {
+            continue;
+        }
+        let Some(sol) = combos[ci].sol.clone() else {
+            continue;
+        };
+        let alpha = solver.alpha_cr(&sol);
+        combos[ci].alpha_cr = alpha;
+        if let Some(v) = alpha {
+            if a.alpha_min.is_none_or(|m| v < m) {
+                a.alpha_min = Some(v);
+                a.alpha_combo = ci;
+            }
+        }
+        let mut case = Case::default();
+        for (i, k) in combos[ci].factors.iter().enumerate() {
+            case.add_scaled(&cases[i].case, *k);
+        }
+        let t = case.total(fe);
+        // 7.2.1(12)B: a single-storey frame with 3 ≤ αcr < 10, the
+        // horizontal loads (and the imperfection's forces) times ksw
+        let ksw = match alpha {
+            Some(v) if v < n.alpha_sw && v >= n.ksw_min => 1.0 / (1.0 - 1.0 / v),
+            _ => 1.0,
+        };
+        let sol = if ksw > 1.0 {
+            a.ksw = a.ksw.max(ksw);
+            for l in case.lines.iter_mut() {
+                l.q.x *= ksw;
+                l.q.y *= ksw;
+            }
+            for nl in case.nodes.iter_mut() {
+                nl.f.x *= ksw;
+                nl.f.y *= ksw;
+            }
+            if t.x.hypot(t.y) > 1e-9 {
+                if let Ok(s2) = solver.solve(&case) {
+                    combos[ci].sol = Some(s2);
+                    combos[ci].name = format!("{} (ksw {})", combos[ci].name, num(ksw, 2));
+                }
+            }
+            combos[ci].sol.clone().unwrap_or(sol)
+        } else {
+            sol
+        };
+        if cols.is_empty() {
+            continue;
+        }
+        let fv = -t.z;
+        let fh = t.x.hypot(t.y);
+        if fv <= 0.0 || fh >= n.fh_ratio * fv {
+            continue;
+        }
+        // NEd of each column at its head (compression)
+        let ns: Vec<f64> = cols
+            .iter()
+            .map(|&(e, at_b, _, _)| {
+                let l = fe.length(&fe.members[e]);
+                (-sol.forces(e, if at_b { l } else { 0.0 }).n).max(0.0)
+            })
+            .collect();
+        let mean = ns.iter().sum::<f64>() / ns.len() as f64;
+        if mean <= 0.0 {
+            continue;
+        }
+        let m = ns.iter().filter(|v| **v >= 0.5 * mean).count().max(1);
+        let am = (0.5 * (1.0 + 1.0 / m as f64)).sqrt();
+        let phi = n.phi0_pl * a.alpha_h * am;
+        if phi > a.phi {
+            a.phi = phi;
+            a.m = m;
+            a.alpha_m = am;
+        }
+        let dirs: Vec<(DVec3, String)> = if fh > 1e-6 * fv {
+            vec![(
+                DVec3::new(t.x, t.y, 0.0) / fh,
+                "v smere vodorovného zaťaženia".into(),
+            )]
+        } else {
+            vec![
+                (DVec3::X, "+x".into()),
+                (-DVec3::X, "−x".into()),
+                (DVec3::Y, "+y".into()),
+                (-DVec3::Y, "−y".into()),
+            ]
+        };
+        a.with_imperf += 1;
+        for (d, dn) in dirs {
+            let mut c2 = case.clone();
+            for (&(_, _, head, foot), &ned) in cols.iter().zip(&ns) {
+                if ned <= 0.0 {
+                    continue;
+                }
+                c2.nodes.push(NodeLoad {
+                    node: head,
+                    f: d * (ksw * phi * ned),
+                    m: DVec3::ZERO,
+                });
+                c2.nodes.push(NodeLoad {
+                    node: foot,
+                    f: -d * (ksw * phi * ned),
+                    m: DVec3::ZERO,
+                });
+            }
+            let sol2 = solver.solve(&c2).ok();
+            combos.push(Combo {
+                name: format!("{} + imperfekcia {dn}", combos[ci].name),
+                factors: combos[ci].factors.clone(),
+                uls: true,
+                sol: sol2,
+                imperf: Some(dn),
+                alpha_cr: alpha,
+            });
+        }
+    }
+    a.ns_ok = a.alpha_min.is_none_or(|v| v >= n.k0);
+    a
+}
+
+/// What the check says of a member.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Verdict {
+    /// Passes, and no lighter section of the catalogue would.
+    #[default]
+    Passes,
+    /// Passes; a lighter one would too.
+    Lighter,
+    /// Fails; a heavier one passes.
+    Heavier,
+    /// Fails, and no section of the catalogue passes.
+    NoneFits,
+    /// Not checked (its kind of section).
+    NotChecked,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Passes => "vyhovuje",
+            Verdict::Lighter => "vyhovuje – môže byť menší",
+            Verdict::Heavier => "nevyhovuje – musí byť väčší",
+            Verdict::NoneFits => "nevyhovuje – žiadny z ponuky",
+            Verdict::NotChecked => "neposúdené",
+        }
+    }
+    /// For a narrow table column.
+    pub fn short(self) -> &'static str {
+        match self {
+            Verdict::Passes => "vyhovuje",
+            Verdict::Lighter => "môže byť menší",
+            Verdict::Heavier => "musí byť väčší",
+            Verdict::NoneFits => "nič z ponuky",
+            Verdict::NotChecked => "neposúdené",
+        }
+    }
+}
+
+/// One member's check.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarCheck {
+    /// fy, MPa, and the section's worst class.
+    pub fy: f64,
+    pub class: u8,
+    /// The deciding utilisation, its clause and combination.
+    pub util: f64,
+    pub what: String,
+    pub combo: usize,
+    /// The section's (8.2), the member's buckling (8.3), the deflection.
+    pub section: f64,
+    pub member: Option<f64>,
+    pub w: Option<f64>,
+    /// The buckling lengths used, m.
+    pub lcr: Vec<f64>,
+    pub curve: String,
+    pub verdict: Verdict,
+    /// The lightest section of the catalogue that passes, its
+    /// utilisation.
+    pub proposal: Option<(String, f64)>,
+    pub note: String,
+}
+
+/// A member's forces at 11 points of each element of each buckling
+/// segment, per ULS combination.
+type Data = Vec<(usize, Vec<Vec<Forces>>)>;
+
+#[derive(Clone, Debug, Default)]
+struct Eval {
+    util: f64,
+    what: String,
+    combo: usize,
+    class: u8,
+    section: f64,
+    member: Option<f64>,
+    w: Option<f64>,
+    fy: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate(
+    n: &crate::steelcheck::Norm,
+    sec: &SectionData,
+    grade: &str,
+    e: f64,
+    data: &Data,
+    lcr: &[f64],
+    key: &str,
+    w: Option<f64>,
+    buckle: bool,
+) -> Result<Eval, String> {
+    use crate::steelcheck as sc;
+    let (fy, _) = n
+        .strength(grade, sc::thickness(sec))
+        .ok_or_else(|| format!("fy pre {grade} (tab. 5.1)"))?;
+    let st = sc::Steel::new(fy, e);
+    if sc::shear_buckles(n, sec, &st) {
+        return Err("stena náchylná na vydúvanie šmykom (EN 1993-1-5)".into());
+    }
+    let mut ev = Eval {
+        fy,
+        class: 1,
+        ..Default::default()
+    };
+    let take = |ev: &mut Eval, u: &sc::Util, ci: usize| {
+        if u.u > ev.util || ev.what.is_empty() {
+            ev.util = u.u;
+            ev.what = u.what.clone();
+            ev.combo = ci;
+        }
+    };
+    for (ci, segs) in data {
+        for (si, pts) in segs.iter().enumerate() {
+            let mut cl = 1;
+            for f in pts {
+                let (u, c) = sc::section(n, sec, &st, f);
+                cl = cl.max(c);
+                ev.section = ev.section.max(u.u);
+                take(&mut ev, &u, *ci);
+            }
+            ev.class = ev.class.max(cl);
+            let mem = if buckle {
+                sc::member(n, sec, &st, pts, lcr[si], key, cl)
+            } else {
+                None
+            };
+            if let Some(u) = mem {
+                ev.member = Some(ev.member.unwrap_or(0.0).max(u.u));
+                take(&mut ev, &u, *ci);
+            }
+        }
+    }
+    if let Some(w) = w {
+        ev.w = Some(w);
+        if w > ev.util {
+            ev.util = w;
+            ev.what = "priehyb (9.2)".into();
+        }
+    }
+    Ok(ev)
+}
+
+/// The buckling segments of a bar: its elements split where a column
+/// meets a beam (a column itself: its whole length), each segment's
+/// length.
+fn segments(out: &SteelFrame, bi: usize) -> Vec<(Vec<usize>, f64)> {
+    let b = &out.bars[bi];
+    let mut segs: Vec<(Vec<usize>, f64)> = vec![];
+    let mut cur: Vec<usize> = vec![];
+    for (k, &e) in b.elems.iter().enumerate() {
+        cur.push(e);
+        if k + 1 == b.elems.len() {
+            break;
+        }
+        if b.role == Role::SteelBeam {
+            let m = &out.fe.members[e];
+            let next = &out.fe.members[b.elems[k + 1]];
+            let node = if m.b == next.a || m.b == next.b {
+                m.b
+            } else {
+                m.a
+            };
+            let col = out.fe.members.iter().enumerate().any(|(mi, mm)| {
+                (mm.a == node || mm.b == node)
+                    && out.owner[mi] != bi
+                    && out.bars[out.owner[mi]].role == Role::SteelColumn
+            });
+            if col {
+                segs.push((std::mem::take(&mut cur), 0.0));
+            }
+        }
+    }
+    if !cur.is_empty() {
+        segs.push((cur, 0.0));
+    }
+    for s in segs.iter_mut() {
+        s.1 = s.0.iter().map(|&e| out.fe.length(&out.fe.members[e])).sum();
+    }
+    segs
+}
+
+/// Every member's check, and the lightest section of the catalogue
+/// passing with the same forces.
+fn check_members(
+    out: &SteelFrame,
+    s: &Settings,
+    n: &crate::steelcheck::Norm,
+    e: f64,
+) -> Vec<Option<BarCheck>> {
+    use crate::steelcheck as sc;
+    let catalogue = framing::steel_sections();
+    let mut res = vec![];
+    for (bi, b) in out.bars.iter().enumerate() {
+        if !sc::checkable(&b.section) {
+            res.push(Some(BarCheck {
+                verdict: Verdict::NotChecked,
+                note: "I, U, L prierezy zatiaľ neposudzuje (tab. 7.4, klopenie Mcr)".into(),
+                ..Default::default()
+            }));
+            continue;
+        }
+        let segs = segments(out, bi);
+        let lcr: Vec<f64> = segs.iter().map(|x| x.1).collect();
+        let mut data: Data = vec![];
+        for (ci, c) in out.combos.iter().enumerate() {
+            if !c.uls {
+                continue;
+            }
+            let Some(sol) = &c.sol else { continue };
+            let per: Vec<Vec<Forces>> = segs
+                .iter()
+                .map(|(els, _)| {
+                    let mut pts = vec![];
+                    for &mi in els {
+                        let l = out.fe.length(&out.fe.members[mi]);
+                        let on = sol.active.get(mi).copied().unwrap_or(true);
+                        for st in 0..=10 {
+                            pts.push(if on {
+                                sol.forces(mi, l * st as f64 / 10.0)
+                            } else {
+                                Forces::default()
+                            });
+                        }
+                    }
+                    pts
+                })
+                .collect();
+            data.push((ci, per));
+        }
+        let key = sc::curve_key(&b.section, s.hot_finished);
+        let curve = n
+            .alpha(key, false, 235.0)
+            .zip(n.alpha(key, true, 235.0))
+            .map(|(y, z)| {
+                if y.0 == z.0 {
+                    y.0
+                } else {
+                    format!("{}/{}", y.0, z.0)
+                }
+            })
+            .unwrap_or_default();
+        // the deflection over its limit, scaled for another section
+        let env = out.env.get(bi);
+        let w_of = |sec: &SectionData| -> Option<f64> {
+            let lim = s.defl_limit?;
+            let env = env?;
+            if b.role != Role::SteelBeam || env.span <= 0.0 || lim <= 0.0 {
+                return None;
+            }
+            let k = (b.section.iy / sec.iy).max(b.section.iz / sec.iz);
+            Some(env.w * k / (env.span / lim))
+        };
+        // a rod only pulling drops out when pressed: no buckling
+        let buckle = !(b.role == Role::BracingRod && s.tension_only);
+        let cur = evaluate(
+            n,
+            &b.section,
+            &b.grade,
+            e,
+            &data,
+            &lcr,
+            key,
+            w_of(&b.section),
+            buckle,
+        );
+        let mut check = match &cur {
+            Ok(ev) => BarCheck {
+                fy: ev.fy,
+                class: ev.class,
+                util: ev.util,
+                what: ev.what.clone(),
+                combo: ev.combo,
+                section: ev.section,
+                member: ev.member,
+                w: ev.w,
+                lcr: lcr.clone(),
+                curve,
+                ..Default::default()
+            },
+            Err(why) => {
+                res.push(Some(BarCheck {
+                    verdict: Verdict::NotChecked,
+                    note: why.clone(),
+                    ..Default::default()
+                }));
+                continue;
+            }
+        };
+        let mass = |x: &SectionData| x.mass.unwrap_or(x.area * framing::STEEL_DENSITY);
+        let mut cands: Vec<&SectionData> = catalogue
+            .iter()
+            .filter(|x| x.shape == b.section.shape && sc::checkable(x))
+            .collect();
+        cands.sort_by(|p, q| mass(p).total_cmp(&mass(q)));
+        let best = cands.into_iter().find_map(|x| {
+            let ev = evaluate(n, x, &b.grade, e, &data, &lcr, key, w_of(x), buckle).ok()?;
+            (ev.util <= 1.0).then(|| (x.name.clone(), ev.util, mass(x)))
+        });
+        let passes = check.util <= 1.0;
+        check.verdict = match (&best, passes) {
+            (Some(bst), true) if bst.2 < mass(&b.section) - 1e-9 && bst.0 != b.section.name => {
+                Verdict::Lighter
+            }
+            (_, true) => Verdict::Passes,
+            (Some(_), false) => Verdict::Heavier,
+            (None, false) => Verdict::NoneFits,
+        };
+        check.proposal = best
+            .filter(|bst| bst.0 != b.section.name)
+            .map(|bst| (bst.0, bst.1));
+        if check.verdict == Verdict::Passes {
+            check.proposal = None;
+        }
+        res.push(Some(check));
+    }
+    res
 }
 
 fn describe(out: &SteelFrame, e: &frame3d::Error) -> String {
@@ -2090,7 +2668,7 @@ pub fn results(r: &SteelFrame, s: &Settings) -> ResultSet {
     let mut set = ResultSet::new(
         CALC,
         "Oceľová konštrukcia – 3D výpočet",
-        "STN EN 1990, STN EN 1991",
+        "STN EN 1990, STN EN 1991, STN EN 1993-1-1:2024",
     );
     for (bi, b) in r.bars.iter().enumerate() {
         let Some(e) = r.env.get(bi) else { continue };
@@ -2112,6 +2690,21 @@ pub fn results(r: &SteelFrame, s: &Settings) -> ResultSet {
             v.push(V::num("my", "My max [kNm]", my, Unit::None));
             v.push(V::num("mz", "Mz max [kNm]", mz, Unit::None));
             v.push(V::num("w", "Priehyb [mm]", e.w * 1000.0, Unit::None));
+        }
+        if let Some(Some(c)) = r.checks.get(bi) {
+            if c.verdict != Verdict::NotChecked {
+                v.push(V::num(
+                    "util",
+                    "Využitie (STN EN 1993-1-1)",
+                    c.util,
+                    Unit::Ratio,
+                ));
+                let mut text = c.verdict.label().to_string();
+                if let Some((n, _)) = &c.proposal {
+                    text.push_str(&format!(": {n}"));
+                }
+                v.push(V::text("verdict", "Posúdenie", text));
+            }
         }
         set.put(b.id, v);
     }
@@ -2519,5 +3112,44 @@ mod tests {
             .unwrap();
         let my = r.env[raf].max[4].v;
         assert!((my - 5.66).abs() / 5.66 < 0.03, "{my}");
+    }
+
+    #[test]
+    fn the_members_are_checked_and_a_section_proposed() {
+        let m = bosaniho_shelter();
+        let s = Settings {
+            roof_g: Some(0.3 / 1.375),
+            snow: Some(1.4 / 1.375),
+            wind: false,
+            ..Default::default()
+        };
+        let mut t = tables();
+        t.extend(crate::steelcheck::test_tables());
+        let r = calc(&m, &statics::Settings::default(), &s, &t);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let a = r.analysis.as_ref().unwrap();
+        assert!(a.alpha_min.unwrap() > 1.0, "{a:?}");
+        // gravity alone: the sway imperfection in four directions
+        assert!(r.combos.iter().filter(|c| c.imperf.is_some()).count() >= 4);
+        let raf = r
+            .bars
+            .iter()
+            .position(|b| b.carries && b.a.x > 2.7 && b.a.x < 2.8)
+            .unwrap();
+        let c = r.checks[raf].as_ref().unwrap();
+        assert!(c.util > 0.1 && c.util < 2.0, "{c:?}");
+        assert_ne!(c.verdict, Verdict::NotChecked);
+        // a proposal passes with what it is given
+        if let Some((_, u)) = &c.proposal {
+            assert!(*u <= 1.0);
+        }
+        // without the steel tables: none, and it says what is missing
+        let r = calc(&m, &statics::Settings::default(), &s, &tables());
+        assert!(r.checks.is_empty());
+        assert!(
+            r.waits.iter().any(|w| w.contains("1993-1-1")),
+            "{:?}",
+            r.waits
+        );
     }
 }

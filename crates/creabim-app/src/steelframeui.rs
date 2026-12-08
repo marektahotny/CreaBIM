@@ -7,14 +7,15 @@
 //! The window shows the scheme with the deformed shape, the loads, the
 //! members' forces and the forces of each column's foot on its
 //! foundation (the input of Hilti PROFIS), writes them to the members
-//! and saves the protocol as a PDF. No member or anchor check yet: they
-//! wait for STN EN 1993-1-1 and STN EN 1992-4.
+//! and saves the protocol as a PDF, with the members checked by STN EN
+//! 1993-1-1:2024 ([`creabim_services::steelcheck`]). No anchor check yet: it
+//! waits for STN EN 1992-4.
 
 use super::CreaBimApp;
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::Role;
 use creabim_core::ElementId;
-use creabim_services::steelframe::{self, Carry, FootForce, Settings, SteelFrame, FORCES};
+use creabim_services::steelframe::{self, Carry, FootForce, Settings, SteelFrame, Verdict, FORCES};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use glam::DVec3;
 
@@ -32,10 +33,11 @@ pub struct SteelFrameState {
     cache: Option<(u64, Settings, String, usize, SteelFrame)>,
 }
 
-const PAGES: [&str; 5] = [
+const PAGES: [&str; 6] = [
     "Static scheme",
     "Loads",
     "Internal forces",
+    "Member check",
     "Forces on the foundations",
     "Sources and missing values",
 ];
@@ -210,7 +212,8 @@ impl CreaBimApp {
                     0 => scheme_page(ui, &mut st, &r),
                     1 => loads_page(ui, &r),
                     2 => forces_page(ui, &r, &mut pick),
-                    3 => feet_page(ui, &r, &mut pick),
+                    3 => check_page(ui, &mut st.s, &r, &mut pick),
+                    4 => feet_page(ui, &r, &mut pick),
                     _ => sources_page(ui, &r),
                 });
             });
@@ -695,6 +698,153 @@ fn forces_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementI
     ui.weak(t("The worst of the ultimate combinations (their numbers in brackets): N tension +; Vy, Vz, Mt, My, Mz in the member's axes, My + sagging. Deflection: between the member's nodes, from the chord of its ends, characteristic combinations. Its limits wait for STN EN 1990 / 1993-1-1 + NA."));
 }
 
+fn verdict_label(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Passes => "passes",
+        Verdict::Lighter => "passes – may be smaller",
+        Verdict::Heavier => "fails – must be bigger",
+        Verdict::NoneFits => "fails – nothing in the catalogue",
+        Verdict::NotChecked => "not checked",
+    }
+}
+
+/// The members' check by STN EN 1993-1-1:2024.
+fn check_page(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    r: &SteelFrame,
+    pick: &mut Option<Vec<ElementId>>,
+) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut s.hot_finished, t("hollow sections hot finished (EN 10210)"))
+            .on_hover_text(t("Tab. 8.3: hot finished hollow sections buckle by curve a, cold formed ones (EN 10219, Ferona's jäkly) by curve c"));
+        ui.separator();
+        let mut lim = s.defl_limit.is_some();
+        if ui
+            .checkbox(&mut lim, t("deflection limit of beams"))
+            .on_hover_text(t("STN EN 1993-1-1:2024 9.2 gives no limit: it is agreed for the project (L/200 … L/300); off: the deflection is only shown"))
+            .changed()
+        {
+            s.defl_limit = lim.then_some(200.0);
+        }
+        if let Some(x) = s.defl_limit.as_mut() {
+            ui.label("L /");
+            ui.add(egui::DragValue::new(x).speed(1.0).range(50.0..=1000.0).max_decimals(0));
+        }
+    });
+    if r.checks.is_empty() {
+        let warn = ui.visuals().warn_fg_color;
+        ui.colored_label(
+            warn,
+            t("The check needs the tables of STN EN 1993-1-1 (Fill in the norm values…):"),
+        );
+        for w in r.waits.iter().filter(|w| w.contains("1993")) {
+            ui.colored_label(warn, format!("• {w}"));
+        }
+        return;
+    }
+    if let Some(a) = &r.analysis {
+        let alpha = a.alpha_min.map_or("—".into(), f2);
+        let mut line = format!("{} αcr = {alpha}", t("Least elastic critical load factor"));
+        if a.phi > 0.0 {
+            line.push_str(&format!(
+                "; {} φ = 1/{}",
+                t("sway imperfection"),
+                (1.0 / a.phi).round()
+            ));
+        }
+        ui.label(line);
+    }
+    for n in r.notes.iter().filter(|n| n.contains("αcr")) {
+        ui.colored_label(ui.visuals().warn_fg_color, n);
+    }
+    let defl = s.defl_limit.is_some();
+    let mut cols = vec![
+        Col::text("Member"),
+        Col::text("Cross-section"),
+        Col::num("Class", ""),
+        Col::num("Lcr", "m"),
+        Col::num("Cross-section", "%"),
+        Col::num("Buckling", "%"),
+    ];
+    if defl {
+        cols.push(Col::num("Deflection", "%"));
+    }
+    cols.extend([
+        Col::num("Utilisation", "%"),
+        Col::text("Governs"),
+        Col::text("Result"),
+        Col::text("Lightest that passes"),
+    ]);
+    let rows: Vec<usize> = (0..r.bars.len())
+        .filter(|&i| r.checks.get(i).is_some_and(|c| c.is_some()))
+        .collect();
+    let pct = |v: f64| {
+        if v.is_finite() {
+            format!("{}", (v * 100.0).round())
+        } else {
+            "—".into()
+        }
+    };
+    sheet::show(
+        ui,
+        "steel_frame.check",
+        &cols,
+        rows.len(),
+        |row, k| {
+            let i = rows[k];
+            let b = &r.bars[i];
+            let Some(Some(c)) = r.checks.get(i) else {
+                return;
+            };
+            row.cell(|ui| {
+                if ui
+                    .link(&b.mark)
+                    .on_hover_text(t("Select it in the model"))
+                    .clicked()
+                {
+                    *pick = Some(vec![b.id]);
+                }
+            });
+            row.text(b.section.name.clone());
+            if c.verdict == Verdict::NotChecked {
+                for _ in 0..(if defl { 7 } else { 6 }) {
+                    row.text(String::new());
+                }
+                row.text(t(verdict_label(c.verdict)).to_string());
+                row.text(c.note.clone());
+                return;
+            }
+            row.text(format!("{}", c.class));
+            row.text(f2(c.lcr.iter().fold(0.0f64, |a, v| a.max(*v))));
+            row.text(pct(c.section));
+            row.text(c.member.map_or("—".into(), pct));
+            if defl {
+                row.text(c.w.map_or("—".into(), pct));
+            }
+            row.cell(|ui| {
+                let col = if c.util > 1.0 {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().text_color()
+                };
+                ui.colored_label(col, pct(c.util));
+            });
+            row.text(format!("{} ({})", c.what, c.combo + 1));
+            row.text(t(verdict_label(c.verdict)).to_string());
+            row.text(
+                c.proposal
+                    .as_ref()
+                    .map_or(String::new(), |(n, u)| format!("{n} ({} %)", pct(*u))),
+            );
+        },
+        None,
+    );
+    ui.weak(t("STN EN 1993-1-1:2024 with its recommended values (no NA yet), loads by STN EN 1990/1991 with NA. Section: 8.2 at every point; buckling: 8.3.1 and 8.3.3, Lcr between columns (β = 1). Lightest that passes: the lightest section of the same kind in the catalogue with the same forces – after changing it compute again (self-weight, stiffness, αcr) and check the joints and anchors."));
+}
+
 fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
     use crate::sheet::{self, Col};
     let t = crate::i18n::tr;
@@ -788,9 +938,8 @@ fn sources_page(ui: &mut egui::Ui, r: &SteelFrame) {
     ui.strong(t("What the calculation does not hold yet"));
     let warn = ui.visuals().warn_fg_color;
     for w in [
-        "The check of the members by STN EN 1993-1-1 (section, buckling, lateral-torsional buckling, interaction): waits for the standard and its NA.",
+        "I, U and L sections (tab. 7.4, lateral-torsional buckling with Mcr), joints (STN EN 1993-1-8), rod threads and turnbuckles are not checked yet.",
         "The check of the anchors by STN EN 1992-4: the forces on the foundations are the input of Hilti PROFIS; the base plate, welds and footing are not checked.",
-        "Wind on the walls and infill and the coefficients of canopies (STN EN 1991-1-4, 7.3, 7.4): the roof takes the upright part of the pressure by tab. 7.2/NA–7.5/NA.",
     ] {
         ui.colored_label(warn, format!("• {}", t(w)));
     }
