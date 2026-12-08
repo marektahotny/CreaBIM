@@ -280,11 +280,49 @@ fn settings(ui: &mut egui::Ui, s: &mut Settings, r: &SteelFrame) {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut s.wind, t("by STN EN 1991-1-4/NA"))
                     .on_hover_text(t("The upright part of the pressure on the roof by the cpe tables 7.2/NA–7.5/NA, with the project's wind zone and terrain (Statics › Loads)"));
-                if s.wind && !r.roof.wind_note.is_empty() {
+                if s.wind && s.canopy {
+                    if let Some(qp) = r.roof.qp {
+                        ui.weak(format!("qp(ze) = {} kN/m²", f2(qp)));
+                    } else if !r.roof.wind_note.is_empty() {
+                        ui.weak(&r.roof.wind_note);
+                    }
+                } else if s.wind && !r.roof.wind_note.is_empty() {
                     ui.weak(&r.roof.wind_note);
                 }
             });
             ui.end_row();
+            if s.wind {
+                ui.label(t("Open shelter"));
+                ui.checkbox(&mut s.canopy, t("roof as a canopy (7.3), walls as lattices (7.11)"))
+                    .on_hover_text(t("STN EN 1991-1-4: the roof a free-standing canopy by tab. 7.6 with the resultant at d/4 from the windward edge, the walls plane lattices of their members and mesh, friction on the roof by tab. 7.10; off: a closed building's cpe on the roof only"));
+                ui.end_row();
+                if s.canopy {
+                    ui.label(t("Blockage under the roof φ"));
+                    ui.add(egui::DragValue::new(&mut s.blocking).speed(0.01).range(0.0..=1.0).max_decimals(2))
+                        .on_hover_text(t("7.3(3): what stands under the roof (containers, stored goods) over the area under it, across the wind; 0 empty, 1 full. The uplift grows with φ: 1 is on the safe side"));
+                    ui.end_row();
+                    ui.label(t("Wall infill"));
+                    ui.horizontal(|ui| {
+                        let mut mesh = s.mesh.is_some();
+                        if ui
+                            .checkbox(&mut mesh, t("mesh"))
+                            .on_hover_text(t("A welded or woven square mesh in every wall (wires of round section, fig. 7.35); off: the walls are the frame's members only"))
+                            .changed()
+                        {
+                            s.mesh = mesh.then_some((30.0, 3.0));
+                        }
+                        if let Some((a, d)) = s.mesh.as_mut() {
+                            ui.label(t("mesh pitch"));
+                            ui.add(egui::DragValue::new(a).speed(1.0).range(5.0..=500.0).max_decimals(0).suffix(" mm"));
+                            ui.label(t("wire Ø"));
+                            ui.add(egui::DragValue::new(d).speed(0.1).range(0.5..=20.0).max_decimals(1).suffix(" mm"));
+                            let phi = creabim_services::openwind::mesh_solidity(*a, *d);
+                            ui.weak(format!("φ = {}", f2(phi)));
+                        }
+                    });
+                    ui.end_row();
+                }
+            }
             ui.label(t("The roofing lies on"));
             egui::ComboBox::from_id_salt("steel_frame.carry")
                 .selected_text(t(carry_label(s.carry)))
@@ -779,7 +817,13 @@ mod tests {
             return;
         };
         use creabim_services::{statics, steelframe};
-        let mut m = steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        // CREABIM_STEEL_WHICH=bosaniho: George's shelter (PD 11/2023)
+        let bos = std::env::var("CREABIM_STEEL_WHICH").is_ok_and(|w| w == "bosaniho");
+        let mut m = if bos {
+            steelframe::bosaniho_shelter()
+        } else {
+            steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2)
+        };
         let mut tables = vec![];
         for p in std::env::var("CREABIM_STEEL_TSV")
             .unwrap_or_default()
@@ -798,7 +842,7 @@ mod tests {
             wind_zone: "2".into(),
             terrain: "III".into(),
             snow_zone: "2".into(),
-            altitude: Some(150.0),
+            altitude: Some(if bos { 204.0 } else { 150.0 }),
             ..Default::default()
         };
         let td = statics::take_down(&m, &ss, &tables);
@@ -807,7 +851,8 @@ mod tests {
             .apply(&mut m)
             .unwrap();
         let s = steelframe::Settings {
-            roof_g: Some(0.2),
+            roof_g: Some(if bos { 0.3 / 1.375 } else { 0.2 }),
+            mesh: bos.then_some((30.0, 3.0)),
             ..Default::default()
         };
         let r = steelframe::calc(&m, &ss, &s, &tables);

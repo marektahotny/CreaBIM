@@ -567,9 +567,44 @@ mod tests {
         let s = steelframe::Settings {
             // the engineer's 0,3 kN/m on the rafters at 1,375 m
             roof_g: Some(if bos { 0.3 / 1.375 } else { 0.2 }),
+            // PD 11/2023: galvanised mesh 30/30/3 in every wall
+            mesh: bos.then_some((30.0, 3.0)),
             ..Default::default()
         };
         let r = steelframe::calc(&m, &ss, &s, &tables);
+        if std::env::var("CREABIM_STEEL_PRINT").is_ok() {
+            println!("wind: {}", r.roof.wind_note);
+            for n in r.notes.iter().chain(&r.waits) {
+                println!("note: {n}");
+            }
+            for c in &r.cases {
+                println!("case {} {}: {:.2?}", c.mark, c.name, c.total);
+            }
+            for (sp, f) in r.supports.iter().zip(&r.feet) {
+                let p = r.fe.nodes[sp.node].p;
+                let g = |x: &Option<steelframe::FootForce>| {
+                    x.as_ref().map_or(String::new(), |x| {
+                        format!(
+                            "N {:6.2} Vx {:5.2} Vy {:5.2} V {:5.2} [{}]",
+                            x.n,
+                            x.vx,
+                            x.vy,
+                            x.v(),
+                            x.combo
+                        )
+                    })
+                };
+                println!(
+                    "{} ({:.2},{:.2}) tah {} | tlak {} | V {}",
+                    sp.name,
+                    p.x,
+                    p.y,
+                    g(&f.tension),
+                    g(&f.compression),
+                    g(&f.shear)
+                );
+            }
+        }
         let face = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
         let setup = crate::font::TextSetup {
             font: face.map(std::sync::Arc::new),

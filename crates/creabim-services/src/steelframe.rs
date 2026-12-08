@@ -104,6 +104,15 @@ pub struct Settings {
     pub snow: Option<f64>,
     /// The wind on the roof by STN EN 1991-1-4/NA (the tables' cpe).
     pub wind: bool,
+    /// The wind as on an open shelter: the roof a free-standing canopy
+    /// (7.3), the walls plane lattices (7.11); off: a closed building's
+    /// cpe on the roof only.
+    pub canopy: bool,
+    /// The blockage under the canopy φ (7.3(3)), 0 empty – 1 full.
+    pub blocking: f64,
+    /// The walls' mesh infill: its pitch and wire Ø, mm; none: the
+    /// walls are the frame's members only.
+    pub mesh: Option<(f64, f64)>,
     pub carry: Carry,
     /// Bracing rods carry tension only.
     pub tension_only: bool,
@@ -115,6 +124,9 @@ impl Default for Settings {
             roof_g: None,
             snow: None,
             wind: true,
+            canopy: true,
+            blocking: 1.0,
+            mesh: None,
             carry: Carry::Auto,
             tension_only: true,
         }
@@ -1072,7 +1084,7 @@ fn loads(
     if s0.is_none() {
         out.waits.push(s_note);
     }
-    let rw: Option<RoofWind> = match (&roof, s.wind) {
+    let rw: Option<RoofWind> = match (&roof, s.wind && !s.canopy) {
         (Some((_, r)), true) => match statics::roof_wind(r, base, tables, ss) {
             Ok(w) => {
                 out.roof.qp = Some(w.qp);
@@ -1100,6 +1112,35 @@ fn loads(
             None
         }
     };
+    // an open shelter: the roof a canopy, the walls lattices
+    let open: Option<Open> = if s.wind && s.canopy {
+        let form = roof.as_ref().map(|(_, r)| wind::Form::of(r));
+        match open_wind(out, form, &faces, &area_poly, base, ss, s, tables) {
+            Ok(o) => {
+                match form {
+                    Some(wind::Form::Mono) => {
+                        out.roof.form =
+                            "pultový prístrešok (voľne stojaca strecha), tab. 7.6".into()
+                    }
+                    Some(wind::Form::Flat) => {
+                        out.roof.form = "plochý prístrešok (voľne stojaca strecha), tab. 7.6".into()
+                    }
+                    _ => {}
+                }
+                out.roof.qp = Some(o.qp_roof);
+                out.roof.wind_note = o.note.clone();
+                out.notes.extend(o.notes.iter().cloned());
+                Some(o)
+            }
+            Err(e) => {
+                out.roof.wind_note = format!("vietor: {e}");
+                out.waits.push(format!("vietor na prístrešok: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let drift = value(
         tables,
         crate::roofcheck::T_TIMBER_COEF,
@@ -1119,7 +1160,8 @@ fn loads(
     } else {
         0
     };
-    let n_wind = rw.as_ref().map_or(0, |w| w.names.len().min(wind::CASES));
+    let n_wind = rw.as_ref().map_or(0, |w| w.names.len().min(wind::CASES))
+        + open.as_ref().map_or(0, |o| o.cases.len());
     // the force on each finite member per case: [G2, S…, W…]
     let nc = 1 + n_snow + n_wind;
     // a slot per finite member (its line load), then per node (the roof
@@ -1202,9 +1244,37 @@ fn loads(
                     acc[1 + n_snow + c][mi].z -= v[c] * da;
                 }
             }
+            if let Some(o) = &open {
+                // the normal of the roof, up
+                let up = f.map_or(DVec3::Z, |f| DVec3::new(-f.g.x, -f.g.y, 1.0).normalize());
+                for (c, oc) in o.cases.iter().enumerate() {
+                    acc[1 + n_snow + c][mi] += o.on_roof(oc, p, up, da / cos);
+                }
+            }
         }
     }
     out.roof.area = area;
+    // the walls' wind onto their posts, along each post
+    if let Some(o) = &open {
+        for (c, oc) in o.cases.iter().enumerate() {
+            for w in &o.walls {
+                let nd = w.n.dot(oc.dir);
+                if nd.abs() < 0.7 {
+                    continue;
+                }
+                let along = (w.n * nd.signum()).extend(0.0);
+                for &(bi, share) in &w.posts {
+                    let b = &out.bars[bi];
+                    let len = b.length().max(1e-9);
+                    for (k, &mi) in b.elems.iter().enumerate() {
+                        let l0 = b.at.get(k).copied().unwrap_or(0.0);
+                        let l1 = b.at.get(k + 1).copied().unwrap_or(len);
+                        acc[1 + n_snow + c][mi] += along * (w.force * share * (l1 - l0) / len);
+                    }
+                }
+            }
+        }
+    }
     let to_case = |a: &[DVec3]| -> Case {
         Case {
             lines: a[..nm]
@@ -1271,7 +1341,352 @@ fn loads(
             ));
         }
     }
+    if let Some(o) = &open {
+        for (c, oc) in o.cases.iter().enumerate() {
+            cases.push(mk(
+                &format!("Vietor – {}", oc.name),
+                &format!("W{}", c + 1),
+                Kind::Wind,
+                &acc[1 + n_snow + c],
+            ));
+        }
+    }
     out.cases = cases;
+}
+
+// ------------------------------------------------------- open shelter
+
+/// A wind case on an open shelter.
+struct OpenCase {
+    name: String,
+    /// The wind's direction in plan (where it blows to).
+    dir: DVec2,
+    /// The canopy's overall force coefficient (+ down), none: the roof
+    /// takes only friction (the wind along the eaves).
+    roof_cf: Option<f64>,
+    /// The roof's extent along `dir`: its windward and leeward edge.
+    span: (f64, f64),
+    /// Friction from this far past the windward edge, m (7.5(3)).
+    fr_from: f64,
+}
+
+/// A wall of the shelter (a side of the posts' outline).
+struct WallFace {
+    /// Its outward normal in plan.
+    n: DVec2,
+    /// The posts in it with their share of its force.
+    posts: Vec<(usize, f64)>,
+    /// The force on it, kN (normal to it).
+    force: f64,
+}
+
+/// The wind on an open shelter.
+struct Open {
+    qp_roof: f64,
+    /// The roof's friction coefficient (tab. 7.10).
+    cfr: f64,
+    cases: Vec<OpenCase>,
+    walls: Vec<WallFace>,
+    note: String,
+    notes: Vec<String>,
+}
+
+impl Open {
+    /// The force on a roof cell at `p` of slope area `a`, normal `up`:
+    /// the canopy's resultant at d/4 from the windward edge (fig. 7.16)
+    /// as an even pressure 2·cf·qp on the windward half, and the
+    /// friction on both faces past `fr_from`.
+    fn on_roof(&self, oc: &OpenCase, p: DVec2, up: DVec3, a: f64) -> DVec3 {
+        let u = p.dot(oc.dir);
+        let (u0, u1) = oc.span;
+        let mut f = DVec3::ZERO;
+        if let Some(cf) = oc.roof_cf {
+            if u < (u0 + u1) / 2.0 {
+                f -= up * (2.0 * cf * self.qp_roof * a);
+            }
+        }
+        if self.cfr > 0.0 && u - u0 > oc.fr_from {
+            f += oc.dir.extend(0.0) * (2.0 * self.cfr * self.qp_roof * a);
+        }
+        f
+    }
+}
+
+/// The wind on an open shelter by STN EN 1991-1-4: the roof (`form`,
+/// `faces` over `area` in plan, from `base`) a canopy (7.3), the sides
+/// of the posts' outline plane lattices (7.11) of the members in them
+/// and the mesh, friction on the roof (7.5).
+#[allow(clippy::too_many_arguments)]
+fn open_wind(
+    out: &SteelFrame,
+    form: Option<wind::Form>,
+    faces: &[RoofFace],
+    area: &[DVec2],
+    base: f64,
+    ss: &statics::Settings,
+    s: &Settings,
+    tables: &[ParamTable],
+) -> Result<Open, String> {
+    use crate::openwind as ow;
+    let cols: Vec<usize> = (0..out.bars.len())
+        .filter(|&i| out.bars[i].role == Role::SteelColumn)
+        .collect();
+    if cols.is_empty() {
+        return Err("konštrukcia nemá stĺpy".into());
+    }
+    let ground = cols
+        .iter()
+        .map(|&i| out.bars[i].a.z.min(out.bars[i].b.z))
+        .fold(f64::MAX, f64::min);
+    let mut notes = vec![];
+    let f2 = |v: f64| format!("{v:.2}").replace('.', ",");
+    // the roof
+    let roof_top = area
+        .iter()
+        .filter_map(|p| face_at(faces, *p).map(|f| base + f.z(*p)))
+        .fold(f64::MIN, f64::max);
+    let top = if roof_top > f64::MIN {
+        roof_top
+    } else {
+        cols.iter()
+            .map(|&i| out.bars[i].a.z.max(out.bars[i].b.z))
+            .fold(f64::MIN, f64::max)
+    };
+    let ze_roof = (top - ground).max(0.0);
+    let qp_roof = statics::wind_qp(tables, ss, ze_roof)?;
+    let main = faces.iter().max_by(|a, b| {
+        polygon::signed_area2(&a.outline)
+            .abs()
+            .total_cmp(&polygon::signed_area2(&b.outline).abs())
+    });
+    let slope = main.and_then(|f| (f.g.length() > 1e-3).then(|| f.g.normalize()));
+    let alpha = main.map_or(0.0, |f| f.g.length().atan().to_degrees());
+    let canopy = match form {
+        Some(wind::Form::Flat) | Some(wind::Form::Mono) if area.len() >= 3 => {
+            Some(ow::canopy_cf(tables, alpha, s.blocking)?)
+        }
+        Some(_) => {
+            notes.push("Vietor: dvojspádový a valbový prístrešok (tab. 7.7, 7.8) zatiaľ nie je – strecha nesie len trenie.".into());
+            None
+        }
+        None => None,
+    };
+    let cfr = if area.len() >= 3 {
+        ow::friction(tables, "very_rough")?
+    } else {
+        0.0
+    };
+    // the walls: the sides of the posts' outline
+    let bases: Vec<DVec2> = cols.iter().map(|&i| out.bars[i].a.truncate()).collect();
+    let outline = hull(bases);
+    let phi_mesh = s.mesh.map(|(a, d)| ow::mesh_solidity(a, d));
+    let mut walls = vec![];
+    let mut wall_rows = vec![];
+    let tol = 0.15;
+    for k in 0..outline.len() {
+        let (pa, pb) = (outline[k], outline[(k + 1) % outline.len()]);
+        let e = pb - pa;
+        if e.length() < 0.3 {
+            continue;
+        }
+        let dir = e.normalize();
+        // counter-clockwise outline: outward to the right
+        let n = DVec2::new(dir.y, -dir.x);
+        let on = |q: DVec2| {
+            let (d, t) = plan_dist(q, pa, pb);
+            d < tol && (-0.05..=1.05).contains(&t)
+        };
+        let mut posts: Vec<(usize, f64, f64)> = cols
+            .iter()
+            .filter(|&&i| on(out.bars[i].a.truncate()))
+            .map(|&i| {
+                let b = &out.bars[i];
+                (i, (b.a.truncate() - pa).dot(dir), (b.b.z - b.a.z).abs())
+            })
+            .collect();
+        if posts.len() < 2 {
+            continue;
+        }
+        posts.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // each post's part of the wall: half of each bay next to it
+        let mut trib = vec![0.0; posts.len()];
+        for j in 0..posts.len() - 1 {
+            let (x0, h0) = (posts[j].1, posts[j].2);
+            let (x1, h1) = (posts[j + 1].1, posts[j + 1].2);
+            let half = (x1 - x0) / 2.0;
+            trib[j] += half * (3.0 * h0 + h1) / 4.0;
+            trib[j + 1] += half * (3.0 * h1 + h0) / 4.0;
+        }
+        let ac: f64 = trib.iter().sum();
+        if ac <= 1e-6 {
+            continue;
+        }
+        // the members in its plane
+        let frame: f64 = out
+            .bars
+            .iter()
+            .filter(|b| on(b.a.truncate()) && on(b.b.truncate()))
+            .map(|b| {
+                let w = if b.section.shape == Shape::Bar {
+                    b.section.b
+                } else {
+                    size(&b.section)
+                };
+                w * b.length()
+            })
+            .sum::<f64>()
+            .min(ac);
+        let mesh = phi_mesh.map_or(0.0, |p| p * (ac - frame).max(0.0));
+        let phi = ((frame + mesh) / ac).min(1.0);
+        let cf_flat = ow::lattice_cf0(tables, false, phi)?;
+        let cf_round = if mesh > 0.0 {
+            ow::lattice_cf0(tables, true, phi)?
+        } else {
+            0.0
+        };
+        let ze = posts
+            .iter()
+            .map(|p| out.bars[p.0].a.z.max(out.bars[p.0].b.z))
+            .fold(f64::MIN, f64::max)
+            - ground;
+        let qp = statics::wind_qp(tables, ss, ze.max(0.0))?;
+        // ψλ ≤ 1 (fig. 7.36): 1,0 on the safe side
+        let force = qp * (cf_flat * frame + cf_round * mesh);
+        wall_rows.push(format!(
+            "stena {} ({} m): Ac {} m², prúty {} m², pletivo {} m², φ {}, cf,0 {}{}, ze {} m, qp {} kN/m², F {} kN",
+            walls.len() + 1,
+            f2(e.length()),
+            f2(ac),
+            f2(frame),
+            f2(mesh),
+            f2(phi),
+            f2(cf_flat),
+            if mesh > 0.0 {
+                format!(" / drôty {}", f2(cf_round))
+            } else {
+                String::new()
+            },
+            f2(ze),
+            f2(qp),
+            f2(force)
+        ));
+        walls.push(WallFace {
+            n,
+            posts: posts
+                .iter()
+                .zip(&trib)
+                .map(|(p, t)| (p.0, t / ac))
+                .collect(),
+            force,
+        });
+    }
+    // the wind's directions: onto each wall
+    let mut dirs: Vec<DVec2> = vec![];
+    for w in &walls {
+        let d = -w.n;
+        if !dirs.iter().any(|o| o.dot(d) > 0.99) {
+            dirs.push(d);
+        }
+    }
+    if dirs.is_empty() {
+        return Err("stĺpy netvoria obrys stien".into());
+    }
+    let mut cases = vec![];
+    for d in dirs {
+        let us: Vec<f64> = area.iter().map(|p| p.dot(d)).collect();
+        let vs: Vec<f64> = area.iter().map(|p| p.perp_dot(d)).collect();
+        let span = (
+            us.iter().copied().fold(f64::MAX, f64::min),
+            us.iter().copied().fold(f64::MIN, f64::max),
+        );
+        let width = vs.iter().copied().fold(f64::MIN, f64::max)
+            - vs.iter().copied().fold(f64::MAX, f64::min);
+        let fr_from = (2.0 * width).min(4.0 * ze_roof);
+        let (side, across) = match slope {
+            Some(sd) if d.dot(sd).abs() > 0.9 => (
+                if d.dot(sd) > 0.0 {
+                    "na dolný odkvap (θ = 0°)"
+                } else {
+                    "na horný odkvap (θ = 180°)"
+                },
+                true,
+            ),
+            Some(sd) => (
+                if sd.perp_dot(d) > 0.0 {
+                    "na bok (θ = 90°)"
+                } else {
+                    "na bok (θ = 270°)"
+                },
+                false,
+            ),
+            None => ("na stenu", true),
+        };
+        let side = if slope.is_none() {
+            let az = d.y.atan2(d.x).to_degrees().rem_euclid(360.0);
+            format!("{side} (smer {az:.0}°)")
+        } else {
+            side.to_string()
+        };
+        match (canopy, across) {
+            (Some(c), true) => {
+                for (what, cf) in [("tlak", c.cf_max), ("sanie", c.cf_min)] {
+                    cases.push(OpenCase {
+                        name: format!("{side}, strecha {what} cf = {}", f2(cf).replace('-', "−")),
+                        dir: d,
+                        roof_cf: Some(cf),
+                        span,
+                        fr_from,
+                    });
+                }
+            }
+            _ => cases.push(OpenCase {
+                name: format!("{side}, steny a trenie"),
+                dir: d,
+                roof_cf: None,
+                span,
+                fr_from,
+            }),
+        }
+    }
+    let note = match canopy {
+        Some(c) => format!(
+            "otvorený prístrešok (STN EN 1991-1-4, 7.3, tab. 7.6): α = {}°, φ pod strechou = {}, cf = +{} / {}, výslednica v d/4 od náveterného okraja (obr. 7.16) = rovnomerne 2·cf·qp na náveternej polovici; ze = {} m, qp(ze) = {} kN/m²; trenie cfr = {} (tab. 7.10, veľmi drsný povrch) na oboch plochách strechy za min(2b; 4h) od náveterného okraja (7.5(3))",
+            format!("{:.1}", c.alpha).replace('.', ","),
+            f2(c.phi),
+            f2(c.cf_max),
+            f2(c.cf_min).replace('-', "−"),
+            f2(ze_roof),
+            f2(qp_roof),
+            f2(cfr)
+        ),
+        None => format!(
+            "otvorený prístrešok: ze = {} m, qp(ze) = {} kN/m²",
+            f2(ze_roof),
+            f2(qp_roof)
+        ),
+    };
+    notes.push(format!(
+        "Vietor na steny ako rovinné priehradové konštrukcie (7.11): cf = cf,0·ψλ, ψλ = 1,0 (≤ 1 podľa obr. 7.36, na strane bezpečnosti); prúty obr. 7.33, {}; záveterná stena bez tienenia (celá sila). {}.",
+        match (s.mesh, phi_mesh) {
+            (Some((a, d)), Some(p)) => format!(
+                "pletivo {}/{}/{} mm φ = {} obr. 7.35 (drôty kruhového prierezu)",
+                f2(a).trim_end_matches(",00"),
+                f2(a).trim_end_matches(",00"),
+                f2(d).trim_end_matches(",00"),
+                f2(p)
+            ),
+            _ => "bez výplne".into(),
+        },
+        wall_rows.join("; ")
+    ));
+    Ok(Open {
+        qp_roof,
+        cfr,
+        cases,
+        walls,
+        note,
+        notes,
+    })
 }
 
 // ---------------------------------------------------------- combinations
@@ -1441,6 +1856,7 @@ pub fn calc(
     ]
     .into_iter()
     .chain(wind::TABLES)
+    .chain(crate::openwind::TABLES)
     {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
@@ -2038,6 +2454,50 @@ mod tests {
     /// and 1,4 kN/m snow on the rafters at 1,375 m, combined without
     /// wind (1,35·G + 1,5·S). Nexis: a middle rafter My 5,66 kNm, about
     /// 17 mm down.
+    #[test]
+    fn the_open_shelter_takes_the_canopy_and_wall_wind() {
+        // made-up coefficients and wind (not the norms'): the method only
+        let mut t = tables();
+        t.extend(creabim_core::fireparams::parse(
+            "#table wind_zones\n#columns zone\tqb\tnote\n2\t0,5\t\n\
+#table stat_wind_terrain\n#columns key\tz0\tzmin\ttext\nIII\t0,3\t5\t\n\
+#table stat_wind_basic\n#columns key\tvalue\ttext\nz0_II\t0,05\t\nco\t1\t\nkl\t1\t\ncdir\t1\t\ncseason\t1\t\n\
+#table stat_wind_canopy_mono\n#columns key\talpha\tcf_max\tcf_min0\tcf_min1\ttext\na0\t0\t0,5\t-1\t-2\t\na10\t10\t0,5\t-1\t-2\t\n\
+#table stat_wind_lattice_flat\n#columns key\tphi\tcf0\ttext\np0\t0\t2\t\np1\t1\t2\t\n\
+#table stat_wind_lattice_round\n#columns key\tphi\tcf0\ttext\np0\t0\t1\t\np1\t1\t1\t\n\
+#table stat_wind_friction\n#columns key\tvalue\ttext\nvery_rough\t0,04\t\n",
+        ));
+        let ss = statics::Settings {
+            wind_zone: "2".into(),
+            terrain: "III".into(),
+            ..Default::default()
+        };
+        let s = Settings {
+            roof_g: Some(0.2),
+            snow: Some(0.5),
+            mesh: Some((30.0, 3.0)),
+            ..Default::default()
+        };
+        let r = calc(&bosaniho_shelter(), &ss, &s, &t);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let winds: Vec<&LoadCase> = r.cases.iter().filter(|c| c.kind == Kind::Wind).collect();
+        // two directions across the eaves × (down, up) + two along them
+        assert_eq!(winds.len(), 6, "{:?}", r.waits);
+        // the lifting case: up by about cf·qp·roof area, the walls push it
+        let up = winds.iter().map(|c| c.total.z).fold(f64::MIN, f64::max);
+        let qp = r.roof.qp.unwrap();
+        assert!((up - 2.0 * qp * r.roof.area).abs() / up < 0.1, "{up} {qp}");
+        // along the eaves only the walls (+ no friction on so short a roof)
+        assert!(winds
+            .iter()
+            .any(|c| c.total.z.abs() < 1e-9 && c.total.x.abs() > 1.0));
+        // anchors pulled
+        assert!(r
+            .feet
+            .iter()
+            .any(|f| f.tension.as_ref().is_some_and(|t| t.n > 1.0)));
+    }
+
     #[test]
     fn the_bosaniho_shelter_matches_the_engineers_rafter() {
         let m = bosaniho_shelter();

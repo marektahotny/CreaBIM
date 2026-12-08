@@ -377,6 +377,7 @@ pub fn template() -> Vec<ParamTable> {
         crate::steelframe::steel_template(),
     ];
     out.extend(wind_template());
+    out.extend(crate::openwind::templates());
     out
 }
 
@@ -973,15 +974,11 @@ fn elevation(model: &Model, id: ElementId) -> f64 {
     model.level(id).map_or(0.0, |l| l.elevation)
 }
 
-/// The wind on roof `r` with its base at `base`: the zone's qb (CSS
-/// 01/2026), the terrain category's z0 and zmin, and the factors of
-/// STN EN 1991-1-4/NA. Err names what is missing.
-pub fn roof_wind(
-    r: &creabim_core::members::Roof,
-    base: f64,
-    tables: &[ParamTable],
-    s: &Settings,
-) -> Result<wind::RoofWind, String> {
+/// The wind's parameters of the statics' settings: qb (with cdir,
+/// cseason), (z0, zmin) of the terrain, z0,II, co, kl.
+type WindParams = (f64, (f64, f64), f64, f64, f64);
+
+fn wind_params(tables: &[ParamTable], s: &Settings) -> Result<WindParams, String> {
     if s.wind_zone.trim().is_empty() {
         return Err("veterná oblasť nie je zadaná".into());
     }
@@ -1000,7 +997,26 @@ pub fn roof_wind(
     let cdir = need(T_WIND_BASIC, "cdir", "value")?;
     let cseason = need(T_WIND_BASIC, "cseason", "value")?;
     // qb = ½·ρ·vb², vb = cdir·cseason·vb,0
-    let qb = qb * (cdir * cseason).powi(2);
+    Ok((qb * (cdir * cseason).powi(2), (z0, zmin), z0_ii, co, kl))
+}
+
+/// The peak velocity pressure qp(z), kN/m², z m above the ground
+/// (STN EN 1991-1-4, 4.5).
+pub fn wind_qp(tables: &[ParamTable], s: &Settings, z: f64) -> Result<f64, String> {
+    let (qb, (z0, zmin), z0_ii, co, kl) = wind_params(tables, s)?;
+    Ok(wind::qp(qb, z, z0, zmin, z0_ii, co, kl))
+}
+
+/// The wind on roof `r` with its base at `base`: the zone's qb (CSS
+/// 01/2026), the terrain category's z0 and zmin, and the factors of
+/// STN EN 1991-1-4/NA. Err names what is missing.
+pub fn roof_wind(
+    r: &creabim_core::members::Roof,
+    base: f64,
+    tables: &[ParamTable],
+    s: &Settings,
+) -> Result<wind::RoofWind, String> {
+    let (qb, (z0, zmin), z0_ii, co, kl) = wind_params(tables, s)?;
     wind::RoofWind::new(r, base, tables, qb, (z0, zmin), z0_ii, co, kl).map_err(|t| {
         match t.starts_with("stat_wind") {
             true => format!("{t} – doplní sa z normy (STN EN 1991-1-4/NA)"),

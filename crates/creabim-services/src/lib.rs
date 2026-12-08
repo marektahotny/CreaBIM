@@ -48,6 +48,7 @@ pub mod makerzeta;
 pub mod medgas;
 pub mod model;
 pub mod network;
+pub mod openwind;
 pub mod peak_flow;
 pub mod pipe_types;
 pub mod pipeinsul;
