@@ -457,6 +457,30 @@ pub fn slope_text(d: DVec2, pattern: Option<&str>) -> String {
     }
 }
 
+/// The format (`%`, `°` or `1:n`) a slope dimension's `pattern` asks for
+/// when it is measured from what it is put on: a format itself, nothing,
+/// or a bare typed value of one (`2 %`, `2,5 %`, `35°`, `1:50`). Any
+/// other text (`min. 2 %`) is the user's own and gives none.
+pub fn slope_format(pattern: Option<&str>) -> Option<&'static str> {
+    let p = pattern.map(str::trim).unwrap_or("");
+    let number = |s: &str| s.trim().replace(',', ".").parse::<f64>().is_ok();
+    if p.is_empty() || p == "%" {
+        Some("%")
+    } else if p == "°" {
+        Some("°")
+    } else if p == "1:n" {
+        Some("1:n")
+    } else if p.strip_suffix('%').is_some_and(number) {
+        Some("%")
+    } else if p.strip_suffix('°').is_some_and(number) {
+        Some("°")
+    } else if p.strip_prefix("1:").is_some_and(number) {
+        Some("1:n")
+    } else {
+        None
+    }
+}
+
 /// A coordinate mark's pattern, as PilonDesigner's in its cadastre: the
 /// point's S-JTSK Y and X (positive, as the cadastre writes them).
 pub const SJTSK_PATTERN: &str = "Y = {Y}\nX = {X}";
@@ -664,6 +688,17 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_slope_value_still_asks_for_its_format() {
+        assert_eq!(slope_format(None), Some("%"));
+        assert_eq!(slope_format(Some("2 %")), Some("%"));
+        assert_eq!(slope_format(Some("2,5%")), Some("%"));
+        assert_eq!(slope_format(Some("35°")), Some("°"));
+        assert_eq!(slope_format(Some("1:50")), Some("1:n"));
+        assert_eq!(slope_format(Some("1:n")), Some("1:n"));
+        assert_eq!(slope_format(Some("min. 2 %")), None);
+    }
 
     #[test]
     fn a_slope_reads_in_percent_degrees_or_one_in_n() {

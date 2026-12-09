@@ -12331,7 +12331,7 @@ crate::props::row(ui, "File names", |ui| {
                         let mut pattern = d.pattern.clone().unwrap_or_else(|| "%".into());
                         crate::props::flow(ui, |ui| {
                             ui.label(crate::i18n::t("Reads")).on_hover_text(crate::i18n::t(
-                                "% , ° or 1:n measure the line in a section; any other text (2 %) is written as it is, as in a plan",
+                                "% , ° or 1:n measure the line in a section and a pipe's fall in a plan; any other text (2 %) is written as it is, as in a plan off a pipe",
                             ));
                             for f in creabim_core::annotation::SLOPE_FORMATS {
                                 if ui.selectable_label(pattern.trim() == f, f).clicked() {
