@@ -543,6 +543,7 @@ pub fn pdf_with(
     }
 
     check(&mut d, r, s);
+    joints(&mut d, r, s);
 
     d.page();
     d.heading("6. Sily do základov – podklad pre kotvenie");
@@ -638,8 +639,9 @@ pub fn pdf_with(
 
     d.heading("7. Čo výpočet zatiaľ neobsahuje");
     d.para(
-        "• Posúdenie prierezov I, U, L (tab. 7.4, klopenie s Mcr), spojov a styčníkov (STN EN \
-         1993-1-8), závitov tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
+        "• Posúdenie prierezov I, U, L (tab. 7.4, klopenie s Mcr), únosnosti styčníkov dutých \
+         profilov (STN EN 1993-1-8, 7.4–7.7), čelných dosiek a pätných dosiek v ohybe, závitov \
+         tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
         2.6,
     );
     d.para(
@@ -795,6 +797,118 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
          rozdelenie síl) a overiť spoje a kotvenie.",
         2.4,
     );
+}
+
+/// The welds at the members' ends and the base plates' friction by STN
+/// EN 1993-1-8.
+fn joints(d: &mut Doc, r: &SteelFrame, s: &Settings) {
+    if r.welds.is_empty() && r.base.is_empty() {
+        return;
+    }
+    d.page();
+    d.heading("5a. Posúdenie spojov – STN EN 1993-1-8");
+    d.para(
+        "Podľa textu EN 1993-1-8:2005 bez národnej prílohy – národne voliteľné parametre (γM) sú \
+         odporúčané hodnoty EN, SK NA neoverená. Kútový zvar po celom obvode konca každého dutého \
+         prvku, ktorý sa stýka s iným prvkom alebo pätkou: zjednodušená metóda 4.5.3.3 – výslednica \
+         síl na jednotku dĺžky Fw,Ed ≤ Fw,Rd = fvw,d·a, fvw,d = fu/(√3·βw·γM2) (4.4); fu a βw \
+         slabšej spájanej časti (4.5.3.2(6), (7)). Zvar leží na obryse prvku (účinná hrúbka v \
+         koreni, 4.5.3.2(3)), započítané len rovné strany – zaoblené rohy profilu tvarovaného za \
+         studena nie (na strane bezpečnosti). Sily na konci prvku zo všetkých kombinácií MSÚ: \
+         normálová zložka od N, My, Mz na koncoch strán, šmyk Vz po stranách v smere h, Vy po \
+         stranách v smere b, krútenie q = Mt/(2·b·h). Potrebné a = najmenšia celá hrúbka, ktorá \
+         vyhovie (≥ 3 mm, 4.5.2(2)); a plnej únosnosti = zvar rovnako únosný ako stena prvku \
+         t·fy/γM0 (odporúčanie 7.3.1(4) pre styčníky dutých profilov).",
+        2.6,
+    );
+    let pct = |v: f64| {
+        if v.is_finite() {
+            format!("{} %", (v * 100.0).round())
+        } else {
+            "—".into()
+        }
+    };
+    if !r.welds.is_empty() {
+        d.pair("Hrúbka zvarov a:", &format!("{} mm", num(s.weld_a, 0)));
+        d.pair(
+            "Jednotky:",
+            "fvw,d MPa; Fw,Ed a Fw,Rd kN/m; (k.) = kombinácia",
+        );
+        let rows: Vec<Vec<String>> = r
+            .welds
+            .iter()
+            .map(|w| {
+                let b = &r.bars[w.bar];
+                vec![
+                    format!("{} {}", b.mark, if w.end == 0 { "zač." } else { "kon." }),
+                    w.joint.clone(),
+                    num(w.fvwd, 1),
+                    num(w.fw_ed, 1),
+                    num(w.fw_rd, 1),
+                    format!("{} ({})", pct(w.util), w.combo + 1),
+                    format!("{} mm", num(w.a_need, 0)),
+                    format!("{} mm", num(w.a_full, 1)),
+                ]
+            })
+            .collect();
+        d.table(
+            &[
+                ("Prvok", 22.0, false),
+                ("Spoj s", 52.0, false),
+                ("fvw,d", 13.0, true),
+                ("Fw,Ed", 15.0, true),
+                ("Fw,Rd", 15.0, true),
+                ("Využitie (k.)", 23.0, true),
+                ("Potr. a", 14.0, true),
+                ("a pln. ún.", 16.0, true),
+            ],
+            &rows,
+        );
+        for w in r.welds.iter().filter(|w| !w.note.is_empty()) {
+            d.para(&format!("• {}: {}", r.bars[w.bar].mark, w.note), 2.4);
+        }
+    }
+    if !r.base.is_empty() {
+        d.subheading("Trenie pod pätkou (6.2.2(6))");
+        d.para(
+            "Ff,Rd = Cf,d·Nc,Ed (6.1), pri ťahu v stĺpe Ff,Rd = 0. Ak trenie nestačí, šmyk musia \
+             preniesť kotvy (posúdenie kotiev podľa STN EN 1992-4, napr. Hilti PROFIS) alebo \
+             zarážka (6.2.2(5)).",
+            2.4,
+        );
+        let rows: Vec<Vec<String>> = r
+            .base
+            .iter()
+            .map(|b| {
+                let sp = &r.supports[b.support];
+                vec![
+                    format!("{} {}", sp.name, r.bars[sp.bar].mark),
+                    num(b.cf, 2),
+                    num(b.n, 2),
+                    num(b.v, 2),
+                    num(b.ff, 2),
+                    format!("{} ({})", pct(b.util), b.combo + 1),
+                    if b.util <= 1.0 {
+                        "trenie stačí".into()
+                    } else {
+                        "šmyk prenesú kotvy".into()
+                    },
+                ]
+            })
+            .collect();
+        d.table(
+            &[
+                ("Podpera", 30.0, false),
+                ("Cf,d", 12.0, true),
+                ("N [kN]", 16.0, true),
+                ("V [kN]", 16.0, true),
+                ("Ff,Rd [kN]", 18.0, true),
+                ("V/Ff,Rd (komb.)", 24.0, true),
+                ("Výsledok", 38.0, false),
+            ],
+            &rows,
+        );
+    }
 }
 
 /// Where each norm value came from, as the tables name it.
