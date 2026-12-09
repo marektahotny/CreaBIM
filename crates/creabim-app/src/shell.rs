@@ -616,6 +616,7 @@ impl CreaBimApp {
             "menu:Help" => self.help_menu(),
             "menu:Create" => self.create_menu(),
             "tab:schedules" => schedule_items(),
+            "browser:professions" => self.profession_items(),
             // the site's maps, its placing and its rainwater, each behind
             // one icon (George 2026-12-03)
             "tab:site.maps" => vec![
@@ -2455,6 +2456,20 @@ impl CreaBimApp {
                     size: egui::vec2(260.0, 12.0 + 29.0 * n),
                 });
             }
+            "browser.professions" => {
+                // the professions of annex 24, beside the project panel
+                let at = ctx
+                    .input(|i| i.pointer.latest_pos())
+                    .unwrap_or(egui::pos2(240.0, 200.0));
+                self.shell.popup = Some(Popup {
+                    key: "browser:professions".into(),
+                    at,
+                    up: None,
+                    above: None,
+                    size: egui::vec2(380.0, 12.0 + 29.0 * 4.0),
+                });
+            }
+            "prof.add" => self.add_profession(arg),
             "sheets.set" => self.make_drawing_set(),
             "browser.sort" => {
                 if let Some(g) = crate::browser::ViewGroup::from_key(arg) {
@@ -5013,12 +5028,16 @@ impl CreaBimApp {
                     Some(Trade::Heating) => Some("VYK"),
                     Some(Trade::Ventilation) => Some("VZT"),
                     Some(Trade::Electrical) => Some("ELI"),
-                    Some(Trade::MedGas) => Some("MPL"),
+                    Some(Trade::MedGas) => Some("MED"),
+                    // a services plan named for its trade, or another
+                    // profession's of annex 24 ("1. NP BLZ")
                     None => e
                         .name
                         .rsplit(' ')
                         .next()
-                        .filter(|c| ["ZTI", "VYK", "VZT", "ELI", "MPL"].contains(c)),
+                        .map(creabim_core::project::profession_code)
+                        .filter(|c| ["ZTI", "VYK", "VZT", "ELI", "MED"].contains(c))
+                        .or_else(|| creabim_geom::docset::other_profession(&e.name)),
                 };
                 let Some((order, part)) =
                     code.and_then(|c| creabim_geom::docset::part_order(&format!("_{c}_")))
@@ -5047,6 +5066,8 @@ impl CreaBimApp {
                         "acts": [
                             {"id": "sheets.set", "icon": "sheet-template",
                              "hint": "Drawing set: make the plans, sections, elevations and lists still missing and a sheet for each, numbered by the building decree (C00_SIT, S01_ASR_001_N01...)"},
+                            {"id": "browser.professions", "icon": "layers-3",
+                             "hint": "Add a profession: its plan of each storey and their sheets, numbered by annex 24 of the decree 60/2025 (S01_STA_001_N01, S01_BLZ_001_N01...)"},
                             {"id": "new.sheet", "icon": "plus", "hint": "New empty sheet"},
                         ],
                     }));
@@ -5067,7 +5088,17 @@ impl CreaBimApp {
                 let shown = if trade {
                     let code = title.split(' ').next().unwrap_or("");
                     let name = crate::i18n::tr(title);
-                    let name = name.strip_prefix("D S01 ").unwrap_or(&name).to_string();
+                    // its own D number goes: "D S01 Statika", and annex 24's
+                    // other professions' "D.9 Bleskozvod…"
+                    let name = name
+                        .strip_prefix("D S01 ")
+                        .or_else(|| {
+                            name.split_once(' ')
+                                .filter(|x| x.0.starts_with("D."))
+                                .map(|x| x.1)
+                        })
+                        .unwrap_or(&name)
+                        .to_string();
                     creabim_geom::docset::shown_part(
                         model,
                         title,

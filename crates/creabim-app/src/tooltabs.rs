@@ -433,7 +433,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             ),
             Sep,
             act(
-                "bill:MPL",
+                "bill:MED",
                 "Bill of materials medical gases",
                 "bill",
                 "The medical gases' bill of materials to price it: pipes by gas and size, their fittings, valves and outlets",

@@ -11390,5 +11390,13 @@
  "A heating riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (S1…); the return in the bar's systems": "Stúpačka vykurovania: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (S1…); spiatočka v systémoch v lište",
  "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stúpačka medicinálnych plynov: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (M1…); AIR, VAC, N2O a CO2 v systémoch v lište",
  "The lintel positions P1, P2… as on the structural drawing: what lies over each opening, how many openings, length, underside and storey": "Pozície prekladov P1, P2… ako na výkrese tvaru: čo leží nad otvorom, počet otvorov, dĺžka, spodná hrana a podlažie",
- "The lintel products by storey for ordering: maker, length, section, pieces, mass and the openings they span": "Preklady podľa výrobkov a podlaží na objednanie: výrobca, dĺžka, prierez, kusy, hmotnosť a nad ktorými otvormi ležia"
+ "The lintel products by storey for ordering: maker, length, section, pieces, mass and the openings they span": "Preklady podľa výrobkov a podlaží na objednanie: výrobca, dĺžka, prierez, kusy, hmotnosť a nad ktorými otvormi ležia",
+ "Add a profession: its plan of each storey and their sheets, numbered by annex 24 of the decree 60/2025 (S01_STA_001_N01, S01_BLZ_001_N01...)": "Pridať profesiu: jej pôdorys každého podlažia a ich výkresy, označené podľa prílohy 24 vyhlášky 60/2025 Z. z. (S01_STA_001_N01, S01_BLZ_001_N01...)",
+ "Basic professions": "Profesie – základné",
+ "Professions of the site": "Profesie – areálové",
+ "Specialised professions": "Profesie – špecializované",
+ "nothing to add: its drawings are there already, or the building has no walls yet.": "nie je čo pridať: jej výkresy už sú, alebo budova ešte nemá steny.",
+ "{} views and {} sheets made, listed under Drawings to print. Undo takes them back.": "vytvorených {} pohľadov a {} výkresov, sú v časti Výkresy na tlač. Späť ich odoberie.",
+ "D.8 Medical gases (MED)": "D S01 Medicinálne plyny (MED)",
+ "Medical gases (MED)": "Medicinálne plyny (MED)"
 }

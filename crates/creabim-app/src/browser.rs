@@ -93,11 +93,33 @@ pub enum Profession {
     MedGas,
     Electrical,
     FireSafety,
+    /// Another profession of annex 24 of the decree 60/2025 (BLZ, EPS,
+    /// KRA…), its plans on the architecture as a blind underlay, told by
+    /// the code ending their name ("1. NP BLZ", George 2026-12-09).
+    Other(&'static str),
     Services,
     Coordination,
 }
 
 impl Profession {
+    /// [`Profession::of`] for the view named `name`: a blind or
+    /// architecture plan whose name ends in an annex 24 code other than
+    /// ASR is that profession's.
+    pub fn of_named(v: &creabim_core::View, name: &str) -> Self {
+        let p = Self::of(v);
+        if p == Profession::Architecture {
+            if let Some((code, _)) = name
+                .rsplit(' ')
+                .next()
+                .and_then(creabim_core::project::annex24)
+                .filter(|(c, _)| !matches!(*c, "ASR" | "STA"))
+            {
+                return Profession::Other(code);
+            }
+        }
+        p
+    }
+
     pub fn of(v: &creabim_core::View) -> Self {
         use creabim_core::viewmodes::{Purpose, Trade};
         match Purpose::of(v) {
@@ -125,7 +147,8 @@ impl Profession {
             Profession::Plumbing => "ZTI",
             Profession::Heating => "VYK",
             Profession::Ventilation => "VZT",
-            Profession::MedGas => "MPL",
+            Profession::MedGas => "MED",
+            Profession::Other(code) => code,
             Profession::Electrical => "ELI",
             Profession::FireSafety => "PBS",
             Profession::Services => "TZB",
@@ -140,7 +163,20 @@ impl Profession {
             Profession::Plumbing => "Plumbing and gas (ZTI)",
             Profession::Heating => "Heating and cooling (VYK)",
             Profession::Ventilation => "Ventilation (VZT)",
-            Profession::MedGas => "Medical gases",
+            Profession::MedGas => "Medical gases (MED)",
+            Profession::Other(code) => {
+                // "Bleskozvod a uzemnenie (BLZ)", once a code
+                static TITLES: std::sync::Mutex<Vec<(&str, &'static str)>> =
+                    std::sync::Mutex::new(vec![]);
+                let mut t = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(x) = t.iter().find(|x| x.0 == code) {
+                    return x.1;
+                }
+                let name = creabim_core::project::annex24(code).map_or(code, |x| x.1);
+                let title: &'static str = Box::leak(format!("{name} ({code})").into_boxed_str());
+                t.push((code, title));
+                title
+            }
             Profession::Electrical => "Electrical (ELI)",
             Profession::FireSafety => "Fire safety (PBS)",
             Profession::Services => "All trades",
@@ -163,10 +199,11 @@ pub fn by_profession(g: ViewGroup) -> bool {
 pub fn professions(model: &Model, ids: &[ElementId]) -> Vec<(Profession, Vec<ElementId>)> {
     let mut out: Vec<(Profession, Vec<ElementId>)> = vec![];
     for id in ids {
-        let Some(ElementKind::View(v)) = model.get(*id).map(|e| &e.kind) else {
+        let Some(e) = model.get(*id) else { continue };
+        let ElementKind::View(v) = &e.kind else {
             continue;
         };
-        let p = Profession::of(v);
+        let p = Profession::of_named(v, &e.name);
         match out.iter_mut().find(|x| x.0 == p) {
             Some(x) => x.1.push(*id),
             None => out.push((p, vec![*id])),
