@@ -2048,7 +2048,16 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                                 v.scale / 1000.0,
                             ));
                         } else if !spatial {
-                            lines.extend(crate::mep::pipe_line(model, e, p));
+                            // a drain's line stops at the sockets of its
+                            // fittings (George 2026-12-09)
+                            let mut own = crate::mep::pipe_line(model, e, p);
+                            crate::mep::trim_drain_lines(
+                                &mut own,
+                                &drains,
+                                e.id,
+                                v.scale / 1000.0,
+                            );
+                            lines.extend(own);
                             let rgb = if v.coordination {
                                 creabim_core::viewmodes::Trade::of_system(p.kind()).colour()
                             } else {
