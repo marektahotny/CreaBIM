@@ -12,7 +12,49 @@ use serde_json::json;
 
 /// Timber strength classes (STN EN 338, STN EN 14080) and steel grades
 /// (STN EN 10025-2) to pick by name.
-pub const TIMBER_GRADES: [&str; 8] = ["C16", "C20", "C22", "C24", "C27", "C30", "GL24h", "GL28h"];
+/// Timber strength classes by kind of timber: EN 338:2016 tab. 1 (C),
+/// tab. 2 (T), tab. 3 (D) and EN 14080 glulam (GL). Each group: menu
+/// title, the short kind shown beside a chosen class, the classes.
+pub const TIMBER_GROUPS: [(&str, &str, &[&str]); 4] = [
+    (
+        "Softwood – sawn timber (C, graded in bending)",
+        "softwood",
+        &[
+            "C14", "C16", "C18", "C20", "C22", "C24", "C27", "C30", "C35", "C40", "C45", "C50",
+        ],
+    ),
+    (
+        "Softwood – lamellas (T, graded in tension)",
+        "softwood lamellas",
+        &[
+            "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T14,5", "T15", "T16", "T18", "T21",
+            "T22", "T24", "T26", "T27", "T28", "T30",
+        ],
+    ),
+    (
+        "Hardwood (D, graded in bending)",
+        "hardwood",
+        &[
+            "D18", "D24", "D27", "D30", "D35", "D40", "D45", "D50", "D55", "D60", "D65", "D70",
+            "D75", "D80",
+        ],
+    ),
+    (
+        "Glued laminated timber (GL)",
+        "glulam",
+        &[
+            "GL24h", "GL28h", "GL32h", "GL36h", "GL24c", "GL28c", "GL32c", "GL36c",
+        ],
+    ),
+];
+
+/// "C24 – ihličnaté": the class with the kind of timber it belongs to.
+pub fn timber_grade_label(grade: &str) -> String {
+    match TIMBER_GROUPS.iter().find(|g| g.2.contains(&grade)) {
+        Some(g) => format!("{grade} – {}", crate::i18n::t(g.1)),
+        None => grade.to_string(),
+    }
+}
 pub const STEEL_GRADES: [&str; 3] = ["S235", "S275", "S355"];
 
 /// The bar while a member is drawn.
@@ -48,7 +90,7 @@ pub fn tool_options(m: &MemberSettings) -> Vec<serde_json::Value> {
     }
     v.push(json!({
         "kind": "menu", "key": "framing.grade", "label": "Grade",
-        "value": f.grade,
+        "value": if f.role.is_timber() { timber_grade_label(&f.grade) } else { f.grade.clone() },
         "hint": "Strength class (C24, GL24h) or steel grade (S235, S355): kept with the member for a later calculation",
     }));
     if !f.role.is_column() {
@@ -171,18 +213,19 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
         }
         "framing.grade" => {
             let timber = f.is_none_or(|f| f.role.is_timber());
-            let grades: &[&str] = if timber {
-                &TIMBER_GRADES
-            } else {
-                &STEEL_GRADES
+            let item = |g: &str| {
+                Item::new(format!("framing.grade:{g}"), g).checked(f.is_some_and(|f| f.grade == g))
             };
-            grades
-                .iter()
-                .map(|g| {
-                    Item::new(format!("framing.grade:{g}"), *g)
-                        .checked(f.is_some_and(|f| f.grade == *g))
-                })
-                .collect()
+            if timber {
+                TIMBER_GROUPS
+                    .iter()
+                    .map(|(title, _, grades)| {
+                        Item::sub(*title, grades.iter().map(|g| item(g)).collect())
+                    })
+                    .collect()
+            } else {
+                STEEL_GRADES.iter().map(|g| item(g)).collect()
+            }
         }
         _ => return None,
     })
@@ -466,18 +509,30 @@ pub fn properties(
             label = "Member section";
         }
     }
+    let timber = f.role.is_timber();
     crate::props::Combo::new("Grade")
-        .selected_text(f.grade.clone())
+        .selected_text(if timber {
+            timber_grade_label(&f.grade)
+        } else {
+            f.grade.clone()
+        })
         .show_ui(ui, |ui| {
-            let grades: &[&str] = if f.role.is_timber() {
-                &TIMBER_GRADES
-            } else {
-                &STEEL_GRADES
-            };
-            for g in grades {
-                if ui.selectable_label(f.grade == *g, *g).clicked() && f.grade != *g {
+            let mut pick = |ui: &mut eframe::egui::Ui, g: &str| {
+                if ui.selectable_label(f.grade == g, g).clicked() && f.grade != g {
                     f.grade = g.to_string();
                     label = "Member grade";
+                }
+            };
+            if timber {
+                for (title, _, grades) in TIMBER_GROUPS {
+                    ui.label(eframe::egui::RichText::new(crate::i18n::t(title)).strong());
+                    for g in grades {
+                        pick(ui, g);
+                    }
+                }
+            } else {
+                for g in STEEL_GRADES {
+                    pick(ui, g);
                 }
             }
         });

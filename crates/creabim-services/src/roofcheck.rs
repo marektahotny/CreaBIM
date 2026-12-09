@@ -1618,7 +1618,12 @@ fn deflection(
     let e = e_mean(tables, &m.grade);
     let kdef = value(tables, T_TIMBER_KDEF, &format!("solid_{service}"), "value");
     let psi2 = value(tables, T_PSI, "snow_up_to_1000", "psi2");
-    let lim = |col: &str| value(tables, T_TIMBER_DEFLECTION, "beam", col);
+    // SK NA tab. 7.2: "prvky krovov – väznice, krokvy" (roof_member);
+    // a table without that row falls back to the plain beam
+    let lim = |col: &str| {
+        value(tables, T_TIMBER_DEFLECTION, "roof_member", col)
+            .or_else(|| value(tables, T_TIMBER_DEFLECTION, "beam", col))
+    };
     let (Some(_), Some(kdef), Some(psi2)) = (e, kdef, psi2) else {
         let missing: Vec<&str> = [
             (e.is_none(), "E0,mean"),
@@ -2726,9 +2731,13 @@ mod sample {
             eprintln!("combo {} rafter Nmin {:.1} Mmax {:.2}", c.name, nmin, mmax);
         }
         // the sample (pages 16–17): rafter N −28,7 kN, M 3,5 kNm, 0,75;
-        // lower collar N 27,4 kN, M 0,8 kNm, 0,19
+        // lower collar N 27,4 kN, M 0,8 kNm, 0,19. The sample (ENV,
+        // 2019) takes snow as short-term (kmod 0,90); STN EN 1995-1-1+A1/NA
+        // tab. 2.2 makes it medium-term (0,80), so the rafter, governed by
+        // the snow combination, comes out that much higher.
+        let scale = 0.90 / kmod(&tables, 1, "S").0.unwrap();
         let rafter = r.checks.iter().find(|c| c.role == "krokva").unwrap();
-        let u = rafter.util.unwrap();
+        let u = rafter.util.unwrap() / scale;
         assert!((0.70..0.80).contains(&u), "{u}");
         assert!((-30.0..-26.0).contains(&rafter.n), "{}", rafter.n);
         assert!((3.2..3.8).contains(&rafter.m.abs()), "{}", rafter.m);
