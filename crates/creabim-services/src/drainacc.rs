@@ -555,6 +555,12 @@ pub fn plug(p: &Pipe) -> Product {
 ///   (`kanalizacia/sokol-perackova-2023-ppme.pdf`): on the stack's top;
 ///   up to 4 storeys on the stack, 4 to 12 also on every branch pipe,
 ///   over 12 also a positive air pressure attenuator.
+/// - Doc. K. Ondroušek, ČSN EN 12056-2 (75 6760) Vnitřní kanalizace,
+///   VVI 4/2002 pp. 147–149 (George 2026-12-09,
+///   `kanalizacia/ondrousek-vvi-2002-04-csn-en-12056-2.pdf`): a valve
+///   ventilating a stack sized for Qa greater than 8 × Qtot; on a branch
+///   pipe by the standard's table 10, in system I 1 × Qtot;
+///   Qtot = Qww + Qc + Qp.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdmittanceCheck {
     pub valve: creabim_core::ElementId,
@@ -564,15 +570,32 @@ pub struct AdmittanceCheck {
     pub on_top: bool,
     /// The storeys its stack spans (its levels from its foot to its top).
     pub storeys: usize,
-    /// The waste water flow of its stack, l/s, and the air that flow
-    /// draws in (Wyly-Eaton, Sokol and Peráčková 2023 eq. 2), l/s.
+    /// It ventilates a stack (upright pipes 1,5 m high at least, as the
+    /// automatic valves take one), else a branch pipe.
+    pub on_stack: bool,
+    /// Qtot of what it ventilates: the stack's foot, or the branch pipe
+    /// it rises from, l/s (no continuous or pumped flows drawn: Qww).
     pub stack_ls: f64,
-    pub air_ls: f64,
+    /// The least air flow it must let in (EN 12056-2: a stack's more
+    /// than 8 × Qtot, a branch's in system I 1 × Qtot), l/s.
+    pub needed_ls: f64,
     /// Its stack's place in plan, m.
     pub stack: glam::DVec2,
 }
 
 impl AdmittanceCheck {
+    /// Its product lets in enough air: more than a stack needs, at least
+    /// what a branch does; none known, no.
+    pub fn enough(&self) -> bool {
+        self.product.is_some_and(|p| {
+            if self.on_stack {
+                p.flow_ls > self.needed_ls
+            } else {
+                p.flow_ls >= self.needed_ls
+            }
+        })
+    }
+
     /// What its stack needs besides it, by its storeys (Sokol,
     /// Peráčková 2023): 0 nothing, 1 a valve on every branch pipe too,
     /// 2 also a positive air pressure attenuator.
@@ -590,7 +613,6 @@ impl AdmittanceCheck {
 pub fn admittance_checks(
     model: &creabim_core::Model,
     r: &crate::sanitary::DrainResult,
-    stack_fill: f64,
 ) -> Vec<AdmittanceCheck> {
     use creabim_core::ElementKind;
     use glam::{DVec2, DVec3};
@@ -645,10 +667,24 @@ pub fn admittance_checks(
             .filter(|z| **z >= foot - 1e-6 && **z <= at.z)
             .count()
             .max(1);
+        let height = stack.iter().map(|x| x.1.z.max(x.2.z)).fold(at.z, f64::max) - foot;
+        let on_stack = height >= 1.5;
+        // what it carries at its foot: its own pipes and those joined
+        // there (the branch a valve's riser stands on)
+        let lowest = stack
+            .iter()
+            .flat_map(|x| [x.1, x.2])
+            .min_by(|p, q| p.z.total_cmp(&q.z))
+            .unwrap_or(at);
         let stack_ls = r
             .pipes
             .iter()
-            .filter(|p| stack.iter().any(|x| x.0 == p.id))
+            .filter(|p| {
+                stack.iter().any(|x| x.0 == p.id)
+                    || pipes.iter().any(|x| {
+                        x.0 == p.id && (x.1.distance(lowest) < 0.03 || x.2.distance(lowest) < 0.03)
+                    })
+            })
             .map(|p| p.flow_ls)
             .fold(0.0, f64::max);
         out.push(AdmittanceCheck {
@@ -656,8 +692,9 @@ pub fn admittance_checks(
             product: chosen("privzdus", pp.outer_mm, v.product.as_deref()),
             on_top,
             storeys,
+            on_stack,
             stack_ls,
-            air_ls: crate::sanitary::air_demand(stack_ls, stack_fill) * 1000.0,
+            needed_ls: if on_stack { 8.0 } else { 1.0 } * stack_ls,
             stack: xy,
         });
     }
@@ -883,7 +920,7 @@ mod tests {
         let ds = crate::sanitary::DrainSettings::default();
         let r = crate::sanitary::run(doc.model(), "K", &crate::Settings::default(), &ds).unwrap();
         (
-            admittance_checks(doc.model(), &r, ds.stack_fill),
+            admittance_checks(doc.model(), &r),
             unvented_stacks(doc.model(), &r),
         )
     }
@@ -898,9 +935,17 @@ mod tests {
         assert_eq!(c.product.map(|p| p.id), Some("HL900N"));
         assert_eq!(c.storeys, 1);
         assert_eq!(c.more_needed(), 0);
-        // the WC's 2,0 l/s draws 1,5·2·(1 − 0,25)/0,25 = 9 l/s of air
+        // the WC's 2,0 l/s: a stack's valve lets in more than 8 × 2,0
+        // = 16 l/s (EN 12056-2); HL900N's 37 l/s do
+        assert!(c.on_stack, "{c:?}");
         assert!((c.stack_ls - 2.0).abs() < 1e-9, "{c:?}");
-        assert!((c.air_ls - 9.0).abs() < 1e-9, "{c:?}");
+        assert!((c.needed_ls - 16.0).abs() < 1e-9, "{c:?}");
+        assert!(c.enough());
+        let small = AdmittanceCheck {
+            product: by_id("HL903"),
+            ..c.clone()
+        };
+        assert!(!small.enough(), "HL903 lets in 8 l/s only");
         // half way up the stack it is no stack's top
         let (c, _) = stack_with_valve(1.1, 0.5);
         assert!(!c[0].on_top, "{c:?}");

@@ -292,14 +292,7 @@ impl CreaBimApp {
                             None => {
                                 ui.label(t("Draw the waste pipes (K) from each fixture's waste to where they leave the building, falling towards it, then calculate."));
                             }
-                            Some(r) => {
-                                let fill = drain_settings
-                                    .as_ref()
-                                    .map_or(sanitary::DrainSettings::default().stack_fill, |d| {
-                                        d.stack_fill
-                                    });
-                                drain_body(ui, model, r, fill, &mut select)
-                            }
+                            Some(r) => drain_body(ui, model, r, &mut select),
                         }
                     }
                     NetCalc::Heat(r, _) => {
@@ -1364,7 +1357,6 @@ fn drain_body(
     ui: &mut egui::Ui,
     model: &Model,
     r: &sanitary::DrainResult,
-    fill: f64,
     select: &mut Option<ElementId>,
 ) {
     let t = crate::i18n::tr;
@@ -1583,7 +1575,7 @@ fn drain_body(
         ui.weak(t("Δpmax after Dobromyslov; Δpop of the air drawn in after Wyly-Eaton, Qa = 1.5·Q·(1 − f)/f, over the stack's height with its vent, at most 250 Pa (STN EN 12056-1); Δpadm = 1.1·ρ·g·(h − h0) of the trap (Sokol, Peráčková 2023). Held against the traps: Δpmax, above 100 m Δpmax + Δpop. A stack with a direct vent must keep to it from 70 m (red), lower ones with a large flow should (yellow)."));
     }
     // the air admittance valves: where they sit, what their stack needs
-    let aav = creabim_services::drainacc::admittance_checks(model, r, fill);
+    let aav = creabim_services::drainacc::admittance_checks(model, r);
     if !aav.is_empty() {
         ui.add_space(6.0);
         ui.strong(t("Air admittance valves"));
@@ -1595,7 +1587,7 @@ fn drain_body(
                     "Valve",
                     "Product",
                     "Air flow l/s",
-                    "Stack Qww / Qa l/s",
+                    "Qtot / Qa needed l/s",
                     "Placement",
                     "Storeys",
                 ] {
@@ -1622,7 +1614,12 @@ fn drain_body(
                             ui.label("–");
                         }
                     }
-                    ui.label(format!("{} / {}", num(c.stack_ls, 2), num(c.air_ls, 1)));
+                    let need = format!("{} / {}", num(c.stack_ls, 2), num(c.needed_ls, 1));
+                    if c.product.is_some() && !c.enough() {
+                        ui.colored_label(ui.visuals().error_fg_color, need);
+                    } else {
+                        ui.label(need);
+                    }
                     if c.on_top {
                         ui.label(t("upright on the stack's top"));
                     } else {
@@ -1655,7 +1652,7 @@ fn drain_body(
                 t("Only one stack of a building may end in an air admittance valve, and only where it cannot be taken out over the roof (Peráčková 2018, STN 73 6760)."),
             );
         }
-        ui.weak(t("Upright and kept from frost, its air inlets never covered, reachable for upkeep and checks (in a WC's pre-wall behind a removable grille); type B never below the flood level of the fixtures it serves (Ing. M. Hartl, Geberit, as HL gives it). On the stack's top: up to 4 storeys there, 4 to 12 also on every branch pipe, over 12 also a positive air pressure attenuator (Sokol, Peráčková 2023). Qa: the air the stack's flow draws in, 1.5·Q·(1 − f)/f; the valve's air flow against it still waits for STN EN 12056-2."));
+        ui.weak(t("Upright and kept from frost, its air inlets never covered, reachable for upkeep and checks (in a WC's pre-wall behind a removable grille); type B never below the flood level of the fixtures it serves (Ing. M. Hartl, Geberit, as HL gives it). On the stack's top: up to 4 storeys there, 4 to 12 also on every branch pipe, over 12 also a positive air pressure attenuator (Sokol, Peráčková 2023). Air flow: on a stack more than 8 × Qtot, on a branch pipe 1 × Qtot in system I (STN EN 12056-2 table 10, after Ondroušek, VVI 4/2002)."));
     }
     // a stack must have a vent or an air admittance valve
     for id in creabim_services::drainacc::unvented_stacks(model, r) {
