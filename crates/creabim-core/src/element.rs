@@ -3062,10 +3062,15 @@ pub enum ScheduleCategory {
     /// scale (1:25). Not offered as a new schedule: the statics' tool
     /// places one an element.
     RebarDetail,
+    /// The list of reinforcement (výkaz výstuže) of a reinforcement
+    /// drawing (George 2026-12-09, the third stage): the bar marks of the
+    /// details on its sheet by their numbers, each diameter's running
+    /// metres and weight, as George's two samples.
+    RebarList,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 40] = [
+    pub const ALL: [ScheduleCategory; 41] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3106,6 +3111,7 @@ impl ScheduleCategory {
         ScheduleCategory::LoadList,
         ScheduleCategory::HeatingScheme,
         ScheduleCategory::TrussReactions,
+        ScheduleCategory::RebarList,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -3152,6 +3158,7 @@ impl ScheduleCategory {
             ScheduleCategory::LoadList => return "List of loads".into(),
             ScheduleCategory::TrussReactions => return "Roof truss reactions".into(),
             ScheduleCategory::RebarDetail => return "Reinforcement detail".into(),
+            ScheduleCategory::RebarList => return "List of reinforcement".into(),
         };
         format!("{one} Schedule")
     }
@@ -3207,6 +3214,7 @@ impl ScheduleCategory {
             ScheduleCategory::LoadList => "List of loads",
             ScheduleCategory::TrussReactions => "Roof truss reactions",
             ScheduleCategory::RebarDetail => "Reinforcement detail",
+            ScheduleCategory::RebarList => "List of reinforcement",
         }
     }
 
@@ -3225,6 +3233,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::HeatingScheme
                     | ScheduleCategory::FloorBuildUps
                     | ScheduleCategory::RebarDetail
+                    | ScheduleCategory::RebarList
             )
     }
 

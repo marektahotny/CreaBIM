@@ -290,6 +290,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::LoadList => "statics-loads",
         ScheduleCategory::TrussReactions => "roof-truss",
         ScheduleCategory::RebarDetail => "beam",
+        ScheduleCategory::RebarList => "steel-list",
         ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",

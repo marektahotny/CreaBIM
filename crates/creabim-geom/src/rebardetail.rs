@@ -131,6 +131,18 @@ impl Detail {
         }
     }
 
+    /// The cover to the stirrups, mm, from the outer stirrup's width.
+    pub fn cover(&self) -> Option<f64> {
+        self.bars
+            .iter()
+            .filter(|b| b.role == Role::Stirrups)
+            .find_map(|s| match s.shape {
+                Shape::Stirrup { width, .. } => Some((self.width * 1000.0 - width) / 2.0),
+                _ => None,
+            })
+            .map(|c| c.round())
+    }
+
     /// "PREKLAD P3", "VENIEC V1".
     pub fn title(&self) -> String {
         let word = if self.ring { "VENIEC" } else { "PREKLAD" };
@@ -474,7 +486,7 @@ fn with_numbers(
 
 /// The detail's bars in the order they are written: the stirrups, then
 /// the runs or straight bars from the top down (as the sample).
-fn rows(d: &Detail) -> Vec<&Bar> {
+pub fn rows(d: &Detail) -> Vec<&Bar> {
     let rank = |b: &Bar| match b.role {
         Role::Stirrups => 0,
         Role::Top => 1,
@@ -524,9 +536,12 @@ pub fn place(
     pinned(model, || {
         let mut work = model.clone();
         let mut tx = creabim_core::Transaction::new("Place reinforcement details");
-        let mut any = false;
         let ds = details(model);
         let mut done: Vec<usize> = vec![];
+        // first every view, its viewport off the sheet, so that the list
+        // already has its rows when it takes its corner
+        let away = DVec2::splat(-1.0e5);
+        let mut vps: Vec<creabim_core::Element> = vec![];
         for id in ids {
             let Some(i) = ds.iter().position(|d| d.ids.contains(id)) else {
                 continue;
@@ -541,18 +556,54 @@ pub fn place(
             if one.apply(&mut work).is_err() {
                 continue;
             }
-            let at = crate::sheet::free_spot(&work, sheet, vid);
-            let vp = crate::sheet::new_viewport(&work, sheet, vid, at);
+            let vp = crate::sheet::new_viewport(&work, sheet, vid, away);
             let vpe = creabim_core::Element::new("Viewport", ElementKind::Viewport(vp));
             let two = creabim_core::Transaction::new("viewport").insert(vpe.clone());
             if two.apply(&mut work).is_err() {
                 continue;
             }
-            tx = tx.insert(view).insert(vpe);
-            any = true;
+            tx = tx.insert(view);
+            vps.push(vpe);
         }
-        if !any {
+        if vps.is_empty() {
             return None;
+        }
+        // the sheet's list of reinforcement, once per sheet, in the top
+        // right corner where that is free
+        if !has_list(&work, sheet) {
+            let mut v = creabim_core::View::schedule(ScheduleCategory::RebarList);
+            v.sheet_title.hidden = true;
+            let view = creabim_core::Element::new(
+                creabim_core::words::tr("List of reinforcement"),
+                ElementKind::View(v),
+            );
+            let vid = view.id;
+            let one = creabim_core::Transaction::new("view").insert(view.clone());
+            if one.apply(&mut work).is_ok() {
+                let at = crate::sheet::top_right_spot(&work, sheet, vid)
+                    .unwrap_or_else(|| crate::sheet::free_spot(&work, sheet, vid));
+                let vp = crate::sheet::new_viewport(&work, sheet, vid, at);
+                let vpe = creabim_core::Element::new("Viewport", ElementKind::Viewport(vp));
+                let two = creabim_core::Transaction::new("viewport").insert(vpe.clone());
+                if two.apply(&mut work).is_ok() {
+                    tx = tx.insert(view).insert(vpe);
+                }
+            }
+        }
+        // then each detail in the next free spot
+        for vpe in vps {
+            let ElementKind::Viewport(mut vp) = vpe.kind.clone() else {
+                continue;
+            };
+            // still away, it covers nothing on the sheet
+            vp.center = crate::sheet::free_spot(&work, sheet, vp.view);
+            let mut placed = vpe.clone();
+            placed.kind = ElementKind::Viewport(vp);
+            let back = creabim_core::Transaction::new("viewport").replace(vpe, placed.clone());
+            if back.apply(&mut work).is_err() {
+                continue;
+            }
+            tx = tx.insert(placed);
         }
         if let Some(n) = keep_numbers(&work) {
             for op in n.ops {
@@ -560,6 +611,23 @@ pub fn place(
             }
         }
         Some(tx)
+    })
+}
+
+/// Whether `sheet` already shows a list of reinforcement.
+pub fn has_list(model: &Model, sheet: ElementId) -> bool {
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.sheet == sheet => matches!(
+            model.get(vp.view).map(|x| &x.kind),
+            Some(ElementKind::View(v)) if matches!(
+                v.kind,
+                ViewKind::Schedule {
+                    category: ScheduleCategory::RebarList,
+                    ..
+                }
+            )
+        ),
+        _ => false,
     })
 }
 
@@ -859,13 +927,7 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     let (b, h) = (d.width * 1000.0 * k, d.depth * 1000.0 * k);
     let (t_out, t_under) = (d.outside * 1000.0 * k, d.under * 1000.0 * k);
     let stirrups: Vec<&Bar> = d.bars.iter().filter(|x| x.role == Role::Stirrups).collect();
-    let cover = stirrups
-        .first()
-        .and_then(|s| match s.shape {
-            Shape::Stirrup { width, .. } => Some((d.width * 1000.0 - width) / 2.0),
-            _ => None,
-        })
-        .unwrap_or(25.0);
+    let cover = d.cover().unwrap_or(25.0);
     let phi_w = stirrups.first().map_or(0.0, |s| s.phi);
     let top_y = -16.0;
     let mut x_sec = 6.0 + t_out;
@@ -1259,6 +1321,22 @@ mod tests {
     }
 
     #[test]
+    fn a_list_column_weighs_its_metres_at_the_rounded_kilograms_a_metre() {
+        let row = |number: usize, metres: f64| ListRow {
+            number,
+            phi: 8.0,
+            length: Some(1.0),
+            count: 1,
+            metres,
+        };
+        // George's sample: R8 550 m at 0,395 kg/m
+        let (m, per, kg) = column_totals(&[row(1, 500.0), row(2, 50.0)], 8.0);
+        assert_eq!((m, per), (550.0, 0.395));
+        assert!((kg - 217.25).abs() < 1e-9, "{kg}");
+        assert_eq!(column_totals(&[row(1, 5.0)], 10.0).0, 0.0);
+    }
+
+    #[test]
     fn a_ring_positions_runs_are_one_mark_its_metres_summed() {
         let run = |m: f64| Shape::Run {
             metres: m,
@@ -1295,4 +1373,416 @@ mod tests {
         assert_eq!(level_text(2.75), "+2,750");
         assert_eq!(level_text(-0.15), "-0,150");
     }
+}
+
+// ---- the list of reinforcement (výkaz výstuže) ----
+
+/// One row of the list of reinforcement: a bar mark of the project with
+/// the pieces of it on the drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListRow {
+    pub number: usize,
+    pub phi: f64,
+    /// One bar's length, m; none for bars run in running metres ("bm").
+    pub length: Option<f64>,
+    pub count: usize,
+    /// All of it, m.
+    pub metres: f64,
+}
+
+/// The sheet the view `view` is placed on.
+pub fn sheet_of_view(model: &Model, view: ElementId) -> Option<ElementId> {
+    model.iter().find_map(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.view == view => Some(vp.sheet),
+        _ => None,
+    })
+}
+
+/// The details placed on `sheet`, each once; on none, every detail.
+pub fn details_on(model: &Model, sheet: Option<ElementId>) -> Vec<Detail> {
+    let all = details(model);
+    let Some(sheet) = sheet else {
+        return all.to_vec();
+    };
+    let mut out: Vec<Detail> = vec![];
+    for e in model.iter() {
+        let ElementKind::Viewport(vp) = &e.kind else {
+            continue;
+        };
+        if vp.sheet != sheet {
+            continue;
+        }
+        let Some(ElementKind::View(v)) = model.get(vp.view).map(|x| &x.kind) else {
+            continue;
+        };
+        let (true, Some(id)) = (is_detail(v), v.detail_of) else {
+            continue;
+        };
+        if let Some(d) = all.iter().find(|d| d.ids.contains(&id)) {
+            if !out.iter().any(|o| o.ids == d.ids) {
+                out.push(d.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The list's rows of `ds`: each bar mark once by its number, its pieces
+/// (of all the elements of each detail) and metres summed.
+pub fn list_rows(model: &Model, ds: &[Detail]) -> Vec<ListRow> {
+    let nums = numbers(model);
+    let mut out: Vec<ListRow> = vec![];
+    for d in ds {
+        let n = d.pieces();
+        for b in &d.bars {
+            let number = nums.get(&b.key()).copied().unwrap_or(0);
+            let metres = b.metres() * n as f64;
+            let count = if is_run(b) { 0 } else { b.count * n };
+            match out.iter_mut().find(|r| r.number == number) {
+                Some(r) => {
+                    r.count += count;
+                    r.metres += metres;
+                }
+                None => out.push(ListRow {
+                    number,
+                    phi: b.phi,
+                    length: (!is_run(b)).then(|| b.length() / 1000.0),
+                    count,
+                    metres,
+                }),
+            }
+        }
+    }
+    out.sort_by_key(|r| r.number);
+    out
+}
+
+/// The diameters the rows use, smallest first.
+fn diameters(rows: &[ListRow]) -> Vec<f64> {
+    let mut v: Vec<f64> = vec![];
+    for r in rows {
+        if !v.contains(&r.phi) {
+            v.push(r.phi);
+        }
+    }
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+/// A column's totals: metres, kg a metre, kg.
+fn column_totals(rows: &[ListRow], phi: f64) -> (f64, f64, f64) {
+    let m: f64 = rows.iter().filter(|r| r.phi == phi).map(|r| r.metres).sum();
+    let m = (m * 100.0).round() / 100.0;
+    let per = creabim_core::rebar::kg_per_m(phi);
+    (m, per, ((m * per) * 100.0).round() / 100.0)
+}
+
+fn phi_name(phi: f64) -> String {
+    format!("R{}", phi.round() as i64)
+}
+
+/// The list as a drawing in paper millimetres (its title's top left at
+/// the origin), as George's sample "výkaz výstuže": Pol., Prierez mm,
+/// Dĺžka m, ks, then each diameter's metres under "TYP VÝSTUŽE B500B";
+/// under it the metres, kg a metre and kg of each diameter and the
+/// weight of it all, and the notes of the steel, concrete and cover.
+pub fn list_drawing(view: ElementId, model: &Model) -> PlanView {
+    let mut items = vec![];
+    let mut p = Pen2 {
+        items: &mut items,
+        id: view,
+    };
+    let ds = details_on(model, sheet_of_view(model, view));
+    let rows = list_rows(model, &ds);
+    let phis = diameters(&rows);
+    const LEFT: [f64; 4] = [12.0, 16.0, 14.0, 12.0];
+    const COL: f64 = 20.0;
+    const ROW: f64 = 6.0;
+    const HEAD: f64 = 8.0;
+    let x_phi = LEFT.iter().sum::<f64>();
+    let width = x_phi + COL * phis.len().max(1) as f64;
+    p.text(DVec2::new(0.0, 3.0), "VÝKAZ VÝSTUŽE", TITLE, Anchor::Start);
+    let top = -3.0;
+    let body = top - 2.0 * HEAD;
+    let foot = body - ROW * rows.len().max(1) as f64;
+    let bottom = foot - 4.0 * ROW;
+    let line = |p: &mut Pen2, y: f64, x0: f64, heavy: bool| {
+        p.line(
+            DVec2::new(x0, y),
+            DVec2::new(width, y),
+            if heavy { Pen::Cut } else { Pen::Fine },
+        )
+    };
+    // the frame and the heavy lines between head, body and foot
+    p.rect(DVec2::new(0.0, bottom), DVec2::new(width, top), Pen::Cut);
+    line(&mut p, body, 0.0, true);
+    line(&mut p, foot, 0.0, true);
+    line(&mut p, top - HEAD, x_phi, false);
+    for i in 1..rows.len() {
+        line(&mut p, body - ROW * i as f64, 0.0, false);
+    }
+    for i in 1..4 {
+        let heavy = i == 3;
+        line(&mut p, foot - ROW * i as f64, 0.0, heavy);
+    }
+    // the columns: the left ones down to the foot, the diameters' to the
+    // last row but one (the weight of it all spans them)
+    let mut x = 0.0;
+    for w in LEFT.iter().take(3) {
+        x += w;
+        p.line(DVec2::new(x, top), DVec2::new(x, foot), Pen::Fine);
+    }
+    p.line(DVec2::new(x_phi, top), DVec2::new(x_phi, bottom), Pen::Cut);
+    for i in 1..phis.len() {
+        let x = x_phi + COL * i as f64;
+        p.line(
+            DVec2::new(x, top - HEAD),
+            DVec2::new(x, foot - 3.0 * ROW),
+            Pen::Fine,
+        );
+    }
+    // the heading
+    let mid = |i: usize| LEFT[..i].iter().sum::<f64>() + LEFT[i] / 2.0;
+    let hy = top - HEAD;
+    for (i, t) in ["Pol.", "Prierez\nmm", "Dĺžka\nm", "ks"].iter().enumerate() {
+        let lines: Vec<&str> = t.split('\n').collect();
+        let n = lines.len() as f64;
+        for (k, l) in lines.iter().enumerate() {
+            p.text(
+                DVec2::new(mid(i), hy + (n - 1.0) * 1.7 - k as f64 * 3.4),
+                l,
+                TEXT,
+                Anchor::Middle,
+            );
+        }
+    }
+    p.text(
+        DVec2::new((x_phi + width) / 2.0, top - HEAD / 2.0),
+        &format!("TYP VÝSTUŽE {}", creabim_core::rebar::STEEL),
+        TEXT,
+        Anchor::Middle,
+    );
+    let col_mid = |i: usize| x_phi + COL * i as f64 + COL / 2.0;
+    for (i, phi) in phis.iter().enumerate() {
+        p.text(
+            DVec2::new(col_mid(i), top - HEAD * 1.5),
+            &phi_name(*phi),
+            TEXT,
+            Anchor::Middle,
+        );
+    }
+    // the rows
+    for (k, r) in rows.iter().enumerate() {
+        let y = body - ROW * k as f64 - ROW / 2.0;
+        let length = r.length.map_or("bm".to_string(), |l| comma(l, 2));
+        let count = if r.length.is_some() {
+            r.count.to_string()
+        } else {
+            String::new()
+        };
+        for (i, t) in [
+            r.number.to_string(),
+            format!("{}", r.phi.round() as i64),
+            length,
+            count,
+        ]
+        .iter()
+        .enumerate()
+        {
+            p.text(DVec2::new(mid(i), y), t, TEXT, Anchor::Middle);
+        }
+        if let Some(i) = phis.iter().position(|x| *x == r.phi) {
+            p.text(
+                DVec2::new(col_mid(i), y),
+                &comma(r.metres, 2),
+                TEXT,
+                Anchor::Middle,
+            );
+        }
+    }
+    // the foot
+    let labels = ["Dĺžka celkom v m", "Váha kg/m", "Váha kg", "Váha spolu kg"];
+    let mut all = 0.0;
+    for (k, l) in labels.iter().enumerate() {
+        let y = foot - ROW * k as f64 - ROW / 2.0;
+        p.text(DVec2::new(1.5, y), l, TEXT, Anchor::Start);
+        if k == 3 {
+            continue;
+        }
+        for (i, phi) in phis.iter().enumerate() {
+            let (m, per, kg) = column_totals(&rows, *phi);
+            if k == 2 {
+                all += kg;
+            }
+            let t = match k {
+                0 => comma(m, 2),
+                1 => comma(per, 3),
+                _ => comma(kg, 2),
+            };
+            p.text(DVec2::new(col_mid(i), y), &t, TEXT, Anchor::Middle);
+        }
+    }
+    p.text(
+        DVec2::new((x_phi + width) / 2.0, foot - ROW * 3.5),
+        &format!("{:.0}", all),
+        TEXT,
+        Anchor::Middle,
+    );
+    // the notes: the steel, the concrete, the cover
+    let mut y = bottom - 8.0;
+    p.text(
+        DVec2::new(0.0, y),
+        creabim_core::rebar::STEEL,
+        TITLE,
+        Anchor::Start,
+    );
+    y -= 7.0;
+    let concrete = crate::statics::settings(model).concrete;
+    if !concrete.is_empty() {
+        p.text(
+            DVec2::new(0.0, y),
+            &format!("BETÓN {concrete}"),
+            TITLE,
+            Anchor::Start,
+        );
+        y -= 7.0;
+    }
+    let mut covers: Vec<f64> = ds.iter().filter_map(Detail::cover).collect();
+    covers.sort_by(f64::total_cmp);
+    covers.dedup();
+    if let (Some(lo), Some(hi)) = (covers.first(), covers.last()) {
+        let t = if (hi - lo).abs() < 0.5 {
+            format!("KRYTIE VÝSTUŽE {lo:.0} mm")
+        } else {
+            format!("KRYTIE VÝSTUŽE {lo:.0} – {hi:.0} mm")
+        };
+        p.text(DVec2::new(0.0, y), &t, SUB, Anchor::Start);
+    }
+    PlanView { items }
+}
+
+/// The diameters a table of the list may have a column for.
+const PHI_COLUMNS: [(f64, &str); 10] = [
+    (6.0, "R6"),
+    (8.0, "R8"),
+    (10.0, "R10"),
+    (12.0, "R12"),
+    (14.0, "R14"),
+    (16.0, "R16"),
+    (20.0, "R20"),
+    (22.0, "R22"),
+    (25.0, "R25"),
+    (32.0, "R32"),
+];
+
+/// The list of the whole project as a table (for the exports).
+pub fn list_schedule(model: &Model) -> crate::schedule::Schedule {
+    use crate::schedule::{Column, Row, Schedule};
+    let col = |title: &'static str, width: f64, numeric: bool| Column {
+        title,
+        field: None,
+        width,
+        numeric,
+        align: None,
+    };
+    let rows = list_rows(model, &details(model));
+    let phis = diameters(&rows);
+    let shown: Vec<(f64, &'static str)> = PHI_COLUMNS
+        .iter()
+        .copied()
+        .filter(|(p, _)| phis.contains(p))
+        .collect();
+    let mut columns = vec![
+        col("Mark", 12.0, true),
+        col("Diameter mm", 16.0, true),
+        col("Length m", 14.0, true),
+        col("Pieces", 12.0, true),
+    ];
+    columns.extend(shown.iter().map(|(_, t)| col(t, 20.0, true)));
+    let id = details(model).first().map_or(ElementId::NIL, |d| d.ids[0]);
+    let out: Vec<Row> = rows
+        .iter()
+        .map(|r| {
+            let mut cells = vec![
+                r.number.to_string(),
+                format!("{}", r.phi.round() as i64),
+                r.length.map_or("bm".to_string(), |l| comma(l, 2)),
+                if r.length.is_some() {
+                    r.count.to_string()
+                } else {
+                    String::new()
+                },
+            ];
+            cells.extend(shown.iter().map(|(p, _)| {
+                if *p == r.phi {
+                    comma(r.metres, 2)
+                } else {
+                    String::new()
+                }
+            }));
+            Row {
+                id,
+                cells,
+                group: false,
+            }
+        })
+        .collect();
+    let mut totals = vec![String::new(); 4];
+    totals.extend(shown.iter().map(|(p, _)| {
+        let (_, _, kg) = column_totals(&rows, *p);
+        format!("{} kg", comma(kg, 2))
+    }));
+    Schedule {
+        category: ScheduleCategory::RebarList,
+        columns,
+        listed: out.len(),
+        rows: out,
+        totals,
+        above_totals: vec![],
+    }
+}
+
+/// The reinforcement for the take-off (category "Reinforcement", where
+/// the KARI meshes are): each diameter's bars on a storey, their running
+/// metres and kilograms.
+pub fn takeoff_lines(model: &Model) -> Vec<creabim_core::takeoff::Line> {
+    let ds = details(model);
+    // (level, φ) → metres
+    let mut sums: Vec<(Option<ElementId>, f64, f64, ElementId)> = vec![];
+    for d in ds.iter() {
+        let level = beam(model, d.ids[0]).map(|b| b.level);
+        let n = d.pieces() as f64;
+        for b in &d.bars {
+            let m = b.metres() * n;
+            match sums.iter_mut().find(|s| s.0 == level && s.1 == b.phi) {
+                Some(s) => s.2 += m,
+                None => sums.push((level, b.phi, m, d.ids[0])),
+            }
+        }
+    }
+    sums.sort_by(|a, b| a.1.total_cmp(&b.1));
+    sums.into_iter()
+        .map(|(level, phi, m, element)| {
+            let kg = m * creabim_core::rebar::kg_per_m(phi);
+            let label = creabim_core::words::tr("Reinforcing bars {steel} Ø{d} – {m} m, {kg} kg")
+                .replace("{steel}", creabim_core::rebar::STEEL)
+                .replace("{d}", &format!("{}", phi.round() as i64))
+                .replace("{m}", &comma(m, 2))
+                .replace("{kg}", &comma(kg, 2));
+            creabim_core::takeoff::Line {
+                element,
+                category: "Reinforcement",
+                level,
+                material: None,
+                layer: None,
+                thickness: phi / 1000.0,
+                quantity: creabim_core::takeoff::Quantity {
+                    length: m,
+                    ..Default::default()
+                },
+                perimeter: 0.0,
+                label: Some(label),
+            }
+        })
+        .collect()
 }

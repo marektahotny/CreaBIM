@@ -1584,6 +1584,9 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             if *category == creabim_core::ScheduleCategory::RebarDetail {
                 return Some(crate::rebardetail::drawing(view, model));
             }
+            if *category == creabim_core::ScheduleCategory::RebarList {
+                return Some(crate::rebardetail::list_drawing(view, model));
+            }
             if *category == creabim_core::ScheduleCategory::Documents {
                 return Some(crate::doclist::drawing(view, &e.name, model));
             }

@@ -740,6 +740,9 @@ pub fn lines(model: &Model) -> Vec<Line> {
         }
     }
     out.extend(kari_lines(model));
+    if let Some(f) = REBAR_LINES.get() {
+        out.extend(f(model));
+    }
     out.extend(velox_lines(model));
     out.extend(grid_lines(model));
     out.extend(paving_lines(model));
@@ -1004,6 +1007,17 @@ pub fn grid_lines(model: &Model) -> Vec<Line> {
             })
         })
         .collect()
+}
+
+/// The bars of the cast elements' reinforcement, as the program works
+/// them out from their checks (set as it starts: the design lives
+/// outside this crate).
+static REBAR_LINES: std::sync::OnceLock<fn(&Model) -> Vec<Line>> = std::sync::OnceLock::new();
+
+/// Give the take-off the reinforcement's lines (category
+/// "Reinforcement", beside the KARI meshes).
+pub fn set_rebar_lines(f: fn(&Model) -> Vec<Line>) {
+    let _ = REBAR_LINES.set(f);
 }
 
 /// The welded meshes laid in slabs (George 2026-11-27): a line for each

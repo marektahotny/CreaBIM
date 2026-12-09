@@ -901,6 +901,7 @@ What a schedule lists.
 - `"heating_scheme"`
 - `"truss_reactions"`
 - `"rebar_detail"`
+- `"rebar_list"`
 
 ### Callout
 

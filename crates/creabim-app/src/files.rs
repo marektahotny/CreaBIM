@@ -417,6 +417,7 @@ pub fn start_library() {
     creabim_core::skbase::set_library(creabim_services::extlib::library_base);
     creabim_services::libtables::set_providers();
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
+    creabim_core::takeoff::set_rebar_lines(creabim_geom::rebardetail::takeoff_lines);
     let preparing = own
         .as_ref()
         .map(|_| creabim_services::extlib::Preparing::start());

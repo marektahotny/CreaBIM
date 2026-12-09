@@ -1011,6 +1011,7 @@ spec_enum! {
         HeatingScheme = "heating_scheme",
         TrussReactions = "truss_reactions",
         RebarDetail = "rebar_detail",
+        RebarList = "rebar_list",
     }
 }
 
