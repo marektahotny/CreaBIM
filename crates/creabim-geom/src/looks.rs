@@ -934,8 +934,11 @@ fn batt_stretch(polygon: &[DVec2], dir: DVec2, unit: f64) -> Vec<(DVec2, DVec2)>
     if t < 0.3 * unit || (hi.x - lo.x) / t > 4000.0 {
         return vec![];
     }
-    // loops about as far apart as the sample's (EPS 140, MW 160, 220 mm)
-    let p = (t * 0.6).clamp(0.6 * unit, 3.0 * unit);
+    // loops about as far apart as the sample's (EPS 140, MW 160, 220 mm);
+    // in a thin layer (30 mm at 1:50) as narrow as its thickness asks, so
+    // they still fill it from face to face rather than turn to circles
+    // strung on a line (George 2026-12-09)
+    let p = (t * 0.6).min(3.0 * unit);
     let r = p / 2.0;
     // a frame's side: its loops even about its middle, so the two
     // mitred ends match
@@ -1377,6 +1380,35 @@ pub fn styled_ids(looks: &Looks) -> HashSet<ElementId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A thin layer of wool (30 mm at 1:50, 0,6 mm on paper): its loops
+    /// reach from face to face with their straights between, not circles
+    /// strung on a line along its middle (George 2026-12-09).
+    #[test]
+    fn batt_loops_fill_a_thin_layer() {
+        let unit = 50.0 / 1000.0; // m per paper mm at 1:50
+        let poly = [
+            DVec2::new(0.0, 0.0),
+            DVec2::new(0.6, 0.0),
+            DVec2::new(0.6, 0.03),
+            DVec2::new(0.0, 0.03),
+        ];
+        let lines = batt_stretch(&poly, DVec2::X, unit);
+        assert!(!lines.is_empty());
+        let on_middle = lines.iter().any(|(a, b)| {
+            (a.y - 0.015).abs() < 1e-9 && (b.y - 0.015).abs() < 1e-9 && a.distance(*b) > 1e-6
+        });
+        assert!(!on_middle, "{lines:?}");
+        let lo = lines
+            .iter()
+            .flat_map(|(a, b)| [a.y, b.y])
+            .fold(1.0, f64::min);
+        let hi = lines
+            .iter()
+            .flat_map(|(a, b)| [a.y, b.y])
+            .fold(0.0, f64::max);
+        assert!(lo < 1e-6 && hi > 0.03 - 1e-6, "{lo} {hi}");
+    }
     use creabim_core::styles::HatchLine;
 
     fn square(s: f64) -> Vec<DVec2> {
