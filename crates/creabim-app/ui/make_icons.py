@@ -22,6 +22,9 @@ names+="""circle-help book-open keyboard rocket x arrow-right info""".split()
 names+="""chevrons-down-up chevrons-up-down""".split()
 # snap markers, drawn like the markers in the views (not from Lucide)
 CUSTOM={
+ # a riser placed by a click, its bottom and top asked (2026-12-09): the
+ # pipe upright through two floor slabs
+ "riser": '<path d="M10 1.5v21M14 1.5v21" /><path d="M1.5 6.5h6v3h-6zM16.5 6.5h6v3h-6zM1.5 14.5h6v3h-6zM16.5 14.5h6v3h-6z" />',
  "fire-check": '<path d="M7.5 1.5c1 3 4.5 4.5 4.5 8.5a4.5 4.5 0 0 1-9 0c0-2 1-3 2-4 .3 1.5 1 2.3 2 2.5C6.5 6 6.5 4 7.5 1.5z" /><circle cx="18" cy="18" r="5" /><path d="m15.7 18 1.6 1.6 3-3.2" />',
  "orbit-selection": '<rect x="9" y="9" width="6" height="6" stroke-dasharray="2 1.4" /><path d="M20.5 9A9 4.5 0 1 1 15 5" /><path d="m14 2.5 2 2.5-2.5 2" />',
  "axonometric": '<path d="M12 3 4 7v10l8 4 8-4V7z" /><path d="M4 7l8 4 8-4M12 11v10" /><path d="M2 21h4M18 21h4" stroke-dasharray="1.5 1.2" />',

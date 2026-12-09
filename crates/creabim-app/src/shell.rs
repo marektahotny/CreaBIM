@@ -660,6 +660,9 @@ impl CreaBimApp {
                 Item::new("pipe:C", "Circulation pipe")
                     .icon("pipe-circ")
                     .hint("The Pipe tool in hot water circulation"),
+                Item::new("riser:SV", "Water riser")
+                    .icon("riser")
+                    .hint("A water riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (V1…); hot water and circulation in the bar's systems"),
                 Item::Separator,
                 Item::new("calc:water", "Calculate water supply")
                     .icon("calc-water")
@@ -674,6 +677,9 @@ impl CreaBimApp {
                 Item::new("pipe:K", "Drain pipe")
                     .icon("pipe-fall")
                     .hint("The Pipe tool in foul drainage: PP-HT DN 100 falling 2 %"),
+                Item::new("riser:K", "Drain stack")
+                    .icon("riser")
+                    .hint("A foul drain stack, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (K1…)"),
                 Item::new("calc:drain", "Calculate drainage")
                     .icon("calc-drain")
                     .hint("Size the waste pipes and stacks from the fixtures on them: Qww = K·√ΣDU, horizontal pipes half full on their fall, stacks by their capacity (STN EN 12056-2)"),
@@ -681,6 +687,9 @@ impl CreaBimApp {
                 Item::new("pipe:D", "Rainwater pipe")
                     .icon("rain-pipe")
                     .hint("The Pipe tool in rainwater drainage: PP-HT DN 100 falling 1 %"),
+                Item::new("riser:D", "Rainwater stack")
+                    .icon("riser")
+                    .hint("A rainwater stack, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (D1…)"),
                 Item::new("calc:storm", "Calculate storm water")
                     .icon("calc-storm")
                     .hint("Size the rainwater stacks and drains from the roof drains on them and their areas (STN EN 12056-3)"),
@@ -699,6 +708,9 @@ impl CreaBimApp {
                 Item::new("pipe:ZP", "Gas pipe")
                     .icon("pipe-gas")
                     .hint("The Pipe tool in natural gas: HERZ GASPRESS at 2.4 m"),
+                Item::new("riser:ZP", "Gas riser")
+                    .icon("riser")
+                    .hint("A gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (P1…)"),
                 Item::new("calc:gas", "Calculate gas")
                     .icon("calc-gas")
                     .hint("Size the gas pipes from the appliances on them: reduced flow, 100 Pa to the farthest appliance, the meter and the cabinet (TPP 704 01)"),
@@ -733,6 +745,9 @@ impl CreaBimApp {
                 Item::new("pipe:UKP", "Heating pipe")
                     .icon("pipe-heat")
                     .hint("The Pipe tool in heating supply; the return is in the bar's systems"),
+                Item::new("riser:UKP", "Heating riser")
+                    .icon("riser")
+                    .hint("A heating riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (S1…); the return in the bar's systems"),
                 Item::new("calc:heating", "Calculate heating pipes")
                     .icon("calc-heating")
                     .hint("Size the supply and return to the radiators, find the critical circuit and the pump, and preset the HERZ valves (TS-98-V, STRÖMAX) to balance the circuits"),

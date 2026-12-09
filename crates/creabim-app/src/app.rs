@@ -156,6 +156,8 @@ mod reportsui;
 mod reportui;
 #[path = "revitaddin.rs"]
 mod revitaddin;
+#[path = "riserui.rs"]
+mod riserui;
 #[path = "roofcheckui.rs"]
 mod roofcheckui;
 #[path = "routecheckui.rs"]
@@ -13098,7 +13100,8 @@ crate::props::row(ui, "File names", |ui| {
                     }
                 }
                 ElementKind::Pipe(p) => {
-                    let l = crate::pipesui::pipe_fields(ui, p);
+                    let floor = crate::pipesui::floor_of(self.doc.model(), p.level);
+                    let l = crate::pipesui::pipe_fields(ui, p, floor);
                     if !l.is_empty() {
                         label = l;
                     }
@@ -15359,6 +15362,7 @@ impl eframe::App for CreaBimApp {
             condens_window,
             floor_heat_window,
             ufh_edge_window,
+            riser_window,
             radiators_window,
             exp_vessel_window,
             statics_window,
