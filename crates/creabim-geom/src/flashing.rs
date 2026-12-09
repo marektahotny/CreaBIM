@@ -60,7 +60,8 @@ pub fn mesh(model: &Model, id: ElementId, f: &Flashing) -> TriMesh {
     match &f.item {
         FlashingItem::Gutter(g) => {
             let path = g.axis_3d(model, &outlets(model, id));
-            crate::parts::sweep_mesh(&gutter_profile(g, t), &path, false)
+            // all the way round: one mitred corner where it began
+            crate::parts::sweep_mesh(&gutter_profile(g, t), &path, g.is_closed())
         }
         FlashingItem::Downpipe(d) => {
             let path = creabim_core::flashing::downpipe_path(model, d);
@@ -301,8 +302,13 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
                     });
                 }
             }
-            // the ends closed
-            for (a, b) in [(back.first(), front.first()), (back.last(), front.last())] {
+            // the ends closed (one that runs all the way round has none)
+            let ends = if g.is_closed() {
+                vec![]
+            } else {
+                vec![(back.first(), front.first()), (back.last(), front.last())]
+            };
+            for (a, b) in ends {
                 if let (Some(a), Some(b)) = (a, b) {
                     out.push(PlanItem::Line {
                         id: e.id,
@@ -458,17 +464,40 @@ pub fn roof_plan_marks(model: &Model, scale: f64) -> Vec<PlanItem> {
                 // fall arrows: from each high point a short arrow towards
                 // the outlet
                 let outs = outlets(model, e.id);
+                let total = g.length();
                 for h in g.high_points(&outs) {
-                    // towards the outlet on each side of it
-                    let left = outs.iter().rev().find(|o| **o < h - 1e-6).copied();
-                    let right = outs.iter().find(|o| **o > h + 1e-6).copied();
-                    for to in [left, right].into_iter().flatten() {
-                        let dir = (to - h).signum();
-                        let len = (12.0 * k).min((to - h).abs() * 0.8);
+                    // towards the outlet on each side of it: round a
+                    // closed gutter, a high point falls both ways
+                    let sides: Vec<(f64, f64)> = if g.is_closed() && total > 1e-9 {
+                        let run = outs
+                            .iter()
+                            .map(|o| {
+                                let d = (o - h).rem_euclid(total);
+                                d.min(total - d)
+                            })
+                            .fold(f64::INFINITY, f64::min);
+                        vec![(-1.0, run), (1.0, run)]
+                    } else {
+                        let left = outs.iter().rev().find(|o| **o < h - 1e-6).copied();
+                        let right = outs.iter().find(|o| **o > h + 1e-6).copied();
+                        [left, right]
+                            .into_iter()
+                            .flatten()
+                            .map(|to| ((to - h).signum(), (to - h).abs()))
+                            .collect()
+                    };
+                    for (dir, run) in sides {
+                        let len = (12.0 * k).min(run * 0.8);
                         if len < 1.0 * k {
                             continue;
                         }
-                        let (a, b) = (g.axis_at(&axis, h), g.axis_at(&axis, h + dir * len));
+                        let to = h + dir * len;
+                        let to = if g.is_closed() {
+                            to.rem_euclid(total)
+                        } else {
+                            to
+                        };
+                        let (a, b) = (g.axis_at(&axis, h), g.axis_at(&axis, to));
                         arrow(&mut out, e.id, a, b, k);
                     }
                 }

@@ -257,6 +257,12 @@ impl Document {
         if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
             tx.ops.extend(extra.ops);
         }
+        // trusses stop short of a soffit at their ends (and run back out
+        // to the eave where it went)
+        let extra = crate::soffit::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
         // held dimensions move the other end of what moved (the padlock)
         for round in crate::holds::settle(&self.model, tx) {
             if round.apply(&mut self.model).is_ok() {

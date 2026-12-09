@@ -173,6 +173,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Footing => "footing",
         Tool::Gutter => "gutter",
         Tool::Downpipe => "downpipe",
+        Tool::Soffit => "soffit",
         Tool::Capping => "capping",
         Tool::ChimneyFlashing => "chimney-flashing",
         Tool::RoofOutlet => "roof-outlet",

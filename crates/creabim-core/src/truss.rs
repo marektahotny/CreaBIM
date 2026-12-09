@@ -538,14 +538,22 @@ pub fn geometry(model: &Model, e: &Element) -> Option<Geometry> {
             ));
         }
     }
-    // the top chords between the heels
-    let mut pts: Vec<DVec2> = vec![DVec2::new(h0, y_at(&axis, h0).unwrap_or(bottom))];
+    // the top chords between the heels; where the bottom chord runs on
+    // under the roof past a heel, the top chord runs on with it, lying on
+    // it, to its end (the makers' heel, George 2026-12-09: "plynulo
+    // napojiť"): cut there plumb and along the bottom chord's top
+    let run_on = |h: f64, edge: f64| {
+        (h - edge).abs() > 0.01 && y_at(&top, edge).is_some_and(|z| z > chord_top + 0.005)
+    };
+    let t0 = if run_on(h0, 0.0) { 0.0 } else { h0 };
+    let t1 = if run_on(h1, len) { len } else { h1 };
+    let mut pts: Vec<DVec2> = vec![DVec2::new(t0, y_at(&axis, t0).unwrap_or(bottom))];
     pts.extend(
         axis.iter()
             .copied()
-            .filter(|p| p.x > h0 + 1e-6 && p.x < h1 - 1e-6),
+            .filter(|p| p.x > t0 + 1e-6 && p.x < t1 - 1e-6),
     );
-    pts.push(DVec2::new(h1, y_at(&axis, h1).unwrap_or(bottom)));
+    pts.push(DVec2::new(t1, y_at(&axis, t1).unwrap_or(bottom)));
     for w in pts.windows(2) {
         g.members.push(Member {
             a: w[0],

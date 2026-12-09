@@ -85,6 +85,7 @@ pub mod skbase;
 pub mod skeleton;
 pub mod sketch;
 pub mod slab;
+pub mod soffit;
 pub mod split;
 pub mod staircheck;
 pub mod stairshape;

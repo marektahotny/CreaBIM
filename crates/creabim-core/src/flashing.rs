@@ -458,6 +458,30 @@ impl Gutter {
         *self.stations().last().unwrap_or(&0.0)
     }
 
+    /// Whether it runs all the way round: its trace ends where it
+    /// started (the Gutter tool's first point clicked again). Its ends
+    /// are then one mitred corner and its runs go on past the seam.
+    pub fn is_closed(&self) -> bool {
+        self.trace.len() >= 4
+            && self.trace[0].distance(self.trace[self.trace.len() - 1]) < CLOSE_REACH
+    }
+
+    /// The trace moved out by `by`, mitred at the corners (round the
+    /// seam too when it is closed).
+    fn offset(&self, model: &Model, by: f64) -> Vec<DVec2> {
+        let n = self.outward(model);
+        let mut line = offset_line(&self.trace, &n, by);
+        if self.is_closed() && n.len() >= 2 {
+            let (a, b) = (n[n.len() - 1], n[0]);
+            let m = (a + b).normalize_or(b);
+            let at = self.trace[0] + m / m.dot(b).max(0.3) * by;
+            let k = line.len();
+            line[0] = at;
+            line[k - 1] = at;
+        }
+        line
+    }
+
     /// The width across, m.
     pub fn width(&self) -> f64 {
         self.size_mm / 1000.0
@@ -500,16 +524,14 @@ impl Gutter {
     /// The line its axis runs along in plan: the trace moved out by the
     /// plan offset and half the width, mitred at the corners.
     pub fn axis_plan(&self, model: &Model) -> Vec<DVec2> {
-        let by = self.plan_offset + self.width() / 2.0;
-        offset_line(&self.trace, &self.outward(model), by)
+        self.offset(model, self.plan_offset + self.width() / 2.0)
     }
 
     /// The outline of the gutter in plan: its back and front edges.
     pub fn edges_plan(&self, model: &Model) -> (Vec<DVec2>, Vec<DVec2>) {
-        let n = self.outward(model);
         (
-            offset_line(&self.trace, &n, self.plan_offset),
-            offset_line(&self.trace, &n, self.plan_offset + self.width()),
+            self.offset(model, self.plan_offset),
+            self.offset(model, self.plan_offset + self.width()),
         )
     }
 
@@ -538,6 +560,13 @@ impl Gutter {
         if outlets.is_empty() {
             return vec![];
         }
+        // all the way round: midway between neighbours, past the seam too
+        if self.is_closed() && len > 1e-9 {
+            let o = sorted(outlets);
+            return (0..o.len())
+                .map(|i| (o[i] + cyclic_gap(&o, i, len) / 2.0).rem_euclid(len))
+                .collect();
+        }
         let mut out = vec![];
         if outlets[0] > 1e-6 {
             out.push(0.0);
@@ -555,6 +584,19 @@ impl Gutter {
     /// edge is at station `s`, m, as it falls to the nearest outlet.
     pub fn drop_at(&self, outlets: &[f64], s: f64) -> f64 {
         let len = self.length();
+        if self.is_closed() && len > 1e-9 && !outlets.is_empty() {
+            let o = sorted(outlets);
+            let s = s.rem_euclid(len);
+            // the outlet before s round the loop, and the gap to the next
+            let i = o
+                .iter()
+                .rposition(|x| *x <= s + 1e-9)
+                .unwrap_or(o.len() - 1);
+            let gap = cyclic_gap(&o, i, len);
+            let from = (s - o[i]).rem_euclid(len).min(gap);
+            let to_outlet = from.min(gap - from).max(0.0);
+            return self.fall / 1000.0 * (gap / 2.0 - to_outlet).max(0.0);
+        }
         let Some(&near) = outlets
             .iter()
             .min_by(|a, b| (*a - s).abs().total_cmp(&(*b - s).abs()))
@@ -835,42 +877,81 @@ pub fn catchment(model: &Model, id: ElementId) -> Vec<(ElementId, f64)> {
     let len = g.length();
     // the stretch of trace each downpipe takes: to midway between it and
     // its neighbours
-    let bounds: Vec<(f64, f64)> = (0..pipes.len())
-        .map(|i| {
-            let lo = if i == 0 {
-                0.0
+    // (round a closed gutter's seam, in two pieces)
+    let stations: Vec<f64> = pipes.iter().map(|p| p.1).collect();
+    let bounds: Vec<Vec<(f64, f64)>> = g
+        .pipe_runs(&stations)
+        .into_iter()
+        .map(|[(lo, before), (_, after)]| {
+            let hi = lo + before + after;
+            if hi > len + 1e-9 {
+                vec![(lo, len), (0.0, hi - len)]
             } else {
-                (pipes[i - 1].1 + pipes[i].1) / 2.0
-            };
-            let hi = if i + 1 == pipes.len() {
-                len
-            } else {
-                (pipes[i].1 + pipes[i + 1].1) / 2.0
-            };
-            (lo, hi)
+                vec![(lo, hi)]
+            }
         })
         .collect();
     let mut area = vec![0.0; pipes.len()];
+    let segs = g.trace.len().saturating_sub(1);
+    let dir = |k: usize| (g.trace[k + 1] - g.trace[k]).normalize_or_zero();
+    // the trace turns a corner at the start (end) of stretch k: the
+    // stretch before (after) it runs another way; an open gutter's ends
+    // turn none
+    let turns = |k: usize, at_end: bool| {
+        let other = match (at_end, g.is_closed()) {
+            (false, _) if k > 0 => Some(k - 1),
+            (false, true) => Some(segs - 1),
+            (true, _) if k + 1 < segs => Some(k + 1),
+            (true, true) => Some(0),
+            _ => None,
+        };
+        other.is_some_and(|o| dir(o).dot(dir(k)) < 1.0 - 1e-6)
+    };
     for (k, w) in g.trace.windows(2).enumerate() {
-        let d = (w[1] - w[0]).normalize_or_zero();
+        let d = dir(k);
         let n = outward[k];
+        let (s0, s1) = (d.dot(w[0]), d.dot(w[1]));
         for f in &faces {
             // a face sloping down towards this stretch, away from the roof
             let down = -f.g.normalize_or_zero();
             if f.g.length() < 1e-9 || down.dot(n) < 0.99 {
                 continue;
             }
-            // and ending on its line
-            let on_line = f.outline.iter().any(|p| (*p - w[0]).dot(n).abs() < 0.05);
-            if !on_line {
+            // and its eave lying on this stretch
+            let m = f.outline.len();
+            let on_stretch = (0..m).any(|j| {
+                let (p, q) = (f.outline[j], f.outline[(j + 1) % m]);
+                let on = |x: DVec2| (x - w[0]).dot(n).abs() < 0.05;
+                let (a, b) = (d.dot(p).min(d.dot(q)), d.dot(p).max(d.dot(q)));
+                on(p) && on(q) && b.min(s1) - a.max(s0) > 1e-3
+            });
+            if !on_stretch {
                 continue;
             }
-            for (i, (lo, hi)) in bounds.iter().enumerate() {
+            for (i, (lo, hi)) in bounds
+                .iter()
+                .enumerate()
+                .flat_map(|(i, b)| b.iter().map(move |r| (i, r)))
+            {
                 let a = lo.max(st[k]);
                 let b = hi.min(st[k + 1]);
                 if b <= a {
                     continue;
                 }
+                // where the trace turns a corner, what of the face lies
+                // past the stretch's end drains to it too: a slope cut
+                // short by a valley sends its water down the valley to
+                // the corner (George's hip roof with its front bay)
+                let a = if a <= st[k] + 1e-9 && turns(k, false) {
+                    -1e9
+                } else {
+                    a
+                };
+                let b = if b >= st[k + 1] - 1e-9 && turns(k, true) {
+                    1e9
+                } else {
+                    b
+                };
                 // the part of the face whose foot is within a..b
                 let o = d.dot(w[0]) - st[k];
                 let mut part = crate::members::clip_half_plane(&f.outline, -d, -(a + o));
@@ -984,7 +1065,84 @@ impl Gutter {
                 a.dot(b) < 10f64.to_radians().cos()
             })
             .map(|(i, _)| st[i + 1])
+            .chain(self.is_closed().then_some(0.0).filter(|_| {
+                let k = self.trace.len();
+                let a = (self.trace[k - 1] - self.trace[k - 2]).normalize_or_zero();
+                let b = (self.trace[1] - self.trace[0]).normalize_or_zero();
+                a.dot(b) < 10f64.to_radians().cos()
+            }))
             .collect()
+    }
+
+    /// The two runs of each downpipe (`pipes`: their stations, sorted),
+    /// as (start station, length): from the high point before it up to
+    /// it, and from it on to the high point after it. Round a closed
+    /// gutter they go on past the seam.
+    pub fn pipe_runs(&self, pipes: &[f64]) -> Vec<[(f64, f64); 2]> {
+        let len = self.length();
+        let n = pipes.len();
+        let at = |i: usize| pipes[i].clamp(0.0, len);
+        if self.is_closed() && len > 1e-9 {
+            let o: Vec<f64> = (0..n).map(at).collect();
+            return (0..n)
+                .map(|i| {
+                    let before = cyclic_gap(&o, (i + n - 1) % n, len) / 2.0;
+                    let after = cyclic_gap(&o, i, len) / 2.0;
+                    [((o[i] - before).rem_euclid(len), before), (o[i], after)]
+                })
+                .collect();
+        }
+        (0..n)
+            .map(|i| {
+                let lo = if i == 0 {
+                    0.0
+                } else {
+                    (at(i - 1) + at(i)) / 2.0
+                };
+                let hi = if i + 1 == n {
+                    len
+                } else {
+                    (at(i + 1) + at(i)) / 2.0
+                };
+                [(lo, at(i) - lo), (at(i), hi - at(i))]
+            })
+            .collect()
+    }
+
+    /// Whether a station lies inside the run from `a`, `run` m on (round
+    /// the seam of a closed gutter).
+    pub fn within(&self, s: f64, a: f64, run: f64) -> bool {
+        let len = self.length();
+        let d = if self.is_closed() && len > 1e-9 {
+            (s - a).rem_euclid(len)
+        } else {
+            s - a
+        };
+        d > 1e-6 && d < run - 1e-6
+    }
+}
+
+/// How near the last point of a trace must come to its first to close it.
+pub const CLOSE_REACH: f64 = 0.02;
+
+fn sorted(v: &[f64]) -> Vec<f64> {
+    let mut o = v.to_vec();
+    o.sort_by(f64::total_cmp);
+    o
+}
+
+/// From outlet `i` of the sorted `o` round a loop `len` long to the next:
+/// the whole loop with one outlet.
+fn cyclic_gap(o: &[f64], i: usize, len: f64) -> f64 {
+    if o.len() < 2 {
+        return len;
+    }
+    let next = o[(i + 1) % o.len()];
+    let g = (next - o[i]).rem_euclid(len);
+    if i + 1 == o.len() && g < 1e-9 {
+        len
+    } else {
+        g
     }
 }
 
@@ -1013,29 +1171,17 @@ pub fn check_gutter(model: &Model, id: ElementId) -> Vec<RunCheck> {
     };
     let pipes = downpipes_of(model, id);
     let areas = catchment(model, id);
-    let len = g.length();
     let corners = g.corner_stations();
+    let stations: Vec<f64> = pipes.iter().map(|p| p.1).collect();
     let mut out = vec![];
-    for (i, (pipe, at)) in pipes.iter().enumerate() {
-        let at = at.clamp(0.0, len);
-        let lo = if i == 0 {
-            0.0
-        } else {
-            (pipes[i - 1].1.clamp(0.0, len) + at) / 2.0
-        };
-        let hi = if i + 1 == pipes.len() {
-            len
-        } else {
-            (pipes[i + 1].1.clamp(0.0, len) + at) / 2.0
-        };
+    for ((pipe, _), runs) in pipes.iter().zip(g.pipe_runs(&stations)) {
         let area = areas.iter().find(|a| a.0 == *pipe).map_or(0.0, |a| a.1);
-        let total = (hi - lo).max(1e-9);
-        for (a, b) in [(lo, at), (at, hi)] {
-            let run = b - a;
+        let total = (runs[0].1 + runs[1].1).max(1e-9);
+        for (a, run) in runs {
             if run < 1e-3 {
                 continue;
             }
-            let corner = corners.iter().any(|c| *c > a + 1e-6 && *c < b - 1e-6);
+            let corner = corners.iter().any(|c| g.within(*c, a, run));
             out.push(RunCheck {
                 pipe: *pipe,
                 length: run,
@@ -1443,6 +1589,104 @@ mod tests {
             .apply(&mut m)
             .unwrap();
         (m, lid, rid)
+    }
+
+    /// A hip roof with a bay in front (George's RD Baláž, 2026-12-09):
+    /// a gutter traced all the way round hangs at the eaves, not at
+    /// ±0,000, and closes in one mitred corner where it began.
+    #[test]
+    fn a_gutter_round_a_hip_roof_with_a_bay_hangs_at_the_eaves_and_closes() {
+        let mut m = Model::new();
+        let level = Element::new(
+            "L0",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut r = crate::Roof::new(
+            lid,
+            vec![
+                DVec2::new(0.0, 0.0),
+                DVec2::new(5.0, 0.0),
+                DVec2::new(5.0, -1.5),
+                DVec2::new(9.0, -1.5),
+                DVec2::new(9.0, 0.0),
+                DVec2::new(14.0, 0.0),
+                DVec2::new(14.0, 12.0),
+                DVec2::new(0.0, 12.0),
+            ],
+            crate::members::RoofShape::Hip,
+        );
+        r.overhang = 0.5;
+        r.pitch = 25.0;
+        let eaves = r.eave_outline();
+        let roof = Element::new("Roof", ElementKind::Roof(r.clone()));
+        let rid = roof.id;
+        // every eave point level with the others
+        let low: Vec<f64> = eaves.iter().map(|p| r.underside_at(*p)).collect();
+        assert!(low.iter().all(|z| (z - low[0]).abs() < 1e-6), "{low:?}");
+        let mut trace = eaves.clone();
+        trace.push(eaves[0]);
+        let g = Flashing::gutter(lid, Some(rid), trace);
+        let gid = Element::new("Žľab", ElementKind::Flashing(g));
+        let id = gid.id;
+        let mut tx = Transaction::new("t").insert(level).insert(roof).insert(gid);
+        let len = match &tx_gutter(&tx, id).item {
+            FlashingItem::Gutter(g) => g.length(),
+            _ => unreachable!(),
+        };
+        for at in [len * 0.1, len * 0.6] {
+            tx = tx.insert(Element::new(
+                "Zvod",
+                ElementKind::Flashing(Flashing::downpipe(lid, id, at)),
+            ));
+        }
+        tx.apply(&mut m).unwrap();
+        let g = gutter_of(&m, id).unwrap();
+        assert!(g.is_closed());
+        let eave_top = r.base(&m) + low[0] + r.vertical_thickness();
+        assert!((g.top(&m) - eave_top).abs() < 1e-9);
+        // the overhang's 0,5 m below the wall plate, not the bay's slope
+        // carried on to the far corners (some 5 m down)
+        assert!(
+            (low[0] + 0.5 * 25f64.to_radians().tan()).abs() < 1e-9,
+            "{low:?}"
+        );
+        // the axis closes on itself, mitred
+        let axis = g.axis_plan(&m);
+        assert!(axis[0].distance(axis[axis.len() - 1]) < 1e-9);
+        assert!(axis[0].x < eaves[0].x - 1e-3 || axis[0].y > eaves[0].y + 1e-3);
+        // the seam is not a high point of its own: one high point a run,
+        // the same height either side of the seam, each run falling to
+        // its downpipe from midway round the loop
+        let outs = outlets(&m, id);
+        let highs = g.high_points(&outs);
+        assert_eq!(highs.len(), 2);
+        assert!((g.drop_at(&outs, 0.0) - g.drop_at(&outs, len)).abs() < 1e-9);
+        let half_gap = (len - (outs[1] - outs[0])) / 2.0;
+        assert!((g.drop_at(&outs, outs[0]) - g.fall / 1000.0 * half_gap).abs() < 1e-9);
+        // the whole roof drains, shared between the two
+        let area: f64 = catchment(&m, id).iter().map(|a| a.1).sum();
+        assert!(
+            (area - r.plan_area()).abs() < 0.05 * r.plan_area(),
+            "{area}"
+        );
+        // every run checked, the four of them as long as the loop
+        let runs = check_gutter(&m, id);
+        assert_eq!(runs.len(), 4);
+        let total: f64 = runs.iter().map(|r| r.length).sum();
+        assert!((total - len).abs() < 1e-9);
+    }
+
+    fn tx_gutter(tx: &Transaction, id: ElementId) -> Flashing {
+        let mut m = Model::new();
+        tx.clone().apply(&mut m).ok();
+        match &m.get(id).unwrap().kind {
+            ElementKind::Flashing(f) => f.clone(),
+            _ => unreachable!(),
+        }
     }
 
     #[test]

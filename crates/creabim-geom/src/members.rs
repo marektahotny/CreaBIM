@@ -261,8 +261,27 @@ fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64
             }
             undersides.push((s[0] + down, d, s[0].x.min(s[1].x), s[0].x.max(s[1].x)));
         }
+        // run on to the bottom chord's end: cut plumb over it (the band
+        // drawn on past it first, so the cut is whole)
+        let (lo, hi) = (bottom.a.x.min(bottom.b.x), bottom.a.x.max(bottom.b.x));
+        let mut pts = pts.clone();
+        let mut plumb: Vec<(f64, f64)> = vec![];
+        for first in [true, false] {
+            let k = if first { 0 } else { pts.len() - 1 };
+            let j = if first { 1 } else { pts.len() - 2 };
+            let x = pts[k].x;
+            if (x - lo).abs() < ON || (x - hi).abs() < ON {
+                let d = (pts[k] - pts[j]).normalize_or_zero();
+                pts[k] += d * *h * 2.0;
+                plumb.push((x, if (x - lo).abs() < ON { 1.0 } else { -1.0 }));
+            }
+        }
         // resting on the bottom chord where it runs into it at the heels
-        let band = mitred_band(pts, *h);
+        let mut band = mitred_band(&pts, *h);
+        for (x, inward) in plumb {
+            let p = DVec2::new(x, 0.0);
+            band = clip_half(&band, p, DVec2::Y, p + DVec2::X * inward);
+        }
         let peak = pts
             .iter()
             .copied()
@@ -482,6 +501,7 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
             crate::flashing::mesh(model, e.id, f),
             crate::flashing::COLOUR,
         ),
+        ElementKind::Soffit(s) => (crate::soffit::mesh(model, s), crate::soffit::COLOUR),
         _ => return None,
     })
 }

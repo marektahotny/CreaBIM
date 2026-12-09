@@ -165,7 +165,7 @@ impl AssemblyUse {
             ElementKind::Wall(_) => Some(AssemblyUse::Wall),
             ElementKind::Slab(_) => Some(AssemblyUse::Floor),
             ElementKind::Roof(_) => Some(AssemblyUse::Roof),
-            ElementKind::Ceiling(_) => Some(AssemblyUse::Ceiling),
+            ElementKind::Ceiling(_) | ElementKind::Soffit(_) => Some(AssemblyUse::Ceiling),
             _ => None,
         }
     }
@@ -578,6 +578,7 @@ pub fn assembly_slot(e: &Element) -> Option<Option<ElementId>> {
         ElementKind::Slab(s) => Some(s.assembly),
         ElementKind::Roof(r) => Some(r.assembly),
         ElementKind::Ceiling(c) => Some(c.assembly),
+        ElementKind::Soffit(s) => Some(s.assembly),
         _ => None,
     }
 }
@@ -603,6 +604,7 @@ fn set_thickness(e: &mut Element, t: f64) {
         ElementKind::Slab(s) => s.set_thickness(t, false),
         ElementKind::Roof(r) => r.thickness = t,
         ElementKind::Ceiling(c) => c.thickness = t,
+        ElementKind::Soffit(s) => s.thickness = t,
         _ => {}
     }
 }
@@ -613,6 +615,7 @@ fn thickness(e: &Element) -> Option<f64> {
         ElementKind::Slab(s) => Some(s.thickness),
         ElementKind::Roof(r) => Some(r.thickness),
         ElementKind::Ceiling(c) => Some(c.thickness),
+        ElementKind::Soffit(s) => Some(s.thickness),
         _ => None,
     }
 }
@@ -625,6 +628,7 @@ pub fn set_assembly(model: &Model, e: &mut Element, assembly: Option<ElementId>)
         ElementKind::Slab(s) => s.assembly = assembly,
         ElementKind::Roof(r) => r.assembly = assembly,
         ElementKind::Ceiling(c) => c.assembly = assembly,
+        ElementKind::Soffit(s) => s.assembly = assembly,
         _ => return false,
     }
     let layers = assembly_of(model, e).map(|(_, a)| {

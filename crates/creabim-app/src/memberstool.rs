@@ -616,6 +616,7 @@ pub fn click(
         Tool::Footing => place_footing(doc, level, p, state, selection),
         Tool::Gutter => crate::flashingui::gutter_click(doc, level, p, state, selection),
         Tool::Downpipe => crate::flashingui::downpipe_click(doc, p, state, selection),
+        Tool::Soffit => crate::soffitui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
         }
@@ -3319,6 +3320,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         | Tool::Capping
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::flashingui::tool_options(&m.flashing, state.tool),
+        Tool::Soffit => crate::soffitui::tool_options(&m.flashing),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
             json!({

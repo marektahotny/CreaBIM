@@ -607,6 +607,19 @@ impl Default for Battens {
 pub const LATH_MIN: [f64; 2] = [0.05, 0.024];
 pub const COUNTER_LATH_MIN_H: f64 = 0.04;
 
+/// How far `p` is from the closed outline `o`'s edges.
+fn distance_to_outline(o: &[DVec2], p: DVec2) -> f64 {
+    let n = o.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (o[i], o[(i + 1) % n]);
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            p.distance(a + ab * t)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// One flat piece of a roof's underside: its outline in plan and the plane
 /// `z = c + g · p` (relative to the roof's base).
 #[derive(Clone, Debug, PartialEq)]
@@ -961,14 +974,33 @@ impl Roof {
         out
     }
 
-    /// Height of the underside above the base at `p` (inside the eaves).
+    /// Height of the underside above the base at `p` (inside the eaves):
+    /// the plane of the face `p` lies in, the lowest where faces meet;
+    /// outside the eaves, the nearest face's plane carried on.
+    ///
+    /// Not the lowest of all the planes: that holds for a convex roof
+    /// only. An L or a T is laid out as the straight skeleton, and a
+    /// wing's plane carried on past its own eaves dives far below the
+    /// main roof's (George 2026-12-09: a gutter round a hip roof with a
+    /// front bay hung at ±0,000, not at the eaves).
     pub fn underside_at(&self, p: DVec2) -> f64 {
         let faces = self.faces();
-        faces
-            .iter()
-            .map(|f| f.z(p))
-            .fold(f64::INFINITY, f64::min)
-            .min(if faces.is_empty() { 0.0 } else { f64::INFINITY })
+        if faces.is_empty() {
+            return 0.0;
+        }
+        let mut best = (f64::INFINITY, f64::INFINITY);
+        for f in &faces {
+            let d = if crate::polygon::contains(&f.outline, p) {
+                0.0
+            } else {
+                distance_to_outline(&f.outline, p)
+            };
+            let z = f.z(p);
+            if d < best.0 - 1e-6 || (d <= best.0 + 1e-6 && z < best.1) {
+                best = (d.min(best.0), z);
+            }
+        }
+        best.1
     }
 
     /// Height of the top of the roof above its base.
@@ -2443,6 +2475,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Site(s) => s.level,
         ElementKind::Pipe(p) => p.level,
         ElementKind::Flashing(f) => f.level,
+        ElementKind::Soffit(s) => s.level,
         _ => return None,
     })
 }
@@ -2460,6 +2493,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Site(s) => &mut s.level,
         ElementKind::Pipe(p) => &mut p.level,
         ElementKind::Flashing(f) => &mut f.level,
+        ElementKind::Soffit(s) => &mut s.level,
         _ => return None,
     })
 }

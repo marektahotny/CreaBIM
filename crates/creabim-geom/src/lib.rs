@@ -88,6 +88,7 @@ pub mod sitefoot;
 pub mod siteobjects;
 pub mod sitetables;
 pub mod slice;
+pub mod soffit;
 pub mod stairmarks;
 pub mod stairsteps;
 pub mod statics;

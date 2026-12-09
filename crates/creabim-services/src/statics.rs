@@ -3931,6 +3931,108 @@ mod tests {
         assert!(g.height > 2.0 && g.height < 3.0, "{}", g.height);
     }
 
+    /// The V05 house with its roof lowered by `by`, trusses laid out.
+    fn v05_lowered(by: f64) -> Model {
+        let mut m = v05_house(false);
+        let roof = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Roof(_)))
+            .unwrap()
+            .clone();
+        let mut low = roof.clone();
+        if let ElementKind::Roof(r) = &mut low.kind {
+            r.base_offset -= by;
+        }
+        creabim_core::Transaction::new("low")
+            .replace(roof, low)
+            .apply(&mut m)
+            .unwrap();
+        with_trusses(m)
+    }
+
+    /// Where the bottom chord runs on under the roof past the heel, the
+    /// top chord runs on with it, lying on it, to its end (George
+    /// 2026-12-09 "plynulo napojiť"), not stopping where it meets it.
+    #[test]
+    fn a_top_chord_runs_on_to_the_bottom_chords_end() {
+        let m = v05_lowered(0.15);
+        let e = m.iter().find(|e| truss::is_truss(e)).unwrap();
+        let g = truss::geometry(&m, e).unwrap();
+        let tops: Vec<_> = g.members.iter().filter(|mb| mb.chord).skip(1).collect();
+        let lo = tops
+            .iter()
+            .map(|mb| mb.a.x.min(mb.b.x))
+            .fold(f64::MAX, f64::min);
+        let hi = tops.iter().map(|mb| mb.a.x.max(mb.b.x)).fold(0.0, f64::max);
+        assert!(lo.abs() < 1e-9 && (hi - g.length).abs() < 1e-9, "{lo} {hi}");
+        // its top meets the roof's underside there, over the bottom chord
+        let first = tops.iter().find(|mb| mb.a.x.abs() < 1e-9).unwrap();
+        assert!(first.a.y + 0.06 > 2.92 + 0.005, "{first:?}");
+        assert!(g.warnings.is_empty(), "{:?}", g.warnings);
+    }
+
+    /// A soffit along the eaves (George 2026-12-09, S3): the trusses end
+    /// its thickness short of the eave, and run back out when it goes.
+    #[test]
+    fn a_soffit_shortens_the_trusses_by_its_thickness() {
+        use creabim_core::soffit::{s3_assembly, Soffit};
+        use creabim_core::{Document, Element, Transaction};
+        let m = v05_lowered(0.15);
+        let ends = |m: &Model| -> Vec<(DVec2, DVec2)> {
+            m.iter()
+                .filter(|e| truss::is_truss(e))
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Beam(b) => Some((b.start, b.end)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let before = ends(&m);
+        let (rid, r, l) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Roof(r) => Some((e.id, r.clone(), r.level)),
+                _ => None,
+            })
+            .unwrap();
+        let mut doc = Document::from_model(m);
+        let mut o = r.eave_outline();
+        o.push(o[0]);
+        let mut s = Soffit::new(l, rid, o);
+        let (asm, new) = s3_assembly(doc.model(), [25.0, 30.0, 5.0]);
+        assert_eq!(new.len(), 4, "three materials and the assembly");
+        s.assembly = Some(asm);
+        let e = Element::new("Podhľad", ElementKind::Soffit(s.clone()));
+        let sid = e.id;
+        let mut tx = Transaction::new("soffit");
+        for n in new {
+            tx = tx.insert(n);
+        }
+        doc.commit(tx.insert(e)).unwrap();
+        assert!((s.total(doc.model()) - 0.06).abs() < 1e-9);
+        for ((a0, b0), (a1, b1)) in before.iter().zip(ends(doc.model())) {
+            assert!((a0.distance(a1) - 0.06).abs() < 1e-6, "{a0} {a1}");
+            assert!((b0.distance(b1) - 0.06).abs() < 1e-6, "{b0} {b1}");
+        }
+        // it hangs under the bottom chords, its depth to the walls' face
+        let p = s.place(doc.model()).unwrap();
+        assert!((p.bottom - 2.8).abs() < 1e-9, "{p:?}");
+        let size = creabim_core::soffit::takeoff(doc.model(), &s);
+        assert!(
+            size.length > 2.0 * (12.0 + 8.5) && size.area > 0.0,
+            "{size:?}"
+        );
+        // the same build-up again is the same assembly
+        let (again, new) = s3_assembly(doc.model(), [25.0, 30.0, 5.0]);
+        assert_eq!(again, asm);
+        assert!(new.is_empty());
+        let tx = Transaction::new("rm").remove_cascade(doc.model(), sid);
+        doc.commit(tx).unwrap();
+        for ((a0, b0), (a1, b1)) in before.iter().zip(ends(doc.model())) {
+            assert!(a0.distance(a1) < 1e-6 && b0.distance(b1) < 1e-6);
+        }
+    }
+
     /// A roof too low for the trusses' bottom chords out to its edge is
     /// raised just enough when they are laid out (George 2026-12-07), and
     /// their top chords then stay under it.
