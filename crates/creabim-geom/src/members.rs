@@ -111,21 +111,18 @@ pub fn side_profile_mesh(p: &creabim_core::framing::SideProfile) -> TriMesh {
 }
 
 /// A roof truss's members as laid out by [`creabim_core::truss::geometry`]:
-/// each a board of its section in the truss's plane.
+/// each a board of its section in the truss's plane, cut to fit as a
+/// maker cuts them (George 2026-12-09, Rez G: the webs stood square-cut
+/// half into the chords and half short of them, and the chords' edges
+/// broke where they crossed): the top chord one piece mitred at its
+/// bends and resting on the bottom chord at the heels, each web cut
+/// along the chord it meets and along the web it meets at a node, so no
+/// two members overlap and each keeps its outline.
 pub fn truss_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
     let g = creabim_core::truss::geometry(model, e)?;
     let mut m = TriMesh::default();
-    for mb in &g.members {
-        let d = mb.b - mb.a;
-        if d.length() < 1e-6 {
-            continue;
-        }
-        let n = d.normalize().perp() * (mb.height / 2.0);
-        let mut poly = vec![mb.a - n, mb.b - n, mb.b + n, mb.a + n];
-        if creabim_core::polygon::signed_area2(&poly) < 0.0 {
-            poly.reverse();
-        }
-        m.append(&slab_mesh(&poly, mb.width / 2.0, mb.width));
+    for (poly, width) in truss_pieces(&g.members) {
+        m.append(&slab_mesh(&poly, width / 2.0, width));
     }
     // x along the truss, y up, z across
     let ex = g.dir.extend(0.0);
@@ -143,6 +140,211 @@ pub fn truss_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
         *nn = turn(*nn).as_vec3().to_array();
     }
     (!m.is_empty()).then_some(m)
+}
+
+/// The board a member is, round its axis `a`–`b`, `h` high, run on
+/// `ea` past `a` and `eb` past `b`.
+fn board(a: DVec2, b: DVec2, h: f64, ea: f64, eb: f64) -> Vec<DVec2> {
+    let d = (b - a).normalize_or_zero();
+    let n = d.perp() * (h / 2.0);
+    let (a, b) = (a - d * ea, b + d * eb);
+    vec![a - n, b - n, b + n, a + n]
+}
+
+/// What of `poly` lies on the side of the line through `p` along `d`
+/// that `keep` is on.
+fn clip_half(poly: &[DVec2], p: DVec2, d: DVec2, keep: DVec2) -> Vec<DVec2> {
+    let side = (keep - p).perp_dot(d).signum();
+    if side == 0.0 {
+        return poly.to_vec();
+    }
+    let f = |q: DVec2| (q - p).perp_dot(d) * side;
+    let mut out = Vec::new();
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (fa, fb) = (f(a), f(b));
+        if fa >= 0.0 {
+            out.push(a);
+        }
+        if (fa >= 0.0) != (fb >= 0.0) {
+            out.push(a + (b - a) * (fa / (fa - fb)));
+        }
+    }
+    out
+}
+
+/// The outline of a band `h` wide along the polyline `pts`, mitred at
+/// its bends, square at its ends.
+fn mitred_band(pts: &[DVec2], h: f64) -> Vec<DVec2> {
+    let n = pts.len();
+    let normal = |i: usize| (pts[i + 1] - pts[i]).normalize_or_zero().perp();
+    let side = |s: f64| -> Vec<DVec2> {
+        (0..n)
+            .map(|i| {
+                let off = if i == 0 {
+                    normal(0)
+                } else if i == n - 1 {
+                    normal(n - 2)
+                } else {
+                    let (n1, n2) = (normal(i - 1), normal(i));
+                    let k = 1.0 + n1.dot(n2);
+                    if k > 1e-3 {
+                        (n1 + n2) / k
+                    } else {
+                        n1
+                    }
+                };
+                pts[i] + off * (s * h / 2.0)
+            })
+            .collect()
+    };
+    let mut out = side(1.0);
+    out.extend(side(-1.0).into_iter().rev());
+    out
+}
+
+/// A truss's members as outlines in its plane (x along it, y up), with
+/// each one's width across: cut to fit, none overlapping another.
+fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64)> {
+    const ON: f64 = 1e-6;
+    let ccw = |mut p: Vec<DVec2>| {
+        if creabim_core::polygon::signed_area2(&p) < 0.0 {
+            p.reverse();
+        }
+        p
+    };
+    let ok = |p: &[DVec2]| p.len() >= 3 && creabim_core::polygon::signed_area2(p).abs() > 1e-9;
+    let mut out = vec![];
+    let real: Vec<&creabim_core::truss::Member> =
+        members.iter().filter(|mb| mb.length() > 1e-6).collect();
+    // the bottom chord: the first chord, straight from end to end
+    let Some(bottom) = real.iter().find(|mb| mb.chord).copied() else {
+        return real
+            .iter()
+            .map(|mb| (ccw(board(mb.a, mb.b, mb.height, 0.0, 0.0)), mb.width))
+            .collect();
+    };
+    let chord_top = bottom.a.y.max(bottom.b.y) + bottom.height / 2.0;
+    let above =
+        |poly: &[DVec2], keep: DVec2| clip_half(poly, DVec2::new(0.0, chord_top), DVec2::X, keep);
+    out.push((
+        ccw(board(bottom.a, bottom.b, bottom.height, 0.0, 0.0)),
+        bottom.width,
+    ));
+    // the top chord: its pieces end to end, one band
+    let tops: Vec<&creabim_core::truss::Member> = real
+        .iter()
+        .filter(|mb| mb.chord && !std::ptr::eq(**mb, bottom))
+        .copied()
+        .collect();
+    let mut runs: Vec<(Vec<DVec2>, f64, f64)> = vec![];
+    for mb in &tops {
+        match runs.last_mut() {
+            Some((pts, h, w))
+                if pts.last().is_some_and(|p| p.distance(mb.a) < ON)
+                    && (*h - mb.height).abs() < ON
+                    && (*w - mb.width).abs() < ON =>
+            {
+                pts.push(mb.b)
+            }
+            _ => runs.push((vec![mb.a, mb.b], mb.height, mb.width)),
+        }
+    }
+    // the lines of the top chord's underside, each over its stretch
+    let mut undersides: Vec<(DVec2, DVec2, f64, f64)> = vec![];
+    for (pts, h, w) in &runs {
+        for s in pts.windows(2) {
+            let d = (s[1] - s[0]).normalize_or_zero();
+            let mut down = d.perp() * (h / 2.0);
+            if down.y > 0.0 {
+                down = -down;
+            }
+            undersides.push((s[0] + down, d, s[0].x.min(s[1].x), s[0].x.max(s[1].x)));
+        }
+        // resting on the bottom chord where it runs into it at the heels
+        let band = mitred_band(pts, *h);
+        let peak = pts
+            .iter()
+            .copied()
+            .fold(pts[0], |a, b| if b.y > a.y { b } else { a });
+        let band = if peak.y > chord_top {
+            above(&band, peak)
+        } else {
+            band
+        };
+        if ok(&band) {
+            out.push((ccw(band), *w));
+        }
+    }
+    // the webs: run on into the chords, cut along their faces, and along
+    // the halfway line between two webs meeting at a node
+    let webs: Vec<&creabim_core::truss::Member> =
+        real.iter().filter(|mb| !mb.chord).copied().collect();
+    let far = webs.iter().map(|w| w.height).fold(0.0, f64::max) * 10.0 + 0.5;
+    for (i, w) in webs.iter().enumerate() {
+        let mid = (w.a + w.b) / 2.0;
+        let on_bottom = |p: DVec2| (p.y - chord_top).abs() < 1e-4;
+        let over = |p: DVec2| {
+            undersides
+                .iter()
+                .filter(|u| p.x >= u.2 - w.height && p.x <= u.3 + w.height)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let reach = |p: DVec2| {
+            if on_bottom(p) || !over(p).is_empty() {
+                far
+            } else {
+                0.0
+            }
+        };
+        let mut poly = board(w.a, w.b, w.height, reach(w.a), reach(w.b));
+        if on_bottom(w.a) || on_bottom(w.b) {
+            poly = above(&poly, mid);
+        }
+        for end in [w.a, w.b] {
+            if on_bottom(end) {
+                continue;
+            }
+            for (p, d, _, _) in over(end) {
+                // only a line the web's middle is under
+                let mut up = d.perp();
+                if up.y < 0.0 {
+                    up = -up;
+                }
+                if (mid - p).dot(up) < 0.0 {
+                    poly = clip_half(&poly, p, d, mid);
+                }
+            }
+        }
+        for (j, o) in webs.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            for (node, own) in [(w.a, w.b), (w.b, w.a)] {
+                let other = if o.a.distance(node) < ON {
+                    o.b
+                } else if o.b.distance(node) < ON {
+                    o.a
+                } else {
+                    continue;
+                };
+                let (u1, u2) = (
+                    (own - node).normalize_or_zero(),
+                    (other - node).normalize_or_zero(),
+                );
+                let half = (u1 + u2).normalize_or_zero();
+                if half.length() < 0.5 || u1.dot(u2) > 0.999 {
+                    continue;
+                }
+                poly = clip_half(&poly, node, half, mid);
+            }
+        }
+        if ok(&poly) {
+            out.push((ccw(poly), w.width));
+        }
+    }
+    out
 }
 
 /// A bolt through collar ties and a rafter: the rod, and a washer and a
@@ -1471,6 +1673,54 @@ pub fn stair_lines(s: &Stair, rise: f64, line: &mut dyn FnMut(Pen, DVec2, DVec2,
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_trusss_members_butt_one_another_and_never_overlap() {
+        use creabim_core::truss::Member;
+        let m = |a: (f64, f64), b: (f64, f64), h: f64, chord: bool| Member {
+            a: DVec2::new(a.0, a.1),
+            b: DVec2::new(b.0, b.1),
+            width: 0.045,
+            height: h,
+            chord,
+        };
+        // a W truss 8 m long, 30°: bottom chord 45/120 on 2,86, top
+        // chords 45/120, webs 45/75 from the chord's top face to the top
+        // chord's underside (as truss::geometry lays them)
+        let top = 2.92;
+        let t = 30f64.to_radians().tan();
+        let plumb = 0.06 / 30f64.to_radians().cos();
+        let axis = |x: f64| 3.0 + x.min(8.0 - x) * t;
+        let under = |x: f64| axis(x) - plumb;
+        let members = vec![
+            m((0.0, 2.86), (8.0, 2.86), 0.12, true),
+            m((0.1, axis(0.1)), (4.0, axis(4.0)), 0.12, true),
+            m((4.0, axis(4.0)), (7.9, axis(7.9)), 0.12, true),
+            m((1.0, top), (2.0, under(2.0)), 0.075, false),
+            m((2.0, under(2.0)), (3.0, top), 0.075, false),
+            m((3.0, top), (4.0, under(4.0)), 0.075, false),
+            m((4.0, under(4.0)), (5.0, top), 0.075, false),
+        ];
+        let pieces = truss_pieces(&members);
+        assert_eq!(pieces.len(), 1 + 1 + 4, "{pieces:?}");
+        // each web stands on the bottom chord's top face and no part of
+        // it reaches into a chord
+        for (poly, _) in &pieces[2..] {
+            let low = poly.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+            assert!((low - top).abs() < 1e-9, "{low} {poly:?}");
+            for p in poly {
+                assert!(p.y >= top - 1e-9, "{p} in the bottom chord");
+                assert!(p.y <= under(p.x) + 1e-6, "{p} in the top chord");
+            }
+        }
+        // two webs meeting at a node share the line halfway between them
+        let (a, b) = (&pieces[2].0, &pieces[3].0);
+        let shared = a
+            .iter()
+            .filter(|p| b.iter().any(|q| q.distance(**p) < 1e-9))
+            .count();
+        assert!(shared >= 2, "{a:?} {b:?}");
+    }
 
     #[test]
     fn a_stair_on_stringers_has_boards_and_its_stringers_and_concrete_sits_under_its_finish() {

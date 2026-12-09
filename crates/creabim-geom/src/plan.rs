@@ -3458,6 +3458,103 @@ fn rectangles(poly: &[DVec2]) -> Vec<Vec<DVec2>> {
 /// they are.
 const COVER_MARGIN: f64 = 0.005;
 
+/// An element's seen edges lying wholly under its own cut fill (the
+/// holes a ceiling's wool has round the truss members passing through
+/// it, behind the plane): hidden there by the fill, but drawn over it
+/// where the element is picked or hovered, and in a DXF under its hatch
+/// (George 2026-12-09, Rez G). Left out; a line partly under the fill
+/// stays whole, as the fill covers its part. Not under an outline-only
+/// fill, nor of a door, window or object: a basin cut through shows its
+/// bowl's far rim.
+pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
+    type Fill<'a> = (&'a [DVec2], DVec2, DVec2);
+    let mut fills: std::collections::HashMap<ElementId, Vec<Fill>> = Default::default();
+    for it in items.iter() {
+        if let PlanItem::Fill {
+            id, points, hatch, ..
+        } = it
+        {
+            if points.len() < 3
+                || *hatch == Hatch::Empty
+                || matches!(
+                    model.get(*id).map(|e| &e.kind),
+                    Some(ElementKind::Object(_) | ElementKind::Opening(_)) | None
+                )
+            {
+                continue;
+            }
+            let lo = points.iter().copied().fold(DVec2::MAX, DVec2::min);
+            let hi = points.iter().copied().fold(DVec2::MIN, DVec2::max);
+            fills
+                .entry(*id)
+                .or_default()
+                .push((points.as_slice(), lo, hi));
+        }
+    }
+    if fills.is_empty() {
+        return;
+    }
+    const EPS: f64 = 1e-5;
+    let covered = |own: &[Fill], a: DVec2, b: DVec2| -> bool {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let near: Vec<&Fill> = own
+            .iter()
+            .filter(|(_, flo, fhi)| lo.cmple(*fhi).all() && hi.cmpge(*flo).all())
+            .collect();
+        if near.is_empty() {
+            return false;
+        }
+        let d = b - a;
+        let len = d.length();
+        if len < EPS {
+            return false;
+        }
+        let n = d.perp() / len * EPS;
+        // where the line crosses the fills' edges: each stretch between
+        // two crossings wholly in or out
+        let mut ts = vec![0.0, 1.0];
+        for (poly, _, _) in &near {
+            for i in 0..poly.len() {
+                let (c, e) = (poly[i], poly[(i + 1) % poly.len()]);
+                let f = e - c;
+                let den = d.perp_dot(f);
+                if den.abs() < 1e-12 {
+                    continue;
+                }
+                let t = (c - a).perp_dot(f) / den;
+                let u = (c - a).perp_dot(d) / den;
+                if t > 0.0 && t < 1.0 && (-1e-9..=1.0 + 1e-9).contains(&u) {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        let inside = |q: DVec2| near.iter().any(|(poly, _, _)| point_in(q, poly));
+        ts.windows(2).filter(|w| w[1] - w[0] > 1e-9).all(|w| {
+            let q = a + d * ((w[0] + w[1]) / 2.0);
+            inside(q + n) && inside(q - n)
+        })
+    };
+    let hidden: Vec<bool> = items
+        .iter()
+        .map(|it| match it {
+            PlanItem::Line {
+                id,
+                pen: Pen::Projection,
+                a,
+                b,
+            } => fills.get(id).is_some_and(|own| covered(own, *a, *b)),
+            _ => false,
+        })
+        .collect();
+    drop(fills);
+    let mut k = 0;
+    items.retain(|_| {
+        k += 1;
+        !hidden[k - 1]
+    });
+}
+
 /// Lines of elements lying under another element's cut fill, drawn again
 /// dashed on top: what a view showing hidden elements adds, e.g. a beam
 /// inside a wall or a stud wall in a cavity. Doors and windows, which sit
