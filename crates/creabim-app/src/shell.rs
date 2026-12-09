@@ -4999,13 +4999,16 @@ impl CreaBimApp {
                 }
             }
             // a trade with drawings of its own has its part, sheets or none
-            // yet, so a sheet can be added to it
+            // yet, so a sheet can be added to it; so has the structure
+            // once a plan or section is drawn for it (George 2026-12-09:
+            // "ako vlastne vložím výkres statiky?")
             for e in model.iter() {
                 let ElementKind::View(v) = &e.kind else {
                     continue;
                 };
                 use creabim_core::viewmodes::Trade;
                 let code = match v.trade {
+                    _ if v.structural => Some("STA"),
                     Some(Trade::Plumbing) => Some("ZTI"),
                     Some(Trade::Heating) => Some("VYK"),
                     Some(Trade::Ventilation) => Some("VZT"),
