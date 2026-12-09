@@ -271,6 +271,16 @@ fn layer_items(
                 })
                 .collect()
         }
+        // the soffit under a truss roof's overhang, layers out from the
+        // trusses (George 2026-12-09)
+        ElementKind::Soffit(s) => {
+            let p = s.place(model)?;
+            assembly::depth_bands(a, a.total())
+                .into_iter()
+                .filter(|b| b.s1 - b.s0 > 1e-9)
+                .map(|b| (b, crate::soffit::layer_mesh(model, s, &p, b.s0, b.s1)))
+                .collect()
+        }
         _ => return None,
     };
     Some(
@@ -937,6 +947,7 @@ fn build_scene_unjoined(
             | ElementKind::Roof(_)
             | ElementKind::Footing(_)
             | ElementKind::Flashing(_)
+            | ElementKind::Soffit(_)
             | ElementKind::Pipe(_) => {
                 // a collar tie's bolts, steel, a piece of their own in a
                 // section (George 2026-11-27)

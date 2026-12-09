@@ -58,6 +58,7 @@ mod sheetview;
 mod sketch;
 mod slabtool;
 mod snaps;
+mod soffitui;
 mod sun;
 mod svgicon;
 mod takeoffpane;

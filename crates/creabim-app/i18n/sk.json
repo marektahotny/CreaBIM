@@ -11388,5 +11388,21 @@
  "A rainwater stack, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (D1…)": "Dažďová stúpačka: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (D1…)",
  "A gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (P1…)": "Plynová stúpačka: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (P1…)",
  "A heating riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (S1…); the return in the bar's systems": "Stúpačka vykurovania: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (S1…); spiatočka v systémoch v lište",
- "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stúpačka medicinálnych plynov: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (M1…); AIR, VAC, N2O a CO2 v systémoch v lište"
+ "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stúpačka medicinálnych plynov: klikni, kde stojí, potom zadaj jej spodnú a hornú hranu od podlahy podlažia alebo od ±0,000; po jednom kuse na podlažie, so značkou, kde prechádza stropom (M1…); AIR, VAC, N2O a CO2 v systémoch v lište",
+ "Roof soffit": "Podhľad strechy",
+ "Click along a truss roof's eave, corner by corner: the soffit closes the overhang under the trusses' bottom chords and at their ends, and the trusses are shortened by its thickness. Click the first point to go all the way round, or the last point again (or Enter) to finish.": "Klikajte po odkvape strechy s priehradovými väzníkmi, roh po rohu: podhľad uzavrie presah pod spodnými pásnicami väzníkov a na ich koncoch a väzníky sa skrátia o jeho hrúbku. Kliknutím na prvý bod pôjde dookola, opätovným kliknutím na posledný bod (alebo Enter) ho dokončíte.",
+ "Click on the eave of a roof (or inside it to go all the way round): the soffit follows it.": "Kliknite na odkvap strechy (alebo dovnútra strechy, aby išiel dookola): podhľad ho sleduje.",
+ "A soffit follows one roof: click on the same roof's eave.": "Podhľad ide po jednej streche: kliknite na odkvap tej istej strechy.",
+ "Click the next corner of the eave; click the first point to go all the way round, or the last point again (or Enter) to finish. Esc cancels.": "Kliknite na ďalší roh odkvapu; kliknutím na prvý bod pôjde dookola, opätovným kliknutím na posledný bod (alebo Enter) ho dokončíte. Esc zruší.",
+ "Soffit hung under the trusses; they end its thickness short of the eave.": "Podhľad osadený pod väzníkmi; väzníky končia o jeho hrúbku pred odkvapom.",
+ "Draw roof soffit": "Nakresliť podhľad strechy",
+ "OSB board against the trusses, mm": "OSB doska na väzníkoch, mm",
+ "ETICS mineral wool board (BAUMIT with Nobasil FKD-RS), mm": "Izolant zatepľovacieho systému (BAUMIT s Nobasil FKD-RS), mm",
+ "Thin-layer render, mm": "Tenkovrstvová omietka, mm",
+ "Its roof has no trusses or is gone.": "Jeho strecha nemá väzníky alebo už neexistuje.",
+ "Soffit assembly": "Skladba podhľadu strechy",
+ "Soffit": "Podhľad strechy",
+ "soffit": "podhľad strechy",
+ "Under the trusses' bottom chords at": "Pod spodnými pásnicami väzníkov vo výške",
+ "Trusses shortened by": "Väzníky skrátené o"
 }

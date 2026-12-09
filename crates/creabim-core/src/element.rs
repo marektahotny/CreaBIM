@@ -153,6 +153,8 @@ impl Element {
             ElementKind::Join(j) => vec![j.a, j.b],
             ElementKind::Detail(d) => vec![d.view],
             ElementKind::Pipe(p) => vec![p.level],
+            // a soffit goes with its roof
+            ElementKind::Soffit(s) => vec![s.level, s.roof],
             // a downpipe goes with its gutter, a gutter with its roof
             ElementKind::Flashing(f) => std::iter::once(f.level)
                 .chain(match &f.item {
@@ -240,6 +242,7 @@ impl Element {
                 | crate::flashing::FlashingItem::Chimney(_) => "IfcCovering",
                 crate::flashing::FlashingItem::Outlet(_) => "IfcFlowTerminal",
             },
+            ElementKind::Soffit(_) => "IfcCovering",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -454,6 +457,7 @@ impl Element {
             ElementKind::Detail(d) => d.validate(),
             ElementKind::Pipe(p) => p.validate(),
             ElementKind::Flashing(f) => f.validate(),
+            ElementKind::Soffit(f) => f.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -559,6 +563,8 @@ pub enum ElementKind {
     Valve(crate::mep::Valve),
     /// Sheet-metal work of the roof: a gutter or a downpipe.
     Flashing(crate::flashing::Flashing),
+    /// The soffit under a truss roof's overhang (podhľad strechy).
+    Soffit(crate::soffit::Soffit),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -629,6 +635,7 @@ impl ElementKind {
             ElementKind::Pipe(_) => "Pipe",
             ElementKind::Valve(_) => "Valve",
             ElementKind::Flashing(_) => "Flashing",
+            ElementKind::Soffit(_) => "Soffit",
             ElementKind::Circuit(_) => "Circuit",
         }
     }

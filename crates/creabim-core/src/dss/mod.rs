@@ -663,7 +663,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             crate::FootingKind::Pad => Some("ULG004"),
             crate::FootingKind::Pile => None,
         },
-        ElementKind::Ceiling(_) => Some("NCD001"),
+        ElementKind::Ceiling(_) | ElementKind::Soffit(_) => Some("NCD001"),
         // roof flashing: gutters, downpipes, outlets and the rest
         ElementKind::Flashing(f) => Some(match &f.item {
             crate::flashing::FlashingItem::Gutter(_) => "WMB001",

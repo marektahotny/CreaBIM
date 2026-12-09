@@ -708,7 +708,8 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
                 | ElementKind::FreeMesh(_)
                 | ElementKind::Shaft(_)
                 | ElementKind::Roof(_)
-                | ElementKind::Flashing(_) => false,
+                | ElementKind::Flashing(_)
+                | ElementKind::Soffit(_) => false,
                 _ => true,
             },
         })

@@ -224,6 +224,7 @@ window.ICONS = {
 "niche": "<path d=\"M2 7h6v5h8V7h6\" /> <path d=\"M2 17h20\" />",
 "gutter": "<path d=\"M2 6h20\"></path><path d=\"M4 10a8 5 0 0 0 16 0\"></path><path d=\"M4 10h16\"></path><path d=\"M17 15v6\"></path><path d=\"M21 15v6\"></path>",
 "downpipe": "<path d=\"M6 3h12\"></path><path d=\"M10 3v5l4 4v9\"></path><path d=\"M14 3v5l4 4v9\"></path><path d=\"M12 21h8\"></path>",
+"soffit": "<path d=\"M2 3l20 9.5\"></path><path d=\"M2 11h16\"></path><path d=\"M18 12v3H4\"></path><path d=\"M21.5 13.5V18.5H4\"></path><path d=\"M4 15v3.5\"></path>",
 "capping": "<path d=\"M3 9l2-3h14l2 3\"></path><path d=\"M5 6v3\"></path><path d=\"M19 6v3\"></path><path d=\"M7 9v12\"></path><path d=\"M17 9v12\"></path>",
 "chimney-flashing": "<path d=\"M9 3h6v13H9z\"></path><path d=\"M3 20l6-4h6l6 4\"></path><path d=\"M7 17.5l2-1.5\"></path><path d=\"M17 17.5l-2-1.5\"></path>",
 "chimney": "<path d=\"M8 21V5h8v16\"></path><circle cx=\"12\" cy=\"12\" r=\"2.5\"></circle><path d=\"M7 5h10\"></path><path d=\"M10 3h4\"></path>",

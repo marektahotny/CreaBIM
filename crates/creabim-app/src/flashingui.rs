@@ -21,6 +21,9 @@ pub struct FlashingDraft {
     pub fall: f64,
     pub pipe_profile: DownpipeProfile,
     pub pipe_mm: f64,
+    /// The Soffit tool's layers, mm: OSB board, the ETICS insulation, its
+    /// render (George's S3: 25, 30, about 5).
+    pub soffit_mm: [f64; 3],
     /// The trace clicked so far, and its roof.
     pub trace: Vec<DVec2>,
     pub roof: Option<ElementId>,
@@ -36,6 +39,7 @@ impl Default for FlashingDraft {
             fall: 3.0,
             pipe_profile: DownpipeProfile::Round,
             pipe_mm: 100.0,
+            soffit_mm: [25.0, 30.0, 5.0],
             trace: vec![],
             roof: None,
         }
@@ -850,6 +854,9 @@ pub fn set_option(d: &mut FlashingDraft, key: &str, v: f64) {
         "below" => d.height_offset = v.clamp(-1.0, 2.0),
         "fall" => d.fall = v.clamp(0.0, 30.0),
         "pipe" => d.pipe_mm = v.clamp(40.0, 300.0),
+        "soffit_osb" => d.soffit_mm[0] = v.clamp(0.0, 60.0),
+        "soffit_wool" => d.soffit_mm[1] = v.clamp(0.0, 200.0),
+        "soffit_render" => d.soffit_mm[2] = v.clamp(0.0, 30.0),
         _ => {}
     }
 }

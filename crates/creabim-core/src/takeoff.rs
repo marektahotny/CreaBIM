@@ -358,6 +358,22 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     c.thickness,
                 )
             }
+            // a truss roof's soffit (podhľad strechy): its outer face
+            ElementKind::Soffit(so) => {
+                let size = crate::soffit::takeoff(model, so);
+                let t = so.total(model);
+                (
+                    "Ceilings",
+                    so.level,
+                    Quantity {
+                        area: size.area,
+                        volume: size.area * t,
+                        length: size.length,
+                        count: 1,
+                    },
+                    t,
+                )
+            }
             ElementKind::Column(c) => {
                 let height = c.height_in(model);
                 // a board of insulation or render round a column: its face

@@ -11388,5 +11388,21 @@
  "A rainwater stack, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (D1…)": "Dešťová stoupačka: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (D1…)",
  "A gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (P1…)": "Plynová stoupačka: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (P1…)",
  "A heating riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (S1…); the return in the bar's systems": "Stoupačka vytápění: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (S1…); zpátečka v systémech v liště",
- "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stoupačka medicinálních plynů: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (M1…); AIR, VAC, N2O a CO2 v systémech v liště"
+ "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stoupačka medicinálních plynů: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (M1…); AIR, VAC, N2O a CO2 v systémech v liště",
+ "Roof soffit": "Podhled střechy",
+ "Click along a truss roof's eave, corner by corner: the soffit closes the overhang under the trusses' bottom chords and at their ends, and the trusses are shortened by its thickness. Click the first point to go all the way round, or the last point again (or Enter) to finish.": "Klikejte po okapu střechy s příhradovými vazníky, roh po rohu: podhled uzavře přesah pod spodními pásy vazníků a na jejich koncích a vazníky se zkrátí o jeho tloušťku. Kliknutím na první bod půjde dokola, opětovným kliknutím na poslední bod (nebo Enter) jej dokončíte.",
+ "Click on the eave of a roof (or inside it to go all the way round): the soffit follows it.": "Klikněte na okap střechy (nebo dovnitř střechy, aby šel dokola): podhled jej sleduje.",
+ "A soffit follows one roof: click on the same roof's eave.": "Podhled jde po jedné střeše: klikněte na okap téže střechy.",
+ "Click the next corner of the eave; click the first point to go all the way round, or the last point again (or Enter) to finish. Esc cancels.": "Klikněte na další roh okapu; kliknutím na první bod půjde dokola, opětovným kliknutím na poslední bod (nebo Enter) jej dokončíte. Esc zruší.",
+ "Soffit hung under the trusses; they end its thickness short of the eave.": "Podhled osazen pod vazníky; vazníky končí o jeho tloušťku před okapem.",
+ "Draw roof soffit": "Nakreslit podhled střechy",
+ "OSB board against the trusses, mm": "OSB deska na vaznících, mm",
+ "ETICS mineral wool board (BAUMIT with Nobasil FKD-RS), mm": "Izolant zateplovacího systému (BAUMIT s Nobasil FKD-RS), mm",
+ "Thin-layer render, mm": "Tenkovrstvá omítka, mm",
+ "Its roof has no trusses or is gone.": "Jeho střecha nemá vazníky nebo už neexistuje.",
+ "Soffit assembly": "Skladba podhledu střechy",
+ "Soffit": "Podhled střechy",
+ "soffit": "podhled střechy",
+ "Under the trusses' bottom chords at": "Pod spodními pásy vazníků ve výšce",
+ "Trusses shortened by": "Vazníky zkráceny o"
 }

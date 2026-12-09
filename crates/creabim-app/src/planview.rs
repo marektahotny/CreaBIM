@@ -66,6 +66,8 @@ pub enum Tool {
     Gutter,
     /// A downpipe clicked on a gutter.
     Downpipe,
+    /// A soffit traced along a truss roof's eave (podhľad strechy).
+    Soffit,
     /// A parapet's capping, clicked on the parapet wall.
     Capping,
     /// The flashing round a chimney, clicked on the chimney.
@@ -131,7 +133,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 60] = [
+    pub const ALL: [Tool; 61] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -149,6 +151,7 @@ impl Tool {
         Tool::Footing,
         Tool::Gutter,
         Tool::Downpipe,
+        Tool::Soffit,
         Tool::Capping,
         Tool::ChimneyFlashing,
         Tool::RoofOutlet,
@@ -239,6 +242,7 @@ impl Tool {
             Tool::Footing => "Footing",
             Tool::Gutter => "Gutter",
             Tool::Downpipe => "Downpipe",
+            Tool::Soffit => "Roof soffit",
             Tool::Capping => "Parapet capping",
             Tool::ChimneyFlashing => "Chimney flashing",
             Tool::RoofOutlet => "Roof outlet",
@@ -302,6 +306,7 @@ impl Tool {
             Tool::Stair => "Click where the stair starts, then click the way it climbs; an L or a U turns where you click. It rises to the next level in equal risers.",
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
+            Tool::Soffit => "Click along a truss roof's eave, corner by corner: the soffit closes the overhang under the trusses' bottom chords and at their ends, and the trusses are shortened by its thickness. Click the first point to go all the way round, or the last point again (or Enter) to finish.",
             Tool::Downpipe => "Click on a gutter to put a downpipe there; move it to slide it along. The gutter falls to its downpipes, its high points midway between them.",
             Tool::Capping => "Click on a parapet wall: its capping is laid along its whole top on an OSB board and XPS in a fall towards the roof, with the corner strip at its inner foot.",
             Tool::ChimneyFlashing => "Click on a chimney where it comes through the roof: it is flashed all round.",
@@ -2327,6 +2332,7 @@ fn show_pane(
             | Tool::Railing
             | Tool::Footing
             | Tool::Gutter
+            | Tool::Soffit
             | Tool::RoomSeparator
             | Tool::Tiling
     ) && matches!(kind, PaneKind::Plan { .. })
@@ -3447,12 +3453,17 @@ fn show_pane(
         }
     }
     // a gutter traced: Enter hangs it
-    if let (Tool::Gutter, PaneKind::Plan { level }) = (tool, kind) {
+    if let (Tool::Gutter | Tool::Soffit, PaneKind::Plan { level }) = (tool, kind) {
         let enter = response.hovered()
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !ui.ctx().egui_wants_keyboard_input();
         if enter && !state.members.flashing.trace.is_empty() {
-            if let Err(e) = crate::flashingui::finish_gutter(doc, level, state, selection) {
+            let done = if tool == Tool::Soffit {
+                crate::soffitui::finish(doc, level, state, selection)
+            } else {
+                crate::flashingui::finish_gutter(doc, level, state, selection)
+            };
+            if let Err(e) = done {
                 return Some(e.to_string());
             }
         }
@@ -3609,6 +3620,7 @@ fn show_pane(
             | Tool::Railing
             | Tool::Footing
             | Tool::Gutter
+            | Tool::Soffit
             | Tool::RoomSeparator
             | Tool::Tiling => {
                 let level = match kind {
@@ -4956,6 +4968,7 @@ fn plan_click(
         | Tool::Footing
         | Tool::Gutter
         | Tool::Downpipe
+        | Tool::Soffit
         | Tool::Capping
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::memberstool::click(doc, level, tool, p, state, selection),

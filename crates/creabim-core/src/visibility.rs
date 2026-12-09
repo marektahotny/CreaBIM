@@ -156,7 +156,9 @@ impl Category {
             ElementKind::Beam(b) if is_roof_timber(b.framing.as_ref()) => Category::RoofFraming,
             ElementKind::Column(_) => Category::Columns,
             ElementKind::Beam(_) => Category::Beams,
-            ElementKind::Roof(_) | ElementKind::Flashing(_) => Category::Roofs,
+            ElementKind::Roof(_) | ElementKind::Flashing(_) | ElementKind::Soffit(_) => {
+                Category::Roofs
+            }
             ElementKind::Stair(_) => Category::Stairs,
             ElementKind::Railing(_) => Category::Railings,
             ElementKind::Object(_) => Category::Objects,

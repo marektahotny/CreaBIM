@@ -2475,6 +2475,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Site(s) => s.level,
         ElementKind::Pipe(p) => p.level,
         ElementKind::Flashing(f) => f.level,
+        ElementKind::Soffit(s) => s.level,
         _ => return None,
     })
 }
@@ -2492,6 +2493,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Site(s) => &mut s.level,
         ElementKind::Pipe(p) => &mut p.level,
         ElementKind::Flashing(f) => &mut f.level,
+        ElementKind::Soffit(s) => &mut s.level,
         _ => return None,
     })
 }

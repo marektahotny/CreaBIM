@@ -399,6 +399,12 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
             | crate::flashing::FlashingItem::Chimney(_) => {}
             crate::flashing::FlashingItem::Outlet(o) => o.at = t.point2(o.at),
         },
+        // a soffit moves with its trace (along its roof's eaves)
+        ElementKind::Soffit(so) => {
+            for p in &mut so.trace {
+                *p = t.point2(*p);
+            }
+        }
         // a valve rides its pipe
         ElementKind::Valve(_) => {}
         // a circuit is nowhere
@@ -703,6 +709,10 @@ pub fn pivot(model: &Model, id: ElementId) -> Option<DVec3> {
         },
         ElementKind::Guide(g) => (g.a + g.b) / 2.0 + DVec3::Z * elevation(g.level),
         ElementKind::Pipe(p) => (p.start + p.end) / 2.0 + DVec3::Z * elevation(Some(p.level)),
+        ElementKind::Soffit(s) => {
+            let z = crate::soffit::trusses_bottom(model, s.roof).unwrap_or(0.0);
+            (s.trace.iter().copied().sum::<DVec2>() / s.trace.len().max(1) as f64).extend(z)
+        }
         ElementKind::Flashing(f) => match &f.item {
             crate::flashing::FlashingItem::Gutter(g) => {
                 let pts = g.axis_plan(model);
