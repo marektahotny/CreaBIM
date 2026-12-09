@@ -14624,6 +14624,22 @@ impl eframe::App for CreaBimApp {
                             .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
                     }
                 }
+                // `CREABIM_SHOT_CTRL`: Ctrl pressed halfway through the drag
+                if std::env::var_os("CREABIM_SHOT_CTRL").is_some() {
+                    if frame == f0 + 10 {
+                        raw_input
+                            .events
+                            .push(egui::Event::ModifiersChanged(egui::Modifiers {
+                                ctrl: true,
+                                command: true,
+                                ..Default::default()
+                            }));
+                    } else if frame == f0 + 21 {
+                        raw_input
+                            .events
+                            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+                    }
+                }
                 if frame == f0 || frame == f0 + 20 {
                     raw_input.events.push(egui::Event::PointerButton {
                         pos: at,
