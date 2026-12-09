@@ -1236,11 +1236,17 @@ fn drain_node(list: &[End]) -> bool {
 /// kanalizačné potrubia nad 50-ku"), each with its pipes' ends and the
 /// pieces it is put together from.
 pub fn drain_nodes(model: &Model) -> Vec<DrainNode> {
+    drain_nodes_over(model, 50.1)
+}
+
+/// The drains' fittings of pipes wider than `min` mm: the plans' over
+/// D50, the developed sections' all (George's ZTI.005 writes "R 50/40").
+pub fn drain_nodes_over(model: &Model, min: f64) -> Vec<DrainNode> {
     let mut out = vec![];
     let free = free_ends(model);
     for (pos, list) in nodes(model).into_values() {
         if let [x] = list.as_slice() {
-            if x.pipe.outer_mm > 50.1 && is_plugged(&free, pos, x) {
+            if x.pipe.outer_mm > min && is_plugged(&free, pos, x) {
                 let p = crate::drainacc::plug(x.pipe);
                 let (a, _) = ends(model, x.pipe);
                 out.push(DrainNode {
@@ -1271,7 +1277,7 @@ pub fn drain_nodes(model: &Model) -> Vec<DrainNode> {
             continue;
         }
         let big = list.iter().map(|x| x.pipe.outer_mm).fold(0.0, f64::max);
-        if big <= 50.1 {
+        if big <= min {
             continue;
         }
         let o = out_arm(&list);
