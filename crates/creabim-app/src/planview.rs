@@ -8275,7 +8275,14 @@ pub fn draw_item_with(
             let pts: Vec<Pos2> = points.iter().map(|p| xf.to_screen(*p)).collect();
             // 1.2 px the thin default, a wider one as much wider
             let px = 1.2 * (*width / creabim_geom::plan::CURVE_WIDTH).max(1.0) as f32;
-            let stroke = Stroke::new(px, crate::annotate::color32(*rgb));
+            // selected, in the selection's colour like any other line (a
+            // demolished door's yellow over its linework)
+            let ink = if selected {
+                highlight
+            } else {
+                crate::annotate::color32(*rgb)
+            };
+            let stroke = Stroke::new(px, ink);
             if *dashed {
                 // dashes of a fixed length on paper
                 let px = (mm * xf.scale as f64) as f32;

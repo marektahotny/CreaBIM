@@ -1153,6 +1153,94 @@ fn reno_colours(model: &Model, stage: creabim_core::reno::RenoView, items: &mut 
         }
     }
     items.extend(tints);
+    items.extend(opening_colours(model, stage, items));
+}
+
+/// A door or window taken down or put in, drawn in its stage's colour
+/// (George 2026-12-09: "prečo mi búrané dvere nekreslí žltou"): it has no
+/// cut fill to wash as a wall has, so its own linework (frame, leaf,
+/// swing, glass) is drawn over again in yellow or red, its frame and leaf
+/// washed in it too. The wall carrying on over a door (a dash and two
+/// dots) is the wall's, left as it is. A door in a wall taken down goes
+/// with it.
+fn opening_colours(
+    model: &Model,
+    stage: creabim_core::reno::RenoView,
+    items: &[PlanItem],
+) -> Vec<PlanItem> {
+    use creabim_core::reno;
+    let colour = |id: ElementId| -> Option<[f32; 3]> {
+        let e = model.get(id)?;
+        let ElementKind::Opening(o) = &e.kind else {
+            return None;
+        };
+        // a door goes with the wall it is in
+        let host = model.get(o.host).map(reno::state);
+        let state = match host {
+            Some(reno::Reno::Demolished) => reno::Reno::Demolished,
+            _ => reno::state(e),
+        };
+        stage.colour(state)
+    };
+    // a pen's paper width, a touch over it so the colour covers the ink
+    let width = |pen: &Pen| crate::paper::pen_stroke(*pen).width.max(0.18) + 0.07;
+    let mut out = vec![];
+    for it in items {
+        let Some(rgb) = colour(it.id()) else { continue };
+        match it {
+            PlanItem::Line { id, pen, a, b } if !matches!(pen, Pen::Overhead | Pen::Guide) => out
+                .push(PlanItem::Curve {
+                    id: *id,
+                    points: vec![*a, *b],
+                    rgb,
+                    dashed: matches!(pen, Pen::Hidden | Pen::HiddenCut),
+                    width: width(pen),
+                }),
+            PlanItem::Arc {
+                id,
+                pen,
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let n = 24;
+                let points = (0..=n)
+                    .map(|i| {
+                        let t = start + (end - start) * i as f64 / n as f64;
+                        *center + DVec2::from_angle(t) * *radius
+                    })
+                    .collect();
+                out.push(PlanItem::Curve {
+                    id: *id,
+                    points,
+                    rgb,
+                    dashed: matches!(pen, Pen::Hidden | Pen::HiddenCut),
+                    width: width(pen),
+                })
+            }
+            PlanItem::Polygon { id, pen, points }
+                if points.len() > 2 && !matches!(pen, Pen::Overhead | Pen::Guide) =>
+            {
+                let mut ring = points.clone();
+                ring.push(points[0]);
+                out.push(PlanItem::Tint {
+                    id: *id,
+                    points: points.clone(),
+                    rgb,
+                });
+                out.push(PlanItem::Curve {
+                    id: *id,
+                    points: ring,
+                    rgb,
+                    dashed: matches!(pen, Pen::Hidden | Pen::HiddenCut),
+                    width: width(pen),
+                })
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 thread_local! {
