@@ -362,7 +362,7 @@ impl HandleKind {
             HandleKind::AddVertex { .. } => "Drag: pull out a new corner · Right-click: more",
             HandleKind::Edge { .. } if edit => "Drag: offset the edge · Right-click: more",
             HandleKind::Edge { .. } => "Drag: offset the edge",
-            HandleKind::WallEnd { .. } => "Drag: move the end (Ctrl: free of its joins)",
+            HandleKind::WallEnd { .. } => "Drag: move the end · Ctrl: only this wall, the joined walls stay",
             HandleKind::WallTop | HandleKind::ShaftTop => "Drag: change the top",
             HandleKind::ShaftBase => "Drag: change the base",
             HandleKind::WallFace => "Drag: change the thickness",
@@ -2230,6 +2230,11 @@ pub struct Drag {
     constraint: Constraint,
     edit: LiveEdit,
     joined: Vec<(usize, bool)>,
+    /// A wall end dragged with the walls joined to it: the label it would
+    /// have free of them. Ctrl or Alt pressed during the drag sets it free
+    /// for the rest of it, the joined walls back where they were
+    /// (George 2026-12-09: lengthen one wall without pulling the next).
+    unjoin: Option<String>,
     grab: DVec3,
     /// Where the press was on screen: nothing moves until the pointer
     /// leaves it.
@@ -4052,7 +4057,8 @@ pub fn interact(
             &look,
             1.0,
         );
-        if edit {
+        // a wall end says how to drag it alone, in Edit mode or not
+        if edit || matches!(k, HandleKind::WallEnd { .. }) {
             let tip = if fixed {
                 "Drag: move corner · This sketch's arcs or constraints keep its corners: no adding or removing"
             } else {
@@ -4363,6 +4369,12 @@ pub fn interact(
                 joined.clear();
             }
             let name = originals.first().map_or(String::new(), |e| e.name.clone());
+            let unjoin = match kind {
+                Some(k @ HandleKind::WallEnd { .. }) if !free && originals.len() > 1 => {
+                    Some(format!("{} {name} free", k.verb()))
+                }
+                _ => None,
+            };
             let label = match kind {
                 Some(k) if free => format!("{} {name} free", k.verb()),
                 Some(k) => k.label(&name),
@@ -4394,6 +4406,7 @@ pub fn interact(
                     .free(free)
                     .deferred(deferred),
                 joined,
+                unjoin,
                 grab,
                 press,
                 last: grab,
@@ -4410,6 +4423,16 @@ pub fn interact(
     // another pane's drag: leave it to that pane
     if d.owner != response.id {
         return false;
+    }
+    // Ctrl or Alt pressed while a wall end drags its joined walls: from
+    // now on it goes alone, they go back (and stay) where they were
+    if d.unjoin.is_some() && ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
+        let label = d.unjoin.take().unwrap_or_default();
+        d.edit.cancel(doc);
+        let first = d.edit.originals()[..1].to_vec();
+        d.edit = LiveEdit::new(label, first).free(true);
+        d.joined.clear();
+        crate::actlog::line(format!("drag free of joins: {}", d.edit.label()));
     }
     // Tab, or a digit, starts typing a length
     let typed_now = ctx.input_mut(|i| {
@@ -4514,6 +4537,14 @@ pub fn interact(
     let Some(pos) = response.interact_pointer_pos() else {
         return true;
     };
+    if d.unjoin.is_some() && pos.distance(d.press) >= crate::modal::STILL {
+        note(
+            painter,
+            pos + Vec2::new(0.0, 22.0),
+            crate::i18n::t("Ctrl: only this wall, the joined walls stay"),
+            Color32::from_gray(40),
+        );
+    }
     // a click held a moment, or a shaky one, moves nothing
     if pos.distance(d.press) < crate::modal::STILL && !d.edit.applied() {
         return true;
