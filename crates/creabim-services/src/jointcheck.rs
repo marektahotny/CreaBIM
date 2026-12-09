@@ -1,0 +1,802 @@
+//! The check of steel joints by STN EN 1993-1-8 (George 2026-12-09:
+//! "začni robiť posúdenie" of the joints, after the norm's values went
+//! into the private tables): the fillet weld all round each member's end
+//! of the steel frame (4.5.3.3, the simplified method, with the weld's
+//! throat at the member's outline, 4.5.3.2(3)), the friction under each
+//! column's base plate (6.2.2(6)) and a bolted shear joint typed by the
+//! designer (3.5–3.8, tab. 3.3, 3.4).
+//!
+//! Every value of the norm comes from the project's tables (private,
+//! user licensed, pbs/statika-parametre.tsv); the formulas are the
+//! norm's, written out here. A bolt's tensile stress area As is not in
+//! the norm: it waits for the table of bolt sizes (Ferona's catalogue).
+
+use crate::frame3d::Forces;
+use crate::statics::value;
+use creabim_core::fireparams::{self, ParamTable};
+use creabim_core::framing::{SectionData, Shape};
+use serde::{Deserialize, Serialize};
+
+/// γM2 (tab. 2.1).
+pub const T_GAMMA: &str = "stat_steel_gamma";
+/// fy, fu by grade (STN EN 1993-1-1:2024 tab. 5.1).
+pub const T_STRENGTH: &str = "stat_steel_strength";
+/// βw (tab. 4.1).
+pub const T_WELD: &str = "stat_steel_weld";
+/// a ≥ 3 mm, the least length… (4.5.1, 4.5.2).
+pub const T_WELD_RULES: &str = "stat_steel_weld_rules";
+/// fyb, fub, αv by bolt class (tab. 3.1, 3.4).
+pub const T_BOLT: &str = "stat_steel_bolt";
+/// The bolt sizes: d, As, dm (product standard / maker's catalogue).
+pub const T_BOLT_SIZE: &str = "stat_steel_bolt_size";
+/// e1, e2, p1, p2 least and largest (tab. 3.3).
+pub const T_SPACING: &str = "stat_steel_bolt_spacing";
+/// αv in the shank, k1, k2, 1,4, βLf… (tab. 3.4, 3.6.1, 3.8).
+pub const T_BOLT_RES: &str = "stat_steel_bolt_res";
+/// The base plate: Cf,d (6.2.2(6)).
+pub const T_BASE: &str = "stat_steel_base";
+
+pub const TABLES: [&str; 9] = [
+    T_GAMMA,
+    T_STRENGTH,
+    T_WELD,
+    T_WELD_RULES,
+    T_BOLT,
+    T_BOLT_SIZE,
+    T_SPACING,
+    T_BOLT_RES,
+    T_BASE,
+];
+
+/// The table of bolt sizes to fill (As and dm from the maker).
+pub fn bolt_size_template() -> ParamTable {
+    let sizes = [8, 10, 12, 14, 16, 20, 22, 24, 27, 30];
+    ParamTable {
+        id: T_BOLT_SIZE.into(),
+        norm: "Skrutky – menovitý priemer d, plocha jadra As, dm (katalóg výrobcu)".into(),
+        edition: String::new(),
+        columns: ["key", "d", "As", "dm", "text"]
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+        rows: sizes
+            .iter()
+            .map(|d| {
+                vec![
+                    format!("M{d}"),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ]
+            })
+            .collect(),
+        changed: vec![],
+    }
+}
+
+/// The numbers written in a cell, in order ("min(14·t; 200)" → 14,
+/// 200; "4·t + 40" → 4, 40).
+pub fn numbers(cell: &str) -> Vec<f64> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let flush = |cur: &mut String, out: &mut Vec<f64>| {
+        if !cur.is_empty() {
+            if let Some(v) = fireparams::number(cur) {
+                out.push(v);
+            }
+            cur.clear();
+        }
+    };
+    for c in cell.chars() {
+        if c.is_ascii_digit() || (c == ',' || c == '.') && !cur.is_empty() {
+            cur.push(c);
+        } else {
+            flush(&mut cur, &mut out);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn cell<'a>(tables: &'a [ParamTable], id: &str, key: &str, col: &str) -> Option<&'a str> {
+    let t = tables.iter().find(|t| t.id == id)?;
+    let c = t.cell(key, col).trim();
+    (!c.is_empty()).then_some(c)
+}
+
+/// What a check could not take from the tables.
+#[derive(Default)]
+struct Miss(Vec<String>);
+
+impl Miss {
+    fn v(&mut self, tables: &[ParamTable], id: &str, key: &str, col: &str) -> f64 {
+        match value(tables, id, key, col) {
+            Some(x) => x,
+            None => {
+                let s = format!("{id}: {key}");
+                if !self.0.contains(&s) {
+                    self.0.push(s);
+                }
+                f64::NAN
+            }
+        }
+    }
+}
+
+/// fy, fu of a grade ("S235", "S235JRH"…) at the thickness t (m), MPa.
+pub fn strength(tables: &[ParamTable], grade: &str, t: f64) -> Option<(f64, f64)> {
+    let g: String = grade.trim().chars().take(4).collect();
+    let col = if t <= 0.040 { "40" } else { "80" };
+    Some((
+        value(tables, T_STRENGTH, &g, &format!("fy_{col}"))?,
+        value(tables, T_STRENGTH, &g, &format!("fu_{col}"))?,
+    ))
+}
+
+/// βw of a grade (tab. 4.1, by its strength class).
+pub fn beta_w(tables: &[ParamTable], grade: &str) -> Option<f64> {
+    let g: String = grade.trim().chars().take(4).collect();
+    value(tables, T_WELD, &g, "beta_w")
+}
+
+// ------------------------------------------------------------- welds
+
+/// The weld all round a member's end: its line at the member's outline
+/// (the throat at the root, 4.5.3.2(3)), the straight sides only – the
+/// rounded corners of a cold formed hollow section are left out (on the
+/// safe side).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeldLine {
+    /// Sides along the section's z (h) at y = ±b/2, and along y (b) at
+    /// z = ±h/2, m.
+    pub lz: f64,
+    pub ly: f64,
+    pub h: f64,
+    pub b: f64,
+}
+
+impl WeldLine {
+    /// Of a rectangular hollow section; none for other shapes.
+    pub fn of(s: &SectionData) -> Option<Self> {
+        if s.shape != Shape::Hollow {
+            return None;
+        }
+        let t = s.tw;
+        // outer corner radius of EN 10219-2 as the painted perimeter
+        let ro = if t <= 0.006 + 1e-9 {
+            2.0 * t
+        } else if t <= 0.010 + 1e-9 {
+            2.5 * t
+        } else {
+            3.0 * t
+        };
+        Some(Self {
+            lz: (s.h - 2.0 * ro).max(0.0),
+            ly: (s.b - 2.0 * ro).max(0.0),
+            h: s.h,
+            b: s.b,
+        })
+    }
+    pub fn length(&self) -> f64 {
+        2.0 * (self.lz + self.ly)
+    }
+    /// The line's second moments about y (distances z) and z, m³.
+    fn i(&self) -> (f64, f64) {
+        let iy = 2.0 * self.ly * (self.h / 2.0).powi(2) + 2.0 * self.lz.powi(3) / 12.0;
+        let iz = 2.0 * self.lz * (self.b / 2.0).powi(2) + 2.0 * self.ly.powi(3) / 12.0;
+        (iy, iz)
+    }
+    /// The largest resultant force per unit length of the weld, kN/m,
+    /// from the member's end forces (kN, kNm): the normal flow of N, My,
+    /// Mz at the ends of the sides, the shear flow of Vz on the sides
+    /// along z, of Vy on those along y, the torsion's q = Mt/(2·b·h)
+    /// added on both.
+    pub fn force(&self, f: &Forces) -> f64 {
+        let l = self.length();
+        if l <= 0.0 {
+            return f64::INFINITY;
+        }
+        let (iy, iz) = self.i();
+        let n = f.n.abs() / l;
+        let (my, mz) = (f.my.abs(), f.mz.abs());
+        let q = f.mt.abs() / (2.0 * self.b * self.h);
+        // a side along y (at z = ±h/2), its end y = ly/2
+        let fn_y = n + my * (self.h / 2.0) / iy + mz * (self.ly / 2.0) / iz;
+        let v_y = if self.ly > 0.0 {
+            f.vy.abs() / (2.0 * self.ly)
+        } else {
+            f64::INFINITY
+        } + q;
+        // a side along z (at y = ±b/2), its end z = lz/2
+        let fn_z = n + my * (self.lz / 2.0) / iy + mz * (self.b / 2.0) / iz;
+        let v_z = if self.lz > 0.0 {
+            f.vz.abs() / (2.0 * self.lz)
+        } else {
+            f64::INFINITY
+        } + q;
+        (fn_y * fn_y + v_y * v_y)
+            .sqrt()
+            .max((fn_z * fn_z + v_z * v_z).sqrt())
+    }
+}
+
+/// The weld's norm values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeldNorm {
+    pub gm2: f64,
+    pub gm0: f64,
+    /// a ≥ a_min, mm (4.5.2(2)).
+    pub a_min: f64,
+}
+
+impl WeldNorm {
+    pub fn of(tables: &[ParamTable]) -> Result<Self, Vec<String>> {
+        let mut m = Miss::default();
+        let n = Self {
+            gm2: m.v(tables, T_GAMMA, "gamma_M2", "value"),
+            gm0: m.v(tables, T_GAMMA, "gamma_M0", "value"),
+            a_min: m.v(tables, T_WELD_RULES, "a_min", "value"),
+        };
+        for id in [T_STRENGTH, T_WELD] {
+            if !tables.iter().any(|t| t.id == id) {
+                m.0.push(id.into());
+            }
+        }
+        if m.0.is_empty() {
+            Ok(n)
+        } else {
+            Err(m.0)
+        }
+    }
+    /// fvw,d = fu/(√3·βw·γM2), MPa (4.4).
+    pub fn fvwd(&self, fu: f64, bw: f64) -> f64 {
+        fu / (3f64.sqrt() * bw * self.gm2)
+    }
+}
+
+/// The weld at one end of a member.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WeldCheck {
+    pub bar: usize,
+    /// 0 its start, 1 its end.
+    pub end: usize,
+    /// What it is welded to: the other members' marks or the support.
+    pub joint: String,
+    /// The throat, mm.
+    pub a: f64,
+    /// fu of the weaker part, βw, fvw,d (MPa).
+    pub fu: f64,
+    pub beta_w: f64,
+    pub fvwd: f64,
+    /// The weld's length (straight sides), m.
+    pub length: f64,
+    /// Fw,Ed and Fw,Rd = fvw,d·a, kN/m.
+    pub fw_ed: f64,
+    pub fw_rd: f64,
+    pub util: f64,
+    pub combo: usize,
+    /// The least throat that passes, mm (whole mm, ≥ a_min).
+    pub a_need: f64,
+    /// The throat for a weld as strong as the member's wall per unit
+    /// length, t·fy/γM0 (7.3.1(4)), mm.
+    pub a_full: f64,
+    pub note: String,
+}
+
+/// The weld of one member's end, its forces in each ULS combination
+/// given (combination index, forces). `fu`, `bw`: of the weaker part.
+pub fn weld_end(
+    n: &WeldNorm,
+    s: &SectionData,
+    fy: f64,
+    fu: f64,
+    bw: f64,
+    a: f64,
+    forces: &[(usize, Forces)],
+) -> Option<WeldCheck> {
+    let line = WeldLine::of(s)?;
+    let fvwd = n.fvwd(fu, bw);
+    let fw_rd = fvwd * a;
+    let mut worst = (0.0f64, 0usize);
+    for (c, f) in forces {
+        let v = line.force(f);
+        if v > worst.0 {
+            worst = (v, *c);
+        }
+    }
+    let a_need = (worst.0 / fvwd).ceil().max(n.a_min);
+    let wall = s.tw * 1000.0 * fy / n.gm0;
+    let a_full = (wall / fvwd * 10.0).ceil() / 10.0;
+    let mut note = String::new();
+    if a < n.a_min - 1e-9 {
+        note = format!("a < {} mm (4.5.2(2))", n.a_min);
+    }
+    if s.tw < 0.0025 - 1e-9 {
+        note = "stena < 2,5 mm (7.1.1(5))".into();
+    }
+    Some(WeldCheck {
+        a,
+        fu,
+        beta_w: bw,
+        fvwd,
+        length: line.length(),
+        fw_ed: worst.0,
+        fw_rd,
+        util: if fw_rd > 0.0 {
+            worst.0 / fw_rd
+        } else {
+            f64::INFINITY
+        },
+        combo: worst.1,
+        a_need,
+        a_full,
+        note,
+        ..Default::default()
+    })
+}
+
+// ------------------------------------------------- base plate friction
+
+/// The friction under a base plate (6.2.2(6)): Ff,Rd = Cf,d·Nc,Ed, kN;
+/// none when the column pulls (Ff,Rd = 0).
+pub fn friction(cf: f64, n_tension: f64) -> f64 {
+    if n_tension >= 0.0 {
+        0.0
+    } else {
+        cf * -n_tension
+    }
+}
+
+// -------------------------------------------------------------- bolts
+
+/// The holes of a bolted joint (tab. 3.4 note 1, 3.6.1(4)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Holes {
+    #[default]
+    Normal,
+    Oversized,
+    /// Slotted with the slot across the force.
+    SlottedAcross,
+}
+
+/// A bolted shear (and tension) joint the designer types: a plate of
+/// thickness t with a grid of bolts, rows along the force.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoltJoint {
+    /// "M16".
+    pub size: String,
+    /// "8.8".
+    pub class: String,
+    /// The plate's grade and thickness (the thinner part in bearing), mm.
+    pub grade: String,
+    pub t: f64,
+    /// Bolts along the force (rows) and across it (columns).
+    pub rows: usize,
+    pub cols: usize,
+    /// Shear planes through each bolt.
+    pub planes: usize,
+    /// The shear plane passes through the thread.
+    pub thread: bool,
+    /// Hole Ø d0, end and edge distances, pitches, mm.
+    pub d0: f64,
+    pub e1: f64,
+    pub e2: f64,
+    pub p1: f64,
+    pub p2: f64,
+    pub holes: Holes,
+    /// A single lap joint with one row of bolts (3.6.1(10)).
+    pub single_lap: bool,
+    /// The steel is exposed to the weather (tab. 3.3 largest distances).
+    pub exposed: bool,
+    /// The joint's design shear and tension, kN (shared evenly, 3.12(3)).
+    pub v_ed: f64,
+    pub t_ed: f64,
+}
+
+impl Default for BoltJoint {
+    fn default() -> Self {
+        Self {
+            size: "M16".into(),
+            class: "8.8".into(),
+            grade: "S235".into(),
+            t: 10.0,
+            rows: 2,
+            cols: 1,
+            planes: 1,
+            thread: true,
+            d0: 18.0,
+            e1: 40.0,
+            e2: 30.0,
+            p1: 60.0,
+            p2: 60.0,
+            holes: Holes::Normal,
+            single_lap: false,
+            exposed: true,
+            v_ed: 0.0,
+            t_ed: 0.0,
+        }
+    }
+}
+
+/// One line of the bolts' check.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoltLine {
+    /// What is checked (Slovak, with the norm's place).
+    pub what: String,
+    /// Action and resistance, as text with units.
+    pub ed: String,
+    pub rd: String,
+    /// Utilisation; NaN: a rule met or not (`ok`).
+    pub util: f64,
+    pub ok: bool,
+}
+
+/// The bolts' check: the lines, what the tables lack.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoltResult {
+    pub lines: Vec<BoltLine>,
+    pub missing: Vec<String>,
+    pub util: f64,
+}
+
+fn kn(v: f64) -> String {
+    num(v, 2) + " kN"
+}
+
+pub fn num(v: f64, d: usize) -> String {
+    format!("{v:.d$}").replace('.', ",")
+}
+
+/// The check of a typed bolted joint (concentric, shared evenly).
+pub fn bolts(j: &BoltJoint, tables: &[ParamTable]) -> BoltResult {
+    let mut m = Miss::default();
+    let mut out = BoltResult::default();
+    let gm2 = m.v(tables, T_GAMMA, "gamma_M2", "value");
+    let fub = m.v(tables, T_BOLT, &j.class, "fub");
+    let av_thread = m.v(tables, T_BOLT, &j.class, "alpha_v_thread");
+    let av_shank = m.v(tables, T_BOLT_RES, "alpha_v_shank", "value");
+    let k1_max = m.v(tables, T_BOLT_RES, "k1_max", "value");
+    let k2 = m.v(tables, T_BOLT_RES, "k2", "value");
+    let ct = m.v(tables, T_BOLT_RES, "combined_t_factor", "value");
+    // d is the size's own number (M16: 16 mm) where the table leaves it out
+    let d = value(tables, T_BOLT_SIZE, &j.size, "d")
+        .or_else(|| {
+            j.size
+                .trim()
+                .trim_start_matches(['M', 'm'])
+                .replace(',', ".")
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| {
+            m.0.push(format!("{T_BOLT_SIZE}: {} d", j.size));
+            0.0
+        });
+    let a_s = value(tables, T_BOLT_SIZE, &j.size, "As");
+    let (Some((_, fu)), true) = (
+        strength(tables, &j.grade, j.t / 1000.0),
+        tables.iter().any(|t| t.id == T_STRENGTH),
+    ) else {
+        m.0.push(format!("{T_STRENGTH}: {}", j.grade));
+        out.missing = m.0;
+        return out;
+    };
+    if !m.0.is_empty() {
+        out.missing = m.0;
+        return out;
+    }
+    let n = (j.rows * j.cols).max(1) as f64;
+    let (rows, cols) = (j.rows.max(1), j.cols.max(1));
+    let fv_ed = j.v_ed.abs() / n;
+    let ft_ed = j.t_ed.abs() / n;
+    let push = |out: &mut BoltResult, what: String, ed: String, rd: String, u: f64| {
+        out.util = out.util.max(if u.is_finite() { u } else { 0.0 });
+        out.lines.push(BoltLine {
+            what,
+            ed,
+            rd,
+            util: u,
+            ok: u <= 1.0 + 1e-9,
+        });
+    };
+    // ---- shear of the bolt (tab. 3.4), N
+    let area = if j.thread {
+        a_s
+    } else {
+        Some(std::f64::consts::PI * d * d / 4.0)
+    };
+    let mut fv_rd = None;
+    if let Some(a) = area {
+        let av = if j.thread { av_thread } else { av_shank };
+        let mut v = av * fub * a / gm2 / 1000.0 * j.planes.max(1) as f64;
+        let mut how = format!(
+            "αv = {} · fub {} MPa · A {} mm² / γM2 × {} rovín",
+            num(av, 1),
+            num(fub, 0),
+            num(a, 1),
+            j.planes.max(1)
+        );
+        // 3.8 long joints
+        let lj = (rows - 1) as f64 * j.p1;
+        let lim = numbers(cell(tables, T_BOLT_RES, "long_joint_limit", "value").unwrap_or(""))
+            .first()
+            .copied();
+        let lfmin = value(tables, T_BOLT_RES, "long_joint_min", "value");
+        if let (Some(lim), Some(lfmin)) = (lim, lfmin) {
+            if lj > lim * d {
+                // (3.5)
+                let b = (1.0 - (lj - lim * d) / (200.0 * d)).clamp(lfmin, 1.0);
+                v *= b;
+                how.push_str(&format!(", dlhý spoj βLf = {} (3.8)", num(b, 3)));
+            }
+        }
+        // 3.6.1(5): M12/M14 in 2 mm clearance holes
+        if (j.size == "M12" || j.size == "M14") && j.d0 - d > 1.5 && j.class != "4.6" {
+            if let Some(k) = value(tables, T_BOLT_RES, "m12_m14_2mm", "value") {
+                v *= k;
+                how.push_str(&format!(", × {} (3.6.1(5))", num(k, 2)));
+            }
+        }
+        fv_rd = Some(v);
+        push(
+            &mut out,
+            format!("Strih skrutky Fv,Rd (tab. 3.4): {how}"),
+            kn(fv_ed),
+            kn(v),
+            fv_ed / v,
+        );
+    } else {
+        out.missing
+            .push(format!("{T_BOLT_SIZE}: {} As (strih v závite)", j.size));
+    }
+    // ---- bearing (tab. 3.4), each bolt by its place
+    let factor = match j.holes {
+        Holes::Normal => 1.0,
+        Holes::Oversized => {
+            value(tables, T_BOLT_RES, "bearing_oversized", "value").unwrap_or(f64::NAN)
+        }
+        Holes::SlottedAcross => {
+            value(tables, T_BOLT_RES, "bearing_slotted_perp", "value").unwrap_or(f64::NAN)
+        }
+    };
+    let ab_lim = (fub / fu).min(1.0);
+    let mut fb_each = vec![];
+    for r in 0..rows {
+        for c in 0..cols {
+            let ad = if r == 0 {
+                j.e1 / (3.0 * j.d0)
+            } else {
+                j.p1 / (3.0 * j.d0) - 0.25
+            };
+            let edge = c == 0 || c + 1 == cols;
+            let k1 = if edge {
+                2.8 * j.e2 / j.d0 - 1.7
+            } else {
+                1.4 * j.p2 / j.d0 - 1.7
+            }
+            .min(k1_max);
+            let ab = ad.min(ab_lim);
+            let mut fb = (k1 * ab * fu * d * j.t / gm2 / 1000.0).max(0.0) * factor;
+            if j.single_lap && rows == 1 {
+                // (3.2)
+                fb = fb.min(1.5 * fu * d * j.t / gm2 / 1000.0);
+            }
+            fb_each.push((r, c, k1, ab, fb));
+        }
+    }
+    let fb_min = fb_each.iter().map(|x| x.4).fold(f64::INFINITY, f64::min);
+    let corner = fb_each
+        .iter()
+        .min_by(|a, b| a.4.partial_cmp(&b.4).unwrap_or(std::cmp::Ordering::Equal))
+        .copied()
+        .unwrap_or_default();
+    push(
+        &mut out,
+        format!(
+            "Otlačenie Fb,Rd = k1·αb·fu·d·t/γM2 (tab. 3.4), rozhodujúca skrutka: k1 = {}, αb = {}, fu = {} MPa",
+            num(corner.2, 2),
+            num(corner.3, 2),
+            num(fu, 0)
+        ),
+        kn(fv_ed),
+        kn(fb_min),
+        fv_ed / fb_min,
+    );
+    // 3.7 group
+    if let Some(fv) = fv_rd {
+        let sum_fb: f64 = fb_each.iter().map(|x| x.4).sum();
+        let group = if fb_each.iter().all(|x| fv >= x.4) {
+            sum_fb
+        } else {
+            n * fv.min(fb_min)
+        };
+        push(
+            &mut out,
+            "Skupina skrutiek (3.7)".into(),
+            kn(j.v_ed.abs()),
+            kn(group),
+            j.v_ed.abs() / group,
+        );
+    }
+    // ---- tension, combined
+    if j.t_ed.abs() > 0.0 {
+        if let Some(a) = a_s {
+            let ft_rd = k2 * fub * a / gm2 / 1000.0;
+            push(
+                &mut out,
+                format!("Ťah Ft,Rd = k2·fub·As/γM2 (tab. 3.4), k2 = {}", num(k2, 2)),
+                kn(ft_ed),
+                kn(ft_rd),
+                ft_ed / ft_rd,
+            );
+            if let Some(fv) = fv_rd {
+                let u = fv_ed / fv + ft_ed / (ct * ft_rd);
+                push(
+                    &mut out,
+                    format!(
+                        "Strih + ťah Fv,Ed/Fv,Rd + Ft,Ed/({}·Ft,Rd) ≤ 1 (tab. 3.4)",
+                        num(ct, 1)
+                    ),
+                    num(u, 2),
+                    "1,00".into(),
+                    u,
+                );
+            }
+            match value(tables, T_BOLT_SIZE, &j.size, "dm") {
+                Some(dm) => {
+                    let bp = 0.6 * std::f64::consts::PI * dm * j.t * fu / gm2 / 1000.0;
+                    push(
+                        &mut out,
+                        "Pretlačenie Bp,Rd = 0,6·π·dm·tp·fu/γM2 (tab. 3.4)".into(),
+                        kn(ft_ed),
+                        kn(bp),
+                        ft_ed / bp,
+                    );
+                }
+                None => out
+                    .missing
+                    .push(format!("{T_BOLT_SIZE}: {} dm (pretlačenie)", j.size)),
+            }
+        } else {
+            out.missing
+                .push(format!("{T_BOLT_SIZE}: {} As (ťah)", j.size));
+        }
+    }
+    // ---- tab. 3.3 distances
+    let t = j.t;
+    let max_col = if j.exposed {
+        "max_exposed"
+    } else {
+        "max_not_exposed"
+    };
+    let rule = |out: &mut BoltResult, key: &str, what: &str, v: f64, used: bool| {
+        if !used {
+            return;
+        }
+        let min = cell(tables, T_SPACING, key, "min")
+            .and_then(|c| numbers(c).first().copied())
+            .map(|k| k * j.d0);
+        let max = cell(tables, T_SPACING, key, max_col).and_then(|c| {
+            let ns = numbers(c);
+            if c.contains("min(") && ns.len() >= 2 {
+                Some((ns[0] * t).min(ns[1]))
+            } else if c.contains("max(") && ns.len() >= 2 {
+                Some((ns[0] * t).max(ns[1]))
+            } else if c.contains('+') && ns.len() >= 2 {
+                Some(ns[0] * t + ns[1])
+            } else {
+                None
+            }
+        });
+        let ok = min.is_none_or(|m| v >= m - 1e-9) && max.is_none_or(|m| v <= m + 1e-9);
+        let rd = match (min, max) {
+            (Some(a), Some(b)) => format!("{} – {} mm", num(a, 1), num(b, 1)),
+            (Some(a), None) => format!("≥ {} mm", num(a, 1)),
+            (None, Some(b)) => format!("≤ {} mm", num(b, 1)),
+            (None, None) => "—".into(),
+        };
+        out.lines.push(BoltLine {
+            what: format!("{what} (tab. 3.3)"),
+            ed: format!("{} mm", num(v, 1)),
+            rd,
+            util: f64::NAN,
+            ok,
+        });
+        if !ok {
+            out.util = out.util.max(1.0 + 1e-6);
+        }
+    };
+    rule(&mut out, "e1", "Koncová vzdialenosť e1", j.e1, true);
+    rule(&mut out, "e2", "Okrajová vzdialenosť e2", j.e2, true);
+    rule(&mut out, "p1", "Rozstup p1", j.p1, rows > 1);
+    rule(&mut out, "p2", "Rozstup p2", j.p2, cols > 1);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tables() -> Vec<ParamTable> {
+        fireparams::parse(
+            "#table stat_steel_gamma\n#columns key\tvalue\ttext\ngamma_M0\t1,00\t\ngamma_M2\t1,25\t\n\
+             #table stat_steel_strength\n#columns key\tfy_40\tfu_40\tfy_80\tfu_80\ttext\nS235\t235\t360\t215\t360\t\n\
+             #table stat_steel_weld\n#columns key\tbeta_w\ttext\nS235\t0,80\t\n\
+             #table stat_steel_weld_rules\n#columns key\tvalue\ttext\na_min\t3\t\n\
+             #table stat_steel_bolt\n#columns key\tfyb\tfub\talpha_v_thread\ttext\n8.8\t640\t800\t0,6\t\n\
+             #table stat_steel_bolt_size\n#columns key\td\tAs\tdm\ttext\nM16\t16\t\t\t\n\
+             #table stat_steel_bolt_spacing\n#columns key\tmin\tmax_exposed\tmax_not_exposed\tmax_weathering\ttext\n\
+             e1\t1,2·d0\t4·t + 40\t\tmax(8·t; 125)\t\ne2\t1,2·d0\t4·t + 40\t\t\t\n\
+             p1\t2,2·d0\tmin(14·t; 200)\tmin(14·t; 200)\t\t\np2\t2,4·d0\tmin(14·t; 200)\t\t\t\n\
+             #table stat_steel_bolt_res\n#columns key\tvalue\ttext\nalpha_v_shank\t0,6\t\nk1_max\t2,5\t\nk2\t0,9\t\n\
+             combined_t_factor\t1,4\t\nlong_joint_limit\t15·d\t\nlong_joint_min\t0,75\t\n",
+        )
+    }
+
+    #[test]
+    fn numbers_in_formula_cells() {
+        assert_eq!(numbers("min(14·t; 200)"), vec![14.0, 200.0]);
+        assert_eq!(numbers("4·t + 40"), vec![4.0, 40.0]);
+        assert_eq!(numbers("1,2·d0"), vec![1.2, 0.0]);
+        assert_eq!(numbers("max(8·t; 125)"), vec![8.0, 125.0]);
+    }
+
+    /// A pure axial force on an RHS 80×60×3: N/L over the straight sides.
+    #[test]
+    fn weld_of_an_axial_force() {
+        let s = creabim_core::framing::steel_sections()
+            .into_iter()
+            .find(|s| s.name.contains("80x60x3") || s.name.contains("80×60×3"))
+            .expect("RHS 80×60×3 in the catalogue");
+        let line = WeldLine::of(&s).unwrap();
+        // ro = 2t = 6 mm: sides 68 and 48 mm
+        assert!((line.length() - 2.0 * (0.068 + 0.048)).abs() < 1e-9);
+        let f = Forces {
+            n: 23.2,
+            ..Default::default()
+        };
+        assert!((line.force(&f) - 23.2 / 0.232).abs() < 1e-6);
+        let n = WeldNorm::of(&tables()).unwrap();
+        // fvw,d = 360/(√3·0,8·1,25) = 207,8 MPa
+        assert!((n.fvwd(360.0, 0.8) - 207.846).abs() < 0.01);
+        let w = weld_end(&n, &s, 235.0, 360.0, 0.8, 3.0, &[(0, f)]).unwrap();
+        // 100 kN/m against 623,5 kN/m
+        assert!((w.util - 100.0 / 623.54).abs() < 1e-3);
+        assert_eq!(w.a_need, 3.0);
+        // t·fy/γM0 = 3·235 = 705 kN/m → a = 705/207,85 = 3,4 mm
+        assert!((w.a_full - 3.4).abs() < 1e-9);
+    }
+
+    /// A shear plane through the shank needs no As; bearing of an end
+    /// bolt: k1 = min(2,8·30/18 − 1,7; 2,5) = 2,5, αb = 40/54 = 0,741.
+    #[test]
+    fn bolts_in_shear() {
+        let j = BoltJoint {
+            thread: false,
+            rows: 2,
+            cols: 1,
+            v_ed: 60.0,
+            ..Default::default()
+        };
+        let r = bolts(&j, &tables());
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        // Fv,Rd = 0,6·800·201,06/1,25 = 77,21 kN
+        let fv = 0.6 * 800.0 * std::f64::consts::PI * 64.0 / 1.25 / 1000.0;
+        assert!((r.lines[0].util - 30.0 / fv).abs() < 1e-9);
+        // Fb,Rd end bolt = 2,5·0,7407·360·16·10/1,25/1000 = 85,33 kN
+        let fb = 2.5 * (40.0 / 54.0) * 360.0 * 16.0 * 10.0 / 1.25 / 1000.0;
+        assert!((r.lines[1].util - 30.0 / fb).abs() < 1e-9);
+        // e1 40 ≥ 1,2·18 = 21,6 and ≤ 4·10 + 40 = 80
+        let e1 = r
+            .lines
+            .iter()
+            .find(|l| l.what.starts_with("Koncová"))
+            .unwrap();
+        assert!(e1.ok && e1.rd == "21,6 – 80,0 mm", "{}", e1.rd);
+        // the thread in the shear plane waits for As
+        let r = bolts(&BoltJoint { thread: true, ..j }, &tables());
+        assert!(r.missing.iter().any(|m| m.contains("As")));
+    }
+}

@@ -123,6 +123,11 @@ pub struct Settings {
     /// The deflection limit agreed for the project, L/x of beams (STN EN
     /// 1993-1-1:2024 9.2 gives none); none: only shown.
     pub defl_limit: Option<f64>,
+    /// The throat a of the fillet welds all round the members' ends, mm
+    /// (STN EN 1993-1-8 4.5.2; the norm's least 3 mm by default).
+    pub weld_a: f64,
+    /// The bolted joint typed in the window (STN EN 1993-1-8, 3).
+    pub bolt: crate::jointcheck::BoltJoint,
 }
 
 impl Default for Settings {
@@ -138,6 +143,8 @@ impl Default for Settings {
             tension_only: true,
             hot_finished: false,
             defl_limit: None,
+            weld_a: 3.0,
+            bolt: crate::jointcheck::BoltJoint::default(),
         }
     }
 }
@@ -302,6 +309,20 @@ pub struct RoofLoads {
     pub qp: Option<f64>,
 }
 
+/// The shear under a base plate against its friction (STN EN 1993-1-8,
+/// 6.2.2(6)): the combination where V/Ff,Rd is largest.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BaseFriction {
+    pub support: usize,
+    pub cf: f64,
+    /// V and Ff,Rd = Cf,d·Nc,Ed, kN; N tension +.
+    pub v: f64,
+    pub n: f64,
+    pub ff: f64,
+    pub util: f64,
+    pub combo: usize,
+}
+
 /// The whole calculation.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SteelFrame {
@@ -318,6 +339,10 @@ pub struct SteelFrame {
     /// The members' check by STN EN 1993-1-1 (per bar; none where the
     /// norm's tables are missing).
     pub checks: Vec<Option<BarCheck>>,
+    /// The fillet welds all round the members' ends (STN EN 1993-1-8).
+    pub welds: Vec<crate::jointcheck::WeldCheck>,
+    /// The friction under each base plate (6.2.2(6)), per support.
+    pub base: Vec<BaseFriction>,
     /// The global analysis (7.2): least αcr, its combination, the sway
     /// imperfection φ.
     pub analysis: Option<Analysis>,
@@ -1877,6 +1902,7 @@ pub fn calc(
     .chain(wind::TABLES)
     .chain(crate::openwind::TABLES)
     .chain(crate::steelcheck::TABLES)
+    .chain(crate::jointcheck::TABLES)
     {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
@@ -2028,7 +2054,171 @@ pub fn calc(
             miss.join(", ")
         )),
     }
+    joints(&mut out, s, tables);
     out
+}
+
+/// The welds at the members' ends and the base plates' friction by STN
+/// EN 1993-1-8.
+fn joints(out: &mut SteelFrame, s: &Settings, tables: &[ParamTable]) {
+    use crate::jointcheck as jc;
+    match jc::WeldNorm::of(tables) {
+        Ok(n) => out.welds = check_welds(out, s, &n, tables),
+        Err(miss) => out.waits.push(format!(
+            "posúdenie zvarov podľa STN EN 1993-1-8 – v tabuľkách chýba: {}",
+            miss.join(", ")
+        )),
+    }
+    match value(tables, jc::T_BASE, "Cf_d", "value") {
+        Some(cf) => {
+            for (k, f) in out.feet.iter().enumerate() {
+                let mut best: Option<BaseFriction> = None;
+                for ff in &f.all {
+                    let v = ff.v();
+                    let fr = jc::friction(cf, ff.n);
+                    let util = if v < 1e-9 {
+                        0.0
+                    } else if fr <= 0.0 {
+                        f64::INFINITY
+                    } else {
+                        v / fr
+                    };
+                    if best.is_none_or(|b| util > b.util) {
+                        best = Some(BaseFriction {
+                            support: k,
+                            cf,
+                            v,
+                            n: ff.n,
+                            ff: fr,
+                            util,
+                            combo: ff.combo,
+                        });
+                    }
+                }
+                out.base.extend(best);
+            }
+        }
+        None => out.waits.push(format!(
+            "trenie pod pätkou (STN EN 1993-1-8, 6.2.2(6)) – v tabuľkách chýba {}: Cf_d",
+            jc::T_BASE
+        )),
+    }
+}
+
+/// The forces at one end of a bar (0 its start `a`, 1 its end `b`) in
+/// a solution, in the bar's own axes.
+fn end_forces(out: &SteelFrame, bi: usize, end: usize, sol: &Solution) -> Forces {
+    let b = &out.bars[bi];
+    let Some(&mi) = (if end == 0 {
+        b.elems.first()
+    } else {
+        b.elems.last()
+    }) else {
+        return Forces::default();
+    };
+    if !sol.active.get(mi).copied().unwrap_or(true) {
+        return Forces::default();
+    }
+    let m = &out.fe.members[mi];
+    let p = if end == 0 { b.a } else { b.b };
+    let l = out.fe.length(m);
+    let s = if out.fe.nodes[m.a].p.distance(p) <= out.fe.nodes[m.b].p.distance(p) {
+        0.0
+    } else {
+        l
+    };
+    sol.forces(mi, s)
+}
+
+fn half(s: &SectionData) -> f64 {
+    s.h.max(s.b) / 2.0
+}
+
+/// What a bar's end meets: the other members through the point, the
+/// support under it; none: a free end.
+fn end_joint(out: &SteelFrame, bi: usize, p: DVec3) -> Option<(String, Vec<usize>)> {
+    const TOL: f64 = 0.002;
+    let mut names = vec![];
+    let mut others = vec![];
+    for (k, o) in out.bars.iter().enumerate() {
+        if k == bi {
+            continue;
+        }
+        let d = o.b - o.a;
+        let l2 = d.length_squared();
+        let t = if l2 > 0.0 {
+            ((p - o.a).dot(d) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // through the point, or touching it (a beam on a beam)
+        let reach = (half(&out.bars[bi].section) + half(&o.section)).max(0.0) + TOL;
+        if (o.a + d * t).distance(p) <= reach {
+            names.push(o.mark.clone());
+            others.push(k);
+        }
+    }
+    for sp in &out.supports {
+        if sp.bar == bi && out.fe.nodes[sp.node].p.distance(p) <= TOL {
+            names.push(format!("pätka {}", sp.name));
+        }
+    }
+    (!names.is_empty()).then(|| (names.join(", "), others))
+}
+
+fn check_welds(
+    out: &SteelFrame,
+    s: &Settings,
+    n: &crate::jointcheck::WeldNorm,
+    tables: &[ParamTable],
+) -> Vec<crate::jointcheck::WeldCheck> {
+    use crate::jointcheck as jc;
+    let mut res = vec![];
+    for (bi, b) in out.bars.iter().enumerate() {
+        if b.section.shape != Shape::Hollow {
+            continue;
+        }
+        for end in 0..2 {
+            let p = if end == 0 { b.a } else { b.b };
+            let Some((joint, others)) = end_joint(out, bi, p) else {
+                continue;
+            };
+            // fu and βw of the weaker part joined (4.5.3.2(6), (7))
+            let t = crate::steelcheck::thickness(&b.section);
+            let Some((fy, mut fu)) = jc::strength(tables, &b.grade, t) else {
+                continue;
+            };
+            let mut grade = b.grade.clone();
+            for &k in &others {
+                let o = &out.bars[k];
+                if let Some((_, fo)) =
+                    jc::strength(tables, &o.grade, crate::steelcheck::thickness(&o.section))
+                {
+                    if fo < fu {
+                        fu = fo;
+                        grade = o.grade.clone();
+                    }
+                }
+            }
+            let Some(bw) = jc::beta_w(tables, &grade) else {
+                continue;
+            };
+            let forces: Vec<(usize, Forces)> = out
+                .combos
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.uls)
+                .filter_map(|(ci, c)| Some((ci, end_forces(out, bi, end, c.sol.as_ref()?))))
+                .collect();
+            if let Some(mut w) = jc::weld_end(n, &b.section, fy, fu, bw, s.weld_a, &forces) {
+                w.bar = bi;
+                w.end = end;
+                w.joint = joint;
+                res.push(w);
+            }
+        }
+    }
+    res
 }
 
 fn num(v: f64, d: usize) -> String {
