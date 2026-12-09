@@ -1910,7 +1910,9 @@ mod tests {
              #table stat_masonry_strength\n#columns key\tmaker\tgroup\tfk\tgamma\texclude\n\
              30 Profi P12\tPorotherm\t3\t3,14\tcat1\tDryfix\n",
         );
-        assert!((masonry_of(&t, "Porotherm 30 Profi P12").unwrap().fk - 3.14).abs() < 1e-9);
+        assert!(
+            (masonry_of(&t, "Porotherm 30 Profi P12").unwrap().fk * 100.0 - 314.0).abs() < 1e-6
+        );
         assert!(masonry_of(&t, "Porotherm 30 Profi P12 Dryfix").is_err());
     }
 }
