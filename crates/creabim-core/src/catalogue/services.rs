@@ -830,7 +830,8 @@ pub fn room_hrv(key: &str, name: &str, sleeve: f64, wall: f64, at: f64) -> Catal
     );
     b.line(v2(-0.13, -0.05), v2(0.13, 0.0));
     b.line(v2(-0.13, 0.0), v2(0.13, -0.05));
-    b.text(v2(0.0, -0.25), "RD");
+    // no "RD" bubble by it: it sat on the hole's label and George marks
+    // the units himself (George 2026-12-08)
     b.at(at);
     let c = b.finish(
         "room-hrv",

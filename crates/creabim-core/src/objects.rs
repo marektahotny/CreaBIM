@@ -951,11 +951,22 @@ pub fn is_heat_pump_indoor(t: &ObjectType) -> bool {
 
 /// The indoor heat pump units' types from before their symbol lost its
 /// cross and its name (George 2026-11-23), mended: their outline and
-/// connections only. None when there is none to mend.
+/// connections only; and the room heat recovery units' types from before
+/// they lost their "RD" bubble (George 2026-12-08). None when there is
+/// none to mend.
 pub fn mend_heat_pump_symbols(model: &Model) -> Option<crate::Transaction> {
     let mut tx = crate::Transaction::new("Heat pump symbol");
     let mut any = false;
     let strip = |t: &mut ObjectType| -> bool {
+        // a room heat recovery unit's automatic "RD" bubble, which sat on
+        // its hole's label "P 180×180 sp. …" (George 2026-12-08: he marks
+        // the units himself)
+        if crate::viewmodes::is_room_hrv(t) {
+            let n = t.symbol.len();
+            t.symbol
+                .retain(|s| !matches!(s, SymbolItem::Text { text, .. } if text == "RD"));
+            return t.symbol.len() != n;
+        }
         if !is_heat_pump_indoor(t) {
             return false;
         }
@@ -1806,6 +1817,50 @@ mod tests {
         assert_eq!(c.iter().find(|c| c.kind == ConnKind::CH).unwrap().dn, 6.0);
         // once
         assert!(mend_refrigerant_outlets(doc.model()).is_none());
+    }
+
+    #[test]
+    fn room_hrv_units_placed_before_lose_their_rd_bubble() {
+        let mut doc = Document::from_model(crate::sample::sample_house());
+        let l = level(doc.model());
+        let new = crate::catalogue::services::room_hrv("vzt/dec/A50-1", "VENTO", 0.16, 0.45, 2.0);
+        assert!(!new
+            .object
+            .symbol
+            .iter()
+            .any(|s| matches!(s, SymbolItem::Text { .. })));
+        // a unit as 0.9.x placed it: with "RD" by its symbol
+        let mut old = new.clone();
+        old.object.symbol.push(SymbolItem::Text {
+            at: DVec2::new(0.0, -0.25),
+            text: "RD".into(),
+        });
+        let (tx, id) = place(doc.model(), &old, l, DVec2::new(1.0, 1.0), 0.0);
+        doc.commit(tx).unwrap();
+        let texts = |m: &Model| {
+            type_of(m, m.get(id).unwrap())
+                .unwrap()
+                .symbol
+                .iter()
+                .filter(|s| matches!(s, SymbolItem::Text { .. }))
+                .count()
+        };
+        assert_eq!(texts(doc.model()), 1);
+        let lines = type_of(doc.model(), doc.model().get(id).unwrap())
+            .unwrap()
+            .symbol
+            .len();
+        let tx = mend_heat_pump_symbols(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(texts(doc.model()), 0);
+        // its outline and cross stay
+        let after = type_of(doc.model(), doc.model().get(id).unwrap())
+            .unwrap()
+            .symbol
+            .len();
+        assert_eq!(after, lines - 1);
+        // once
+        assert!(mend_heat_pump_symbols(doc.model()).is_none());
     }
 
     #[test]
