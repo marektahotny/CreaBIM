@@ -89,6 +89,8 @@ CUSTOM={
  # the statics' loads and take-down (George 2026-12-03)
  # the timber roof check: a frame (rafters, collar, post) and a tick
  "roof-check": '<path d="M2 15 12 6l10 9" /><path d="M5.5 12h13M12 6v6" /><circle cx="18" cy="18" r="5" /><path d="m15.7 18 1.6 1.6 3-3.2" />',
+ # an RC lintel between two supports, a column and a wall (George 2026-12-09)
+ "lintel-free": '<rect width="20" height="4" x="2" y="4" rx="1" /><rect width="4" height="14" x="2" y="8" /><rect width="4" height="14" x="18" y="8" /><path d="M18 12l4-3M18 17l4-3M18 22l4-3" /><path d="M8 15h8" /><path d="m10 13-2 2 2 2" /><path d="m14 13 2 2-2 2" />',
  "rebar-detail": '<rect width="14" height="12" x="2" y="3" rx="1" /><circle cx="5.5" cy="6.5" r="1.2" /><circle cx="12.5" cy="6.5" r="1.2" /><circle cx="5.5" cy="11.5" r="1.2" /><circle cx="12.5" cy="11.5" r="1.2" /><path d="M15 14h4l3 3v5h-7z" /><path d="M17 19h3" />',
  "statics-loads": '<path d="M3 13h18" /><path d="M5 13l-2 5h4z" /><path d="M19 13l-2 5h4z" /><path d="M8 3v7" /><path d="m6 8 2 2 2-2" /><path d="M16 3v7" /><path d="m14 8 2 2 2-2" />',
  # the steel frame computed in space: posts, beams, crossed rods (George 2026-12-07)

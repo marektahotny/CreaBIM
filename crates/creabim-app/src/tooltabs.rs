@@ -82,6 +82,14 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             T(Tool::Window),
             T(Tool::Opening),
             T(Tool::Niche),
+            // also under Statika › Lintels: George 2026-12-09 "aj v
+            // architektúre ho potrebujem mať a kresliť"
+            act(
+                "masonry:rc-lintel-free",
+                "RC lintel between supports",
+                "lintel-free",
+                "An RC lintel cast on site between two supports (a column and a wall, two walls, two columns): click the face of one, then the other; it rests on each and is checked, reinforced and drawn as the other RC lintels",
+            ),
             act(
                 "joinery:edit",
                 "Window and door editor",

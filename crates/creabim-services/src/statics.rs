@@ -1146,7 +1146,7 @@ fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
                 // the timber and steel of a roof are not under slabs;
                 // lintels and ring beams go with their wall
                 if b.framing.is_some()
-                    || b.lintel.is_some()
+                    || b.lintel.as_ref().is_some_and(|l| !is_free_lintel(l))
                     || b.piece.is_some()
                     || creabim_core::structural::is_ring_beam(e)
                     || b.start.distance(b.end) < 0.05
@@ -1182,8 +1182,30 @@ fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
                 && b.top <= w.top + 0.01
         })
     };
-    let beams = beams.into_iter().filter(|b| !in_wall(b)).collect();
+    let free = free_lintels(model);
+    let beams = beams
+        .into_iter()
+        .filter(|b| free.contains(&b.id) || !in_wall(b))
+        .collect();
     (walls, beams)
+}
+
+/// A monolithic RC lintel over no opening: one placed between two
+/// supports (a column and a wall, two walls, two columns – George
+/// 2026-12-09), carrying what stands and lies on it as a beam does.
+pub fn is_free_lintel(l: &creabim_core::masonry::Lintel) -> bool {
+    l.opening.is_none() && l.cast.is_some()
+}
+
+/// The model's lintels placed between supports, by their id.
+fn free_lintels(model: &Model) -> Vec<ElementId> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Beam(b) if b.lintel.as_ref().is_some_and(is_free_lintel) => Some(e.id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The beams (lintels drawn as beams, RC lintels) lying in a wall over
@@ -2479,8 +2501,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             _ => None,
         })
         .collect();
-    // beams: line load, half to each end's wall
-    for b in &beams {
+    // beams: line load, half to each end's wall; the lintels between
+    // supports go with the walls, under the ones standing on them
+    let free = free_lintels(model);
+    for b in beams.iter().filter(|b| !free.contains(&b.id)) {
         let len = b.a.distance(b.b);
         let got = arriving
             .iter()
@@ -2552,8 +2576,27 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     }
 
     // walls from the top down: each one's load onto what is under it
-    let mut order: Vec<&Support> = walls.iter().collect();
+    let mut order: Vec<&Support> = walls
+        .iter()
+        .chain(beams.iter().filter(|b| free.contains(&b.id)))
+        .collect();
     order.sort_by(|a, b| b.base.total_cmp(&a.base));
+    // the walls standing on a lintel between supports: the lintel, the
+    // wall, its weight a m², its height, what its top carries a m besides
+    // the trusses, the trusses on it, how long it stands on the lintel,
+    // its load a m at its base
+    #[allow(clippy::type_complexity)]
+    let mut standing: Vec<(
+        ElementId,
+        ElementId,
+        f64,
+        f64,
+        Load,
+        Vec<(DVec2, Load, String)>,
+        f64,
+        Load,
+    )> = vec![];
+    let mut free_n = 0;
     let footings: Vec<(ElementId, DVec2, DVec2, f64, f64)> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -2601,6 +2644,136 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     let mut on_footing: Vec<(ElementId, Load, Vec<ElementId>)> = vec![];
     for w in order {
         let Some(we) = model.get(w.id) else { continue };
+        // a lintel between supports: what stands and lies on it, half to
+        // each end's column or wall
+        if let ElementKind::Beam(bm) = &we.kind {
+            let Some(cast) = bm.lintel.as_ref().and_then(|l| l.cast) else {
+                continue;
+            };
+            free_n += 1;
+            let len = w.a.distance(w.b);
+            if len < 0.05 {
+                continue;
+            }
+            let dir = (w.b - w.a) / len;
+            let bearing = cast.bearing.max(0.0);
+            let clear = (len - 2.0 * bearing).max(0.05);
+            let got = arriving
+                .iter()
+                .find(|x| x.0 == w.id)
+                .map(|x| x.1)
+                .unwrap_or(Load::ZERO);
+            let (own_g, _) = build_up(model, w.id);
+            let own = own_g * w.thick;
+            let total = got.plus(Load {
+                g: own * len,
+                q: Some(0.0),
+                s: Some(0.0),
+            });
+            let on: Vec<_> = standing.iter().filter(|x| x.0 == w.id).collect();
+            // the longest wall on it is the masonry over it; the others'
+            // loads and what lies on it straight (slabs, roofs) on its top
+            let main = on.iter().max_by(|a, b| a.6.total_cmp(&b.6));
+            let walls_on = on.iter().fold(Load::ZERO, |a, x| a.plus(x.7.scaled(x.6)));
+            let direct = Load {
+                g: got.g - walls_on.g,
+                q: got.q.zip(walls_on.q).map(|(a, b)| a - b),
+                s: got.s.zip(walls_on.s).map(|(a, b)| a - b),
+            };
+            let others = on
+                .iter()
+                .filter(|x| main.is_none_or(|m| m.1 != x.1))
+                .fold(Load::ZERO, |a, x| a.plus(x.7.scaled(x.6)));
+            let extra = direct.plus(others).scaled(1.0 / len);
+            let mut notes: Vec<String> = vec![];
+            let lintel = match main {
+                Some(m) => {
+                    notes.push(format!("na ňom stojí {}", label_of(m.1)));
+                    LintelLoad {
+                        wall_g: m.2,
+                        // from its underside, as over an opening
+                        over: m.3 + bm.depth,
+                        rest: m.4.plus(extra),
+                        points: m
+                            .5
+                            .iter()
+                            .map(|(p, l, n)| ((*p - w.a).dot(dir) - bearing, *l, n.clone()))
+                            .collect(),
+                    }
+                }
+                None => LintelLoad {
+                    wall_g: 0.0,
+                    over: 0.0,
+                    rest: extra,
+                    points: vec![],
+                },
+            };
+            let name = match we.mark.clone() {
+                Some(m) if !m.trim().is_empty() => m,
+                _ => format!("ŽB preklad {:02}", free_n),
+            };
+            let mut row = LineRow {
+                id: w.id,
+                kind: LineKind::Lintel,
+                name: format!("{name} – medzi podperami"),
+                storey: level_name(model, bm.level),
+                length: clear,
+                top: got.scaled(1.0 / len),
+                own,
+                base: total.scaled(1.0 / len),
+                width: w.thick,
+                onto: vec![],
+                ring: None,
+                notes,
+                lintel: Some(lintel),
+            };
+            let reach = bearing + 0.3;
+            for end in [w.a, w.b] {
+                if let Some(c) = columns
+                    .iter()
+                    .find(|c| c.1.distance(end) < reach && c.2 > w.base - 0.05)
+                {
+                    row.notes.push(format!(
+                        "reakcia {:.2} kN (G {:.2}) do stĺpa",
+                        total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
+                        total.g / 2.0
+                    ));
+                    row.onto.push(c.0);
+                    continue;
+                }
+                let under = walls
+                    .iter()
+                    .filter(|u| {
+                        // under the lintel's underside, reaching up to
+                        // it at least (a wall running on holds it too)
+                        u.base < w.base - 0.3 && u.top > w.base - 0.05
+                    })
+                    .min_by(|x, y| seg_dist(end, x.a, x.b).total_cmp(&seg_dist(end, y.a, y.b)))
+                    .filter(|u| seg_dist(end, u.a, u.b) < u.thick / 2.0 + reach);
+                match under {
+                    Some(u) => {
+                        add_to(&mut arriving, u.id, total.scaled(0.5));
+                        row.onto.push(u.id);
+                        row.notes.push(format!(
+                            "reakcia {:.2} kN (G {:.2}) do steny",
+                            total.g / 2.0
+                                + total.q.unwrap_or(0.0) / 2.0
+                                + total.s.unwrap_or(0.0) / 2.0,
+                            total.g / 2.0
+                        ));
+                    }
+                    None => {
+                        row.notes.push("koniec bez podpory".into());
+                        out.warnings.push(format!(
+                            "{}: koniec prekladu nie je na stĺpe ani na nosnej stene.",
+                            row.name
+                        ));
+                    }
+                }
+            }
+            out.lintels.push(row);
+            continue;
+        }
         let ElementKind::Wall(wall) = &we.kind else {
             continue;
         };
@@ -2728,8 +2901,39 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 },
             });
         }
-        // what stands under it: walls on its line, else a strip footing
+        // what stands under it: lintels between supports, walls on its
+        // line, else a strip footing
         let mut covered = 0.0;
+        for l in beams
+            .iter()
+            .filter(|b| free.contains(&b.id) && (b.top - w.base).abs() < 0.1 && b.base < w.base)
+        {
+            let ld = (l.b - l.a).normalize_or_zero();
+            if dir.perp_dot(ld).abs() > 0.05
+                || seg_dist(l.a, w.a - dir * 1e3, w.b + dir * 1e3) > (w.thick + l.thick) / 2.0
+            {
+                continue;
+            }
+            let t0 = (l.a - w.a).dot(dir);
+            let t1 = (l.b - w.a).dot(dir);
+            let o = (t0.max(t1).min(len) - t0.min(t1).max(0.0)).max(0.0);
+            if o < 0.05 {
+                continue;
+            }
+            covered += o;
+            add_to(&mut arriving, l.id, base.scaled(o));
+            row.onto.push(l.id);
+            standing.push((
+                l.id,
+                w.id,
+                g_m2,
+                wall.height,
+                rest,
+                on_me.iter().map(|x| (x.1, x.2, x.3.clone())).collect(),
+                o,
+                base,
+            ));
+        }
         for u in walls
             .iter()
             .filter(|u| u.id != w.id && (u.top - w.base).abs() < 0.6 && u.base < w.base - 0.3)
@@ -3508,6 +3712,87 @@ mod tests {
         assert!((p.bearing - 2.8).abs() < 1e-9);
         tx.apply(&mut m).unwrap();
         m
+    }
+
+    /// George 2026-12-09: an RC lintel between a wall and a column, with
+    /// masonry standing on it, carries that masonry down to both.
+    #[test]
+    fn a_lintel_between_a_wall_and_a_column_carries_the_wall_on_it() {
+        use creabim_core::members::{Column, Profile};
+        use creabim_core::{Element, Level, Transaction, Wall};
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mut w1 = Wall::new(l, DVec2::new(0.0, 0.0), DVec2::new(3.0, 0.0), 0.3, 3.0);
+        w1.bearing = Some(true);
+        let w1 = Element::new("Stena", ElementKind::Wall(w1));
+        let mut c = Column::new(
+            l,
+            DVec2::new(5.15, 0.0),
+            Profile::Rectangle {
+                width: 0.3,
+                depth: 0.3,
+            },
+        );
+        c.height = Some(3.0);
+        let c = Element::new("Stĺp", ElementKind::Column(c));
+        let (w1_id, c_id) = (w1.id, c.id);
+        Transaction::new("t")
+            .insert(lv)
+            .insert(w1)
+            .insert(c)
+            .apply(&mut m)
+            .unwrap();
+        // between the wall's end and the column's face, top at 2,5 m
+        let mut e = creabim_core::masonry::free_cast_lintel(
+            &m,
+            l,
+            DVec2::new(3.0, 0.0),
+            DVec2::new(5.0, 0.0),
+            0.2,
+        )
+        .unwrap();
+        if let ElementKind::Beam(b) = &mut e.kind {
+            assert!((b.start.distance(b.end) - 2.5).abs() < 1e-9);
+            assert!((b.depth - 0.25).abs() < 1e-9);
+            assert!((b.width - 0.3).abs() < 1e-9);
+            b.top_offset = 0.5;
+        }
+        let lid = e.id;
+        // masonry over the gap up to the storey's top
+        let mut w2 = Wall::new(l, DVec2::new(3.0, 0.0), DVec2::new(5.0, 0.0), 0.3, 0.5);
+        w2.bearing = Some(true);
+        w2.base_offset = 2.5;
+        let w2 = Element::new("Stena", ElementKind::Wall(w2));
+        let w2_id = w2.id;
+        Transaction::new("t")
+            .insert(e)
+            .insert(w2)
+            .apply(&mut m)
+            .unwrap();
+        let td = take_down(&m, &Settings::default(), &template());
+        let row = td.lintels.iter().find(|r| r.id == lid).expect("its row");
+        assert!((row.length - 2.0).abs() < 1e-9, "{row:?}");
+        let ll = row.lintel.as_ref().unwrap();
+        // masonry 0,5 m + its own 0,25 m, from its underside
+        assert!((ll.over - 0.75).abs() < 1e-9, "{ll:?}");
+        assert!(
+            row.onto.contains(&w1_id) && row.onto.contains(&c_id),
+            "{row:?}"
+        );
+        // the wall on it stands on it, not on nothing
+        let w2_row = td.walls.iter().find(|r| r.id == w2_id).unwrap();
+        assert!(w2_row.onto.contains(&lid), "{w2_row:?}");
+        assert!(
+            !w2_row.notes.iter().any(|n| n.contains("nepodopretá")),
+            "{w2_row:?}"
+        );
     }
 
     #[test]

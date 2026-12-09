@@ -1577,6 +1577,87 @@ pub fn cast_lintel(model: &Model, opening: ElementId) -> Option<Element> {
     Some(Element::new(RC_LINTEL, ElementKind::Beam(b)))
 }
 
+/// A monolithic RC lintel between two supports (a column and a wall,
+/// two walls, two columns – George 2026-12-09), `a` and `b` the faces of
+/// the supports on `level`: the clear span between them, resting the
+/// usual bearing on each beyond them, deep a twelfth of the span (at
+/// least 250 mm), as wide as the core of a wall it runs on from (or the
+/// column it rests on, the narrower), else `width`; its top under the
+/// slab over it.
+pub fn free_cast_lintel(
+    model: &Model,
+    level: ElementId,
+    a: DVec2,
+    b: DVec2,
+    width: f64,
+) -> Option<Element> {
+    let span = a.distance(b);
+    if span < 0.05 {
+        return None;
+    }
+    let d = (b - a) / span;
+    let c = CastLintel::usual(span);
+    // the supports' widths across it
+    let mut widths: Vec<f64> = vec![];
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Wall(w) if w.level == level && w.curtain.is_none() => {
+                let wd = w.direction();
+                if wd.perp_dot(d).abs() > 0.05 {
+                    continue;
+                }
+                let near = |p: DVec2| {
+                    let t = (p - w.start).dot(wd).clamp(0.0, w.length());
+                    (w.start + wd * t).distance(p) <= w.thickness / 2.0 + 0.05
+                };
+                if near(a) || near(b) {
+                    widths.push(core_thickness(model, w));
+                }
+            }
+            ElementKind::Column(col) if col.level == level => {
+                let (cw, cd) = match col.profile {
+                    crate::members::Profile::Rectangle { width, depth } => (width, depth),
+                    crate::members::Profile::Round { diameter } => (diameter, diameter),
+                };
+                let r = col.rotation.to_radians();
+                let x = DVec2::new(r.cos(), r.sin());
+                // its size along the lintel and across it
+                let (along, across) = if x.dot(d).abs() >= std::f64::consts::FRAC_1_SQRT_2 {
+                    (cw, cd)
+                } else {
+                    (cd, cw)
+                };
+                let off = |p: DVec2| {
+                    (p - col.position).dot(d).abs() <= along / 2.0 + 0.05
+                        && (p - col.position).perp_dot(d).abs() <= across / 2.0 + 0.05
+                };
+                if off(a) || off(b) {
+                    widths.push(across);
+                }
+            }
+            _ => {}
+        }
+    }
+    let width = widths
+        .into_iter()
+        .reduce(f64::min)
+        .unwrap_or(width)
+        .max(0.05);
+    let mut beam = Beam::new(level, a - d * c.bearing, b + d * c.bearing);
+    beam.width = width;
+    beam.depth = c.depth;
+    beam.material = concrete(model);
+    beam.top_offset = crate::members::beam_top_offset(model, level, a, b);
+    beam.lintel = Some(Lintel {
+        product: String::new(),
+        opening: None,
+        across: 0.0,
+        mark_at: None,
+        cast: Some(c),
+    });
+    Some(Element::new(RC_LINTEL, ElementKind::Beam(beam)))
+}
+
 fn place(model: &Model, b: &Beam, l: &Lintel, p: &LintelProduct, o: &Opening, w: &Wall) -> Beam {
     let d = w.direction();
     let n = d.perp();

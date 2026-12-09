@@ -236,6 +236,9 @@ pub struct MemberSettings {
     /// The beam this chain placed last: the next joins only it, and a new
     /// chain starts with none (MU40: a new Beam command joined the old one).
     pub last_beam: Option<ElementId>,
+    /// The Beam tool draws an RC lintel between two supports: its clicks
+    /// the supports' faces (George 2026-12-09).
+    pub free_lintel: bool,
     /// The roof timber or steel member the Beam and Column tools draw
     /// next (Statika tab, George 2026-11-26); none, a plain beam or
     /// column.
@@ -291,6 +294,7 @@ impl Default for MemberSettings {
             railing_section: None,
             railing_style: RailStyle::default(),
             last_beam: None,
+            free_lintel: false,
             framing: None,
             framing_angle: 0.0,
             framing_pair: true,
@@ -453,8 +457,32 @@ pub fn click(
                 None => {
                     state.members.last_beam = None;
                     state.pending = Some(p);
-                    state.status = Some("Click the beam's other end.".into());
+                    state.status = Some(
+                        if set.free_lintel {
+                            "Click the face of the other support (column or wall)."
+                        } else {
+                            "Click the beam's other end."
+                        }
+                        .into(),
+                    );
                     Ok(())
+                }
+                Some(a) if a.distance(p) > 0.05 && set.free_lintel => {
+                    // an RC lintel between supports: one a time
+                    state.pending = None;
+                    let Some(e) = creabim_core::masonry::free_cast_lintel(
+                        doc.model(),
+                        level,
+                        a,
+                        p,
+                        set.beam_width,
+                    ) else {
+                        return Ok(());
+                    };
+                    state.status = Some(
+                        "RC lintel added: bearing 250 mm (400 mm over 4 m) beyond each face, depth a twelfth of the span, at least 250 mm. Click the next one's first support; Esc ends.".into(),
+                    );
+                    add(doc, selection, e, "Place RC lintel")
                 }
                 Some(a) if a.distance(p) > 0.05 => {
                     let mut b = Beam::new(level, a, p);
@@ -3291,6 +3319,23 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         | Tool::Capping
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::flashingui::tool_options(&m.flashing, state.tool),
+        // an RC lintel between supports: its size comes from its span
+        Tool::Beam if m.free_lintel => vec![
+            json!({
+                "kind": "meta",
+                "label": crate::i18n::tr("Depth L/12 (at least 250 mm), bearing 250 mm (over 4 m 400 mm) past each support's face, width as the supports'"),
+            }),
+            num(
+                "beam_width",
+                "Width",
+                m.beam_width,
+                "m",
+                0.01,
+                0.05,
+                2.0,
+                "Width of the lintel where neither support gives one (a wall's core, a column's size)",
+            ),
+        ],
         Tool::Beam => vec![
             json!({
                 "kind": "menu", "key": "beam.corner", "label": "Corners",
@@ -3769,6 +3814,41 @@ mod tests {
         sel.active
             .and_then(|id| doc.model().get(id))
             .map(|e| &e.kind)
+    }
+
+    /// George 2026-12-09: an RC lintel between two supports, by the
+    /// supports' faces; one a time, not chained.
+    #[test]
+    fn the_beam_tool_draws_an_rc_lintel_between_supports() {
+        let (mut doc, level, mut st, mut sel) = setup();
+        st.members.free_lintel = true;
+        for x in [10.0, 13.0, 20.0, 22.0] {
+            click(
+                &mut doc,
+                level,
+                Tool::Beam,
+                DVec2::new(x, 0.0),
+                &mut st,
+                &mut sel,
+            )
+            .unwrap();
+        }
+        let lintels: Vec<&creabim_core::members::Beam> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Beam(b) if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()) => {
+                    Some(b)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lintels.len(), 2);
+        // 3 m clear: 250 mm beyond each face, 250 deep (3/12 = 0,25)
+        let b = lintels.iter().find(|b| b.start.x < 11.0).unwrap();
+        assert!((b.start.x - 9.75).abs() < 1e-9 && (b.end.x - 13.25).abs() < 1e-9);
+        assert!((b.depth - 0.25).abs() < 1e-9);
+        assert!(b.lintel.as_ref().unwrap().opening.is_none());
     }
 
     #[test]

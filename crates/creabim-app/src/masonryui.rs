@@ -153,6 +153,15 @@ impl CreaBimApp {
         true
     }
 
+    /// The Beam tool as an RC lintel between two supports (George
+    /// 2026-12-09): two clicks, the supports' faces.
+    pub(super) fn start_free_lintel(&mut self) {
+        self.plan.members.free_lintel = true;
+        self.plan.members.beam_section = None;
+        self.shell.tab_tool = Some(crate::planview::Tool::Beam);
+        self.status = tr("RC lintel between supports: click the face of the first support (column or wall), then the face of the other. It rests 250 mm on each (400 mm over 4 m), deep a twelfth of the span. Esc ends.");
+    }
+
     /// The masonry plan of the open plan's storey: opened, made the first
     /// time as a copy of the open plan.
     fn open_masonry_plan(&mut self) {
