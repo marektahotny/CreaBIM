@@ -68,6 +68,14 @@ pub fn gutter_click(
     if d.trace.last().is_some_and(|l| l.distance(q) < 0.02) {
         return finish_gutter(doc, level, state, selection);
     }
+    // the first point clicked again: all the way round, one mitred
+    // corner where it began, and hung at once
+    if d.trace.len() >= 3 && d.roof == Some(roof) && d.trace[0].distance(q) < flashing::CLOSE_REACH
+    {
+        let first = d.trace[0];
+        d.trace.push(first);
+        return finish_gutter(doc, level, state, selection);
+    }
     if d.roof.is_some_and(|r| r != roof) && !d.trace.is_empty() {
         state.status = Some("A gutter follows one roof: click on the same roof's eave.".into());
         return Ok(());
@@ -76,7 +84,7 @@ pub fn gutter_click(
     d.trace.push(q);
     state.pending = Some(q);
     state.status = Some(
-        "Click the next corner of the eave; click the last point again (or Enter) to hang the gutter. Esc cancels."
+        "Click the next corner of the eave; click the first point to go all the way round, or the last point again (or Enter) to hang the gutter. Esc cancels."
             .into(),
     );
     Ok(())
