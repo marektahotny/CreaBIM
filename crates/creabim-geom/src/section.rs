@@ -1776,7 +1776,12 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             .marker_parts()
             .or_else(own_lines),
     ) {
-        crate::markers::restyle_sections(model, &mut d.items, &parts, v.scale / 1000.0);
+        // with each mark's text where it was dragged in this plan
+        let own = match model.get(view).map(|e| &e.kind) {
+            Some(ElementKind::View(own)) => Some(own),
+            _ => None,
+        };
+        crate::markers::restyle_sections(model, own, &mut d.items, &parts, v.scale / 1000.0);
     }
     if let Some(stage) = v.reno {
         reno_colours(model, stage, &mut d.items);

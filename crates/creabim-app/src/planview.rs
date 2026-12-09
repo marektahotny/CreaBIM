@@ -9666,6 +9666,12 @@ fn edit_dimension_value(
 /// The boxes of the pipes' size labels and the fixtures' and devices'
 /// marks (S 16x2, WC, U), each with a little paper round it.
 fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(DVec2, DVec2)> {
+    // a section mark's text (3-3') too: it is dragged on its own, the
+    // section stays (George 2026-12-09)
+    let pad = DVec2::splat(mm * 0.8);
+    let sections = creabim_geom::markers::section_texts(model, items)
+        .into_iter()
+        .map(|(_, _, lo, hi)| (lo - pad, hi + pad));
     items
         .iter()
         .filter_map(|it| match it {
@@ -9696,6 +9702,7 @@ fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(
             }
             _ => None,
         })
+        .chain(sections)
         .collect()
 }
 
@@ -9722,6 +9729,13 @@ fn column_mark(model: &creabim_core::Model, id: ElementId) -> bool {
 /// A pipe's size label, a fixture's or device's mark or a tiling's
 /// mark at `w`.
 fn on_mark(model: &creabim_core::Model, items: &[PlanItem], w: DVec2, mm: f64) -> bool {
+    let pad = DVec2::splat(mm * 0.8);
+    if creabim_geom::markers::section_texts(model, items)
+        .iter()
+        .any(|(_, _, lo, hi)| w.cmpge(*lo - pad).all() && w.cmple(*hi + pad).all())
+    {
+        return true;
+    }
     items.iter().any(|it| match it {
         PlanItem::Annotation { id, item }
             if matches!(
@@ -9766,6 +9780,10 @@ fn drag_annotation(
     // the labels of the water axonometry and the drain sections
     if creabim_geom::labels::movable(doc.model(), view) {
         return drag_drawn_label(doc, view, drawing, xf, response, state, selection);
+    }
+    // a section mark's text (3-3') in a plan
+    if let Some(r) = drag_section_text(doc, view, drawing, xf, response, state, selection, mm) {
+        return Some(r);
     }
     if response.drag_started_by(egui::PointerButton::Primary) {
         let p = response
@@ -10176,6 +10194,82 @@ fn drag_drawn_label(
     let n = n? as u32;
     let by = start + p - grab;
     let r = doc.edit_merged(view, "Move label", |e| {
+        if let ElementKind::View(v) = &mut e.kind {
+            match v.label_moves.iter_mut().find(|m| m.of == id && m.n == n) {
+                Some(m) => m.by = by,
+                None => v
+                    .label_moves
+                    .push(creabim_core::LabelMove { of: id, n, by }),
+            }
+        }
+    });
+    Some(r.err().map(|e| e.to_string()))
+}
+
+/// Drags the text of a section's or an elevation's mark in a plan (the
+/// "3-3'" at the line's end): kept in the plan view as the section's
+/// label 0 (the line's start) or 1 (its end), paper mm; the section and
+/// its arrows stay (George 2026-12-09).
+#[allow(clippy::too_many_arguments)]
+fn drag_section_text(
+    doc: &mut Document,
+    view: ElementId,
+    drawing: &Drawing,
+    xf: &Xf,
+    response: &egui::Response,
+    state: &mut PlanState,
+    selection: &mut Selection,
+    mm: f64,
+) -> Option<Option<String>> {
+    let is_section = |doc: &Document, id: ElementId| {
+        matches!(
+            doc.model().get(id).map(|e| &e.kind),
+            Some(ElementKind::View(v)) if v.callout.is_none()
+                && matches!(v.kind, creabim_core::ViewKind::Section { .. })
+        )
+    };
+    let moved = |doc: &Document, id: ElementId, n: u32| match doc.model().get(view).map(|e| &e.kind)
+    {
+        Some(ElementKind::View(v)) => v
+            .label_moves
+            .iter()
+            .find(|m| m.of == id && m.n == n)
+            .map_or(DVec2::ZERO, |m| m.by),
+        _ => DVec2::ZERO,
+    };
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        let p = response
+            .ctx
+            .input(|i| i.pointer.press_origin())
+            .or(response.interact_pointer_pos())?;
+        let w = xf.to_world(p);
+        let pad = DVec2::splat(mm * 0.8);
+        let hit = creabim_geom::markers::section_texts(doc.model(), &drawing.items)
+            .into_iter()
+            .rev()
+            .find(|(_, _, lo, hi)| w.cmpge(*lo - pad).all() && w.cmple(*hi + pad).all());
+        if let Some((id, n, _, _)) = hit {
+            state.anno_drag = Some((id, w, moved(doc, id, n), Some(n as usize)));
+            state.anno_group.clear();
+            state.drag_owner = Some(response.id);
+            selection.only(id);
+        }
+    }
+    let (id, grab, start, n) = state.anno_drag?;
+    if !is_section(doc, id) {
+        return None;
+    }
+    if state.drag_owner != Some(response.id) {
+        return Some(None);
+    }
+    if response.drag_stopped() || !response.dragged() {
+        state.anno_drag = None;
+        return Some(None);
+    }
+    let p = xf.to_world(response.interact_pointer_pos()?);
+    let n = n? as u32;
+    let by = start + (p - grab) / mm.max(1e-9);
+    let r = doc.edit_merged(view, "Move section mark text", |e| {
         if let ElementKind::View(v) = &mut e.kind {
             match v.label_moves.iter_mut().find(|m| m.of == id && m.n == n) {
                 Some(m) => m.by = by,
