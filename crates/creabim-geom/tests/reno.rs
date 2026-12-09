@@ -99,7 +99,9 @@ fn each_stage_draws_its_part_of_the_work() {
     // new: the wall gone, the door in red
     let (m, v, gone, door) = house(Some(RenoView::New));
     assert!(!shown(&m, v, gone) && shown(&m, v, door));
-    assert_eq!(tints(&m, v, door), vec![reno::NEW]);
+    // (its hole in the existing wall, frame and leaf washed red)
+    let t = tints(&m, v, door);
+    assert!(!t.is_empty() && t.iter().all(|c| *c == reno::NEW));
 }
 
 #[test]
@@ -121,4 +123,70 @@ fn a_window_keeps_its_mark_in_every_stage() {
             assert_eq!(all.get(&id), Some(&m), "{s:?}");
         }
     }
+}
+
+/// Coloured linework of element `id`: its curves' colours.
+fn curves(m: &Model, view: ElementId, id: ElementId) -> Vec<[f32; 3]> {
+    view_drawing(m, view)
+        .unwrap()
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            PlanItem::Curve { id: t, rgb, .. } if *t == id => Some(*rgb),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_demolished_door_is_drawn_yellow() {
+    // George 2026-12-09: a door set to Búrané stayed black in "Všetko"
+    let (mut m, v, _, _) = house(Some(RenoView::All));
+    let door = m
+        .iter()
+        .find(|e| {
+            matches!(&e.kind, ElementKind::Opening(o) if o.kind == OpeningKind::Door)
+                && e.reno == Some(Reno::Existing)
+        })
+        .cloned()
+        .expect("an existing door");
+    let mut gone = door.clone();
+    gone.reno = Some(Reno::Demolished);
+    Transaction::new("Demolish")
+        .replace(door.clone(), gone)
+        .apply(&mut m)
+        .unwrap();
+    for stage in [RenoView::All, RenoView::Demolition, RenoView::Existing] {
+        let mut m = m.clone();
+        let view = m.get(v).unwrap().clone();
+        let mut staged = view.clone();
+        if let ElementKind::View(sv) = &mut staged.kind {
+            sv.reno = Some(stage);
+        }
+        Transaction::new("Stage")
+            .replace(view, staged)
+            .apply(&mut m)
+            .unwrap();
+        let c = curves(&m, v, door.id);
+        if stage == RenoView::Existing {
+            // existing state: plain
+            assert!(c.is_empty());
+            continue;
+        }
+        assert!(!c.is_empty(), "{stage:?}");
+        assert!(c.iter().all(|c| *c == reno::DEMOLISHED), "{stage:?}");
+        assert!(
+            tints(&m, v, door.id).contains(&reno::DEMOLISHED),
+            "{stage:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_door_is_drawn_red_in_the_new_state() {
+    let (m, v, _, door) = house(Some(RenoView::New));
+    let c = curves(&m, v, door);
+    assert!(!c.is_empty() && c.iter().all(|c| *c == reno::NEW));
+    let (m, v, _, door) = house(Some(RenoView::Existing));
+    assert!(curves(&m, v, door).is_empty());
 }
