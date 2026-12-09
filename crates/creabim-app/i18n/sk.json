@@ -10707,6 +10707,7 @@
   "the connections differ from the built-in object": "pripojenia sa líšia od vstavaného objektu",
   "no built-in object has the key {}": "žiadny vstavaný objekt nemá kľúč {}",
   "Circulating pumps and pump groups": "Obehové čerpadlá a čerpadlové skupiny",
+  "Drain accessories (vent heads, air admittance valves, condensate traps)": "Príslušenstvo kanalizácie (odvetracie hlavice, privzdušňovacie ventily, sifóny na kondenzát)",
   "Extract fans": "Odsávacie ventilátory",
   "Extract valves": "Odvodné ventily",
   "Outlets to the outdoors": "Vyústenia do exteriéru",

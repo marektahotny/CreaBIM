@@ -277,6 +277,39 @@ pub fn valve_fields(
             label = "Reverse the flow";
         }
     }
+    // a drain accessory of a maker's range: its product (George
+    // 2026-12-09: "sortiment HL ... do knižnice")
+    if creabim_services::drainacc::KINDS.contains(&v.kind.as_str())
+        && creabim_services::fittings::is_drain(pipe.kind())
+    {
+        use creabim_services::drainacc;
+        let tr = crate::i18n::tr;
+        let d = pipe.outer_mm;
+        let shown = drainacc::chosen(&v.kind, d, v.product.as_deref())
+            .map_or(tr("Generic"), |p| format!("{} {}", p.article, p.name));
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                for p in drainacc::for_valve(&v.kind, d) {
+                    let on = v.product.as_deref() == Some(p.id);
+                    let flow = if p.flow_ls >= 0.1 {
+                        format!(" · {} l/s", crate::i18n::num(p.flow_ls, 2))
+                    } else {
+                        String::new()
+                    };
+                    if ui
+                        .selectable_label(on, format!("{} {}", p.article, p.name))
+                        .on_hover_text(format!("{}{flow} · {}\n{}", p.maker, p.about, p.source))
+                        .clicked()
+                        && !on
+                    {
+                        v.product = Some(p.id.to_string());
+                        label = "Product";
+                    }
+                }
+            });
+    }
     if matches!(v.kind.as_str(), "ventilator" | "vyustO" | "vyfukVzt") {
         use creabim_services::extractfans as xf;
         let tr = crate::i18n::tr;

@@ -943,6 +943,18 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcValve", "AIRRELEASE"),
         "STN EN 12380, STN EN 12056-2",
     )),
+    // a condensate trap, siphon or drip funnel of a boiler, an air
+    // conditioner or a heat pump (George 2026-12-09: "odvody z
+    // kondenzov")
+    nocalc(vk(
+        "kondenzat",
+        "Odvod kondenzátu (sifón, lievik)",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcWasteTerminal", "WASTETRAP"),
+        "STN EN 12056-1, STN EN 1451",
+    )),
     nocalc(vk(
         "cistiaci",
         "Čistiaci kus",
@@ -1450,7 +1462,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 36);
+        assert_eq!(VALVE_KINDS.len(), 37);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();

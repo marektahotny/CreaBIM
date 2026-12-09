@@ -34,6 +34,10 @@ pub const OBJECTS: &str = "objekty";
 /// (`crate::circpump`).
 pub const PUMPS: &str = "cerpadla";
 
+/// The category of the drains' accessories (vent heads, air admittance
+/// valves, condensate traps and funnels): `crate::drainacc::DrainProduct`.
+pub const DRAIN_PARTS: &str = "kanalizacia-prislusenstvo";
+
 /// The category of the extract fans with their curves (`crate::extractfans`).
 pub const FANS: &str = "ventilatory";
 
@@ -1356,6 +1360,12 @@ pub fn device_counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             circpump::PUMPS.len(),
             circpump::all().len(),
         ),
+        (
+            DRAIN_PARTS,
+            "Drain accessories (vent heads, air admittance valves, condensate traps)",
+            crate::drainacc::PRODUCTS.len(),
+            crate::drainacc::all().len(),
+        ),
         (FANS, "Extract fans", xf::FANS.len(), xf::fans().len()),
         (
             AIR_VALVES,
@@ -1426,6 +1436,10 @@ pub fn all_device_pattern_files() -> std::io::Result<Vec<(String, String)>> {
         crate::herzvalves::HERZ_VALVES,
     )?);
     out.extend(device_pattern_files(PUMPS, circpump::PUMPS)?);
+    out.extend(device_pattern_files(
+        DRAIN_PARTS,
+        crate::drainacc::PRODUCTS,
+    )?);
     out.extend(device_pattern_files(FANS, xf::FANS)?);
     out.extend(device_pattern_files(AIR_VALVES, xf::VALVES)?);
     out.extend(device_pattern_files(AIR_OUTLETS, xf::OUTLETS)?);
@@ -1718,10 +1732,11 @@ fn own_file(rel: &str) -> bool {
 }
 
 /// Every category's folder.
-pub const CATEGORIES: [&str; 23] = [
+pub const CATEGORIES: [&str; 24] = [
     PIPE_TYPES,
     OBJECTS,
     PUMPS,
+    DRAIN_PARTS,
     FANS,
     AIR_VALVES,
     AIR_OUTLETS,
@@ -2488,6 +2503,7 @@ mod tests {
         );
         same(VALVES, crate::herzvalves::HERZ_VALVES, &dirs);
         same(PUMPS, circpump::PUMPS, &dirs);
+        same(DRAIN_PARTS, crate::drainacc::PRODUCTS, &dirs);
         same(FANS, xf::FANS, &dirs);
         same(AIR_VALVES, xf::VALVES, &dirs);
         same(AIR_OUTLETS, xf::OUTLETS, &dirs);
@@ -2513,6 +2529,7 @@ mod tests {
     fn the_device_patterns_read_back_the_same() {
         use crate::{circpump, extractfans as xf};
         pattern_round_trip(PUMPS, circpump::PUMPS);
+        pattern_round_trip(DRAIN_PARTS, crate::drainacc::PRODUCTS);
         pattern_round_trip(SYSTEMS, creabim_core::mep::SYSTEMS);
         pattern_round_trip(VALVES, crate::herzvalves::HERZ_VALVES);
         pattern_round_trip(

@@ -1384,7 +1384,7 @@ pub fn drain_valve_label(
     if !creabim_services::fittings::is_drain(p.kind()) {
         return None;
     }
-    let product = creabim_services::drainacc::of_valve(&x.kind, p)?;
+    let product = creabim_services::drainacc::of_valve(&x.kind, p, x.product.as_deref())?;
     let node = x.at(p).truncate();
     let by = moves
         .iter()
