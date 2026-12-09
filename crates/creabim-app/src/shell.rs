@@ -6404,13 +6404,28 @@ impl CreaBimApp {
 mod tests {
     use super::*;
 
-    /// Every "New schedule" entry of the menus and tool tabs opens the
-    /// schedule it is named after (the ring beams' entry opened the
+    /// Every "New schedule" entry of the menus and tool tabs, in every
+    /// profession, opens the schedule it is named after (the ring beams' entry opened the
     /// lintels' list once a category was added before it).
     #[test]
     fn menu_schedule_entries_open_the_schedule_they_name() {
         let mut seen = 0;
-        for src in [include_str!("shell.rs"), include_str!("tooltabs.rs")] {
+        // every source file of the app: each profession's tab and menu
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![];
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        assert!(files.len() > 20, "{}", files.len());
+        for src in &files {
             for part in src.split("\"new.schedule:").skip(1) {
                 let Some(end) = part.find('"') else { continue };
                 let arg = &part[..end];
