@@ -347,7 +347,7 @@ impl CreaBimApp {
         if !crate::pipesui::action(&mut self.plan.members.pipe, head, arg) {
             return false;
         }
-        if head == "pipe" {
+        if head == "pipe" || head == "riser" {
             self.plan.tool = crate::planview::Tool::Pipe;
             self.plan.cancel();
             self.open_trade_plan();
@@ -376,7 +376,7 @@ impl CreaBimApp {
                 .map_or(d.pipe_type.clone(), |t| t.name.clone()),
             d.size_label()
         );
-        if head == "pipe.mode" && d.mode != crate::pipeedit::PipeMode::Draw {
+        if (head == "pipe.mode" || head == "riser") && d.mode != crate::pipeedit::PipeMode::Draw {
             self.status = crate::i18n::tr(d.mode.first_hint());
         }
         true

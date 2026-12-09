@@ -20,16 +20,25 @@ pub enum PipeMode {
     Offset,
     /// Joins two pipes where their lines meet.
     Join,
+    /// Places a riser where clicked, its bottom and top asked in a
+    /// dialog, from the storey's floor or from ±0,000 (George 2026-12-09).
+    Riser,
 }
 
 impl PipeMode {
-    pub const ALL: [PipeMode; 3] = [PipeMode::Draw, PipeMode::Offset, PipeMode::Join];
+    pub const ALL: [PipeMode; 4] = [
+        PipeMode::Draw,
+        PipeMode::Riser,
+        PipeMode::Offset,
+        PipeMode::Join,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
             PipeMode::Draw => "draw",
             PipeMode::Offset => "offset",
             PipeMode::Join => "join",
+            PipeMode::Riser => "riser",
         }
     }
 
@@ -38,6 +47,7 @@ impl PipeMode {
             PipeMode::Draw => "Draw pipes",
             PipeMode::Offset => "Offset part of a pipe",
             PipeMode::Join => "Join two pipes",
+            PipeMode::Riser => "Place a riser",
         }
     }
 
@@ -50,6 +60,9 @@ impl PipeMode {
             }
             PipeMode::Join => {
                 "Join: click the first pipe (a main one gets a tee where the other meets it)."
+            }
+            PipeMode::Riser => {
+                "Riser: click where it stands; its bottom and top are asked, from the storey's floor or from ±0,000."
             }
         }
     }

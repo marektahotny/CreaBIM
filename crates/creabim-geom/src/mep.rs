@@ -907,23 +907,34 @@ pub fn pipe_text(p: &Pipe) -> String {
     }
 }
 
-/// The mark of the stack a riser is of, as the office's drawings number
-/// them: `K` for foul drains, `D` for rainwater, `V` for water, with its
-/// number among the model's stacks of that letter, counted from the left
-/// and then from the bottom of the plan, so a stack has one mark on every
-/// floor. None for the other systems' risers.
-pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
+/// The letter of the stacks of a system's kind, as the office's drawings
+/// mark them: `K` foul drains, `D` rainwater, `V` water, `P` gas, `S`
+/// heating, `M` medical gases (George 2026-12-09). None for the rest.
+pub fn stack_letter(k: creabim_core::mep::SystemKind) -> Option<&'static str> {
     use creabim_core::mep::SystemKind as K;
-    use creabim_core::ElementKind;
-    let letter = |k: K| match k {
+    match k {
         K::Sanitary => Some("K"),
         K::Storm => Some("D"),
         K::ColdWater | K::HotWater | K::Circulation => Some("V"),
+        K::Gas => Some("P"),
+        K::HeatingSupply | K::HeatingReturn => Some("S"),
+        K::MedGas => Some("M"),
         _ => None,
-    };
+    }
+}
+
+/// The mark of the stack a riser is of, as the office's drawings number
+/// them ([`stack_letter`]), with its number among the model's stacks of
+/// that letter, counted from the left and then from the bottom of the
+/// plan, so a stack has one mark on every floor. None for the other
+/// systems' risers.
+pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
+    use creabim_core::ElementKind;
+    let letter = stack_letter;
     let l = letter(p.kind())?;
     // a stack's place, to the centimetre; water risers standing together
-    // (cold, hot, circulation within 30 cm) are one stack
+    // (cold, hot, circulation within 30 cm) are one stack, and so are a
+    // heating supply and return, the medical gases' pipes side by side
     let cell = |q: DVec2| ((q.x * 100.0).round() as i64, (q.y * 100.0).round() as i64);
     // the vertical pipes of the letter: their places and heights
     let upright: Vec<((i64, i64), f64, f64)> = model
@@ -957,7 +968,7 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
     places.sort();
     places.dedup();
     places.retain(|c| through(*c));
-    let near = if l == "V" { 30 } else { 0 };
+    let near = if matches!(l, "V" | "S" | "M") { 30 } else { 0 };
     let mut stacks: Vec<(i64, i64)> = vec![];
     for q in places {
         if !stacks
@@ -974,9 +985,17 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
     Some(format!("{l}{}", i + 1))
 }
 
+/// Does a riser from `lo` to `hi` (absolute heights, m) go through a
+/// ceiling into another storey, so it is a stack with a mark ([`stack_mark`])?
+pub fn passes_ceiling(model: &Model, lo: f64, hi: f64) -> bool {
+    floors_between(model)
+        .iter()
+        .any(|f| lo < f - CEILING && hi > f - 1e-6)
+}
+
 /// As far under a storey's floor as its ceiling below may reach, m: a
 /// pipe that only dips into the floor stays above it.
-const CEILING: f64 = 0.5;
+pub const CEILING: f64 = 0.5;
 
 /// The ceilings a stack may go through: the floors that have a storey
 /// under them and the top storey's ceiling.
@@ -1699,6 +1718,20 @@ impl Storeys {
         self.0
             .iter()
             .find(|s| s.1 <= z + 1e-6 && z <= s.1 + s.2 + 1e-6)
+            .map(|s| s.0)
+    }
+
+    /// The storey a piece of riser at `z` (absolute) belongs to: the
+    /// highest level at or under it, else the lowest (a stack's foot in
+    /// the ground under the lowest floor).
+    pub fn holding(&self, z: f64) -> Option<ElementId> {
+        self.0
+            .iter()
+            .find(|s| s.1 <= z + 1e-6)
+            .or_else(|| {
+                let low = self.0.iter().map(|s| s.1).fold(f64::MAX, f64::min);
+                self.0.iter().find(|s| (s.1 - low).abs() < 1e-6)
+            })
             .map(|s| s.0)
     }
 

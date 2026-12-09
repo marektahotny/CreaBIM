@@ -547,7 +547,7 @@ pub fn valve_fields(
 }
 
 /// The pipe's fields; the name of the change, or "" for none.
-pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
+pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str {
     let mut label = "";
     let width = ui.available_width().min(220.0);
     let current = p.system_def();
@@ -668,10 +668,41 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe) -> &'static str {
             label = "Pipe insulation";
         }
     }
-    if num(ui, "Start height", &mut p.start.z, -20.0, 50.0)
-        | num(ui, "End height", &mut p.end.z, -20.0, 50.0)
-    {
-        label = "Pipe height";
+    // heights from the storey's floor or from ±0,000, the choice kept
+    // (George 2026-12-09)
+    let key = egui::Id::new("pipe.heights.datum");
+    let mut datum = ui.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(key));
+    crate::props::row(ui, "Heights from", |ui| {
+        ui.radio_value(&mut datum, false, crate::i18n::tr("storey floor"));
+        ui.radio_value(&mut datum, true, "±0,000");
+    });
+    ui.data_mut(|d| d.insert_persisted(key, datum));
+    let off = if datum { floor } else { 0.0 };
+    let upright = p.start.truncate().distance(p.end.truncate()) < 1e-6;
+    if upright {
+        // a riser: its bottom and top, whichever end each is
+        let low_first = p.start.z <= p.end.z;
+        let (mut lo, mut hi) = (p.start.z.min(p.end.z) + off, p.start.z.max(p.end.z) + off);
+        if num(ui, "Bottom edge", &mut lo, -50.0, 200.0)
+            | num(ui, "Top edge", &mut hi, -50.0, 200.0)
+        {
+            let (lo, hi) = (lo - off, hi - off);
+            if low_first {
+                (p.start.z, p.end.z) = (lo, hi);
+            } else {
+                (p.start.z, p.end.z) = (hi, lo);
+            }
+            label = "Pipe height";
+        }
+    } else {
+        let (mut a, mut b) = (p.start.z + off, p.end.z + off);
+        if num(ui, "Start height", &mut a, -50.0, 200.0)
+            | num(ui, "End height", &mut b, -50.0, 200.0)
+        {
+            p.start.z = a - off;
+            p.end.z = b - off;
+            label = "Pipe height";
+        }
     }
     // a drain's fall in per cent: typed, its end drops or rises to it
     let run = p.start.truncate().distance(p.end.truncate());
@@ -842,6 +873,33 @@ pub struct PipeDraft {
     /// Runs start and end on outlets and pipes under the click
     /// (Automatically Connect); off, beside them without joining.
     pub auto_connect: bool,
+    /// A riser's place clicked, its bottom and top being asked.
+    pub riser_ask: Option<RiserAsk>,
+    /// The bottom and top typed for the last riser, offered for the next.
+    pub riser_span: Option<RiserSpan>,
+}
+
+/// Where a riser was clicked, waiting for its bottom and top.
+#[derive(Clone, Debug)]
+pub struct RiserAsk {
+    pub level: ElementId,
+    pub at: DVec2,
+    /// Frames the dialog has been shown: the click's own keys do not
+    /// confirm it.
+    pub shown: u32,
+    /// The storeys the span typed goes through, kept while it stays the
+    /// same, not worked out every frame: (bottom, top) from ±0,000 in mm,
+    /// their names.
+    pub storeys: Option<((i64, i64), String)>,
+}
+
+/// A riser's bottom and top, m, as typed: from the floor of the storey
+/// it is placed in, or from ±0,000 (George 2026-12-09).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiserSpan {
+    pub datum: bool,
+    pub lo: f64,
+    pub hi: f64,
 }
 
 /// Which way new pipes slope.
@@ -928,6 +986,8 @@ impl PipeDraft {
             inherit_height: true,
             inherit_size: true,
             auto_connect: true,
+            riser_ask: None,
+            riser_span: None,
         }
     }
 
@@ -938,6 +998,7 @@ impl PipeDraft {
         self.inherit_height = from.inherit_height;
         self.inherit_size = from.inherit_size;
         self.auto_connect = from.auto_connect;
+        self.riser_span = from.riser_span;
     }
 
     /// Does the system run by gravity, so its pipes are drawn falling?
@@ -1573,6 +1634,18 @@ pub fn click(
     state: &mut crate::planview::PlanState,
     selection: &mut crate::selection::Selection,
 ) -> Result<(), ModelError> {
+    if state.members.pipe.mode == crate::pipeedit::PipeMode::Riser {
+        state.pending = None;
+        let draft = &mut state.members.pipe;
+        let at = riser_place(doc.model(), level, p, draft);
+        draft.riser_ask = Some(RiserAsk {
+            level,
+            at,
+            shown: 0,
+            storeys: None,
+        });
+        return Ok(());
+    }
     if state.members.pipe.mode != crate::pipeedit::PipeMode::Draw {
         state.pending = None;
         return crate::pipeedit::click(
@@ -1989,6 +2062,13 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
 /// Pipe tool in that system. False for another action.
 pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
     match head {
+        // a tab's riser button: the Pipe tool placing risers of the system
+        "riser" => {
+            let r = action(draft, "pipe", arg);
+            draft.mode = crate::pipeedit::PipeMode::Riser;
+            draft.edit_first = None;
+            return r;
+        }
         "pipe" | "pipe.system" => {
             if let Some(s) = creabim_core::mep::system(arg) {
                 let (height, slope, dir) = (draft.height, draft.slope_pct, draft.slope_dir);
@@ -2082,9 +2162,411 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
     true
 }
 
+/// Where a riser clicked at `p` on `level` stands: on a stack of its
+/// system there (it goes on from it), else on the axis of a pipe of its
+/// system under the click (a tee in it), else on an outlet of its system,
+/// else where clicked. Never on another system (George 2026-12-04).
+pub fn riser_place(
+    model: &creabim_core::Model,
+    level: ElementId,
+    p: DVec2,
+    draft: &PipeDraft,
+) -> DVec2 {
+    if let Some(st) = stack_at(model, level, p, Some(&draft.system)) {
+        return st.at;
+    }
+    let own =
+        crate::pipeedit::pipe_under(model, level, p, draft).and_then(|(e, at, _)| match &e.kind {
+            ElementKind::Pipe(q) if q.system == draft.system => Some(at.truncate()),
+            _ => None,
+        });
+    if let Some(at) = own {
+        return at;
+    }
+    connector_at(model, level, p, Some(&draft.system))
+        .filter(|c| c.kind.code() == draft.system && c.at.truncate().distance(p) <= PIPE_REACH)
+        .map_or(p, |c| c.at.truncate())
+}
+
+/// The floor of `level`, m from ±0,000.
+pub fn floor_of(model: &creabim_core::Model, level: ElementId) -> f64 {
+    model.level(level).map_or(0.0, |l| l.elevation)
+}
+
+/// The height of the storey `level`: to the next floor above it, else its
+/// own floor-to-floor height, m.
+pub fn storey_height(model: &creabim_core::Model, level: ElementId) -> f64 {
+    let floor = floor_of(model, level);
+    model
+        .levels()
+        .map(|(_, l)| l.elevation)
+        .filter(|z| *z > floor + 0.01)
+        .fold(None, |a: Option<f64>, z| Some(a.map_or(z, |a| a.min(z))))
+        .map_or_else(
+            || model.level(level).map_or(3.0, |l| l.height),
+            |z| z - floor,
+        )
+}
+
+/// The pieces a riser from `lo` to `hi` (m from ±0,000) is drawn in: one a
+/// storey, each on its storey's level with heights from that floor, so
+/// each storey's plan joins its branches to it and every piece shares
+/// the stack's mark. A storey's piece reaches down into the floor under
+/// it as far as a ceiling below may ([`creabim_geom::mep::CEILING`]), as a
+/// pipe in the floor stays that storey's. Placed from `clicked`, which
+/// takes the piece of its own floor. Each as (level, bottom, top).
+pub fn riser_pieces(
+    model: &creabim_core::Model,
+    clicked: ElementId,
+    lo: f64,
+    hi: f64,
+) -> Vec<(ElementId, f64, f64)> {
+    let dip = creabim_geom::mep::CEILING;
+    let mut cuts: Vec<f64> = model
+        .levels()
+        .map(|(_, l)| l.elevation - dip)
+        .filter(|z| *z > lo + 0.001 && *z < hi - 0.001)
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let mut bounds = vec![lo];
+    bounds.extend(cuts);
+    bounds.push(hi);
+    let storeys = creabim_geom::mep::Storeys::new(model);
+    let home = floor_of(model, clicked);
+    let mut out: Vec<(ElementId, f64, f64)> = vec![];
+    let pieces = bounds.windows(2).map(|w| {
+        let mid = (w[0] + w[1]) / 2.0;
+        let level = storeys.holding(mid + dip).unwrap_or(clicked);
+        // the storey clicked in, where it shares that floor
+        let level = if (floor_of(model, level) - home).abs() < 1e-6 {
+            clicked
+        } else {
+            level
+        };
+        let floor = floor_of(model, level);
+        (level, w[0] - floor, w[1] - floor)
+    });
+    // under the lowest floor it is still that storey's, one piece
+    for (level, a, b) in pieces {
+        match out.last_mut() {
+            Some(last) if last.0 == level => last.2 = b,
+            _ => out.push((level, a, b)),
+        }
+    }
+    out
+}
+
+/// The parts of `lo`..`hi` (m from ±0,000) at `at` no riser of `system`
+/// stands in yet: a riser placed on a stack lengthens it, not doubles it.
+fn riser_gaps(
+    model: &creabim_core::Model,
+    at: DVec2,
+    system: &str,
+    lo: f64,
+    hi: f64,
+) -> Vec<(f64, f64)> {
+    let mut taken: Vec<(f64, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(q)
+                if q.system == system
+                    && q.start.truncate().distance(q.end.truncate()) < 1e-6
+                    && q.start.truncate().distance(at) < 0.002 =>
+            {
+                let f = floor_of(model, q.level);
+                Some((f + q.start.z.min(q.end.z), f + q.start.z.max(q.end.z)))
+            }
+            _ => None,
+        })
+        .collect();
+    taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = vec![];
+    let mut from = lo;
+    for (a, b) in taken {
+        if b <= from + 0.001 {
+            continue;
+        }
+        if a >= hi - 0.001 {
+            break;
+        }
+        if a > from + 0.001 {
+            out.push((from, a));
+        }
+        from = from.max(b);
+    }
+    if hi > from + 0.001 {
+        out.push((from, hi));
+    }
+    out
+}
+
+/// A riser of the bar's system, type and size placed at `ask` from `lo` to
+/// `hi` (m from ±0,000): one piece a storey ([`riser_pieces`]), cut where a
+/// pipe of its system meets it (a tee, that pipe cut too where it passes
+/// through), only where no riser of its system stands yet. What happened,
+/// for the status line.
+pub fn place_riser(
+    doc: &mut Document,
+    ask: &RiserAsk,
+    draft: &PipeDraft,
+    lo: f64,
+    hi: f64,
+    selection: &mut crate::selection::Selection,
+) -> Result<String, ModelError> {
+    let tr = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    if hi - lo < 0.01 {
+        return Ok(tr("The riser's top must be above its bottom.").to_string());
+    }
+    let model = doc.model();
+    let at = ask.at;
+    let gaps = riser_gaps(model, at, &draft.system, lo, hi);
+    if gaps.is_empty() {
+        return Ok(tr("A riser of this system already stands there over that height.").to_string());
+    }
+    // the pipes of its system it meets: their heights there, and those it
+    // passes through the middle of to be cut for a tee
+    let meets: Vec<(ElementId, f64)> = model
+        .iter()
+        .filter(|e| !creabim_core::mep::is_ufh(e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(q) if q.system == draft.system => {
+                let (a, b) = (q.start.truncate(), q.end.truncate());
+                let run = b - a;
+                if run.length_squared() < 1e-9 {
+                    return None;
+                }
+                let s = ((at - a).dot(run) / run.length_squared()).clamp(0.0, 1.0);
+                ((a + run * s).distance(at) < 0.003).then(|| {
+                    (
+                        q.level,
+                        floor_of(model, q.level) + q.start.z + (q.end.z - q.start.z) * s,
+                    )
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    let gravity = draft.kind().is_gravity();
+    let mut tx = Transaction::new("Riser");
+    let mut first = None;
+    let mut storeys: Vec<String> = vec![];
+    for (glo, ghi) in gaps {
+        for (level, a, b) in riser_pieces(model, ask.level, glo, ghi) {
+            let floor = floor_of(model, level);
+            if let Some(name) = model.get(level).map(|e| e.name.clone()) {
+                if !storeys.contains(&name) {
+                    storeys.push(name);
+                }
+            }
+            // a pipe of its system it meets is cut there for a tee (a
+            // cross where it goes on through), and so is the riser
+            let met: Vec<f64> = meets
+                .iter()
+                .filter(|(l, _)| *l == level)
+                .map(|(_, z)| *z - floor)
+                .filter(|z| *z > a - 0.001 && *z < b + 0.001)
+                .collect();
+            for z in &met {
+                tx = split_at(model, tx, level, at.extend(*z), &draft.system);
+            }
+            let mut cuts: Vec<f64> = met
+                .into_iter()
+                .filter(|z| *z > a + 0.01 && *z < b - 0.01)
+                .collect();
+            cuts.sort_by(f64::total_cmp);
+            cuts.dedup_by(|x, y| (*x - *y).abs() < 0.001);
+            let mut ends = vec![a];
+            ends.extend(cuts);
+            ends.push(b);
+            for w in ends.windows(2) {
+                // drains go down the stack: from its top to its foot
+                let (z0, z1) = if gravity { (w[1], w[0]) } else { (w[0], w[1]) };
+                let (t, id) = insert(tx, draft.riser(level, at, z0, z1));
+                tx = t;
+                first.get_or_insert(id);
+            }
+        }
+    }
+    doc.commit(tx)?;
+    if let Some(id) = first {
+        selection.only(id);
+    }
+    let model = doc.model();
+    let mark = first
+        .and_then(|id| match &model.get(id)?.kind {
+            ElementKind::Pipe(q) => creabim_geom::mep::stack_mark(model, q),
+            _ => None,
+        })
+        .map_or(String::new(), |m| format!(" {m}"));
+    let z = |v: f64| {
+        let t = num(v, 3);
+        if v > 0.0005 {
+            format!("+{t}")
+        } else if v < -0.0005 {
+            t
+        } else {
+            "±0,000".into()
+        }
+    };
+    Ok(format!(
+        "{}{mark} {} {} {} {} ({}). {}",
+        tr("Riser"),
+        draft.system,
+        z(lo),
+        tr("to"),
+        z(hi),
+        storeys.join(", "),
+        tr("Click where the next one stands. Ctrl+Z undoes it.")
+    ))
+}
+
 #[cfg(test)]
 mod tool_tests {
     use super::*;
+
+    #[test]
+    fn a_riser_is_placed_one_piece_a_storey_with_its_mark() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let mut levels: Vec<(ElementId, f64)> = doc
+            .model()
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation))
+            .collect();
+        levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let (ground, first) = (levels[0].0, levels[1].0);
+        let mut sel = crate::selection::Selection::default();
+        // a gas riser clicked in the upper storey, typed from ±0,000: from
+        // under the ground floor up into the upper one
+        let mut d = PipeDraft::default();
+        assert!(action(&mut d, "riser", "ZP"));
+        assert_eq!(d.mode, crate::pipeedit::PipeMode::Riser);
+        let at = DVec2::new(2.0, 2.0);
+        let ask = RiserAsk {
+            level: first,
+            at,
+            shown: 0,
+            storeys: None,
+        };
+        let msg = place_riser(&mut doc, &ask, &d, -0.5, 4.2, &mut sel).unwrap();
+        assert!(msg.contains("P1"), "{msg}");
+        let risers: Vec<Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "ZP" => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(risers.len(), 2, "one piece a storey");
+        let low = risers.iter().find(|p| p.level == ground).unwrap();
+        let high = risers.iter().find(|p| p.level == first).unwrap();
+        // each storey's piece from as far under its floor as a ceiling
+        // below may reach
+        assert!((low.start.z + 0.5).abs() < 1e-9 && (low.end.z - 2.5).abs() < 1e-9);
+        assert!((high.start.z + 0.5).abs() < 1e-9 && (high.end.z - 1.2).abs() < 1e-9);
+        for p in &risers {
+            assert_eq!(p.start.truncate(), at);
+            assert_eq!(
+                creabim_geom::mep::stack_mark(doc.model(), p).as_deref(),
+                Some("P1")
+            );
+        }
+        // placed again over it: only what is not there yet is added
+        let msg = place_riser(&mut doc, &ask, &d, 3.0, 4.2, &mut sel).unwrap();
+        assert!(msg.contains("already"), "{msg}");
+        place_riser(&mut doc, &ask, &d, 3.5, 6.0, &mut sel).unwrap();
+        let count = doc
+            .model()
+            .iter()
+            .filter(|e| matches!(&e.kind, ElementKind::Pipe(p) if p.system == "ZP"))
+            .count();
+        assert_eq!(count, 3, "only from +4,200 to +6,000 added");
+        // a drain stack goes from its top down; one within a storey is no
+        // stack and gets no mark
+        let mut k = PipeDraft::default();
+        action(&mut k, "riser", "K");
+        let ask = RiserAsk {
+            level: ground,
+            at: DVec2::new(5.0, 2.0),
+            shown: 0,
+            storeys: None,
+        };
+        let msg = place_riser(&mut doc, &ask, &k, -0.3, 1.0, &mut sel).unwrap();
+        assert!(!msg.contains("K1"), "{msg}");
+        let k1 = doc
+            .model()
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "K" => Some(p.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(k1.start.z > k1.end.z, "down the stack");
+        assert!(creabim_geom::mep::stack_mark(doc.model(), &k1).is_none());
+    }
+
+    #[test]
+    fn a_riser_on_a_pipe_of_its_system_tees_into_it() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let mut levels: Vec<(ElementId, f64)> = doc
+            .model()
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation))
+            .collect();
+        levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let ground = levels[0].0;
+        let mut d = PipeDraft::default();
+        action(&mut d, "pipe", "UKP");
+        let run = d.pipe(ground, DVec2::new(0.0, 1.0), DVec2::new(4.0, 1.0));
+        let z = run.start.z;
+        let (tx, _) = insert(Transaction::new("run"), run);
+        doc.commit(tx).unwrap();
+        action(&mut d, "riser", "UKP");
+        let at = riser_place(doc.model(), ground, DVec2::new(2.0, 1.06), &d);
+        assert!(
+            (at - DVec2::new(2.0, 1.0)).length() < 1e-9,
+            "on the pipe's axis"
+        );
+        let ask = RiserAsk {
+            level: ground,
+            at,
+            shown: 0,
+            storeys: None,
+        };
+        let mut sel = crate::selection::Selection::default();
+        // from the run's height up: a tee
+        place_riser(&mut doc, &ask, &d, z, 5.0, &mut sel).unwrap();
+        let pipes: Vec<Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        // the run cut in two at the riser
+        let level_runs = pipes.iter().filter(|p| !p.is_vertical()).count();
+        assert_eq!(level_runs, 2);
+        let fittings = creabim_services::fittings::derive(doc.model());
+        use creabim_services::fittings::FittingKind as K;
+        let here = |k: K| {
+            fittings
+                .iter()
+                .any(|f| f.kind == k && (f.pos.truncate() - at).length() < 1e-6)
+        };
+        assert!(here(K::Tee));
+        // on down through it to the floor: the riser cut there, a cross
+        place_riser(&mut doc, &ask, &d, 0.0, 5.0, &mut sel).unwrap();
+        let fittings = creabim_services::fittings::derive(doc.model());
+        assert!(fittings
+            .iter()
+            .any(|f| f.kind == K::Cross && (f.pos.truncate() - at).length() < 1e-6));
+    }
 
     #[test]
     fn a_drain_falls_by_the_slope_set_for_it() {

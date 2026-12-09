@@ -401,6 +401,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "The Pipe tool in oxygen: SANHA copper; AIR, VAC, N2O and CO2 are in the bar's systems",
             ),
             act(
+                "riser:O2",
+                "Medical gas riser",
+                "riser",
+                "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems",
+            ),
+            act(
                 "calc:medgas",
                 "Calculate medical gases",
                 "calc-medgas",
