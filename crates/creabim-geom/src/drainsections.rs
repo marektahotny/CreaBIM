@@ -65,6 +65,11 @@ pub struct Section {
     pub pipes: Vec<LaidPipe>,
     /// The fixtures draining into it and where their connection is laid.
     pub fixtures: Vec<(ElementId, DVec2)>,
+    /// Each fixture's connection in the model and the way in plan its
+    /// pipe runs out along the drawing (unit; none where it has none):
+    /// a fixture is drawn as it stands along its pipe, so fixtures apart
+    /// in plan stay apart in the section.
+    pub fixture_ways: Vec<(DVec3, Option<DVec2>)>,
     /// The stack's DN, its waste water flow Qww and its capacity Qmax,
     /// l/s.
     pub dn: f64,
@@ -157,6 +162,7 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 mark: k.clone(),
                 pipes: vec![],
                 fixtures: vec![],
+                fixture_ways: vec![],
                 dn: 0.0,
                 qww: 0.0,
                 qmax: 0.0,
@@ -224,6 +230,19 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 } else if node.kind == NodeKind::Fixture {
                     if let Some(f) = m.fixtures[i] {
                         sec.fixtures.push((f, DVec2::new(xa, node.p1[2])));
+                        // the nearest lying pipe up its way, as laid
+                        let mut way = None;
+                        let mut up = node.parent;
+                        while let Some(j) = up {
+                            let q = &net.nodes[j];
+                            let d = DVec2::new(q.p2[0] - q.p1[0], q.p2[1] - q.p1[1]);
+                            if q.is_pipe() && d.length() > 1e-3 && side[j] != 0.0 {
+                                way = Some(d.normalize() * side[j]);
+                                break;
+                            }
+                            up = q.parent;
+                        }
+                        sec.fixture_ways.push((v3(node.p1), way));
                     }
                 }
             }
@@ -484,22 +503,78 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 let (blo, bhi) = t.bounds();
                 let mid = (blo.x + bhi.x) / 2.0;
                 let floor = model.level(o.level).map_or(0.0, |l| l.elevation) + o.offset;
+                let k = s.fixtures.iter().position(|f| f.0 == *id)?;
+                let (conn, way) = s
+                    .fixture_ways
+                    .get(k)
+                    .copied()
+                    .unwrap_or((DVec3::ZERO, None));
+                // where a point of it falls along the drawing: as it
+                // stands along its pipe, else across its width
+                let (sin, cos) = o.rotation.to_radians().sin_cos();
+                let along = |v: DVec3| match way {
+                    Some(u) => {
+                        let w =
+                            o.position + DVec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
+                        at.x + (w - conn.truncate()).dot(u)
+                    }
+                    None => at.x + v.x - mid,
+                };
                 let boxes: Vec<(DVec2, DVec2)> = t
                     .parts
                     .iter()
                     .filter_map(|part| {
                         let mut v = part.mesh.vertices.iter();
                         let f = *v.next()?;
-                        let (l, h) = v.fold((f, f), |(l, h), q| (l.min(*q), h.max(*q)));
-                        Some((
-                            p(at.x + l.x - mid, floor + l.z),
-                            p(at.x + h.x - mid, floor + h.z),
-                        ))
+                        let first = (along(f), f.z);
+                        let ((xl, zl), (xh, zh)) = v.fold((first, first), |(l, h), q| {
+                            let x = along(*q);
+                            ((l.0.min(x), l.1.min(q.z)), (h.0.max(x), h.1.max(q.z)))
+                        });
+                        Some((p(xl, floor + zl), p(xh, floor + zh)))
                     })
                     .collect();
                 Some((*id, boxes, floor + bhi.z))
             })
             .collect();
+        // fixtures that would stand on one another moved apart, away from
+        // the stack; their pipe then joins where it really does, shown
+        // dotted (George 2026-12-09: "posunie… potrubie bodkované")
+        let mut outlines = outlines;
+        let mut shifts: Vec<(ElementId, f64)> = vec![];
+        let mut placed: Vec<(DVec2, DVec2)> = vec![];
+        for (id, boxes, _) in &mut outlines {
+            let fx = s
+                .fixtures
+                .iter()
+                .find(|f| f.0 == *id)
+                .map_or(0.0, |f| f.1.x);
+            let away = if fx < 0.0 { -1.0 } else { 1.0 };
+            let gap = 0.05;
+            let clash = |boxes: &[(DVec2, DVec2)], dx: f64| {
+                boxes.iter().any(|(l, h)| {
+                    placed.iter().any(|(pl, ph)| {
+                        l.x + dx < ph.x + gap
+                            && pl.x < h.x + dx + gap
+                            && l.y < ph.y + gap
+                            && pl.y < h.y + gap
+                    })
+                })
+            };
+            let mut dx = 0.0;
+            for _ in 0..60 {
+                if !clash(boxes, dx) {
+                    break;
+                }
+                dx += away * 0.1;
+            }
+            for (l, h) in boxes.iter_mut() {
+                l.x += dx;
+                h.x += dx;
+            }
+            placed.extend(boxes.iter().copied());
+            shifts.push((*id, dx));
+        }
         for (_, boxes, _) in &outlines {
             for (l, h) in boxes {
                 xlo = xlo.min(l.x);
@@ -561,11 +636,30 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                     points: vec![l, p(h.x, l.y), h, p(l.x, h.y)],
                 });
             }
-            let fx = s
+            let (fx, fz) = s
                 .fixtures
                 .iter()
                 .find(|f| f.0 == *id)
-                .map_or(0.0, |f| f.1.x);
+                .map_or((0.0, 0.0), |f| (f.1.x, f.1.y));
+            let dx = shifts.iter().find(|x| x.0 == *id).map_or(0.0, |x| x.1);
+            if dx.abs() > 1e-6 {
+                // dotted from where it is drawn to where it joins
+                let (a, b) = (at(p(fx + dx, fz)), at(p(fx, fz)));
+                let len = (b - a).length();
+                let u = (b - a) / len;
+                let mut t = 0.0;
+                while t < len {
+                    items.push(PlanItem::Curve {
+                        id: *id,
+                        points: vec![a + u * t, a + u * (t + 0.25).min(len)],
+                        rgb: s.pipes.first().map_or([0.0; 3], |q| q.rgb),
+                        dashed: false,
+                        width: 0.18,
+                    });
+                    t += 0.9;
+                }
+            }
+            let fx = fx + dx;
             if let Some((_, m)) = marks.iter().find(|m| m.0 == *id) {
                 labels.write(
                     &mut items,
