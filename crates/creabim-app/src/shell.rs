@@ -833,6 +833,12 @@ impl CreaBimApp {
                     "RC lintel over an opening (cast on site)",
                 )
                 .icon("beam"),
+                Item::new(
+                    "masonry:rc-lintel-free",
+                    "RC lintel between supports (cast on site)",
+                )
+                .icon("lintel-free")
+                .hint("Click the face of one support (column or wall), then the face of the other: the lintel spans between them and rests on each"),
                 Item::Separator,
                 Item::new("new.schedule:28", "List of lintels").icon("table-2"),
                 Item::new("new.schedule:22", "Lintel list").icon("table-2"),
@@ -1945,6 +1951,14 @@ impl CreaBimApp {
         if self.framing_action(head, arg) {
             return;
         }
+        // the Beam tool as an RC lintel between two supports
+        if id == "masonry:rc-lintel-free" {
+            if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Beam) {
+                self.run_action(ctx, &format!("tool:{i}"));
+            }
+            self.start_free_lintel();
+            return;
+        }
         if self.area_action(head, arg) {
             return;
         }
@@ -2169,7 +2183,9 @@ impl CreaBimApp {
                     self.beam_face = None;
                     self.plan.members.last_beam = None;
                     // a plain beam or column, not the last roof timber
+                    // nor a lintel between supports
                     self.plan.members.framing = None;
+                    self.plan.members.free_lintel = false;
                     self.status = t.hint().into();
                     if *t == Tool::Pipe {
                         self.open_trade_plan();

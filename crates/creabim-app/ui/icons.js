@@ -201,6 +201,7 @@ window.ICONS = {
 "timber-roof": "<path d=\"M2 14 12 4l10 10\" /><path d=\"M6 10v10\" /><path d=\"M18 10v10\" /><path d=\"M6 14h12\" /><path d=\"M12 4v10\" /><path d=\"M9 14l3-4 3 4\" />",
 "steel-frame": "<path d=\"M4 21V7\" /><path d=\"M20 21V4\" /><path d=\"M2 7.5 22 3.5\" /><path d=\"M4 21 20 8\" /><path d=\"M4 8 20 21\" /><rect x=\"10.5\" y=\"12.5\" width=\"3\" height=\"3\" />",
 "ring-beam": "<rect width=\"20\" height=\"5\" x=\"2\" y=\"4\" rx=\"1\"></rect><path d=\"M4 9v11\" /><path d=\"M20 9v11\" /><path d=\"M4 20h16\" />",
+"lintel-free": "<rect width=\"20\" height=\"4\" x=\"2\" y=\"4\" rx=\"1\" /><rect width=\"4\" height=\"14\" x=\"2\" y=\"8\" /><rect width=\"4\" height=\"14\" x=\"18\" y=\"8\" /><path d=\"M18 12l4-3M18 17l4-3M18 22l4-3\" /><path d=\"M8 15h8\" /><path d=\"m10 13-2 2 2 2\" /><path d=\"m14 13 2 2-2 2\" />",
 "lintel": "<rect width=\"20\" height=\"4\" x=\"2\" y=\"5\" rx=\"1\"></rect><path d=\"M5 9v12\" /><path d=\"M19 9v12\" /><path d=\"M2 9l20-4\" />",
 "timber-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 8h8\" /><path d=\"M8 12h8\" /><path d=\"M8 16h5\" /><path d=\"m15 15 3 3\" /><path d=\"m18 15-3 3\" />",
 "steel-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 7h8\" /><path d=\"M12 7v8\" /><path d=\"M8 15h8\" /><path d=\"M8 18h5\" />",

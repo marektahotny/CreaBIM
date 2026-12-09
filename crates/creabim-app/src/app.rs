@@ -8363,7 +8363,11 @@ impl CreaBimApp {
                 format!(
                     "{}: {}",
                     crate::i18n::tr("Next element"),
-                    crate::i18n::tr(tool.label())
+                    crate::i18n::tr(if tool == Tool::Beam && self.plan.members.free_lintel {
+                        "RC lintel between supports"
+                    } else {
+                        tool.label()
+                    })
                 ),
             )
             .strong()
