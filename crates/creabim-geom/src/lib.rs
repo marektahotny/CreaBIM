@@ -72,6 +72,7 @@ pub mod printing;
 pub mod prio;
 pub mod ranges;
 pub mod raster;
+pub mod rebardetail;
 pub mod refs;
 pub mod reports;
 pub mod roofplan;

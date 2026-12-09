@@ -2632,6 +2632,9 @@ pub struct View {
     /// The storey a legend of rooms lists; none lists every storey's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of_level: Option<ElementId>,
+    /// The cast element a reinforcement detail draws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_of: Option<ElementId>,
     /// A table's column widths set on the sheet, paper mm, by the
     /// column's heading; a column not named keeps its own width.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -3051,6 +3054,14 @@ pub enum ScheduleCategory {
     /// each truss's mark, kind, length, and the characteristic reaction
     /// by load case on each wall, beam or girder it stands on.
     TrussReactions,
+    /// The reinforcement detail of one cast element (George 2026-12-09,
+    /// the reinforcement drawing's second stage): its position's title,
+    /// its elevation and section with the bars, and each bar mark drawn
+    /// out with its number, as the sample "vystuzeZBprvkov.dxf". The
+    /// element is the view's [`View::detail_of`]; drawn at the view's
+    /// scale (1:25). Not offered as a new schedule: the statics' tool
+    /// places one an element.
+    RebarDetail,
 }
 
 impl ScheduleCategory {
@@ -3140,6 +3151,7 @@ impl ScheduleCategory {
             ScheduleCategory::FloorBuildUps => return "Floor build-up".into(),
             ScheduleCategory::LoadList => return "List of loads".into(),
             ScheduleCategory::TrussReactions => return "Roof truss reactions".into(),
+            ScheduleCategory::RebarDetail => return "Reinforcement detail".into(),
         };
         format!("{one} Schedule")
     }
@@ -3194,6 +3206,7 @@ impl ScheduleCategory {
             ScheduleCategory::FloorBuildUps => "Floor build-up",
             ScheduleCategory::LoadList => "List of loads",
             ScheduleCategory::TrussReactions => "Roof truss reactions",
+            ScheduleCategory::RebarDetail => "Reinforcement detail",
         }
     }
 
@@ -3211,6 +3224,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::WaterAxonometry
                     | ScheduleCategory::HeatingScheme
                     | ScheduleCategory::FloorBuildUps
+                    | ScheduleCategory::RebarDetail
             )
     }
 
@@ -3287,6 +3301,7 @@ impl View {
             structural_marked: false,
             site_legend: false,
             of_level: None,
+            detail_of: None,
             column_widths: BTreeMap::new(),
             column_align: BTreeMap::new(),
             no_living_area: false,
@@ -3341,6 +3356,7 @@ impl View {
             structural_marked: false,
             site_legend: false,
             of_level: None,
+            detail_of: None,
             column_widths: BTreeMap::new(),
             column_align: BTreeMap::new(),
             no_living_area: false,
@@ -3392,6 +3408,7 @@ impl View {
             structural_marked: false,
             site_legend: false,
             of_level: None,
+            detail_of: None,
             column_widths: BTreeMap::new(),
             column_align: BTreeMap::new(),
             no_living_area: false,
@@ -3444,6 +3461,7 @@ impl View {
             structural_marked: false,
             site_legend: false,
             of_level: None,
+            detail_of: None,
             column_widths: BTreeMap::new(),
             column_align: BTreeMap::new(),
             no_living_area: false,
@@ -3501,6 +3519,7 @@ impl View {
             structural_marked: false,
             site_legend: false,
             of_level: None,
+            detail_of: None,
             column_widths: BTreeMap::new(),
             column_align: BTreeMap::new(),
             no_living_area: false,

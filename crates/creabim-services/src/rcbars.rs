@@ -152,6 +152,9 @@ pub struct ElementBars {
     pub manual: bool,
     /// Where hand-typed bars give less than the check needs.
     pub short: Vec<String>,
+    /// A ring beam's laps by bar diameter (φ, lap mm), for its position
+    /// run round in stock bars as a whole.
+    pub laps: Vec<(f64, f64)>,
 }
 
 impl ElementBars {
@@ -250,24 +253,29 @@ pub fn element_bars(
             continue;
         };
         let designed = ring_bars(n, &r, ring, s);
-        out.push(own_or(
-            e.id,
-            &ring.name,
-            b.rebar.as_ref(),
-            designed,
-            |bars| {
-                // the tie: all its bars together
-                let all = bars_area(bars, Role::Bottom) + bars_area(bars, Role::Top);
-                if all + 1e-6 < ring.as_req {
-                    vec![format!(
-                        "výstuž venca As = {:.0} mm² < potrebná {:.0} mm² (9.10.2.2)",
-                        all, ring.as_req
-                    )]
-                } else {
-                    vec![]
-                }
-            },
-        ));
+        let good = ring.h * 1000.0 <= GOOD_BOND_H;
+        let mut phis: Vec<f64> = designed
+            .iter()
+            .chain(b.rebar.iter().flat_map(|x| x.bars.iter()))
+            .filter(|x| matches!(x.shape, Shape::Run { .. }))
+            .map(|x| x.phi)
+            .collect();
+        phis.dedup();
+        let laps = phis.iter().map(|p| (*p, r.lap(n, *p, good))).collect();
+        let mut one = own_or(e.id, &ring.name, b.rebar.as_ref(), designed, |bars| {
+            // the tie: all its bars together
+            let all = bars_area(bars, Role::Bottom) + bars_area(bars, Role::Top);
+            if all + 1e-6 < ring.as_req {
+                vec![format!(
+                    "výstuž venca As = {:.0} mm² < potrebná {:.0} mm² (9.10.2.2)",
+                    all, ring.as_req
+                )]
+            } else {
+                vec![]
+            }
+        });
+        one.laps = laps;
+        out.push(one);
     }
     Ok(out)
 }
@@ -286,6 +294,7 @@ fn own_or(
             short: check(&r.bars),
             bars: r.bars.clone(),
             manual: true,
+            laps: vec![],
         },
         None => ElementBars {
             id,
@@ -293,6 +302,7 @@ fn own_or(
             bars: designed,
             manual: false,
             short: vec![],
+            laps: vec![],
         },
     }
 }

@@ -550,6 +550,7 @@ pub struct CreaBimApp {
     exp_vessel: Option<creabim_services::expvessel::Settings>,
     statics: Option<staticsui::StaticsState>,
     roof_check: Option<roofcheckui::RoofCheckState>,
+    rebar_place: Option<rebarui::RebarPlaceState>,
     steel_frame: Option<steelframeui::SteelFrameState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
@@ -823,6 +824,7 @@ impl CreaBimApp {
             exp_vessel: None,
             statics: None,
             roof_check: None,
+            rebar_place: None,
             steel_frame: None,
             cooling: None,
             air_balance: false,
@@ -15320,6 +15322,7 @@ impl eframe::App for CreaBimApp {
             exp_vessel_window,
             statics_window,
             roof_check_window,
+            rebar_window,
             steel_frame_window,
             cooling_window,
             air_balance_window,

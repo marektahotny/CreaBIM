@@ -407,6 +407,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::GasList {
         return crate::tradelists::gas(model);
     }
+    if category == ScheduleCategory::RebarDetail {
+        return crate::rebardetail::schedule(model);
+    }
     // the drawn lists' tables are the door and window schedules
     let category = match category {
         ScheduleCategory::WindowList => ScheduleCategory::Windows,
@@ -835,6 +838,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::WaterAxonometry
         | ScheduleCategory::HeatingScheme
         | ScheduleCategory::ElectricalList
+        | ScheduleCategory::RebarDetail
         | ScheduleCategory::GasList => {
             unreachable!("the take-offs and the list of documentation are built on their own")
         }

@@ -135,6 +135,22 @@ pub fn stirrup_hook(phi: f64, bend: f64, bend_min: f64) -> f64 {
 }
 
 impl Bar {
+    /// What makes two bars the same mark (George's sample: the same
+    /// diameter, shape and length share one number, their pieces summed):
+    /// "S12/4900", "W8/250x200+80", runs by diameter and lap "R12+580".
+    pub fn key(&self) -> String {
+        let n = fmt_num;
+        match self.shape {
+            Shape::Straight { length } => format!("S{}/{}", n(self.phi), n(length)),
+            Shape::Stirrup {
+                width,
+                height,
+                hook,
+            } => format!("W{}/{}x{}+{}", n(self.phi), n(width), n(height), n(hook)),
+            Shape::Run { lap, .. } => format!("R{}+{}", n(self.phi), n(lap)),
+        }
+    }
+
     /// The length of one bar, mm (a run's: all its metres).
     pub fn length(&self) -> f64 {
         match self.shape {
@@ -447,5 +463,33 @@ mod tests {
         let s = serde_json::to_string(&r).unwrap();
         let back: Reinforcement = serde_json::from_str(&s).unwrap();
         assert_eq!(back, r);
+    }
+
+    #[test]
+    fn the_same_diameter_shape_and_length_is_one_key() {
+        let b = |role, length| Bar {
+            role,
+            phi: 12.0,
+            shape: Shape::Straight { length },
+            count: 2,
+            spacing: None,
+        };
+        assert_eq!(
+            b(Role::Top, 4900.0).key(),
+            b(Role::Distribution, 4900.0).key()
+        );
+        assert_ne!(b(Role::Top, 4900.0).key(), b(Role::Top, 4850.0).key());
+        let w = Bar {
+            role: Role::Stirrups,
+            phi: 8.0,
+            shape: Shape::Stirrup {
+                width: 190.0,
+                height: 260.0,
+                hook: 80.0,
+            },
+            count: 23,
+            spacing: Some(150.0),
+        };
+        assert_eq!(w.key(), "W8/190x260+80");
     }
 }

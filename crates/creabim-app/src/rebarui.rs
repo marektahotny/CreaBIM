@@ -243,3 +243,244 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
     }
     changed
 }
+
+/// The window placing the reinforcement details on a drawing (George
+/// 2026-12-09, the reinforcement drawing's second stage).
+#[derive(Default)]
+pub struct RebarPlaceState {
+    /// The details ticked, by the first element each draws.
+    picked: std::collections::BTreeSet<creabim_core::ElementId>,
+    /// The sheet they go on; none: a new reinforcement drawing.
+    sheet: Option<creabim_core::ElementId>,
+    /// The sheet was chosen (else the last reinforcement drawing is).
+    chosen: bool,
+    /// The list as worked out for a revision of the model: each detail's
+    /// first element, title and the drawing it is on.
+    rows: Option<(u64, Rows)>,
+}
+
+type Rows = Vec<(creabim_core::ElementId, String, Option<String>)>;
+
+/// The part of the documentation the reinforcement drawings go in.
+const STA_PART: &str = "D.2 Structure (STA)";
+
+impl super::CreaBimApp {
+    /// `statics:rebar`: the window placing reinforcement details.
+    pub(super) fn rebar_action(&mut self, head: &str, arg: &str) -> bool {
+        if head != "statics" || !matches!(arg, "rebar" | "rebar-all") {
+            return false;
+        }
+        let mut st = self.rebar_place.take().unwrap_or_default();
+        // "rebar-all": every detail not placed yet onto a new drawing
+        if arg == "rebar-all" {
+            use creabim_geom::rebardetail;
+            let model = self.doc.model();
+            let ids: Vec<creabim_core::ElementId> = rebardetail::details(model)
+                .iter()
+                .filter(|d| rebardetail::views_of(model, d.ids[0]).is_empty())
+                .map(|d| d.ids[0])
+                .collect();
+            self.place_rebar_details(&mut st, &ids);
+        }
+        self.rebar_place = Some(st);
+        true
+    }
+
+    pub(super) fn rebar_window(&mut self, ctx: &egui::Context) {
+        use creabim_geom::rebardetail;
+        let Some(mut st) = self.rebar_place.take() else {
+            return;
+        };
+        let model = self.doc.model();
+        let marks = rebardetail::marks(model);
+        let sheets: Vec<(creabim_core::ElementId, String)> = creabim_geom::sheet::sheets(model)
+            .into_iter()
+            .map(|(id, s)| {
+                let name = model.get(id).map_or(String::new(), |e| e.name.clone());
+                (id, format!("{} {}", s.number, name))
+            })
+            .collect();
+        // the sheet the details were last put on, until one is chosen
+        if !st.chosen {
+            st.sheet = rebardetail::placed(model).last().and_then(|(v, _)| {
+                model.iter().find_map(|e| match &e.kind {
+                    ElementKind::Viewport(vp) if vp.view == *v => Some(vp.sheet),
+                    _ => None,
+                })
+            });
+        }
+        let rev = model.revision();
+        if st.rows.as_ref().is_none_or(|r| r.0 != rev) {
+            // each detail view's sheet
+            let mut on: std::collections::HashMap<creabim_core::ElementId, String> =
+                Default::default();
+            for e in model.iter() {
+                if let ElementKind::Viewport(vp) = &e.kind {
+                    if let Some(s) = sheets.iter().find(|s| s.0 == vp.sheet) {
+                        on.insert(vp.view, s.1.clone());
+                    }
+                }
+            }
+            let rows: Rows = rebardetail::details(model)
+                .iter()
+                .map(|d| {
+                    let title = if d.ring {
+                        format!("{} – {} bm", d.title(), crate::i18n::num(d.length, 2))
+                    } else {
+                        format!("{} – {} ks", d.title(), d.pieces())
+                    };
+                    let placed = rebardetail::views_of(model, d.ids[0])
+                        .iter()
+                        .find_map(|v| on.get(v).cloned());
+                    (d.ids[0], title, placed)
+                })
+                .collect();
+            st.rows = Some((rev, rows));
+        }
+        let rows: Rows = st.rows.as_ref().map(|r| r.1.clone()).unwrap_or_default();
+        let mut open = true;
+        let (mut place, mut all, mut renumber) = (false, false, false);
+        let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
+        super::shell::window(tr("Reinforcement of members on a drawing"))
+            .id(egui::Id::new("rebar_place"))
+            .open(&mut open)
+            .default_pos(area.center() - egui::Vec2::new(260.0, 240.0))
+            .default_size(egui::Vec2::new(520.0, 480.0))
+            .constrain_to(area)
+            .show(ctx, |ui| {
+                ui.label(tr("Each cast lintel and ring beam position as a reinforcement detail at 1:25, as the sample drawing: its elevation and section, the bars drawn out with their numbers. Lintels of one position with the same bars are one detail with their pieces. The bar marks are numbered for the whole project."));
+                if let Err(miss) = &*marks {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(200, 60, 40),
+                        format!("{}: {}", tr("The norm tables lack"), miss.join(", ")),
+                    );
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(tr("Drawing"));
+                    let shown = st
+                        .sheet
+                        .and_then(|id| sheets.iter().find(|s| s.0 == id))
+                        .map_or(tr("New reinforcement drawing"), |s| s.1.clone());
+                    egui::ComboBox::from_id_salt("rebar_sheet")
+                        .selected_text(shown)
+                        .width(320.0)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(st.sheet.is_none(), tr("New reinforcement drawing"))
+                                .clicked()
+                            {
+                                st.sheet = None;
+                                st.chosen = true;
+                            }
+                            for (id, name) in &sheets {
+                                if ui.selectable_label(st.sheet == Some(*id), name).clicked() {
+                                    st.sheet = Some(*id);
+                                    st.chosen = true;
+                                }
+                            }
+                        });
+                });
+                ui.separator();
+                if rows.is_empty() {
+                    ui.label(tr("The model has no cast lintels or ring beams with a check yet."));
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (id, title, placed) in &rows {
+                            ui.horizontal(|ui| {
+                                let mut on = st.picked.contains(id);
+                                let enabled = placed.is_none();
+                                if ui
+                                    .add_enabled(enabled, egui::Checkbox::new(&mut on, title.as_str()))
+                                    .changed()
+                                {
+                                    if on {
+                                        st.picked.insert(*id);
+                                    } else {
+                                        st.picked.remove(id);
+                                    }
+                                }
+                                match placed {
+                                    Some(s) => ui.weak(format!("{} {s}", tr("on the drawing"))),
+                                    None => ui.weak(tr("not placed")),
+                                };
+                            });
+                        }
+                    });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    place = ui
+                        .add_enabled(!st.picked.is_empty(), egui::Button::new(tr("Place the ticked")))
+                        .on_hover_text(tr("Puts the ticked details on the drawing, each in the next free spot; move them there as any view"))
+                        .clicked();
+                    all = ui
+                        .add_enabled(rows.iter().any(|r| r.2.is_none()), egui::Button::new(tr("Place all not placed")))
+                        .clicked();
+                    renumber = ui
+                        .button(tr("Renumber the bar marks"))
+                        .on_hover_text(tr("Numbers the bar marks afresh from 1 in the order the details lie on the drawings (top to bottom, left to right); otherwise a number once given stays"))
+                        .clicked();
+                });
+            });
+        if place || all {
+            let ids: Vec<creabim_core::ElementId> = if all {
+                rows.iter().filter(|r| r.2.is_none()).map(|r| r.0).collect()
+            } else {
+                st.picked.iter().copied().collect()
+            };
+            self.place_rebar_details(&mut st, &ids);
+        }
+        if renumber {
+            match creabim_geom::rebardetail::renumber(self.doc.model()) {
+                Some(tx) => {
+                    let r = self.doc.commit(tx);
+                    self.report(r, tr("The bar marks are numbered afresh."));
+                }
+                None => self.status = tr("The bar marks are numbered in order already."),
+            }
+        }
+        if open {
+            self.rebar_place = Some(st);
+        }
+    }
+
+    /// Puts the details of `ids` on the chosen drawing (a new one in the
+    /// structural part when none is), and opens it.
+    fn place_rebar_details(&mut self, st: &mut RebarPlaceState, ids: &[creabim_core::ElementId]) {
+        use creabim_core::{Element, Sheet, Transaction};
+        let model = self.doc.model();
+        let mut work = model.clone();
+        let mut tx = Transaction::new("Place reinforcement details");
+        let sheet = match st.sheet {
+            Some(s) => s,
+            None => {
+                let number = creabim_geom::docset::next_in_part(model, STA_PART)
+                    .unwrap_or_else(|| "S01_STA_001".into());
+                let e = Element::new(
+                    tr("Reinforcement drawing of lintels and ring beams"),
+                    ElementKind::Sheet(Sheet::a(number, "A2")),
+                );
+                let id = e.id;
+                let one = Transaction::new("sheet").insert(e.clone());
+                if one.apply(&mut work).is_err() {
+                    return;
+                }
+                tx = tx.insert(e);
+                id
+            }
+        };
+        let Some(more) = creabim_geom::rebardetail::place(&work, sheet, ids) else {
+            self.status = tr("Those details are on a drawing already.");
+            return;
+        };
+        tx.ops.extend(more.ops);
+        let r = self.doc.commit(tx);
+        st.sheet = Some(sheet);
+        st.chosen = true;
+        st.picked.clear();
+        self.active_view = Some(sheet);
+        self.report(r, tr("The reinforcement details are on the drawing."));
+    }
+}

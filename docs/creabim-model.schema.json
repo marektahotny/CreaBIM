@@ -1401,7 +1401,8 @@
         "floor_build_ups",
         "load_list",
         "heating_scheme",
-        "truss_reactions"
+        "truss_reactions",
+        "rebar_detail"
       ]
     },
     "Callout": {

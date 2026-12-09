@@ -795,6 +795,7 @@ impl CreaBimApp {
                     || self.exp_vessel_action(head, arg)
                     || self.statics_action(head, arg)
                     || self.roof_check_action(head, arg)
+                    || self.rebar_action(head, arg)
                     || self.steel_frame_action(head, arg)
                     || self.cooling_action(head, arg)
                     || self.air_balance_action(head, arg)
