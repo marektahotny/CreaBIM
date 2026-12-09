@@ -1010,6 +1010,8 @@ spec_enum! {
         LoadList = "load_list",
         HeatingScheme = "heating_scheme",
         TrussReactions = "truss_reactions",
+        RebarDetail = "rebar_detail",
+        RebarList = "rebar_list",
     }
 }
 

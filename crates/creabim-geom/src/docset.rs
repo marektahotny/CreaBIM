@@ -240,7 +240,9 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::SteelList
             | S::KariList
             | S::LoadList
-            | S::TrussReactions => Some("STA"),
+            | S::TrussReactions
+            | S::RebarDetail
+            | S::RebarList => Some("STA"),
             S::DrainSections | S::WaterAxonometry | S::GasList => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps | S::HeatingScheme => Some("VYK"),
             S::VentilationHrv => Some("VZT"),

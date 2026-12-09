@@ -318,6 +318,10 @@ pub struct Beam {
     /// section and grade (see [`crate::framing`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framing: Option<crate::framing::Framing>,
+    /// A cast lintel's or ring beam's reinforcement typed by hand; none
+    /// takes the one its check designs (see [`crate::rebar`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebar: Option<crate::rebar::Reinforcement>,
 }
 
 fn is_zero2(v: &[f64; 2]) -> bool {
@@ -425,6 +429,7 @@ impl Beam {
             wrap: None,
             piece: None,
             framing: None,
+            rebar: None,
         }
     }
 

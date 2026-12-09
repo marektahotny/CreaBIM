@@ -289,6 +289,8 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::KariList => "steel-list",
         ScheduleCategory::LoadList => "statics-loads",
         ScheduleCategory::TrussReactions => "roof-truss",
+        ScheduleCategory::RebarDetail => "beam",
+        ScheduleCategory::RebarList => "steel-list",
         ScheduleCategory::FloorBuildUps => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
@@ -857,6 +859,9 @@ impl CreaBimApp {
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
+                Item::new("statics:rebar", "Reinforcement of members on a drawing…")
+                    .icon("rebar-detail")
+                    .hint("The reinforcement details of the cast lintels and ring beams at 1:25 onto a reinforcement drawing, their bar marks numbered for the whole project"),
                 Item::Separator,
                 Item::new("statics:params", "Norm values of the statics…")
                     .icon("book-open")

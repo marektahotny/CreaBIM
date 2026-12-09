@@ -205,6 +205,7 @@ window.ICONS = {
 "timber-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 8h8\" /><path d=\"M8 12h8\" /><path d=\"M8 16h5\" /><path d=\"m15 15 3 3\" /><path d=\"m18 15-3 3\" />",
 "steel-list": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\" /><path d=\"M8 7h8\" /><path d=\"M12 7v8\" /><path d=\"M8 15h8\" /><path d=\"M8 18h5\" />",
 "roof-check": "<path d=\"M2 15 12 6l10 9\" /><path d=\"M5.5 12h13M12 6v6\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
+"rebar-detail": "<rect width=\"14\" height=\"12\" x=\"2\" y=\"3\" rx=\"1\" /><circle cx=\"5.5\" cy=\"6.5\" r=\"1.2\" /><circle cx=\"12.5\" cy=\"6.5\" r=\"1.2\" /><circle cx=\"5.5\" cy=\"11.5\" r=\"1.2\" /><circle cx=\"12.5\" cy=\"11.5\" r=\"1.2\" /><path d=\"M15 14h4l3 3v5h-7z\" /><path d=\"M17 19h3\" />",
 "statics-loads": "<path d=\"M3 13h18\" /><path d=\"M5 13l-2 5h4z\" /><path d=\"M19 13l-2 5h4z\" /><path d=\"M8 3v7\" /><path d=\"m6 8 2 2 2-2\" /><path d=\"M16 3v7\" /><path d=\"m14 8 2 2 2-2\" />",
 "steel-frame-3d": "<path d=\"M3 22V9h13v13\" /><path d=\"M3 9l5-5h13v13l-5 5\" /><path d=\"M3 9l13 13M16 9 3 22\" stroke-dasharray=\"2 1.5\" /><path d=\"M1 22h4M14 22h4\" />",
 "roof-truss": "<path d=\"M1.5 18h21\" /><path d=\"M1.5 18 12 5.5 22.5 18\" /><path d=\"M6.5 18l2.5-6 3 6 3-6 2.5 6\" />",

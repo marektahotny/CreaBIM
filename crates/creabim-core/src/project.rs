@@ -218,6 +218,12 @@ pub struct ProjectInfo {
     /// and its price in € without VAT, in place of the catalogue's.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub prices: std::collections::BTreeMap<String, f64>,
+    /// The reinforcement's bar marks numbered for the whole project
+    /// (George 2026-12-08: one numbering, not per sheet): a bar's key
+    /// ([`crate::rebar::Bar::key`]) at index i is mark i + 1. A number
+    /// once given stays; a changed bar gets a new one at the end.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bar_numbers: Vec<String>,
 }
 
 /// A picture: `width` × `height` pixels, RGBA, stored as text (see

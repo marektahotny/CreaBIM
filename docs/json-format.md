@@ -900,6 +900,8 @@ What a schedule lists.
 - `"load_list"`
 - `"heating_scheme"`
 - `"truss_reactions"`
+- `"rebar_detail"`
+- `"rebar_list"`
 
 ### Callout
 

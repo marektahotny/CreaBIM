@@ -260,22 +260,9 @@ pub fn legend_spot(model: &Model, sheet: ElementId, legend: ElementId) -> DVec2 
     DVec2::new(left + half.x, s.height - MARGIN - 8.0 - half.y)
 }
 
-/// A spot on the sheet where `view` fits without covering the views
-/// already there or the title block; the middle of the sheet if none does.
-pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
-    let Some(s) = sheet_of(model, sheet) else {
-        return DVec2::ZERO;
-    };
-    let middle = DVec2::new(s.width, s.height) / 2.0;
-    let (Some(v), Some((lo, hi))) = (
-        view_of(model, view),
-        crate::turn::paper_drawing(model, view).and_then(|d| d.bounds()),
-    ) else {
-        return middle;
-    };
-    let k = 1000.0 / v.paper_scale();
-    // half size on paper, with room for the title below
-    let half = (hi - lo) * k / 2.0 + DVec2::new(4.0, 6.0);
+/// What the views on `sheet` (with room for their titles) and its title
+/// block cover, on paper.
+fn taken_on(model: &Model, sheet: ElementId, s: &Sheet) -> Vec<(DVec2, DVec2)> {
     let mut taken: Vec<(DVec2, DVec2)> =
         placed_views(model, sheet, &mut |v| view_drawing(model, v))
             .iter()
@@ -287,6 +274,51 @@ pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
             })
             .collect();
     taken.push(title_block_bounds(model, s));
+    taken
+}
+
+/// The spot that sets `view` in the top right corner of the sheet's
+/// frame, where a list of reinforcement sits beside its details; None
+/// when something already covers that corner.
+pub fn top_right_spot(model: &Model, sheet: ElementId, view: ElementId) -> Option<DVec2> {
+    let s = sheet_of(model, sheet)?;
+    let v = view_of(model, view)?;
+    let (lo, hi) = crate::turn::paper_drawing(model, view).and_then(|d| d.bounds())?;
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    let c = DVec2::new(
+        s.width - MARGIN - LIST_INSET - half.x,
+        s.height - MARGIN - LIST_INSET - half.y,
+    );
+    let (a, b) = (c - half - DVec2::new(4.0, 14.0), c + half);
+    taken_on(model, sheet, s)
+        .iter()
+        .all(|(p, q)| b.x < p.x || a.x > q.x || b.y < p.y || a.y > q.y)
+        .then_some(c)
+}
+
+/// A spot on the sheet where `view` fits without covering the views
+/// already there or the title block; the middle of the sheet if none does.
+pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
+    free_spot_in(model, sheet, view).unwrap_or_else(|| {
+        sheet_of(model, sheet).map_or(DVec2::ZERO, |s| DVec2::new(s.width, s.height) / 2.0)
+    })
+}
+
+/// A spot on the sheet where `view` fits without covering the views
+/// already there or the title block; none when the sheet is full.
+pub fn free_spot_in(model: &Model, sheet: ElementId, view: ElementId) -> Option<DVec2> {
+    let s = sheet_of(model, sheet)?;
+    let middle = DVec2::new(s.width, s.height) / 2.0;
+    let (Some(v), Some((lo, hi))) = (
+        view_of(model, view),
+        crate::turn::paper_drawing(model, view).and_then(|d| d.bounds()),
+    ) else {
+        return Some(middle);
+    };
+    let k = 1000.0 / v.paper_scale();
+    // half size on paper, with room for the title below
+    let half = (hi - lo) * k / 2.0 + DVec2::new(4.0, 6.0);
+    let taken = taken_on(model, sheet, s);
     let (x0, x1) = (BINDING + half.x + 5.0, s.width - MARGIN - half.x - 5.0);
     let (y0, y1) = (MARGIN + half.y + 10.0, s.height - MARGIN - half.y - 5.0);
     let mut y = y1;
@@ -299,13 +331,13 @@ pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
                 .iter()
                 .all(|(p, q)| b.x < p.x || a.x > q.x || b.y < p.y || a.y > q.y)
             {
-                return c;
+                return Some(c);
             }
             x += 10.0;
         }
         y -= 10.0;
     }
-    middle
+    None
 }
 
 /// The template a sheet's title block comes from, if it has one that

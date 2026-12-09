@@ -610,6 +610,12 @@ pub struct Settings {
     /// The ground's design bearing resistance from the geological survey,
     /// kPa (kN/m²); none until the survey gives it.
     pub ground_rd: Option<f64>,
+    /// The stirrups' diameter of RC lintels, mm (George 2026-12-08: most
+    /// often Ø8).
+    pub stirrup: f64,
+    /// The concrete's largest aggregate dg, mm: the bars' clear spacing
+    /// dg + k2 (8.2(2)).
+    pub aggregate: f64,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -629,6 +635,8 @@ impl Default for Settings {
             concrete_exposure: "XC1".into(),
             concrete: "C20/25".into(),
             ground_rd: None,
+            stirrup: 8.0,
+            aggregate: 16.0,
             step: 0.1,
         }
     }
@@ -850,6 +858,24 @@ pub struct LineRow {
     /// The ring beam on it, if any.
     pub ring: Option<ElementId>,
     pub notes: Vec<String>,
+    /// A lintel's loads as they stand over its opening, for its check
+    /// (STN EN 1992-1-1): none for the other rows.
+    pub lintel: Option<LintelLoad>,
+}
+
+/// What stands over an opening, for the check of its lintel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LintelLoad {
+    /// The wall's self-weight per m² of its face, kN/m².
+    pub wall_g: f64,
+    /// The wall's height over the opening, m (the lintel within it).
+    pub over: f64,
+    /// What the wall's top carries per m besides the trusses' points
+    /// (slabs, roofs, ring beam's load), kN/m.
+    pub rest: Load,
+    /// The trusses standing on the wall: m from the opening's start (its
+    /// side at the wall's start), their reactions, their marks.
+    pub points: Vec<(f64, Load, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2484,6 +2510,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             onto: vec![],
             ring: None,
             notes: vec![],
+            lintel: None,
         };
         for end in [b.a, b.b] {
             if let Some(c) = columns
@@ -2610,6 +2637,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             onto: vec![],
             ring: None,
             notes: vec![],
+            lintel: None,
         };
         let dir = (w.b - w.a) / len;
         row.ring = rings
@@ -2682,6 +2710,15 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 width: w.thick,
                 onto: vec![w.id],
                 ring: None,
+                lintel: Some(LintelLoad {
+                    wall_g: g_m2,
+                    over,
+                    rest,
+                    points: on_me
+                        .iter()
+                        .map(|x| ((x.1 - w.a).dot(dir) - o.2, x.2, x.3.clone()))
+                        .collect(),
+                }),
                 notes: if lintel.is_none() {
                     let mut n = vec!["preklad nie je v modeli".to_string()];
                     n.extend(lnotes);
@@ -2810,6 +2847,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             onto: vec![],
             ring: None,
             notes: vec![],
+            lintel: None,
         };
         if own <= 0.0 {
             row.notes
@@ -2929,6 +2967,8 @@ pub struct CheckPrep {
     pub waiting: Vec<String>,
     /// The result columns that come once the norm is in.
     pub results: Vec<String>,
+    /// The check is computed: its items carry the results.
+    pub done: bool,
 }
 
 fn table_waits(tables: &[ParamTable], ids: &[&str]) -> Vec<String> {
@@ -3031,8 +3071,62 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             "w_inst, w_fin ≤ l / limit (priehyb)".into(),
             "reakcie na pomúrnice, väznice a vence".into(),
         ],
+        done: false,
     });
-    // RC lintels
+    // RC lintels (STN EN 1992-1-1, crate::rclintel) and system lintels
+    let rc = crate::rclintel::check_all(model, t, tables, s);
+    // their bar marks (George 2026-12-09: the reinforcement drawing's
+    // first stage), designed or typed by hand
+    let marks = crate::rcbars::element_bars(model, &rc, tables, s);
+    let marks_of = |id: ElementId| -> Vec<(String, String)> {
+        match &marks {
+            Err(m) if rc.norm.is_some() => vec![(
+                "Pozície výstuže".into(),
+                format!("chýba v tabuľkách: {}", m.join(", ")),
+            )],
+            Err(_) => vec![],
+            Ok(all) => all
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| {
+                    let word = if model.get(id).is_some_and(
+                        |e| matches!(&e.kind, ElementKind::Beam(x) if x.lintel.is_some()),
+                    ) {
+                        "PREKLADU"
+                    } else {
+                        "VENCA"
+                    };
+                    let mut v: Vec<(String, String)> = b
+                        .bars
+                        .iter()
+                        .map(|bar| {
+                            (
+                                if b.manual {
+                                    "Pozícia (zadaná ručne)".into()
+                                } else {
+                                    "Pozícia".into()
+                                },
+                                format!(
+                                    "{} – {}",
+                                    crate::rcbars::mark_text(bar, word),
+                                    crate::rcbars::shape_text(bar)
+                                ),
+                            )
+                        })
+                        .collect();
+                    for sh in &b.short {
+                        v.push(("Ručne zadaná výstuž".into(), format!("NEVYHOVUJE – {sh}")));
+                    }
+                    v
+                })
+                .unwrap_or_default(),
+        }
+    };
+    let short_of = |id: ElementId| -> bool {
+        marks
+            .as_ref()
+            .is_ok_and(|all| all.iter().any(|b| b.id == id && !b.ok()))
+    };
     let mut items = vec![];
     for l in &t.lintels {
         let cast = model.get(l.id).and_then(|e| match &e.kind {
@@ -3046,58 +3140,223 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             items.push((
                 l.name.clone(),
                 vec![
+                    ("Posudok".into(), "preklad nie je v modeli".into()),
                     ("Rozpätie".into(), format!("{} m", f2(l.length))),
                     ("Zaťaženie".into(), load_text(&l.base)),
-                    ("Preklad".into(), "nie je v modeli".into()),
                 ],
             ));
             continue;
         };
-        let mut v = vec![
-            ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
-            ("Zaťaženie".into(), load_text(&l.base)),
+        if !cast {
+            items.push((
+                l.name.clone(),
+                vec![
+                    (
+                        "Posudok".into(),
+                        format!("systémový preklad {product} – únosnosť podľa tabuliek výrobcu"),
+                    ),
+                    ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
+                    ("Zaťaženie (charakt.)".into(), load_text(&l.base)),
+                    (
+                        "b × h".into(),
+                        format!("{:.0} × {:.0} mm", bw * 1000.0, h * 1000.0),
+                    ),
+                ],
+            ));
+            continue;
+        }
+        let found = rc
+            .lintels
+            .iter()
+            .find(|r| r.0 == l.id)
+            .map(|r| r.1.as_ref());
+        match found {
+            Some(Ok(c)) => {
+                let u = c.utilisation();
+                let ok = c.ok() && !short_of(l.id);
+                let mut v: Vec<(String, String)> = vec![
+                    (
+                        "Posudok".into(),
+                        format!(
+                            "{} – využitie {:.0} %",
+                            if ok { "VYHOVUJE" } else { "NEVYHOVUJE" },
+                            u * 100.0
+                        ),
+                    ),
+                    ("Výstuž".into(), c.reinforcement()),
+                    (
+                        "Prierez".into(),
+                        format!(
+                            "{:.0} × {:.0} mm, {}, B500B, {} (krytie strmeňa {:.0} mm, d = {:.0} mm)",
+                            c.b * 1000.0,
+                            c.h * 1000.0,
+                            s.concrete,
+                            s.concrete_exposure,
+                            c.cnom,
+                            c.d * 1000.0
+                        ),
+                    ),
+                    (
+                        "Rozpätie".into(),
+                        format!(
+                            "ln = {} m, uloženie {} m, leff = {} m",
+                            f2(c.ln),
+                            f2(c.bearing),
+                            f2(c.leff)
+                        ),
+                    ),
+                    ("Zaťaženie".into(), c.load_mode.clone()),
+                    (
+                        "MEd / VEd".into(),
+                        format!("{} kNm / {} kN", f2(c.m_ed), f2(c.v_ed)),
+                    ),
+                ];
+                for (name, text, u) in &c.items {
+                    let pct = if u.is_finite() {
+                        format!(" – využitie {:.0} %", u * 100.0)
+                    } else {
+                        " – NEVYHOVUJE".into()
+                    };
+                    v.push((
+                        name.clone(),
+                        format!("{text}{}", if *u > 0.0 { pct } else { String::new() }),
+                    ));
+                }
+                for n in &c.notes {
+                    v.push(("Poznámka".into(), n.clone()));
+                }
+                // its sizes (George 2026-12-09: "treba posúdiť aj rozmery
+                // prekladov ... väčšinou sú so zateplením")
+                if let Some(t) = formwork_insulation(model, l.id) {
+                    v.insert(3, ("Zateplenie v debnení".into(), t));
+                }
+                let usual = creabim_core::masonry::CastLintel::usual(c.ln).depth;
+                match c.suggest_h {
+                    Some(h) if h.is_finite() => v.push((
+                        "Návrh rozmerov".into(),
+                        format!(
+                            "pri šírke {:.0} mm vyhovuje výška h = {:.0} mm (teraz {:.0} mm): zväčšiť výšku v Properties prekladu",
+                            c.b * 1000.0,
+                            h * 1000.0,
+                            c.h * 1000.0
+                        ),
+                    )),
+                    Some(_) => v.push((
+                        "Návrh rozmerov".into(),
+                        format!(
+                            "ani výška 1200 mm pri šírke {:.0} mm nevyhovuje: zmeniť šírku, rozpätie alebo konštrukciu",
+                            c.b * 1000.0
+                        ),
+                    )),
+                    None if c.h + 1e-9 < usual => v.push((
+                        "Rozmery".into(),
+                        format!(
+                            "výška {:.0} mm je pod predbežnou L/12 = {:.0} mm (VUT Brno, rozhodnutie 2026-11-25); posudok vyhovuje",
+                            c.h * 1000.0,
+                            usual * 1000.0
+                        ),
+                    )),
+                    None => {}
+                }
+                v.extend(marks_of(l.id));
+                items.push((l.name.clone(), v));
+            }
+            Some(Err(e)) => items.push((
+                l.name.clone(),
+                vec![("Posudok".into(), format!("nedá sa: {e}"))],
+            )),
+            None => items.push((
+                l.name.clone(),
+                vec![
+                    ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
+                    ("Zaťaženie".into(), load_text(&l.base)),
+                    ("Betón".into(), s.concrete.clone()),
+                    ("Prostredie".into(), s.concrete_exposure.clone()),
+                ],
+            )),
+        }
+    }
+    for r in &rc.rings {
+        let mut v: Vec<(String, String)> = vec![
             (
-                "b × h".into(),
-                format!("{:.0} × {:.0} mm", bw * 1000.0, h * 1000.0),
+                "Posudok".into(),
+                format!(
+                    "{} – obvodové viazanie, využitie {:.0} %",
+                    if short_of(r.id) {
+                        "NEVYHOVUJE"
+                    } else {
+                        "VYHOVUJE"
+                    },
+                    r.as_req / r.as_prov * 100.0
+                ),
+            ),
+            (
+                "Výstuž".into(),
+                format!("{}Ø{:.0} (v rohoch)", r.bars.0, r.bars.1),
+            ),
+            (
+                "Prierez".into(),
+                format!(
+                    "{:.0} × {:.0} mm, dĺžka {} m",
+                    r.b * 1000.0,
+                    r.h * 1000.0,
+                    f2(r.length)
+                ),
+            ),
+            (
+                "Obvodové viazanie (9.10.2.2)".into(),
+                format!(
+                    "Ftie,per = li·q1 ≤ Q2 = {} kN; As,req = Ftie/fyk = {} mm² ≤ {} mm²",
+                    f2(r.f_tie),
+                    format!("{:.1}", r.as_req).replace('.', ","),
+                    format!("{:.1}", r.as_prov).replace('.', ",")
+                ),
             ),
         ];
-        if cast {
-            v.push(("Betón".into(), s.concrete.clone()));
+        if r.reactions.g > 0.0 {
             v.push((
-                "fck".into(),
-                value(tables, T_CONCRETE, &s.concrete, "fck")
-                    .map_or("doplní sa z normy".into(), |x| format!("{} MPa", f2(x))),
-            ));
-            v.push(("Prostredie".into(), s.concrete_exposure.clone()));
-        } else {
-            v.push((
-                "Systémový preklad".into(),
-                format!("{product}: únosnosť podľa tabuliek výrobcu"),
+                "Reakcie väzníkov na stene (charakt.)".into(),
+                format!("spolu {}", load_text(&r.reactions).replace(" kN/m", " kN")),
             ));
         }
-        items.push((l.name.clone(), v));
+        if let Some(u) = r.uplift {
+            v.push((
+                "Zdvíhanie vetrom (návrhové)".into(),
+                format!("najviac {} kN na väzník", f2(u)),
+            ));
+        }
+        for n in &r.notes {
+            v.push(("Poznámka".into(), n.clone()));
+        }
+        if let Some(t) = formwork_insulation(model, r.id) {
+            v.insert(3, ("Zateplenie v debnení".into(), t));
+        }
+        v.extend(marks_of(r.id));
+        items.push((r.name.clone(), v));
+    }
+    let mut waiting = rc.missing.clone();
+    if rc.norm.is_none() && waiting.is_empty() {
+        waiting = table_waits(
+            tables,
+            &[T_CONCRETE, T_CONCRETE_GAMMA, T_REBAR, T_CONCRETE_COVER],
+        );
     }
     out.push(CheckPrep {
         title: "Posudok prekladov a vencov".into(),
-        norm: "STN EN 1992-1-1 + NA (ŽB), tabuľky výrobcov (systémové)".into(),
+        norm: "STN EN 1992-1-1 + NA:2015 (ŽB), tabuľky výrobcov (systémové)".into(),
         items,
-        waiting: table_waits(
-            tables,
-            &[
-                T_CONCRETE,
-                T_CONCRETE_GAMMA,
-                T_REBAR,
-                T_CONCRETE_COVER,
-                T_COMBINATION,
-                T_PSI,
-            ],
-        ),
-        results: vec![
-            "MEd, VEd".into(),
-            "As,req → navrhnutá výstuž".into(),
-            "VRd,c / VEd (šmyk)".into(),
-            "l/d (priehyb)".into(),
-        ],
+        done: rc.norm.is_some(),
+        waiting,
+        results: if rc.norm.is_some() {
+            vec![]
+        } else {
+            vec![
+                "MEd, VEd".into(),
+                "As,req → navrhnutá výstuž".into(),
+                "VRd,c / VEd (šmyk)".into(),
+                "l/d (priehyb)".into(),
+            ]
+        },
     });
     // footings
     let mut items = vec![];
@@ -3134,8 +3393,35 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         items,
         waiting,
         results: vec!["σd / Rd".into(), "šírka pásu potrebná".into()],
+        done: false,
     });
     out
+}
+
+/// The insulation laid into a cast lintel's or ring beam's formwork: the
+/// concrete is the wall's core less it (George 2026-11-25).
+fn formwork_insulation(model: &Model, id: ElementId) -> Option<String> {
+    let e = model.get(id)?;
+    let ElementKind::Beam(b) = &e.kind else {
+        return None;
+    };
+    let w = b.wrap.as_ref()?;
+    let name = w
+        .insulation
+        .and_then(|m| model.get(m))
+        .map_or("izolácia".to_string(), |m| m.name.clone());
+    let ext = creabim_core::wrap::exterior_side(model, e).unwrap_or(0);
+    let mut parts = vec![];
+    if w.sides[ext] > 1e-6 {
+        parts.push(format!("{:.0} mm zvonka", w.sides[ext] * 1000.0));
+    }
+    if b.lintel.is_some() && w.sides[2] > 1e-6 {
+        parts.push(format!("{:.0} mm zospodu", w.sides[2] * 1000.0));
+    }
+    if let Some(f) = &w.formwork {
+        parts.push(format!("debnenie VELOX {}", f.product().name));
+    }
+    (!parts.is_empty()).then(|| format!("{name} {}", parts.join(", ")))
 }
 
 #[cfg(test)]

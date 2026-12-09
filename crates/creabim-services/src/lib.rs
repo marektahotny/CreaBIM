@@ -54,6 +54,8 @@ pub mod pipe_types;
 pub mod pipeinsul;
 pub mod psi;
 pub mod radiators;
+pub mod rcbars;
+pub mod rclintel;
 pub mod recuperation;
 pub mod refrigerant;
 pub mod roofcheck;

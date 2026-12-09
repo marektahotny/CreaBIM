@@ -144,6 +144,8 @@ mod profilesui;
 mod radiatorsui;
 #[path = "railcheckui.rs"]
 mod railcheckui;
+#[path = "rebarui.rs"]
+mod rebarui;
 #[path = "recuperationui.rs"]
 mod recuperationui;
 #[path = "reportsui.rs"]
@@ -548,6 +550,7 @@ pub struct CreaBimApp {
     exp_vessel: Option<creabim_services::expvessel::Settings>,
     statics: Option<staticsui::StaticsState>,
     roof_check: Option<roofcheckui::RoofCheckState>,
+    rebar_place: Option<rebarui::RebarPlaceState>,
     steel_frame: Option<steelframeui::SteelFrameState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
@@ -821,6 +824,7 @@ impl CreaBimApp {
             exp_vessel: None,
             statics: None,
             roof_check: None,
+            rebar_place: None,
             steel_frame: None,
             cooling: None,
             air_balance: false,
@@ -13046,6 +13050,14 @@ crate::props::row(ui, "File names", |ui| {
                             label = l;
                         }
                     }
+                    // a cast lintel's or ring beam's bar marks (George
+                    // 2026-12-09)
+                    if matches!(k, ElementKind::Beam(_)) {
+                        let l = self.rebar_fields(ui, &e, k);
+                        if !l.is_empty() {
+                            label = l;
+                        }
+                    }
                     if matches!(k, ElementKind::Stair(_))
                         && crate::props::action(
                             ui,
@@ -15326,6 +15338,7 @@ impl eframe::App for CreaBimApp {
             exp_vessel_window,
             statics_window,
             roof_check_window,
+            rebar_window,
             steel_frame_window,
             cooling_window,
             air_balance_window,

@@ -1273,6 +1273,7 @@ fn beam(c: &mut Ctx, b: &f::Beam, at: &Path) {
         wrap: None,
         piece: None,
         framing: None,
+        rebar: None,
     };
     let mut e = Element::new(name_of(&b.name, &b.id), ElementKind::Beam(beam));
     if !stamp(c, &mut e, &b.r#type, f::TypeCategory::Beam, at) {
@@ -1811,6 +1812,8 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::LoadList => core::ScheduleCategory::LoadList,
                 f::ScheduleCategory::HeatingScheme => core::ScheduleCategory::HeatingScheme,
                 f::ScheduleCategory::TrussReactions => core::ScheduleCategory::TrussReactions,
+                f::ScheduleCategory::RebarDetail => core::ScheduleCategory::RebarDetail,
+                f::ScheduleCategory::RebarList => core::ScheduleCategory::RebarList,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {

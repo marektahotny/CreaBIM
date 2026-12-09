@@ -66,6 +66,7 @@ pub mod profiles;
 pub mod project;
 pub mod pushpull;
 pub mod railcheck;
+pub mod rebar;
 pub mod reference;
 pub mod refpath;
 pub mod regions;
