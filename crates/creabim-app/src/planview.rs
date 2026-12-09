@@ -6540,6 +6540,47 @@ pub fn underlay_view(model: &creabim_core::Model, view: ElementId) -> Option<Ele
     }
 }
 
+/// What another profession drew, seen in this plan's underlay (another
+/// plan under it): shown faintly, but its pipes, ducts, cables and
+/// devices are no snap, a pipe is never caught on another profession's
+/// (George 2026-12-09). Its building and plant stay snaps; all the
+/// trades' and the coordination plans keep every trade's.
+fn foreign_underlay(
+    model: &creabim_core::Model,
+    view: ElementId,
+    items: &[PlanItem],
+) -> Vec<ElementId> {
+    use creabim_core::viewmodes::{belongs_id, Belongs, DisplayMode};
+    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let all_trades =
+        DisplayMode::of(v) == DisplayMode::Services && (v.coordination || v.trade.is_none());
+    if all_trades {
+        return vec![];
+    }
+    let mut out: Vec<ElementId> = items
+        .iter()
+        .filter(|it| {
+            matches!(
+                it,
+                PlanItem::Line {
+                    pen: creabim_geom::plan::Pen::Underlay,
+                    ..
+                } | PlanItem::Arc {
+                    pen: creabim_geom::plan::Pen::Underlay,
+                    ..
+                }
+            )
+        })
+        .map(|it| it.id())
+        .filter(|id| matches!(belongs_id(model, *id), Belongs::Trade(t) if Some(t) != v.trade))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Rebuild a view's snaps when the model changed, but not during a drag,
 /// which changes the model every frame.
 fn refresh_snaps(
@@ -6570,6 +6611,8 @@ fn refresh_snaps(
             .filter(|e| matches!(e.kind, ElementKind::Valve(_)))
             .map(|e| e.id)
             .collect();
+        let mut valves = valves;
+        valves.extend(foreign_underlay(model, view, &plan.items));
         let mut s = Snapper::from_drawing(&plan.items, &valves);
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
