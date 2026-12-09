@@ -527,13 +527,13 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             },
             Sep,
             act(
-                "new.schedule:32",
+                "new.schedule:TimberList",
                 "Timber list",
                 "timber-list",
                 "The list of timber (výkaz reziva): each position with its section, length, pieces and volume",
             ),
             act(
-                "new.schedule:33",
+                "new.schedule:SteelList",
                 "Steel list",
                 "steel-list",
                 "The list of steel members (výpis oceľových prvkov): each position with its section, length, pieces, kg/m and mass, and the total",

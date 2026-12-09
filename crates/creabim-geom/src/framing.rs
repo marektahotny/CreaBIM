@@ -9,7 +9,13 @@ use creabim_core::framing::{self, Position, Shape};
 use creabim_core::{ElementId, Model};
 
 fn comma(v: f64, places: usize) -> String {
-    format!("{v:.places$}").replace('.', ",")
+    let s = format!("{v:.places$}");
+    // an empty sum is -0 and a tiny minus rounds to it: never "-0,000"
+    let s = match s.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),
+        _ => s,
+    };
+    s.replace('.', ",")
 }
 
 /// A height above ±0,000 as a drawing writes it: `+3,680`.

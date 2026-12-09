@@ -11,7 +11,13 @@ use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
 
 fn comma(v: f64, places: usize) -> String {
-    format!("{v:.places$}").replace('.', ",")
+    let s = format!("{v:.places$}");
+    // an empty sum is -0 and a tiny minus rounds to it: never "-0,000"
+    let s = match s.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),
+        _ => s,
+    };
+    s.replace('.', ",")
 }
 
 /// A height above ±0,000 as a drawing writes it: `+2,400`.
@@ -786,24 +792,68 @@ pub fn lintel_schedule(model: &Model) -> crate::schedule::Schedule {
     }
 }
 
-/// The list of ring beams by position: its mark, its section, running
+/// The list of ring beams by position: its mark, its section with the
+/// insulation in its formwork, its top, the storeys it is on, its main
+/// bars and stirrups (once the reinforcement is designed), running
 /// metres and the concrete in it.
 pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
     use crate::schedule::{Row, Schedule};
     use creabim_core::words::tr;
     let columns = vec![
-        col("Mark", 12.0, false),
-        col("Ring beam", 50.0, false),
-        col("Length m", 16.0, true),
-        col("Concrete m³", 16.0, true),
+        col("Mark", 10.0, false),
+        col("Ring beam", 44.0, false),
+        col("Top edge", 16.0, false),
+        col("Storey", 16.0, false),
+        col("Reinforcement", 30.0, false),
+        col("Length m", 14.0, true),
+        col("Concrete m³", 14.0, true),
     ];
     let positions: Vec<RingPosition> = structural::ring_positions(model);
+    let details = crate::rebardetail::details(model);
     let mut concrete = 0.0;
     let rows: Vec<Row> = positions
         .iter()
         .map(|p| {
             let v = p.width * p.depth * p.length;
             concrete += v;
+            // the tops and storeys of its beams, lowest first
+            let mut on: Vec<(f64, String)> = vec![];
+            let mut tops: Vec<f64> = vec![];
+            for id in &p.beams {
+                let Some(ElementKind::Beam(b)) = model.get(*id).map(|e| &e.kind) else {
+                    continue;
+                };
+                let top = b.top(model);
+                if !tops.iter().any(|t| (t - top).abs() < 5e-4) {
+                    tops.push(top);
+                }
+                if let Some(lv) = model.get(b.level) {
+                    let z = match &lv.kind {
+                        ElementKind::Level(l) => l.elevation,
+                        _ => 0.0,
+                    };
+                    if !on.iter().any(|(_, n)| *n == lv.name) {
+                        on.push((z, lv.name.clone()));
+                    }
+                }
+            }
+            tops.sort_by(f64::total_cmp);
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let top = tops
+                .iter()
+                .map(|t| format!("HH={}", level_text(*t)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let storey = on
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let bars = details
+                .iter()
+                .find(|d| d.ring && d.mark == p.mark)
+                .map(|d| ring_bars_text(&d.bars))
+                .unwrap_or_default();
             Row {
                 id: p.beams[0],
                 cells: vec![
@@ -815,6 +865,9 @@ pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
                         p.depth * 1000.0,
                         creabim_core::masonry::insulation_note(model, p.beams[0])
                     ),
+                    top,
+                    storey,
+                    bars,
                     comma(p.length, 2),
                     comma(v, 2),
                 ],
@@ -831,11 +884,42 @@ pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
         totals: vec![
             tr("Total"),
             String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
             comma(length, 2),
             comma(concrete, 2),
         ],
         above_totals: vec![],
     }
+}
+
+/// A ring beam's bars in short: the bars running through it and its
+/// stirrups, "4× ØR10, ØR8 á 250 mm" (the bar marks and lengths are on
+/// its reinforcement detail).
+fn ring_bars_text(bars: &[creabim_core::rebar::Bar]) -> String {
+    use creabim_core::rebar::{Role, Shape};
+    let num = |v: f64| {
+        if (v - v.round()).abs() < 1e-9 {
+            format!("{v:.0}")
+        } else {
+            comma(v, 1)
+        }
+    };
+    let mut parts: Vec<String> = bars
+        .iter()
+        .filter(|b| matches!(b.shape, Shape::Run { .. }))
+        .map(|b| format!("{}× ØR{}", b.count, num(b.phi)))
+        .collect();
+    parts.extend(
+        bars.iter()
+            .filter(|b| b.role == Role::Stirrups)
+            .map(|b| match b.spacing {
+                Some(sp) => format!("ØR{} á {} mm", num(b.phi), num(sp)),
+                None => format!("ØR{}", num(b.phi)),
+            }),
+    );
+    parts.join(", ")
 }
 
 /// A house with system lintels over each opening of its
@@ -886,6 +970,59 @@ pub fn sample(model: &mut Model) {
 mod tests {
     use super::*;
     use creabim_core::{Element, Transaction, View, ViewKind};
+
+    #[test]
+    fn no_minus_zero_in_the_lists() {
+        assert_eq!(comma(-0.0, 3), "0,000");
+        assert_eq!(comma(-0.0001, 3), "0,000");
+        assert_eq!(comma(-0.25, 2), "-0,25");
+        assert_eq!(comma([0.0f64; 0].iter().sum::<f64>(), 6), "0,000000");
+    }
+
+    #[test]
+    fn a_ring_beams_bars_are_written_short_in_its_list() {
+        use creabim_core::rebar::{Bar, Role, Shape};
+        let bar = |role, phi, shape, count, spacing| Bar {
+            role,
+            phi,
+            shape,
+            count,
+            spacing,
+            zones: vec![],
+        };
+        let bars = vec![
+            bar(
+                Role::Corner,
+                10.0,
+                Shape::Angle { a: 600.0, b: 600.0 },
+                8,
+                None,
+            ),
+            bar(
+                Role::Stirrups,
+                8.0,
+                Shape::Stirrup {
+                    width: 240.0,
+                    height: 190.0,
+                    hook: 80.0,
+                },
+                200,
+                Some(250.0),
+            ),
+            bar(
+                Role::Bottom,
+                10.0,
+                Shape::Run {
+                    metres: 200.0,
+                    lap: 600.0,
+                },
+                4,
+                None,
+            ),
+        ];
+        assert_eq!(ring_bars_text(&bars), "4× ØR10, ØR8 á 250 mm");
+        assert_eq!(ring_bars_text(&[]), "");
+    }
 
     #[test]
     fn a_structural_section_gets_its_marks_and_spot_levels_once() {
