@@ -361,6 +361,103 @@ pub fn section(
     parts: &MarkerParts,
     mm: f64,
 ) -> Vec<PlanItem> {
+    section_moved(id, number, sheet, a, b, cut, parts, mm, &[])
+}
+
+/// How far each head of a section's (or an elevation's) mark was dragged
+/// in the plan `plan`, in drawing units: the head at the line's start,
+/// then the one at its end (George 2026-12-09: the text "3-3'" lay over
+/// its line). Kept in the plan view's [`creabim_core::View::label_moves`]
+/// as the section's labels 0 and 1, paper mm.
+pub fn head_moves(plan: &creabim_core::View, section: ElementId, mm: f64) -> [DVec2; 2] {
+    let by = |n: u32| {
+        plan.label_moves
+            .iter()
+            .find(|m| m.of == section && m.n == n)
+            .map_or(DVec2::ZERO, |m| m.by * mm)
+    };
+    [by(0), by(1)]
+}
+
+/// The heads of a mark moved where they were dragged: of each item that
+/// belongs to a head (its texts; with a bubble, the bubble and its wedge
+/// too, never the line's heavy ends) the head nearest, `ends[k]`, moved
+/// by `moved[k]`.
+fn move_heads(out: &mut [PlanItem], ends: &[DVec2], moved: &[DVec2], text_only: bool) {
+    if moved.iter().all(|m| *m == DVec2::ZERO) {
+        return;
+    }
+    for it in out.iter_mut() {
+        let head = match it {
+            PlanItem::Text { .. } => true,
+            PlanItem::Arc { .. } | PlanItem::Shade { .. } | PlanItem::Polygon { .. } => !text_only,
+            PlanItem::Line { pen, .. } => !text_only && *pen == Pen::Symbol,
+            _ => false,
+        };
+        if !head {
+            continue;
+        }
+        let Some((lo, hi)) = it.bounds() else {
+            continue;
+        };
+        let c = (lo + hi) / 2.0;
+        let Some(k) = (0..ends.len().min(moved.len()))
+            .min_by(|&i, &j| ends[i].distance(c).total_cmp(&ends[j].distance(c)))
+        else {
+            continue;
+        };
+        let by = moved[k];
+        match it {
+            PlanItem::Line { a, b, .. } => {
+                *a += by;
+                *b += by;
+            }
+            PlanItem::Arc { center, .. } => *center += by,
+            PlanItem::Text { at, .. } => *at += by,
+            PlanItem::Shade { points, .. } | PlanItem::Polygon { points, .. } => {
+                points.iter_mut().for_each(|p| *p += by)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How far a box of half size `half` reaches from its middle toward `d`.
+fn reach(half: DVec2, d: DVec2) -> f64 {
+    d.x.abs() * half.x + d.y.abs() * half.y
+}
+
+/// [`section`] with its heads dragged by `moved` (see [`head_moves`]).
+#[allow(clippy::too_many_arguments)]
+pub fn section_moved(
+    id: ElementId,
+    number: &str,
+    sheet: &str,
+    a: DVec2,
+    b: DVec2,
+    cut: bool,
+    parts: &MarkerParts,
+    mm: f64,
+    moved: &[DVec2],
+) -> Vec<PlanItem> {
+    let text_only = parts.head == MarkerHead::TextOnly;
+    let mut out = section_items(id, number, sheet, a, b, cut, parts, mm);
+    let ends = if cut { vec![a, b] } else { vec![(a + b) / 2.0] };
+    move_heads(&mut out, &ends, moved, text_only);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn section_items(
+    id: ElementId,
+    number: &str,
+    sheet: &str,
+    a: DVec2,
+    b: DVec2,
+    cut: bool,
+    parts: &MarkerParts,
+    mm: f64,
+) -> Vec<PlanItem> {
     let along = (b - a).normalize_or_zero();
     let look = along.perp();
     let mut out = vec![];
@@ -372,9 +469,11 @@ pub fn section(
             // the number over a small arrow, the sheet below it
             out.push(pointer(id, c, 0.5 * mm, look, parts, mm));
             let ink = ink_of(parts, false);
+            // behind the arrow, clear of the line however it lies
+            let half = DVec2::new(crate::paper::text_width(number, 3.0) * 1.1, 3.0) * mm / 2.0;
             out.push(text_in(
                 id,
-                c - look * 2.6 * mm,
+                c - look * (reach(half, look) + 0.8 * mm),
                 number,
                 3.0,
                 crate::paper::Anchor::Middle,
@@ -436,20 +535,52 @@ pub fn section(
     }
     for p in [a, b] {
         if text_only {
-            // the label above the line's end, the arrow below it
+            // the arrow at the line's end, the label beyond the end beside
+            // it: clear of the line and the arrow whichever way the line
+            // runs (George 2026-12-09: "3-3'" lay over an upright line)
             out.push(pointer(id, p, 0.5 * mm, look, parts, mm));
-            out.extend(head(
-                id,
-                p - look * 2.8 * mm,
-                number,
-                sheet,
-                None,
-                &MarkerParts {
-                    text: MarkerText::Inline,
-                    ..*parts
-                },
-                mm,
-            ));
+            let out_dir = if p == a { -along } else { along };
+            let width = crate::paper::text_width(number, 3.0) * 1.1
+                + if sheet.is_empty() {
+                    0.0
+                } else {
+                    0.8 + crate::paper::text_width(sheet, 1.9)
+                };
+            let half = DVec2::new(width, 3.0) * mm / 2.0;
+            let c = p + out_dir * (reach(half, out_dir) + 1.6 * mm) + look * 2.3 * mm;
+            if sheet.is_empty() {
+                out.push(text_in(
+                    id,
+                    c,
+                    number,
+                    3.0,
+                    crate::paper::Anchor::Middle,
+                    Ink {
+                        bold: true,
+                        ..ink_of(parts, false)
+                    },
+                    mm,
+                ));
+            } else {
+                // "3 A301": the number's end and the sheet's start about
+                // the middle, as an inline head writes them
+                let shift = (crate::paper::text_width(number, 3.0) * 1.1
+                    - crate::paper::text_width(sheet, 1.9))
+                    / 2.0
+                    * mm;
+                out.extend(head(
+                    id,
+                    c + DVec2::X * shift,
+                    number,
+                    sheet,
+                    None,
+                    &MarkerParts {
+                        text: MarkerText::Inline,
+                        ..*parts
+                    },
+                    mm,
+                ));
+            }
         } else {
             let d = if p == a { -along } else { along };
             out.extend(head(id, p + d * r, number, sheet, Some(look), parts, mm));
@@ -603,6 +734,7 @@ pub fn section_along(
     line: &creabim_core::SectionLine,
     parts: &MarkerParts,
     mm: f64,
+    moved: &[DVec2],
 ) -> Vec<PlanItem> {
     let along = (b - a).normalize_or_zero();
     let look = along.perp();
@@ -649,6 +781,12 @@ pub fn section_along(
             }
         }
     }
+    move_heads(
+        &mut out,
+        &[a, b + look * last],
+        moved,
+        parts.head == MarkerHead::TextOnly,
+    );
     let at = |x: f64, aside: f64| a + along * x + look * aside;
     let mut thin = |p: DVec2, q: DVec2| {
         if !line.gap && p.distance(q) > 1e-6 && (q - p).dot(along) > 0.0 {
@@ -688,7 +826,15 @@ pub fn section_along(
 /// In a plan's items, the section and elevation marks redrawn with
 /// `parts`: each section view's own items are taken out and its marks put
 /// in their place.
-pub fn restyle_sections(model: &Model, items: &mut Vec<PlanItem>, parts: &MarkerParts, mm: f64) {
+/// `plan` is the plan drawn, whose [`creabim_core::View::label_moves`]
+/// keep where each mark's text was dragged ([`head_moves`]).
+pub fn restyle_sections(
+    model: &Model,
+    plan: Option<&creabim_core::View>,
+    items: &mut Vec<PlanItem>,
+    parts: &MarkerParts,
+    mm: f64,
+) {
     let mut seen: Vec<ElementId> = vec![];
     items.retain(|it| {
         let id = it.id();
@@ -715,15 +861,50 @@ pub fn restyle_sections(model: &Model, items: &mut Vec<PlanItem>, parts: &Marker
             // a section's or an elevation's mark carries its number only:
             // no sheet reference is printed by it (George, 2026-11-20)
             let sheet = String::new();
+            let moved = plan.map_or([DVec2::ZERO; 2], |p| head_moves(p, id, mm));
             if cut && !v.line.is_plain() {
                 items.extend(section_along(
-                    id, &number, &sheet, start, end, &v.line, parts, mm,
+                    id, &number, &sheet, start, end, &v.line, parts, mm, &moved,
                 ));
             } else {
-                items.extend(section(id, &number, &sheet, start, end, cut, parts, mm));
+                items.extend(section_moved(
+                    id, &number, &sheet, start, end, cut, parts, mm, &moved,
+                ));
             }
         }
     }
+}
+
+/// The texts of the section and elevation marks in a plan's `items`:
+/// the section, the text's number among its texts (0 at the line's
+/// start, 1 at its end, as [`head_moves`] counts them) and the corners of
+/// its text, for dragging the text on its own.
+pub fn section_texts(model: &Model, items: &[PlanItem]) -> Vec<(ElementId, u32, DVec2, DVec2)> {
+    let mut count: std::collections::HashMap<ElementId, u32> = Default::default();
+    let mut out = vec![];
+    for it in items {
+        let PlanItem::Text { id, .. } = it else {
+            continue;
+        };
+        let section = matches!(
+            model.get(*id).map(|e| &e.kind),
+            Some(ElementKind::View(v)) if v.callout.is_none()
+                && matches!(v.kind, creabim_core::ViewKind::Section { .. })
+        );
+        if !section {
+            continue;
+        }
+        let n = count.entry(*id).or_default();
+        let pts = it.extent();
+        if let Some(first) = pts.first() {
+            let (lo, hi) = pts
+                .iter()
+                .fold((*first, *first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            out.push((*id, *n, lo, hi));
+        }
+        *n += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -792,6 +973,54 @@ mod tests {
                 assert!(points.iter().any(|p| p.y > 0.9), "{points:?}");
                 assert!(points.iter().all(|p| p.y > -1e-9));
             }
+        }
+    }
+
+    /// George 2026-12-09: in the Minimal family the "3-3'" of an upright
+    /// section lay over its line; it stands clear of the line whichever
+    /// way the line runs, and a dragged text moves on its own.
+    #[test]
+    fn a_text_only_mark_stands_clear_of_its_line_and_moves_alone() {
+        let parts = creabim_core::styles::MarkerFamily::Minimal.parts().unwrap();
+        let mm = 0.05;
+        for (a, b) in [
+            (DVec2::ZERO, DVec2::new(0.0, 12.0)),
+            (DVec2::ZERO, DVec2::new(12.0, 0.0)),
+            (DVec2::new(3.0, 1.0), DVec2::new(-5.0, 9.0)),
+        ] {
+            let id = ElementId::new();
+            let items = section(id, "3-3´", "", a, b, true, &parts, mm);
+            let along = (b - a).normalize();
+            for it in &items {
+                if let PlanItem::Text { .. } = it {
+                    let (lo, hi) = it.bounds().unwrap();
+                    // every corner of the text lies past one of the ends
+                    let corners = [lo, hi, DVec2::new(lo.x, hi.y), DVec2::new(hi.x, lo.y)];
+                    let past_a = corners.iter().all(|p| (*p - a).dot(along) < 0.0);
+                    let past_b = corners.iter().all(|p| (*p - b).dot(along) > 0.0);
+                    assert!(past_a || past_b, "{a} {b}: {lo} {hi}");
+                }
+            }
+            let by = DVec2::new(1.0, 0.5);
+            let moved = section_moved(id, "3-3´", "", a, b, true, &parts, mm, &[DVec2::ZERO, by]);
+            let texts = |v: &[PlanItem]| -> Vec<DVec2> {
+                v.iter()
+                    .filter_map(|i| match i {
+                        PlanItem::Text { at, .. } => Some(*at),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let (t0, t1) = (texts(&items), texts(&moved));
+            assert_eq!(t1, vec![t0[0], t0[1] + by]);
+            // the line and the arrows stay
+            let rest = |v: &[PlanItem]| {
+                v.iter()
+                    .filter(|i| !matches!(i, PlanItem::Text { .. }))
+                    .map(|i| format!("{i:?}"))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(rest(&items), rest(&moved));
         }
     }
 
