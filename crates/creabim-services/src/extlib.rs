@@ -1718,7 +1718,7 @@ fn own_file(rel: &str) -> bool {
 }
 
 /// Every category's folder.
-pub const CATEGORIES: [&str; 22] = [
+pub const CATEGORIES: [&str; 23] = [
     PIPE_TYPES,
     OBJECTS,
     PUMPS,
@@ -1741,6 +1741,7 @@ pub const CATEGORIES: [&str; 22] = [
     crate::libtables::VELOX,
     crate::libtables::KARI,
     crate::libtables::STEEL,
+    crate::libtables::DRYWALL,
 ];
 
 /// The check sum of a file as [`WRITTEN`] records it (FNV-1a, 64 bits).

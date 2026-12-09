@@ -18,6 +18,7 @@ pub mod curtain;
 pub mod detail;
 pub mod divide;
 pub mod document;
+pub mod drywall;
 pub mod dss;
 pub mod earthworks;
 pub mod editmesh;

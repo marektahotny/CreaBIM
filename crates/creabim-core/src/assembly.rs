@@ -223,6 +223,11 @@ pub struct Assembly {
     /// take-off (George 2026-12-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<String>,
+    /// A drywall partition or lining wall of a maker's system catalogue
+    /// by its id ([`crate::drywall::systems`], George 2026-12-09): the
+    /// parts it takes per m² go to the take-off, its values show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drywall: Option<String>,
 }
 
 /// Which layers of a wall turn round the core's edge into the reveal of
@@ -402,6 +407,7 @@ impl Assembly {
             plinth: None,
             r_required: None,
             grid: None,
+            drywall: None,
         }
     }
 

@@ -288,6 +288,8 @@ FINAL={
  "mod-smooth": '<circle cx="12" cy="12" r="8" /><path d="M5 9c4 3 10 3 14 0" />',
  "mod-solidify": '<path d="M3 9l9-5 9 5-9 5z" /><path d="M3 9v5l9 5 9-5V9" />',
  # the status bar's drawing angle: lines from one point at fixed steps
+ # drywall systems (Rigips): boards on both faces, a stud, wool (George 2026-12-09)
+ "drywall-systems": '<path d="M2.5 3v18M5 3v18M19 3v18M21.5 3v18" /><path d="M10.5 5H8v14h2.5" /><path d="M13 5c2 1.2-2 2.3 0 3.5s-2 2.3 0 3.5-2 2.3 0 3.5-2 2.3 0 3.5" />',
  "angle-step": '<path d="M3 20h18" /><path d="M3 20 17.7 11.5" /><path d="M3 20 11 6.1" stroke-dasharray="2.2 1.8" /><path d="M10 20a7 7 0 0 0-.94-3.5" />',
 }
 out={}

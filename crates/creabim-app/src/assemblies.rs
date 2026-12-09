@@ -517,7 +517,7 @@ impl CreaBimApp {
     }
 
     /// The selected elements an assembly could go on.
-    fn assembly_targets(&self) -> Vec<ElementId> {
+    pub(super) fn assembly_targets(&self) -> Vec<ElementId> {
         self.selection
             .all()
             .into_iter()

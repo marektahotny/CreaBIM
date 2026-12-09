@@ -161,6 +161,7 @@ window.ICONS = {
 "anno-styles": "<path d=\"M2 4.5h20\"></path><path d=\"M2 12h13.75\"></path><path d=\"M2 19.5h7.5\"></path>",
 "sheet-template": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" /> <path d=\"M11 14h10M11 14v6M16 14v6\" />",
 "stair": "<path d=\"M2 19.5h5v-5h5v-5h5V4.5h5\"></path>",
+"drywall-systems": "<path d=\"M2.5 3v18M5 3v18M19 3v18M21.5 3v18\" /><path d=\"M10.5 5H8v14h2.5\" /><path d=\"M13 5c2 1.2-2 2.3 0 3.5s-2 2.3 0 3.5-2 2.3 0 3.5-2 2.3 0 3.5\" />",
 "xray": "<path d=\"M8 8V4.5A1.5 1.5 0 0 1 9.5 3h10A1.5 1.5 0 0 1 21 4.5v10a1.5 1.5 0 0 1-1.5 1.5H16\"></path><rect x=\"3\" y=\"8\" width=\"13\" height=\"13\" rx=\"1.5\"></rect><circle cx=\"7\" cy=\"12\" r=\".6\"></circle><circle cx=\"10\" cy=\"15\" r=\".6\"></circle><circle cx=\"12.5\" cy=\"17.5\" r=\".6\"></circle><circle cx=\"7.5\" cy=\"17\" r=\".6\"></circle>",
 "render-edges": "<path d=\"M3 9h12v12H3z\" fill=\"currentColor\" fill-opacity=\".3\" /> <path d=\"m3 9 6-6h12v12l-6 6M15 9l6-6\" fill=\"currentColor\" fill-opacity=\".15\" />",
 "render-hidden-line": "<rect x=\"3\" y=\"9\" width=\"12\" height=\"12\" /> <path d=\"m3 9 6-6h12v12l-6 6M15 9l6-6\" />",

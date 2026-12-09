@@ -605,6 +605,7 @@ fn assembly(c: &mut Ctx, a: &f::Assembly, at: &Path) {
         plinth: None,
         r_required: None,
         grid: None,
+        drywall: None,
     };
     c.insert(
         &a.id,

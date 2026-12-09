@@ -64,6 +64,8 @@ mod disciplines;
 mod divideui;
 #[path = "drafting.rs"]
 mod drafting;
+#[path = "drywallui.rs"]
+mod drywallui;
 #[path = "dssui.rs"]
 mod dssui;
 #[path = "ductsui.rs"]
@@ -518,6 +520,8 @@ pub struct CreaBimApp {
     norm_tables: Option<normtablesui::NormTables>,
     /// Manage › Element library, while open.
     library: Option<libraryui::LibraryUi>,
+    /// Architecture › Drywall systems (Rigips), while open.
+    drywall: Option<drywallui::DrywallUi>,
     /// CreaBIM › Check for updates, while its window is open.
     update: Option<updateui::UpdateUi>,
     /// The storm water or fire main calculation shown.
@@ -848,6 +852,7 @@ impl CreaBimApp {
             memo: memo::Memo::default(),
             norm_tables: None,
             library: None,
+            drywall: None,
             update: None,
             sun_open: false,
             gpu: None,
@@ -15379,6 +15384,7 @@ impl eframe::App for CreaBimApp {
             fire_check_window,
             norm_tables_window,
             library_window,
+            drywall_window,
             sun_window,
             earthworks_window,
             maps_window,

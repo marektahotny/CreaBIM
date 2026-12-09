@@ -2830,6 +2830,7 @@ mod core_tests {
                 plinth: None,
                 r_required: None,
                 grid: None,
+                drywall: None,
             }),
         );
         let mut a = wall(lid, (0.0, 0.0), (0.0, 5.0), 0.48);
