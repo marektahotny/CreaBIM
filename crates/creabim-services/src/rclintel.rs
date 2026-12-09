@@ -577,9 +577,12 @@ pub fn masonry_of(tables: &[ParamTable], name: &str) -> Result<Masonry, String> 
         .iter()
         .filter(|r| {
             let maker = col(r, "maker").to_lowercase();
+            // "Dryfix": a row for the blocks in mortar is not theirs
+            let not = col(r, "exclude").to_lowercase();
             !r[0].is_empty()
                 && low.contains(&r[0].to_lowercase())
                 && (maker.is_empty() || low.contains(&maker))
+                && (not.is_empty() || !low.contains(&not))
         })
         .max_by_key(|r| r[0].len())
         .ok_or_else(|| format!("pevnosť muriva „{name}“ nie je v tabuľke {T_MAS_STRENGTH}"))?;
@@ -1898,5 +1901,16 @@ mod tests {
                 .unwrap_err()
                 .contains("Kameň")
         );
+    }
+
+    #[test]
+    fn a_row_for_blocks_in_mortar_leaves_out_the_dryfix_ones() {
+        let t = creabim_core::fireparams::parse(
+            "#table stat_masonry_gamma\n#columns key\tvalue\ncat1\t2,2\n\
+             #table stat_masonry_strength\n#columns key\tmaker\tgroup\tfk\tgamma\texclude\n\
+             30 Profi P12\tPorotherm\t3\t3,14\tcat1\tDryfix\n",
+        );
+        assert!((masonry_of(&t, "Porotherm 30 Profi P12").unwrap().fk - 3.14).abs() < 1e-9);
+        assert!(masonry_of(&t, "Porotherm 30 Profi P12 Dryfix").is_err());
     }
 }
