@@ -2361,20 +2361,89 @@ fn slope(
         return None;
     }
     let plan = matches!(view.kind, ViewKind::Plan { .. });
+    // put on a pipe in a plan: the pipe's own fall, its arrow down it,
+    // read afresh on every change of the pipe (George 2026-12-09)
+    let on_pipe = plan
+        .then(|| slope_pipe(model, view, [d.a.host, d.b.host], a, b))
+        .flatten()
+        .and_then(|(_, p)| pipe_slope(p, d.pattern.as_deref()));
+    let (a, b, offset) = match on_pipe {
+        Some((_, Some(down))) if (b - a).dot(down) < 0.0 => (b, a, -d.offset),
+        _ => (a, b, d.offset),
+    };
     Some(PlanItem::Annotation {
         id,
         item: Box::new(Annotation {
-            shape: Shape::Slope {
-                a,
-                b,
-                offset: d.offset,
-                plan,
+            shape: Shape::Slope { a, b, offset, plan },
+            text: match on_pipe {
+                Some((text, _)) => text,
+                None => slope_reading(d.pattern.as_deref(), b - a, plan),
             },
-            text: slope_reading(d.pattern.as_deref(), b - a, plan),
             look: dim_look(model, d),
             mm: view.scale / 1000.0,
         }),
     })
+}
+
+/// The pipe a slope dimension in a plan is put on: the one either of its
+/// points is kept on, else a pipe of the plan's level (not a riser) that
+/// both its points lie on, within the pipe's half width and a millimetre
+/// of paper; the nearest.
+pub fn slope_pipe<'m>(
+    model: &'m Model,
+    view: &View,
+    hosts: [Option<ElementId>; 2],
+    a: DVec2,
+    b: DVec2,
+) -> Option<(ElementId, &'m creabim_core::mep::Pipe)> {
+    let pipe = |id: ElementId| match &model.get(id)?.kind {
+        ElementKind::Pipe(p) if !p.is_vertical() => Some((id, p)),
+        _ => None,
+    };
+    if let Some(found) = hosts.into_iter().flatten().find_map(pipe) {
+        return Some(found);
+    }
+    let ViewKind::Plan { level, .. } = view.kind else {
+        return None;
+    };
+    let paper = view.scale / 1000.0;
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.level == level && !p.is_vertical() => {
+                let (s, t) = (p.start.truncate(), p.end.truncate());
+                let off = segment_distance(a, s, t).max(segment_distance(b, s, t));
+                let reach = p.section_m().0 / 2.0 + p.insulation_mm / 1000.0 + paper;
+                (off <= reach).then_some((off, e.id, p))
+            }
+            _ => None,
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, id, p)| (id, p))
+}
+
+/// What a slope dimension put on pipe `p` reads with `pattern` (its
+/// format, `%` by default), and which way in the plan the pipe falls
+/// (none when level); none when the pattern is the user's own text.
+pub fn pipe_slope(
+    p: &creabim_core::mep::Pipe,
+    pattern: Option<&str>,
+) -> Option<(String, Option<DVec2>)> {
+    let format = creabim_core::annotation::slope_format(pattern)?;
+    let along = (p.end - p.start).truncate();
+    let fall = p.start.z - p.end.z;
+    let text = creabim_core::annotation::slope_text(DVec2::new(along.length(), fall), Some(format));
+    let down = (fall.abs() > 1e-9)
+        .then(|| along.try_normalize())
+        .flatten()
+        .map(|u| if fall > 0.0 { u } else { -u });
+    Some((text, down))
+}
+
+fn segment_distance(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
 
 /// What a slope over the run `d` reads with `pattern`: in a plan, where

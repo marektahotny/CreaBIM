@@ -4088,7 +4088,7 @@ impl CreaBimApp {
                 "value": self.plan.anno.slope_value,
                 "unit": match creabim_core::annotation::SLOPE_FORMATS[fmt] { "%" => "%", "°" => "°", _ => "1:n" },
                 "step": 0.5, "min": 0.0, "max": 1000.0,
-                "hint": "In a plan every line is level, so the slope a new slope dimension writes there is typed here (2 % for a terrace, 1:50 for a gutter). In a section it is measured from the line",
+                "hint": "In a plan every line is level, so the slope a new slope dimension writes there is typed here (2 % for a terrace, 1:50 for a gutter). Put on a pipe it reads the pipe's own fall and follows its changes; in a section it is measured from the line",
             }));
         }
         if tool == Tool::Callout {

@@ -267,6 +267,9 @@ enum Ready {
         plan: bool,
         fmt: usize,
         value: f64,
+        /// Put on a pipe in a plan: the pipe's fall over its run (rise
+        /// per run), which it reads instead of the slope typed.
+        fall: Option<f64>,
     },
     /// The point a spot level measures.
     Spot {
@@ -496,6 +499,27 @@ pub fn segment_at(items: &[PlanItem], p: DVec2, tol: f64) -> Option<(ElementId, 
     best.map(|(_, id, a, b)| (id, a, b))
 }
 
+/// The pipe of a plan's level (not a riser) under `p`, within `tol` of
+/// its outside: the pipe and its two ends in the plan.
+fn pipe_at(model: &Model, view: &View, p: DVec2, tol: f64) -> Option<(ElementId, DVec2, DVec2)> {
+    let creabim_core::ViewKind::Plan { level, .. } = view.kind else {
+        return None;
+    };
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(x) if x.level == level && !x.is_vertical() => {
+                let (a, b) = (x.start.truncate(), x.end.truncate());
+                let off =
+                    segment_distance(p, a, b) - x.section_m().0 / 2.0 - x.insulation_mm / 1000.0;
+                (a.distance(b) > 1e-6 && off < tol).then_some((off, e.id, a, b))
+            }
+            _ => None,
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, id, a, b)| (id, a, b))
+}
+
 /// The arc or circle of the drawing nearest `p`, within `tol`: its element,
 /// centre, radius and start and end angles.
 fn arc_at(items: &[PlanItem], p: DVec2, tol: f64) -> Option<(ElementId, DVec2, f64, f64, f64)> {
@@ -617,11 +641,16 @@ pub fn click(
         if let (
             ElementKind::Dimension(dim),
             Ready::Slope {
-                plan, fmt, value, ..
+                plan,
+                fmt,
+                value,
+                fall,
+                ..
             },
         ) = (&mut e.kind, ready)
         {
-            dim.pattern = slope_pattern(plan, fmt, value);
+            // on a pipe only the format: the value is the pipe's own
+            dim.pattern = slope_pattern(plan && fall.is_none(), fmt, value);
         }
         let id = e.id;
         let label = match &e.kind {
@@ -696,13 +725,49 @@ pub fn click(
         Tool::Slope => {
             let plan = matches!(view.kind, creabim_core::ViewKind::Plan { .. });
             let (fmt, value) = (d.slope_fmt, d.slope_value);
-            let ready = |a: Picked, b: Picked| Ready::Slope {
-                a,
-                b,
-                plan,
-                fmt,
-                value,
+            let ready = |a: Picked, b: Picked| {
+                // in a plan, on a pipe: the pipe's own fall, the arrow
+                // down it (George 2026-12-09)
+                let pipe = plan
+                    .then(|| {
+                        creabim_geom::annotate::slope_pipe(
+                            model,
+                            view,
+                            [a.0.host, b.0.host],
+                            a.1,
+                            b.1,
+                        )
+                    })
+                    .flatten();
+                let fall = pipe.map(|(_, p)| {
+                    let run = (p.end - p.start).truncate().length().max(1e-9);
+                    (p.start.z - p.end.z).abs() / run
+                });
+                let down = pipe.and_then(|(_, p)| creabim_geom::annotate::pipe_slope(p, None)?.1);
+                let (a, b) = match down {
+                    Some(down) if (b.1 - a.1).dot(down) < 0.0 => (b, a),
+                    _ => (a, b),
+                };
+                Ready::Slope {
+                    a,
+                    b,
+                    plan,
+                    fmt,
+                    value,
+                    fall,
+                }
             };
+            // in a plan, a click on a pipe with no point snapped takes
+            // the whole pipe, kept on it so it follows it
+            if d.points.is_empty() && !snapped && plan {
+                if let Some((id, s, t)) = pipe_at(model, view, raw, tol) {
+                    d.ready = Some(ready(
+                        (attach(model, view, Some(id), s), s),
+                        (attach(model, view, Some(id), t), t),
+                    ));
+                    return Ok("Now click the side the arrow goes.".into());
+                }
+            }
             // in a section or elevation, a click on a sloping line takes it
             if d.points.is_empty() && !snapped && !plan {
                 if let Some((id, a, b)) = segment_at(items, raw, tol) {
@@ -1117,6 +1182,7 @@ fn shape_of(ready: Ready, at: DVec2) -> (Shape, String) {
             plan,
             fmt,
             value,
+            fall,
         } => (
             Shape::Slope {
                 a: a.1,
@@ -1124,11 +1190,17 @@ fn shape_of(ready: Ready, at: DVec2) -> (Shape, String) {
                 offset: slope_offset(a.1, b.1, at),
                 plan,
             },
-            creabim_geom::annotate::slope_reading(
-                slope_pattern(plan, fmt, value).as_deref(),
-                b.1 - a.1,
-                plan,
-            ),
+            match fall {
+                Some(fall) => creabim_core::annotation::slope_text(
+                    DVec2::new(1.0, fall),
+                    slope_pattern(false, fmt, value).as_deref(),
+                ),
+                None => creabim_geom::annotate::slope_reading(
+                    slope_pattern(plan, fmt, value).as_deref(),
+                    b.1 - a.1,
+                    plan,
+                ),
+            },
         ),
         Ready::Spot {
             point,
@@ -2267,6 +2339,7 @@ mod tests {
     use super::*;
     use creabim_core::ViewKind;
     use creabim_geom::plan::Pen;
+    use glam::DVec3;
 
     fn plan_of(doc: &Document) -> (ElementId, View) {
         doc.model()
@@ -2798,6 +2871,110 @@ mod tests {
         assert!(drawing.items.iter().any(
             |i| matches!(i, PlanItem::Annotation { id, item } if *id == e.id && item.text == "14°")
         ));
+    }
+
+    #[test]
+    fn a_slope_on_a_pipe_in_a_plan_reads_the_pipes_own_fall() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let (vid, view) = plan_of(&doc);
+        let ViewKind::Plan { level, .. } = view.kind else {
+            unreachable!()
+        };
+        // Wavin AS+ 50 x 3 from 476 down to 398 over 2,62 m (George
+        // 2026-12-09): 2,98 %, while the tool's typed slope is 2 %
+        let pipe = Element::new(
+            "Pipe",
+            ElementKind::Pipe(creabim_core::mep::Pipe {
+                level,
+                system: "K".into(),
+                start: DVec3::new(1.0, 1.0, 0.476),
+                end: DVec3::new(3.62, 1.0, 0.398),
+                pipe_type: "AS+".into(),
+                nominal_mm: 50.0,
+                outer_mm: 50.0,
+                inner_mm: 44.0,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: false,
+                mark: None,
+                marks: vec![],
+            }),
+        );
+        let pid = pipe.id;
+        doc.commit(Transaction::new("pipe").insert(pipe)).unwrap();
+        let (mut d, mut sel) = (Draft::default(), Selection::default());
+        let before = ids(&doc);
+        // a click on the pipe takes it; then the side for the arrow
+        for at in [DVec2::new(2.0, 1.01), DVec2::new(2.0, 1.4)] {
+            click(
+                &mut doc,
+                vid,
+                &view,
+                Tool::Slope,
+                None,
+                at,
+                &[],
+                0.1,
+                &mut d,
+                &mut sel,
+            )
+            .unwrap();
+        }
+        let e = added_since(&doc, &before);
+        let ElementKind::Dimension(dim) = &e.kind else {
+            panic!("not a dimension")
+        };
+        assert_eq!(dim.a.host, Some(pid));
+        assert_eq!(dim.pattern, None, "no typed value on a pipe");
+        let read = |doc: &Document| {
+            let drawing = creabim_geom::section::view_drawing(doc.model(), vid).unwrap();
+            drawing
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    PlanItem::Annotation { id, item } if *id == e.id => Some(item.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let item = read(&doc);
+        assert_eq!(item.text, "3 %");
+        // the arrow points down the pipe, to its lower end (+x)
+        let tip = item.marks(0.05).arrows[0][0];
+        assert!(tip.x > 2.31, "{tip}");
+        // the pipe changes: the mark follows at once
+        let set_end = |doc: &mut Document, z: f64| {
+            doc.edit(pid, "Pipe slope", |el| {
+                if let ElementKind::Pipe(p) = &mut el.kind {
+                    p.end.z = z;
+                }
+            })
+            .unwrap();
+        };
+        set_end(&mut doc, 0.476 - 2.62 * 0.015);
+        assert_eq!(read(&doc).text, "1,5 %");
+        // now rising to the end: the arrow turns to the start
+        set_end(&mut doc, 0.476 + 2.62 * 0.02);
+        let item = read(&doc);
+        assert_eq!(item.text, "2 %");
+        let tip = item.marks(0.05).arrows[0][0];
+        assert!(tip.x < 2.31, "{tip}");
+        // in degrees from Properties: still the pipe's
+        doc.edit(e.id, "fmt", |el| {
+            if let ElementKind::Dimension(d) = &mut el.kind {
+                d.pattern = Some("1:n".into());
+            }
+        })
+        .unwrap();
+        assert_eq!(read(&doc).text, "1:50");
+        // the user's own words are written as they are
+        doc.edit(e.id, "text", |el| {
+            if let ElementKind::Dimension(d) = &mut el.kind {
+                d.pattern = Some("min. 2 %".into());
+            }
+        })
+        .unwrap();
+        assert_eq!(read(&doc).text, "min. 2 %");
     }
 
     #[test]
