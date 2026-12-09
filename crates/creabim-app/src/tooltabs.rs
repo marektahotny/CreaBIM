@@ -78,6 +78,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "curtain-wall",
                 "The Wall tool drawing a curtain wall type: mullions and glass on a grid",
             ),
+            act(
+                "drywall:systems",
+                "Drywall systems (Rigips)",
+                "drywall-systems",
+                "Partitions, lining and shaft walls of the Rigips SK Selektor: pick one by fire resistance, sound insulation, height, thickness, boards, damp rooms or X-ray shielding (mm Pb at kV), then add it as an assembly and wall type or give it to the selected walls",
+            ),
             T(Tool::Door),
             T(Tool::Window),
             T(Tool::Opening),

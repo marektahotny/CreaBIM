@@ -744,6 +744,8 @@ pub fn lines(model: &Model) -> Vec<Line> {
         out.extend(f(model));
     }
     out.extend(velox_lines(model));
+    let dry = drywall_lines(model, &out);
+    out.extend(dry);
     out.extend(grid_lines(model));
     out.extend(paving_lines(model));
     out
@@ -938,6 +940,86 @@ pub fn velox_lines(model: &Model) -> Vec<Line> {
             }
         })
         .collect()
+}
+
+/// A drywall system's parts (George 2026-12-09): profiles, screws,
+/// tapes, joint compound, fixings and seals, as much as the maker's
+/// calculator gives per m² of wall ([`crate::drywall::Part`]), for the
+/// area of the walls of the system on a storey (their first layer's,
+/// openings left out), waste not counted.
+pub fn drywall_lines(model: &Model, walls: &[Line]) -> Vec<Line> {
+    // (level, system) → (first wall, m²)
+    type Key = (Option<ElementId>, &'static crate::drywall::System);
+    let mut sums: Vec<(Key, ElementId, f64)> = vec![];
+    for l in walls {
+        if l.category != "Walls" || l.layer.map(|x| x.0) != Some(0) || l.label.is_some() {
+            continue;
+        }
+        let Some(e) = model.get(l.element) else {
+            continue;
+        };
+        let Some((_, a)) = crate::assembly::assembly_of(model, e) else {
+            continue;
+        };
+        let Some(sys) = a.drywall.as_deref().and_then(crate::drywall::system) else {
+            continue;
+        };
+        let key = (l.level, sys);
+        match sums
+            .iter_mut()
+            .find(|s| s.0 .0 == key.0 && std::ptr::eq(s.0 .1, sys))
+        {
+            Some(s) => s.2 += l.quantity.area,
+            None => sums.push((key, l.element, l.quantity.area)),
+        }
+    }
+    let mut out = vec![];
+    for ((level, sys), element, area) in sums {
+        for part in &sys.parts {
+            let amount = part.1 * area;
+            let mut q = Quantity::default();
+            // pieces counted whole, the rest in the unit the Rigips
+            // calculator measures it in (m of profile and tape, kg or l
+            // of compound: those only in the line's text, as the ceiling
+            // grid's kilograms)
+            let unit = part.3.as_str();
+            let shown = match unit {
+                "ks" => {
+                    q.count = (amount - 1e-6).ceil().max(0.0) as usize;
+                    q.count.to_string()
+                }
+                "bm" => {
+                    q.length = amount;
+                    format!("{:.1}", amount).replace('.', ",")
+                }
+                // m² of a board the system names (an added strip) stays
+                // out of the walls' areas
+                "m2" => format!("{:.2}", amount).replace('.', ","),
+                _ => format!("{:.1}", amount).replace('.', ","),
+            };
+            out.push(Line {
+                element,
+                category: "Walls",
+                level,
+                material: None,
+                layer: None,
+                thickness: 0.0,
+                quantity: q,
+                perimeter: 0.0,
+                label: Some(format!(
+                    "{shown} {} – Rigips {}: {}",
+                    if unit == "?" {
+                        "(jednotka v dátach Rigips nejasná)"
+                    } else {
+                        unit
+                    },
+                    sys.label(),
+                    part.2
+                )),
+            });
+        }
+    }
+    out
 }
 
 /// A suspended ceiling's metal substructure (George 2026-12-08): each
@@ -1382,5 +1464,64 @@ mod tests {
             "walls {vol:.4} m3, footprint {:.4} m3",
             footprint * 3.0
         );
+    }
+
+    /// A wall of a Rigips system lists the parts its m² take, by the
+    /// maker's calculator, on its face area (openings out).
+    #[test]
+    fn a_rigips_wall_lists_its_parts_by_its_area() {
+        let mut doc = Document::from_model(sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let s = crate::drywall::built_in()
+            .iter()
+            .find(|s| s.code == "3.40.06 XR")
+            .unwrap();
+        let (tx, asm) = crate::drywall::add_to_project(doc.model(), s);
+        doc.commit(tx).unwrap();
+        let mut w = crate::Wall::new(
+            level,
+            glam::DVec2::new(60.0, 0.0),
+            glam::DVec2::new(64.0, 0.0),
+            0.15,
+            3.0,
+        );
+        w.assembly = Some(asm);
+        let e = Element::new("XR", ElementKind::Wall(w));
+        let id = e.id;
+        doc.commit(Transaction::new("wall").insert(e)).unwrap();
+        let all = lines(doc.model());
+        let face: f64 = all
+            .iter()
+            .filter(|l| l.element == id && l.layer.map(|x| x.0) == Some(0) && l.label.is_none())
+            .map(|l| l.quantity.area)
+            .sum();
+        assert!(face > 11.0 && face < 13.0, "face {face}");
+        let parts: Vec<&Line> = all
+            .iter()
+            .filter(|l| {
+                l.element == id
+                    && l.label
+                        .as_deref()
+                        .is_some_and(|t| t.contains("Rigips 3.40.06 XR"))
+            })
+            .collect();
+        assert_eq!(parts.len(), s.parts.len(), "{parts:?}");
+        let studs = s
+            .parts
+            .iter()
+            .find(|p| p.0.starts_with("profiles_rcw"))
+            .unwrap();
+        assert_eq!(studs.3, "bm");
+        let l = parts
+            .iter()
+            .find(|l| l.label.as_deref().unwrap().contains(&studs.2))
+            .unwrap();
+        assert!((l.quantity.length - studs.1 * face).abs() < 1e-6);
+        let screws = s.parts.iter().find(|p| p.3 == "ks").unwrap();
+        let l = parts
+            .iter()
+            .find(|l| l.label.as_deref().unwrap().ends_with(&screws.2))
+            .unwrap();
+        assert_eq!(l.quantity.count, (screws.1 * face - 1e-6).ceil() as usize);
     }
 }

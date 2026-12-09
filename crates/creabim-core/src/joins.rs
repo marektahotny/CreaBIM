@@ -1933,6 +1933,7 @@ mod tests {
                 plinth: None,
                 r_required: None,
                 grid: None,
+                drywall: None,
             }),
         );
         let aid = a.id;

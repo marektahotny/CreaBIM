@@ -817,6 +817,7 @@ impl CreaBimApp {
                     || self.fire_check_action(head, arg)
                     || self.norm_tables_action(head, arg)
                     || self.library_action(head, arg)
+                    || self.drywall_action(head, arg)
                     || self.terrain_action(head, arg)
                     || self.earthworks_action(head, arg)
                     || self.map_action(head, arg)

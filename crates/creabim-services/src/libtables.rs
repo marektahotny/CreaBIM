@@ -32,6 +32,9 @@ pub const LINTELS: &str = "preklady";
 pub const STEEL: &str = "ocelove-profily";
 /// Schiedel chimney types (`creabim_core::chimney::Type`).
 pub const CHIMNEYS: &str = "kominy";
+/// Drywall systems from the Rigips SK Selektor
+/// (`creabim_core::drywall::System`).
+pub const DRYWALL: &str = "sdk-steny";
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -687,6 +690,93 @@ pub fn library_chimneys() -> Option<Vec<(System, Type)>> {
     provide(CHIMNEYS, built_in_chimneys()).map(|v| v.into_iter().map(|c| (c.system, c.t)).collect())
 }
 
+// ---------------------------------------------------------------- drywall
+
+/// A drywall system as its file holds it: the system and where its
+/// data come from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrywallFile {
+    #[serde(flatten)]
+    pub system: creabim_core::drywall::System,
+    pub source: String,
+}
+
+impl Device for creabim_core::drywall::System {
+    type File = DrywallFile;
+
+    /// The library's code is the system's id (its maker's code with a
+    /// part of the Selektor's id: variants of one code stay apart).
+    #[allow(clippy::misnamed_getters)]
+    fn code(&self) -> &str {
+        &self.id
+    }
+
+    fn from_file(f: DrywallFile) -> Result<Self, String> {
+        let s = f.system;
+        check_name_code(&s.id, 80)?;
+        need_name(&s.code)?;
+        need_source(&f.source)?;
+        if s.layers.is_empty() {
+            return Err("the system has no layers".into());
+        }
+        for l in &s.layers {
+            check_number("layer", l.0, 0.1, 500.0)?;
+            let known = match l.2.as_str() {
+                "air" => l.1.is_empty() || creabim_core::drywall::material(&l.1).is_some(),
+                "board" | "wool" | "steel" => creabim_core::drywall::material(&l.1).is_some(),
+                _ => false,
+            };
+            if !known {
+                return Err(format!(
+                    "the layer {} ({}) names no material the program knows",
+                    l.1, l.2
+                ));
+            }
+        }
+        for p in &s.parts {
+            check_number("amount", p.1, 0.0, 10_000.0)?;
+            need_name(&p.2)?;
+            if !["bm", "ks", "kg", "g", "l", "ml", "m2", "?"].contains(&p.3.as_str()) {
+                return Err(format!(
+                    "the unit \"{}\" is not one of bm, ks, kg, g, l, ml, m2, ?",
+                    p.3
+                ));
+            }
+        }
+        Ok(s)
+    }
+
+    fn to_file(&self) -> DrywallFile {
+        DrywallFile {
+            system: self.clone(),
+            source: creabim_core::drywall::SOURCE.into(),
+        }
+    }
+
+    /// Its layers, as walls were given them.
+    fn keeps(&self, old: &Self) -> Result<(), String> {
+        if self.layers != old.layers {
+            return Err("the layers differ from the built-in system".into());
+        }
+        Ok(())
+    }
+
+    /// Equal but for what a file leaves unset (no impact resistance).
+    fn same(&self, old: &Self) -> bool {
+        let plain = |s: &Self| {
+            let mut s = s.clone();
+            s.impact = s.impact.filter(|b| *b);
+            s
+        };
+        plain(self) == plain(old)
+    }
+}
+
+/// The drywall systems in use.
+pub fn library_drywall() -> Option<Vec<creabim_core::drywall::System>> {
+    provide(DRYWALL, creabim_core::drywall::built_in())
+}
+
 /// Every built-in item of these tables as the library holds it.
 pub fn pattern_files() -> std::io::Result<Vec<(String, String)>> {
     use crate::extlib::device_pattern_files as files;
@@ -695,6 +785,7 @@ pub fn pattern_files() -> std::io::Result<Vec<(String, String)>> {
     out.extend(files(LINTELS, creabim_core::masonry::PRODUCTS)?);
     out.extend(files(STEEL, creabim_core::steeltables::built_in_rolled())?);
     out.extend(files(CHIMNEYS, built_in_chimneys())?);
+    out.extend(files(DRYWALL, creabim_core::drywall::built_in())?);
     Ok(out)
 }
 
@@ -731,6 +822,12 @@ pub fn counts() -> Vec<(&'static str, &'static str, usize, usize)> {
             creabim_core::steeltables::built_in_rolled().len(),
             creabim_core::steeltables::rolled().len(),
         ),
+        (
+            DRYWALL,
+            "Drywall systems (Rigips)",
+            creabim_core::drywall::built_in().len(),
+            creabim_core::drywall::systems().len(),
+        ),
     ]
 }
 
@@ -741,6 +838,7 @@ pub fn set_providers() {
     creabim_core::masonry::set_library(library_lintels);
     creabim_core::steeltables::set_library(library_steel);
     creabim_core::chimney::set_library(library_chimneys);
+    creabim_core::drywall::set_library(library_drywall);
 }
 
 #[cfg(test)]
@@ -791,6 +889,7 @@ mod tests {
         round_trip(LINTELS, creabim_core::masonry::PRODUCTS);
         round_trip(STEEL, creabim_core::steeltables::built_in_rolled());
         round_trip(CHIMNEYS, built_in_chimneys());
+        round_trip(DRYWALL, creabim_core::drywall::built_in());
     }
 
     /// A corrected weight replaces; a changed size is left out; a new
@@ -844,5 +943,43 @@ mod tests {
         let mut f = creabim_core::kari::CATALOGUE[0].to_file();
         f.code = "../KY".into();
         assert!(MeshType::from_file(f).is_err());
+        let built = creabim_core::drywall::built_in();
+        let mut f = built[0].to_file();
+        f.system.layers[0].1 = "olovo".into();
+        assert!(creabim_core::drywall::System::from_file(f).is_err());
+        let mut f = built[0].to_file();
+        f.system.parts[0].3 = "bal".into();
+        assert!(creabim_core::drywall::System::from_file(f).is_err());
+        let mut f = built[0].to_file();
+        f.system.id = "3.40.03 (XR)".into();
+        assert!(creabim_core::drywall::System::from_file(f).is_err());
+    }
+
+    /// A corrected Rw replaces; changed layers are left out.
+    #[test]
+    fn a_drywall_system_corrected_keeps_its_layers() {
+        let built = creabim_core::drywall::built_in();
+        let mut louder = built[0].to_file();
+        louder.system.rw = Some(40.0);
+        let mut thicker = built[1].to_file();
+        thicker.system.layers[0].0 += 2.5;
+        let d = temp("drywall");
+        let put = |rel: String, f: &DrywallFile| {
+            write_files(&d, &[(rel, serde_json::to_string(f).unwrap())]).unwrap()
+        };
+        put(format!("{DRYWALL}/a.json"), &louder);
+        put(format!("{DRYWALL}/b.json"), &thicker);
+        let (found, notes) =
+            load_devices::<creabim_core::drywall::System>(DRYWALL, std::slice::from_ref(&d));
+        assert!(notes.is_empty(), "{notes:?}");
+        let (merged, notes) = merge_devices(DRYWALL, built, found);
+        let m = merged.unwrap();
+        assert_eq!(m.len(), built.len());
+        assert_eq!(m[0].rw, Some(40.0));
+        assert_eq!(m[1], built[1]);
+        assert!(notes
+            .iter()
+            .any(|n| matches!(n.outcome, Outcome::Rejected(_))));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
