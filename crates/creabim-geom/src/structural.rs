@@ -11,7 +11,13 @@ use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
 
 fn comma(v: f64, places: usize) -> String {
-    format!("{v:.places$}").replace('.', ",")
+    let s = format!("{v:.places$}");
+    // an empty sum is -0 and a tiny minus rounds to it: never "-0,000"
+    let s = match s.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),
+        _ => s,
+    };
+    s.replace('.', ",")
 }
 
 /// A height above ±0,000 as a drawing writes it: `+2,400`.
@@ -22,6 +28,55 @@ fn level_text(z: f64) -> String {
     } else {
         format!("+{s}")
     }
+}
+
+/// The insulation laid into each ring beam's and cast lintel's formwork
+/// (XPS, VELOX boards), by the beam it lines: part of the beam's shape
+/// (see [`creabim_core::wrap::in_formwork`]).
+fn formwork_pieces(model: &Model) -> std::collections::HashMap<ElementId, Vec<DVec2>> {
+    let mut out: std::collections::HashMap<ElementId, Vec<DVec2>> = Default::default();
+    for e in model.iter() {
+        let ElementKind::Beam(b) = &e.kind else {
+            continue;
+        };
+        let Some(p) = b.piece else { continue };
+        if creabim_core::wrap::in_formwork(model, e) {
+            out.entry(p.host).or_default().extend(b.outline());
+        }
+    }
+    out
+}
+
+/// Beam `b` (`id`) seen from above as one body with the insulation laid
+/// into its formwork: the outline round both, no line between the
+/// concrete and the boards (George 2026-12-09: "kreslíš vence aj preklady
+/// obrysom aj spolu so zateplením, berie sa to ako vložené do debnenia,
+/// takže je to súčasť venca").
+fn with_formwork(
+    id: ElementId,
+    b: &creabim_core::Beam,
+    pieces: &std::collections::HashMap<ElementId, Vec<DVec2>>,
+) -> Vec<DVec2> {
+    let pts = b.outline();
+    let Some(more) = pieces.get(&id) else {
+        return pts;
+    };
+    let d = (b.end - b.start).normalize_or_zero();
+    let n = d.perp();
+    if d == DVec2::ZERO {
+        return pts;
+    }
+    let o = b.start;
+    let (mut a0, mut a1, mut c0, mut c1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for q in pts.iter().chain(more) {
+        let (a, c) = ((*q - o).dot(d), (*q - o).dot(n));
+        a0 = a0.min(a);
+        a1 = a1.max(a);
+        c0 = c0.min(c);
+        c1 = c1.max(c);
+    }
+    let at = |a: f64, c: f64| o + d * a + n * c;
+    vec![at(a0, c0), at(a1, c0), at(a1, c1), at(a0, c1)]
 }
 
 fn outline(id: ElementId, pts: &[DVec2], out: &mut Vec<PlanItem>) {
@@ -66,6 +121,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
         Some(ElementKind::Beam(b)) => Some(b),
         _ => None,
     };
+    let pieces = formwork_pieces(model);
     for p in structural::lintel_positions(model) {
         for ids in &p.groups {
             let beams: Vec<&creabim_core::Beam> = ids.iter().filter_map(beam).collect();
@@ -74,7 +130,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
                 continue;
             }
             for (id, b) in ids.iter().zip(&beams) {
-                outline(*id, &b.outline(), &mut out);
+                outline(*id, &with_formwork(*id, b, &pieces), &mut out);
             }
             let mid = beams
                 .iter()
@@ -130,7 +186,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
             // its position is written on the chain along its wall; the
             // beam drawn whole, seen from above on the core of its wall,
             // as the office's "výkres tvaru" draws it
-            let pts = b.outline();
+            let pts = with_formwork(*id, b, &pieces);
             for (k, a) in pts.iter().enumerate() {
                 out.push(PlanItem::Line {
                     id: *id,
@@ -786,24 +842,68 @@ pub fn lintel_schedule(model: &Model) -> crate::schedule::Schedule {
     }
 }
 
-/// The list of ring beams by position: its mark, its section, running
+/// The list of ring beams by position: its mark, its section with the
+/// insulation in its formwork, its top, the storeys it is on, its main
+/// bars and stirrups (once the reinforcement is designed), running
 /// metres and the concrete in it.
 pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
     use crate::schedule::{Row, Schedule};
     use creabim_core::words::tr;
     let columns = vec![
-        col("Mark", 12.0, false),
-        col("Ring beam", 50.0, false),
-        col("Length m", 16.0, true),
-        col("Concrete m³", 16.0, true),
+        col("Mark", 10.0, false),
+        col("Ring beam", 44.0, false),
+        col("Top edge", 16.0, false),
+        col("Storey", 16.0, false),
+        col("Reinforcement", 30.0, false),
+        col("Length m", 14.0, true),
+        col("Concrete m³", 14.0, true),
     ];
     let positions: Vec<RingPosition> = structural::ring_positions(model);
+    let details = crate::rebardetail::details(model);
     let mut concrete = 0.0;
     let rows: Vec<Row> = positions
         .iter()
         .map(|p| {
             let v = p.width * p.depth * p.length;
             concrete += v;
+            // the tops and storeys of its beams, lowest first
+            let mut on: Vec<(f64, String)> = vec![];
+            let mut tops: Vec<f64> = vec![];
+            for id in &p.beams {
+                let Some(ElementKind::Beam(b)) = model.get(*id).map(|e| &e.kind) else {
+                    continue;
+                };
+                let top = b.top(model);
+                if !tops.iter().any(|t| (t - top).abs() < 5e-4) {
+                    tops.push(top);
+                }
+                if let Some(lv) = model.get(b.level) {
+                    let z = match &lv.kind {
+                        ElementKind::Level(l) => l.elevation,
+                        _ => 0.0,
+                    };
+                    if !on.iter().any(|(_, n)| *n == lv.name) {
+                        on.push((z, lv.name.clone()));
+                    }
+                }
+            }
+            tops.sort_by(f64::total_cmp);
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let top = tops
+                .iter()
+                .map(|t| format!("HH={}", level_text(*t)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let storey = on
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let bars = details
+                .iter()
+                .find(|d| d.ring && d.mark == p.mark)
+                .map(|d| ring_bars_text(&d.bars))
+                .unwrap_or_default();
             Row {
                 id: p.beams[0],
                 cells: vec![
@@ -815,6 +915,9 @@ pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
                         p.depth * 1000.0,
                         creabim_core::masonry::insulation_note(model, p.beams[0])
                     ),
+                    top,
+                    storey,
+                    bars,
                     comma(p.length, 2),
                     comma(v, 2),
                 ],
@@ -831,11 +934,42 @@ pub fn ring_schedule(model: &Model) -> crate::schedule::Schedule {
         totals: vec![
             tr("Total"),
             String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
             comma(length, 2),
             comma(concrete, 2),
         ],
         above_totals: vec![],
     }
+}
+
+/// A ring beam's bars in short: the bars running through it and its
+/// stirrups, "4× ØR10, ØR8 á 250 mm" (the bar marks and lengths are on
+/// its reinforcement detail).
+fn ring_bars_text(bars: &[creabim_core::rebar::Bar]) -> String {
+    use creabim_core::rebar::{Role, Shape};
+    let num = |v: f64| {
+        if (v - v.round()).abs() < 1e-9 {
+            format!("{v:.0}")
+        } else {
+            comma(v, 1)
+        }
+    };
+    let mut parts: Vec<String> = bars
+        .iter()
+        .filter(|b| matches!(b.shape, Shape::Run { .. }))
+        .map(|b| format!("{}× ØR{}", b.count, num(b.phi)))
+        .collect();
+    parts.extend(
+        bars.iter()
+            .filter(|b| b.role == Role::Stirrups)
+            .map(|b| match b.spacing {
+                Some(sp) => format!("ØR{} á {} mm", num(b.phi), num(sp)),
+                None => format!("ØR{}", num(b.phi)),
+            }),
+    );
+    parts.join(", ")
 }
 
 /// A house with system lintels over each opening of its
@@ -886,6 +1020,59 @@ pub fn sample(model: &mut Model) {
 mod tests {
     use super::*;
     use creabim_core::{Element, Transaction, View, ViewKind};
+
+    #[test]
+    fn no_minus_zero_in_the_lists() {
+        assert_eq!(comma(-0.0, 3), "0,000");
+        assert_eq!(comma(-0.0001, 3), "0,000");
+        assert_eq!(comma(-0.25, 2), "-0,25");
+        assert_eq!(comma([0.0f64; 0].iter().sum::<f64>(), 6), "0,000000");
+    }
+
+    #[test]
+    fn a_ring_beams_bars_are_written_short_in_its_list() {
+        use creabim_core::rebar::{Bar, Role, Shape};
+        let bar = |role, phi, shape, count, spacing| Bar {
+            role,
+            phi,
+            shape,
+            count,
+            spacing,
+            zones: vec![],
+        };
+        let bars = vec![
+            bar(
+                Role::Corner,
+                10.0,
+                Shape::Angle { a: 600.0, b: 600.0 },
+                8,
+                None,
+            ),
+            bar(
+                Role::Stirrups,
+                8.0,
+                Shape::Stirrup {
+                    width: 240.0,
+                    height: 190.0,
+                    hook: 80.0,
+                },
+                200,
+                Some(250.0),
+            ),
+            bar(
+                Role::Bottom,
+                10.0,
+                Shape::Run {
+                    metres: 200.0,
+                    lap: 600.0,
+                },
+                4,
+                None,
+            ),
+        ];
+        assert_eq!(ring_bars_text(&bars), "4× ØR10, ØR8 á 250 mm");
+        assert_eq!(ring_bars_text(&[]), "");
+    }
 
     #[test]
     fn a_structural_section_gets_its_marks_and_spot_levels_once() {
@@ -983,6 +1170,66 @@ mod tests {
         assert!(scene.iter().filter(|i| bearing_part(&m, i)).all(|i| i
             .layer
             .is_none_or(|l| l.function == creabim_core::LayerFunction::Structure)));
+    }
+
+    #[test]
+    fn a_ring_beam_and_its_formwork_insulation_are_one_outline() {
+        // George 2026-12-09: the XPS laid into a ring beam's formwork is
+        // part of the beam, so the structural plan draws one outline
+        // round both, no line between the concrete and the insulation
+        let mut m = creabim_core::sample::sample_house();
+        sample(&mut m);
+        let ring = structural::ring_positions(&m)[0].beams[0];
+        let before = m.get(ring).unwrap().clone();
+        let ElementKind::Beam(b) = &before.kind else {
+            panic!()
+        };
+        let core = b.width;
+        let mut wrapped = b.clone();
+        let (w, mats) = creabim_core::wrap::new_wrap(&m, [0.05; 4]);
+        wrapped.wrap = Some(w);
+        let fitted = creabim_core::masonry::fitted_ring(&m, &wrapped).unwrap();
+        assert!(
+            (fitted.width - (core - 0.05)).abs() < 1e-9,
+            "{}",
+            fitted.width
+        );
+        let mut after = before.clone();
+        after.kind = ElementKind::Beam(fitted.clone());
+        let mut tx = Transaction::new("xps").replace(before, after);
+        for e in mats {
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut m).unwrap();
+        creabim_core::wrap::settle(&m).apply(&mut m).unwrap();
+        assert!(m.iter().any(
+            |e| creabim_core::wrap::piece_of(e).is_some_and(|p| p.host == ring)
+                && creabim_core::wrap::in_formwork(&m, e)
+        ));
+        let items = plan_marks(&m, fitted.level, 0.05);
+        let d = (fitted.end - fitted.start).normalize();
+        let n = d.perp();
+        let across: Vec<f64> = items
+            .iter()
+            .filter_map(|it| match it {
+                PlanItem::Line { id, a, b, .. } if *id == ring => Some([*a, *b]),
+                _ => None,
+            })
+            .flatten()
+            .map(|q| (q - fitted.start).dot(n))
+            .collect();
+        assert!(!across.is_empty());
+        let lo = across.iter().copied().fold(f64::MAX, f64::min);
+        let hi = across.iter().copied().fold(f64::MIN, f64::max);
+        // the whole core: concrete and insulation
+        assert!((hi - lo - core).abs() < 1e-9, "{lo} {hi}");
+        // no line on the concrete's outer face
+        assert!(
+            across
+                .iter()
+                .all(|c| (c - lo).abs() < 1e-9 || (c - hi).abs() < 1e-9),
+            "{across:?}"
+        );
     }
 
     #[test]

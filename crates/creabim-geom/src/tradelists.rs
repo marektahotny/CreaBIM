@@ -67,7 +67,7 @@ impl Part {
             Part::Gas => "PLY",
             Part::Trade(T::Heating) => "VYK",
             Part::Trade(T::Ventilation) => "VZT",
-            Part::Trade(T::MedGas) => "MPL",
+            Part::Trade(T::MedGas) => "MED",
             Part::Trade(T::Electrical) => "ELI",
         }
     }

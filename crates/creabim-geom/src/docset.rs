@@ -37,7 +37,7 @@ pub fn part_of(number: &str) -> Option<&'static str> {
 pub fn part_order(number: &str) -> Option<(usize, &'static str)> {
     PARTS
         .iter()
-        .position(|(k, _)| number.starts_with(k) || number.contains(k))
+        .position(|(k, _)| crate::coverpage::number_in(number, k))
         .map(|i| (i, PARTS[i].1))
 }
 
@@ -101,24 +101,40 @@ pub fn next_in_part(model: &Model, part: &str) -> Option<String> {
     }
 }
 
-/// The parts of the documentation, by what their sheets' numbers hold.
-const PARTS: [(&str, &str); 12] = [
-    ("A00_", "A List of documentation"),
-    ("B00_", "B Summary report"),
-    ("C00_", "C Site drawings"),
-    // in the construction portal's order; the D numbers of these titles
-    // are only names (keys of actions and words): a project shows its
-    // own, one after another ([`shown_part`])
-    ("_ASR_", "D.1 Architecture (ASR)"),
-    ("_STA_", "D.2 Structure (STA)"),
-    ("_ZTI_", "D.3 Plumbing (ZTI)"),
-    ("_VYK_", "D.4 Heating (VYK)"),
-    ("_PLY_", "D.7 Gas (PLY)"),
-    ("_VZT_", "D.6 Ventilation (VZT)"),
-    ("_ELI_", "D.5 Electrical (ELI)"),
-    ("_MPL_", "D.8 Medical gases (MPL)"),
-    ("E00_", "E Annexes"),
-];
+/// The parts of the documentation, by what their sheets' numbers hold:
+/// A, B, C, the professions of part D (those the app draws, then every
+/// other of annex 24 of the decree 60/2025, "D.x <name> (<code>)") and
+/// E. The D numbers of these titles are only names (keys of actions and
+/// words): a project shows its own, one after another ([`shown_part`]).
+static PARTS: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        let mut v: Vec<(&'static str, &'static str)> = vec![
+            ("A00_", "A List of documentation"),
+            ("B00_", "B Summary report"),
+            ("C00_", "C Site drawings"),
+            // in the construction portal's order
+            ("_ASR_", "D.1 Architecture (ASR)"),
+            ("_STA_", "D.2 Structure (STA)"),
+            ("_ZTI_", "D.3 Plumbing (ZTI)"),
+            ("_VYK_", "D.4 Heating (VYK)"),
+            ("_PLY_", "D.7 Gas (PLY)"),
+            ("_VZT_", "D.6 Ventilation (VZT)"),
+            ("_ELI_", "D.5 Electrical (ELI)"),
+            // MED by annex 24; sheets numbered "_MPL_" before are in it too
+            ("_MED_", "D.8 Medical gases (MED)"),
+        ];
+        for (code, _, name) in creabim_core::project::ANNEX24_PROFESSIONS {
+            let key: &'static str = Box::leak(format!("_{code}_").into_boxed_str());
+            if !v.iter().any(|p| p.0 == key) {
+                v.push((
+                    key,
+                    Box::leak(format!("D.9 {name} ({code})").into_boxed_str()),
+                ));
+            }
+        }
+        v.push(("E00_", "E Annexes"));
+        v
+    });
 
 /// The part titled `title` ([`part_of`]) as `model` numbers it, its
 /// "D.x" put right (the parts D one after another, in the portal's order,
@@ -206,9 +222,18 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
     if on_sheet.is_some() {
         return on_sheet;
     }
-    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+    let e = model.get(view)?;
+    let ElementKind::View(v) = &e.kind else {
         return None;
     };
+    // another profession's plan on the architecture (annex 24: BLZ,
+    // EPS, KRA…), told by the code ending its name ("1. NP BLZ",
+    // "Situácia KRA"), made by [`profession_set`]
+    if !v.structural && v.trade.is_none() && DisplayMode::of(v) != DisplayMode::Services {
+        if let Some(code) = other_profession(&e.name) {
+            return Some(code);
+        }
+    }
     // the site plan and its legend: the site drawings; the structural
     // drawings: the structure
     if v.graphics.range.is_site() || v.site_legend {
@@ -226,7 +251,7 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             Trade::Plumbing => "ZTI",
             Trade::Heating => "VYK",
             Trade::Ventilation => "VZT",
-            Trade::MedGas => "MPL",
+            Trade::MedGas => "MED",
             Trade::Electrical => "ELI",
         });
     }
@@ -257,6 +282,229 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
         DisplayMode::Services => None,
         _ => Some("ASR"),
     }
+}
+
+/// The annex 24 profession a view named `name` is drawn for, by the code
+/// ending its name ("1. NP BLZ" → "BLZ"): one of those the app has no
+/// drawing of its own for (not ASR, STA nor a trade's).
+pub fn other_profession(name: &str) -> Option<&'static str> {
+    let (code, _) = creabim_core::project::annex24(name.trim().rsplit(' ').next()?)?;
+    (!matches!(code, "ASR" | "STA" | "ZTI" | "VYK" | "VZT" | "ELI" | "MED")).then_some(code)
+}
+
+/// Is the annex 24 profession `code` one of the site's: the "areálové"
+/// table, and the landscape and traffic of the basic one. Its drawing is
+/// the site plan, not a plan a storey.
+pub fn profession_on_site(code: &str) -> bool {
+    creabim_core::project::ANNEX24_PROFESSIONS
+        .iter()
+        .any(|p| p.0 == code && p.1 == 1)
+        || matches!(code, "KRA" | "DOP" | "POD" | "TDZ" | "DDZ")
+}
+
+/// Is a drawing of the annex 24 profession `code` in `model` already: a
+/// sheet of its part, or a view drawn for it.
+pub fn has_profession(model: &Model, code: &str) -> bool {
+    let key = format!("_{code}_");
+    model.iter().any(|e| match &e.kind {
+        ElementKind::Sheet(s) => crate::coverpage::number_in(&s.number, &key),
+        ElementKind::View(_) => view_part(model, e.id) == Some(code) && code != "ASR",
+        _ => false,
+    })
+}
+
+/// The drawings of the profession `code` of annex 24 of the decree
+/// 60/2025 Z. z., added to `model` (George 2026-12-09: "neviem vytvárať
+/// ďalšie profesie, ako to je podľa stavebného zákona"): a plan of each
+/// storey drawn for it, made from the architect's plan of that storey,
+/// named "1. NP BLZ", each on a sheet of its part numbered as the drawing
+/// set numbers a trade's (`S01_BLZ_001_N01`, P01 below ground); the
+/// trades' (ZTI, PLY, VYK, VZT, ELI, MED) with their legend beside. A
+/// profession of the site (the "areálové" table, landscape and traffic)
+/// gets the site plan instead (`S01_KRA_001_SIT`). Statics: the
+/// structural plan; the trades: their own pipes and devices; any other:
+/// the building as a blind underlay to draw on. Gas is drawn in the
+/// plumbing's plan (the app keeps them one trade). Views and sheets there
+/// already are kept, so it adds only what is missing; none when nothing
+/// is (or ASR, which the drawing set makes).
+pub fn profession_set(model: &Model, code: &str) -> Option<(Transaction, Made)> {
+    use creabim_core::viewmodes::{Purpose, Trade};
+    let (code, _) = creabim_core::project::annex24(code)?;
+    if code == "ASR" {
+        return None;
+    }
+    let mut b = Builder {
+        m: model.clone(),
+        tx: Transaction::new("Add profession"),
+        made: Made::default(),
+        fixed: false,
+    };
+    let part = format!("S01_{code}");
+    let on_sheet = |m: &Model, view: ElementId| {
+        m.iter()
+            .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == view))
+    };
+    if profession_on_site(code) {
+        let site = b.find(|_, v| {
+            matches!(v.kind, ViewKind::Plan { .. })
+                && v.graphics.range.is_site()
+                && other_profession_view(v)
+        })?;
+        let Some(ElementKind::View(from)) = b.m.get(site).map(|e| e.kind.clone()) else {
+            return None;
+        };
+        let title = format!("{} {code}", tr("Site plan"));
+        let v = b.find(|e, _| e.name == title).unwrap_or_else(|| {
+            let mut v = from;
+            v.browser_order = None;
+            v.site_legend = false;
+            b.view(title.clone(), v)
+        });
+        if !on_sheet(&b.m, v) {
+            b.sheet(format!("{part}_001_SIT"), tr("Site plan"), &[v]);
+        }
+        return (b.made.views + b.made.sheets > 0).then_some((b.tx, b.made));
+    }
+    let purpose = match code {
+        "STA" => Purpose::Structural,
+        "ZTI" | "PLY" => Purpose::Trade(Trade::Plumbing),
+        "VYK" => Purpose::Trade(Trade::Heating),
+        "VZT" => Purpose::Trade(Trade::Ventilation),
+        "ELI" => Purpose::Trade(Trade::Electrical),
+        "MED" => Purpose::Trade(Trade::MedGas),
+        _ => Purpose::Blind,
+    };
+    // the storeys as the drawing set has them: with walls of their own,
+    // from the lowest up, N01… above ground and P01… below
+    let storeys: Vec<(ElementId, String, f64)> = levels::sorted(model)
+        .into_iter()
+        .filter(|(id, ..)| {
+            model
+                .iter()
+                .any(|e| matches!(&e.kind, ElementKind::Wall(w) if w.level == *id))
+        })
+        .map(|(id, name, l)| (id, name, l.elevation))
+        .collect();
+    if storeys.is_empty() {
+        return None;
+    }
+    // the footings' level under the lowest storey is no storey: the
+    // statics draws its foundations there (VYZ), the others nothing
+    let footings = model
+        .iter()
+        .find_map(|e| match &e.kind {
+            ElementKind::Footing(f) => Some(f.plan_level(model)),
+            _ => None,
+        })
+        .filter(|l| storeys.len() > 1 && storeys.first().map(|s| s.0) == Some(*l));
+    // the trade's legend, as the drawing set makes it
+    let legend = match purpose {
+        Purpose::Trade(t) => Some(
+            b.find(|_, v| {
+                matches!(v.kind, ViewKind::Schedule { category, .. }
+                    if category == ScheduleCategory::ServicesLegend)
+                    && !v.site_legend
+                    && !v.fire_zones
+                    && v.trade == Some(t)
+            })
+            .unwrap_or_else(|| {
+                let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+                v.trade = Some(t);
+                b.view(format!("{} {code}", tr("Legend")), v)
+            }),
+        ),
+        _ => None,
+    };
+    let (mut above, mut below) = (
+        0,
+        storeys
+            .iter()
+            .filter(|s| s.2 < -1.0 && Some(s.0) != footings)
+            .count()
+            + 1,
+    );
+    let mut n = 0;
+    for (level, name, z) in &storeys {
+        let foundations = Some(*level) == footings;
+        if foundations && purpose != Purpose::Structural {
+            continue;
+        }
+        let storey = if foundations {
+            "VYZ".to_string()
+        } else if *z < -1.0 {
+            below -= 1;
+            format!("P{below:02}")
+        } else {
+            above += 1;
+            format!("N{above:02}")
+        };
+        n += 1;
+        let on = |v: &View| matches!(v.kind, ViewKind::Plan { level: l, .. } if l == *level);
+        let title = format!("{name} {code}");
+        // its plan there already: by its name, else the statics' one of
+        // the storey by whatever name (George's "1. NP STA")
+        let found = b.find(|e, v| on(v) && e.name == title).or_else(|| {
+            (purpose == Purpose::Structural)
+                .then(|| b.find(|_, v| on(v) && v.structural && v.graphics.range.is_storey()))
+                .flatten()
+        });
+        let v = match found {
+            Some(v) => v,
+            None => {
+                // the architect's plan of the storey, else a new one
+                let arch = b.find(|_, v| {
+                    on(v)
+                        && !v.ceiling_plan
+                        && v.graphics.range.is_storey()
+                        && DisplayMode::of(v) == DisplayMode::Architecture
+                        && other_profession_view(v)
+                });
+                let mut v = match arch.and_then(|a| b.m.get(a)).map(|e| &e.kind) {
+                    Some(ElementKind::View(v)) => v.clone(),
+                    _ => levels::plan_of(&b.m, *level, *z),
+                };
+                v.browser_order = None;
+                v.masonry = false;
+                purpose.apply(&mut v);
+                if purpose == Purpose::Blind {
+                    // the profession writes its own dimensions and notes
+                    // on it (the architect's are the architect's view's,
+                    // never on this one); the trades' tags stay off
+                    for c in [
+                        creabim_core::visibility::Category::Dimensions,
+                        creabim_core::visibility::Category::Notes,
+                    ] {
+                        v.hidden.set_category(c, false);
+                    }
+                }
+                if matches!(purpose, Purpose::Trade(_)) {
+                    // the trades' plans at 1:50, as the drawing set
+                    v.scale = 50.0;
+                }
+                b.view(title, v)
+            }
+        };
+        if on_sheet(&b.m, v) {
+            continue;
+        }
+        let views: Vec<ElementId> = std::iter::once(v).chain(legend).collect();
+        b.sheet(
+            format!("{part}_{n:03}_{storey}"),
+            if foundations {
+                tr("Foundations")
+            } else {
+                format!("{} {name}", tr("Floor plan"))
+            },
+            &views,
+        );
+    }
+    (b.made.views + b.made.sheets > 0).then_some((b.tx, b.made))
+}
+
+/// A view that is the architect's own, not one made for a profession
+/// (structure, a trade, fire safety or one of annex 24's others).
+fn other_profession_view(v: &View) -> bool {
+    !v.structural && v.trade.is_none() && !v.fire_zones && !v.coordination
 }
 
 /// The file a sheet of the set numbered `number` is exported to, as annex
@@ -1478,11 +1726,11 @@ fn covers(b: &mut Builder, frame: bool) {
         })
     };
     let mut parts = vec![coverpage::PROJECT];
-    for (key, ..) in coverpage::PARTS {
+    for (key, ..) in coverpage::PARTS.iter() {
         let drawn = b.m.iter().any(|e| {
             matches!(&e.kind, ElementKind::Sheet(s)
                 if coverpage::cover_of(s).is_none()
-                    && (s.number.starts_with(key) || s.number.contains(key)))
+                    && coverpage::number_in(&s.number, key))
         });
         if drawn {
             parts.push(key);
@@ -1617,6 +1865,76 @@ mod tests {
     }
 
     #[test]
+    fn a_profession_of_annex_24_gets_a_plan_a_storey_on_its_sheets() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let (tx, _) = drawing_set(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        // statics: its structural plans, S01_STA_00n_N0x, in part D.2
+        let (tx, made) = profession_set(doc.model(), "STA").unwrap();
+        doc.commit(tx).unwrap();
+        assert!(made.views > 0 && made.sheets == made.views, "{made:?}");
+        let m = doc.model();
+        let sta: Vec<String> = numbers(m)
+            .into_iter()
+            .filter(|n| n.starts_with("S01_STA_"))
+            .collect();
+        assert_eq!(
+            sta.first().map(String::as_str),
+            Some("S01_STA_001_N01"),
+            "{sta:?}"
+        );
+        assert!(sta
+            .iter()
+            .all(|n| part_of(n) == Some("D.2 Structure (STA)")));
+        let plans: Vec<&Element> = m
+            .iter()
+            .filter(|e| matches!(&e.kind, ElementKind::View(v) if v.structural))
+            .collect();
+        assert_eq!(plans.len(), made.views);
+        assert!(plans.iter().all(|e| view_part(m, e.id) == Some("STA")));
+        assert!(has_profession(m, "STA"));
+        // made once: nothing is missing the second time
+        assert!(profession_set(m, "STA").is_none());
+        // lightning protection: a blind plan of the building to draw on,
+        // its own notes shown, in a part of its own
+        let (tx, _) = profession_set(doc.model(), "BLZ").unwrap();
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let blz = m
+            .iter()
+            .find(|e| e.name.ends_with(" BLZ"))
+            .expect("a BLZ plan");
+        let ElementKind::View(v) = &blz.kind else {
+            panic!()
+        };
+        assert_eq!(DisplayMode::of(v), DisplayMode::Blind);
+        assert!(!v
+            .hidden
+            .hides_category(creabim_core::visibility::Category::Notes));
+        assert!(v
+            .hidden
+            .hides_category(creabim_core::visibility::Category::Pipes));
+        assert_eq!(view_part(m, blz.id), Some("BLZ"));
+        assert!(fits_part(m, blz.id, Some("BLZ")) && !fits_part(m, blz.id, Some("ASR")));
+        let n = numbers(m)
+            .into_iter()
+            .find(|n| n.starts_with("S01_BLZ_"))
+            .unwrap();
+        assert_eq!(n, "S01_BLZ_001_N01");
+        assert_eq!(part_code(&n), Some("BLZ"));
+        assert_eq!(part_of(&n), Some("D.9 Bleskozvod a uzemnenie (BLZ)"));
+        // medical gases are MED by the decree; an old MPL sheet is there too
+        assert_eq!(part_of("S01_MPL_001_N01"), part_of("S01_MED_001_N01"));
+        assert_eq!(part_code("S01_MPL_001_N01"), Some("MED"));
+        // the site's professions draw on the site plan
+        assert!(profession_on_site("KRA") && profession_on_site("PNN"));
+        assert!(!profession_on_site("BLZ") && !profession_on_site("STA"));
+        // ASR is the drawing set's; a code not in annex 24 is nothing
+        assert!(profession_set(m, "ASR").is_none());
+        assert!(profession_set(m, "XYZ").is_none());
+    }
+
+    #[test]
     fn the_list_of_documentation_lists_every_sheet_by_part() {
         let mut doc = Document::from_model(creabim_core::sample::sample_house());
         let (tx, _) = drawing_set(doc.model()).unwrap();
@@ -1711,8 +2029,8 @@ mod tests {
             Some(true)
         );
         assert_eq!(
-            next_in_part(m, "D.8 Medical gases (MPL)").as_deref(),
-            Some("S01_MPL_001")
+            next_in_part(m, "D.8 Medical gases (MED)").as_deref(),
+            Some("S01_MED_001")
         );
         assert_eq!(next_in_part(m, "no part"), None);
         assert_eq!(

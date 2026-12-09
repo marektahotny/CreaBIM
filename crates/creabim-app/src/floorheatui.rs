@@ -45,7 +45,7 @@ impl CreaBimApp {
         true
     }
 
-    /// A trade's bill of materials by its code (ZTI, PLY, VYK, VZT, MPL,
+    /// A trade's bill of materials by its code (ZTI, PLY, VYK, VZT, MED,
     /// ELI): its schedule, made when the project has none, opened.
     pub(super) fn open_bill(&mut self, code: &str) -> bool {
         use creabim_core::viewmodes::Trade;
@@ -58,7 +58,7 @@ impl CreaBimApp {
                 return true;
             }
             "VZT" => (ScheduleCategory::PipeList, Some(Trade::Ventilation)),
-            "MPL" => (ScheduleCategory::PipeList, Some(Trade::MedGas)),
+            "MED" | "MPL" => (ScheduleCategory::PipeList, Some(Trade::MedGas)),
             "ELI" => (ScheduleCategory::ElectricalList, None),
             _ => return false,
         };

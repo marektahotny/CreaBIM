@@ -388,7 +388,13 @@ fn team_rows(ui: &mut egui::Ui, team: &mut Vec<TeamMember>) {
                     .selected_text(m.profession.clone())
                     .width(70.0)
                     .show_ui(ui, |ui| {
-                        for (code, name) in PROFESSIONS {
+                        // the team's usual ones, then every other of
+                        // annex 24 of the decree 60/2025
+                        let more = creabim_core::project::ANNEX24_PROFESSIONS
+                            .iter()
+                            .filter(|p| !PROFESSIONS.iter().any(|q| q.0 == p.0))
+                            .map(|p| (p.0, p.2));
+                        for (code, name) in PROFESSIONS.into_iter().chain(more) {
                             ui.selectable_value(
                                 &mut m.profession,
                                 code.to_string(),
