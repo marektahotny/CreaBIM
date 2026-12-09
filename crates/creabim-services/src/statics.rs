@@ -876,6 +876,62 @@ pub struct LintelLoad {
     /// The trusses standing on the wall: m from the opening's start (its
     /// side at the wall's start), their reactions, their marks.
     pub points: Vec<(f64, Load, String)>,
+    /// Where each end rests on masonry (the start's, the end's), for the
+    /// check of the masonry under it (STN EN 1996-1-1, 6.1.3): none on a
+    /// column or on nothing.
+    pub ends: [Option<EndBearing>; 2],
+}
+
+/// A lintel's end on a masonry wall.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EndBearing {
+    pub wall: ElementId,
+    /// The wall's load-bearing layer (its thickest): its material, its
+    /// thickness, m.
+    pub material: String,
+    pub thick: f64,
+    /// The wall's height from its foot up to the bearing (hc), m.
+    pub hc: f64,
+    /// The lintel lies along the wall (over its opening, on its end);
+    /// else it comes in across it, from its side.
+    pub along: bool,
+    /// The masonry next to the bearing along the wall, m: along it, from
+    /// the support's face away from the span and on the span's side (0
+    /// by an opening); across it, on either side of the lintel.
+    pub room: [f64; 2],
+}
+
+/// The masonry free along a wall's axis to the left of `lo` and to the
+/// right of `hi` (m from its start): up to its ends or its openings.
+fn room_on(model: &Model, wall: ElementId, len: f64, lo: f64, hi: f64) -> [f64; 2] {
+    let mut left: f64 = 0.0;
+    let mut right = len;
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        if o.host != wall {
+            continue;
+        }
+        let (a, b) = (o.offset, o.offset + o.width);
+        if b <= lo + 1e-6 {
+            left = left.max(b);
+        }
+        if a >= hi - 1e-6 {
+            right = right.min(a);
+        }
+    }
+    [(lo - left).max(0.0), (right - hi).max(0.0)]
+}
+
+/// An element's load-bearing layer: the thickest of its build-up, its
+/// name and thickness.
+pub fn core_layer(model: &Model, id: ElementId) -> Option<(String, f64)> {
+    let (_, parts) = build_up(model, id);
+    parts
+        .into_iter()
+        .max_by(|a, b| a.size.total_cmp(&b.size))
+        .map(|p| (p.name, p.size))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2699,6 +2755,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                             .iter()
                             .map(|(p, l, n)| ((*p - w.a).dot(dir) - bearing, *l, n.clone()))
                             .collect(),
+                        ends: [None, None],
                     }
                 }
                 None => LintelLoad {
@@ -2706,6 +2763,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     over: 0.0,
                     rest: extra,
                     points: vec![],
+                    ends: [None, None],
                 },
             };
             let name = match we.mark.clone() {
@@ -2728,7 +2786,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 lintel: Some(lintel),
             };
             let reach = bearing + 0.3;
-            for end in [w.a, w.b] {
+            for (i, end) in [w.a, w.b].into_iter().enumerate() {
+                // the support's face, the span's side of its bearing
+                let inward = if i == 0 { dir } else { -dir };
+                let face = end + inward * bearing;
                 if let Some(c) = columns
                     .iter()
                     .find(|c| c.1.distance(end) < reach && c.2 > w.base - 0.05)
@@ -2754,6 +2815,40 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     Some(u) => {
                         add_to(&mut arriving, u.id, total.scaled(0.5));
                         row.onto.push(u.id);
+                        let ul = u.a.distance(u.b);
+                        if let (Some((material, thick)), true) =
+                            (core_layer(model, u.id), ul > 0.05)
+                        {
+                            let ud = (u.b - u.a) / ul;
+                            let along = ud.dot(dir).abs() > 0.9;
+                            let at = |p: DVec2| (p - u.a).dot(ud).clamp(0.0, ul);
+                            let room = if along {
+                                // from the face away from the span, and
+                                // on the span's side
+                                let (f, e) = (at(face), at(end));
+                                let r = room_on(model, u.id, ul, f.min(e), f.max(e));
+                                let away = if e >= f {
+                                    r[1] + (e - f)
+                                } else {
+                                    r[0] + (f - e)
+                                };
+                                let span = if e >= f { r[0] } else { r[1] };
+                                [away, span]
+                            } else {
+                                let c = at(end);
+                                room_on(model, u.id, ul, c - w.thick / 2.0, c + w.thick / 2.0)
+                            };
+                            if let Some(ll) = row.lintel.as_mut() {
+                                ll.ends[i] = Some(EndBearing {
+                                    wall: u.id,
+                                    material,
+                                    thick,
+                                    hc: (w.base - u.base).max(0.0),
+                                    along,
+                                    room,
+                                });
+                            }
+                        }
                         row.notes.push(format!(
                             "reakcia {:.2} kN (G {:.2}) do steny",
                             total.g / 2.0
@@ -2891,6 +2986,19 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                         .iter()
                         .map(|x| ((x.1 - w.a).dot(dir) - o.2, x.2, x.3.clone()))
                         .collect(),
+                    // its ends on the piers beside the opening
+                    ends: core_layer(model, w.id).map_or([None, None], |(material, thick)| {
+                        let piers = room_on(model, w.id, len, o.2, o.2 + o.3);
+                        let end = |pier: f64| EndBearing {
+                            wall: w.id,
+                            material: material.clone(),
+                            thick,
+                            hc: o.4 + o.5,
+                            along: true,
+                            room: [pier, 0.0],
+                        };
+                        [Some(end(piers[0])), Some(end(piers[1]))]
+                    }),
                 }),
                 notes: if lintel.is_none() {
                     let mut n = vec!["preklad nie je v modeli".to_string()];

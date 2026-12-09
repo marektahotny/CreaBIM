@@ -40,6 +40,15 @@ pub const T_CRACK: &str = "stat_concrete_crack_bars";
 pub const T_LD: &str = "stat_concrete_ld";
 pub const T_UNIT: &str = "stat_unit_weight";
 pub const T_ANCHOR: &str = "stat_concrete_anchorage";
+/// STN EN 1996-1-1: 6.1.3 and 8.1.6 (concentrated loads on masonry).
+pub const T_MAS_CONC: &str = "stat_masonry_concentrated";
+/// The masonry the program knows: its unit group and fk (makers').
+pub const T_MAS_STRENGTH: &str = "stat_masonry_strength";
+/// Tab. 3.3: K by unit and mortar; 3.6.1.2: the exponents and limits.
+pub const T_MAS_K: &str = "stat_masonry_k";
+pub const T_MAS_FK: &str = "stat_masonry_fk";
+/// 2.4.3: γM.
+pub const T_MAS_GAMMA: &str = "stat_masonry_gamma";
 
 /// The diameters of B500B bars the design picks from, mm.
 pub const BARS: [f64; 9] = [8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 25.0, 28.0, 32.0];
@@ -537,6 +546,178 @@ fn bending(n: &Norm, b: f64, d: f64, m: f64) -> (f64, f64, f64) {
 }
 
 /// Checks a monolithic RC lintel of the take-down.
+/// A masonry the strength table names: its unit group, fk (MPa), γM
+/// and where they come from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Masonry {
+    pub name: String,
+    pub group: u8,
+    pub fk: f64,
+    pub gamma: f64,
+    pub source: String,
+}
+
+/// The masonry of material `name` by the strength table: the row whose
+/// key (and maker) the name holds, the longest key first. fk is the
+/// maker's, else K·fb^α·fm^β (3.6.1.2) from its fb, fm, unit and mortar.
+pub fn masonry_of(tables: &[ParamTable], name: &str) -> Result<Masonry, String> {
+    let t = tables
+        .iter()
+        .find(|t| t.id == T_MAS_STRENGTH)
+        .ok_or_else(|| format!("tabuľka {T_MAS_STRENGTH} chýba"))?;
+    let low = name.to_lowercase();
+    let col = |r: &Vec<String>, c: &str| {
+        t.column(c)
+            .and_then(|i| r.get(i))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let row = t
+        .rows
+        .iter()
+        .filter(|r| {
+            let maker = col(r, "maker").to_lowercase();
+            !r[0].is_empty()
+                && low.contains(&r[0].to_lowercase())
+                && (maker.is_empty() || low.contains(&maker))
+        })
+        .max_by_key(|r| r[0].len())
+        .ok_or_else(|| format!("pevnosť muriva „{name}“ nie je v tabuľke {T_MAS_STRENGTH}"))?;
+    let num = |c: &str| creabim_core::fireparams::number(&col(row, c));
+    let group = num("group")
+        .map(|g| g as u8)
+        .filter(|g| (1..=4).contains(g))
+        .ok_or_else(|| {
+            format!(
+                "skupina murovacích prvkov „{}“ chýba ({T_MAS_STRENGTH})",
+                row[0]
+            )
+        })?;
+    let fk = match num("fk") {
+        Some(fk) => fk,
+        None => {
+            let unit = col(row, "unit");
+            let mortar = col(row, "mortar");
+            let (Some(fb), false, false) = (num("fb"), unit.is_empty(), mortar.is_empty()) else {
+                return Err(format!(
+                    "fk (alebo fb, prvok, malta) „{}“ chýba ({T_MAS_STRENGTH})",
+                    row[0]
+                ));
+            };
+            let k =
+                value(tables, T_MAS_K, &format!("{unit}_{group}"), &mortar).ok_or_else(|| {
+                    format!("K pre {unit}, skupina {group}, malta {mortar} chýba ({T_MAS_K})")
+                })?;
+            let v = |k: &str| {
+                value(tables, T_MAS_FK, k, "value").ok_or_else(|| format!("{k} chýba ({T_MAS_FK})"))
+            };
+            if mortar == "general" || mortar.starts_with("light") {
+                let fm =
+                    num("fm").ok_or_else(|| format!("fm „{}“ chýba ({T_MAS_STRENGTH})", row[0]))?;
+                let fm = if mortar == "general" {
+                    fm.min(v("fm_max")?).min(v("fm_max_fb")? * fb)
+                } else {
+                    fm.min(v("fm_max_light")?)
+                };
+                k * fb.min(v("fb_max_general")?).powf(v("alpha_general")?)
+                    * fm.powf(v("beta_general")?)
+            } else if unit == "clay" && (group == 2 || group == 3) {
+                k * fb.min(v("fb_max_thin")?).powf(v("alpha_thin_clay23")?)
+            } else {
+                k * fb.min(v("fb_max_thin")?).powf(v("alpha_thin")?)
+            }
+        }
+    };
+    let gkey = col(row, "gamma");
+    let gamma = value(tables, T_MAS_GAMMA, &gkey, "value")
+        .ok_or_else(|| format!("γM „{gkey}“ chýba ({T_MAS_GAMMA})"))?;
+    Ok(Masonry {
+        name: row[0].clone(),
+        group,
+        fk,
+        gamma,
+        source: col(row, "text"),
+    })
+}
+
+/// The masonry under a lintel's end against its reaction `n_edc` (kN):
+/// NEdc ≤ NRdc = β·Ab·fd (6.10, 6.11; β only on Group 1 units, 6.1.3(3))
+/// and the bearing at least 8.1.6's minimum, with the bearing that would
+/// do. None on concrete. Bearing and width m.
+pub fn bearing_check(
+    tables: &[ParamTable],
+    end: &statics::EndBearing,
+    n_edc: f64,
+    bearing: f64,
+    width: f64,
+) -> Result<Option<(String, f64)>, String> {
+    let low = end.material.to_lowercase();
+    if low.contains("betón") || low.contains("beton") {
+        return Ok(None);
+    }
+    let m = masonry_of(tables, &end.material)?;
+    let v = |k: &str| {
+        value(tables, T_MAS_CONC, k, "value").ok_or_else(|| format!("{k} chýba ({T_MAS_CONC})"))
+    };
+    let (ba, bb, bc) = (v("beta_a")?, v("beta_b")?, v("beta_c")?);
+    let (ratio_max, beta_min) = (v("ab_aef_max")?, v("beta_min")?);
+    let (beta_max_a, beta_max) = (v("beta_max_a")?, v("beta_max")?);
+    let spread = v("spread_deg")?.to_radians();
+    let min_mm = v("bearing_min_mm")?;
+    let t = end.thick;
+    let hc = end.hc.max(1e-3);
+    let fd = m.fk / m.gamma;
+    let resist = |l: f64| -> (f64, f64, f64, f64) {
+        let (len, wide, sides) = if end.along {
+            (l, width.min(t), [(end.room[0] - l).max(0.0), end.room[1]])
+        } else {
+            (width, l.min(t), end.room)
+        };
+        let ab = len * wide;
+        let ext = hc / 2.0 / spread.tan();
+        let lefm = len + ext.min(sides[0]) + ext.min(sides[1]);
+        let aef = lefm * t;
+        let a1 = sides[0].min(sides[1]);
+        let beta = if m.group == 1 {
+            ((1.0 + ba * a1 / hc) * (bb - bc * (ab / aef).min(ratio_max)))
+                .min((beta_max_a + a1 / (2.0 * hc)).min(beta_max))
+                .max(beta_min)
+        } else {
+            1.0
+        };
+        (beta * ab * fd * 1000.0, beta, ab, lefm)
+    };
+    let (n_rdc, beta, ab, lefm) = resist(bearing);
+    // the shortest bearing that carries it, 10 mm steps
+    let need = (0..=200)
+        .map(|i| (min_mm + 10.0 * i as f64) / 1000.0)
+        .find(|l| resist(*l).0 >= n_edc - 1e-9);
+    let need_text = match need {
+        Some(l) => format!("≥ potrebné {:.0} mm", l * 1000.0),
+        None => "nestačí ani 2 m: pevnejšie murivo alebo roznášací prvok".into(),
+    };
+    let util = (n_edc / n_rdc).max(min_mm / 1000.0 / bearing);
+    Ok(Some((
+        format!(
+            "NEdc = {} kN ≤ NRdc = {} kN; uloženie {:.0} mm {need_text} (8.1.6: aspoň {:.0} mm); NRdc = β·Ab·fd = {}·{} m²·{} MPa, murivo {} (fk = {} MPa, skupina {}, γM = {}), hc = {} m, lefm = {} m",
+            f2(n_edc),
+            f2(n_rdc),
+            bearing * 1000.0,
+            min_mm,
+            f2(beta),
+            format!("{:.4}", ab).replace('.', ","),
+            f2(fd),
+            m.name,
+            f2(m.fk),
+            m.group,
+            f2(m.gamma),
+            f2(end.hc),
+            f2(lefm),
+        ),
+        util,
+    )))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn check_lintel(
     n: &Norm,
@@ -888,6 +1069,21 @@ pub fn check_lintel(
         ),
         lbd / room,
     ));
+    // the masonry under each end (STN EN 1996-1-1, 6.1.3, 8.1.6)
+    for (i, (end, r)) in ll.ends.iter().zip([&dg.ra, &dg.rb]).enumerate() {
+        let Some(end) = end else { continue };
+        let side = if i == 0 { "začiatok" } else { "koniec" };
+        let Some(n_edc) = des(r) else { continue };
+        match bearing_check(tables, end, n_edc, bearing, b) {
+            Ok(Some(item)) => items.push((
+                format!("Murivo pod uložením – {side} (EN 1996-1-1, 6.1.3, 8.1.6)"),
+                item.0,
+                item.1,
+            )),
+            Ok(None) => {}
+            Err(e) => notes.push(format!("murivo pod uložením ({side}): {e}")),
+        }
+    }
     // slenderness (7.4.2)
     let rho0 = n.fck.sqrt() * 1e-3;
     let rho = (as_req.max(1e-9) / (bm * d)).max(1e-9);
@@ -1344,6 +1540,7 @@ mod tests {
                 over,
                 rest,
                 points,
+                ends: [None, None],
             }),
         }
     }
@@ -1628,5 +1825,78 @@ mod tests {
         assert!(!check_lintel(&n, &tables, &s, &r, 0.25, h - 0.05, 0.25)
             .unwrap()
             .ok());
+    }
+
+    /// The masonry tables as George's file holds them (EN 1996-1-1 6.1.3,
+    /// 8.1.6, tab. 3.3, 3.6.1.2; PORFIX fk; SK γM).
+    fn masonry_tables() -> Vec<ParamTable> {
+        creabim_core::fireparams::parse(
+            "#table stat_masonry_concentrated\n#columns key\tvalue\n\
+             beta_a\t0,3\nbeta_b\t1,5\nbeta_c\t1,1\nab_aef_max\t0,45\nbeta_min\t1,0\n\
+             beta_max_a\t1,25\nbeta_max\t1,5\nspread_deg\t60\nbearing_min_mm\t90\n\
+             #table stat_masonry_k\n#columns key\tgeneral\tthin\nclay_2\t0,45\t0,70\n\
+             #table stat_masonry_fk\n#columns key\tvalue\nalpha_general\t0,7\nbeta_general\t0,3\n\
+             fb_max_general\t75\nfm_max\t20\nfm_max_fb\t2\n\
+             #table stat_masonry_gamma\n#columns key\tvalue\ncat1_designed\t2,00\ncat2\t2,50\n\
+             #table stat_masonry_strength\n#columns key\tmaker\tgroup\tfk\tfb\tfm\tunit\tmortar\tgamma\ttext\n\
+             P2-440\tPORFIX\t1\t1,6\t\t\taac\tthin\tcat2\t\n\
+             Brick 30\tAcme\t2\t\t10\t5\tclay\tgeneral\tcat1_designed\t\n",
+        )
+    }
+
+    fn end(material: &str, room: [f64; 2]) -> statics::EndBearing {
+        statics::EndBearing {
+            wall: ElementId::new(),
+            material: material.into(),
+            thick: 0.3,
+            hc: 2.5,
+            along: true,
+            room,
+        }
+    }
+
+    #[test]
+    fn the_masonry_under_a_lintel_end_is_checked_by_6_1_3() {
+        let t = masonry_tables();
+        // by an opening, 1 m of pier: lefm = 0,25 + 1,25/tan 60° = 0,9717,
+        // Ab/Aef = 0,075/0,2915, a1 = 0 → β = 1,5 − 1,1·0,2573 = 1,217;
+        // fd = 1,6/2,5 → NRdc = 1,217·0,075·0,64 MN = 58,4 kN
+        let (text, u) = bearing_check(&t, &end("PORFIX P2-440 300", [1.0, 0.0]), 29.2, 0.25, 0.3)
+            .unwrap()
+            .unwrap();
+        assert!((u - 0.5).abs() < 1e-3, "{u} {text}");
+        assert!(text.contains("= 58,4"), "{text}");
+        // a light load: the 90 mm minimum (8.1.6) is what counts
+        let (_, u) = bearing_check(&t, &end("PORFIX P2-440 300", [1.0, 0.0]), 1.0, 0.25, 0.3)
+            .unwrap()
+            .unwrap();
+        assert!((u - 0.09 / 0.25).abs() < 1e-9);
+        // too much: it asks for a longer bearing
+        let (text, u) = bearing_check(&t, &end("PORFIX P2-440 300", [1.0, 0.0]), 70.0, 0.25, 0.3)
+            .unwrap()
+            .unwrap();
+        assert!(u > 1.0 && text.contains("≥ potrebné 3"), "{text}");
+        // Group 2 units: β = 1 (6.1.3(3)); fk = 0,45·10^0,7·5^0,3 (3.2)
+        let m = masonry_of(&t, "Acme Brick 30 P+D").unwrap();
+        let fk = 0.45 * 10f64.powf(0.7) * 5f64.powf(0.3);
+        assert!((m.fk - fk).abs() < 1e-9 && m.group == 2 && (m.gamma - 2.0).abs() < 1e-9);
+        let (_, u) = bearing_check(&t, &end("Acme Brick 30 P+D", [1.0, 0.0]), 100.0, 0.25, 0.3)
+            .unwrap()
+            .unwrap();
+        assert!(
+            (u - 100.0 / (0.075 * fk / 2.0 * 1000.0)).abs() < 1e-9,
+            "{u}"
+        );
+        // concrete is not masonry; an unknown masonry is named
+        assert!(
+            bearing_check(&t, &end("Betón C20/25", [1.0, 0.0]), 10.0, 0.25, 0.3)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            bearing_check(&t, &end("Kameň", [1.0, 0.0]), 10.0, 0.25, 0.3)
+                .unwrap_err()
+                .contains("Kameň")
+        );
     }
 }
