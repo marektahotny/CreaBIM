@@ -628,9 +628,20 @@ pub fn clear_span(model: &Model, wall_id: ElementId) -> (f64, f64) {
             continue;
         }
         let cos = along.dot(dir).abs();
-        // how far along this wall the other one's body reaches past their
-        // meeting point, on this wall's inner face
-        let reach = v.thickness / 2.0 / sin + w.thickness / 2.0 * cos / sin;
+        // how far back from this wall's end `p` the other one's body
+        // reaches, on this wall's inner face: from `p` back to where it
+        // leaves the other wall's face on this wall's side. A wall drawn
+        // to the other's axis has half its thickness to go; one drawn
+        // only up to its face (KVL: a partition stopping at a 650 mm
+        // wall) has none, so a door can slide right up to that face.
+        let reach = |p: DVec2, inward: DVec2| {
+            let mut n = dir.perp();
+            if n.dot(inward) < 0.0 {
+                n = -n;
+            }
+            let d = (p - v.start).dot(n);
+            ((v.thickness / 2.0 - d) / sin + w.thickness / 2.0 * cos / sin).max(0.0)
+        };
         let near = |p: DVec2| {
             // the other wall's end, or its body, at this wall's end point
             let ends = [v.start, v.end]
@@ -641,10 +652,10 @@ pub fn clear_span(model: &Model, wall_id: ElementId) -> (f64, f64) {
             ends || on
         };
         if near(w.start) {
-            lo = lo.max(reach);
+            lo = lo.max(reach(w.start, along));
         }
         if near(w.end) {
-            hi = hi.min(len - reach);
+            hi = hi.min(len - reach(w.end, -along));
         }
     }
     if hi - lo < 0.1 {
@@ -1312,6 +1323,41 @@ mod widen_tests {
         o.width = 1.2;
         clamp_opening(&m, &mut o);
         assert!((o.offset + o.width - 5.9).abs() < 1e-9, "{}", o.offset);
+    }
+
+    #[test]
+    fn a_door_slides_up_to_the_face_of_a_thick_wall_the_host_stops_at() {
+        // KVL Radiológia: a 150 mm partition drawn up to the face of a
+        // 650 mm wall (not to its axis); its door would not slide the
+        // last 325 mm to that face
+        let (mut m, host, mut o) = wall_and_door(4.5);
+        let l = match &m.get(host).unwrap().kind {
+            ElementKind::Wall(w) => w.level,
+            _ => unreachable!(),
+        };
+        let thick = |x: f64| {
+            Element::new(
+                "T",
+                ElementKind::Wall(Wall::new(
+                    l,
+                    DVec2::new(x, -3.0),
+                    DVec2::new(x, 3.0),
+                    0.65,
+                    2.7,
+                )),
+            )
+        };
+        Transaction::new("thick")
+            .insert(thick(6.325))
+            .insert(thick(-0.325))
+            .apply(&mut m)
+            .unwrap();
+        let (lo, hi) = clear_span(&m, host);
+        assert!(lo.abs() < 1e-9 && (hi - 6.0).abs() < 1e-9, "{lo} {hi}");
+        o.width = 0.7;
+        o.offset = 9.0;
+        clamp_opening(&m, &mut o);
+        assert!((o.offset + o.width - 6.0).abs() < 1e-9, "{}", o.offset);
     }
 
     #[test]
