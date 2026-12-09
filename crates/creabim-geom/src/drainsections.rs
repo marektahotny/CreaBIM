@@ -280,7 +280,7 @@ pub fn fitting_text(f: &fittings::Fitting) -> Option<String> {
             "{}{angle}",
             f.d.first().map_or(String::new(), |d| format!("{d:.0}"))
         )),
-        F::Transition => None,
+        F::Transition | F::Plug => None,
     }
 }
 
@@ -804,7 +804,9 @@ mod tests {
         assert!(texts.contains(&"K1"), "{texts:?}");
         assert!(texts.contains(&"Qww = 2,000 l/s"), "{texts:?}");
         assert!(
-            texts.iter().any(|t| t.starts_with("110/110/50")),
+            // the maker's branch by its run and branch, as George's
+            // sample writes it ("110/50-87°")
+            texts.iter().any(|t| t.starts_with("110/50")),
             "{texts:?}"
         );
         assert!(texts.contains(&"±0,000"), "{texts:?}");

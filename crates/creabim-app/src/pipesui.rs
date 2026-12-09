@@ -2638,8 +2638,14 @@ mod tool_tests {
             .iter()
             .find(|f| f.system == "K" && f.kind == creabim_services::fittings::FittingKind::Branch)
             .unwrap();
-        assert_eq!(tee.angle, Some(87.0));
+        // SiTech+ makes no 87,5° 110/40 branch: its 45° one and a 45°
+        // elbow on the branch, as it is put together (George 2026-12-09)
+        assert_eq!(tee.angle, Some(45.0));
         assert!(tee.label.contains("110/40"), "{}", tee.label);
+        assert!(fittings.iter().any(|f| f.system == "K"
+            && f.kind == creabim_services::fittings::FittingKind::Elbow
+            && f.angle == Some(45.0)
+            && f.d == [40.0]));
 
         // 2) from the stack to a fixture: a tee in the stack in the size
         // picked in the bar, climbing by its slope to the outlet; the size
@@ -2689,7 +2695,8 @@ mod tool_tests {
             .any(|f| at(f) && f.kind == K::Reducer && f.label.contains("75/50")));
         assert!(fittings
             .iter()
-            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.0)));
+            // the maker's square elbow: SiTech+ 87,5°
+            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.5)));
         // a run from the open end it left goes on climbing (that end is its
         // upper one), from the stack's foot it falls on to the sewer
         state.cancel();

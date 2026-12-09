@@ -186,6 +186,17 @@ fn bill(model: &Model, part: Part) -> Schedule {
                             p.port_mm
                         );
                     }
+                    // a drain accessory as the product it is, by its
+                    // maker's code (George 2026-12-09)
+                    if let Some(ElementKind::Pipe(p)) = model.get(v.pipe).map(|h| &h.kind) {
+                        if let Some(a) = creabim_services::drainacc::of_valve(&v.kind, p) {
+                            name = if a.code.is_empty() {
+                                a.label
+                            } else {
+                                format!("{} ({})", a.label, a.code)
+                            };
+                        }
+                    }
                     match valves.iter_mut().find(|x| x.0 == name) {
                         Some(x) => x.1 += 1,
                         None => valves.push((name, 1, e.id)),

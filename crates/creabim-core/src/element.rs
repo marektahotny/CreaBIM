@@ -2702,6 +2702,11 @@ pub struct View {
     /// under them, the pipes' lines seen through (George 2026-12-04).
     #[serde(default, skip_serializing_if = "is_false")]
     pub valve_bare: bool,
+    /// The drains' fitting labels ("R125/160", "O160/125", "45°") written
+    /// without the opaque patch under them (George 2026-12-09: the
+    /// background switched on and off).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fitting_bare: bool,
 }
 
 /// How long a valve's symbol is on paper in a services scheme, mm, unless
@@ -3326,6 +3331,7 @@ impl View {
             heights: HeightLimits::default(),
             valve_mm: None,
             valve_bare: false,
+            fitting_bare: false,
         }
     }
 
@@ -3381,6 +3387,7 @@ impl View {
             heights: HeightLimits::default(),
             valve_mm: None,
             valve_bare: false,
+            fitting_bare: false,
         }
     }
 }
@@ -3433,6 +3440,7 @@ impl View {
             heights: HeightLimits::default(),
             valve_mm: None,
             valve_bare: false,
+            fitting_bare: false,
         }
     }
 
@@ -3486,6 +3494,7 @@ impl View {
             heights: HeightLimits::default(),
             valve_mm: None,
             valve_bare: false,
+            fitting_bare: false,
         }
     }
 
@@ -3544,6 +3553,7 @@ impl View {
             heights: HeightLimits::default(),
             valve_mm: None,
             valve_bare: false,
+            fitting_bare: false,
         }
     }
 

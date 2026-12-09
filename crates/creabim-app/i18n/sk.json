@@ -5601,6 +5601,8 @@
  "Remove valves lying in the floor": "Odstrániť armatúry v podlahe",
  "Valve symbols": "Značky armatúr",
  "How long a valve's symbol is on paper, at every scale; 0.7 as wide": "Dĺžka značky armatúry na papieri pri každej mierke; šírka 0,7 z dĺžky",
+ "Drain fitting labels": "Popisy tvaroviek kanalizácie",
+ "Off: the pipes' lines are seen through the drains' fitting labels": "Vypnuté: čiary potrubí vidno cez popisy tvaroviek kanalizácie (R, O, uhly)",
  "Opaque background": "Nepriehľadné pozadie",
  "Off: the pipes' lines are seen through the valves' symbols": "Vypnuté: čiary potrubí vidno cez značky armatúr",
  "Services legend": "Legenda TZB",

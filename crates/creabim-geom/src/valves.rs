@@ -108,6 +108,16 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
             out.circles.push((c, w * 1.3));
             cross(&mut out, w * 0.9);
         }
+        // an air admittance valve: the vent head's circle with the air's
+        // way in, one way, a check valve's solid triangle in it
+        "privzdus" => {
+            out.circles.push((c, w * 1.3));
+            out.fills.push(vec![
+                p(-w * 0.6, w * 0.5),
+                p(-w * 0.6, -w * 0.5),
+                p(w * 0.5, 0.0),
+            ]);
+        }
         "cistiaci" => {
             boxed(&mut out, 1.0);
             out.text = Some("Č");

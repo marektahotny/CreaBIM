@@ -933,6 +933,17 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcPipeFitting", "USERDEFINED"),
         "STN EN 12056-2, STN 75 6760",
     )),
+    // an air admittance valve at the top of a stack or a branch vented
+    // inside (George 2026-12-09)
+    nocalc(vk(
+        "privzdus",
+        "Privzdušňovací ventil",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcValve", "AIRRELEASE"),
+        "STN EN 12380, STN EN 12056-2",
+    )),
     nocalc(vk(
         "cistiaci",
         "Čistiaci kus",
@@ -1440,7 +1451,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 35);
+        assert_eq!(VALVE_KINDS.len(), 36);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();
