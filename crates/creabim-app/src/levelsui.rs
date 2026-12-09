@@ -223,7 +223,9 @@ impl CreaBimApp {
         // terrain, the roof plan), as they are drawn
         let mut from_above = vec![];
         // every other floor plan as it is drawn, by what it is drawn for
-        let mut by_purpose: Vec<(Purpose, Vec<(f64, Underlay, String)>)> =
+        // (its level's elevation, the underlay, its name)
+        type Plan = (f64, Underlay, String);
+        let mut by_purpose: Vec<(Purpose, Vec<Plan>)> =
             Purpose::all().into_iter().map(|p| (p, vec![])).collect();
         for e in model.iter() {
             let ElementKind::View(v) = &e.kind else {
