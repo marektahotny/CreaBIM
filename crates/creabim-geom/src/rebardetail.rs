@@ -27,7 +27,7 @@
 use crate::annotation::TextLook;
 use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
-use creabim_core::rebar::{Bar, Role, Shape};
+use creabim_core::rebar::{self, Bar, Role, Shape};
 use creabim_core::structural;
 use creabim_core::{ElementId, ElementKind, Model, ScheduleCategory, ViewKind};
 use creabim_services::rcbars::{self, ElementBars};
@@ -490,7 +490,7 @@ pub fn rows(d: &Detail) -> Vec<&Bar> {
     let rank = |b: &Bar| match b.role {
         Role::Stirrups => 0,
         Role::Top => 1,
-        Role::Distribution | Role::Horizontal => 2,
+        Role::Distribution | Role::Horizontal | Role::Corner => 2,
         Role::Vertical | Role::Starters => 3,
         Role::Bottom => 4,
     };
@@ -526,13 +526,14 @@ pub fn new_view(d: &Detail) -> creabim_core::Element {
 pub const DETAIL_SCALE: f64 = 25.0;
 
 /// Places the details of `ids` (each one not placed yet) on `sheet`, each
-/// in the next free spot, and keeps their bars' numbers. None when there
+/// in the next free spot, and keeps their bars' numbers; the details the
+/// sheet has no room for come back (for the next sheet). None when there
 /// is nothing to place.
 pub fn place(
     model: &Model,
     sheet: ElementId,
     ids: &[ElementId],
-) -> Option<creabim_core::Transaction> {
+) -> Option<(creabim_core::Transaction, Vec<ElementId>)> {
     pinned(model, || {
         let mut work = model.clone();
         let mut tx = creabim_core::Transaction::new("Place reinforcement details");
@@ -541,7 +542,7 @@ pub fn place(
         // first every view, its viewport off the sheet, so that the list
         // already has its rows when it takes its corner
         let away = DVec2::splat(-1.0e5);
-        let mut vps: Vec<creabim_core::Element> = vec![];
+        let mut vps: Vec<(creabim_core::Element, creabim_core::Element, ElementId)> = vec![];
         for id in ids {
             let Some(i) = ds.iter().position(|d| d.ids.contains(id)) else {
                 continue;
@@ -562,8 +563,7 @@ pub fn place(
             if two.apply(&mut work).is_err() {
                 continue;
             }
-            tx = tx.insert(view);
-            vps.push(vpe);
+            vps.push((view, vpe, ds[i].ids[0]));
         }
         if vps.is_empty() {
             return None;
@@ -590,27 +590,54 @@ pub fn place(
                 }
             }
         }
-        // then each detail in the next free spot
-        for vpe in vps {
+        // then each detail in the next free spot; on a sheet already
+        // without any, the first in its middle whatever its size
+        let mut empty = !model.iter().any(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.sheet == sheet => {
+                matches!(model.get(vp.view).map(|x| &x.kind), Some(ElementKind::View(v)) if is_detail(v))
+            }
+            _ => false,
+        });
+        let mut left = vec![];
+        let mut any = false;
+        for (view, vpe, first) in vps {
             let ElementKind::Viewport(mut vp) = vpe.kind.clone() else {
                 continue;
             };
             // still away, it covers nothing on the sheet
-            vp.center = crate::sheet::free_spot(&work, sheet, vp.view);
+            let spot = crate::sheet::free_spot_in(&work, sheet, vp.view)
+                .or_else(|| empty.then(|| crate::sheet::free_spot(&work, sheet, vp.view)));
+            let Some(at) = spot else {
+                // no room: off this sheet again, for the next one
+                let off = creabim_core::Transaction::new("off").remove_cascade(&work, view.id);
+                let _ = off.apply(&mut work);
+                left.push(first);
+                continue;
+            };
+            vp.center = at;
             let mut placed = vpe.clone();
             placed.kind = ElementKind::Viewport(vp);
             let back = creabim_core::Transaction::new("viewport").replace(vpe, placed.clone());
             if back.apply(&mut work).is_err() {
                 continue;
             }
-            tx = tx.insert(placed);
+            tx = tx.insert(view).insert(placed);
+            empty = false;
+            any = true;
+        }
+        if !any {
+            // nothing fits: the sheet stays as it was
+            return Some((
+                creabim_core::Transaction::new("Place reinforcement details"),
+                left,
+            ));
         }
         if let Some(n) = keep_numbers(&work) {
             for op in n.ops {
                 tx.ops.push(op);
             }
         }
-        Some(tx)
+        Some((tx, left))
     })
 }
 
@@ -776,12 +803,17 @@ impl Pen2<'_> {
 
     /// A dimension from `a` to `b`, its line `offset` to their left.
     fn dim(&mut self, a: DVec2, b: DVec2, offset: f64, mm: f64) {
+        self.dim_text(a, b, offset, format!("{:.0}", mm));
+    }
+
+    /// A dimension with its own text ("8x125=1000").
+    fn dim_text(&mut self, a: DVec2, b: DVec2, offset: f64, text: String) {
         self.items.push(PlanItem::Dimension {
             id: self.id,
             a,
             b,
             offset,
-            text: format!("{:.0}", mm),
+            text,
             look: TextLook {
                 size: 2.0,
                 end_size: 1.6,
@@ -976,6 +1008,29 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
                 let used = p.mark(DVec2::new(x0 + BUBBLE, y - 4.0 - BUBBLE), num(bar), &lines);
                 y -= 8.0 + used + 4.0;
             }
+            Shape::Angle { a: la, b: lb } => {
+                // an L: one leg along, the other down at its end
+                let (a, c) = (DVec2::new(x0, y), DVec2::new(x0 + la * k, y));
+                let e = c - DVec2::new(0.0, lb * k);
+                p.bar(vec![a, c, e]);
+                p.text(
+                    (a + c) / 2.0 + DVec2::new(0.0, 2.5),
+                    &format!("{:.0}", la),
+                    TEXT,
+                    Anchor::Middle,
+                );
+                p.vtext(
+                    (c + e) / 2.0 + DVec2::new(2.5, 0.0),
+                    &format!("{:.0}", lb),
+                    TEXT,
+                );
+                let used = p.mark(
+                    DVec2::new(c.x + 10.0 + BUBBLE, y - 3.0 - BUBBLE),
+                    num(bar),
+                    &lines,
+                );
+                y -= (lb * k).max(used) + 8.0;
+            }
             _ => {
                 let l = bar.length();
                 let start = 10.0 + (len_mm - l) / 2.0 * k;
@@ -1054,11 +1109,8 @@ fn elevation(p: &mut Pen2, d: &Detail, k: f64, cover: f64, phi_w: f64, top: f64)
             }
             (Role::Stirrups, _) => {
                 let s = bar.spacing.unwrap_or(150.0);
-                for i in 0..bar.count {
-                    let x = x0 + (cover + i as f64 * s) * k;
-                    if x > x0 + l - cover * k + 1e-6 {
-                        break;
-                    }
+                for at in rebar::stirrup_places(len_mm, cover, s, &bar.zones) {
+                    let x = x0 + at * k;
                     p.line(
                         DVec2::new(x, bot + cover * k),
                         DVec2::new(x, top - cover * k),
@@ -1080,7 +1132,38 @@ fn elevation(p: &mut Pen2, d: &Detail, k: f64, cover: f64, phi_w: f64, top: f64)
         -2.0,
         d.depth * 1000.0,
     );
-    let y1 = foot - down - 2.0;
+    let mut y1 = foot - down - 2.0;
+    // the stirrups' places: equal spaces as "8x125=1000"
+    if let Some(st) = d.bars.iter().find(|b| b.role == Role::Stirrups) {
+        let at = rebar::stirrup_places(len_mm, cover, st.spacing.unwrap_or(150.0), &st.zones);
+        if at.len() > 1 {
+            // from the first stirrup to the last (the cover is the notes')
+            let marks: Vec<f64> = at.clone();
+            // runs of equal spaces
+            let mut i = 0;
+            while i + 1 < marks.len() {
+                let sp = marks[i + 1] - marks[i];
+                let mut j = i + 1;
+                while j + 1 < marks.len() && ((marks[j + 1] - marks[j]) - sp).abs() < 0.5 {
+                    j += 1;
+                }
+                let n = j - i;
+                let text = if n > 1 {
+                    format!("{n}x{:.0}={:.0}", sp, sp * n as f64)
+                } else {
+                    format!("{:.0}", sp)
+                };
+                p.dim_text(
+                    DVec2::new(x0 + marks[i] * k, y1),
+                    DVec2::new(x0 + marks[j] * k, y1),
+                    0.0,
+                    text,
+                );
+                i = j;
+            }
+            y1 -= 6.0;
+        }
+    }
     let bearing = d.bearing * 1000.0;
     let pts = [
         (x0, 0.0),
@@ -1317,6 +1400,7 @@ mod tests {
             shape,
             count,
             spacing: None,
+            zones: vec![],
         }
     }
 

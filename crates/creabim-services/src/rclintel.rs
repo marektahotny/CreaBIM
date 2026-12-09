@@ -356,8 +356,12 @@ pub struct LintelCheck {
     pub as_prov: f64,
     pub bottom: (usize, f64),
     pub top: (usize, f64),
-    /// Stirrups: φ mm, spacing mm, legs.
+    /// Stirrups: φ mm, spacing mm (at the supports), legs.
     pub stirrups: (f64, f64, usize),
+    /// Closer stirrups at the ends where the shear needs them (from each
+    /// end inward), and the middle's spacing, mm.
+    pub zones: Vec<creabim_core::rebar::Zone>,
+    pub stirrup_mid: f64,
     pub cnom: f64,
     /// Each check: its name, what it compares, the utilisation (≤ 1 ok).
     pub items: Vec<(String, String, f64)>,
@@ -380,14 +384,20 @@ impl LintelCheck {
     /// The reinforcement as a drawing writes it: "3Ø12 dole, 2Ø10 hore,
     /// strmene Ø6 á 150".
     pub fn reinforcement(&self) -> String {
+        let mut sp: Vec<String> = self
+            .zones
+            .iter()
+            .map(|z| format!("{:.0}", z.spacing))
+            .collect();
+        sp.push(format!("{:.0}", self.stirrup_mid));
         format!(
-            "{}Ø{:.0} dole, {}Ø{:.0} hore, strmene Ø{:.0} á {:.0}{}",
+            "{}Ø{:.0} dole, {}Ø{:.0} hore, strmene Ø{:.0} á {}{}",
             self.bottom.0,
             self.bottom.1,
             self.top.0,
             self.top.1,
             self.stirrups.0,
-            self.stirrups.1,
+            sp.join("/"),
             if self.stirrups.2 > 2 {
                 format!(" ({}-strižné)", self.stirrups.2)
             } else {
@@ -611,6 +621,7 @@ pub fn check_lintel(
         .map(|(a, b)| a.max(b))
         .ok_or("γ, ψ (STN EN 1990) chýbajú v tabuľkách")?;
     let _ = &dg.xs;
+    let length_mm = (ln + 2.0 * bearing) * 1000.0;
     // the section, mm
     let (bm, hm) = (b * 1000.0, h * 1000.0);
     let phi_w = s.stirrup;
@@ -642,6 +653,16 @@ pub fn check_lintel(
             break;
         }
         phi = p.1;
+    }
+    // four legs (9.2.2(8)): the inner stirrup's corners need bars too,
+    // so at least 4 bottom and 4 top bars when they fit
+    let four = bm - 2.0 * c_w - phi_w > (n.st_max * d).min(n.st_max_mm) + 1e-9;
+    let fits = |cnt: usize, phi: f64| {
+        let gap = (n.gap_k1 * phi).max(s.aggregate + n.gap_k2).max(n.gap_min);
+        cnt as f64 * phi + (cnt as f64 - 1.0) * gap <= bm - 2.0 * (c_w + phi_w) + 1e-9
+    };
+    if four && bottom.0 < 4 && fits(4, bottom.1) {
+        bottom.0 = 4;
     }
     let as_prov = area(bottom.0, bottom.1);
     let mut items: Vec<(String, String, f64)> = vec![];
@@ -714,11 +735,7 @@ pub fn check_lintel(
         cot = (cot - 0.05).max(n.cot_min);
     }
     // the outer legs' axes apart against st,max (9.2.2(8))
-    let legs = if bm - 2.0 * c_w - phi_w > (n.st_max * d).min(n.st_max_mm) + 1e-9 {
-        4
-    } else {
-        2
-    };
+    let legs = if four { 4 } else { 2 };
     let asw = area(legs, phi_w);
     let s_rho = asw / (n.rho_w_min * n.fck.sqrt() / n.fyk * bm);
     let s_l = (n.sl_max * d).min(n.sl_max_mm);
@@ -730,6 +747,53 @@ pub fn check_lintel(
     let s_need = s_rho.min(s_l).min(s_v);
     let spacing = ((s_need / 25.0).floor() * 25.0).max(25.0);
     let vrds = asw / spacing * z * n.fyd * cot / 1000.0;
+    // the shear along the span: closer stirrups only where it needs them
+    // (6.2.3), the rest at ρw,min and sl,max (9.2.2)
+    let s_cap = ((s_rho.min(s_l) / 25.0 + 1e-9).floor() * 25.0).max(25.0);
+    let req = |v: f64| -> f64 {
+        let sv = if v > vrdc {
+            asw * z * n.fyd * cot / (v * 1000.0)
+        } else {
+            f64::INFINITY
+        };
+        ((s_rho.min(s_l).min(sv) / 25.0 + 1e-9).floor() * 25.0).clamp(25.0, s_cap)
+    };
+    // V at t m from the left support's axis, from the left and the right
+    let tri_up_to = |t: f64| -> f64 {
+        let l = leff;
+        if t <= l / 2.0 {
+            tri * t * t / l
+        } else {
+            tri * l / 2.0 - tri * (l - t).powi(2) / l
+        }
+    };
+    let shear_at = |t: f64, from_left: bool| -> f64 {
+        let t = t.clamp(0.0, leff);
+        let r = if from_left { dg.ra } else { dg.rb };
+        let mut v = r.plus(uniform.scaled(-t)).plus(Load {
+            g: -tri_up_to(t),
+            q: Some(0.0),
+            s: Some(0.0),
+        });
+        for (a, p) in &pts {
+            let a = if from_left { *a } else { leff - a };
+            if a < t - 1e-9 {
+                v = v.plus(p.scaled(-1.0));
+            }
+        }
+        des(&v).unwrap_or(0.0).max(0.0)
+    };
+    // the spacing each 10 mm from an end needs, the worse of both ends
+    let off = bearing - ai;
+    let steps = (length_mm / 2.0 / 10.0).floor() as usize;
+    let need: Vec<(f64, f64)> = (0..=steps)
+        .map(|i| {
+            let e = i as f64 * 10.0;
+            let t = e / 1000.0 - off;
+            (e, req(shear_at(t, true)).min(req(shear_at(t, false))))
+        })
+        .collect();
+    let (zones, stirrup_mid) = stirrup_zones(spacing, s_cap, c_w, length_mm, &need);
     items.push((
         "Šmyk bez strmeňov (6.2.2)".into(),
         format!(
@@ -778,7 +842,13 @@ pub fn check_lintel(
     // partial fixity at the supports (β1) on top
     let (as_top_req, _, _) = bending(n, bm, d, n.beta1 * m_ed);
     let top_need = as_top_req.max(as_min);
-    let top = pick_bars(n, bm, c_w, phi_w, top_need, s.aggregate).unwrap_or((2, BARS[0]));
+    let mut top = pick_bars(n, bm, c_w, phi_w, top_need, s.aggregate).unwrap_or((2, BARS[0]));
+    if four && top.0 < 4 && fits(4, top.1) {
+        top.0 = 4;
+        notes.push(
+            "4-strižné strmene: v rohoch vnútorného strmeňa 4 prúty dole aj hore (montážne)".into(),
+        );
+    }
     items.push((
         "Čiastočné votknutie β1 (9.2.1.2(1))".into(),
         format!(
@@ -907,11 +977,64 @@ pub fn check_lintel(
         bottom,
         top,
         stirrups: (phi_w, spacing, legs),
+        zones,
+        stirrup_mid,
         cnom: c_w,
         items,
         notes,
         suggest_h: None,
     })
+}
+
+/// The stirrups' zones from the spacing each place needs (`need`: mm
+/// from an end, spacing mm): the supports' `s1`, the middle's `s_cap`
+/// (ρw,min, sl,max) and, between them when they are 50 mm or more apart,
+/// one halfway (by 25 mm) – the sample's "á 125, 150, 200 mm". Each zone
+/// reaches past the last place that needs a closer spacing than the next
+/// zone's, in whole spaces from where the one before ends (the first
+/// stirrup at the cover). A zone reaching the middle is the middle's.
+pub fn stirrup_zones(
+    s1: f64,
+    s_cap: f64,
+    cover: f64,
+    length_mm: f64,
+    need: &[(f64, f64)],
+) -> (Vec<creabim_core::rebar::Zone>, f64) {
+    if s1 >= s_cap - 1e-9 {
+        return (vec![], s_cap);
+    }
+    let mut set = vec![s1];
+    let s2 = (((s1 + s_cap) / 2.0) / 25.0 + 1e-9).floor() * 25.0;
+    if s2 > s1 + 1e-9 && s2 < s_cap - 1e-9 {
+        set.push(s2);
+    }
+    set.push(s_cap);
+    let half = length_mm / 2.0;
+    let mut zones = vec![];
+    let mut start = cover;
+    for w in set.windows(2) {
+        let (si, next) = (w[0], w[1]);
+        let reach = need
+            .iter()
+            .filter(|(_, s)| *s < next - 1e-9)
+            .map(|(e, _)| *e)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if reach < start - 1e-9 {
+            continue;
+        }
+        let n = ((reach - start) / si - 1e-9).ceil().max(1.0);
+        let len = n * si;
+        if start + len >= half - si / 2.0 {
+            // it reaches the middle: the middle's spacing
+            return (zones, si);
+        }
+        zones.push(creabim_core::rebar::Zone {
+            length: len,
+            spacing: si,
+        });
+        start += len;
+    }
+    (zones, s_cap)
 }
 
 /// The least depth from `h` up, by 50 mm to 1,2 m, at which the lintel
@@ -1411,7 +1534,76 @@ mod tests {
         let st = bars.iter().find(|b| b.role == Role::Stirrups).unwrap();
         // d = 250 − 25 − 8 − 4 = 213; 0,75·d = 160 → 150 mm
         assert_eq!(st.spacing, Some(150.0));
-        assert_eq!(st.count, 67);
+        // 9950 between the covers: 66 × 150, the odd 50 shared by the two
+        // middle spaces, so 68 stirrups
+        assert_eq!(st.count, 68);
+    }
+
+    const G_HEAVY: f64 = 60.0;
+    const Q_HEAVY: f64 = 20.0;
+
+    #[test]
+    fn stirrup_zones_follow_the_shear() {
+        // 125 needed within 400 mm of an end, 150 to 700, else 200
+        let need: Vec<(f64, f64)> = (0..=150)
+            .map(|i| {
+                let e = i as f64 * 10.0;
+                let s = if e <= 400.0 {
+                    125.0
+                } else if e <= 700.0 {
+                    150.0
+                } else {
+                    200.0
+                };
+                (e, s)
+            })
+            .collect();
+        let (z, mid) = stirrup_zones(125.0, 200.0, 25.0, 3000.0, &need);
+        assert_eq!(mid, 200.0);
+        // 125 from the cover past 400 (= 25 + 3 × 125 = 400), then 150
+        // past 700 (400 + 2 × 150)
+        assert_eq!(z.len(), 2, "{z:?}");
+        assert_eq!((z[0].length, z[0].spacing), (375.0, 125.0));
+        assert_eq!((z[1].length, z[1].spacing), (300.0, 150.0));
+        // no zones when the supports need no closer stirrups
+        assert!(stirrup_zones(200.0, 200.0, 25.0, 3000.0, &need)
+            .0
+            .is_empty());
+        // a zone reaching the middle is the middle's
+        let all: Vec<(f64, f64)> = need.iter().map(|(e, _)| (*e, 125.0)).collect();
+        assert_eq!(
+            stirrup_zones(125.0, 200.0, 25.0, 3000.0, &all),
+            (vec![], 125.0)
+        );
+    }
+
+    /// A lintel the shear needs stirrups in: closer at the supports.
+    #[test]
+    fn a_shear_lintel_gets_closer_stirrups_at_its_ends() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: G_HEAVY,
+            q: Some(Q_HEAVY),
+            s: Some(0.0),
+        };
+        let c = check_lintel(
+            &n,
+            &tables,
+            &s,
+            &row(3.0, 0.4, rest, vec![]),
+            0.25,
+            0.4,
+            0.25,
+        )
+        .unwrap();
+        assert!(!c.zones.is_empty());
+        assert_eq!(c.zones[0].spacing, c.stirrups.1);
+        assert!(c.stirrup_mid > c.stirrups.1);
+        for w in c.zones.windows(2) {
+            assert!(w[1].spacing > w[0].spacing);
+        }
     }
 
     /// A lintel too shallow for its load: the depth that holds.

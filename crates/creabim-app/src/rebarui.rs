@@ -137,6 +137,7 @@ impl super::CreaBimApp {
                         shape: Shape::Straight { length: 1000.0 },
                         count: 2,
                         spacing: None,
+                        zones: vec![],
                     });
                     label = "Reinforcement";
                 }
@@ -233,6 +234,14 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
             });
             changed |= mm(ui, "Lap", lap, 0.0, 3000.0, 10.0);
         }
+        Shape::Angle { a, b } => {
+            for (label, v) in [("Leg a", a), ("Leg b", b)] {
+                if mm(ui, label, v, 50.0, 6000.0, 50.0) {
+                    *v = rebar::ceil50(*v);
+                    changed = true;
+                }
+            }
+        }
     }
     crate::props::row(ui, "Count", |ui| {
         changed |=
@@ -240,6 +249,44 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
     });
     if let Some(s) = &mut bar.spacing {
         changed |= mm(ui, "Spacing", s, 25.0, 1000.0, 25.0);
+        // closer stirrups at the ends, zone after zone inward
+        let mut drop = None;
+        for (z, zone) in bar.zones.iter_mut().enumerate() {
+            changed |= mm(
+                ui,
+                "Closer zone length",
+                &mut zone.length,
+                25.0,
+                6000.0,
+                25.0,
+            );
+            changed |= mm(
+                ui,
+                "Closer zone spacing",
+                &mut zone.spacing,
+                25.0,
+                1000.0,
+                25.0,
+            );
+            if ui.small_button(tr("Remove the zone")).clicked() {
+                drop = Some(z);
+            }
+        }
+        if let Some(z) = drop {
+            bar.zones.remove(z);
+            changed = true;
+        }
+        if ui
+            .small_button(tr("Add a closer zone at the ends"))
+            .on_hover_text(tr("Stirrups closer at both ends over this length (zhustenie), the rest at the spacing above"))
+            .clicked()
+        {
+            bar.zones.push(rebar::Zone {
+                length: 500.0,
+                spacing: (*s - 50.0).max(50.0),
+            });
+            changed = true;
+        }
     }
     changed
 }
@@ -453,34 +500,54 @@ impl super::CreaBimApp {
         let model = self.doc.model();
         let mut work = model.clone();
         let mut tx = Transaction::new("Place reinforcement details");
-        let sheet = match st.sheet {
-            Some(s) => s,
-            None => {
-                let number = creabim_geom::docset::next_in_part(model, STA_PART)
-                    .unwrap_or_else(|| "S01_STA_001".into());
-                let e = Element::new(
-                    tr("Reinforcement drawing of lintels and ring beams"),
-                    ElementKind::Sheet(Sheet::a(number, "A2")),
-                );
-                let id = e.id;
-                let one = Transaction::new("sheet").insert(e.clone());
-                if one.apply(&mut work).is_err() {
-                    return;
-                }
-                tx = tx.insert(e);
-                id
-            }
+        // a new reinforcement drawing in the structure's part, A2
+        let new_sheet = |work: &mut creabim_core::Model, tx: &mut Transaction| {
+            let number = creabim_geom::docset::next_in_part(work, STA_PART)
+                .unwrap_or_else(|| "S01_STA_001".into());
+            let e = Element::new(
+                tr("Reinforcement drawing of lintels and ring beams"),
+                ElementKind::Sheet(Sheet::a(number, "A2")),
+            );
+            let id = e.id;
+            let one = Transaction::new("sheet").insert(e.clone());
+            one.apply(work).ok()?;
+            tx.ops.extend(Transaction::new("sheet").insert(e).ops);
+            Some(id)
         };
-        let Some(more) = creabim_geom::rebardetail::place(&work, sheet, ids) else {
-            self.status = tr("Those details are on a drawing already.");
+        let Some(first) = st.sheet.or_else(|| new_sheet(&mut work, &mut tx)) else {
             return;
         };
-        tx.ops.extend(more.ops);
+        // what a sheet has no room for goes on the next new one
+        let mut sheet = first;
+        let mut todo = ids.to_vec();
+        let mut placed_any = false;
+        for _ in 0..20 {
+            let Some((more, left)) = creabim_geom::rebardetail::place(&work, sheet, &todo) else {
+                break;
+            };
+            placed_any |= left.len() < todo.len();
+            if more.clone().apply(&mut work).is_err() {
+                break;
+            }
+            tx.ops.extend(more.ops);
+            if left.is_empty() || left.len() == todo.len() && sheet != first {
+                break;
+            }
+            todo = left;
+            let Some(next) = new_sheet(&mut work, &mut tx) else {
+                break;
+            };
+            sheet = next;
+        }
+        if !placed_any {
+            self.status = tr("Those details are on a drawing already.");
+            return;
+        }
         let r = self.doc.commit(tx);
-        st.sheet = Some(sheet);
+        st.sheet = Some(first);
         st.chosen = true;
         st.picked.clear();
-        self.active_view = Some(sheet);
+        self.active_view = Some(first);
         self.report(r, tr("The reinforcement details are on the drawing."));
     }
 }

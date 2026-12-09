@@ -26,10 +26,12 @@ pub enum Role {
     Vertical,
     Starters,
     Horizontal,
+    /// The L bars at a ring beam's corners and junctions.
+    Corner,
 }
 
 impl Role {
-    pub const ALL: [Role; 7] = [
+    pub const ALL: [Role; 8] = [
         Role::Bottom,
         Role::Top,
         Role::Distribution,
@@ -37,6 +39,7 @@ impl Role {
         Role::Vertical,
         Role::Starters,
         Role::Horizontal,
+        Role::Corner,
     ];
 
     /// The words of the sample drawing, before the element's own word
@@ -50,6 +53,7 @@ impl Role {
             Role::Vertical => "ZVISLÁ VÝSTUŽ",
             Role::Starters => "ČAKAČKY",
             Role::Horizontal => "VODOROVNÁ VÝSTUŽ",
+            Role::Corner => "ROHOVÁ VÝSTUŽ",
         }
     }
 
@@ -63,6 +67,7 @@ impl Role {
             Role::Vertical => "Vertical reinforcement",
             Role::Starters => "Starter bars",
             Role::Horizontal => "Horizontal reinforcement",
+            Role::Corner => "Corner bars",
         }
     }
 }
@@ -79,6 +84,18 @@ pub enum Shape {
     /// Bars running on through the element, written in running metres
     /// ("bm"), lapped `lap` mm where one stock bar meets the next.
     Run { metres: f64, lap: f64 },
+    /// An L bar: its two legs, outer sizes (a ring beam's corner bar,
+    /// lapped with the bars of both arms).
+    Angle { a: f64, b: f64 },
+}
+
+/// Stirrups closer at the ends (zhustenie strmeňov): from each end
+/// inward, `length` mm at `spacing` mm; zones one after another, the
+/// rest at the bar's own spacing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    pub length: f64,
+    pub spacing: f64,
 }
 
 /// One bar mark of an element.
@@ -93,6 +110,10 @@ pub struct Bar {
     /// Stirrups and the like: their spacing, mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f64>,
+    /// Stirrups: the closer zones at the ends (the spacing above is the
+    /// middle's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<Zone>,
 }
 
 /// An element's reinforcement typed by hand.
@@ -148,6 +169,7 @@ impl Bar {
                 hook,
             } => format!("W{}/{}x{}+{}", n(self.phi), n(width), n(height), n(hook)),
             Shape::Run { lap, .. } => format!("R{}+{}", n(self.phi), n(lap)),
+            Shape::Angle { a, b } => format!("L{}/{}x{}", n(self.phi), n(a), n(b)),
         }
     }
 
@@ -161,6 +183,7 @@ impl Bar {
                 hook,
             } => 2.0 * (width + height) + 2.0 * hook,
             Shape::Run { metres, .. } => metres * 1000.0,
+            Shape::Angle { a, b } => a + b,
         }
     }
 
@@ -188,7 +211,13 @@ impl Bar {
             _ => {
                 let mut s = format!("{phi}/{} ks={}", fmt_num(self.length()), self.count);
                 if let Some(sp) = self.spacing {
-                    s.push_str(&format!(" á {} mm", fmt_num(sp)));
+                    // the sample's "á 125, 150, 200 mm"
+                    let mut all: Vec<f64> = self.zones.iter().map(|z| z.spacing).collect();
+                    all.push(sp);
+                    all.sort_by(f64::total_cmp);
+                    all.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                    let t: Vec<String> = all.iter().map(|v| fmt_num(*v)).collect();
+                    s.push_str(&format!(" á {} mm", t.join(", ")));
                 }
                 s
             }
@@ -218,7 +247,7 @@ fn fmt_dec2(v: f64) -> String {
 /// length): its whole length, the cover to its stirrups, the designed
 /// bars and stirrups, and how far its top bars run on past each end
 /// (into a ring beam it merges with).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct BeamBars {
     pub length_m: f64,
     pub width: f64,
@@ -230,6 +259,9 @@ pub struct BeamBars {
     pub stirrups: (f64, f64, usize),
     pub hook: f64,
     pub top_extend: f64,
+    /// The stirrups' closer zones at the ends (the spacing above is the
+    /// middle's).
+    pub zones: Vec<Zone>,
 }
 
 /// The bar marks of a lintel or a beam: bottom and top bars straight
@@ -248,6 +280,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             shape: Shape::Straight { length: inner },
             count: b.bottom.0,
             spacing: None,
+            zones: vec![],
         });
     }
     if b.top.0 > 0 {
@@ -262,14 +295,16 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             shape: Shape::Straight { length },
             count: b.top.0,
             spacing: None,
+            zones: vec![],
         });
     }
     let (phi_w, s, legs) = b.stirrups;
     if phi_w > 0.0 && s > 0.0 {
+        let places = stirrup_places(len, b.cover, s, &b.zones);
         // outer sizes: the concrete less the cover to the stirrups
         let width = b.width - 2.0 * b.cover;
         let height = b.depth - 2.0 * b.cover;
-        let n = ((len - 2.0 * b.cover) / s + 1e-9).floor() as usize + 1;
+        let n = places.len();
         // two legs to a stirrup: four legs are the outer one and an inner
         // one a third as wide, the legs evenly across
         let sets = legs.div_ceil(2).max(1);
@@ -289,6 +324,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
                 },
                 count: n,
                 spacing: Some(s),
+                zones: b.zones.clone(),
             });
         }
     }
@@ -337,7 +373,63 @@ pub fn run_bars(role: Role, n: usize, phi: f64, length_m: f64, lap: f64, stock_m
         },
         count: n,
         spacing: None,
+        zones: vec![],
     }
+}
+
+/// Where the stirrups of an element `len` mm long sit, mm from its left
+/// end: the first and the last at the `cover`, each end's `zones` inward
+/// at their spacings, the middle at `spacing`. The middle's odd space
+/// goes in its middle (at least half a space; else the two middle
+/// spaces share it), so every space is at most its zone's spacing.
+pub fn stirrup_places(len: f64, cover: f64, spacing: f64, zones: &[Zone]) -> Vec<f64> {
+    if spacing <= 0.0 || len <= 2.0 * cover {
+        return vec![];
+    }
+    let half = len / 2.0;
+    let mut left = vec![cover];
+    for z in zones {
+        if z.spacing <= 0.0 {
+            continue;
+        }
+        let start = *left.last().unwrap_or(&cover);
+        let end = (start + z.length).min(half);
+        let mut x = start + z.spacing;
+        while x <= end + 1e-6 {
+            left.push(x);
+            x += z.spacing;
+        }
+    }
+    let a = *left.last().unwrap_or(&cover);
+    let b = len - a;
+    let mut middle = vec![];
+    if b - a > 1e-6 {
+        let g = b - a;
+        let m = (g / spacing + 1e-9).floor() as usize;
+        let rem = g - m as f64 * spacing;
+        // the spaces from a to b, the odd one in the middle
+        let mut spaces: Vec<f64> = vec![spacing; m];
+        if rem > 1e-6 {
+            if rem >= spacing / 2.0 - 1e-9 || m == 0 {
+                spaces.insert(m / 2, rem);
+            } else {
+                let two = (spacing + rem) / 2.0;
+                spaces[m / 2] = two;
+                spaces.insert(m / 2, two);
+            }
+        }
+        let mut x = a;
+        for sp in &spaces[..spaces.len().saturating_sub(1)] {
+            x += sp;
+            middle.push(x);
+        }
+    }
+    let mut out = left.clone();
+    out.extend(middle);
+    if b - a > 1e-6 {
+        out.extend(left.iter().rev().map(|x| len - x));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -367,6 +459,7 @@ mod tests {
             },
             count: 23,
             spacing: Some(150.0),
+            zones: vec![],
         };
         assert_eq!(b.length(), 1050.0);
         assert_eq!(b.text(), "ØR8/1050 ks=23 á 150 mm");
@@ -387,6 +480,7 @@ mod tests {
             stirrups: (8.0, 150.0, 2),
             hook: 80.0,
             top_extend: 0.0,
+            zones: vec![],
         });
         assert_eq!(bars[0].length(), 3650.0);
         assert_eq!(bars[0].text(), "ØR16/3650 ks=4");
@@ -394,7 +488,9 @@ mod tests {
         let st = &bars[2];
         // 190 × 260 outer, 1060 → 1100
         assert_eq!(st.length(), 1100.0);
-        assert_eq!(st.count, 25);
+        // 3650 between the covers: 23 × 150, the odd 200 as two middle
+        // spaces of 100, so 26 stirrups, the last at the cover too
+        assert_eq!(st.count, 26);
         // every length a multiple of 50 mm
         for b in &bars {
             assert!((b.length() / 50.0).fract().abs() < 1e-9, "{}", b.text());
@@ -413,6 +509,7 @@ mod tests {
             stirrups: (6.0, 150.0, 4),
             hook: 70.0,
             top_extend: 0.0,
+            zones: vec![],
         });
         let st: Vec<_> = bars.iter().filter(|b| b.role == Role::Stirrups).collect();
         assert_eq!(st.len(), 2);
@@ -434,9 +531,64 @@ mod tests {
             stirrups: (8.0, 150.0, 2),
             hook: 80.0,
             top_extend: 580.0,
+            zones: vec![],
         });
         // 3650 + 2 × 580 = 4810 → 4850
         assert_eq!(bars[1].length(), 4850.0);
+    }
+
+    #[test]
+    fn stirrups_are_closer_in_the_end_zones() {
+        // 2000 long, cover 25: 4 × 125 from each end, the middle á 200
+        let z = [Zone {
+            length: 500.0,
+            spacing: 125.0,
+        }];
+        let p = stirrup_places(2000.0, 25.0, 200.0, &z);
+        assert_eq!(p.first(), Some(&25.0));
+        assert_eq!(p.last(), Some(&1975.0));
+        assert_eq!(&p[..5], &[25.0, 150.0, 275.0, 400.0, 525.0]);
+        for w in p.windows(2) {
+            let gap = w[1] - w[0];
+            let max = if w[0] < 525.0 - 1e-6 || w[1] > 1475.0 + 1e-6 {
+                125.0
+            } else {
+                200.0
+            };
+            assert!(gap <= max + 1e-6 && gap > 0.0, "{gap} at {}", w[0]);
+        }
+        // symmetric
+        for (a, b) in p.iter().zip(p.iter().rev()) {
+            assert!((a + b - 2000.0).abs() < 1e-6);
+        }
+        let b = Bar {
+            role: Role::Stirrups,
+            phi: 8.0,
+            shape: Shape::Stirrup {
+                width: 190.0,
+                height: 260.0,
+                hook: 75.0,
+            },
+            count: p.len(),
+            spacing: Some(200.0),
+            zones: z.to_vec(),
+        };
+        assert_eq!(b.text(), format!("ØR8/1050 ks={} á 125, 200 mm", p.len()));
+    }
+
+    #[test]
+    fn an_angle_is_its_two_legs() {
+        let b = Bar {
+            role: Role::Corner,
+            phi: 8.0,
+            shape: Shape::Angle { a: 600.0, b: 600.0 },
+            count: 4,
+            spacing: None,
+            zones: vec![],
+        };
+        assert_eq!(b.length(), 1200.0);
+        assert_eq!(b.text(), "ØR8/1200 ks=4");
+        assert_eq!(b.key(), "L8/600x600");
     }
 
     #[test]
@@ -458,6 +610,7 @@ mod tests {
                 shape: Shape::Straight { length: 4900.0 },
                 count: 2,
                 spacing: None,
+                zones: vec![],
             }],
         };
         let s = serde_json::to_string(&r).unwrap();
@@ -473,6 +626,7 @@ mod tests {
             shape: Shape::Straight { length },
             count: 2,
             spacing: None,
+            zones: vec![],
         };
         assert_eq!(
             b(Role::Top, 4900.0).key(),
@@ -489,6 +643,7 @@ mod tests {
             },
             count: 23,
             spacing: Some(150.0),
+            zones: vec![],
         };
         assert_eq!(w.key(), "W8/190x260+80");
     }

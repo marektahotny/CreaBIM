@@ -299,15 +299,21 @@ pub fn top_right_spot(model: &Model, sheet: ElementId, view: ElementId) -> Optio
 /// A spot on the sheet where `view` fits without covering the views
 /// already there or the title block; the middle of the sheet if none does.
 pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
-    let Some(s) = sheet_of(model, sheet) else {
-        return DVec2::ZERO;
-    };
+    free_spot_in(model, sheet, view).unwrap_or_else(|| {
+        sheet_of(model, sheet).map_or(DVec2::ZERO, |s| DVec2::new(s.width, s.height) / 2.0)
+    })
+}
+
+/// A spot on the sheet where `view` fits without covering the views
+/// already there or the title block; none when the sheet is full.
+pub fn free_spot_in(model: &Model, sheet: ElementId, view: ElementId) -> Option<DVec2> {
+    let s = sheet_of(model, sheet)?;
     let middle = DVec2::new(s.width, s.height) / 2.0;
     let (Some(v), Some((lo, hi))) = (
         view_of(model, view),
         crate::turn::paper_drawing(model, view).and_then(|d| d.bounds()),
     ) else {
-        return middle;
+        return Some(middle);
     };
     let k = 1000.0 / v.paper_scale();
     // half size on paper, with room for the title below
@@ -325,13 +331,13 @@ pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
                 .iter()
                 .all(|(p, q)| b.x < p.x || a.x > q.x || b.y < p.y || a.y > q.y)
             {
-                return c;
+                return Some(c);
             }
             x += 10.0;
         }
         y -= 10.0;
     }
-    middle
+    None
 }
 
 /// The template a sheet's title block comes from, if it has one that

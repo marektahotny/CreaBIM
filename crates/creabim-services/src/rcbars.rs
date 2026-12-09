@@ -105,9 +105,10 @@ pub fn lintel_bars(
         cover: c.cnom,
         bottom: c.bottom,
         top: c.top,
-        stirrups: c.stirrups,
+        stirrups: (c.stirrups.0, c.stirrup_mid, c.stirrups.2),
         hook: r.hook(c.stirrups.0),
         top_extend,
+        zones: c.zones.clone(),
     })
 }
 
@@ -137,6 +138,7 @@ pub fn ring_bars(n: &Norm, r: &RebarNorm, ring: &RingCheck, s: &Settings) -> Vec
         stirrups: (phi_w, spacing, 2),
         hook: r.hook(phi_w),
         top_extend: 0.0,
+        zones: vec![],
     });
     out.append(&mut st);
     out
@@ -245,6 +247,14 @@ pub fn element_bars(
             )
         }));
     }
+    let ring_beams: Vec<(ElementId, &creabim_core::members::Beam)> = checks
+        .rings
+        .iter()
+        .filter_map(|c| match model.get(c.id).map(|e| &e.kind) {
+            Some(ElementKind::Beam(b)) => Some((c.id, b)),
+            _ => None,
+        })
+        .collect();
     for ring in &checks.rings {
         let Some(e) = model.get(ring.id) else {
             continue;
@@ -252,7 +262,21 @@ pub fn element_bars(
         let ElementKind::Beam(b) = &e.kind else {
             continue;
         };
-        let designed = ring_bars(n, &r, ring, s);
+        let mut designed = ring_bars(n, &r, ring, s);
+        // its corners and junctions: L bars lapped with both arms' bars
+        let corners = ring_corners(&ring_beams, ring.id);
+        if corners > 0 {
+            let (count, phi) = ring.bars;
+            let leg = rebar::ceil50(r.lap(n, phi, ring.h * 1000.0 <= GOOD_BOND_H));
+            designed.push(Bar {
+                role: Role::Corner,
+                phi,
+                shape: Shape::Angle { a: leg, b: leg },
+                count: corners * count,
+                spacing: None,
+                zones: vec![],
+            });
+        }
         let good = ring.h * 1000.0 <= GOOD_BOND_H;
         let mut phis: Vec<f64> = designed
             .iter()
@@ -278,6 +302,43 @@ pub fn element_bars(
         out.push(one);
     }
     Ok(out)
+}
+
+/// How many corners and junctions of the ring beams `rings` take the
+/// ring beam `id`'s L bars: each of its ends that meets another ring
+/// beam of its storey at an angle; a corner (two ends meeting) goes to
+/// the first of the two, a junction (an end on another's side) to the
+/// one ending there.
+pub fn ring_corners(rings: &[(ElementId, &creabim_core::members::Beam)], id: ElementId) -> usize {
+    let Some(me) = rings.iter().position(|r| r.0 == id) else {
+        return 0;
+    };
+    let b = rings[me].1;
+    let u = (b.end - b.start).normalize_or_zero();
+    let mut n = 0;
+    for p in [b.start, b.end] {
+        for (i, (_, o)) in rings.iter().enumerate() {
+            if i == me || o.level != b.level {
+                continue;
+            }
+            let v = (o.end - o.start).normalize_or_zero();
+            // at an angle, not running on straight
+            if u.perp_dot(v).abs() < 0.5 {
+                continue;
+            }
+            let tol = b.width.max(o.width);
+            let len = o.start.distance(o.end);
+            let t = (p - o.start).dot(v).clamp(0.0, len);
+            if (o.start + v * t).distance(p) > tol {
+                continue;
+            }
+            let at_end = p.distance(o.start).min(p.distance(o.end)) <= tol;
+            if !at_end || me < i {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 fn own_or(
@@ -324,6 +385,7 @@ pub fn shape_text(b: &Bar) -> String {
             hook,
         } => format!("strmeň {width:.0} × {height:.0} mm, háčiky {hook:.0} mm"),
         Shape::Run { .. } => format!("priebežný, z tyčí {STOCK_M:.0} m"),
+        Shape::Angle { a, b } => format!("L {a:.0} × {b:.0} mm"),
     }
 }
 
@@ -351,11 +413,38 @@ mod tests {
             shape: Shape::Straight { length: 3000.0 },
             count: 2,
             spacing: None,
+            zones: vec![],
         }];
         let s = shortfalls(&bars, 300.0, 0.0, Some((8.0, 150.0)));
         assert_eq!(s.len(), 2, "{s:?}");
         assert!(s[0].contains("157"));
         assert!(s[1].contains("strmene"));
+    }
+
+    #[test]
+    fn a_ring_round_a_house_has_four_corners_and_a_junction() {
+        use creabim_core::members::Beam;
+        use glam::DVec2;
+        let lv = ElementId::new();
+        let beam = |a: (f64, f64), b: (f64, f64)| {
+            let mut x = Beam::new(lv, DVec2::new(a.0, a.1), DVec2::new(b.0, b.1));
+            x.width = 0.25;
+            x
+        };
+        let beams = [
+            beam((0.0, 0.0), (10.0, 0.0)),
+            beam((10.0, 0.0), (10.0, 8.0)),
+            beam((10.0, 8.0), (0.0, 8.0)),
+            beam((0.0, 8.0), (0.0, 0.0)),
+            // an inner wall's ring beam from side to side
+            beam((5.0, 0.0), (5.0, 8.0)),
+        ];
+        let ids: Vec<ElementId> = beams.iter().map(|_| ElementId::new()).collect();
+        let rings: Vec<(ElementId, &Beam)> = ids.iter().copied().zip(beams.iter()).collect();
+        let all: Vec<usize> = ids.iter().map(|id| ring_corners(&rings, *id)).collect();
+        // 4 corners once each, the inner one's two junctions its own
+        assert_eq!(all[..4].iter().sum::<usize>(), 4, "{all:?}");
+        assert_eq!(all[4], 2);
     }
 
     #[test]
