@@ -24,6 +24,55 @@ fn level_text(z: f64) -> String {
     }
 }
 
+/// The insulation laid into each ring beam's and cast lintel's formwork
+/// (XPS, VELOX boards), by the beam it lines: part of the beam's shape
+/// (see [`creabim_core::wrap::in_formwork`]).
+fn formwork_pieces(model: &Model) -> std::collections::HashMap<ElementId, Vec<DVec2>> {
+    let mut out: std::collections::HashMap<ElementId, Vec<DVec2>> = Default::default();
+    for e in model.iter() {
+        let ElementKind::Beam(b) = &e.kind else {
+            continue;
+        };
+        let Some(p) = b.piece else { continue };
+        if creabim_core::wrap::in_formwork(model, e) {
+            out.entry(p.host).or_default().extend(b.outline());
+        }
+    }
+    out
+}
+
+/// Beam `b` (`id`) seen from above as one body with the insulation laid
+/// into its formwork: the outline round both, no line between the
+/// concrete and the boards (George 2026-12-09: "kreslíš vence aj preklady
+/// obrysom aj spolu so zateplením, berie sa to ako vložené do debnenia,
+/// takže je to súčasť venca").
+fn with_formwork(
+    id: ElementId,
+    b: &creabim_core::Beam,
+    pieces: &std::collections::HashMap<ElementId, Vec<DVec2>>,
+) -> Vec<DVec2> {
+    let pts = b.outline();
+    let Some(more) = pieces.get(&id) else {
+        return pts;
+    };
+    let d = (b.end - b.start).normalize_or_zero();
+    let n = d.perp();
+    if d == DVec2::ZERO {
+        return pts;
+    }
+    let o = b.start;
+    let (mut a0, mut a1, mut c0, mut c1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for q in pts.iter().chain(more) {
+        let (a, c) = ((*q - o).dot(d), (*q - o).dot(n));
+        a0 = a0.min(a);
+        a1 = a1.max(a);
+        c0 = c0.min(c);
+        c1 = c1.max(c);
+    }
+    let at = |a: f64, c: f64| o + d * a + n * c;
+    vec![at(a0, c0), at(a1, c0), at(a1, c1), at(a0, c1)]
+}
+
 fn outline(id: ElementId, pts: &[DVec2], out: &mut Vec<PlanItem>) {
     for k in 0..pts.len() {
         out.push(PlanItem::Line {
@@ -66,6 +115,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
         Some(ElementKind::Beam(b)) => Some(b),
         _ => None,
     };
+    let pieces = formwork_pieces(model);
     for p in structural::lintel_positions(model) {
         for ids in &p.groups {
             let beams: Vec<&creabim_core::Beam> = ids.iter().filter_map(beam).collect();
@@ -74,7 +124,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
                 continue;
             }
             for (id, b) in ids.iter().zip(&beams) {
-                outline(*id, &b.outline(), &mut out);
+                outline(*id, &with_formwork(*id, b, &pieces), &mut out);
             }
             let mid = beams
                 .iter()
@@ -130,7 +180,7 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
             // its position is written on the chain along its wall; the
             // beam drawn whole, seen from above on the core of its wall,
             // as the office's "výkres tvaru" draws it
-            let pts = b.outline();
+            let pts = with_formwork(*id, b, &pieces);
             for (k, a) in pts.iter().enumerate() {
                 out.push(PlanItem::Line {
                     id: *id,
@@ -983,6 +1033,66 @@ mod tests {
         assert!(scene.iter().filter(|i| bearing_part(&m, i)).all(|i| i
             .layer
             .is_none_or(|l| l.function == creabim_core::LayerFunction::Structure)));
+    }
+
+    #[test]
+    fn a_ring_beam_and_its_formwork_insulation_are_one_outline() {
+        // George 2026-12-09: the XPS laid into a ring beam's formwork is
+        // part of the beam, so the structural plan draws one outline
+        // round both, no line between the concrete and the insulation
+        let mut m = creabim_core::sample::sample_house();
+        sample(&mut m);
+        let ring = structural::ring_positions(&m)[0].beams[0];
+        let before = m.get(ring).unwrap().clone();
+        let ElementKind::Beam(b) = &before.kind else {
+            panic!()
+        };
+        let core = b.width;
+        let mut wrapped = b.clone();
+        let (w, mats) = creabim_core::wrap::new_wrap(&m, [0.05; 4]);
+        wrapped.wrap = Some(w);
+        let fitted = creabim_core::masonry::fitted_ring(&m, &wrapped).unwrap();
+        assert!(
+            (fitted.width - (core - 0.05)).abs() < 1e-9,
+            "{}",
+            fitted.width
+        );
+        let mut after = before.clone();
+        after.kind = ElementKind::Beam(fitted.clone());
+        let mut tx = Transaction::new("xps").replace(before, after);
+        for e in mats {
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut m).unwrap();
+        creabim_core::wrap::settle(&m).apply(&mut m).unwrap();
+        assert!(m.iter().any(
+            |e| creabim_core::wrap::piece_of(e).is_some_and(|p| p.host == ring)
+                && creabim_core::wrap::in_formwork(&m, e)
+        ));
+        let items = plan_marks(&m, fitted.level, 0.05);
+        let d = (fitted.end - fitted.start).normalize();
+        let n = d.perp();
+        let across: Vec<f64> = items
+            .iter()
+            .filter_map(|it| match it {
+                PlanItem::Line { id, a, b, .. } if *id == ring => Some([*a, *b]),
+                _ => None,
+            })
+            .flatten()
+            .map(|q| (q - fitted.start).dot(n))
+            .collect();
+        assert!(!across.is_empty());
+        let lo = across.iter().copied().fold(f64::MAX, f64::min);
+        let hi = across.iter().copied().fold(f64::MIN, f64::max);
+        // the whole core: concrete and insulation
+        assert!((hi - lo - core).abs() < 1e-9, "{lo} {hi}");
+        // no line on the concrete's outer face
+        assert!(
+            across
+                .iter()
+                .all(|c| (c - lo).abs() < 1e-9 || (c - hi).abs() < 1e-9),
+            "{across:?}"
+        );
     }
 
     #[test]
