@@ -15,6 +15,7 @@ use super::CreaBimApp;
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::Role;
 use creabim_core::ElementId;
+use creabim_services::jointcheck::{self as jc, BoltJoint, BoltResult, Holes};
 use creabim_services::steelframe::{
     self, Carry, Diagram, FootForce, Quantity, Settings, SteelFrame, Verdict, FORCES,
 };
@@ -36,16 +37,19 @@ pub struct SteelFrameState {
     /// Counts the calculations, so that a kept diagram knows its own.
     serial: u64,
     diagram_cache: Option<(u64, usize, Quantity, std::rc::Rc<Diagram>)>,
+    /// The typed bolted joint's check, for its input and tables.
+    bolt_cache: Option<(BoltJoint, usize, BoltResult)>,
     /// The calculation for the model's revision, both settings and the
     /// tables.
     cache: Option<(u64, Settings, String, usize, SteelFrame)>,
 }
 
-const PAGES: [&str; 6] = [
+const PAGES: [&str; 7] = [
     "Static scheme",
     "Loads",
     "Internal forces",
     "Member check",
+    "Joints",
     "Forces on the foundations",
     "Sources and missing values",
 ];
@@ -176,10 +180,16 @@ impl CreaBimApp {
         let ss = self.roof_statics_settings();
         let sk = serde_json::to_string(&ss).unwrap_or_default();
         let rev = self.doc.model().revision();
-        let fresh = matches!(&st.cache, Some((r, s, k2, k, _)) if *r == rev && *s == st.s && *k2 == sk && *k == tk);
+        // the typed bolted joint is checked on its own: it does not
+        // recompute the frame
+        let key = Settings {
+            bolt: Default::default(),
+            ..st.s.clone()
+        };
+        let fresh = matches!(&st.cache, Some((r, s, k2, k, _)) if *r == rev && *s == key && *k2 == sk && *k == tk);
         if !fresh {
             let r = steelframe::calc(self.doc.model(), &ss, &st.s, &tables);
-            st.cache = Some((rev, st.s.clone(), sk, tk, r));
+            st.cache = Some((rev, key, sk, tk, r));
             st.serial += 1;
         }
         let Some((_, _, _, _, r)) = st.cache.clone() else {
@@ -233,7 +243,8 @@ impl CreaBimApp {
                     1 => loads_page(ui, &r),
                     2 => forces_page(ui, &r, &mut pick),
                     3 => check_page(ui, &mut st.s, &r, &mut pick),
-                    4 => feet_page(ui, &r, &mut pick),
+                    4 => joints_page(ui, &mut st, &r, &tables, &mut pick),
+                    5 => feet_page(ui, &r, &mut pick),
                     _ => sources_page(ui, &r),
                 });
             });
@@ -993,6 +1004,387 @@ fn check_page(
     ui.weak(t("STN EN 1993-1-1:2024 with its recommended values (no NA yet), loads by STN EN 1990/1991 with NA. Section: 8.2 at every point; buckling: 8.3.1 and 8.3.3, Lcr between columns (β = 1). Lightest that passes: the lightest section of the same kind in the catalogue with the same forces – after changing it compute again (self-weight, stiffness, αcr) and check the joints and anchors."));
 }
 
+fn pct(v: f64) -> String {
+    if v.is_finite() {
+        format!("{}", (v * 100.0).round())
+    } else {
+        "—".into()
+    }
+}
+
+/// The joints by STN EN 1993-1-8: the welds at the members' ends, the
+/// friction under the base plates, a bolted joint typed here.
+fn joints_page(
+    ui: &mut egui::Ui,
+    st: &mut SteelFrameState,
+    r: &SteelFrame,
+    tables: &[ParamTable],
+    pick: &mut Option<Vec<ElementId>>,
+) {
+    let t = crate::i18n::tr;
+    let err = ui.visuals().error_fg_color;
+    // the worst first, each part folds away (the tables do not scroll)
+    if let Some(w) = r.welds.iter().max_by(|a, b| a.util.total_cmp(&b.util)) {
+        let need = r.welds.iter().map(|w| w.a_need).fold(0.0, f64::max);
+        let col = if w.util > 1.0 {
+            err
+        } else {
+            ui.visuals().text_color()
+        };
+        ui.colored_label(
+            col,
+            format!(
+                "{}: {} % ({}); {} a = {} mm",
+                t("Welds, largest utilisation"),
+                pct(w.util),
+                r.bars[w.bar].mark,
+                t("least throat that passes everywhere"),
+                crate::i18n::num(need, 0)
+            ),
+        );
+    }
+    egui::CollapsingHeader::new(t("Fillet welds all round the members' ends"))
+        .id_salt("steel_frame.welds_head")
+        .default_open(true)
+        .show(ui, |ui| welds_part(ui, st, r, pick));
+    egui::CollapsingHeader::new(t("Friction under the base plates"))
+        .id_salt("steel_frame.base_head")
+        .default_open(true)
+        .show(ui, |ui| base_part(ui, r, pick));
+    egui::CollapsingHeader::new(t("Bolted joint"))
+        .id_salt("steel_frame.bolt_head")
+        .default_open(true)
+        .show(ui, |ui| bolt_part(ui, st, tables));
+}
+
+fn welds_part(
+    ui: &mut egui::Ui,
+    st: &mut SteelFrameState,
+    r: &SteelFrame,
+    pick: &mut Option<Vec<ElementId>>,
+) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    let warn = ui.visuals().warn_fg_color;
+    let err = ui.visuals().error_fg_color;
+    ui.horizontal(|ui| {
+        ui.label(t("Throat a"));
+        ui.add(
+            egui::DragValue::new(&mut st.s.weld_a)
+                .speed(0.1)
+                .range(1.0..=20.0)
+                .max_decimals(0)
+                .suffix(" mm"),
+        )
+        .on_hover_text(t(
+            "The effective throat of the fillet welds (STN EN 1993-1-8 4.5.2): at least 3 mm",
+        ));
+    });
+    if r.welds.is_empty() {
+        for w in r.waits.iter().filter(|w| w.contains("zvar")) {
+            ui.colored_label(warn, format!("• {w}"));
+        }
+    } else {
+        let cols = [
+            Col::text("Member"),
+            Col::text("End"),
+            Col::text("Joined to"),
+            Col::text("Cross-section"),
+            Col::num("fvw,d", "MPa"),
+            Col::num("Fw,Ed", "kN/m"),
+            Col::num("Fw,Rd", "kN/m"),
+            Col::num("Utilisation", "%"),
+            Col::text("Combination"),
+            Col::num("Least a", "mm"),
+            Col::num("a full strength", "mm"),
+            Col::text("Note"),
+        ];
+        let mut order: Vec<usize> = (0..r.welds.len()).collect();
+        order.sort_by(|&a, &b| r.welds[b].util.total_cmp(&r.welds[a].util));
+        sheet::show(
+            ui,
+            "steel_frame.welds",
+            &cols,
+            r.welds.len(),
+            |row, k| {
+                let w = &r.welds[order[k]];
+                let b = &r.bars[w.bar];
+                row.cell(|ui| {
+                    if ui
+                        .link(&b.mark)
+                        .on_hover_text(t("Select it in the model"))
+                        .clicked()
+                    {
+                        *pick = Some(vec![b.id]);
+                    }
+                });
+                row.text(t(if w.end == 0 { "start" } else { "end" }).to_string());
+                row.text(w.joint.clone());
+                row.text(b.section.name.clone());
+                row.text(crate::i18n::num(w.fvwd, 1));
+                row.text(crate::i18n::num(w.fw_ed, 1));
+                row.text(crate::i18n::num(w.fw_rd, 1));
+                row.cell(|ui| {
+                    let col = if w.util > 1.0 {
+                        err
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    ui.colored_label(col, pct(w.util));
+                });
+                row.text(format!("{}", w.combo + 1));
+                row.text(crate::i18n::num(w.a_need, 0));
+                row.text(crate::i18n::num(w.a_full, 1));
+                row.text(w.note.clone());
+            },
+            None,
+        );
+        ui.weak(t("STN EN 1993-1-8 4.5.3.3 (simplified method): the resultant force per unit length of the weld at the member's outline, from N, My, Mz, Vy, Vz and Mt at the member's end in every ULS combination, the straight sides only (corners left out); Fw,Rd = a·fu/(√3·βw·γM2) of the weaker part. Least a: the thinnest weld that passes; a full strength: as strong as the member's wall (7.3.1(4)). Recommended values of EN, SK NA not checked."));
+    }
+}
+
+fn base_part(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
+    use crate::sheet::{self, Col};
+    let t = crate::i18n::tr;
+    let warn = ui.visuals().warn_fg_color;
+    if r.base.is_empty() {
+        for w in r.waits.iter().filter(|w| w.contains("trenie")) {
+            ui.colored_label(warn, format!("• {w}"));
+        }
+    } else {
+        let cols = [
+            Col::text("Support"),
+            Col::num("Cf,d", ""),
+            Col::num("N, tension +", "kN"),
+            Col::num("V", "kN"),
+            Col::num("Ff,Rd", "kN"),
+            Col::num("V/Ff,Rd", "%"),
+            Col::text("Combination"),
+            Col::text("Result"),
+        ];
+        sheet::show(
+            ui,
+            "steel_frame.base",
+            &cols,
+            r.base.len(),
+            |row, k| {
+                let b = &r.base[k];
+                let sp = &r.supports[b.support];
+                row.cell(|ui| {
+                    if ui
+                        .link(format!("{} {}", sp.name, r.bars[sp.bar].mark))
+                        .on_hover_text(t("Select it in the model"))
+                        .clicked()
+                    {
+                        *pick = Some(vec![r.bars[sp.bar].id]);
+                    }
+                });
+                row.text(crate::i18n::num(b.cf, 2));
+                row.text(f2(b.n));
+                row.text(f2(b.v));
+                row.text(f2(b.ff));
+                row.text(pct(b.util));
+                row.text(format!("{}", b.combo + 1));
+                row.text(
+                    t(if b.util <= 1.0 {
+                        "friction is enough"
+                    } else {
+                        "the anchors carry the shear"
+                    })
+                    .to_string(),
+                );
+            },
+            None,
+        );
+        ui.weak(t("STN EN 1993-1-8 6.2.2(6): Ff,Rd = Cf,d·Nc,Ed, none when the column pulls. Where friction is not enough the anchors (STN EN 1992-4, Hilti PROFIS) or a shear key carry the shear."));
+    }
+}
+
+fn bolt_part(ui: &mut egui::Ui, st: &mut SteelFrameState, tables: &[ParamTable]) {
+    let t = crate::i18n::tr;
+    let warn = ui.visuals().warn_fg_color;
+    let err = ui.visuals().error_fg_color;
+    ui.weak(t("A plate with a grid of bolts, rows along the force; the joint's shear and tension shared evenly (3.12(3)). Type the joint from the drawing or the detail."));
+    bolt_form(ui, &mut st.s.bolt, tables);
+    let tk = tables_key(tables);
+    let fresh = matches!(&st.bolt_cache, Some((j, k, _)) if *j == st.s.bolt && *k == tk);
+    if !fresh {
+        st.bolt_cache = Some((st.s.bolt.clone(), tk, jc::bolts(&st.s.bolt, tables)));
+    }
+    let Some((_, _, res)) = &st.bolt_cache else {
+        return;
+    };
+    egui::Grid::new("steel_frame.bolts")
+        .striped(true)
+        .num_columns(4)
+        .show(ui, |ui| {
+            ui.strong(t("Check"));
+            ui.strong(t("Action"));
+            ui.strong(t("Resistance"));
+            ui.strong(t("Utilisation"));
+            ui.end_row();
+            for l in &res.lines {
+                ui.label(&l.what);
+                ui.label(&l.ed);
+                ui.label(&l.rd);
+                let col = if l.ok { ui.visuals().text_color() } else { err };
+                let u = if l.util.is_finite() {
+                    format!("{} %", pct(l.util))
+                } else if l.ok {
+                    t("meets").to_string()
+                } else {
+                    t("does not meet").to_string()
+                };
+                ui.colored_label(col, u);
+                ui.end_row();
+            }
+        });
+    if !res.missing.is_empty() {
+        ui.colored_label(
+            warn,
+            format!(
+                "{} {}",
+                t("Missing in the norm tables (Fill in the norm values…):"),
+                res.missing.join(", ")
+            ),
+        );
+    }
+}
+
+/// The typed bolted joint's input.
+fn bolt_form(ui: &mut egui::Ui, j: &mut BoltJoint, tables: &[ParamTable]) {
+    use creabim_services::statics;
+    let t = crate::i18n::tr;
+    let combo = |ui: &mut egui::Ui, id: &str, v: &mut String, keys: Vec<(String, String)>| {
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(v.clone())
+            .show_ui(ui, |ui| {
+                for (k, _) in keys {
+                    ui.selectable_value(v, k.clone(), k);
+                }
+            });
+    };
+    let mm = |ui: &mut egui::Ui, v: &mut f64| {
+        ui.add(
+            egui::DragValue::new(v)
+                .speed(0.5)
+                .range(0.0..=1000.0)
+                .max_decimals(1)
+                .suffix(" mm"),
+        );
+    };
+    egui::Grid::new("steel_frame.bolt_form")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(t("Bolt"));
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "bolt_size",
+                    &mut j.size,
+                    statics::keys(tables, jc::T_BOLT_SIZE),
+                );
+                combo(
+                    ui,
+                    "bolt_class",
+                    &mut j.class,
+                    statics::keys(tables, jc::T_BOLT),
+                );
+            });
+            ui.end_row();
+            ui.label(t("Plate (thinner part)"));
+            ui.horizontal(|ui| {
+                combo(
+                    ui,
+                    "bolt_grade",
+                    &mut j.grade,
+                    statics::keys(tables, jc::T_STRENGTH),
+                );
+                ui.label("t");
+                mm(ui, &mut j.t);
+            });
+            ui.end_row();
+            ui.label(t("Bolts along × across the force"));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut j.rows).range(1..=20));
+                ui.label("×");
+                ui.add(egui::DragValue::new(&mut j.cols).range(1..=20));
+            });
+            ui.end_row();
+            ui.label(t("Shear planes"));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut j.planes).range(1..=4));
+                ui.checkbox(&mut j.thread, t("thread in the shear plane"));
+            });
+            ui.end_row();
+            ui.label(t("Hole d0"));
+            ui.horizontal(|ui| {
+                mm(ui, &mut j.d0);
+                egui::ComboBox::from_id_salt("bolt_holes")
+                    .selected_text(t(holes_label(j.holes)))
+                    .show_ui(ui, |ui| {
+                        for h in [Holes::Normal, Holes::Oversized, Holes::SlottedAcross] {
+                            ui.selectable_value(&mut j.holes, h, t(holes_label(h)));
+                        }
+                    });
+            });
+            ui.end_row();
+            ui.label("e1, e2");
+            ui.horizontal(|ui| {
+                mm(ui, &mut j.e1);
+                mm(ui, &mut j.e2);
+            });
+            ui.end_row();
+            ui.label("p1, p2");
+            ui.horizontal(|ui| {
+                mm(ui, &mut j.p1);
+                mm(ui, &mut j.p2);
+            });
+            ui.end_row();
+            ui.label(t("Shear and tension of the joint"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut j.v_ed)
+                        .speed(0.1)
+                        .range(0.0..=10000.0)
+                        .max_decimals(2)
+                        .prefix("V ")
+                        .suffix(" kN"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut j.t_ed)
+                        .speed(0.1)
+                        .range(0.0..=10000.0)
+                        .max_decimals(2)
+                        .prefix("T ")
+                        .suffix(" kN"),
+                );
+            });
+            ui.end_row();
+            ui.label("");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut j.single_lap, t("single lap joint"))
+                    .on_hover_text(t(
+                        "3.6.1(10): with one row of bolts the bearing is limited to 1,5·fu·d·t/γM2",
+                    ));
+                ui.checkbox(&mut j.exposed, t("exposed to the weather"))
+                    .on_hover_text(t(
+                        "Tab. 3.3: the largest distances of steel exposed to the weather",
+                    ));
+            });
+            ui.end_row();
+        });
+}
+
+fn holes_label(h: Holes) -> &'static str {
+    match h {
+        Holes::Normal => "normal holes",
+        Holes::Oversized => "oversized holes",
+        Holes::SlottedAcross => "slotted across the force",
+    }
+}
+
 fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
     use crate::sheet::{self, Col};
     let t = crate::i18n::tr;
@@ -1086,7 +1478,7 @@ fn sources_page(ui: &mut egui::Ui, r: &SteelFrame) {
     ui.strong(t("What the calculation does not hold yet"));
     let warn = ui.visuals().warn_fg_color;
     for w in [
-        "I, U and L sections (tab. 7.4, lateral-torsional buckling with Mcr), joints (STN EN 1993-1-8), rod threads and turnbuckles are not checked yet.",
+        "I, U and L sections (tab. 7.4, lateral-torsional buckling with Mcr), the resistance of hollow section joints (STN EN 1993-1-8, 7.4–7.7), end plates and base plates in bending, rod threads and turnbuckles are not checked yet.",
         "The check of the anchors by STN EN 1992-4: the forces on the foundations are the input of Hilti PROFIS; the base plate, welds and footing are not checked.",
     ] {
         ui.colored_label(warn, format!("• {}", t(w)));
