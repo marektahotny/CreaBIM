@@ -1270,6 +1270,8 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             _ => None,
         })
         .unwrap_or(&v.kind);
+    // another plan drawn under this one, laid in last
+    let mut view_underlay: Option<Vec<PlanItem>> = None;
     let mut d = match kind {
         // seen from above, nothing is cut: no rooms, no underlay
         creabim_core::ViewKind::Plan { level, cut_height } if v.graphics.range.from_above => {
@@ -1315,36 +1317,28 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             }
             // another level traced underneath, under the linework but
             // (over the fills, so a footing's or a slab's doesn't hide it)
-            let under = match (
+            match (
                 v.underlay.level(model, *level),
                 v.underlay.view(model, view),
             ) {
-                (Some(under), _) => Some(crate::plan::underlay_items(model, under, *cut_height)),
-                // another plan as it is drawn: the site plan under a floor
-                // (one deep: an underlay's own underlay isn't drawn)
+                (Some(under), _) => {
+                    let items = crate::plan::underlay_items(model, under, *cut_height);
+                    splice_underlay(&mut d.items, items);
+                }
+                // another plan as it is drawn, whole: the site plan under
+                // a floor, another profession's plan under this one
+                // (George 2026-12-08). Drawn from the whole model and
+                // laid in at the end, so this view's own filters (a
+                // trade's plan leaving out the other trades' pipes, a
+                // floor plan the terrain) don't take it apart (one deep:
+                // an underlay's own underlay isn't drawn)
                 (None, Some(other)) if !UNDERLAID.with(|u| u.get()) => {
                     UNDERLAID.with(|u| u.set(true));
-                    let d = view_drawing(model, other);
+                    let o = view_drawing(full, other);
                     UNDERLAID.with(|u| u.set(false));
-                    d.map(|d| crate::plan::as_underlay(model, d.items))
+                    view_underlay = o.map(|o| crate::plan::as_underlay(full, o.items));
                 }
-                _ => None,
-            };
-            if let Some(items) = under {
-                let at = d
-                    .items
-                    .iter()
-                    .rposition(|it| {
-                        matches!(
-                            it,
-                            PlanItem::Fill { .. }
-                                | PlanItem::Tint { .. }
-                                | PlanItem::Shade { .. }
-                                | PlanItem::Room { .. }
-                        )
-                    })
-                    .map_or(0, |i| i + 1);
-                d.items.splice(at..at, items);
+                _ => {}
             }
             d
         }
@@ -2352,7 +2346,28 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             }
         }
     }
+    if let Some(items) = view_underlay {
+        splice_underlay(&mut d.items, items);
+    }
     Some(d)
+}
+
+/// Lay an underlay's lines into a plan's: under its linework but over
+/// its fills, so a footing's or a slab's doesn't hide them.
+fn splice_underlay(items: &mut Vec<PlanItem>, under: Vec<PlanItem>) {
+    let at = items
+        .iter()
+        .rposition(|it| {
+            matches!(
+                it,
+                PlanItem::Fill { .. }
+                    | PlanItem::Tint { .. }
+                    | PlanItem::Shade { .. }
+                    | PlanItem::Room { .. }
+            )
+        })
+        .map_or(0, |i| i + 1);
+    items.splice(at..at, under);
 }
 
 /// Is a view of this kind one looking at the building from outside, an

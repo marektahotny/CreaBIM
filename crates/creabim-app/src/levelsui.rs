@@ -149,54 +149,124 @@ impl CreaBimApp {
         };
         let current = self.view(view).map(|v| v.underlay).unwrap_or_default();
         let mut items = vec![];
-        for (i, (u, label)) in self.underlay_choices(level).into_iter().enumerate() {
-            if i == 3 {
+        for (header, choices) in self.underlay_groups(view, level) {
+            if !header.is_empty() {
                 items.push(Item::Separator);
-                items.push(Item::Header("A level".into()));
+                items.push(Item::Header(header));
             }
-            let id = match u {
-                Underlay::None => "underlay:none".to_string(),
-                Underlay::Below => "underlay:below".to_string(),
-                Underlay::Above => "underlay:above".to_string(),
-                Underlay::Level(l) | Underlay::View(l) => format!("underlay:{}", l.0),
-            };
-            items.push(Item::new(id, label).checked(u == current));
+            for (u, label) in choices {
+                let id = match u {
+                    Underlay::None => "underlay:none".to_string(),
+                    Underlay::Below => "underlay:below".to_string(),
+                    Underlay::Above => "underlay:above".to_string(),
+                    Underlay::Level(l) | Underlay::View(l) => format!("underlay:{}", l.0),
+                };
+                items.push(Item::new(id, label).checked(u == current));
+            }
         }
         items
     }
 
-    /// What a plan of `level` can show under it, with how each reads.
-    pub(super) fn underlay_choices(&self, level: ElementId) -> Vec<(Underlay, String)> {
+    /// What plan `view` of `level` can show under it, with how each reads.
+    pub(super) fn underlay_choices(
+        &self,
+        view: ElementId,
+        level: ElementId,
+    ) -> Vec<(Underlay, String)> {
+        self.underlay_groups(view, level)
+            .into_iter()
+            .flat_map(|(_, c)| c)
+            .collect()
+    }
+
+    /// The same in groups, each under its header (none for the first):
+    /// the levels, the site and roof plans, then every floor plan of the
+    /// project by profession, ASR, the trades, STA, PBS... (George
+    /// 2026-12-08: any drawing can show any floor plan, also another
+    /// profession's, under it).
+    pub(super) fn underlay_groups(
+        &self,
+        view: ElementId,
+        level: ElementId,
+    ) -> Vec<(String, Vec<(Underlay, String)>)> {
+        use creabim_core::viewmodes::Purpose;
         let model = self.doc.model();
         let name = |u: Underlay| {
             u.level(model, level)
                 .and_then(|l| model.get(l))
                 .map_or("none here".to_string(), |e| e.name.clone())
         };
-        let mut out = vec![
-            (Underlay::None, "None".to_string()),
-            (
-                Underlay::Below,
-                format!("Level below ({})", name(Underlay::Below)),
-            ),
-            (
-                Underlay::Above,
-                format!("Level above ({})", name(Underlay::Above)),
-            ),
-        ];
-        for (id, n, _) in levels::sorted(model).into_iter().rev() {
-            if id != level {
-                out.push((Underlay::Level(id), n));
-            }
+        let mut out = vec![(
+            String::new(),
+            vec![
+                (Underlay::None, "None".to_string()),
+                (
+                    Underlay::Below,
+                    format!("Level below ({})", name(Underlay::Below)),
+                ),
+                (
+                    Underlay::Above,
+                    format!("Level above ({})", name(Underlay::Above)),
+                ),
+            ],
+        )];
+        let levels: Vec<(Underlay, String)> = levels::sorted(model)
+            .into_iter()
+            .rev()
+            .filter(|(id, _, _)| *id != level)
+            .map(|(id, n, _)| (Underlay::Level(id), n))
+            .collect();
+        if !levels.is_empty() {
+            out.push(("A level".to_string(), levels));
         }
         // the plans seen from above (the site plan with its cadastre and
         // terrain, the roof plan), as they are drawn
+        let mut from_above = vec![];
+        // every other floor plan as it is drawn, by what it is drawn for
+        // (its level's elevation, the underlay, its name)
+        type Plan = (f64, Underlay, String);
+        let mut by_purpose: Vec<(Purpose, Vec<Plan>)> =
+            Purpose::all().into_iter().map(|p| (p, vec![])).collect();
         for e in model.iter() {
-            if let ElementKind::View(v) = &e.kind {
-                if matches!(v.kind, ViewKind::Plan { .. }) && v.graphics.range.from_above {
-                    out.push((Underlay::View(e.id), e.name.clone()));
+            let ElementKind::View(v) = &e.kind else {
+                continue;
+            };
+            let ViewKind::Plan { level: of, .. } = v.kind else {
+                continue;
+            };
+            if v.graphics.range.from_above {
+                if e.id != view {
+                    from_above.push((Underlay::View(e.id), e.name.clone()));
                 }
+                continue;
             }
+            // a callout's detail is a part of a plan, not one to trace
+            if e.id == view || v.callout.is_some() {
+                continue;
+            }
+            let at = model.level(of).map_or(f64::NEG_INFINITY, |l| l.elevation);
+            let p = Purpose::of(v);
+            if let Some((_, list)) = by_purpose.iter_mut().find(|(q, _)| *q == p) {
+                list.push((at, Underlay::View(e.id), e.name.clone()));
+            }
+        }
+        if !from_above.is_empty() {
+            out.push(("Site plan and roof plan".to_string(), from_above));
+        }
+        for (p, mut list) in by_purpose {
+            if list.is_empty() {
+                continue;
+            }
+            // highest first, as the levels
+            list.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+            out.push((
+                format!(
+                    "{} · {}",
+                    crate::i18n::tr("Floor plans"),
+                    crate::i18n::tr(p.label())
+                ),
+                list.into_iter().map(|(_, u, n)| (u, n)).collect(),
+            ));
         }
         out
     }
