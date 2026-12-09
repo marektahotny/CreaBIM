@@ -244,6 +244,7 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
     items.extend(air_edges(&seen_cut));
 
     crate::plan::clean_up_pieces_in(model, &mut items, layers, true);
+    crate::plan::drop_own_covered(model, &mut items);
     if reveal {
         crate::plan::reveal_covered(model, &mut items);
     }
@@ -756,6 +757,10 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
         let mut items = Vec::new();
         let mut seen: Vec<(ElementId, DVec3, DVec3)> = Vec::new();
         let seen_through = through.is_some_and(|r| r.contains(&s.id));
+        // a roof truss's members butt one another flush: each keeps its
+        // outline, a chord's edge running on past the webs on it (George
+        // 2026-12-09, Rez G)
+        let joints = model.get(s.id).is_some_and(creabim_core::truss::is_truss);
         let revealed = seen_through || reveal.is_some_and(|r| r.contains(&s.id));
         // wholly behind what is drawn in front of it: no edge can show
         if !wire && !revealed {
@@ -800,7 +805,9 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                 continue;
             }
             let across = (b - a).truncate().perp().normalize_or_zero();
-            for (p, q) in zbuf.runs(a, b, |p| zbuf.visible(p) && !zbuf.seam(p, across)) {
+            for (p, q) in zbuf.runs(a, b, |p| {
+                zbuf.visible(p) && (joints || !zbuf.seam(p, across))
+            }) {
                 seen.push((s.id, p, q));
             }
             if revealed {
@@ -3075,7 +3082,95 @@ pub(crate) fn cut_loops(item: &SceneItem, frame: &SectionFrame) -> Vec<Vec<DVec2
             segs.push((hits[0], hits[1]));
         }
     }
-    chain(segs)
+    chain(cancel_doubled(segs))
+}
+
+/// A cut's segments less the stretches two faces of the mesh cover
+/// together: a solid built of pieces left standing against each other
+/// (the gravel under a floor, its pieces meeting under the slabs' joints)
+/// has walls inside it, two faces back to back, and their cut drew as
+/// an outline across the fill (George 2026-12-09, Rez G). Along each
+/// line, what an even number of segments covers is inside the solid;
+/// what an odd number covers stays.
+fn cancel_doubled(segs: Vec<(DVec2, DVec2)>) -> Vec<(DVec2, DVec2)> {
+    // meshes are stored in f32: two faces back to back cut a few tenths
+    // of a micrometre apart
+    const ON: f64 = 2e-5;
+    // the segments by the line they lie on: its direction (pointing
+    // right, or up) and its distance from the origin
+    let dirs: Vec<DVec2> = segs
+        .iter()
+        .map(|(a, b)| {
+            let d = (*b - *a).normalize_or_zero();
+            if d.x < -1e-9 || (d.x.abs() <= 1e-9 && d.y < 0.0) {
+                -d
+            } else {
+                d
+            }
+        })
+        .collect();
+    let mut order: Vec<(f64, f64, usize)> = segs
+        .iter()
+        .enumerate()
+        // (+ 0.0: a -0.0 would sort apart from 0.0)
+        .map(|(i, (a, _))| (dirs[i].y.atan2(dirs[i].x) + 0.0, a.perp_dot(dirs[i]), i))
+        .collect();
+    order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
+    let mut lines: Vec<Vec<usize>> = vec![];
+    let mut last: Option<(f64, f64)> = None;
+    for (angle, off, i) in order {
+        match (last, lines.last_mut()) {
+            (Some((la, lo)), Some(g)) if (angle - la).abs() < 1e-6 && (off - lo).abs() < ON => {
+                g.push(i)
+            }
+            _ => lines.push(vec![i]),
+        }
+        last = Some((angle, off));
+    }
+    if lines.iter().all(|g| g.len() < 2) {
+        return segs;
+    }
+    let mut drop = vec![false; segs.len()];
+    let mut add = vec![];
+    for group in lines.iter().filter(|g| g.len() > 1) {
+        let d = dirs[group[0]];
+        let o = segs[group[0]].0;
+        let span = |i: usize| {
+            let (a, b) = segs[i];
+            let (ta, tb) = ((a - o).dot(d), (b - o).dot(d));
+            (ta.min(tb), ta.max(tb))
+        };
+        let spans: Vec<(f64, f64)> = group.iter().map(|&i| span(i)).collect();
+        // nothing on this line overlapping: it stays as it is
+        let overlap = spans.iter().enumerate().any(|(k, s)| {
+            spans
+                .iter()
+                .skip(k + 1)
+                .any(|t| s.0 < t.1 - ON && t.0 < s.1 - ON)
+        });
+        if !overlap {
+            continue;
+        }
+        let mut ts: Vec<f64> = spans.iter().flat_map(|s| [s.0, s.1]).collect();
+        ts.sort_by(f64::total_cmp);
+        ts.dedup_by(|x, y| (*x - *y).abs() < ON);
+        for w in ts.windows(2) {
+            let mid = (w[0] + w[1]) / 2.0;
+            let n = spans.iter().filter(|s| s.0 < mid && mid < s.1).count();
+            if n % 2 == 1 {
+                add.push((o + d * w[0], o + d * w[1]));
+            }
+        }
+        for &i in group {
+            drop[i] = true;
+        }
+    }
+    segs.into_iter()
+        .enumerate()
+        .filter(|(i, _)| !drop[*i])
+        .map(|(_, s)| s)
+        .chain(add)
+        .collect()
 }
 
 /// The part of `poly` on the side of `x = at` that `side` (1 or -1)
@@ -4716,6 +4811,43 @@ mod tests {
             let d = l[(i + 1) % l.len()] - l[i];
             assert!(d.x.abs() < 1e-9 || d.y.abs() < 1e-9, "slanted {l:?}");
         }
+    }
+
+    #[test]
+    fn a_solid_of_two_pieces_back_to_back_cuts_as_one_outline() {
+        // gravel under two slabs: two blocks standing against each
+        // other, their meeting faces left inside the mesh (Rez G)
+        let p = |x: f64, y: f64| DVec2::new(x, y);
+        let mut mesh = crate::scene::slab_mesh(
+            &[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)],
+            -0.35,
+            0.25,
+        );
+        mesh.append(&crate::scene::slab_mesh(
+            &[p(1.0, 0.0), p(2.5, 0.0), p(2.5, 1.0), p(1.0, 1.0)],
+            -0.35,
+            0.25,
+        ));
+        let item = SceneItem {
+            id: ElementId::new(),
+            mesh,
+            color: [0.5; 3],
+            surface: crate::scene::PLAIN_SURFACE,
+            ghost: false,
+            layer: None,
+            finish: None,
+        };
+        let frame = SectionFrame::new(p(-1.0, 0.5), p(4.0, 0.5), 2.0);
+        let loops = cut_loops(&item, &frame);
+        assert_eq!(loops.len(), 1, "{loops:?}");
+        // one rectangle 2,5 × 0,25: no line across where the blocks meet
+        assert_eq!(loops[0].len(), 4, "{loops:?}");
+        let l = &loops[0];
+        let area: f64 = (0..l.len())
+            .map(|i| l[i].perp_dot(l[(i + 1) % l.len()]))
+            .sum::<f64>()
+            / 2.0;
+        assert!((area.abs() - 2.5 * 0.25).abs() < 1e-6, "{area}");
     }
 
     #[test]
