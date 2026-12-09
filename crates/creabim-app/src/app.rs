@@ -7894,6 +7894,57 @@ impl CreaBimApp {
 
     /// The drawing set of the documentation: the views still missing
     /// and a sheet for every drawing.
+    /// The professions of annex 24 of the decree 60/2025 to add, by its
+    /// three tables; those the project has drawings of ticked.
+    pub(super) fn profession_items(&self) -> Vec<crate::ui_model::Item> {
+        use crate::ui_model::Item;
+        let model = self.doc.model();
+        let tables = [
+            "Basic professions",
+            "Professions of the site",
+            "Specialised professions",
+        ];
+        tables
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let items = creabim_core::project::ANNEX24_PROFESSIONS
+                    .iter()
+                    .filter(|p| p.1 as usize == i && p.0 != "ASR")
+                    .map(|(code, _, name)| {
+                        Item::new(format!("prof.add:{code}"), format!("{code} – {name}"))
+                            .checked(creabim_geom::docset::has_profession(model, code))
+                    })
+                    .collect();
+                Item::sub(*title, items)
+            })
+            .collect()
+    }
+
+    /// Add the drawings of the annex 24 profession `code`: a plan of each
+    /// storey for it and their sheets (see `docset::profession_set`).
+    pub(super) fn add_profession(&mut self, code: &str) {
+        let Some((code, name)) = creabim_core::project::annex24(code) else {
+            return;
+        };
+        let Some((tx, made)) = creabim_geom::docset::profession_set(self.doc.model(), code) else {
+            self.status = format!(
+                "{code} – {name}: nothing to add: its drawings are there already, or the building has no walls yet."
+            );
+            return;
+        };
+        let r = self.doc.commit(tx);
+        // its plans tag their rooms as the architecture plans do
+        self.tag_trade_rooms();
+        self.report(
+            r,
+            format!(
+                "{code} – {name}: {} views and {} sheets made, listed under Drawings to print. Undo takes them back.",
+                made.views, made.sheets
+            ),
+        );
+    }
+
     pub(super) fn make_drawing_set(&mut self) {
         let Some((tx, made)) = creabim_geom::docset::drawing_set(self.doc.model()) else {
             self.status = if self

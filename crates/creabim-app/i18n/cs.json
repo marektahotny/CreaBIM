@@ -3557,7 +3557,7 @@
  "Linked: {} added, {} selected.": "Propojené: přidáno {}, vybráno {}.",
  "Lintel": "Překlad",
  "Lintel beam": "Překlad",
- "Lintel list": "Výpis překladů",
+ "Lintel list": "Specifikace překladů",
  "Lintels and wall rules…": "Překlady a pravidla stěn…",
  "Lintels put over {} openings ({}). Ctrl+Z undoes it.": "Překlady vloženy nad {} otvory ({}). Ctrl+Z vrátí zpět.",
  "Lintels: click a door or window in the plan. Esc or a right-click leaves.": "Překlady: klikněte na dveře nebo okno v půdorysu. Esc nebo pravé tlačítko ukončí.",
@@ -11388,5 +11388,15 @@
  "A rainwater stack, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (D1…)": "Dešťová stoupačka: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (D1…)",
  "A gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (P1…)": "Plynová stoupačka: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (P1…)",
  "A heating riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (S1…); the return in the bar's systems": "Stoupačka vytápění: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (S1…); zpátečka v systémech v liště",
- "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stoupačka medicinálních plynů: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (M1…); AIR, VAC, N2O a CO2 v systémech v liště"
+ "A medical gas riser, click where it stands, then type its bottom and top, from the storey's floor or from ±0,000; one piece a storey, marked where it goes through a ceiling (M1…); AIR, VAC, N2O and CO2 in the bar's systems": "Stoupačka medicinálních plynů: klikni, kde stojí, pak zadej její spodní a horní hranu od podlahy podlaží nebo od ±0,000; po jednom kuse na podlaží, se značkou, kde prochází stropem (M1…); AIR, VAC, N2O a CO2 v systémech v liště",
+ "The lintel positions P1, P2… as on the structural drawing: what lies over each opening, how many openings, length, underside and storey": "Pozice překladů P1, P2… jako na výkresu tvaru: co leží nad otvorem, počet otvorů, délka, spodní hrana a podlaží",
+ "The lintel products by storey for ordering: maker, length, section, pieces, mass and the openings they span": "Překlady podle výrobků a podlaží k objednání: výrobce, délka, průřez, kusy, hmotnost a nad kterými otvory leží",
+ "Add a profession: its plan of each storey and their sheets, numbered by annex 24 of the decree 60/2025 (S01_STA_001_N01, S01_BLZ_001_N01...)": "Přidat profesi: její půdorys každého podlaží a jejich výkresy, označené podle přílohy 24 vyhlášky 60/2025 Z. z. (S01_STA_001_N01, S01_BLZ_001_N01...)",
+ "Basic professions": "Profese – základní",
+ "Professions of the site": "Profese – areálové",
+ "Specialised professions": "Profese – specializované",
+ "nothing to add: its drawings are there already, or the building has no walls yet.": "není co přidat: její výkresy už jsou, nebo budova ještě nemá stěny.",
+ "{} views and {} sheets made, listed under Drawings to print. Undo takes them back.": "vytvořeno {} pohledů a {} výkresů, jsou v části Výkresy k tisku. Zpět je odebere.",
+ "D.8 Medical gases (MED)": "D S01 Medicinální plyny (MED)",
+ "Medical gases (MED)": "Medicinální plyny (MED)"
 }

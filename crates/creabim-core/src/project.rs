@@ -261,14 +261,99 @@ pub const PROFESSIONS: [(&str, &str); 11] = [
     ("ELI", "Elektroinštalácia"),
     ("VZT", "Vzduchotechnika"),
     ("PLY", "Plynoinštalácia"),
-    ("MPL", "Medicinálne plyny"),
+    ("MED", "Medicinálne plyny"),
     ("PBS", "Protipožiarna bezpečnosť stavby"),
     ("EHB", "Energetické hodnotenie budovy"),
     ("SIT", "Situácia a prípojky"),
 ];
 
+/// The professions of part D as the decree 60/2025 Z. z., annex 24
+/// lists them for a file's position 6 ("Členenie časti S01, S02, S03 atď.
+/// podľa profesií"), word for word: the code, its table (0 "Profesie –
+/// základné", 1 "Profesie – areálové", 2 "Profesie – špecializované")
+/// and the name. Medical gases are MED there (CreaBIM wrote MPL before
+/// 2026-12-09: [`profession_code`] reads that as MED).
+pub const ANNEX24_PROFESSIONS: [(&str, u8, &str); 50] = [
+    ("ASR", 0, "Architektonicko-stavebné riešenie"),
+    ("STA", 0, "Statika"),
+    ("ZTI", 0, "Zdravotechnická inštalácia"),
+    ("VYK", 0, "Vykurovanie"),
+    ("PLY", 0, "Plynoinštalácia"),
+    ("VZT", 0, "Vzduchotechnika a chladenie"),
+    ("MAR", 0, "Meranie a regulácia"),
+    ("ELI", 0, "Elektroinštalácia"),
+    ("BLZ", 0, "Bleskozvod a uzemnenie"),
+    (
+        "SLP",
+        0,
+        "Slaboprúdová inštalácia, Štruktúrované káblové rozvody",
+    ),
+    ("HSP", 0, "Hlasová signalizácia požiaru"),
+    ("EPS", 0, "Elektrická požiarna signalizácia"),
+    ("SHZ", 0, "Stabilné hasiace zariadenia"),
+    ("ODT", 0, "Zariadenie na odvod dymu a tepla"),
+    ("USV", 0, "Umelé osvetlenie"),
+    ("KRA", 0, "Krajinné, sadové a terénne úpravy"),
+    ("DOP", 0, "Dopravné riešenie"),
+    ("POD", 0, "Projekt organizácie dopravy"),
+    ("TDZ", 0, "Trvalé dopravné značenie"),
+    ("DDZ", 0, "Dočasné dopravné značenie"),
+    ("PNN", 1, "Elektrická prípojka nízkeho napätia"),
+    ("PVN", 1, "Elektrická prípojka vysokého napätia"),
+    ("VUO", 1, "Vonkajšie / verejné osvetlenie"),
+    ("ARS", 1, "Areálové / miestne rozvody silnoprúdu"),
+    (
+        "AEK",
+        1,
+        "Areálové / miestne rozvody elektronických komunikácií",
+    ),
+    ("REK", 1, "Rozvody elektronických komunikácií"),
+    ("VDS", 1, "Vedenia distribučnej sústavy"),
+    ("BK", 2, "Betónové konštrukcie"),
+    ("OK", 2, "Oceľové konštrukcie"),
+    ("SKV", 2, "Systém kontroly vstupu"),
+    ("EZS", 2, "Elektrická zabezpečovacia signalizácia"),
+    ("UTO", 2, "Uzatvorený televízny okruh (CCIR)"),
+    ("HSR", 2, "Hotelový systém riadenia"),
+    ("NKS", 2, "Nemocničný komunikačný systém"),
+    ("SKR", 2, "Systém riadenia procesov (SRTP, ASRTP, SKR)"),
+    ("CRS", 2, "Centrálne riadiace systémy budov (BMS)"),
+    ("ADR", 2, "Automatický systém dispečerského riadenia (ASDR)"),
+    ("ZDT", 2, "Zdravotnícka technológia"),
+    ("RTG", 2, "Projekt radiačnej ochrany"),
+    ("MED", 2, "Medicinálne plyny"),
+    ("TGZ", 2, "Výrobné technologické zariadenia"),
+    ("ETS", 2, "Elektrická stanica"),
+    ("PRS", 2, "Prevádzkový rozvod silnoprúdu"),
+    ("NZE", 2, "Náhradný zdroj (elektrickej energie)"),
+    ("FVZ", 2, "Fotovoltický zdroj (výkon meniča do 10 kW)"),
+    ("FVE", 2, "Fotovoltická elektráreň (výkon meniča nad 10 kW)"),
+    ("KGZ", 2, "Kogeneračný zdroj / KVET"),
+    ("BAT", 2, "Batériové úložisko"),
+    ("KTO", 2, "Katódová ochrana"),
+    ("INE", 2, "Iná profesia vyššie neuvedená"),
+];
+
+/// A profession's code as annex 24 writes it: the old "MPL" is "MED".
+pub fn profession_code(code: &str) -> &str {
+    match code.trim() {
+        "MPL" => "MED",
+        c => c,
+    }
+}
+
+/// The annex 24 profession `code` (or the old MPL): its code and name.
+pub fn annex24(code: &str) -> Option<(&'static str, &'static str)> {
+    let code = profession_code(code);
+    ANNEX24_PROFESSIONS
+        .iter()
+        .find(|p| p.0 == code)
+        .map(|p| (p.0, p.2))
+}
+
 /// "ASR – Architektonicko-stavebné riešenie", or the code as it is.
 pub fn profession_name(code: &str) -> String {
+    let code = profession_code(code);
     match PROFESSIONS.iter().find(|p| p.0 == code.trim()) {
         Some((c, n)) => format!("{c} – {n}"),
         None => code.trim().to_string(),

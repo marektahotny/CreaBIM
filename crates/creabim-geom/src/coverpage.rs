@@ -37,17 +37,37 @@ const LH: f64 = 148.5;
 /// "Zobrazenie priečinkov dokumentácie", George 2026-12-05); the marks
 /// here are those of a documentation with every part: a project numbers
 /// the parts it has one after another ([`marks`]).
-pub const PARTS: [(&str, &str, &str); 9] = [
-    ("C00_", "C", "Situačné výkresy"),
-    ("_ASR_", "D.1", "Architektonicko-stavebné riešenie"),
-    ("_STA_", "D.2", "Statika"),
-    ("_ZTI_", "D.3", "Zdravotechnická inštalácia"),
-    ("_VYK_", "D.4", "Vykurovanie"),
-    ("_PLY_", "D.5", "Plynoinštalácia"),
-    ("_VZT_", "D.6", "Vzduchotechnika a chladenie"),
-    ("_ELI_", "D.7", "Elektroinštalácia a bleskozvod"),
-    ("_MPL_", "D.8", "Medicinálne plyny"),
-];
+pub static PARTS: std::sync::LazyLock<Vec<(&'static str, &'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        let mut v: Vec<(&'static str, &'static str, &'static str)> = vec![
+            ("C00_", "C", "Situačné výkresy"),
+            ("_ASR_", "D.1", "Architektonicko-stavebné riešenie"),
+            ("_STA_", "D.2", "Statika"),
+            ("_ZTI_", "D.3", "Zdravotechnická inštalácia"),
+            ("_VYK_", "D.4", "Vykurovanie"),
+            ("_PLY_", "D.5", "Plynoinštalácia"),
+            ("_VZT_", "D.6", "Vzduchotechnika a chladenie"),
+            ("_ELI_", "D.7", "Elektroinštalácia a bleskozvod"),
+            // annex 24 writes medical gases MED (CreaBIM's MPL before)
+            ("_MED_", "D.8", "Medicinálne plyny"),
+        ];
+        // every other profession of annex 24 of the decree 60/2025, in
+        // its order, after the portal's (George 2026-12-09: "ako to je
+        // podľa stavebného zákona")
+        for (code, _, name) in creabim_core::project::ANNEX24_PROFESSIONS {
+            let key: &'static str = Box::leak(format!("_{code}_").into_boxed_str());
+            if !v.iter().any(|p| p.0 == key) {
+                v.push((key, "D.9", name));
+            }
+        }
+        v
+    });
+
+/// Is a sheet numbered `number` in the part `key` of [`PARTS`]? The old
+/// medical gases' "_MPL_" is "_MED_".
+pub fn number_in(number: &str, key: &str) -> bool {
+    number.starts_with(key) || number.contains(key) || (key == "_MED_" && number.contains("_MPL_"))
+}
 
 /// The marks of the parts D a documentation has (`present`, keys of
 /// [`PARTS`]): D.1, D.2… one after another in the portal's order, a part
@@ -77,8 +97,7 @@ pub fn parts_of(model: &creabim_core::Model) -> Vec<&'static str> {
         .filter(|key| {
             model.iter().any(|e| {
                 matches!(&e.kind, creabim_core::ElementKind::Sheet(s)
-                    if cover_of(s).is_none()
-                        && (s.number.starts_with(key) || s.number.contains(key)))
+                    if cover_of(s).is_none() && number_in(&s.number, key))
             })
         })
         .collect()

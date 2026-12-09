@@ -113,7 +113,14 @@ impl DisplayMode {
             .any(|o| o.target == Target::Category(Category::Walls) && o.halftone);
         if halftone {
             DisplayMode::Services
-        } else if ANNOTATION.iter().all(|c| view.hidden.hides_category(*c)) {
+        } else if ANNOTATION.iter().all(|c| view.hidden.hides_category(*c))
+            // a blind plan that writes its own dimensions, tags and notes:
+            // another profession's of annex 24 (BLZ, EPS…, George
+            // 2026-12-09), the building under it as in any blind plan
+            || (view.hidden.hides_category(Category::SectionMarks)
+                && view.hidden.hides_category(Category::Pipes)
+                && view.room_tags == Some(false))
+        {
             DisplayMode::Blind
         } else {
             DisplayMode::Architecture
@@ -150,7 +157,7 @@ impl DisplayMode {
             Some("VYK") => Trade::Heating,
             Some("VZT") => Trade::Ventilation,
             Some("ELI") => Trade::Electrical,
-            Some("MPL") => Trade::MedGas,
+            Some("MED" | "MPL") => Trade::MedGas,
             _ => return false,
         };
         view.trade = Some(t);
