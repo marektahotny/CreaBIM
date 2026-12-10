@@ -255,6 +255,7 @@ impl CreaBimApp {
         };
         let mut place_funnels = false;
         let mut lengthen: Option<(glam::DVec3, glam::DVec3, Option<ElementId>)> = None;
+        let mut stray: Option<ElementId> = None;
         super::shell::window(t(title))
             .id(egui::Id::new("net.calc"))
             .open(&mut open)
@@ -319,6 +320,7 @@ impl CreaBimApp {
                                 &mut place_valves,
                                 &mut place_funnels,
                                 &mut lengthen,
+                                &mut stray,
                             ),
                         }
                     }
@@ -619,6 +621,15 @@ impl CreaBimApp {
                         Err(e) => self.status = e.to_string(),
                     }
                 }
+            }
+            again = true;
+        }
+        if let Some(id) = stray {
+            // a short upright piece left standing free on a junction
+            let tx =
+                Transaction::new("Delete a left-over piece").remove_cascade(self.doc.model(), id);
+            if let Err(e) = self.doc.commit(tx) {
+                self.status = e.to_string();
             }
             again = true;
         }
@@ -1496,6 +1507,7 @@ fn drain_body(
     place: &mut bool,
     funnels: &mut bool,
     lengthen: &mut Option<(glam::DVec3, glam::DVec3, Option<ElementId>)>,
+    stray: &mut Option<ElementId>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1902,6 +1914,12 @@ fn drain_body(
                     t("their laying lengths need"),
                     num(need * 1000.0, 0)
                 ),
+                DrainCheck::Stray { len, .. } => format!(
+                    "{} {} mm {}",
+                    t("A short upright piece of pipe"),
+                    num(len * 1000.0, 0),
+                    t("stands free on a junction, left over from moving heights: drawn as a stack, and the junction taken for a four-way branch")
+                ),
                 // in one line below
                 DrainCheck::Unconnected { .. } => return,
             };
@@ -1928,6 +1946,11 @@ fn drain_body(
                     }
                 } else {
                     ui.label(t("no room to move the fitting on: change the drawing"));
+                }
+            }
+            if let DrainCheck::Stray { pipe, .. } = c {
+                if ui.button(t("Delete it")).clicked() {
+                    *stray = Some(*pipe);
                 }
             }
         });
