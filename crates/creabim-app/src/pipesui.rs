@@ -1911,6 +1911,24 @@ pub fn click(
                     pipe.end.z = at.z;
                 }
             }
+            // a drain never climbs where it joins (George 2026-12-10, a
+            // stub "akoby stupacka" on a tee): a vertical piece that would
+            // take the water up, the run arriving under the pipe it ends
+            // on (or, drawn against the flow, over it), is left out and
+            // the last pipe sloped straight to it
+            if let Some(at) = join {
+                let climbs = if draft.upstream {
+                    at.z < pipe.end.z - 0.001
+                } else {
+                    at.z > pipe.end.z + 0.001
+                };
+                if climbs
+                    && a.distance(b) > 0.01
+                    && creabim_services::fittings::is_drain(pipe.kind())
+                {
+                    pipe.end.z = at.z;
+                }
+            }
             // started or ended on the middle of a pipe: that pipe is
             // split there, so the branch meets it at a fitting
             tx = split_at(doc.model(), tx, level, pipe.start, &draft.system);
@@ -2966,6 +2984,53 @@ mod tool_tests {
             "{rise:?}"
         );
         assert!((rise.end - DVec3::new(2.03, 1.0, 2.5)).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_drain_branch_arriving_under_the_pipe_it_joins_slopes_to_it_never_climbs() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        // a foul collector at -0,6 falling 2 % along x
+        assert!(action(&mut state.members.pipe, "pipe", "K"));
+        state.members.pipe.height = -0.6;
+        click(&mut doc, level, DVec2::new(1.0, 1.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(6.0, 1.0), &mut state, &mut sel).unwrap();
+        state.cancel();
+        let main_z = |doc: &Document| {
+            doc.model()
+                .iter()
+                .find_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) if p.start.truncate() == DVec2::new(1.0, 1.0) => {
+                        Some(p.end.z)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // a branch from -0,6 three metres off arrives 6 cm lower, under it
+        state.members.pipe.height = -0.6;
+        click(&mut doc, level, DVec2::new(3.0, 4.0), &mut state, &mut sel).unwrap();
+        click(&mut doc, level, DVec2::new(3.0, 1.03), &mut state, &mut sel).unwrap();
+        assert!(state.pending.is_none(), "joined");
+        let k: Vec<Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "K" => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(!k.iter().any(|p| p.is_vertical()), "no piece up: {k:?}");
+        let branch = k
+            .iter()
+            .find(|p| p.start.truncate() == DVec2::new(3.0, 4.0))
+            .unwrap();
+        // the main split at x 3: its first part ends where the branch does
+        assert!((branch.end.z - main_z(&doc)).abs() < 1e-9, "{branch:?}");
+        assert!(branch.end.z < branch.start.z, "it still falls");
     }
 
     #[test]

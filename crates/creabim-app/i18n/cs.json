@@ -1,4 +1,7 @@
 {
+ "stands free on a junction, left over from moving heights: drawn as a stack, and the junction taken for a four-way branch": "stojí s volným koncem na odbočce, zůstal po posouvání výšek: kreslí se jako stoupačka a odbočka se bere jako čtyřcestná",
+ "A short upright piece of pipe": "Krátký svislý kus potrubí",
+ "Delete a left-over piece": "Odstranit zbylý kus potrubí",
  "Not connected to the drain (no pipe ends at the waste of its trap, the calculation leaves it out):": "Nenapojeno na kanalizaci (u odpadu jejich zápachové uzávěrky nekončí žádné potrubí, výpočet je nezapočítá):",
  "A dishwasher by the sink (within 1.5 m) drains by its hose into the appliance connector of the sink's trap HL 100 and is counted with the sink.": "Myčka nádobí u dřezu (do 1,5 m) se napojuje odpadní hadicí do přípojky pro myčku na zápachové uzávěrce dřezu HL 100 a počítá se spolu s dřezem.",
  "Traps": "Zápachové uzávěrky",

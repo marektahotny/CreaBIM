@@ -141,10 +141,10 @@ impl LiveEdit {
             .map(|n| creabim_services::recuperation::hug(doc.model(), &n).unwrap_or(n))
             .collect();
         // walls joined to a moved wall stretch to stay joined
-        let follow = if self.free {
-            vec![]
+        let (follow, dropped) = if self.free {
+            (vec![], vec![])
         } else {
-            creabim_core::joins::follow(doc.model(), &mut changed)
+            creabim_core::joins::follow_dropping(doc.model(), &mut changed)
         };
         let mut tx = Transaction::new(self.label.clone());
         for (o, n) in self.originals.iter().zip(changed) {
@@ -154,6 +154,10 @@ impl LiveEdit {
         }
         for (o, n) in follow {
             tx = tx.replace(o, n);
+        }
+        // a vertical piece whose ends were brought together goes
+        for id in dropped {
+            tx = tx.remove_cascade(doc.model(), id);
         }
         if tx.ops.is_empty() {
             return Ok(());
