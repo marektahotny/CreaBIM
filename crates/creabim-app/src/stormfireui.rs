@@ -292,7 +292,7 @@ impl CreaBimApp {
                             None => {
                                 ui.label(t("Draw the waste pipes (K) from each fixture's waste to where they leave the building, falling towards it, then calculate."));
                             }
-                            Some(r) => drain_body(ui, model, r, &mut select),
+                            Some(r) => drain_body(ui, model, r, &mut select, &mut place_valves),
                         }
                     }
                     NetCalc::Heat(r, _) => {
@@ -535,6 +535,29 @@ impl CreaBimApp {
                         t("Balancing valve"),
                         creabim_core::ElementKind::Valve(v),
                     );
+                    first.get_or_insert(e.id);
+                    tx = tx.insert(e);
+                }
+                if let Some(id) = first {
+                    match self.doc.commit(tx) {
+                        Ok(_) => self.selection.only(id),
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+            }
+            if let Some(NetCalc::Drain(Some(r), _)) = &self.net_calc {
+                // the stacks' free tops: a vent head out over the roof, an
+                // air admittance valve under it (George 2026-12-10)
+                let mut tx = creabim_core::Transaction::new("Stack vents");
+                let mut first = None;
+                for u in creabim_services::drainacc::unvented_stacks(self.doc.model(), r) {
+                    let mut v = creabim_core::mep::Valve::new(u.pipe, u.t, u.kind);
+                    v.product = u.product.map(|p| p.id.to_string());
+                    let name = match u.product {
+                        Some(p) => format!("{} {}", p.maker, p.article),
+                        None => t(creabim_core::mep::valve_kind(u.kind).map_or(u.kind, |k| k.name)),
+                    };
+                    let e = creabim_core::Element::new(name, creabim_core::ElementKind::Valve(v));
                     first.get_or_insert(e.id);
                     tx = tx.insert(e);
                 }
@@ -1358,6 +1381,7 @@ fn drain_body(
     model: &Model,
     r: &sanitary::DrainResult,
     select: &mut Option<ElementId>,
+    place: &mut bool,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1662,19 +1686,60 @@ fn drain_body(
         }
         ui.weak(t("Upright and kept from frost, its air inlets never covered, reachable for upkeep and checks (in a WC's pre-wall behind a removable grille); type B never below the flood level of the fixtures it serves (Ing. M. Hartl, Geberit, as HL gives it). On the stack's top: up to 4 storeys there, 4 to 12 also on every branch pipe, over 12 also a positive air pressure attenuator (Sokol, Peráčková 2023). Air flow: on a stack more than 8 × Qtot, on a branch pipe 1 × Qtot in system I (STN EN 12056-2 table 10, after Ondroušek, VVI 4/2002)."));
     }
-    // a stack must have a vent or an air admittance valve
-    for id in creabim_services::drainacc::unvented_stacks(model, r) {
-        ui.horizontal(|ui| {
+    // a stack must have a vent or an air admittance valve (George
+    // 2026-12-10: a stack from the ground ending in the ground floor)
+    let unvented = creabim_services::drainacc::unvented_stacks(model, r);
+    for u in &unvented {
+        ui.horizontal_wrapped(|ui| {
             ui.colored_label(
                 ui.visuals().error_fg_color,
-                t("A stack without a vent head or an air admittance valve on its top (STN 73 6760):"),
+                t(if u.through_roof {
+                    "A stack out over the roof without a vent head on its top (STN 73 6760):"
+                } else {
+                    "A stack ending under the roof without an air admittance valve on its top (STN 73 6760):"
+                }),
             );
-            let name = model.get(id).map_or(String::new(), |e| e.name.clone());
+            let name = model.get(u.pipe).map_or(String::new(), |e| e.name.clone());
             let name = if name.is_empty() { t("Pipe") } else { name };
             if ui.link(name).clicked() {
-                *select = Some(id);
+                *select = Some(u.pipe);
+            }
+            match (u.through_roof, u.product) {
+                (false, Some(p)) => {
+                    ui.label(format!(
+                        "{} {} {}, {} l/s > 8 × Qtot = {} l/s",
+                        t("proposed:"),
+                        p.maker,
+                        p.article,
+                        num(p.flow_ls, 1),
+                        num(u.needed_ls, 1)
+                    ))
+                    .on_hover_text(format!("{}\n{}", p.standard, p.source));
+                }
+                (false, None) => {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!(
+                            "{} {} l/s",
+                            t("no valve of the range lets in more than"),
+                            num(u.needed_ls, 1)
+                        ),
+                    );
+                }
+                (true, Some(p)) => {
+                    ui.label(format!("{} {} {}", t("proposed:"), p.maker, p.article));
+                }
+                (true, None) => {}
             }
         });
+    }
+    if !unvented.is_empty()
+        && ui
+        .button(t("Put them on the stacks' tops"))
+        .on_hover_text(t("A stack's top is never plugged: the stack must take in air. Out over the roof a vent head; ending under the roof an air admittance valve, upright, reachable behind a grille in the WC's pre-wall, over the flood level of the fixtures it serves; only one such stack in a building."))
+        .clicked()
+    {
+        *place = true;
     }
     ui.add_space(6.0);
     ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));

@@ -1,4 +1,12 @@
 {
+ "A stack out over the roof without a vent head on its top (STN 73 6760):": "Odpadové potrubie vyvedené nad strechu bez vetracej hlavice na vrchu (STN 73 6760):",
+ "A stack ending under the roof without an air admittance valve on its top (STN 73 6760):": "Odpadové potrubie končiace pod strechou bez privzdušňovacieho ventilu na vrchu (STN 73 6760):",
+ "proposed:": "navrhujem:",
+ "no valve of the range lets in more than": "žiadny ventil zo sortimentu neprivzdušní viac ako",
+ "Put them on the stacks' tops": "Doplniť na vrch odpadových potrubí",
+ "A stack's top is never plugged: the stack must take in air. Out over the roof a vent head; ending under the roof an air admittance valve, upright, reachable behind a grille in the WC's pre-wall, over the flood level of the fixtures it serves; only one such stack in a building.": "Vrch odpadového potrubia sa nikdy nezaslepuje zátkou: potrubie musí nasávať vzduch. Nad strechou vetracia hlavica; pri potrubí končiacom pod strechou privzdušňovací ventil, zvisle, prístupný za mriežkou v predstene WC, nad úrovňou zaplavenia zariaďovacích predmetov, ktoré odvetráva; v budove len jedno také potrubie.",
+ "vent heads or air admittance valves on stacks:": "vetracie hlavice alebo privzdušňovacie ventily na odpadových potrubiach:",
+ "Vent heads or air admittance valves on stacks": "Vetracie hlavice alebo privzdušňovacie ventily na odpadových potrubiach",
  "Changes of direction": "Zmeny smeru",
  "by the rule: stack foot, top and offsets 2×45°, lying corners one elbow": "podľa pravidla: päta, vrch a odskoky stúpačky 2×45°, ležaté rohy jedno koleno",
  "2×45° (elbows of 45° at most)": "2×45° (kolená najviac 45°)",

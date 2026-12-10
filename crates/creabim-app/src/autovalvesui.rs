@@ -47,7 +47,7 @@ fn report(f: &Fill) -> String {
             "branches left without a shut-off: no place out of the floor",
         ),
         (f.angle_valves, "valves at fixtures and radiators"),
-        (f.vents, "vent heads"),
+        (f.vents, "vent heads or air admittance valves on stacks:"),
         (f.cleanouts, "cleanouts"),
         (f.air_vents, "air vents at high points"),
         (f.drains, "drain cocks at low points"),
@@ -123,7 +123,7 @@ impl CreaBimApp {
                 ui.checkbox(&mut o.angle, t("Angle valves at fixtures"));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(t("Waste")).strong());
-                ui.checkbox(&mut o.vents, t("Vent heads on stacks"));
+                ui.checkbox(&mut o.vents, t("Vent heads or air admittance valves on stacks"));
                 ui.checkbox(
                     &mut o.cleanouts,
                     t("Cleanouts at the foot of stacks, at turns and every 20 m of a drain"),

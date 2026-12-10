@@ -687,8 +687,8 @@ pub struct AdmittanceCheck {
     pub on_top: bool,
     /// The storeys its stack spans (its levels from its foot to its top).
     pub storeys: usize,
-    /// It ventilates a stack (upright pipes 1,5 m high at least, as the
-    /// automatic valves take one), else a branch pipe.
+    /// It ventilates a stack (upright pipes 1,5 m high at least, or
+    /// taking in a branch pipe), else a branch pipe.
     pub on_stack: bool,
     /// Qtot of what it ventilates: the stack's foot, or the branch pipe
     /// it rises from, l/s (no continuous or pumped flows drawn: Qww).
@@ -784,8 +784,9 @@ pub fn admittance_checks(
             .filter(|z| **z >= foot - 1e-6 && **z <= at.z)
             .count()
             .max(1);
-        let height = stack.iter().map(|x| x.1.z.max(x.2.z)).fold(at.z, f64::max) - foot;
-        let on_stack = height >= 1.5;
+        let high = stack.iter().map(|x| x.1.z.max(x.2.z)).fold(at.z, f64::max);
+        let ids: Vec<creabim_core::ElementId> = stack.iter().map(|x| x.0).collect();
+        let on_stack = high - foot >= 1.5 || collects(&pipes, &ids, xy, foot, high);
         // what it carries at its foot: its own pipes and those joined
         // there (the branch a valve's riser stands on)
         let lowest = stack
@@ -834,16 +835,61 @@ pub fn admittance_stacks(checks: &[AdmittanceCheck]) -> usize {
     seen.len()
 }
 
+/// Does the stack at `xy` (its pipes `stack`, from `lo` up to `top`, m)
+/// take in other pipes between its foot and its top: a branch pipe joined
+/// to it, so it collects, however short (George 2026-12-10: a stack in
+/// the ground ending in the ground floor's WC wall).
+fn collects(
+    pipes: &[(creabim_core::ElementId, glam::DVec3, glam::DVec3)],
+    stack: &[creabim_core::ElementId],
+    xy: glam::DVec2,
+    lo: f64,
+    top: f64,
+) -> bool {
+    pipes.iter().filter(|x| !stack.contains(&x.0)).any(|x| {
+        [x.1, x.2]
+            .iter()
+            .any(|q| q.truncate().distance(xy) < 0.03 && q.z > lo + 0.01 && q.z < top - 0.01)
+    })
+}
+
+/// A stack of a foul drainage whose free top has neither a vent head nor
+/// an air admittance valve ("Odpadové potrubia bez vetracích potrubí
+/// alebo privzdušňovacích ventilov sa nesmú inštalovať", Peráčková,
+/// TZB-info 2018 after STN 73 6760), and what it should get there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnventedStack {
+    /// Its top pipe, and that pipe's `t` at the top.
+    pub pipe: creabim_core::ElementId,
+    pub t: f64,
+    /// Its top, m in the model.
+    pub top: glam::DVec3,
+    /// Its top pipe's outside diameter, mm.
+    pub outer_mm: f64,
+    /// It goes up through the roof (see
+    /// [`creabim_core::roofmetal::over_roof`]): a vent
+    /// head there; else it ends inside, under the roof: an air admittance
+    /// valve on its top, where it cannot be taken out over the roof.
+    pub through_roof: bool,
+    /// Qtot at its foot, l/s, and the air an admittance valve on it must
+    /// let in: more than 8 × Qtot (STN EN 12056-2, after Ondroušek, VVI
+    /// 4/2002).
+    pub stack_ls: f64,
+    pub needed_ls: f64,
+    /// What goes on its top: "hlavica" or "privzdus", and the maker's
+    /// product that fits and lets in enough air, where there is one.
+    pub kind: &'static str,
+    pub product: Option<&'static DrainProduct>,
+}
+
 /// The stacks of a foul drainage's calculation whose free top has neither
-/// a vent head nor an air admittance valve: their top pipes ("Odpadové
-/// potrubia bez vetracích potrubí alebo privzdušňovacích ventilov sa
-/// nesmú inštalovať", Peráčková 2018 after STN 73 6760). A stack is
-/// upright pipes one over another 1,5 m high at least, as the automatic
-/// valves take it; a fixture's drop is none.
+/// a vent head nor an air admittance valve (see [`UnventedStack`]). A
+/// stack is upright pipes one over another, 1,5 m high at least or taking
+/// in a branch pipe; a fixture's drop is none.
 pub fn unvented_stacks(
     model: &creabim_core::Model,
     r: &crate::sanitary::DrainResult,
-) -> Vec<creabim_core::ElementId> {
+) -> Vec<UnventedStack> {
     use creabim_core::ElementKind;
     use glam::DVec3;
     let mine = |id| r.pipes.iter().any(|p| p.id == id);
@@ -891,6 +937,7 @@ pub fn unvented_stacks(
             .iter()
             .filter(|x| upright(x.1, x.2) && x.1.truncate().distance(xy) < 0.05)
             .collect();
+        let ids: Vec<creabim_core::ElementId> = stack.iter().map(|x| x.0).collect();
         let lo = stack
             .iter()
             .map(|x| x.1.z.min(x.2.z))
@@ -902,7 +949,7 @@ pub fn unvented_stacks(
             continue;
         };
         let top = if a.z > b.z { a } else { b };
-        if top.z - lo < 1.5 {
+        if top.z - lo < 1.5 && !collects(&pipes, &ids, xy, lo, top.z) {
             continue;
         }
         let joined = pipes
@@ -913,9 +960,39 @@ pub fn unvented_stacks(
             .iter()
             .any(|c| c.truncate().distance(top.truncate()) < 0.1 && (c.z - top.z).abs() < 1.5);
         let vented = vents.iter().any(|v| v.distance(top) < 0.3);
-        if !joined && !fixture && !vented {
-            out.push(id);
+        if joined || fixture || vented {
+            continue;
         }
+        let Some(ElementKind::Pipe(pp)) = model.get(id).map(|e| &e.kind) else {
+            continue;
+        };
+        let through_roof = creabim_core::roofmetal::over_roof(model, top);
+        let stack_ls = r
+            .pipes
+            .iter()
+            .filter(|p| ids.contains(&p.id))
+            .map(|p| p.flow_ls)
+            .fold(0.0, f64::max);
+        let needed_ls = 8.0 * stack_ls;
+        let (kind, product) = if through_roof {
+            ("hlavica", chosen("hlavica", pp.outer_mm, None))
+        } else {
+            (
+                "privzdus",
+                for_valve("privzdus", pp.outer_mm).find(|p| p.flow_ls > needed_ls),
+            )
+        };
+        out.push(UnventedStack {
+            pipe: id,
+            t: if a.z > b.z { 0.0 } else { 1.0 },
+            top,
+            outer_mm: pp.outer_mm,
+            through_roof,
+            stack_ls,
+            needed_ls,
+            kind,
+            product,
+        });
     }
     out
 }
@@ -990,7 +1067,17 @@ mod tests {
     /// A WC on the sample house's ground floor draining into a stack
     /// from under the floor up to `top`, with an air admittance valve
     /// at `t` along the stack's upper pipe.
-    fn stack_with_valve(top: f64, t: f64) -> (Vec<AdmittanceCheck>, Vec<creabim_core::ElementId>) {
+    fn stack_with_valve(top: f64, t: f64) -> (Vec<AdmittanceCheck>, Vec<UnventedStack>) {
+        stack_from(-1.0, top, Some(t))
+    }
+
+    /// As [`stack_with_valve`], the stack's foot at `foot`, the valve
+    /// where there is one.
+    fn stack_from(
+        foot: f64,
+        top: f64,
+        t: Option<f64>,
+    ) -> (Vec<AdmittanceCheck>, Vec<UnventedStack>) {
         use creabim_core::{Document, Element, ElementKind, Transaction};
         use glam::{DVec2, DVec3};
         let mut doc = Document::from_model(creabim_core::sample::sample_house());
@@ -1029,16 +1116,20 @@ mod tests {
         let s = DVec3::new(w.x, w.y + 0.15, 0.0);
         let at = |z: f64| DVec3::new(s.x, s.y, z);
         let upper = pipe(at(0.02), at(top));
-        let valve = Element::new(
-            "",
-            ElementKind::Valve(creabim_core::mep::Valve::new(upper.id, t, "privzdus")),
-        );
-        let tx = Transaction::new("drains")
-            .insert(pipe(at(-1.0), at(0.02)))
+        let valve = t.map(|t| {
+            Element::new(
+                "",
+                ElementKind::Valve(creabim_core::mep::Valve::new(upper.id, t, "privzdus")),
+            )
+        });
+        let mut tx = Transaction::new("drains")
+            .insert(pipe(at(foot), at(0.02)))
             .insert(upper)
-            .insert(valve)
             .insert(pipe(w, at(0.02)))
-            .insert(pipe(at(-1.0), DVec3::new(s.x, s.y + 4.0, -1.08)));
+            .insert(pipe(at(foot), DVec3::new(s.x, s.y + 4.0, foot - 0.08)));
+        if let Some(v) = valve {
+            tx = tx.insert(v);
+        }
         doc.commit(tx).unwrap();
         let ds = crate::sanitary::DrainSettings::default();
         let r = crate::sanitary::run(doc.model(), "K", &crate::Settings::default(), &ds).unwrap();
@@ -1078,5 +1169,26 @@ mod tests {
         assert!(!c[0].on_top && open.len() == 1, "{c:?} {open:?}");
         let (_, open) = stack_with_valve(4.0, 1.0);
         assert!(open.is_empty(), "{open:?}");
+    }
+
+    #[test]
+    fn a_short_stack_ending_in_the_ground_floor_gets_an_air_admittance_valve() {
+        // George 2026-12-10: a stack from the ground taking in the WC,
+        // ending 0,6 m over the floor, not through the roof: 1,2 m high,
+        // yet a stack, its top open, under the roof an air admittance
+        // valve letting in more than 8 × the WC's 2,0 l/s
+        let (_, open) = stack_from(-0.6, 0.6, None);
+        assert_eq!(open.len(), 1, "{open:?}");
+        let u = &open[0];
+        assert!(!u.through_roof, "{u:?}");
+        assert_eq!(u.kind, "privzdus");
+        assert!((u.needed_ls - 16.0).abs() < 1e-9, "{u:?}");
+        assert_eq!(u.product.map(|p| p.id), Some("HL900N"));
+        assert!((u.top.z - 0.6).abs() < 1e-9 && u.t == 1.0, "{u:?}");
+        // its valve on top: vented, and checked as a stack's
+        let (c, open) = stack_from(-0.6, 0.6, Some(1.0));
+        assert!(open.is_empty(), "{open:?}");
+        assert!(c[0].on_stack && c[0].on_top, "{c:?}");
+        assert!((c[0].needed_ls - 16.0).abs() < 1e-9, "{c:?}");
     }
 }
