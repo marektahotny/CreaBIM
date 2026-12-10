@@ -257,6 +257,24 @@ pub fn roof_top_at(model: &Model, p: DVec2) -> Option<f64> {
     })
 }
 
+/// Does a pipe's top at `p` stand out over the roof: over the roof that
+/// covers it, or with none over it, over the top of the highest storey
+/// (its floor and its height). A drain stack's top there takes a vent
+/// head; under it an air admittance valve (STN 73 6760, George
+/// 2026-12-10).
+pub fn over_roof(model: &Model, p: glam::DVec3) -> bool {
+    match roof_top_at(model, p.truncate()) {
+        Some(z) => p.z >= z,
+        None => {
+            let top = model
+                .levels()
+                .map(|(_, l)| l.elevation + l.height)
+                .fold(f64::MIN, f64::max);
+            p.z >= top
+        }
+    }
+}
+
 /// Round the chimney, m: its outline's perimeter.
 pub fn chimney_length(model: &Model, c: &ChimneyFlashing) -> f64 {
     chimney_outline(model, c.part).map_or(0.0, |o| {

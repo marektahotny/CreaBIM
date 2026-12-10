@@ -661,7 +661,7 @@ pub fn reductions_of(model: &Model, p: &Pipe) -> [Option<f64>; 2] {
         for i in 0..2 {
             if ka == keys[i] || kb == keys[i] {
                 count[i] += 1;
-                other_type[i] |= q.pipe_type != p.pipe_type;
+                other_type[i] |= q.pipe_type != p.pipe_type && !drain_mates(p, q);
                 if q.system == p.system {
                     big[i] = big[i].max(q.outer_mm);
                 }
@@ -670,6 +670,7 @@ pub fn reductions_of(model: &Model, p: &Pipe) -> [Option<f64>; 2] {
     }
     [0, 1].map(|i| {
         // two pipes of different makes: a transition, with its own mark
+        // (drains of different makes are one socket into the other)
         let transition = count[i] == 1 && other_type[i];
         (big[i] > p.outer_mm + 0.1 && !transition).then_some(big[i])
     })
@@ -731,7 +732,10 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
         if list.len() < 2 {
             continue;
         }
-        if list.len() == 2 && list[0].pipe.pipe_type != list[1].pipe.pipe_type {
+        if list.len() == 2
+            && list[0].pipe.pipe_type != list[1].pipe.pipe_type
+            && !drain_mates(list[0].pipe, list[1].pipe)
+        {
             continue;
         }
         let big = list.iter().fold(&list[0], |b, x| {
@@ -970,34 +974,53 @@ fn elbow_set(
 fn drain_parts(list: &[End], o: usize) -> Vec<DrainPart> {
     let t = pipe_types::by_id(&list[0].pipe.pipe_type);
     let material = t.map_or("", |t| t.material.as_str());
+    // each arm's own make (two drains of different makes, see
+    // [`drain_mates`])
+    let type_of = |i: usize| pipe_types::by_id(&list[i].pipe.pipe_type);
     let mut out = vec![];
-    let reducers = |out: &mut Vec<DrainPart>, arm: usize, small: f64, big: f64| match t
-        .and_then(|t| reducer_chain(t, small, big))
-    {
-        Some(chain) => {
-            for f in chain {
-                let d2 = f.d2.unwrap_or(f.d1);
-                out.push(DrainPart {
-                    kind: FittingKind::Reducer,
-                    arm: Some(arm),
-                    mark: format!("R{}/{}", sk(d2), sk(f.d1)),
-                    label: format!("{} d{}/{}", f.name, sk(f.d1), sk(d2)),
-                    code: f.code.clone(),
-                    d: vec![f.d1, d2],
-                    angle: None,
-                });
-            }
-        }
-        None => out.push(DrainPart {
-            kind: FittingKind::Reducer,
-            arm: Some(arm),
-            mark: format!("R{}/{}", sk(small), sk(big)),
-            label: format!("Redukcia {material} {}/{}", sk(big), sk(small)),
-            code: String::new(),
-            d: vec![big, small],
-            angle: None,
-        }),
+    let reducers = |out: &mut Vec<DrainPart>, arm: usize, small: f64, big: f64| {
+        reducers_of(out, type_of(arm).or(t), t, arm, small, big)
     };
+    // the reducers from `small` up to `big`: of make `t`, else of
+    // `other`, else a reducer by its sizes
+    fn reducers_of(
+        out: &mut Vec<DrainPart>,
+        t: Option<&PipeType>,
+        other: Option<&PipeType>,
+        arm: usize,
+        small: f64,
+        big: f64,
+    ) {
+        let material = t.map_or("", |t| t.material.as_str());
+        match t
+            .and_then(|t| reducer_chain(t, small, big))
+            .or_else(|| other.and_then(|t| reducer_chain(t, small, big)))
+        {
+            Some(chain) => {
+                for f in chain {
+                    let d2 = f.d2.unwrap_or(f.d1);
+                    out.push(DrainPart {
+                        kind: FittingKind::Reducer,
+                        arm: Some(arm),
+                        mark: format!("R{}/{}", sk(d2), sk(f.d1)),
+                        label: format!("{} d{}/{}", f.name, sk(f.d1), sk(d2)),
+                        code: f.code.clone(),
+                        d: vec![f.d1, d2],
+                        angle: None,
+                    });
+                }
+            }
+            None => out.push(DrainPart {
+                kind: FittingKind::Reducer,
+                arm: Some(arm),
+                mark: format!("R{}/{}", sk(small), sk(big)),
+                label: format!("Redukcia {material} {}/{}", sk(big), sk(small)),
+                code: String::new(),
+                d: vec![big, small],
+                angle: None,
+            }),
+        }
+    }
     // a stack's foot, top or offset: elbows of 45° at most (Sokol,
     // Peráčková 2023; Wavin AS+ manual 2019); a pipe set to it (George
     // 2026-12-10: "2×45° daj na výber") always, one set against it never
@@ -1009,6 +1032,8 @@ fn drain_parts(list: &[End], o: usize) -> Vec<DrainPart> {
         list.iter().any(|x| x.dir.z.abs() > 0.7)
     };
     let elbows = |out: &mut Vec<DrainPart>, arm: usize, d: f64, dev: f64| {
+        let t = type_of(arm).or(t);
+        let material = t.map_or("", |t| t.material.as_str());
         for (a, f) in elbow_set(t, d, dev, gentle) {
             out.push(DrainPart {
                 kind: FittingKind::Elbow,
@@ -1043,9 +1068,18 @@ fn drain_parts(list: &[End], o: usize) -> Vec<DrainPart> {
             let th = x.dir.dot(y.dir).clamp(-1.0, 1.0).acos();
             let dev = 180.0 - th.to_degrees();
             // a drain turning where it changes size: the elbow of the
-            // smaller size in the reducer (drainage has no reducing elbow)
+            // smaller size in the reducer (drainage has no reducing elbow);
+            // from one make into another the elbows of the pipe the water
+            // goes on in, its size (a stack's foot in the ground: the
+            // ground pipe's, at least DN 100 there), the reducer on the
+            // pipe the water comes from
             if dev > 5.0 && bend(x.pipe, y.pipe, x.len, y.len, th).is_none() {
-                elbows(&mut out, small, ox.min(oy), dev);
+                if x.pipe.pipe_type != y.pipe.pipe_type {
+                    let o = o.min(1);
+                    elbows(&mut out, o, list[o].pipe.outer_mm, dev);
+                } else {
+                    elbows(&mut out, small, ox.min(oy), dev);
+                }
             }
         }
         [_, _, _] => {
@@ -1230,13 +1264,34 @@ fn is_plugged(free: &FreeEnds, pos: DVec3, x: &End) -> bool {
             .any(|q| near(q) && (q.z - pos.z).abs() < 0.3)
 }
 
-/// Is a node's list of pipe ends one drain fitting of one make?
+/// Is a node's list of pipe ends one drain fitting of one make, or two
+/// drain pipes of different makes put one into the other (see
+/// [`drain_mates`])?
 fn drain_node(list: &[End]) -> bool {
     (2..=3).contains(&list.len())
         && list.iter().all(|x| is_drain(x.pipe.kind()))
-        && list
+        && (list
             .iter()
             .all(|x| x.pipe.pipe_type == list[0].pipe.pipe_type)
+            || matches!(list, [x, y] if drain_mates(x.pipe, y.pipe)))
+}
+
+/// Are two drain pipes of different types joined straight, the end of
+/// one (or of its reducer) into the other's socket, without a
+/// transition piece: both drains of a type made for drainage, with the
+/// same outside diameters. Wavin, Katalóg Vnitřní kanalizace 2018,
+/// p. 172: "Propojení potrubí Wavin HT s kanalizací KG lze provést
+/// přímo, neboť oba systémy jsou rozměrově kompatibilní"; p. 186:
+/// SiTech+ "rozměrově kompatibilní s klasickým HT potrubím"; Wavin,
+/// Kompatibilität Wavin AS zu AS+ (flyer): AS+ joins HT without adaptors
+/// ("Verbinden von AS mit AS+/HT"). George 2026-12-10: an AS+ stack DN75
+/// into KG 110 in the ground.
+pub fn drain_mates(p: &Pipe, q: &Pipe) -> bool {
+    let kanal = |p: &Pipe| {
+        is_drain(p.kind())
+            && pipe_types::by_id(&p.pipe_type).is_some_and(|t| t.media.contains(&Medium::Kanal))
+    };
+    p.pipe_type != q.pipe_type && kanal(p) && kanal(q)
 }
 
 /// The drains' fittings wider than D50 (George 2026-12-09: "pre
@@ -1705,5 +1760,38 @@ mod tests {
         ]);
         assert!(drain_nodes(&m).is_empty());
         assert!(derive(&m).iter().any(|f| f.kind == FittingKind::Reducer));
+    }
+
+    #[test]
+    fn an_as_plus_stack_goes_into_kg_in_the_ground_by_a_reducer_and_kg_elbows() {
+        // George 2026-12-10: an AS+ DN75 stack, KG 110 on from its foot
+        // in the ground: the AS+ reducer 110/75 into the KG socket (Wavin:
+        // HT into KG "lze provést přímo"), the turn in KG 2 × 45°
+        let m = model(&[
+            ("K", "WAS", 70.0, [0.0, 0.0, 0.6], [0.0, 0.0, -0.6]),
+            ("K", "KG", 100.0, [0.0, 0.0, -0.6], [3.0, 0.0, -0.66]),
+        ]);
+        let f = derive(&m);
+        let codes: Vec<&str> = f.iter().map(|f| f.code.as_str()).collect();
+        assert_eq!(codes, ["HF017040W", "SF650200W", "SF650200W"], "{f:?}");
+        assert!(f.iter().all(|f| f.kind != FittingKind::Transition), "{f:?}");
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["R75/110", "45°", "45°"]);
+        // the 75 widens to the 110 at its foot (the reducer in 3D)
+        let was = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.pipe_type == "WAS" => Some(p.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(reductions_of(&m, &was), [None, Some(110.0)]);
+        // water pipes of two makes still meet by a transition
+        let m = model(&[
+            ("SV", "HERZ", 32.0, [0.0, 0.0, 0.3], [2.0, 0.0, 0.3]),
+            ("SV", "PPR", 32.0, [2.0, 0.0, 0.3], [4.0, 0.0, 0.3]),
+        ]);
+        assert_eq!(derive(&m)[0].kind, FittingKind::Transition);
     }
 }

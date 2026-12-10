@@ -897,7 +897,8 @@ fn fill_water(model: &Model, mut g: Graph, code: &str, cold: bool, opts: &FillOp
 
 fn fill_sanitary(model: &Model, mut g: Graph, code: &str, opts: &FillOpts) -> Fill {
     let mut out = Fill::default();
-    let vertical = |s: &Seg| s.run() < 0.05 && s.rise() > 0.3;
+    // upright stretches, however short over the stack's last branch
+    let vertical = |s: &Seg| s.run() < 0.05 && s.rise() > 0.05;
     let outer = |g: &Graph, s: usize| g.pipes[g.segs[s].pipe].outer_mm;
     // ends a fixture stands at are no free tops of a stack
     let mut fix_end = vec![false; g.points.len()];
@@ -943,16 +944,29 @@ fn fill_sanitary(model: &Model, mut g: Graph, code: &str, opts: &FillOpts) -> Fi
         let top = *ends.iter().max_by(|a, b| z(a).total_cmp(&z(b))).unwrap();
         let bottom = *ends.iter().min_by(|a, b| z(a).total_cmp(&z(b))).unwrap();
         let (zt, zb) = (z(&top), z(&bottom));
-        // a fixture's short drop is no stack
-        if zt - zb < 1.5 {
+        // a fixture's short drop is no stack; a short one taking in a
+        // branch pipe is (George 2026-12-10: a stack from the ground
+        // ending in the ground floor)
+        let collects = chain.iter().any(|&s| {
+            g.segs[s].at.iter().any(|&i| {
+                let q = g.points[i];
+                q.z > zb + 0.01 && q.z < zt - 0.01 && g.adj[i].iter().any(|y| !chain.contains(y))
+            })
+        });
+        if zt - zb < 1.5 && !collects {
             continue;
         }
         let top_pt = g.segs[top.0].at[top.1];
         let top_pipe = g.segs[top.0].pipe;
-        if opts.vents && g.deg(top_pt) == 1 && !fix_end[top_pt] && !g.on_pipe(top_pipe, "hlavica") {
+        let vented = g.on_pipe(top_pipe, "hlavica") || g.on_pipe(top_pipe, "privzdus");
+        if opts.vents && g.deg(top_pt) == 1 && !fix_end[top_pt] && !vented {
             let dn = vent_dn(outer(&g, top.0));
             let t = g.segs[top.0].t[top.1];
-            g.put(top_pipe, t, "hlavica", Some(dn));
+            // out over the roof a vent head; ending under it an air
+            // admittance valve (STN 73 6760, after Peráčková, TZB-info 2018)
+            let over = crate::roofmetal::over_roof(model, g.points[top_pt]);
+            let kind = if over { "hlavica" } else { "privzdus" };
+            g.put(top_pipe, t, kind, Some(dn));
             out.vents += 1;
         }
         if opts.cleanouts && !chain.iter().any(|&s| g.on_seg(s, "cistiaci")) {
@@ -963,7 +977,11 @@ fn fill_sanitary(model: &Model, mut g: Graph, code: &str, opts: &FillOpts) -> Fi
                 .map(|(_, l)| l.elevation)
                 .filter(|e| *e <= zb + 1.0)
                 .fold(f64::MIN, f64::max);
-            let zc = if floor > f64::MIN { floor } else { zb } + 1.0;
+            // 1 m over that floor, on a short stack under its top (George
+            // 2026-12-10: a stack ending 0,6 m over the floor), never in
+            // the floor
+            let base = if floor > f64::MIN { floor } else { zb };
+            let zc = (base + 1.0).min(zt - 0.15).max(base + IN_FLOOR + 0.05);
             let host = chain
                 .iter()
                 .copied()
@@ -1893,6 +1911,33 @@ mod tests {
         );
         assert!(none.valves.is_empty());
         assert!(fill(doc.model(), "UKP", &FillOpts::default()).unsupported);
+    }
+
+    #[test]
+    fn a_short_stack_ending_in_the_ground_floor_gets_an_air_admittance_valve() {
+        // George 2026-12-10: from the ground up to 0,6 m over the floor,
+        // a branch taken in at 0,3 m: a stack, not a fixture's drop; its
+        // top under the roof: an air admittance valve, never a vent head
+        let (mut doc, level) = doc();
+        let lower = pipe(level, "K", [1.0, 1.0, -0.6], [1.0, 1.0, 0.3], 75.0);
+        let upper = pipe(level, "K", [1.0, 1.0, 0.3], [1.0, 1.0, 0.6], 75.0);
+        let upper_id = upper.id;
+        doc.commit(
+            Transaction::new("pipes")
+                .insert(lower)
+                .insert(upper)
+                .insert(pipe(level, "K", [3.0, 1.0, 0.35], [1.0, 1.0, 0.3], 50.0))
+                .insert(pipe(level, "K", [1.0, 1.0, -0.6], [1.0, 9.0, -0.75], 110.0)),
+        )
+        .unwrap();
+        let f = fill(doc.model(), "K", &FillOpts::default());
+        assert_eq!(f.vents, 1);
+        let top = f
+            .valves
+            .iter()
+            .find(|p| p.valve.pipe == upper_id && p.valve.t == 1.0)
+            .unwrap();
+        assert_eq!(top.valve.kind, "privzdus");
     }
 
     #[test]
