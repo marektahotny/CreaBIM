@@ -106,6 +106,57 @@ fn moved(model: &Model, e: &Element, r: &Rigid) -> Option<Element> {
     }
 }
 
+/// How a drawing's coordinates are S-JTSK in metres, as a surveyor draws
+/// them: 1 for east and north both negative (EPSG:5514, north up), -1
+/// for both positive (Y and X as written in a survey: the drawing comes
+/// half turned). None when its whole extent (metres) lies elsewhere.
+pub fn jtsk_sign(bounds: [DVec2; 2]) -> Option<f64> {
+    let inside = |p: DVec2| {
+        (-1_000_000.0..=-50_000.0).contains(&p.x) && (-1_400_000.0..=-850_000.0).contains(&p.y)
+    };
+    [1.0, -1.0]
+        .into_iter()
+        .find(|s| inside(bounds[0] * *s) && inside(bounds[1] * *s))
+}
+
+/// The units (metres per unit) a drawing whose extent read in its own
+/// units is `raw` has, if it is in S-JTSK: metres, or millimetres (a
+/// survey drawn in a building template). None when it is not.
+pub fn jtsk_unit(raw: [DVec2; 2]) -> Option<f64> {
+    [1.0, 0.001]
+        .into_iter()
+        .find(|u| jtsk_sign([raw[0] * *u, raw[1] * *u]).is_some())
+}
+
+/// A drawing in S-JTSK (a surveyor's survey, a geometric plan) laid on
+/// the project's ground where its coordinates lie: on the map drawing,
+/// else by the project's S-JTSK origin and true north, so it sits on
+/// the cadastre however the map was moved or turned since it came down.
+/// `bounds` in metres; `sign` as [`jtsk_sign`]. False without either.
+pub fn lay_on_ground(
+    model: &Model,
+    r: &mut crate::Reference,
+    bounds: [DVec2; 2],
+    sign: f64,
+) -> bool {
+    let c = (bounds[0] + bounds[1]) / 2.0;
+    let (Some(a), Some(b)) = (
+        model_point_of(model, c * sign),
+        model_point_of(model, (c + DVec2::X) * sign),
+    ) else {
+        return false;
+    };
+    let d = b - a;
+    if d.length() < 1e-9 {
+        return false;
+    }
+    r.bounds = Some(bounds);
+    r.at = a;
+    r.rotation = d.to_angle().to_degrees().rem_euclid(360.0);
+    r.scale = d.length();
+    true
+}
+
 fn is_jtsk_drawing(r: &crate::Reference) -> bool {
     matches!(r.source, crate::RefSource::Dxf { .. })
         && r.bounds
@@ -340,8 +391,10 @@ pub fn reset(model: &Model) -> Transaction {
             ElementKind::Reference(r) if is_jtsk_drawing(r) => {
                 let mut n = e.clone();
                 if let ElementKind::Reference(q) = &mut n.kind {
-                    q.rotation = 0.0;
-                    q.at = q.centre() - shift;
+                    // a survey in positive Y, X lies half turned
+                    let flip = q.bounds.and_then(jtsk_sign) == Some(-1.0);
+                    q.rotation = if flip { 180.0 } else { 0.0 };
+                    q.at = if flip { -q.centre() } else { q.centre() } - shift;
                 }
                 Some(n)
             }
@@ -548,6 +601,94 @@ mod tests {
                 (at - was).length() < 1e-5,
                 "{with_drawing} reset: {at} {was}"
             );
+        }
+    }
+
+    #[test]
+    fn a_survey_in_sjtsk_lies_on_the_cadastre_and_moves_with_it() {
+        // its points in S-JTSK, as EPSG:5514 (negative), and the same
+        // survey written in positive Y, X
+        assert_eq!(jtsk_unit([DVec2::new(-542665.2, -1254298.6); 2]), Some(1.0));
+        assert_eq!(
+            jtsk_unit([DVec2::new(-542665218.0, -1254298597.0); 2]),
+            Some(0.001)
+        );
+        assert_eq!(
+            jtsk_unit([DVec2::new(-21.6, -28.9), DVec2::new(113.5, 86.1)]),
+            None
+        );
+        for with_drawing in [true, false] {
+            for sign in [1.0, -1.0] {
+                let (mut doc, _, _) = mapped();
+                if !with_drawing {
+                    // a map drawn locally: S-JTSK from the origin and north
+                    let (pid, info) = doc.model().project_info().unwrap();
+                    let mut i = info.clone();
+                    i.map_ref = None;
+                    let e = doc.model().get(pid).unwrap().clone();
+                    let mut n = e.clone();
+                    n.kind = ElementKind::Project(i);
+                    doc.commit(Transaction::new("no ref").replace(e, n))
+                        .unwrap();
+                }
+                // the ground placed under the building first
+                let r = Rigid {
+                    about: DVec2::new(-20.0, 7.0),
+                    degrees: -74.0,
+                    by: DVec2::new(12.0, -4.0),
+                };
+                doc.commit(move_ground(doc.model(), &r)).unwrap();
+                let lo = DVec2::new(-547400.0, -1253330.0);
+                let b = [lo * sign, (lo + DVec2::new(60.0, 40.0)) * sign];
+                let b = [b[0].min(b[1]), b[0].max(b[1])];
+                assert_eq!(jtsk_sign(b), Some(sign));
+                let mut s = Reference::new(
+                    RefSource::Dxf {
+                        path: "123_26.dxf".into(),
+                        unit: Some(1.0),
+                    },
+                    vec![],
+                );
+                assert!(lay_on_ground(doc.model(), &mut s, b, sign));
+                let check = |doc: &Document, s: &Reference, what: &str| {
+                    for q in [
+                        DVec2::new(-547390.0, -1253320.0),
+                        DVec2::new(-547350.0, -1253300.0),
+                    ] {
+                        let want = model_point_of(doc.model(), q).unwrap();
+                        let got = s.place(q * sign);
+                        assert!(
+                            got.distance(want) < 1e-6,
+                            "{what} {with_drawing} {sign}: {got} {want}"
+                        );
+                    }
+                };
+                check(&doc, &s, "laid");
+                // one with the map: the map turned again, the survey goes too
+                let e = Element::new("Survey", ElementKind::Reference(s));
+                let sid = e.id;
+                let (pid, info) = doc.model().project_info().unwrap();
+                let mut i = info.clone();
+                i.map_group.push(sid);
+                let pe = doc.model().get(pid).unwrap().clone();
+                let mut pn = pe.clone();
+                pn.kind = ElementKind::Project(i);
+                doc.commit(Transaction::new("add").insert(e).replace(pe, pn))
+                    .unwrap();
+                let r2 = Rigid {
+                    about: DVec2::new(3.0, 1.0),
+                    degrees: 20.0,
+                    by: DVec2::new(-2.0, 5.0),
+                };
+                doc.commit(move_ground(doc.model(), &r2)).unwrap();
+                let survey = |doc: &Document| match &doc.model().get(sid).unwrap().kind {
+                    ElementKind::Reference(r) => r.clone(),
+                    _ => unreachable!(),
+                };
+                check(&doc, &survey(&doc), "moved");
+                doc.commit(reset(doc.model())).unwrap();
+                check(&doc, &survey(&doc), "reset");
+            }
         }
     }
 

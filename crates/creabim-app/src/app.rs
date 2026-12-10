@@ -9062,7 +9062,7 @@ crate::props::row(ui, "File names", |ui| {
     }
 
     /// A new reference shown in view `v`, in place, selected.
-    fn add_reference(&mut self, v: ElementId, source: creabim_core::RefSource) {
+    fn add_reference(&mut self, v: ElementId, mut source: creabim_core::RefSource) {
         // a cloud is read in the background first, then added (a big scan,
         // or one a cloud drive fetches, took the window with it)
         let shown = if let creabim_core::RefSource::Points { path, .. } = &source {
@@ -9073,6 +9073,16 @@ crate::props::row(ui, "File names", |ui| {
                     return;
                 }
             }
+        } else if let creabim_core::RefSource::Dxf { path, unit: None } = &source {
+            // a survey in S-JTSK read in its real units (metres, or mm)
+            let (unit, shown) = crate::trace::read_dxf_units(path);
+            if unit.is_some() {
+                source = creabim_core::RefSource::Dxf {
+                    path: path.clone(),
+                    unit,
+                };
+            }
+            shown
         } else {
             crate::trace::read(self.doc.model(), &source)
         };
@@ -9084,10 +9094,29 @@ crate::props::row(ui, "File names", |ui| {
         let r_source_dxf = matches!(source, creabim_core::RefSource::Dxf { .. });
         let mut r = creabim_core::Reference::new(source, vec![v]);
         let mut far = false;
+        let mut on_ground = false;
         if let Some(b) = crate::trace::bounds_of(&r.source, &shown) {
-            // a drawing in national coordinates (S-JTSK) comes to the origin
             far = [b[0], b[1]].iter().any(|p| p.abs().max_element() > 2000.0);
-            if far {
+            let jtsk = r_source_dxf
+                .then(|| creabim_core::mapgroup::jtsk_sign(b))
+                .flatten();
+            if let Some(sign) = jtsk {
+                // a survey in S-JTSK lies on the cadastre where its
+                // coordinates are (George: surveys from the surveyor)
+                on_ground = creabim_core::mapgroup::lay_on_ground(model, &mut r, b, sign);
+                if on_ground {
+                    // over the model, as the map, so the terrain's fill
+                    // doesn't cover its lines
+                    r.over = true;
+                } else {
+                    r.at_origin(b);
+                    if sign < 0.0 {
+                        // in positive Y, X: turned north up
+                        r.rotation = 180.0;
+                    }
+                }
+            } else if far {
+                // a drawing in national coordinates comes to the origin
                 r.at_origin(b);
             } else {
                 r.in_place(b);
@@ -9112,14 +9141,27 @@ crate::props::row(ui, "File names", |ui| {
         let name = crate::trace::label(model, &r.source);
         let e = Element::new(name.clone(), ElementKind::Reference(r));
         let id = e.id;
-        if self
-            .doc
-            .commit(creabim_core::Transaction::new(format!("Add {name}")).insert(e))
-            .is_ok()
-        {
+        let mut tx = creabim_core::Transaction::new(format!("Add {name}")).insert(e);
+        // one with the map: it moves and turns with the cadastre
+        if on_ground {
+            if let Some((pid, info)) = model.project_info() {
+                if !info.map_group.is_empty() {
+                    let mut info = info.clone();
+                    info.map_group.push(id);
+                    if let Some(p) = model.get(pid) {
+                        let mut now = p.clone();
+                        now.kind = ElementKind::Project(info);
+                        tx = tx.replace(p.clone(), now);
+                    }
+                }
+            }
+        }
+        if self.doc.commit(tx).is_ok() {
             self.selection.only(id);
             self.prop_tab = PropTab::Element;
-            self.status = if far {
+            self.status = if on_ground {
+                crate::i18n::tr("Survey in S-JTSK laid on the cadastre where its coordinates are: it moves and turns with the map.")
+            } else if far {
                 crate::i18n::tr("Reference added at the project's origin: its coordinates are kilometres away (S-JTSK). Move it in Properties if it belongs elsewhere.")
             } else {
                 "Reference added. Drag its middle to move it, a corner to scale it, the round grip to turn it; Calibrate sets an exact size. Alt+F2 hides it.".into()
@@ -14579,6 +14621,11 @@ impl CreaBimApp {
                         self.run_action(ctx, one);
                     }
                 }
+            }
+            // a DXF put in as File > Import > DXF as reference does
+            // (`CREABIM_SHOT_REF_DXF=<path>`)
+            if let (Some(v), Ok(path)) = (id, std::env::var("CREABIM_SHOT_REF_DXF")) {
+                self.add_reference(v, creabim_core::RefSource::Dxf { path, unit: None });
             }
             // a sheet by its number, once the actions above made it
             if let Ok(n) = std::env::var("CREABIM_SHOT_SHEET") {

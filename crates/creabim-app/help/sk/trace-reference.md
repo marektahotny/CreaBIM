@@ -43,7 +43,8 @@ DXF sa načíta ako v PilonDesigneri: čiary, krivky s oblúkmi, kružnice, elip
 - **Hladiny**: zaškrtnite hladiny, ktoré sa majú zobraziť; *Všetko* a *Nič* ich prepnú naraz.
 - **Texty** sa zobrazujú vo svojej veľkosti a otáčajú sa, keď sú na obrazovke dosť veľké na čítanie.
 - **Body**: geodetické body, malé kružnice, ktoré ich označujú, a body vloženia blokov sa prichytávajú.
-- Výkres v národných súradniciach (**S-JTSK**, kilometre od počiatku) sa presunie do počiatku projektu ľavým dolným rohom; posuňte ho vo *Vlastnostiach*.
+- **Zameranie od geodeta v S-JTSK** (DXF, napr. geometrický plán) sa v projekte s mapou z *Kataster > Podklady z mapy* (alebo so zadaným počiatkom S-JTSK v *Údajoch o stavbe*) osadí samo presne na kataster podľa svojich súradníc, aj keď ste mapu medzitým posunuli alebo otočili. Stane sa súčasťou mapy: posúva a otáča sa s ňou a *Reset súradníc* ho vráti spolu s ňou. Súradnice môžu byť záporné (EPSG:5514) aj kladné Y, X; výkres v mm sa spozná sám.
+- Iný výkres v národných súradniciach (kilometre od počiatku), alebo zameranie v projekte bez mapy a bez počiatku S-JTSK, sa presunie do počiatku projektu ľavým dolným rohom; posuňte ho vo *Vlastnostiach*.
 - **3D zameranie** zobrazuje rozsah svojich výšok. V 3D stoja jeho 3D čiary a plochy vo svojich výškach, vzťahované k ±0,000 projektu ako terén z neho vytvorený. **Terén z výšok výkresu** vytvorí terén cez jeho body, vrcholy 3D čiar a rohy plôch, na zobrazených hladinách a v jeho orezaní (pozri [Pozemok](site#terrain-from-surveyed-points)).
 
 ## Obrázok {#a-picture}

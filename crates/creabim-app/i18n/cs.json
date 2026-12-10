@@ -5138,6 +5138,7 @@
  "Redrawing the slab": "Překreslování desky",
  "Redrawing the wall: click each corner of its new path. Enter or right-click finishes, clicking the first corner closes the loop, Esc cancels.": "Překreslování stěny: klikněte na každý roh nové dráhy. Enter nebo pravé kliknutí ukončí, první roh uzavře smyčku, Esc zruší.",
  "Reference": "Podklad",
+ "Survey in S-JTSK laid on the cadastre where its coordinates are: it moves and turns with the map.": "Zaměření v S-JTSK osazeno na katastr podle svých souřadnic: posouvá a otáčí se spolu s mapou.",
  "Reference added at the project's origin: its coordinates are kilometres away (S-JTSK). Move it in Properties if it belongs elsewhere.": "Reference vložena do počátku projektu: její souřadnice jsou kilometry daleko (S-JTSK). Pokud patří jinam, posuňte ji ve Vlastnostech.",
  "Reference added, but only in part: the file makes more than {} items (blocks in arrays inside arrays), so reading stopped there.": "Podklad přidán jen částečně: soubor vytváří více než {} položek (bloky v polích v polích), proto se čtení zastavilo.",
  "Reference added. Drag its middle to move it, a corner to scale it, the round grip to turn it; Calibrate sets an exact size. Alt+F2 hides it.": "Podklad přidán. Tažením středu ho posunete, rohu změníte měřítko, kulatým úchopem otočíte; Kalibrovat nastaví přesnou velikost. Alt+F2 ho skryje.",
