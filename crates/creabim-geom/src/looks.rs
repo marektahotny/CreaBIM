@@ -46,6 +46,19 @@ fn mix(fade: &mut f32, by: f32) {
     *fade = 1.0 - (1.0 - *fade) * (1.0 - by.clamp(0.0, 1.0));
 }
 
+/// A gutter or a downpipe: sheet metal drawn in outline in elevations
+/// and sections.
+pub fn is_gutter_or_downpipe(e: &creabim_core::Element) -> bool {
+    use creabim_core::flashing::{Flashing, FlashingItem};
+    matches!(
+        &e.kind,
+        ElementKind::Flashing(Flashing {
+            item: FlashingItem::Gutter(_) | FlashingItem::Downpipe(_),
+            ..
+        })
+    )
+}
+
 /// The pens and styles a drawing is drawn with.
 #[derive(Clone, Debug)]
 pub struct Looks {
@@ -81,6 +94,7 @@ impl Looks {
         let fades = distance_fades(model, v);
         let services = creabim_core::viewmodes::DisplayMode::of(v)
             == creabim_core::viewmodes::DisplayMode::Services;
+        let is_section = matches!(v.kind, ViewKind::Section { .. });
         let mut by_id = HashMap::new();
         let mut areas = vec![];
         for e in model.iter() {
@@ -182,6 +196,10 @@ impl Looks {
             let mut overrides: Vec<&styles::Override> =
                 v.look.overrides.iter().filter(ours).collect();
             overrides.sort_by_key(|o| matches!(o.target, Target::Element(_)));
+            // the view's own weight for it wins over the rules below
+            let weighted = overrides
+                .iter()
+                .any(|o| o.weight.is_some() || o.cut_weight.is_some());
             for o in overrides {
                 if let Some(x) = o.weight {
                     l.projection = Some(x.mm(w));
@@ -204,6 +222,13 @@ impl Looks {
                 if let Some(h) = o.hatch {
                     l.hatch_off = !h;
                 }
+            }
+            // gutters and downpipes in elevations and sections: outlines
+            // only, every line of them very thin and solid; the fill
+            // stays (George 2026-12-10)
+            if is_section && !weighted && is_gutter_or_downpipe(e) {
+                l.thin = Some(creabim_core::viewmodes::THIN);
+                l.dashes = Some(None);
             }
             // a coordination drawing tells the trades apart: each in one
             // colour, its pipes, what is on them and its devices
