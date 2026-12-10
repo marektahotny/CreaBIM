@@ -920,8 +920,11 @@ impl CreaBimApp {
                     &Role::STEEL
                 };
                 let now = self.plan.members.framing.as_ref().map(|f| f.role);
+                // the roof truss is drawn from Roof trusses only: one
+                // place for each tool (George 2026-12-10)
                 let mut v: Vec<Item> = roles
                     .iter()
+                    .filter(|r| **r != Role::Truss)
                     .map(|r| {
                         let i = Role::ALL.iter().position(|x| x == r).unwrap_or(0);
                         Item::new(format!("framing.role:{i}"), r.label())
@@ -943,7 +946,16 @@ impl CreaBimApp {
                             "Steel list"
                         },
                     )
-                    .icon("table-2"),
+                    .icon(if key == "tab:timber" {
+                        "timber-list"
+                    } else {
+                        "steel-list"
+                    })
+                    .hint(if key == "tab:timber" {
+                        "The list of timber (výkaz reziva): each position with its section, length, pieces and volume"
+                    } else {
+                        "The list of steel members (výpis oceľových prvkov): each position with its section, length, pieces, kg/m and mass, and the total"
+                    }),
                 );
                 v
             }
@@ -6486,6 +6498,38 @@ mod tests {
             }
         }
         assert!(seen >= 5, "{seen}");
+    }
+
+    /// Each command is in one place on its tab, its buttons and their menus
+    /// together (George 2026-12-10: the timber and steel lists and the roof
+    /// truss were on the Statika tab twice).
+    #[test]
+    fn a_tab_offers_each_command_once() {
+        fn ids(items: &[Item], out: &mut Vec<String>) {
+            for it in items {
+                match it {
+                    Item::Action { id, .. } => out.push(id.clone()),
+                    Item::Sub { items, .. } => ids(items, out),
+                    _ => {}
+                }
+            }
+        }
+        let app = crate::app::test_app();
+        for (tab, name) in crate::tooltabs::TABS.iter().enumerate() {
+            let mut all = vec![];
+            for e in crate::tooltabs::entries(tab) {
+                match e {
+                    crate::tooltabs::Entry::Act { id, .. } => all.push(id.to_string()),
+                    crate::tooltabs::Entry::Menu { key, .. } => ids(&app.menu_items(key), &mut all),
+                    crate::tooltabs::Entry::Tool(t) => all.push(format!("{t:?}")),
+                    crate::tooltabs::Entry::Sep => {}
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for id in &all {
+                assert!(seen.insert(id), "{id} twice on the {name} tab");
+            }
+        }
     }
 
     /// A key as a page forwards it: pressed and let go in one frame, with

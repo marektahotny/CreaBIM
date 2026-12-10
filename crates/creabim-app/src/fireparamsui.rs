@@ -18,6 +18,9 @@ use eframe::egui::{self, Vec2};
 pub(super) struct FireParamsDraft {
     pub tables: Vec<ParamTable>,
     pub shown: usize,
+    /// Only the tables whose id starts so are offered (the statics' `stat_`
+    /// when opened from Statika, George 2026-12-10); None: all of them.
+    pub only: Option<&'static str>,
 }
 
 /// What a table is for, as the window names it.
@@ -200,7 +203,11 @@ impl CreaBimApp {
                 .project_info()
                 .map(|(_, p)| fireparams::effective(&p.fire_params))
                 .unwrap_or_else(|| fireparams::app_tables().to_vec());
-            self.fire_params = Some(FireParamsDraft { tables, shown: 0 });
+            self.fire_params = Some(FireParamsDraft {
+                tables,
+                shown: 0,
+                only: None,
+            });
         }
     }
 
@@ -219,10 +226,10 @@ impl CreaBimApp {
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         // named after the table shown: the statics' norm values opened
         // from Statika read as statics, not as the fire calculation's
-        let heading = if d
-            .tables
-            .get(d.shown)
-            .is_some_and(|t| t.id.starts_with("stat_"))
+        let heading = if d.only == Some("stat_")
+            || d.tables
+                .get(d.shown)
+                .is_some_and(|t| t.id.starts_with("stat_"))
         {
             "Norm values of the statics"
         } else {
@@ -287,9 +294,16 @@ impl CreaBimApp {
                     return;
                 }
                 d.shown = d.shown.min(d.tables.len() - 1);
+                let only = d.only;
                 ui.horizontal_wrapped(|ui| {
                     for (i, table) in d.tables.iter().enumerate() {
+                        if only.is_some_and(|p| !table.id.starts_with(p)) {
+                            continue;
+                        }
                         ui.selectable_value(&mut d.shown, i, title(table));
+                    }
+                    if only.is_some() && ui.button(t("Show all tables")).clicked() {
+                        d.only = None;
                     }
                 });
                 let table = &mut d.tables[d.shown];

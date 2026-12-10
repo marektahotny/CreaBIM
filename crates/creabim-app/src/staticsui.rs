@@ -170,7 +170,11 @@ impl CreaBimApp {
             .iter()
             .position(|t| t.id.starts_with("stat_"))
             .unwrap_or(0);
-        self.fire_params = Some(super::fireparamsui::FireParamsDraft { tables, shown });
+        self.fire_params = Some(super::fireparamsui::FireParamsDraft {
+            tables,
+            shown,
+            only: Some("stat_"),
+        });
     }
 
     /// The window, while it is open.
