@@ -11540,5 +11540,12 @@
  "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových dosiek v % (šikmá doska), kolmo na prvú nakreslenú hranu, ktorá zostáva vo výške odsadenia hornej plochy: kladný stúpa od nej do dosky, záporný klesá; 0 kreslí vodorovnú dosku. Sklon a pevnú hranu každej dosky zmeníte v jej Vlastnostiach.",
  "Base follows the sloped slab": "Spodok podľa šikmej dosky",
  "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.": "Zapnuté: spodok steny sleduje horný povrch šikmej dosky pod ňou. Vypnuté: spodok zostáva vodorovne vo výške odsadenia spodku.",
- "Wall base on sloped slab": "Spodok podľa šikmej dosky"
+ "Wall base on sloped slab": "Spodok podľa šikmej dosky",
+ "Exposure class of columns outside the walls": "Stupeň vplyvu prostredia stĺpov mimo stien",
+ "Relative humidity round RC columns (in walls / outside)": "Relatívna vlhkosť okolo ŽB stĺpov (v stenách / vonku)",
+ "Concrete's age when loaded t0 / cement class": "Vek betónu pri zaťažení t0 / trieda cementu",
+ "For the creep of RC columns (STN EN 1992-1-1, annex B)": "Pre dotvarovanie ŽB stĺpov (STN EN 1992-1-1, príloha B)",
+ "Column feet fixed in their pads": "Päty stĺpov votknuté do pätiek",
+ "Off: a column's foot is a hinge (on the safe side for the frame); a free-standing column with no wall to lean on needs it fixed": "Vypnuté: päta stĺpa je kĺb (na strane bezpečnej pre rám); voľne stojaci stĺp bez opory v stene potrebuje votknutú pätu",
+ "Stirrups of RC lintels, beams and columns": "Strmene ŽB prekladov, prievlakov a stĺpov"
 }

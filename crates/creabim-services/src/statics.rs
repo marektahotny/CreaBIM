@@ -632,6 +632,18 @@ pub struct Settings {
     pub attic_qk: Option<f64>,
     /// Its floor's own weight (boards on the chords), kN/m².
     pub attic_g: f64,
+    /// RC columns (George 2026-12-10): the exposure class of a column
+    /// standing outside the walls (a porch's: XC3, sheltered from rain),
+    /// the relative humidity round columns in walls and outside, %, the
+    /// concrete's age when loaded, days, and the cement's class (S, N, R)
+    /// for creep (STN EN 1992-1-1, annex B); a column's foot fixed in its
+    /// pad (else hinged).
+    pub col_exposure_out: String,
+    pub col_rh_in: f64,
+    pub col_rh_out: f64,
+    pub col_t0: f64,
+    pub col_cement: String,
+    pub col_base_fixed: bool,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -658,6 +670,12 @@ impl Default for Settings {
             attic_use: "A_floor".into(),
             attic_qk: None,
             attic_g: 0.0,
+            col_exposure_out: "XC3".into(),
+            col_rh_in: 50.0,
+            col_rh_out: 80.0,
+            col_t0: 28.0,
+            col_cement: "N".into(),
+            col_base_fixed: false,
             step: 0.1,
         }
     }
@@ -1046,7 +1064,7 @@ fn point_in(p: DVec2, poly: &[DVec2]) -> bool {
 
 /// A name sorted by its text, then by the number it ends with (S2 before
 /// S10).
-fn natural(name: &str) -> (String, u64) {
+pub(crate) fn natural(name: &str) -> (String, u64) {
     let digits = name
         .chars()
         .rev()
@@ -1168,16 +1186,16 @@ impl TakeDown {
 
 /// A support in plan: a segment at a height.
 #[derive(Clone, Debug)]
-struct Support {
-    id: ElementId,
-    a: DVec2,
-    b: DVec2,
-    top: f64,
-    base: f64,
-    thick: f64,
+pub(crate) struct Support {
+    pub(crate) id: ElementId,
+    pub(crate) a: DVec2,
+    pub(crate) b: DVec2,
+    pub(crate) top: f64,
+    pub(crate) base: f64,
+    pub(crate) thick: f64,
 }
 
-fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+pub(crate) fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
     let d = b - a;
     let l2 = d.length_squared();
     if l2 < 1e-12 {
@@ -1281,7 +1299,7 @@ pub fn mu1(tables: &[ParamTable], pitch: f64) -> Option<f64> {
 }
 
 /// The bearing walls and beams of the model as supports.
-fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
+pub(crate) fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
     let rules = model
         .project_info()
         .map(|(_, p)| (*p.masonry).clone())
@@ -3454,7 +3472,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             kind: PointKind::Column,
             name,
             storey: level_name(model, c.level),
-            size: format!("{} m, h = {} m", c.profile.label(), f2(h)),
+            size: format!("{} mm, h = {} m", c.profile.label(), f2(h)),
             top: got,
             own,
             base,
@@ -4102,6 +4120,129 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             ]
         },
     });
+    // RC columns and the frame of the RC beams on them (George
+    // 2026-12-10, crate::rccolumn)
+    let cc = crate::rccolumn::check_columns(model, t, tables, s);
+    let verdict = |ok: bool, u: f64| {
+        format!(
+            "{} – využitie {:.0} %",
+            if ok { "VYHOVUJE" } else { "NEVYHOVUJE" },
+            u * 100.0
+        )
+    };
+    let mut items = vec![];
+    for b in &cc.beams {
+        let mut v: Vec<(String, String)> = vec![(
+            "Spojenie koncov".into(),
+            format!("{} / {}", b.ends[0], b.ends[1]),
+        )];
+        for (m, mp, mn, vv) in &b.cases {
+            v.push((
+                format!("Rám ({m})"),
+                format!(
+                    "MEd,pole = {} kNm, MEd,podpora = {} kNm, VEd = {} kN",
+                    f2(*mp),
+                    f2(*mn),
+                    f2(*vv)
+                ),
+            ));
+        }
+        match &b.check {
+            Some(Ok(c)) => {
+                v.insert(0, ("Posudok".into(), verdict(c.ok(), c.utilisation())));
+                v.insert(1, ("Výstuž".into(), c.reinforcement()));
+                v.insert(
+                    2,
+                    (
+                        "Prierez".into(),
+                        format!(
+                            "{:.0} × {:.0} mm, krytie {:.0} mm",
+                            c.b * 1000.0,
+                            c.h * 1000.0,
+                            c.cnom
+                        ),
+                    ),
+                );
+                for i in &c.items {
+                    v.push((i.0.clone(), i.1.clone()));
+                }
+                for n in &c.notes {
+                    v.push(("Poznámka".into(), n.clone()));
+                }
+            }
+            Some(Err(e)) => v.push(("Posudok".into(), format!("chýba v tabuľkách: {e}"))),
+            None => {}
+        }
+        items.push((b.name.clone(), v));
+    }
+    for (id, c) in &cc.columns {
+        let name = t
+            .columns
+            .iter()
+            .find(|r| r.id == *id)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let v = match c {
+            Err(e) => vec![("Posudok".into(), e.clone())],
+            Ok(c) => {
+                let mut v: Vec<(String, String)> = vec![
+                    ("Posudok".into(), verdict(c.ok(), c.utilisation())),
+                    ("Výstuž".into(), c.reinforcement()),
+                    (
+                        "Prierez".into(),
+                        format!(
+                            "{}, l = {} m, l0 = {} m ({}{}), krytie {:.0} mm ({})",
+                            c.shape.label(),
+                            f2(c.l),
+                            f2(c.l0),
+                            if c.braced { "stužený" } else { "nestužený" },
+                            if c.in_frame {
+                                ", v ráme s prievlakmi"
+                            } else {
+                                ""
+                            },
+                            c.cnom,
+                            c.exposure
+                        ),
+                    ),
+                ];
+                for i in &c.items {
+                    v.push((i.0.clone(), i.1.clone()));
+                }
+                for n in &c.notes {
+                    v.push(("Poznámka".into(), n.clone()));
+                }
+                v
+            }
+        };
+        items.push((name, v));
+    }
+    let done = cc.missing.is_empty();
+    if !items.is_empty() || !done {
+        let mut waiting = cc.missing.clone();
+        waiting.extend(
+            cc.notes
+                .iter()
+                .filter(|n| n.contains("nie je stabilný"))
+                .cloned(),
+        );
+        out.push(CheckPrep {
+            title: "Posudok ŽB stĺpov a prievlakov (rám)".into(),
+            norm: "STN EN 1992-1-1 + NA:2015 (5.2, 5.4, 5.8, 6.1, 6.2, 9.2, 9.5), príloha B".into(),
+            items,
+            done,
+            waiting,
+            results: if done {
+                vec![]
+            } else {
+                vec![
+                    "NEd, MEd (rám, imperfekcie, 2. rád)".into(),
+                    "N–M únosnosť, dvojosový ohyb".into(),
+                    "výstuž stĺpov a prievlakov".into(),
+                ]
+            },
+        });
+    }
     // footings
     let mut items = vec![];
     for f in &t.footings {

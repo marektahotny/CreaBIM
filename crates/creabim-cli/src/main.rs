@@ -967,6 +967,64 @@ fn print_statics(m: &Model) {
             );
         }
     }
+    let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
+    if !cc.missing.is_empty() {
+        println!("== ŽB stĺpy: chýba {}", cc.missing.join(", "));
+    }
+    println!("== Rám ŽB prievlakov");
+    for b in &cc.beams {
+        println!(
+            "{} | L {:.2} | konce: {} / {}",
+            b.name, b.length, b.ends[0], b.ends[1]
+        );
+        for (model, mp, mn, v) in &b.cases {
+            println!("   {model}: M+ {mp:.2} kNm, M− {mn:.2} kNm, V {v:.2} kN");
+        }
+        match &b.check {
+            Some(Ok(c)) => {
+                println!(
+                    "   výstuž: {} | využitie {:.2}",
+                    c.reinforcement(),
+                    c.utilisation()
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+            Some(Err(e)) => println!("   chyba: {e}"),
+            None => {}
+        }
+    }
+    println!("== ŽB stĺpy");
+    for (_, c) in &cc.columns {
+        match c {
+            Err(e) => println!("  chyba: {e}"),
+            Ok(c) => {
+                println!(
+                    "{} | {} | l {:.2} l0 {:.2} | {} | využitie {:.2} | {}",
+                    c.name,
+                    c.shape.label(),
+                    c.l,
+                    c.l0,
+                    c.reinforcement(),
+                    c.utilisation(),
+                    if c.braced { "stužený" } else { "nestužený" }
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+        }
+    }
+    for n in &cc.notes {
+        println!("· {n}");
+    }
     for w in &td.warnings {
         println!("! {w}");
     }

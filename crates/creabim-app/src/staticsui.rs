@@ -769,7 +769,7 @@ fn inputs(
                 None,
             );
             ui.end_row();
-            ui.label(t("Stirrups of RC lintels"));
+            ui.label(t("Stirrups of RC lintels, beams and columns"));
             egui::ComboBox::from_id_salt("statics.stirrup")
                 .selected_text(format!("Ø{:.0}", s.stirrup))
                 .show_ui(ui, |ui| {
@@ -801,6 +801,53 @@ fn inputs(
                     .speed(1.0)
                     .suffix(" mm"),
             );
+            ui.end_row();
+            ui.label(t("Exposure class of columns outside the walls"));
+            choose(
+                ui,
+                "statics.col_xc",
+                &mut s.col_exposure_out,
+                &statics::keys(tables, statics::T_CONCRETE_COVER),
+                None,
+            );
+            ui.end_row();
+            ui.label(t("Relative humidity round RC columns (in walls / outside)"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.col_rh_in)
+                        .range(20.0..=100.0)
+                        .speed(1.0)
+                        .suffix(" %"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut s.col_rh_out)
+                        .range(20.0..=100.0)
+                        .speed(1.0)
+                        .suffix(" %"),
+                );
+            });
+            ui.end_row();
+            ui.label(t("Concrete's age when loaded t0 / cement class"))
+                .on_hover_text(t("For the creep of RC columns (STN EN 1992-1-1, annex B)"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.col_t0)
+                        .range(1.0..=365.0)
+                        .speed(1.0)
+                        .suffix(" d"),
+                );
+                egui::ComboBox::from_id_salt("statics.cement")
+                    .selected_text(s.col_cement.clone())
+                    .show_ui(ui, |ui| {
+                        for c in ["S", "N", "R"] {
+                            ui.selectable_value(&mut s.col_cement, c.to_string(), c);
+                        }
+                    });
+            });
+            ui.end_row();
+            ui.label(t("Column feet fixed in their pads"));
+            ui.checkbox(&mut s.col_base_fixed, "")
+                .on_hover_text(t("Off: a column's foot is a hinge (on the safe side for the frame); a free-standing column with no wall to lean on needs it fixed"));
             ui.end_row();
             ui.label(t("Design bearing resistance of the ground Rd"));
             ui.horizontal(|ui| {

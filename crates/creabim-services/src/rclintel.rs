@@ -289,7 +289,7 @@ impl Norm {
     }
 
     /// η and λ of the rectangular stress block (3.19)–(3.22).
-    fn block(&self) -> (f64, f64) {
+    pub(crate) fn block(&self) -> (f64, f64) {
         if self.fck <= 50.0 {
             (1.0, 0.8)
         } else {
@@ -448,7 +448,7 @@ pub struct RingCheck {
     pub notes: Vec<String>,
 }
 
-fn area(n: usize, phi: f64) -> f64 {
+pub(crate) fn area(n: usize, phi: f64) -> f64 {
     n as f64 * std::f64::consts::PI * phi * phi / 4.0
 }
 
@@ -515,7 +515,7 @@ fn quasi(l: &Load, tables: &[ParamTable], cat: &str, snow: &str) -> Option<f64> 
 /// The bars of one layer: n × φ fitting into the width b (mm) between
 /// the stirrups, at the least area of at least `need` mm² (2 bars at
 /// least): fewer bars when the areas tie.
-fn pick_bars(
+pub(crate) fn pick_bars(
     n: &Norm,
     b: f64,
     cover_w: f64,
@@ -560,7 +560,7 @@ fn pick_from(
 
 /// The tension steel a moment needs in a rectangle b × d (mm, kNm):
 /// As mm², ξ; none past ξlim (the section too small).
-fn bending(n: &Norm, b: f64, d: f64, m: f64) -> (f64, f64, f64) {
+pub(crate) fn bending(n: &Norm, b: f64, d: f64, m: f64) -> (f64, f64, f64) {
     let (eta, lambda) = n.block();
     let fc = eta * n.fcd;
     let mu = m * 1e6 / (b * d * d * fc);
@@ -1535,7 +1535,7 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The values of pbs/statika-parametre.tsv the check reads (SK NA),
