@@ -865,6 +865,13 @@ impl UtilityLine {
         self.kind.flows() && self.state != NetState::Cancelled
     }
 
+    /// What a legend knows the network by whatever the language: its
+    /// kind, state and note ("Water|Existing|PE 100 32x3"), the key of a
+    /// row text of the designer's own ([`crate::View::row_texts`]).
+    pub fn key(&self) -> String {
+        format!("{:?}|{:?}|{}", self.kind, self.state, self.note.trim())
+    }
+
     pub fn crossed(&self) -> bool {
         self.state == NetState::Cancelled
     }
@@ -879,10 +886,12 @@ impl UtilityLine {
     }
 
     /// The legend's line: "Proposed - water main DN 32".
+    /// Its row in the site legend: "Jestvujúca verejná sieť - vodovod
+    /// pitný". The number of the map symbol table (6.162) is not written
+    /// (George 2026-12-10: not needed).
     pub fn legend(&self) -> String {
         let base = format!(
-            "{} {} - {}",
-            self.kind.norm(),
+            "{} - {}",
             crate::words::tr(self.state.label()),
             crate::words::tr(self.kind.label()).to_lowercase()
         );

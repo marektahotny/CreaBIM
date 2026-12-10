@@ -435,6 +435,21 @@ fn from_above(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
             }
         }
     }
+    // a paved area's own pattern (flags 600×400 shifted, lines…) over its
+    // surface, as its row in the site legend shows it (George 2026-12-10:
+    // the legend had the flags, the site plan an empty outline)
+    for e in model.iter() {
+        let area = matches!(&e.kind, ElementKind::Site(s)
+            if matches!(s.form, creabim_core::site::SiteForm::Area { .. }));
+        if !area || !scene.iter().any(|s| s.id == e.id) {
+            continue;
+        }
+        items.extend(
+            crate::members::member_plan(model, e, cut)
+                .into_iter()
+                .filter(|it| matches!(it, PlanItem::Line { pen: Pen::Fine, .. })),
+        );
+    }
     // grids and section marks, from the plan of its level
     for it in crate::plan::plan_view_with(model, level, cut, &v.graphics).items {
         let keep = model
@@ -724,6 +739,43 @@ mod tests {
             level: lv[1],
             cut_height: 1.2,
         };
+    }
+
+    #[test]
+    fn a_site_plan_draws_a_paved_areas_flags() {
+        // George 2026-12-10: the legend had the flags 600×400, the site
+        // plan an empty outline
+        let (mut m, lv, _) = levels();
+        let area = Element::new(
+            "Spevnená plocha parkovania",
+            ElementKind::Site(creabim_core::site::Site::area(
+                lv[1],
+                vec![
+                    DVec2::new(-12.0, 0.0),
+                    DVec2::new(-4.5, 0.0),
+                    DVec2::new(-4.5, 5.0),
+                    DVec2::new(-12.0, 5.0),
+                ],
+                0.52,
+                creabim_core::site::Pattern::Units {
+                    size: DVec2::new(0.6, 0.4),
+                    stagger: true,
+                    angle: 0.0,
+                },
+            )),
+        );
+        let id = area.id;
+        Transaction::new("a").insert(area).apply(&mut m).unwrap();
+        let mut v = View::plan(lv[1]);
+        v.graphics.range.from_above = true;
+        v.graphics.range.footprint = true;
+        let d = plan(&m, &v, lv[1], 1.2);
+        let flags = d
+            .items
+            .iter()
+            .filter(|it| matches!(it, PlanItem::Line { id: i, pen: Pen::Fine, .. } if *i == id))
+            .count();
+        assert!(flags > 20, "{flags}");
     }
 
     #[test]

@@ -2684,6 +2684,13 @@ pub struct View {
     /// The notes switched off: kept in [`View::notes`], not written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes_off: Vec<String>,
+    /// A legend's rows written in the designer's own words instead of
+    /// the usual ones, by what the row is of (a utility network's
+    /// [`crate::utility::UtilityLine::key`]): "SO 02 Vodovodná prípojka"
+    /// for a connection that is a building object of its own (George
+    /// 2026-12-10).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub row_texts: BTreeMap<String, String>,
     /// How far a plan is turned on screen and on paper, degrees
     /// anticlockwise (Revit's "true north" orientation of a site plan):
     /// the model stays as it is, so the floor plans keep square to the
@@ -3332,6 +3339,7 @@ impl View {
             perimeter: None,
             notes: String::new(),
             notes_off: vec![],
+            row_texts: BTreeMap::new(),
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3388,6 +3396,7 @@ impl View {
             perimeter: None,
             notes: String::new(),
             notes_off: vec![],
+            row_texts: BTreeMap::new(),
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3441,6 +3450,7 @@ impl View {
             perimeter: None,
             notes: String::new(),
             notes_off: vec![],
+            row_texts: BTreeMap::new(),
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3495,6 +3505,7 @@ impl View {
             perimeter: None,
             notes: String::new(),
             notes_off: vec![],
+            row_texts: BTreeMap::new(),
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3554,6 +3565,7 @@ impl View {
             perimeter: None,
             notes: String::new(),
             notes_off: vec![],
+            row_texts: BTreeMap::new(),
             turn: 0.0,
             spatial: false,
             label_moves: vec![],

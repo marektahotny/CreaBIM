@@ -11523,6 +11523,41 @@ crate::props::row(ui, "File names", |ui| {
                         // the switched-off notes of lines no longer there
                         v.notes_off.retain(|o| lines.iter().any(|l| l == o.trim()));
                     }
+                    // the site legend's networks in the designer's own
+                    // words, e.g. a connection that is a building object
+                    // of its own (George 2026-12-10)
+                    if v.site_legend {
+                        let nets = creabim_geom::serviceslegend::networks(self.doc.model());
+                        if !nets.is_empty() {
+                            ui.label(crate::i18n::t("Own text of the networks in the legend"));
+                        }
+                        for (i, n) in nets.iter().enumerate() {
+                            let key = n.key();
+                            let mut own = v.row_texts.get(&key).cloned().unwrap_or_default();
+                            let usual = n.legend();
+                            if ui
+                                .push_id(("legend-net", i), |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut own)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text(usual.as_str()),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(crate::i18n::t(
+                                    "Empty: the usual text (state and kind of the network)",
+                                ))
+                                .changed()
+                            {
+                                if own.trim().is_empty() {
+                                    v.row_texts.remove(&key);
+                                } else {
+                                    v.row_texts.insert(key, own);
+                                }
+                                label = "Own text in the legend";
+                            }
+                        }
+                    }
                     // a services plan is one trade's, or every trade's
                     if matches!(v.kind, ViewKind::Plan { .. })
                         && creabim_core::viewmodes::DisplayMode::of(v)
