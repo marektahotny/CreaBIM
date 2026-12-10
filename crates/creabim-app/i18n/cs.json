@@ -1,4 +1,7 @@
 {
+ "Not connected to the drain (no pipe ends at the waste of its trap, the calculation leaves it out):": "Nenapojeno na kanalizaci (u odpadu jejich zápachové uzávěrky nekončí žádné potrubí, výpočet je nezapočítá):",
+ "A dishwasher by the sink (within 1.5 m) drains by its hose into the appliance connector of the sink's trap HL 100 and is counted with the sink.": "Myčka nádobí u dřezu (do 1,5 m) se napojuje odpadní hadicí do přípojky pro myčku na zápachové uzávěrce dřezu HL 100 a počítá se spolu s dřezem.",
+ "Traps": "Zápachové uzávěrky",
  "A piece of pipe between fittings too short:": "Příliš krátký kus potrubí mezi tvarovkami:",
  "their laying lengths need": "jejich stavební délky potřebují",
  "Lengthen": "Prodloužit",

@@ -372,6 +372,14 @@ pub fn placed_spec(model: &Model, e: &Element, family: &str) -> FixtureSpec {
     if let Some(spec) = product_of(key, base.clone()) {
         return spec;
     }
+    // a dishwasher by a sink drains into its trap (George 2026-12-10:
+    // "umyvacka riadu ... cez co sa napajaju na kanalizaciu")
+    if sink_of(model, e).is_some() {
+        return FixtureSpec {
+            trap: BY_SINK.into(),
+            ..base
+        };
+    }
     // an object of the element library: the product as its type's
     // description gives it (from the library's file)
     if key.is_some_and(|k| k.starts_with(crate::extlib::OBJECT_PREFIX)) {
@@ -392,6 +400,104 @@ pub fn placed_spec(model: &Model, e: &Element, family: &str) -> FixtureSpec {
         }
     }
     base
+}
+
+/// The outside diameter, mm, of the outlet a placed fixture's trap gives
+/// a drain pipe of `pipe` mm (George 2026-12-10: "vsetky spotrebice
+/// odkontroluj cez co sa napajaju na kanalizaciu"): the HL traps of the
+/// legend come as DN 40 and DN 50 (HL 134/40|50, HL 100/40|50, HL 404,
+/// HL 514, HL 555N: DN 40/50), the one of the pipe's size, DN 50 on a
+/// wider pipe; a JIKA basin's bottle trap DN 32; a WC's pan DN 100 (the
+/// JIKA module's elbow DN 90/110); none where the fixture is not one
+/// of the legend's kinds or takes no waste.
+pub fn outlet_of(model: &Model, e: &Element, pipe: f64) -> Option<f64> {
+    let family = fixture::family_of(model, e)?;
+    let key = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.as_deref());
+    let key = key.map(|k| k.rsplit('/').next().unwrap_or(k));
+    if key.is_some_and(|k| k.starts_with("jika-basin")) {
+        return Some(32.0);
+    }
+    match kind_of(&family.to_lowercase())? {
+        // the module's drain elbow DN 90/110 takes either pipe
+        Kind::HungWc if (89.5..109.5).contains(&pipe) => Some(90.0),
+        Kind::HungWc | Kind::Wc => Some(110.0),
+        Kind::Tap => None,
+        _ => Some(if pipe >= 49.5 { 50.0 } else { 40.0 }),
+    }
+}
+
+/// How far from a sink a dishwasher may stand and drain by its hose into
+/// the sink trap's appliance connector, m: the kitchen units next to it
+/// (an assumption, no maker's figure: told George).
+pub const HOSE_REACH: f64 = 1.5;
+
+/// The sink a dishwasher drains into by its hose (HL 100 "s prípojkou
+/// pre umývačku"): the nearest on its level within [`HOSE_REACH`] of
+/// it; none for another fixture or a dishwasher with no sink by it
+/// (it takes its own trap HL 404 and pipe).
+pub fn sink_of(model: &Model, e: &Element) -> Option<ElementId> {
+    let ElementKind::Object(o) = &e.kind else {
+        return None;
+    };
+    if !drains_into_sink(fixture::family_of(model, e)?) {
+        return None;
+    }
+    model
+        .iter()
+        .filter_map(|s| match &s.kind {
+            ElementKind::Object(so)
+                if s.id != e.id
+                    && so.level == o.level
+                    && fixture::family_of(model, s).is_some_and(is_sink) =>
+            {
+                Some((s.id, so.position.distance(o.position)))
+            }
+            _ => None,
+        })
+        .filter(|x| x.1 <= HOSE_REACH)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|x| x.0)
+}
+
+/// What a dishwasher by a sink drains through (its trap's line).
+pub const BY_SINK: &str =
+    "odtoková hadica do prípojky pre umývačku na zápachovej uzávierke drezu HL 100";
+
+/// Does a fixture of `family` want a drain pipe of its own: every one with
+/// a trap of the legend (not an outside tap), a bidet, a urinal, a floor
+/// drain?
+pub fn needs_drain(family: &str) -> bool {
+    let f = family.to_lowercase();
+    takes_waste(&f) || ["bidet", "pisoár", "vpusť"].iter().any(|k| f.contains(k))
+}
+
+/// The trap a placed fixture brings to the bill (its legend's line): none
+/// for a WC (in its pan, the module's elbow with the module), a
+/// dishwasher draining into the sink's trap or a fixture with none.
+pub fn trap_item(model: &Model, e: &Element) -> Option<String> {
+    let family = fixture::family_of(model, e)?;
+    let trap = placed_spec(model, e, family).trap;
+    if trap.is_empty() || trap.starts_with("zápachová uzávierka v mise") || trap == BY_SINK {
+        return None;
+    }
+    Some(trap)
+}
+
+/// Does a fixture of `family` drain by its hose into a sink's trap where
+/// one stands by it (a dishwasher: HL 100 "s prípojkou pre umývačku")?
+pub fn drains_into_sink(family: &str) -> bool {
+    kind_of(&family.to_lowercase()) == Some(Kind::Dishwasher)
+}
+
+/// Is `family` a sink (its trap takes a dishwasher's hose)?
+pub fn is_sink(family: &str) -> bool {
+    kind_of(&family.to_lowercase()) == Some(Kind::Sink)
+}
+
+/// Does a fixture of `family` drain into the foul drain by its own trap
+/// (every kind of the legend but an outside tap)?
+pub fn takes_waste(family: &str) -> bool {
+    kind_of(&family.to_lowercase()).is_some_and(|k| k != Kind::Tap)
 }
 
 /// A row of the legend: a type, how many there are and which.

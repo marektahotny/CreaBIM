@@ -243,9 +243,11 @@ impl CreaBimApp {
             NetCalc::Drain(Some(_), _) => Some(self.memo.get("drain.checks", model, (), || {
                 creabim_services::fittings::drain_checks(model)
                     .into_iter()
-                    .filter(|c| {
-                        matches!(model.get(c.pipe()).map(|e| &e.kind),
-                            Some(creabim_core::ElementKind::Pipe(p)) if p.system == "K")
+                    .filter(|c| match model.get(c.pipe()).map(|e| &e.kind) {
+                        Some(creabim_core::ElementKind::Pipe(p)) => p.system == "K",
+                        // a fixture not drained
+                        Some(creabim_core::ElementKind::Object(_)) => true,
+                        _ => false,
                     })
                     .collect::<Vec<_>>()
             })),
@@ -1871,6 +1873,9 @@ fn drain_body(
     // doplnat tvarovky")
     use creabim_services::fittings::DrainCheck;
     for c in checks {
+        if matches!(c, DrainCheck::Unconnected { .. }) {
+            continue;
+        }
         ui.horizontal_wrapped(|ui| {
             let what = match c {
                 DrainCheck::Funnel { outlet, .. } => format!(
@@ -1897,12 +1902,18 @@ fn drain_body(
                     t("their laying lengths need"),
                     num(need * 1000.0, 0)
                 ),
+                // in one line below
+                DrainCheck::Unconnected { .. } => return,
             };
             ui.colored_label(ui.visuals().error_fg_color, what);
             let name = model
                 .get(c.pipe())
                 .map_or(String::new(), |e| e.name.clone());
-            let name = if name.is_empty() { t("Pipe") } else { name };
+            let name = if !name.is_empty() {
+                name
+            } else {
+                t("Pipe")
+            };
             if ui.link(name).clicked() {
                 *select = Some(c.pipe());
             }
@@ -1917,6 +1928,29 @@ fn drain_body(
                     }
                 } else {
                     ui.label(t("no room to move the fitting on: change the drawing"));
+                }
+            }
+        });
+    }
+    // the fixtures no pipe takes the waste of, in one line
+    let open: Vec<ElementId> = checks
+        .iter()
+        .filter(|c| matches!(c, DrainCheck::Unconnected { .. }))
+        .map(|c| c.pipe())
+        .collect();
+    if !open.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                t("Not connected to the drain (no pipe ends at the waste of its trap, the calculation leaves it out):"),
+            )
+            .on_hover_text(t("A dishwasher by the sink (within 1.5 m) drains by its hose into the appliance connector of the sink's trap HL 100 and is counted with the sink."));
+            for id in open {
+                let name = model.get(id).map_or(String::new(), |e| e.name.clone());
+                // a fixture's name is the catalogue's, in English
+                let name = if name.is_empty() { t("Fixture") } else { t(&name).to_string() };
+                if ui.link(name).clicked() {
+                    *select = Some(id);
                 }
             }
         });

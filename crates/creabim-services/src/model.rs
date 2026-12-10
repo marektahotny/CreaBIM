@@ -17,7 +17,7 @@ use glam::DVec3;
 /// How near two ends must be to join, m.
 const JOIN: f64 = 0.02;
 /// How near a pipe's end must be to a fixture's connector, m.
-const REACH: f64 = 0.03;
+pub(crate) const REACH: f64 = 0.03;
 
 /// A network built from the model, and what of the model each node is.
 #[derive(Clone, Debug, Default)]
@@ -211,6 +211,33 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             }
         }
     }
+    // a dishwasher by a sink drains by its hose into the sink's trap
+    // (fixturespec::sink_of): it hangs on where the sink does
+    let mut by_sink: Vec<Vec<(ElementId, &'static str, String, f64)>> = vec![vec![]; points.len()];
+    if code == "K" {
+        for e in model.iter() {
+            let Some(sink) = crate::fixturespec::sink_of(model, e) else {
+                continue;
+            };
+            if at_point.iter().flatten().any(|x| x.0 == e.id) {
+                continue;
+            }
+            let Some(i) = at_point
+                .iter()
+                .position(|x| x.as_ref().is_some_and(|x| x.0 == sink))
+            else {
+                continue;
+            };
+            let Some(family) = fixture::family_of(model, e) else {
+                continue;
+            };
+            let dn = fixture::connectors(model, e)
+                .iter()
+                .find(|c| c.kind == ConnKind::K)
+                .map_or(40.0, |c| c.dn);
+            by_sink[i].push((e.id, family, e.name.clone(), dn));
+        }
+    }
     // where plant stands (a water heater's cold inlet, its hot outlet)
     let conn = if code == "TV" {
         ConnKind::TV
@@ -378,6 +405,19 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             data.connector_nominal_mm = dn;
             n.fixture = Some(data);
             add(&mut out, Some(here), n, None, Some(id));
+            // and a dishwasher draining into its trap
+            for (id, family, name, dn) in &by_sink[to] {
+                let mut n = point_node(NodeKind::Fixture, p, out.net.nodes.len());
+                n.name = if name.is_empty() {
+                    family.to_string()
+                } else {
+                    name.clone()
+                };
+                let mut data = match_fixture(&s.fixtures, &s.unknown_fixture, family, name);
+                data.connector_nominal_mm = *dn;
+                n.fixture = Some(data);
+                add(&mut out, Some(here), n, None, Some(*id));
+            }
         }
         // pushed in reverse, so the run is taken first
         for (m, &n) in next.iter().enumerate().rev() {

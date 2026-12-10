@@ -226,7 +226,7 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 });
             } else if is_drain(x.pipe.kind()) {
                 // a fixture's or a funnel's outlet into the pipe
-                if let Some(d) = outlet_at(&free, pos) {
+                if let Some(d) = outlet_at(model, &free, pos, x.pipe.outer_mm) {
                     let t = pipe_types::by_id(&x.pipe.pipe_type);
                     for p in outlet_parts(t, x.pipe.outer_mm, d, 0) {
                         out.push(Fitting {
@@ -1461,9 +1461,21 @@ pub struct FreeEnds {
     connections: Vec<DVec3>,
     valves: Vec<DVec3>,
     /// The fixtures' and devices' drain outlets, and a drip funnel's or
-    /// condensate trap's on a drain pipe's end (HL21's DN32): where, and
-    /// the outlet's outside diameter, mm.
-    outlets: Vec<(DVec3, f64, bool)>,
+    /// condensate trap's on a drain pipe's end (HL21's DN32).
+    outlets: Vec<Outlet>,
+}
+
+/// A drain outlet a pipe's free end may take.
+struct Outlet {
+    at: DVec3,
+    /// Its outside diameter, mm: the connector's (a device's hose), the
+    /// funnel's.
+    d: f64,
+    /// A drip funnel's or condensate trap's on a drain pipe.
+    funnel: bool,
+    /// The fixture it is of: its trap gives the pipe the outlet of the
+    /// pipe's size where it comes in two ([`fixturespec::outlet_of`]).
+    object: Option<ElementId>,
 }
 
 /// A fixture's drain outlet DN as the drain pipe it matches, outside
@@ -1491,7 +1503,12 @@ pub fn free_ends(model: &Model) -> FreeEnds {
                 for c in creabim_core::fixture::connectors(model, e) {
                     connections.push(c.at + DVec3::Z * floor);
                     if c.kind == creabim_core::fixture::ConnKind::K {
-                        outlets.push((c.at + DVec3::Z * floor, outlet_d(c.dn), false));
+                        outlets.push(Outlet {
+                            at: c.at + DVec3::Z * floor,
+                            d: outlet_d(c.dn),
+                            funnel: false,
+                            object: Some(e.id),
+                        });
                     }
                 }
             }
@@ -1517,7 +1534,12 @@ pub fn free_ends(model: &Model) -> FreeEnds {
                                 } else {
                                     x.fits.first().copied().unwrap_or(p.outer_mm)
                                 };
-                                outlets.push((v.at(p) + DVec3::Z * z, d, true));
+                                outlets.push(Outlet {
+                                    at: v.at(p) + DVec3::Z * z,
+                                    d,
+                                    funnel: true,
+                                    object: None,
+                                });
                             }
                         }
                     }
@@ -1533,19 +1555,27 @@ pub fn free_ends(model: &Model) -> FreeEnds {
     }
 }
 
-/// The outlet a drain pipe's free end at `pos` takes: a drip funnel's on
-/// it, else a fixture's there; its outside diameter, mm.
-fn outlet_at(free: &FreeEnds, pos: DVec3) -> Option<f64> {
+/// The outlet a drain pipe of `pipe` mm with its free end at `pos` takes:
+/// a drip funnel's on it, else a fixture's there (its trap's, see
+/// [`fixturespec::outlet_of`]); its outside diameter, mm.
+fn outlet_at(model: &Model, free: &FreeEnds, pos: DVec3, pipe: f64) -> Option<f64> {
     let near =
         |q: &DVec3| q.truncate().distance(pos.truncate()) < 0.05 && (q.z - pos.z).abs() < 0.3;
     // the funnel's first (it stands between the device and the pipe)
     let find = |funnel: bool| {
         free.outlets
             .iter()
-            .find(|(q, _, f)| *f == funnel && near(q))
-            .map(|(_, d, _)| *d)
+            .find(|o| o.funnel == funnel && near(&o.at))
     };
-    find(true).or_else(|| find(false))
+    if let Some(o) = find(true) {
+        return Some(o.d);
+    }
+    let o = find(false)?;
+    let trap = o
+        .object
+        .and_then(|id| model.get(id))
+        .and_then(|e| crate::fixturespec::outlet_of(model, e, pipe));
+    Some(trap.unwrap_or(o.d))
 }
 
 /// The pieces a drain pipe of make `t` and outside diameter `big` takes a
@@ -1686,7 +1716,7 @@ pub fn drain_nodes_over(model: &Model, min: f64) -> Vec<DrainNode> {
                 });
             } else if x.pipe.outer_mm > min && is_drain(x.pipe.kind()) {
                 // a fixture's or a funnel's outlet into the pipe
-                let parts = outlet_at(&free, pos)
+                let parts = outlet_at(model, &free, pos, x.pipe.outer_mm)
                     .map(|d| {
                         outlet_parts(pipe_types::by_id(&x.pipe.pipe_type), x.pipe.outer_mm, d, 0)
                     })
@@ -2090,18 +2120,63 @@ pub enum DrainCheck {
         to: DVec3,
         whole: Option<ElementId>,
     },
+    /// A fixture no foul drain pipe takes the waste of (George 2026-12-10:
+    /// "vsetky spotrebice odkontroluj cez co sa napajaju na kanalizaciu"):
+    /// no pipe's end at its waste connection, as the drainage calculation
+    /// finds them; a dishwasher by a sink drains into the sink's trap
+    /// ([`crate::fixturespec::sink_of`]) and is not one.
+    Unconnected { object: ElementId, at: DVec3 },
 }
 
 impl DrainCheck {
-    /// The pipe it is on.
+    /// The pipe it is on; the fixture, for [`DrainCheck::Unconnected`].
     pub fn pipe(&self) -> ElementId {
         match self {
             DrainCheck::Funnel { pipe, .. }
             | DrainCheck::Narrow { pipe, .. }
             | DrainCheck::NoPiece { pipe, .. }
             | DrainCheck::Short { pipe, .. } => *pipe,
+            DrainCheck::Unconnected { object, .. } => *object,
         }
     }
+}
+
+/// The fixtures no foul drain pipe takes the waste of (see
+/// [`DrainCheck::Unconnected`]).
+pub fn unconnected(model: &Model) -> Vec<DrainCheck> {
+    let ends: Vec<DVec3> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.kind() == SystemKind::Sanitary => Some(ends(model, p)),
+            _ => None,
+        })
+        .flat_map(|(a, b)| [a, b])
+        .collect();
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        let Some(family) = creabim_core::fixture::family_of(model, e) else {
+            continue;
+        };
+        if !crate::fixturespec::needs_drain(family)
+            || crate::fixturespec::sink_of(model, e).is_some()
+        {
+            continue;
+        }
+        let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+        for c in creabim_core::fixture::connectors(model, e) {
+            if c.kind != creabim_core::fixture::ConnKind::K {
+                continue;
+            }
+            let at = c.at + DVec3::Z * floor;
+            if !ends.iter().any(|q| q.distance(at) <= crate::model::REACH) {
+                out.push(DrainCheck::Unconnected { object: e.id, at });
+            }
+        }
+    }
+    out
 }
 
 /// The drains' junctions to put right (see [`DrainCheck`]).
@@ -2129,7 +2204,10 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
                 let near = |q: &DVec3| {
                     q.truncate().distance(pos.truncate()) < 0.05 && (q.z - pos.z).abs() < 0.3
                 };
-                let Some(&(_, d, _)) = free.outlets.iter().find(|(q, _, f)| !*f && near(q)) else {
+                if !free.outlets.iter().any(|o| !o.funnel && near(&o.at)) {
+                    continue;
+                }
+                let Some(d) = outlet_at(model, &free, pos, x.pipe.outer_mm) else {
                     continue;
                 };
                 if funnels.iter().any(near) {
@@ -2185,6 +2263,7 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
         }
     }
     out.extend(short_pieces(model));
+    out.extend(unconnected(model));
     out
 }
 
@@ -2773,5 +2852,84 @@ mod tests {
         assert!(!drain_checks(&m)
             .iter()
             .any(|c| matches!(c, DrainCheck::Short { .. })));
+    }
+
+    #[test]
+    fn every_fixture_drains_through_its_trap_or_is_told() {
+        let mut m = model(&[]);
+        let level = m.levels().next().unwrap().0.id;
+        let mut ids = vec![];
+        for (key, x) in [
+            ("starter/sink-unit-1000", 0.0),
+            ("starter/pd-umyvacka-riadu", 1.0),
+            ("starter/pd-pracka", 5.0),
+            ("starter/washbasin", 8.0),
+        ] {
+            let o = creabim_core::catalogue::starter(key).unwrap();
+            let (tx, id) =
+                creabim_core::objects::place(&m, &o, level, glam::DVec2::new(x, 0.0), 0.0);
+            tx.apply(&mut m).unwrap();
+            ids.push(id);
+        }
+        let waste = |m: &Model, id| {
+            creabim_core::fixture::connectors(m, m.get(id).unwrap())
+                .into_iter()
+                .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+                .unwrap()
+                .at
+        };
+        // the basin's waste into an AS+ D50
+        let b = waste(&m, ids[3]);
+        let t = pipe_types::by_id("WAS").unwrap();
+        let z = t.size(50.0).unwrap();
+        let pipe = Element::new(
+            "Pipe",
+            ElementKind::Pipe(Pipe {
+                level,
+                system: "K".into(),
+                start: b,
+                end: b + DVec3::new(0.0, 1.0, -0.02),
+                pipe_type: "WAS".into(),
+                nominal_mm: 50.0,
+                outer_mm: z.outer_mm,
+                inner_mm: z.inner_mm,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: false,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
+            }),
+        );
+        Transaction::new("waste")
+            .insert(pipe)
+            .apply(&mut m)
+            .unwrap();
+        // HL 134/50 gives the D50 its own size: no connection piece
+        assert_eq!(
+            crate::fixturespec::outlet_of(&m, m.get(ids[3]).unwrap(), 50.0),
+            Some(50.0)
+        );
+        assert!(
+            derive(&m).iter().all(|f| !f.label.contains("Pripájací")),
+            "{:?}",
+            derive(&m)
+        );
+        // the sink and the washing machine have no pipe; the dishwasher
+        // by the sink drains into its trap
+        let open: Vec<ElementId> = unconnected(&m).iter().map(|c| c.pipe()).collect();
+        assert_eq!(open, vec![ids[0], ids[2]]);
+        let dish = m.get(ids[1]).unwrap();
+        assert_eq!(crate::fixturespec::sink_of(&m, dish), Some(ids[0]));
+        assert_eq!(crate::fixturespec::trap_item(&m, dish), None);
+        assert!(crate::fixturespec::trap_item(&m, m.get(ids[2]).unwrap())
+            .is_some_and(|t| t.contains("HL 404")));
+        // away from the sink it wants a pipe of its own
+        let o = creabim_core::catalogue::starter("starter/pd-umyvacka-riadu").unwrap();
+        let (tx, far) =
+            creabim_core::objects::place(&m, &o, level, glam::DVec2::new(3.5, 0.0), 0.0);
+        tx.apply(&mut m).unwrap();
+        assert!(unconnected(&m).iter().any(|c| c.pipe() == far));
+        assert_eq!(crate::fixturespec::sink_of(&m, m.get(far).unwrap()), None);
     }
 }
