@@ -821,6 +821,18 @@ pub fn facade_distance(model: &Model, at: DVec2, dir: DVec2, z: f64) -> Option<f
     best
 }
 
+/// Its gutter's outward direction in plan where it hangs: square to the
+/// gutter, away from the roof.
+pub fn downpipe_outward(model: &Model, d: &Downpipe) -> Option<DVec2> {
+    let g = gutter_of(model, d.gutter)?;
+    let s = d.at.clamp(0.0, g.length());
+    let st = g.stations();
+    let k = (0..st.len().saturating_sub(1))
+        .find(|i| s <= st[i + 1] + 1e-9)
+        .unwrap_or(0);
+    g.outward(model).get(k).copied()
+}
+
 /// The downpipe's axis, top down: from the gutter's outlet a short neck
 /// down, then (turned to the wall) the offset by its elbows to the
 /// facade, and down the facade to its foot.
@@ -831,14 +843,7 @@ pub fn downpipe_path(model: &Model, d: &Downpipe) -> Vec<DVec3> {
     let r = d.size_mm / 2000.0;
     let neck = (top - (d.size_mm / 1000.0)).max(foot);
     let mut path = vec![at.extend(top), at.extend(neck)];
-    let inward = gutter_of(model, d.gutter).and_then(|g| {
-        let s = d.at.clamp(0.0, g.length());
-        let st = g.stations();
-        let k = (0..st.len().saturating_sub(1))
-            .find(|i| s <= st[i + 1] + 1e-9)
-            .unwrap_or(0);
-        g.outward(model).get(k).map(|n| -*n)
-    });
+    let inward = downpipe_outward(model, d).map(|n| -n);
     if let (true, Some(dir)) = (d.to_wall, inward) {
         if let Some(face) = facade_distance(model, at, dir, neck) {
             let run = face - d.facade_gap - r;
