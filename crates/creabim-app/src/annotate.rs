@@ -739,11 +739,27 @@ pub fn click(
                         )
                     })
                     .flatten();
-                let fall = pipe.map(|(_, p)| {
+                let mut fall = pipe.map(|(_, p)| {
                     let run = (p.end - p.start).truncate().length().max(1e-9);
                     (p.start.z - p.end.z).abs() / run
                 });
-                let down = pipe.and_then(|(_, p)| creabim_geom::annotate::pipe_slope(p, None)?.1);
+                let mut down =
+                    pipe.and_then(|(_, p)| creabim_geom::annotate::pipe_slope(p, None)?.1);
+                // on a sloped slab: its fall along the line (George 2026-12-10)
+                if pipe.is_none() && plan {
+                    if let Some((_, s)) = creabim_geom::annotate::slope_slab(
+                        model,
+                        view,
+                        [a.0.host, b.0.host],
+                        a.1,
+                        b.1,
+                    ) {
+                        let u = (b.1 - a.1).normalize_or_zero();
+                        fall = s.slope.map(|sl| sl.g.dot(u).abs());
+                        down =
+                            creabim_geom::annotate::slab_slope(s, a.1, b.1, None).and_then(|r| r.1);
+                    }
+                }
                 let (a, b) = match down {
                     Some(down) if (b.1 - a.1).dot(down) < 0.0 => (b, a),
                     _ => (a, b),

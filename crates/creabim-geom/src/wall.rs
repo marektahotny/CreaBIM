@@ -193,6 +193,9 @@ pub fn wall_layer_mesh_v(
             wall.start + d * u + n2 * w
         };
         let z = match top {
+            // a base standing on a sloped slab follows its top (George
+            // 2026-12-10); off the slab it stays at its own height
+            Some(t) if v <= 1e-9 && !t.base.is_empty() => t.base_at(xy).unwrap_or(z0),
             Some(t) if v >= h - 1e-9 => {
                 // an end running into a joined wall, just past the ceiling
                 // or roof it is held to, keeps that height rather than
@@ -366,6 +369,7 @@ mod tests {
                 g: DVec2::new(0.0, 0.2),
                 c: 2.3,
             }],
+            ..Default::default()
         };
         let m = wall_mesh(&wall(), 0.0, &[], &WallEnds::default(), Some(&top));
         assert!(

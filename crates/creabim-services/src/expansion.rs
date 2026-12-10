@@ -767,6 +767,7 @@ mod tests {
             layer_edges: vec![],
             kind: None,
             reinforcement: None,
+            slope: None,
         };
         Transaction::new("slab")
             .insert(Element::new("Slab", ElementKind::Slab(slab)))

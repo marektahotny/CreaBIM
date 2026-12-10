@@ -140,6 +140,7 @@ pub fn fit(
                 top: Default::default(),
                 disallow_join: [false; 2],
                 attach_top: vec![],
+                attach_base: vec![],
                 curtain: None,
                 layer_ends: vec![],
                 bulge: 0.0,
@@ -173,6 +174,7 @@ pub fn fit(
             Ok(ElementKind::Slab(Slab {
                 layer_edges: vec![],
                 reinforcement: None,
+                slope: None,
                 kind: None,
                 level,
                 boundary,

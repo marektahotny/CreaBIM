@@ -11515,5 +11515,19 @@
  "Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.": "Napište výšku tohoto konce stoupačky od ±0,000 a Enter. Tab: druhý konec; Esc: konec.",
  "Bottom point": "Spodní bod",
  "Top point": "Horní bod",
- "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží."
+ "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží.",
+ "Sloped slab": "Šikmá deska",
+ "The top tilts: it stays at the top offset along the fixed edge and rises (or falls, for a negative slope) square to it. The thickness is square to the slope; the sides stay plumb. Plans, sections, 3D, the take-off and walls attached to it follow.": "Horní povrch je šikmý: podél pevné hrany zůstává ve výšce odsazení horní plochy a kolmo na ni stoupá (při záporném sklonu klesá). Tloušťka je kolmá na sklon, boky desky jsou svislé. Půdorysy, řezy, 3D, výkaz výměr i stěny připojené k desce se přizpůsobí.",
+ "Slab slope": "Sklon",
+ "Rise of the top per 100 m in plan, square to the fixed edge: positive rises from the edge into the slab, negative falls.": "Stoupání horního povrchu na 100 m v půdorysu, kolmo na pevnou hranu: kladný sklon stoupá od hrany do desky, záporný klesá.",
+ "Fixed edge": "Pevná hrana",
+ "The edge along which the top stays at the top offset; edges are numbered from the slab's first corner, as drawn. The slope runs square to it.": "Hrana, podél které zůstává horní povrch ve výšce odsazení horní plochy; hrany jsou číslovány od prvního rohu desky v pořadí kreslení. Sklon je kolmý na ni.",
+ "Rise across": "Výškový rozdíl",
+ "How much higher the top lies at the slab's far side than at the fixed edge (negative: lower); typing it sets the slope.": "O kolik výše leží horní povrch na protilehlé straně desky než na pevné hraně (záporné: níže); zadáním se nastaví sklon.",
+ "Slope {} %, that is {}°, across {}.": "Sklon {} %, tj. {}°, na délce {}.",
+ "Top from {} to {}, underside from {} to {}.": "Horní povrch od {} do {}, spodní od {} do {}.",
+ "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových desek v % (šikmá deska), kolmo na první nakreslenou hranu, která zůstává ve výšce odsazení horní plochy: kladný stoupá od ní do desky, záporný klesá; 0 kreslí vodorovnou desku. Sklon a pevnou hranu každé desky změníte v jejích Vlastnostech.",
+ "Base follows the sloped slab": "Spodek podle šikmé desky",
+ "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.": "Zapnuto: spodek stěny sleduje horní povrch šikmé desky pod ní. Vypnuto: spodek zůstává vodorovně ve výšce odsazení spodku.",
+ "Wall base on sloped slab": "Spodek podle šikmé desky"
 }

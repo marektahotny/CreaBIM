@@ -231,6 +231,7 @@ pub fn rebase(model: &Model, e: &Element, from: ElementId, to: ElementId) -> Ele
             // a wall's height follows its top constraint as levels settle;
             // its attachments are to things on the old level
             w.attach_top.clear();
+            w.attach_base.clear();
             if let Some(h) = crate::walls::constrained_height(model, w) {
                 if h >= crate::walls::MIN_HEIGHT {
                     w.height = h;

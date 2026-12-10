@@ -170,7 +170,20 @@ pub fn outline(slab: &Slab, model: &Model) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
         Some(i) => slab.layer_outline(i),
         None => slab.outline(),
     };
-    (out, slab.holes.clone())
+    // on a sloped slab the sheets cover its length along the slope: the
+    // outline stretched up the slope, as laid out flat (šikmá doska)
+    let Some(sl) = slab.slope else {
+        return (out, slab.holes.clone());
+    };
+    let (u, k) = (sl.g.normalize_or_zero(), slab.slope_factor());
+    let unfold = |p: &DVec2| *p + u * (u.dot(*p - sl.at) * (k - 1.0));
+    (
+        out.iter().map(unfold).collect(),
+        slab.holes
+            .iter()
+            .map(|h| h.iter().map(unfold).collect())
+            .collect(),
+    )
 }
 
 fn area(p: &[DVec2]) -> f64 {

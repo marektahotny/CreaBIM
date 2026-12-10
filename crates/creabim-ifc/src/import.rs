@@ -1610,6 +1610,7 @@ impl<'a> Importer<'a> {
             top: Default::default(),
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,
@@ -1709,6 +1710,7 @@ impl<'a> Importer<'a> {
             kind: ElementKind::Slab(Slab {
                 layer_edges: vec![],
                 reinforcement: None,
+                slope: None,
                 kind: None,
                 level: lid,
                 boundary: p.outline,

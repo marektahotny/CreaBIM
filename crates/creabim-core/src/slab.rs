@@ -437,6 +437,7 @@ mod tests {
                 top: Default::default(),
                 disallow_join: [false; 2],
                 attach_top: vec![],
+                attach_base: vec![],
                 curtain: None,
                 layer_ends: vec![],
                 bulge: 0.0,
@@ -1159,5 +1160,179 @@ pub fn kind_of(model: &Model, slab: &Slab) -> crate::SlabKind {
         crate::SlabKind::Base
     } else {
         crate::SlabKind::Foundation
+    }
+}
+
+#[cfg(test)]
+mod slope_tests {
+    use crate::transform::Xform;
+    use crate::{Element, ElementId, ElementKind, Model, Slab, Transaction};
+    use glam::{DVec2, DVec3};
+
+    fn ramp() -> Slab {
+        // 4 × 10 m, the first edge along x at y = 0
+        let mut s = Slab::new(
+            ElementId::new(),
+            crate::polygon::rectangle(DVec2::ZERO, DVec2::new(4.0, 10.0)),
+            0.2,
+        );
+        s.make_ccw();
+        s
+    }
+
+    #[test]
+    fn a_slab_slopes_square_to_its_fixed_edge() {
+        let mut s = ramp();
+        let first = (0..4)
+            .find(|i| s.boundary[*i].y.abs() < 1e-9 && s.boundary[(i + 1) % 4].y.abs() < 1e-9)
+            .unwrap();
+        s.slope_from_edge(first, 5.0);
+        // the fixed edge keeps the top offset, the far side 0,5 m higher
+        assert!(s.rise_at(DVec2::new(1.0, 0.0)).abs() < 1e-12);
+        assert!((s.rise_at(DVec2::new(3.0, 10.0)) - 0.5).abs() < 1e-12);
+        assert_eq!(s.top_range(1.0), (1.0, 1.5));
+        let (edge, pct) = s.slope_edge().unwrap();
+        assert_eq!(edge, first);
+        assert!((pct - 5.0).abs() < 1e-9);
+        // square to the slope: upright thicker, the top longer than in plan
+        let k = (1.0f64 + 0.05 * 0.05).sqrt();
+        assert!((s.vertical_thickness() - 0.2 * k).abs() < 1e-12);
+        assert!((s.sloped_area() - 40.0 * k).abs() < 1e-9);
+        // falling instead
+        s.slope_from_edge(first, -5.0);
+        assert!((s.rise_at(DVec2::new(0.0, 10.0)) + 0.5).abs() < 1e-12);
+        assert!((s.slope_edge().unwrap().1 + 5.0).abs() < 1e-9);
+        // 0 is level again, and a level slab is unchanged
+        s.slope_from_edge(first, 0.0);
+        assert!(s.slope.is_none());
+        assert_eq!(s.vertical_thickness(), 0.2);
+    }
+
+    #[test]
+    fn a_sloped_slab_round_trips_and_older_files_stay_level() {
+        let mut s = ramp();
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!text.contains("slope"));
+        s.slope_from_edge(0, 3.0);
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Slab>(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn a_moved_or_turned_slab_keeps_its_slope() {
+        let mut m = Model::default();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut s = ramp();
+        s.level = lid;
+        s.slope_from_edge(0, 10.0);
+        let e = Element::new("Ramp", ElementKind::Slab(s.clone()));
+        let id = e.id;
+        Transaction::new("t")
+            .insert(level)
+            .insert(e)
+            .apply(&mut m)
+            .unwrap();
+        let far = s
+            .outline()
+            .into_iter()
+            .max_by(|a, b| s.rise_at(*a).total_cmp(&s.rise_at(*b)))
+            .unwrap();
+        let high = s.rise_at(far);
+        for t in [
+            Xform::Move(DVec3::new(5.0, -2.0, 0.0)),
+            Xform::Rotate {
+                center: DVec2::new(1.0, 1.0),
+                degrees: 90.0,
+            },
+        ] {
+            let Some(Element {
+                kind: ElementKind::Slab(moved),
+                ..
+            }) = crate::transform::transformed(&m, m.get(id).unwrap(), &t)
+            else {
+                panic!("not moved");
+            };
+            let p = t.point2(far);
+            assert!((moved.rise_at(p) - high).abs() < 1e-9, "{t:?}");
+            assert!((moved.slope.unwrap().percent() - 10.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_wall_base_follows_a_sloped_slab_only_when_switched_on() {
+        let mut s = ramp();
+        s.slope_from_edge(0, 10.0);
+        let mut m = Model::default();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        s.level = level.id;
+        let slab = Element::new("Ramp", ElementKind::Slab(s.clone()));
+        let w = crate::Wall::new(
+            level.id,
+            DVec2::new(2.0, 0.5),
+            DVec2::new(2.0, 9.5),
+            0.2,
+            3.0,
+        );
+        let wall = Element::new("Wall", ElementKind::Wall(w.clone()));
+        let (sid, wid) = (slab.id, wall.id);
+        Transaction::new("t")
+            .insert(level)
+            .insert(slab)
+            .insert(wall)
+            .apply(&mut m)
+            .unwrap();
+        // off: nothing to follow
+        assert!(crate::walls::wall_profile(&m, &w).is_none());
+        assert_eq!(crate::walls::base_candidates(&m, wid), vec![sid]);
+        let mut w = w;
+        w.attach_base = vec![sid];
+        let p = crate::walls::wall_profile(&m, &w).unwrap();
+        assert!(p.faces.is_empty());
+        for q in [DVec2::new(2.0, 1.0), DVec2::new(2.0, 9.0)] {
+            assert!((p.base_at(q).unwrap() - s.rise_at(q)).abs() < 1e-9);
+        }
+        // off the slab the base keeps its own height
+        assert!(p.base_at(DVec2::new(2.0, 12.0)).is_none());
+    }
+
+    #[test]
+    fn a_wall_attached_under_a_sloped_slab_follows_its_underside() {
+        let mut s = ramp();
+        s.top_offset = 3.0;
+        s.slope_from_edge(0, 10.0);
+        let mut m = Model::default();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        s.level = level.id;
+        let e = Element::new("Ramp", ElementKind::Slab(s.clone()));
+        let id = e.id;
+        Transaction::new("t")
+            .insert(level)
+            .insert(e)
+            .apply(&mut m)
+            .unwrap();
+        let faces = crate::walls::undersides(&m, &[id]);
+        for p in [DVec2::new(1.0, 1.0), DVec2::new(2.0, 8.0)] {
+            let want = 3.0 + s.rise_at(p) - s.vertical_thickness();
+            assert!((faces[0].z(p) - want).abs() < 1e-9);
+        }
     }
 }

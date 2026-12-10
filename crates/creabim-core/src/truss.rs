@@ -373,6 +373,7 @@ fn wh(section: &str) -> Option<(f64, f64)> {
 fn top_line(model: &Model, roof: ElementId, a: DVec2, z: DVec2) -> Vec<DVec2> {
     let prof = crate::walls::TopProfile {
         faces: crate::walls::undersides(model, &[roof]),
+        ..Default::default()
     };
     let len = a.distance(z);
     let mut ts = vec![0.0];
@@ -853,6 +854,7 @@ pub fn layout(model: &Model, roof: ElementId, bearing: f64, s: &LayoutSettings) 
     }
     let prof = crate::walls::TopProfile {
         faces: crate::walls::undersides(model, &[roof]),
+        ..Default::default()
     };
     // the main direction: the longest boundary edge
     let n = r.boundary.len();
@@ -1155,6 +1157,7 @@ pub fn raise_for(
 ) -> f64 {
     let prof = crate::walls::TopProfile {
         faces: crate::walls::undersides(model, &[roof]),
+        ..Default::default()
     };
     let ch = wh(&s.chord).map_or(0.15, |x| x.1);
     let need = bearing + ch + HEEL_OVER_CHORD;

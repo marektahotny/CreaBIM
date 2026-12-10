@@ -91,7 +91,7 @@ fn layer_items(
             let owned = creabim_core::curtain::wall_openings(model, e.id);
             let openings: Vec<&Opening> = owned.iter().collect();
             let ends = joins.get(&e.id).cloned().unwrap_or_default();
-            let top = creabim_core::walls::top_profile(model, w);
+            let top = creabim_core::walls::wall_profile(model, w);
             // a door or window set into a niche has no reveals of the
             // wall's layers turned round it: it stands in the niche's back
             let framed: Vec<&Opening> = openings
@@ -233,12 +233,15 @@ fn layer_items(
             let level = model.level(s.level)?;
             let top = s.top(level.elevation);
             let holes = creabim_core::slab::holes_of(model, e);
+            // a sloped slab's layers are square to its slope: upright thicker
+            let k = s.slope_factor();
             assembly::depth_bands(a, s.thickness)
                 .into_iter()
                 .map(|b| {
                     let outline = s.layer_outline(b.index);
-                    let m = slab_mesh_with_holes(&outline, &holes, top - b.s0, b.s1 - b.s0);
-                    (b, m)
+                    let m =
+                        slab_mesh_with_holes(&outline, &holes, top - b.s0 * k, (b.s1 - b.s0) * k);
+                    (b, sloped(s, m))
                 })
                 .collect()
         }
@@ -745,7 +748,7 @@ fn build_scene_unjoined(
                 let owned = creabim_core::curtain::wall_openings(model, e.id);
                 let openings: Vec<&Opening> = owned.iter().collect();
                 let ends = joins.get(&e.id).cloned().unwrap_or_default();
-                let top = creabim_core::walls::top_profile(model, w);
+                let top = creabim_core::walls::wall_profile(model, w);
                 let mesh = wall_mesh(w, level.elevation, &openings, &ends, top.as_ref());
                 // a round penetration: its square's corners filled back, a
                 // solid of its own (sections slice each solid on its own)
@@ -772,7 +775,15 @@ fn build_scene_unjoined(
                 };
                 let holes = creabim_core::slab::holes_of(model, e);
                 (
-                    slab_mesh_with_holes(&s.outline(), &holes, s.top(level.elevation), s.thickness),
+                    sloped(
+                        s,
+                        slab_mesh_with_holes(
+                            &s.outline(),
+                            &holes,
+                            s.top(level.elevation),
+                            s.vertical_thickness(),
+                        ),
+                    ),
                     [0.70, 0.70, 0.72],
                 )
             }
@@ -1610,6 +1621,32 @@ fn curtain_items(model: &Model, e: &Element, w: &creabim_core::Wall) -> Vec<Scen
 /// An extruded slab with holes through it: top face at `top_z`,
 /// `thickness` downwards, each hole (a polygon inside the outline) cut
 /// straight through.
+/// A level slab's solid `m` tilted onto `s`'s slope (šikmá doska): each
+/// corner lifted by the slab's rise over it, the faces' normals worked out
+/// again. A level slab's comes back as it was.
+pub fn sloped(s: &creabim_core::Slab, mut m: TriMesh) -> TriMesh {
+    if s.slope.is_none() {
+        return m;
+    }
+    for p in &mut m.positions {
+        p[2] += s.rise_at(DVec2::new(p[0] as f64, p[1] as f64)) as f32;
+    }
+    // flat faces: every corner takes its triangle's normal
+    for t in m.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+            let p = m.positions[i as usize];
+            DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)
+        });
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        if n != DVec3::ZERO {
+            for i in t {
+                m.normals[*i as usize] = [n.x as f32, n.y as f32, n.z as f32];
+            }
+        }
+    }
+    m
+}
+
 pub fn slab_mesh_with_holes(
     boundary: &[DVec2],
     holes: &[Vec<DVec2>],
@@ -1745,6 +1782,86 @@ pub fn edit_mesh_to_tri(mesh: &creabim_core::EditMesh, origin: DVec3) -> TriMesh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sloped_slab_tilts_in_3d_and_measures_along_its_slope() {
+        use creabim_core::{Level, Slab, Transaction};
+        let mut m = Model::default();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let mut s = Slab::new(
+            level.id,
+            creabim_core::polygon::rectangle(DVec2::ZERO, DVec2::new(4.0, 10.0)),
+            0.2,
+        );
+        s.make_ccw();
+        let first = (0..4)
+            .find(|i| s.boundary[*i].y.abs() < 1e-9 && s.boundary[(i + 1) % 4].y.abs() < 1e-9)
+            .unwrap();
+        s.slope_from_edge(first, 8.0);
+        let e = Element::new("Ramp", ElementKind::Slab(s.clone()));
+        let id = e.id;
+        Transaction::new("t")
+            .insert(level)
+            .insert(e)
+            .apply(&mut m)
+            .unwrap();
+        let scene = build_scene(&m);
+        let mine: Vec<_> = scene.iter().filter(|i| i.id == id).collect();
+        assert!(!mine.is_empty());
+        let volume: f64 = mine.iter().map(|i| closed_volume(&i.mesh)).sum();
+        // plan area × upright thickness = area along the slope × thickness
+        assert!((volume - s.sloped_area() * 0.2).abs() < 1e-3, "{volume}");
+        let (lo, hi) = mine
+            .iter()
+            .filter_map(|i| i.mesh.bounds())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| {
+                (lo.min(a.z as f64), hi.max(b.z as f64))
+            });
+        // from the fixed edge's underside up to the far side's top
+        assert!((lo + s.vertical_thickness()).abs() < 1e-4, "{lo}");
+        assert!((hi - 0.8).abs() < 1e-4, "{hi}");
+        // the take-off: its area along the slope
+        let line = creabim_core::takeoff::lines(&m)
+            .into_iter()
+            .find(|l| l.element == id)
+            .unwrap();
+        assert!((line.quantity.area - s.sloped_area()).abs() < 1e-9);
+        // a slope dimension on it reads its fall along its line, arrow down
+        let (a, b) = (DVec2::new(2.0, 1.0), DVec2::new(2.0, 9.0));
+        let (text, down) = crate::annotate::slab_slope(&s, a, b, None).unwrap();
+        assert_eq!(text, "8 %");
+        assert!((down.unwrap() - DVec2::NEG_Y).length() < 1e-9);
+        // a wall on it with its base switched to follow it
+        let mut w = creabim_core::Wall::new(
+            s.level,
+            DVec2::new(2.0, 0.5),
+            DVec2::new(2.0, 9.5),
+            0.2,
+            3.0,
+        );
+        w.attach_base = vec![id];
+        let we = Element::new("Wall", ElementKind::Wall(w));
+        let wid = we.id;
+        Transaction::new("w").insert(we).apply(&mut m).unwrap();
+        let scene = build_scene(&m);
+        let low_at = |y: f64| {
+            scene
+                .iter()
+                .filter(|i| i.id == wid)
+                .flat_map(|i| i.mesh.positions.iter())
+                .filter(|p| (p[1] as f64 - y).abs() < 1e-3)
+                .map(|p| p[2] as f64)
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!((low_at(0.5) - 0.04).abs() < 1e-4, "{}", low_at(0.5));
+        assert!((low_at(9.5) - 0.76).abs() < 1e-4, "{}", low_at(9.5));
+    }
 
     #[test]
     fn insulation_and_render_turn_into_a_windows_head_and_sill() {
