@@ -39,15 +39,14 @@ impl SystemDef {
     /// drawings do: dashes and gaps in paper mm (a dash of 0 is a dot);
     /// none is a solid line. Cold water dash-dot, hot water dash and two
     /// dots, circulation dash and two dots too (in its own orange; George
-    /// 2026-11-26), drains dashed; of the
-    /// rest the returns dashed.
+    /// 2026-11-26), drains solid as the office's sewer plans draw them
+    /// (George 2026-12-09, his samples); of the rest the returns dashed.
     pub fn dashes(&self) -> Option<Vec<f64>> {
         match self.kind {
             SystemKind::ColdWater => Some(vec![5.0, 1.2, 0.0, 1.2]),
             SystemKind::HotWater => Some(vec![5.0, 1.2, 0.0, 1.2, 0.0, 1.2]),
             SystemKind::Circulation => Some(vec![5.0, 1.2, 0.0, 1.2, 0.0, 1.2]),
-            SystemKind::Sanitary => Some(vec![4.0, 1.5]),
-            SystemKind::Storm => Some(vec![6.0, 1.5, 1.5, 1.5, 1.5, 1.5]),
+            SystemKind::Sanitary | SystemKind::Storm => None,
             _ if self.dashed => Some(vec![3.0, 1.5]),
             _ => None,
         }
@@ -933,6 +932,29 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcPipeFitting", "USERDEFINED"),
         "STN EN 12056-2, STN 75 6760",
     )),
+    // an air admittance valve at the top of a stack or a branch vented
+    // inside (George 2026-12-09)
+    nocalc(vk(
+        "privzdus",
+        "Privzdušňovací ventil",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcValve", "AIRRELEASE"),
+        "STN EN 12380, STN EN 12056-2",
+    )),
+    // a condensate trap, siphon or drip funnel of a boiler, an air
+    // conditioner or a heat pump (George 2026-12-09: "odvody z
+    // kondenzov")
+    nocalc(vk(
+        "kondenzat",
+        "Odvod kondenzátu (sifón, lievik)",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcWasteTerminal", "WASTETRAP"),
+        "STN EN 12056-1, STN EN 1451",
+    )),
     nocalc(vk(
         "cistiaci",
         "Čistiaci kus",
@@ -1440,7 +1462,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 35);
+        assert_eq!(VALVE_KINDS.len(), 37);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();

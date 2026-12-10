@@ -131,11 +131,25 @@ impl CreaBimApp {
                     "Off: the pipes' lines are seen through the valves' symbols",
                 ))
                 .changed();
-            if (mm - was_mm).abs() > 1e-9 || bg {
+            // the drains' fitting labels (R125/160, O160/125, 45°) on a
+            // patch or not (George 2026-12-09)
+            let mut fit_ground = !v.fitting_bare;
+            let fbg = crate::props::check(
+                ui,
+                "Drain fitting labels",
+                &mut fit_ground,
+                "Opaque background",
+            )
+            .on_hover_text(crate::i18n::t(
+                "Off: the pipes' lines are seen through the drains' fitting labels",
+            ))
+            .changed();
+            if (mm - was_mm).abs() > 1e-9 || bg || fbg {
                 let r = self.doc.edit(view, "Valve symbols", |e| {
                     if let creabim_core::ElementKind::View(x) = &mut e.kind {
                         x.valve_mm = ((mm - creabim_core::VALVE_MM).abs() > 1e-9).then_some(mm);
                         x.valve_bare = !ground;
+                        x.fitting_bare = !fit_ground;
                     }
                 });
                 self.report(r, crate::i18n::tr("Valve symbols"));

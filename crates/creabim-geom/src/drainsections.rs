@@ -65,6 +65,11 @@ pub struct Section {
     pub pipes: Vec<LaidPipe>,
     /// The fixtures draining into it and where their connection is laid.
     pub fixtures: Vec<(ElementId, DVec2)>,
+    /// Each fixture's connection in the model and the way in plan its
+    /// pipe runs out along the drawing (unit; none where it has none):
+    /// a fixture is drawn as it stands along its pipe, so fixtures apart
+    /// in plan stay apart in the section.
+    pub fixture_ways: Vec<(DVec3, Option<DVec2>)>,
     /// The stack's DN, its waste water flow Qww and its capacity Qmax,
     /// l/s.
     pub dn: f64,
@@ -157,6 +162,7 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 mark: k.clone(),
                 pipes: vec![],
                 fixtures: vec![],
+                fixture_ways: vec![],
                 dn: 0.0,
                 qww: 0.0,
                 qmax: 0.0,
@@ -224,6 +230,19 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 } else if node.kind == NodeKind::Fixture {
                     if let Some(f) = m.fixtures[i] {
                         sec.fixtures.push((f, DVec2::new(xa, node.p1[2])));
+                        // the nearest lying pipe up its way, as laid
+                        let mut way = None;
+                        let mut up = node.parent;
+                        while let Some(j) = up {
+                            let q = &net.nodes[j];
+                            let d = DVec2::new(q.p2[0] - q.p1[0], q.p2[1] - q.p1[1]);
+                            if q.is_pipe() && d.length() > 1e-3 && side[j] != 0.0 {
+                                way = Some(d.normalize() * side[j]);
+                                break;
+                            }
+                            up = q.parent;
+                        }
+                        sec.fixture_ways.push((v3(node.p1), way));
                     }
                 }
             }
@@ -263,25 +282,126 @@ fn height(z: f64) -> String {
     }
 }
 
-/// What a fitting is written as on the section: a branch its sizes and
-/// angle (`110/50-87°`), a reducer `R 110/50`, an elbow `75-45°`.
-pub fn fitting_text(f: &fittings::Fitting) -> Option<String> {
-    use fittings::FittingKind as F;
-    let sizes =
-        f.d.iter()
-            .map(|d| format!("{d:.0}"))
-            .collect::<Vec<_>>()
-            .join("/");
-    let angle = f.angle.map_or(String::new(), |a| format!("-{a:.0}°"));
-    match f.kind {
-        F::Branch | F::Tee | F::Cross => Some(format!("{sizes}{angle}")),
-        F::Reducer => Some(format!("R {sizes}")),
-        F::Elbow => Some(format!(
-            "{}{angle}",
-            f.d.first().map_or(String::new(), |d| format!("{d:.0}"))
-        )),
-        F::Transition => None,
+/// A size or an angle as the drawings write it: whole, else to a tenth
+/// with a decimal comma.
+fn whole(v: f64) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    if (r - r.round()).abs() < 1e-9 {
+        format!("{}", r.round() as i64)
+    } else {
+        format!("{r:.1}").replace('.', ",")
     }
+}
+
+/// A socket's chevron (V) with its tip at `tip`, pointing the way `flow`
+/// the water runs, as George's sample draws them at every fitting.
+fn chevron(items: &mut Vec<PlanItem>, id: ElementId, tip: DVec2, flow: DVec2) {
+    let n = flow.perp();
+    for side in [1.0, -1.0] {
+        items.push(PlanItem::Line {
+            id,
+            pen: Pen::Projection,
+            a: tip,
+            b: tip - flow * 1.2 + n * (0.9 * side),
+        });
+    }
+}
+
+/// The box a drawn item takes on paper: lower and upper corners.
+fn bounds(it: &PlanItem) -> Option<(DVec2, DVec2)> {
+    let pts = it.extent();
+    let first = *pts.first()?;
+    Some(
+        pts.iter()
+            .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p))),
+    )
+}
+
+/// Where a text starting at `at` clashes with no text written yet:
+/// there, else the nearest free row below or above it.
+fn free_spot(items: &[PlanItem], at: DVec2, text: &str, size: f64) -> DVec2 {
+    let boxes: Vec<(DVec2, DVec2)> = items
+        .iter()
+        .filter(|it| matches!(it, PlanItem::Text { .. }))
+        .filter_map(bounds)
+        .collect();
+    let clash = |q: DVec2| {
+        let it = PlanItem::Text {
+            id: ElementId::default(),
+            at: q,
+            text: text.to_string(),
+            size,
+            align: Anchor::Start,
+            mm: 1.0,
+            rgb: None,
+            bold: false,
+        };
+        let Some((lo, hi)) = bounds(&it) else {
+            return false;
+        };
+        let gap = size * 0.15;
+        boxes.iter().any(|(l, h)| {
+            lo.x < h.x + gap && l.x < hi.x + gap && lo.y < h.y + gap && l.y < hi.y + gap
+        })
+    };
+    for k in 0..12 {
+        let dy = size * 1.15 * f64::from((k + 1) / 2);
+        let q = at + DVec2::new(0.0, if k % 2 == 1 { -dy } else { dy });
+        if !clash(q) {
+            return q;
+        }
+    }
+    at
+}
+
+/// What the section writes at a drain's node, as George's sample ZTI.005
+/// does: its branch by its sizes and angle (`110/50-87°`, of one size
+/// `75/75/75-67°`), each reducer `R 110/50`, its elbows `2x75-45°`; each
+/// with the arm it sits in (none: the branch at the node). The pieces
+/// are the ones the node is put together from out of its maker's
+/// catalogue, as the plans write them.
+pub fn node_texts(n: &fittings::DrainNode) -> Vec<(Option<usize>, String)> {
+    use fittings::FittingKind as F;
+    let mut out: Vec<(Option<usize>, String)> = vec![];
+    // the elbows alike in an arm counted: (arm, size, angle, how many)
+    let mut elbows: Vec<(Option<usize>, f64, f64, usize)> = vec![];
+    for x in &n.parts {
+        let sizes = |d: &[f64]| d.iter().map(|d| whole(*d)).collect::<Vec<_>>().join("/");
+        match x.kind {
+            F::Branch | F::Tee | F::Cross => {
+                let mut d = x.d.clone();
+                if let [a, b] = d[..] {
+                    if (a - b).abs() < 0.1 {
+                        d.push(a);
+                    }
+                }
+                let angle = x.angle.map_or(String::new(), |a| format!("-{}°", whole(a)));
+                out.push((x.arm, format!("{}{angle}", sizes(&d))));
+            }
+            F::Reducer => out.push((x.arm, format!("R {}", sizes(&x.d)))),
+            F::Elbow => {
+                let d = x.d.first().copied().unwrap_or(0.0);
+                let a = x.angle.unwrap_or(0.0);
+                match elbows
+                    .iter_mut()
+                    .find(|e| e.0 == x.arm && (e.1 - d).abs() < 0.1 && (e.2 - a).abs() < 0.1)
+                {
+                    Some(e) => e.3 += 1,
+                    None => elbows.push((x.arm, d, a, 1)),
+                }
+            }
+            F::Transition | F::Plug => {}
+        }
+    }
+    for (arm, d, a, k) in elbows {
+        let k = if k > 1 {
+            format!("{k}x")
+        } else {
+            String::new()
+        };
+        out.push((arm, format!("{k}{}-{}°", whole(d), whole(a))));
+    }
+    out
 }
 
 /// The drawing of the view `view`, named `title`.
@@ -354,7 +474,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         zlo = zlo.min(*z);
         zhi = zhi.max(*z);
     }
-    let fits = fittings::derive(model);
+    // every drain node's fittings, as its maker's catalogue makes it up
+    let nodes = fittings::drain_nodes_over(model, 0.0);
     let marks: Vec<(ElementId, String)> = creabim_services::fixturespec::legend(model, None)
         .into_iter()
         .flat_map(|r| {
@@ -382,22 +503,78 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 let (blo, bhi) = t.bounds();
                 let mid = (blo.x + bhi.x) / 2.0;
                 let floor = model.level(o.level).map_or(0.0, |l| l.elevation) + o.offset;
+                let k = s.fixtures.iter().position(|f| f.0 == *id)?;
+                let (conn, way) = s
+                    .fixture_ways
+                    .get(k)
+                    .copied()
+                    .unwrap_or((DVec3::ZERO, None));
+                // where a point of it falls along the drawing: as it
+                // stands along its pipe, else across its width
+                let (sin, cos) = o.rotation.to_radians().sin_cos();
+                let along = |v: DVec3| match way {
+                    Some(u) => {
+                        let w =
+                            o.position + DVec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
+                        at.x + (w - conn.truncate()).dot(u)
+                    }
+                    None => at.x + v.x - mid,
+                };
                 let boxes: Vec<(DVec2, DVec2)> = t
                     .parts
                     .iter()
                     .filter_map(|part| {
                         let mut v = part.mesh.vertices.iter();
                         let f = *v.next()?;
-                        let (l, h) = v.fold((f, f), |(l, h), q| (l.min(*q), h.max(*q)));
-                        Some((
-                            p(at.x + l.x - mid, floor + l.z),
-                            p(at.x + h.x - mid, floor + h.z),
-                        ))
+                        let first = (along(f), f.z);
+                        let ((xl, zl), (xh, zh)) = v.fold((first, first), |(l, h), q| {
+                            let x = along(*q);
+                            ((l.0.min(x), l.1.min(q.z)), (h.0.max(x), h.1.max(q.z)))
+                        });
+                        Some((p(xl, floor + zl), p(xh, floor + zh)))
                     })
                     .collect();
                 Some((*id, boxes, floor + bhi.z))
             })
             .collect();
+        // fixtures that would stand on one another moved apart, away from
+        // the stack; their pipe then joins where it really does, shown
+        // dotted (George 2026-12-09: "posunie… potrubie bodkované")
+        let mut outlines = outlines;
+        let mut shifts: Vec<(ElementId, f64)> = vec![];
+        let mut placed: Vec<(DVec2, DVec2)> = vec![];
+        for (id, boxes, _) in &mut outlines {
+            let fx = s
+                .fixtures
+                .iter()
+                .find(|f| f.0 == *id)
+                .map_or(0.0, |f| f.1.x);
+            let away = if fx < 0.0 { -1.0 } else { 1.0 };
+            let gap = 0.05;
+            let clash = |boxes: &[(DVec2, DVec2)], dx: f64| {
+                boxes.iter().any(|(l, h)| {
+                    placed.iter().any(|(pl, ph)| {
+                        l.x + dx < ph.x + gap
+                            && pl.x < h.x + dx + gap
+                            && l.y < ph.y + gap
+                            && pl.y < h.y + gap
+                    })
+                })
+            };
+            let mut dx = 0.0;
+            for _ in 0..60 {
+                if !clash(boxes, dx) {
+                    break;
+                }
+                dx += away * 0.1;
+            }
+            for (l, h) in boxes.iter_mut() {
+                l.x += dx;
+                h.x += dx;
+            }
+            placed.extend(boxes.iter().copied());
+            shifts.push((*id, dx));
+        }
         for (_, boxes, _) in &outlines {
             for (l, h) in boxes {
                 xlo = xlo.min(l.x);
@@ -459,11 +636,30 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                     points: vec![l, p(h.x, l.y), h, p(l.x, h.y)],
                 });
             }
-            let fx = s
+            let (fx, fz) = s
                 .fixtures
                 .iter()
                 .find(|f| f.0 == *id)
-                .map_or(0.0, |f| f.1.x);
+                .map_or((0.0, 0.0), |f| (f.1.x, f.1.y));
+            let dx = shifts.iter().find(|x| x.0 == *id).map_or(0.0, |x| x.1);
+            if dx.abs() > 1e-6 {
+                // dotted from where it is drawn to where it joins
+                let (a, b) = (at(p(fx + dx, fz)), at(p(fx, fz)));
+                let len = (b - a).length();
+                let u = (b - a) / len;
+                let mut t = 0.0;
+                while t < len {
+                    items.push(PlanItem::Curve {
+                        id: *id,
+                        points: vec![a + u * t, a + u * (t + 0.25).min(len)],
+                        rgb: s.pipes.first().map_or([0.0; 3], |q| q.rgb),
+                        dashed: false,
+                        width: 0.18,
+                    });
+                    t += 0.9;
+                }
+            }
+            let fx = fx + dx;
             if let Some((_, m)) = marks.iter().find(|m| m.0 == *id) {
                 labels.write(
                     &mut items,
@@ -476,6 +672,33 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 );
             }
         }
+        // its drains' nodes, laid: where, and each arm's way on paper
+        let laid: Vec<(&fittings::DrainNode, DVec2, Vec<Option<DVec2>>)> = nodes
+            .iter()
+            .filter(|n| {
+                n.arms
+                    .iter()
+                    .all(|a| s.pipes.iter().any(|q| q.pipe == a.pipe))
+            })
+            .filter_map(|n| {
+                let here = at(s.lay(n.pos)?);
+                let ways = n
+                    .arms
+                    .iter()
+                    .map(|a| {
+                        let q = at(s.lay(n.pos + a.dir * a.len.min(0.2))?);
+                        let u = q - here;
+                        (u.length() > 1e-6).then(|| u.normalize())
+                    })
+                    .collect();
+                Some((n, here, ways))
+            })
+            .collect();
+        // the pipes with their sockets drawn need no arrow of their own
+        let socketed: Vec<ElementId> = laid
+            .iter()
+            .flat_map(|(n, _, _)| n.arms.iter().map(|a| a.pipe))
+            .collect();
         // the pipes: the stack solid, those into it dashed, each with its
         // size and the way it drains
         let mut sized: Vec<(ElementId, bool)> = vec![];
@@ -493,10 +716,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             }
             let mid = (a + b) / 2.0;
             let u = (a - b).normalize();
-            let n = u.perp();
-            let tip = mid + u * 0.8;
-            line(&mut items, tip, tip - u * 1.4 + n * 1.0, Pen::Projection);
-            line(&mut items, tip, tip - u * 1.4 - n * 1.0, Pen::Projection);
+            if !socketed.contains(&q.pipe) {
+                chevron(&mut items, view, mid + u * 0.8, u);
+            }
             let vertical = (a.x - b.x).abs() < 1e-6;
             let key = (q.pipe, vertical);
             if sized.contains(&key) {
@@ -526,36 +748,52 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 );
             }
         }
-        // the fittings where its pipes meet
-        let mut written: Vec<DVec2> = vec![];
-        for f in &fits {
-            let Some(t) = fitting_text(f) else {
-                continue;
-            };
-            if !f
-                .pipes
-                .iter()
-                .all(|id| s.pipes.iter().any(|q| q.pipe == *id))
-            {
-                continue;
+        // the fittings where its pipes meet: a socket at every mouth
+        // pointing the way the water runs (two in a reducer's arm), a
+        // plug's square on a closed end, and what each piece is
+        for (n, here, ways) in &laid {
+            let owner = n.arms.first().map_or(view, |a| a.pipe);
+            for (i, (a, u)) in n.arms.iter().zip(ways).enumerate() {
+                let Some(u) = *u else {
+                    continue;
+                };
+                if n.parts
+                    .iter()
+                    .any(|x| x.kind == fittings::FittingKind::Plug)
+                {
+                    // the square closing it, with its diagonal
+                    let c = *here - u * 1.0;
+                    let (e, f) = (u * 0.9, u.perp() * 0.9);
+                    let sq = vec![c + e + f, c + e - f, c - e - f, c - e + f];
+                    items.push(PlanItem::Polygon {
+                        id: a.pipe,
+                        pen: Pen::Projection,
+                        points: sq.clone(),
+                    });
+                    line(&mut items, sq[1], sq[3], Pen::Projection);
+                    continue;
+                }
+                let flow = if a.out { u } else { -u };
+                let reds = n
+                    .parts
+                    .iter()
+                    .filter(|x| x.arm == Some(i) && x.kind == fittings::FittingKind::Reducer)
+                    .count();
+                for k in 0..=reds {
+                    let tip = *here + u * (1.3 + 1.3 * k as f64) + flow * 0.7;
+                    chevron(&mut items, a.pipe, tip, flow);
+                }
             }
-            let Some(q) = s.lay(f.pos) else {
-                continue;
-            };
-            let here = at(q);
-            if written.iter().any(|w| w.distance(here) < 0.5) {
-                continue;
+            for (arm, t) in node_texts(n) {
+                // a piece in an arm written beside it, the branch at the
+                // node; not twice at one spot
+                let w = arm
+                    .and_then(|i| ways.get(i).copied().flatten())
+                    .unwrap_or(DVec2::ZERO);
+                let spot = *here + w * 4.5 + p(1.2, -2.6);
+                let at_ = free_spot(&items, spot, &t, SMALL);
+                labels.write(&mut items, owner, at_, &t, SMALL, Anchor::Start, green);
             }
-            written.push(here);
-            labels.write(
-                &mut items,
-                f.pipes.first().copied().unwrap_or(view),
-                here + p(1.2, -2.6),
-                &t,
-                SMALL,
-                Anchor::Start,
-                green,
-            );
         }
         // its accessories: the vent cap, the cleaning piece
         for e in model.iter() {
@@ -574,26 +812,74 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 continue;
             };
             let c = at(q);
-            let name = if e.name.is_empty() {
-                v.kind_def().map_or(v.kind.clone(), |k| k.name.to_string())
-            } else {
-                e.name.clone()
-            };
+            // as the plans mark it: its maker's product ("HL810-DN100",
+            // George's ZTI.005), else its kind's
+            let name = creabim_services::drainacc::of_valve(&v.kind, pp, v.product.as_deref())
+                .map(|x| x.mark)
+                .unwrap_or_else(|| {
+                    if e.name.is_empty() {
+                        v.kind_def().map_or(v.kind.clone(), |k| k.name.to_string())
+                    } else {
+                        e.name.clone()
+                    }
+                });
+            // the pipe's way on paper there, upwards (or along it)
+            let way = s
+                .pipes
+                .iter()
+                .find(|lp| lp.pipe == v.pipe)
+                .map(|lp| at(lp.b) - at(lp.a))
+                .filter(|d| d.length() > 1e-6)
+                .map_or(p(0.0, 1.0), |d| {
+                    let d = d.normalize();
+                    if d.y < -1e-6 {
+                        -d
+                    } else {
+                        d
+                    }
+                });
             let r = 1.2;
-            items.push(PlanItem::Polygon {
-                id: e.id,
-                pen: Pen::Projection,
-                points: vec![c + p(0.0, r), c + p(r, 0.0), c + p(0.0, -r), c + p(-r, 0.0)],
-            });
-            labels.write(
-                &mut items,
-                e.id,
-                c + p(r + 1.0, -0.8),
-                &name,
-                SMALL,
-                Anchor::Start,
-                green,
-            );
+            // its right, where George's ZTI.005 puts a cleanout's lid
+            let side = -way.perp();
+            let diamond =
+                |c: DVec2| vec![c + p(0.0, r), c + p(r, 0.0), c + p(0.0, -r), c + p(-r, 0.0)];
+            match v.kind.as_str() {
+                // the cleaning piece: its lid beside the pipe (ZTI.005)
+                "cistiaci" => {
+                    let (a, b) = (c + side * 0.4 - way * 1.0, c + side * 0.4 + way * 1.0);
+                    line(&mut items, a, b, Pen::Projection);
+                    line(&mut items, a, a + side * 0.5, Pen::Projection);
+                    line(&mut items, b, b + side * 0.5, Pen::Projection);
+                }
+                // the condensate's trap or funnel: a cup open upwards
+                "kondenzat" => {
+                    let pts = [p(-1.2, 1.4), p(-0.45, 0.0), p(0.45, 0.0), p(1.2, 1.4)];
+                    for w in pts.windows(2) {
+                        line(&mut items, c + w[0], c + w[1], Pen::Projection);
+                    }
+                }
+                // the vent head: the diamond with its rim across (ZTI.005)
+                "hlavica" => {
+                    items.push(PlanItem::Polygon {
+                        id: e.id,
+                        pen: Pen::Projection,
+                        points: diamond(c),
+                    });
+                    line(
+                        &mut items,
+                        c - side * (r + 0.4),
+                        c + side * (r + 0.4),
+                        Pen::Projection,
+                    );
+                }
+                _ => items.push(PlanItem::Polygon {
+                    id: e.id,
+                    pen: Pen::Projection,
+                    points: diamond(c),
+                }),
+            }
+            let spot = free_spot(&items, c + p(r + 1.0, -0.8), &name, SMALL);
+            labels.write(&mut items, e.id, spot, &name, SMALL, Anchor::Start, green);
         }
         // its mark in a circle under it, with its flows
         let lowest = at(p(0.0, zlo)).y;
@@ -752,10 +1038,16 @@ mod tests {
         let s = DVec3::new(w.x, w.y + 0.15, 0.0);
         let at = |z: f64| DVec3::new(s.x, s.y, z);
         let bend = DVec3::new(b.x, s.y, b.z - 0.1);
+        let top = pipe(at(0.3), at(8.0), 110.0, 104.6, 100.0);
+        let vent = Element::new(
+            "",
+            ElementKind::Valve(creabim_core::mep::Valve::new(top.id, 1.0, "hlavica")),
+        );
         let tx = Transaction::new("drains")
             .insert(pipe(at(-1.0), at(0.02), 110.0, 104.6, 100.0))
             .insert(pipe(at(0.02), at(0.3), 110.0, 104.6, 100.0))
-            .insert(pipe(at(0.3), at(8.0), 110.0, 104.6, 100.0))
+            .insert(top)
+            .insert(vent)
             .insert(pipe(w, at(0.02), 110.0, 104.6, 100.0))
             .insert(pipe(b, DVec3::new(b.x, b.y, bend.z), 50.0, 46.4, 50.0))
             .insert(pipe(DVec3::new(b.x, b.y, bend.z), bend, 50.0, 46.4, 50.0))
@@ -804,10 +1096,69 @@ mod tests {
         assert!(texts.contains(&"K1"), "{texts:?}");
         assert!(texts.contains(&"Qww = 2,000 l/s"), "{texts:?}");
         assert!(
-            texts.iter().any(|t| t.starts_with("110/110/50")),
+            // the maker's branch by its run and branch, as George's
+            // sample writes it ("110/50-87°")
+            texts.iter().any(|t| t.starts_with("110/50")),
             "{texts:?}"
         );
         assert!(texts.contains(&"±0,000"), "{texts:?}");
+        // the vent head as its maker's product, as George's ZTI.005
+        assert!(texts.contains(&"HL810-DN100"), "{texts:?}");
+        // the stack's tee and the basin's branch with their sockets
+        let sockets = d
+            .items
+            .iter()
+            .filter(|it| {
+                matches!(
+                    it,
+                    PlanItem::Line {
+                        pen: Pen::Projection,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(sockets >= 8, "{sockets}");
+        // no two texts on top of each other
+        let boxes: Vec<_> = d
+            .items
+            .iter()
+            .filter(|it| matches!(it, PlanItem::Text { .. }))
+            .filter_map(bounds)
+            .collect();
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                let clash = a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y;
+                assert!(!clash, "{a:?} {b:?} {texts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_is_written_as_the_sample_writes_it() {
+        use fittings::{DrainNode, DrainPart, FittingKind as F};
+        let part = |kind, arm, d: &[f64], angle| DrainPart {
+            kind,
+            arm,
+            mark: String::new(),
+            label: String::new(),
+            code: String::new(),
+            d: d.to_vec(),
+            angle,
+        };
+        let n = DrainNode {
+            pos: DVec3::ZERO,
+            arms: vec![],
+            parts: vec![
+                part(F::Reducer, Some(2), &[110.0, 75.0], None),
+                part(F::Branch, None, &[110.0, 110.0], Some(87.0)),
+                part(F::Elbow, Some(2), &[75.0], Some(45.0)),
+                part(F::Elbow, Some(2), &[75.0], Some(45.0)),
+            ],
+            branch: Some(2),
+        };
+        let t: Vec<String> = node_texts(&n).into_iter().map(|x| x.1).collect();
+        assert_eq!(t, ["R 110/75", "110/110/110-87°", "2x75-45°"]);
     }
 
     #[test]

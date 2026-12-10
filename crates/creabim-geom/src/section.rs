@@ -2032,6 +2032,14 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 .filter(|f| f.kind == creabim_services::fittings::FittingKind::Transition)
                 .collect()
         };
+        // the drains' fittings wider than D50: sockets, reducers,
+        // branches and their marks (George 2026-12-09)
+        let drains = if spatial {
+            vec![]
+        } else {
+            creabim_services::fittings::drain_nodes(model)
+        };
+        let mut fitting_labels = vec![];
         let mut symbols: Vec<&creabim_core::Element> = vec![];
         d.items.retain(|it| {
             let Some(e) = model.get(it.id()) else {
@@ -2052,7 +2060,16 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                                 v.scale / 1000.0,
                             ));
                         } else if !spatial {
-                            lines.extend(crate::mep::pipe_line(model, e, p));
+                            // a drain's line stops at the sockets of its
+                            // fittings (George 2026-12-09)
+                            let mut own = crate::mep::pipe_line(model, e, p);
+                            crate::mep::trim_drain_lines(
+                                &mut own,
+                                &drains,
+                                e.id,
+                                v.scale / 1000.0,
+                            );
+                            lines.extend(own);
                             let rgb = if v.coordination {
                                 creabim_core::viewmodes::Trade::of_system(p.kind()).colour()
                             } else {
@@ -2072,6 +2089,16 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                                 2.4 * v.scale / 1000.0,
                                 rgb,
                             ));
+                            let (m, l) = crate::mep::drain_fitting_marks(
+                                &drains,
+                                e.id,
+                                &v.label_moves,
+                                v.scale / 1000.0,
+                                rgb,
+                                !v.fitting_bare,
+                            );
+                            lines.extend(m);
+                            fitting_labels.extend(l);
                         }
                         pipes.push(e);
                     }
@@ -2079,6 +2106,18 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
                 }
                 ElementKind::Valve(x) => {
                     if seen.insert(e.id) {
+                        // a drain accessory's product beside it
+                        // (George 2026-12-09)
+                        if !spatial {
+                            fitting_labels.extend(crate::mep::drain_valve_label(
+                                model,
+                                e,
+                                x,
+                                &v.label_moves,
+                                v.scale / 1000.0,
+                                !v.fitting_bare,
+                            ));
+                        }
                         if spatial {
                             lines.extend(crate::valves::valve_plan_spatial(model, e, x));
                         } else {
@@ -2164,6 +2203,7 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             v.scale / 1000.0,
             Some(view),
         ));
+        d.items.extend(fitting_labels);
         // and the sanitary fixtures' marks beside them, as its legend
         // lists them (WC, U, S...), unless a fixture is tagged already
         let mm = v.scale / 1000.0;

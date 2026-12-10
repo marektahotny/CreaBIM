@@ -108,6 +108,28 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
             out.circles.push((c, w * 1.3));
             cross(&mut out, w * 0.9);
         }
+        // an air admittance valve: the vent head's circle with the air's
+        // way in, one way, a check valve's solid triangle in it
+        "privzdus" => {
+            out.circles.push((c, w * 1.3));
+            out.fills.push(vec![
+                p(-w * 0.6, w * 0.5),
+                p(-w * 0.6, -w * 0.5),
+                p(w * 0.5, 0.0),
+            ]);
+        }
+        // a condensate trap or drip funnel: "Vpusť" of tzb-info's
+        // "Grafické značky armatur" (a funnel, its trap beside)
+        "kondenzat" => {
+            out.segs.extend([
+                [p(-h * 0.6, w * 1.2), p(0.0, 0.0)],
+                [p(h * 0.6, w * 1.2), p(0.0, 0.0)],
+                [p(0.0, 0.0), p(0.0, -w * 1.2)],
+                [p(0.0, -w * 1.2), p(h * 0.15, -w * 0.7)],
+                [p(h * 0.15, -w * 0.7), p(h * 0.45, -w * 0.7)],
+                [p(h * 0.45, -w * 0.7), p(h * 0.6, -w * 1.2)],
+            ]);
+        }
         "cistiaci" => {
             boxed(&mut out, 1.0);
             out.text = Some("Č");
@@ -751,6 +773,10 @@ pub fn valve_mesh(model: &Model, v: &Valve) -> Option<(TriMesh, [f32; 3])> {
         pump_body(&mut m, v, c, d, r);
         // the maker's red or green motor is not the pipe's colour: a
         // darker shade of it keeps the trade's
+    } else if creabim_services::fittings::is_drain(pipe.kind())
+        && drain_body(&mut m, model, v, pipe, c, r)
+    {
+        // a drain accessory as its maker sizes it
     } else if terminal {
         crate::mep::ball(&mut m, c, r * 1.8);
     } else {
@@ -768,6 +794,93 @@ pub fn valve_mesh(model: &Model, v: &Valve) -> Option<(TriMesh, [f32; 3])> {
     }
     let col = crate::mep::color(pipe).map(|x| x * 0.6);
     Some((m, col))
+}
+
+/// A drain accessory of a maker's range in 3D (George 2026-12-09: "sprav
+/// aj 3D modely"), as big as its maker prints it
+/// ([`creabim_services::drainacc::DrainProduct`]): an air admittance
+/// valve or a trap a round body on its socket out of the pipe's end, an
+/// in-wall siphon its box; only the sizes printed, the rest the pipe's
+/// own (no size printed: false, the generic body).
+fn drain_body(m: &mut TriMesh, model: &Model, v: &Valve, pipe: &Pipe, c: DVec3, r: f64) -> bool {
+    use creabim_services::drainacc;
+    if !drainacc::KINDS.contains(&v.kind.as_str()) {
+        return false;
+    }
+    let Some(x) = drainacc::chosen(&v.kind, pipe.outer_mm, v.product.as_deref()) else {
+        return false;
+    };
+    // out of the pipe's nearer end, else up
+    let z = DVec3::Z * model.level(pipe.level).map_or(0.0, |l| l.elevation);
+    let (a, b) = (pipe.start + z, pipe.end + z);
+    let o = if c.distance(b) < 0.15 {
+        (b - a).try_normalize()
+    } else if c.distance(a) < 0.15 {
+        (a - b).try_normalize()
+    } else {
+        None
+    }
+    .unwrap_or(DVec3::Z);
+    let socket = r * 1.15;
+    match (x.size_mm, x.height_mm) {
+        // an in-wall siphon: its box, the plate square to the pipe
+        (Some((w, dp, h)), _) if v.kind == "kondenzat" => {
+            let along = DVec3::new(o.x, o.y, 0.0)
+                .try_normalize()
+                .unwrap_or(DVec3::X);
+            let side = along.cross(DVec3::Z).normalize();
+            cuboid(
+                m,
+                c + along * dp / 2000.0,
+                [
+                    side * w / 2000.0,
+                    along * dp / 2000.0,
+                    DVec3::Z * h / 2000.0,
+                ],
+            );
+        }
+        // a valve's round body on its socket, its dome on top
+        (Some((w, dp, h)), _) => {
+            let (big, h) = (w.min(dp) / 2000.0, h / 1000.0);
+            crate::mep::taper(
+                m,
+                &[
+                    (c, socket),
+                    (c + o * h * 0.3, socket),
+                    (c + o * h * 0.3, big),
+                    (c + o * h * 0.85, big),
+                    (c + o * h, big * 0.6),
+                    (c + o * (h + 0.001), 0.001),
+                ],
+            );
+        }
+        // only its height printed: the socket's width all the way
+        (None, h) if h > 0.0 => {
+            let h = h / 1000.0;
+            crate::mep::taper(
+                m,
+                &[
+                    (c, socket),
+                    (c + o * h, socket),
+                    (c + o * (h + 0.001), 0.001),
+                ],
+            );
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// A box round `c` with its half axes `ax`.
+fn cuboid(m: &mut TriMesh, c: DVec3, ax: [DVec3; 3]) {
+    for i in 0..3 {
+        let (u, v, w) = (ax[i], ax[(i + 1) % 3], ax[(i + 2) % 3]);
+        for s in [1.0, -1.0] {
+            let f = c + u * s;
+            let n = u.normalize() * s;
+            m.add_quad([f - v - w, f + v - w, f + v + w, f - v + w], n);
+        }
+    }
 }
 
 /// A circulating pump in 3D as its maker draws it: the brass body along

@@ -23,6 +23,8 @@ pub enum FittingKind {
     Reducer,
     /// From one material to another.
     Transition,
+    /// Closing a drain pipe's free upper end (George 2026-12-09).
+    Plug,
 }
 
 impl FittingKind {
@@ -35,6 +37,7 @@ impl FittingKind {
             FittingKind::Cross => "Kríž",
             FittingKind::Reducer => "Redukcia",
             FittingKind::Transition => "Prechod",
+            FittingKind::Plug => "Zátka",
         }
     }
 }
@@ -203,7 +206,27 @@ const STD_ANGLES: [f64; 5] = [90.0, 87.0, 45.0, 30.0, 15.0];
 /// The fittings of the whole model.
 pub fn derive(model: &Model) -> Vec<Fitting> {
     let mut out = vec![];
+    let free = free_ends(model);
     for (pos, list) in nodes(model).into_values() {
+        if let [x] = list.as_slice() {
+            // a drain's free upper end: a plug (George 2026-12-09)
+            if is_plugged(&free, pos, x) {
+                let p = crate::drainacc::plug(x.pipe);
+                out.push(Fitting {
+                    kind: FittingKind::Plug,
+                    pos,
+                    level: x.pipe.level,
+                    system: x.pipe.system.clone(),
+                    pipe_type: x.pipe.pipe_type.clone(),
+                    d: vec![x.pipe.outer_mm],
+                    angle: None,
+                    pipes: vec![x.id],
+                    label: p.label,
+                    code: p.code,
+                });
+            }
+            continue;
+        }
         if list.len() < 2 {
             continue;
         }
@@ -243,6 +266,25 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 code: code.unwrap_or_default().to_string(),
             })
         };
+        // a drain: the maker's pieces it is put together from (George
+        // 2026-12-09), as the plan marks them
+        if drain_node(&list) {
+            for p in drain_parts(&list, out_arm(&list)) {
+                out.push(Fitting {
+                    kind: p.kind,
+                    pos,
+                    level: main.level,
+                    system: main.system.clone(),
+                    pipe_type: main.pipe_type.clone(),
+                    d: p.d,
+                    angle: p.angle,
+                    pipes: list.iter().map(|x| x.id).collect(),
+                    label: p.label.replace("  ", " ").trim().to_string(),
+                    code: p.code,
+                });
+            }
+            continue;
+        }
         match list.as_slice() {
             [x, y] => {
                 let th = x.dir.dot(y.dir).clamp(-1.0, 1.0).acos();
@@ -719,6 +761,564 @@ pub fn reductions(model: &Model) -> Vec<Reduction> {
     out
 }
 
+/// Is it a drain the plans mark the fittings of (George 2026-12-09: foul
+/// and rainwater alike)?
+pub fn is_drain(k: SystemKind) -> bool {
+    matches!(k, SystemKind::Sanitary | SystemKind::Storm)
+}
+
+/// A drain pipe's end at a fitting a plan marks (see [`drain_nodes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrainArm {
+    pub pipe: ElementId,
+    /// Unit vector from the node along the pipe.
+    pub dir: DVec3,
+    /// The pipe's length that way, m.
+    pub len: f64,
+    /// Its outside diameter, mm.
+    pub outer: f64,
+    /// The water leaves the node this way (the arm falling most, else
+    /// the widest).
+    pub out: bool,
+    /// Which of its pipe's fitting labels the node's is: 0 at its start,
+    /// 1 at its end, more along it (a branch joined to its middle).
+    pub n: u32,
+}
+
+/// One piece a drain's node is put together from, out of its maker's
+/// catalogue where the pipe type has one (George 2026-12-09: "tvarovky
+/// musia byť reálne ... treba to správne skladať").
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrainPart {
+    pub kind: FittingKind,
+    /// The node's arm it sits in (a reducer's smaller end, an elbow's
+    /// pipe); none for the branch itself.
+    pub arm: Option<usize>,
+    /// What the plan writes at it: "R125/160", "O160/125", "45°".
+    pub mark: String,
+    /// What a schedule calls it, and its maker's code.
+    pub label: String,
+    pub code: String,
+    /// Its sizes, mm, largest first.
+    pub d: Vec<f64>,
+    pub angle: Option<f64>,
+}
+
+/// A node of foul or rainwater drains and the pieces it is put together
+/// from, as the office's plans mark and write them (George 2026-12-09,
+/// his sample drawings): reducers "R125/160" from the smaller to the
+/// larger, the way the water goes; a branch "O160/125", the run, then
+/// the branch; an elbow by its angle "45°".
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrainNode {
+    pub pos: DVec3,
+    pub arms: Vec<DrainArm>,
+    pub parts: Vec<DrainPart>,
+    /// Of three pipes, the branch's arm.
+    pub branch: Option<usize>,
+}
+
+impl DrainNode {
+    /// The largest pipe there, mm.
+    pub fn largest(&self) -> f64 {
+        self.arms.iter().map(|a| a.outer).fold(0.0, f64::max)
+    }
+}
+
+/// The arm the water leaves a node by: the one falling most, of two as
+/// level the widest.
+fn out_arm(list: &[End]) -> usize {
+    let fall = |e: &End| e.dir.z * e.len;
+    (1..list.len()).fold(0, |b, i| {
+        let (x, y) = (&list[i], &list[b]);
+        if fall(x) < fall(y) - 1e-3
+            || (fall(x) - fall(y)).abs() <= 1e-3 && x.pipe.outer_mm > y.pipe.outer_mm + 0.1
+        {
+            i
+        } else {
+            b
+        }
+    })
+}
+
+/// The maker's reducers from `small` up to `big`, mm: one where the
+/// catalogue has it, else the fewest that go up step by step; none
+/// where the catalogue has no way.
+fn reducer_chain(t: &PipeType, small: f64, big: f64) -> Option<Vec<&CatalogueFitting>> {
+    let near = |a: f64, b: f64| (a - b).abs() < 0.6;
+    let mut paths: Vec<(f64, Vec<&CatalogueFitting>)> = vec![(small, vec![])];
+    for _ in 0..4 {
+        let mut next = vec![];
+        for (at, path) in &paths {
+            for f in t.fittings.iter().filter(|f| f.kind == "Reducer") {
+                let Some(d2) = f.d2 else { continue };
+                if near(d2, *at) && f.d1 > *at + 0.6 && f.d1 < big + 0.6 {
+                    let mut p = path.clone();
+                    p.push(f);
+                    if near(f.d1, big) {
+                        return Some(p);
+                    }
+                    if !next.iter().any(|(s, _): &(f64, Vec<_>)| near(*s, f.d1)) {
+                        next.push((f.d1, p));
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        paths = next;
+    }
+    None
+}
+
+/// The steepest elbow a drain turns by (Sokol, Peráčková: Hydraulic
+/// Conditions in Foul Water Stacks, PPME 67(2) 2023: a change of
+/// direction of more than 45° makes a hydraulic jump; Wavin AS+ manual
+/// 2019 p. 10: the stack's foot two 45° elbows; George 2026-12-09:
+/// "odbočky riešiť viac 45°").
+pub const DRAIN_MAX_ELBOW: f64 = 45.0;
+
+/// The maker's elbows of size `d` turning a drain by `dev` degrees, with
+/// `gentle` (a stack's foot or offset) none steeper than
+/// [`DRAIN_MAX_ELBOW`] where they can be: one where the
+/// catalogue has that angle (within 3°), else the fewest that add up to
+/// it (15° + 30°, 45° + 45° for a square turn), else the same with
+/// steeper ones, else the nearest one; without a catalogue the standard
+/// angles the same way.
+fn elbow_set(
+    t: Option<&PipeType>,
+    d: f64,
+    dev: f64,
+    gentle: bool,
+) -> Vec<(f64, Option<&CatalogueFitting>)> {
+    let mut have: Vec<&CatalogueFitting> = vec![];
+    if let Some(t) = t {
+        for f in t
+            .fittings
+            .iter()
+            .filter(|f| f.kind == "Elbow" && (f.d1 - d).abs() < 0.6 && f.angle.is_some())
+        {
+            if !have.iter().any(|g| g.angle == f.angle) {
+                have.push(f);
+            }
+        }
+    }
+    let ang = |f: Option<&CatalogueFitting>, std: f64| f.and_then(|f| f.angle).unwrap_or(std);
+    // the angles to choose from: the catalogue's, else the standard ones
+    // (drainage has no square elbow)
+    let choice: Vec<(f64, Option<&CatalogueFitting>)> = if have.is_empty() {
+        [87.0, 45.0, 30.0, 15.0]
+            .iter()
+            .map(|a| (*a, None))
+            .collect()
+    } else {
+        have.iter().map(|f| (ang(Some(f), 0.0), Some(*f))).collect()
+    };
+    // the fewest of `from` adding up to the turn within 3°, the closest
+    fn fewest<'a>(
+        from: &[(f64, Option<&'a CatalogueFitting>)],
+        dev: f64,
+    ) -> Option<Vec<(f64, Option<&'a CatalogueFitting>)>> {
+        let mut best: Option<(usize, f64, Vec<usize>)> = None;
+        let n = from.len();
+        let mut try_set = |set: Vec<usize>| {
+            let sum: f64 = set.iter().map(|&i| from[i].0).sum();
+            let off = (sum - dev).abs();
+            if off <= 3.0
+                && best
+                    .as_ref()
+                    .is_none_or(|(k, o, _)| set.len() < *k || set.len() == *k && off < *o)
+            {
+                best = Some((set.len(), off, set));
+            }
+        };
+        for i in 0..n {
+            try_set(vec![i]);
+            for j in i..n {
+                try_set(vec![i, j]);
+                for k in j..n {
+                    try_set(vec![i, j, k]);
+                }
+            }
+        }
+        best.map(|(_, _, set)| {
+            let mut v: Vec<(f64, Option<&CatalogueFitting>)> =
+                set.into_iter().map(|i| from[i]).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            v
+        })
+    }
+    let gentle: Vec<(f64, Option<&CatalogueFitting>)> = choice
+        .iter()
+        .copied()
+        .filter(|(a, _)| !gentle || *a <= DRAIN_MAX_ELBOW + 0.5)
+        .collect();
+    if let Some(v) = fewest(&gentle, dev).or_else(|| fewest(&choice, dev)) {
+        return v;
+    }
+    let one = choice
+        .iter()
+        .copied()
+        .min_by(|a, b| (a.0 - dev).abs().total_cmp(&(b.0 - dev).abs()))
+        .unwrap_or((dev.round(), None));
+    vec![one]
+}
+
+/// The pieces a drain node of two or three pipes of one make is put
+/// together from (see [`DrainPart`]); `o` is the arm the water leaves by.
+fn drain_parts(list: &[End], o: usize) -> Vec<DrainPart> {
+    let t = pipe_types::by_id(&list[0].pipe.pipe_type);
+    let material = t.map_or("", |t| t.material.as_str());
+    let mut out = vec![];
+    let reducers = |out: &mut Vec<DrainPart>, arm: usize, small: f64, big: f64| match t
+        .and_then(|t| reducer_chain(t, small, big))
+    {
+        Some(chain) => {
+            for f in chain {
+                let d2 = f.d2.unwrap_or(f.d1);
+                out.push(DrainPart {
+                    kind: FittingKind::Reducer,
+                    arm: Some(arm),
+                    mark: format!("R{}/{}", sk(d2), sk(f.d1)),
+                    label: format!("{} d{}/{}", f.name, sk(f.d1), sk(d2)),
+                    code: f.code.clone(),
+                    d: vec![f.d1, d2],
+                    angle: None,
+                });
+            }
+        }
+        None => out.push(DrainPart {
+            kind: FittingKind::Reducer,
+            arm: Some(arm),
+            mark: format!("R{}/{}", sk(small), sk(big)),
+            label: format!("Redukcia {material} {}/{}", sk(big), sk(small)),
+            code: String::new(),
+            d: vec![big, small],
+            angle: None,
+        }),
+    };
+    // a stack's foot, top or offset: elbows of 45° at most (Sokol,
+    // Peráčková 2023; Wavin AS+ manual 2019)
+    let gentle = list.iter().any(|x| x.dir.z.abs() > 0.7);
+    let elbows = |out: &mut Vec<DrainPart>, arm: usize, d: f64, dev: f64| {
+        for (a, f) in elbow_set(t, d, dev, gentle) {
+            out.push(DrainPart {
+                kind: FittingKind::Elbow,
+                arm: Some(arm),
+                mark: format!("{}°", sk(a)),
+                label: match f {
+                    Some(f) => format!("{} d{}", f.name, sk(d)),
+                    None => format!("Koleno {}° {material} {}", sk(a), sk(d)),
+                },
+                code: f.map(|f| f.code.clone()).unwrap_or_default(),
+                d: vec![d],
+                angle: Some(a),
+            });
+        }
+    };
+    match list {
+        [x, y] => {
+            let (ox, oy) = (x.pipe.outer_mm, y.pipe.outer_mm);
+            // the smaller pipe's side, else the one the water comes from
+            let small = if (ox - oy).abs() > 0.1 {
+                if ox < oy {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                1 - o.min(1)
+            };
+            if (ox - oy).abs() > 0.1 {
+                reducers(&mut out, small, ox.min(oy), ox.max(oy));
+            }
+            let th = x.dir.dot(y.dir).clamp(-1.0, 1.0).acos();
+            let dev = 180.0 - th.to_degrees();
+            // a drain turning where it changes size: the elbow of the
+            // smaller size in the reducer (drainage has no reducing elbow)
+            if dev > 5.0 && bend(x.pipe, y.pipe, x.len, y.len, th).is_none() {
+                elbows(&mut out, small, ox.min(oy), dev);
+            }
+        }
+        [_, _, _] => {
+            let (ri, rj, bi) = run_of(list);
+            let (oi, oj) = (list[ri].pipe.outer_mm, list[rj].pipe.outer_mm);
+            let main = oi.max(oj);
+            let b = list[bi].pipe.outer_mm;
+            // the run narrower on one side: reducers up to the branch's
+            if (oi - oj).abs() > 0.1 {
+                let s = if oi < oj { ri } else { rj };
+                reducers(&mut out, s, oi.min(oj), main);
+            }
+            let angle_to = |r: usize| {
+                list[bi]
+                    .dir
+                    .dot(list[r].dir)
+                    .clamp(-1.0, 1.0)
+                    .acos()
+                    .to_degrees()
+            };
+            // a stack's branch: its angle to the nearer way of the run; on
+            // a lying run the angle to the run upstream, the way a 45°
+            // branch takes the water in
+            let stack = list[ri].dir.z.abs() > 0.7 || list[rj].dir.z.abs() > 0.7;
+            let up = if o == ri {
+                Some(rj)
+            } else if o == rj {
+                Some(ri)
+            } else {
+                None
+            };
+            // which way the run flows: it falls, or it widens
+            let fall = |e: &End| e.dir.z * e.len;
+            let flows = (fall(&list[ri]) - fall(&list[rj])).abs() > 1e-3 || (oi - oj).abs() > 0.1;
+            let br = match up {
+                Some(u) if !stack && flows => angle_to(u),
+                _ => angle_to(ri).min(angle_to(rj)),
+            };
+            // the maker's branch of the run's size: the branch's own size,
+            // else the next larger with reducers on it; its angle the
+            // drawn one, else 45° and elbows on the branch pipe
+            let tees: Vec<&CatalogueFitting> = t.map_or(vec![], |t| {
+                t.fittings
+                    .iter()
+                    .filter(|f| {
+                        f.kind == "Tee"
+                            && (f.d1 - main).abs() < 0.6
+                            && f.d2.is_some_and(|d2| d2 > b - 0.6)
+                            && f.angle.is_some()
+                    })
+                    .collect()
+            });
+            let d2 = tees.iter().filter_map(|f| f.d2).fold(f64::MAX, f64::min);
+            let fit: Vec<&CatalogueFitting> = tees
+                .into_iter()
+                .filter(|f| f.d2.is_some_and(|x| (x - d2).abs() < 0.6))
+                .collect();
+            let ang = |f: &CatalogueFitting| f.angle.unwrap_or(90.0);
+            // a lying run takes its branches at 45° wherever the maker has
+            // one (George 2026-12-09: "odbočky treba riešiť viac 45°"), the
+            // turn left in elbows on the branch; a stack the drawn angle
+            // (its fitting is the drainage settings' choice)
+            let at45 = || fit.iter().copied().find(|f| (ang(f) - 45.0).abs() < 0.1);
+            let drawn = || fit.iter().copied().find(|f| (ang(f) - br).abs() <= 3.0);
+            let pick = if stack {
+                drawn().or_else(at45)
+            } else {
+                at45().or_else(drawn)
+            };
+            let pick = pick.or_else(|| {
+                fit.iter()
+                    .copied()
+                    .min_by(|x, y| (ang(x) - br).abs().total_cmp(&(ang(y) - br).abs()))
+            });
+            match pick {
+                Some(f) => {
+                    if d2 > b + 0.1 {
+                        reducers(&mut out, bi, b, d2);
+                    }
+                    out.push(DrainPart {
+                        kind: FittingKind::Branch,
+                        arm: None,
+                        mark: format!("O{}/{}", sk(f.d1), sk(d2)),
+                        label: format!(
+                            "{} d{}{}",
+                            f.name,
+                            sk(f.d1),
+                            if (d2 - f.d1).abs() > 0.1 {
+                                format!("/{}", sk(d2))
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        code: f.code.clone(),
+                        d: vec![f.d1, d2],
+                        angle: f.angle,
+                    });
+                    let turn = (br - ang(f)).abs();
+                    if turn > 3.0 {
+                        elbows(&mut out, bi, b, turn);
+                    }
+                }
+                None => {
+                    let od = if br < 60.0 || !stack { 45.0 } else { 87.0 };
+                    out.push(DrainPart {
+                        kind: FittingKind::Branch,
+                        arm: None,
+                        mark: format!("O{}/{}", sk(main), sk(b)),
+                        label: format!(
+                            "Odbočka {}° {material} {}",
+                            sk(od),
+                            if b < main - 0.1 {
+                                format!("{}/{}", sk(main), sk(b))
+                            } else {
+                                sk(main)
+                            }
+                        ),
+                        code: String::new(),
+                        d: vec![main, b],
+                        angle: Some(od),
+                    });
+                    if (br - od).abs() > 3.0 {
+                        elbows(&mut out, bi, b, (br - od).abs());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Where drain pipes may end open: the fixtures' connections (in plan,
+/// with their height) and the valves on drain pipes (a vent head, an air
+/// admittance valve, a roof outlet, a cleanout).
+pub struct FreeEnds {
+    connections: Vec<DVec3>,
+    valves: Vec<DVec3>,
+}
+
+/// The places drain pipes may end without a plug (see [`FreeEnds`]).
+pub fn free_ends(model: &Model) -> FreeEnds {
+    let mut connections = vec![];
+    let mut valves = vec![];
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Object(o) => {
+                let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+                for c in creabim_core::fixture::connectors(model, e) {
+                    connections.push(c.at + DVec3::Z * floor);
+                }
+            }
+            ElementKind::Valve(v) => {
+                if let Some(ElementKind::Pipe(p)) = model.get(v.pipe).map(|h| &h.kind) {
+                    if is_drain(p.kind()) {
+                        let z = model.level(p.level).map_or(0.0, |l| l.elevation);
+                        valves.push(v.at(p) + DVec3::Z * z);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    FreeEnds {
+        connections,
+        valves,
+    }
+}
+
+/// Does a drain pipe's free end at `pos` take a plug: its upper end (the
+/// pipe falls away from it, not steeply: a stack's top takes a vent head),
+/// with no fixture's connection under or by it and no valve on it.
+fn is_plugged(free: &FreeEnds, pos: DVec3, x: &End) -> bool {
+    if !is_drain(x.pipe.kind()) || x.dir.z.abs() > 0.7 || x.dir.z * x.len > -0.002 {
+        return false;
+    }
+    let near = |q: &DVec3| q.truncate().distance(pos.truncate()) < 0.15;
+    !free.connections.iter().any(near)
+        && !free
+            .valves
+            .iter()
+            .any(|q| near(q) && (q.z - pos.z).abs() < 0.3)
+}
+
+/// Is a node's list of pipe ends one drain fitting of one make?
+fn drain_node(list: &[End]) -> bool {
+    (2..=3).contains(&list.len())
+        && list.iter().all(|x| is_drain(x.pipe.kind()))
+        && list
+            .iter()
+            .all(|x| x.pipe.pipe_type == list[0].pipe.pipe_type)
+}
+
+/// The drains' fittings wider than D50 (George 2026-12-09: "pre
+/// kanalizačné potrubia nad 50-ku"), each with its pipes' ends and the
+/// pieces it is put together from.
+pub fn drain_nodes(model: &Model) -> Vec<DrainNode> {
+    drain_nodes_over(model, 50.1)
+}
+
+/// The drains' fittings of pipes wider than `min` mm: the plans' over
+/// D50, the developed sections' all (George's ZTI.005 writes "R 50/40").
+pub fn drain_nodes_over(model: &Model, min: f64) -> Vec<DrainNode> {
+    let mut out = vec![];
+    let free = free_ends(model);
+    for (pos, list) in nodes(model).into_values() {
+        if let [x] = list.as_slice() {
+            if x.pipe.outer_mm > min && is_plugged(&free, pos, x) {
+                let p = crate::drainacc::plug(x.pipe);
+                let (a, _) = ends(model, x.pipe);
+                out.push(DrainNode {
+                    pos,
+                    arms: vec![DrainArm {
+                        pipe: x.id,
+                        dir: x.dir,
+                        len: x.len,
+                        outer: x.pipe.outer_mm,
+                        out: false,
+                        n: if key(a) == key(pos) { 0 } else { 1 },
+                    }],
+                    parts: vec![DrainPart {
+                        kind: FittingKind::Plug,
+                        arm: Some(0),
+                        mark: p.mark,
+                        label: p.label,
+                        code: p.code,
+                        d: vec![x.pipe.outer_mm],
+                        angle: None,
+                    }],
+                    branch: None,
+                });
+            }
+            continue;
+        }
+        if !drain_node(&list) {
+            continue;
+        }
+        let big = list.iter().map(|x| x.pipe.outer_mm).fold(0.0, f64::max);
+        if big <= min {
+            continue;
+        }
+        let o = out_arm(&list);
+        let parts = drain_parts(&list, o);
+        if parts.is_empty() {
+            continue;
+        }
+        let k = key(pos);
+        let arms = list
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let (a, b) = ends(model, x.pipe);
+                let n = if key(a) == k {
+                    0
+                } else if key(b) == k {
+                    1
+                } else {
+                    2 + (a.distance(pos) * 100.0).round() as u32
+                };
+                DrainArm {
+                    pipe: x.id,
+                    dir: x.dir,
+                    len: x.len,
+                    outer: x.pipe.outer_mm,
+                    out: i == o,
+                    n,
+                }
+            })
+            .collect();
+        let branch = (list.len() == 3).then(|| run_of(&list).2);
+        out.push(DrainNode {
+            pos,
+            arms,
+            parts,
+            branch,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,5 +1569,104 @@ mod tests {
         let f = derive(&m);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].kind, FittingKind::Reducer);
+    }
+    #[test]
+    fn drain_fittings_are_put_together_from_the_makers_pieces() {
+        // the nodes where pipes meet (the free upper ends take plugs)
+        let drain_nodes = |m: &Model| -> Vec<DrainNode> {
+            drain_nodes(m)
+                .into_iter()
+                .filter(|n| n.arms.len() > 1)
+                .collect()
+        };
+        // George's sample: a D125 run going on as D160 with a D125 branch
+        // at 45°. Wavin KG has the 160/125 branch: R125/160 + O160/125.
+        let pipes = |t: &str| {
+            model(&[
+                ("K", t, 125.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+                ("K", t, 150.0, [0.0, 0.0, 0.0], [0.0, -3.0, -0.06]),
+                ("K", t, 125.0, [-2.0, 2.0, 0.06], [0.0, 0.0, 0.0]),
+            ])
+        };
+        let m = pipes("KG");
+        let n = drain_nodes(&m);
+        assert_eq!(n.len(), 1);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["R125/160", "O160/125"]);
+        assert!(
+            n[0].parts.iter().all(|p| !p.code.is_empty()),
+            "{:?}",
+            n[0].parts
+        );
+        // the water leaves by the D160
+        assert!(n[0].arms.iter().any(|a| a.out && a.outer > 150.0));
+        // SiTech+ makes no 160/125 branch: the 160/160 one and a reducer
+        // on the branch too, each by Wavin's code
+        let m = pipes("WSI");
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["R125/160", "R125/160", "O160/160"]);
+        let f = derive(&m);
+        // and a plug on each free upper end
+        assert_eq!(f.len(), 5, "{f:?}");
+        assert!(f.iter().all(|f| f.code.starts_with("HF2")), "{f:?}");
+        assert_eq!(f.iter().filter(|f| f.kind == FittingKind::Plug).count(), 2);
+        assert!(f.iter().any(|f| f.label == "Wavin SiTech+ Zátka d125"));
+        // a D110 square into a D160 KG lying run: the 45° branch and a 45°
+        // elbow on the branch pipe (George 2026-12-09: "odbočky treba
+        // riešiť viac 45°")
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+            ("K", "KG", 150.0, [0.0, 0.0, 0.0], [0.0, -3.0, -0.06]),
+            ("K", "KG", 100.0, [3.0, 0.0, 0.06], [0.0, 0.0, 0.0]),
+        ]);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["O160/110", "45°"]);
+        assert_eq!(n[0].parts[0].angle, Some(45.0));
+        assert_eq!(n[0].parts[1].code, "SF650200W");
+        // drawn at 45° from upstream: the branch alone
+        let m = model(&[
+            ("K", "KG", 150.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+            ("K", "KG", 150.0, [0.0, 0.0, 0.0], [0.0, -3.0, -0.06]),
+            ("K", "KG", 100.0, [2.0, 2.0, 0.06], [0.0, 0.0, 0.0]),
+        ]);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["O160/110"]);
+        // a branch into a stack: the drawn (square) one, as the drainage
+        // settings choose the stack's fittings
+        let m = model(&[
+            ("K", "KG", 100.0, [0.0, 0.0, 3.0], [0.0, 0.0, 0.0]),
+            ("K", "KG", 100.0, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ("K", "KG", 100.0, [2.0, 0.0, 0.04], [0.0, 0.0, 0.0]),
+        ]);
+        let n = drain_nodes(&m);
+        assert_eq!(n[0].parts[0].angle, Some(87.0), "{:?}", n[0].parts);
+        // a stack's foot: two 45° elbows, not one of 87° (Sokol,
+        // Peráčková 2023: over 45° the water jumps; Wavin AS+ manual)
+        let m = model(&[
+            ("K", "KG", 100.0, [0.0, 0.0, 3.0], [0.0, 0.0, 0.0]),
+            ("K", "KG", 100.0, [0.0, 0.0, 0.0], [3.0, 0.0, -0.06]),
+        ]);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["45°", "45°"]);
+        assert!(n[0].parts.iter().all(|p| p.code == "SF650200W"));
+        // a D110 turning by 60°: no such elbow, a 15° and a 45° one
+        let m = model(&[
+            ("K", "WSI", 100.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+            ("K", "WSI", 100.0, [0.0, 0.0, 0.0], [2.598, -1.5, -0.06]),
+        ]);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["15°", "45°"]);
+        // D50 and smaller: no marks in the plan (still in the take-off)
+        let m = model(&[
+            ("K", "WSI", 50.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+            ("K", "WSI", 40.0, [0.0, 0.0, 0.0], [0.0, -3.0, -0.06]),
+        ]);
+        assert!(drain_nodes(&m).is_empty());
+        assert!(derive(&m).iter().any(|f| f.kind == FittingKind::Reducer));
     }
 }

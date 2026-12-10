@@ -688,13 +688,21 @@ pub fn pipe_line(model: &Model, e: &Element, p: &Pipe) -> Vec<PlanItem> {
     };
     let (mut a, mut b) = (p.start.truncate(), p.end.truncate());
     if a.distance(b) < 1e-6 {
+        // a drain's stack or offset: a circle of its real outside
+        // diameter (George 2026-12-09, his sample plans)
+        let r = if creabim_services::fittings::is_drain(p.kind()) && p.outer_mm > 0.0 {
+            p.outer_mm / 2000.0
+        } else {
+            RISER_MARK
+        };
+        let sides = if r > RISER_MARK { 2 * SIDES } else { SIDES };
         return vec![PlanItem::Polygon {
             id: e.id,
             pen,
-            points: (0..SIDES)
+            points: (0..sides)
                 .map(|i| {
-                    let t = i as f64 / SIDES as f64 * std::f64::consts::TAU;
-                    a + DVec2::new(t.cos(), t.sin()) * RISER_MARK
+                    let t = i as f64 / sides as f64 * std::f64::consts::TAU;
+                    a + DVec2::new(t.cos(), t.sin()) * r
                 })
                 .collect(),
         }];
@@ -826,6 +834,584 @@ pub fn transition_marks(
     out
 }
 
+/// The arm of a drain node a plan draws its marks from: the one the water
+/// leaves by where it is not seen end on, else the first one that is not.
+fn drain_carrier(n: &creabim_services::fittings::DrainNode) -> Option<usize> {
+    let flat = |i: usize| n.arms[i].dir.truncate().length() > 0.5;
+    (0..n.arms.len())
+        .find(|&i| n.arms[i].out && flat(i))
+        .or_else(|| (0..n.arms.len()).find(|&i| flat(i)))
+}
+
+/// What a plan writes at a drain node: its pieces' marks a line each, the
+/// elbows of one pipe on one line ("15°+30°"); an elbow where one pipe
+/// rises or drops (a stack's foot) is not written.
+pub fn drain_fitting_text(n: &creabim_services::fittings::DrainNode) -> String {
+    use creabim_services::fittings::FittingKind as F;
+    let seen_end_on = n.arms.iter().any(|a| a.dir.truncate().length() <= 0.5);
+    let mut lines: Vec<String> = vec![];
+    let mut elbows: Vec<(Option<usize>, Vec<String>)> = vec![];
+    for p in &n.parts {
+        match p.kind {
+            F::Elbow => {
+                if n.arms.len() == 2 && seen_end_on {
+                    continue;
+                }
+                match elbows.iter_mut().find(|e| e.0 == p.arm) {
+                    Some(e) => e.1.push(p.mark.clone()),
+                    None => elbows.push((p.arm, vec![p.mark.clone()])),
+                }
+            }
+            _ => lines.push(p.mark.clone()),
+        }
+    }
+    lines.extend(elbows.into_iter().map(|e| e.1.join("+")));
+    lines.join("\n")
+}
+
+/// The colour of the drains' sockets and reducers in a plan, green as the
+/// office's sewer plans draw them (George 2026-12-09, his samples).
+pub const FITTING_GREEN: [f32; 3] = [0.05, 0.62, 0.12];
+
+/// How a plan draws a drain node's fittings (George 2026-12-09, his
+/// sample plans): each pipe stops at the mouth of the socket it goes
+/// into, the socket a "V" (its point the way the water goes, its arms
+/// [`SOCKET_MM`] long at 45°), a fitting's body a short line in the
+/// pipe's colour, a reducer a rhombus, a branch a short stub at its own
+/// angle (a 45° one on a lying run, the elbows on the branch pipe bent
+/// before it), an elbow bent at the corner (two cut it), a stack or an
+/// offset seen end on a circle of its real size with its foot's elbow
+/// widening to the pipe's socket.
+#[derive(Default)]
+pub struct DrainLayout {
+    /// How far each arm's pipe stops short of the node, m in the plan:
+    /// (arm, distance).
+    pub trims: Vec<(usize, f64)>,
+    /// The fittings' bodies, in the pipe's colour.
+    pub bodies: Vec<Vec<DVec2>>,
+    /// The sockets and reducers, in [`FITTING_GREEN`].
+    pub sockets: Vec<Vec<DVec2>>,
+}
+
+/// A socket's arm on paper, mm.
+pub const SOCKET_MM: f64 = 2.2;
+
+/// The layout of a drain node's fittings in a plan (see [`DrainLayout`]);
+/// `mm` is a paper millimetre in the plan, m.
+pub fn drain_layout(n: &creabim_services::fittings::DrainNode, mm: f64) -> DrainLayout {
+    use creabim_services::fittings::FittingKind as F;
+    let mut out = DrainLayout::default();
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let s = SOCKET_MM * mm;
+    // the mouth's depth and half width
+    let m = s * c;
+    // a reducer's rhombus: long and half wide
+    let (rl, rw) = (1.6 * s, 0.55 * s);
+    let node = n.pos.truncate();
+    let flat = |i: usize| {
+        let d = n.arms[i].dir.truncate();
+        (d.length() > 0.5).then(|| d.normalize())
+    };
+    if n.parts.iter().any(|p| p.kind == F::Plug) {
+        return out;
+    }
+    let count = |k: F, i: usize| {
+        n.parts
+            .iter()
+            .filter(|p| p.kind == k && p.arm == Some(i))
+            .count()
+    };
+    let elbows = n.parts.iter().filter(|p| p.kind == F::Elbow).count();
+    // reducers by arm; of two pipes turning, after the elbow, on the
+    // pipe the water leaves by
+    let mut reds: Vec<usize> = (0..n.arms.len()).map(|i| count(F::Reducer, i)).collect();
+    if n.arms.len() == 2 && elbows > 0 {
+        let total: usize = reds.iter().sum();
+        for (i, r) in reds.iter_mut().enumerate() {
+            *r = if n.arms[i].out { total } else { 0 };
+        }
+    }
+    let len = |i: usize| n.arms[i].len * n.arms[i].dir.truncate().length();
+    // a "V" with its point at `at`, open to `open`
+    let vee = |at: DVec2, open: DVec2| {
+        let v = open.perp();
+        vec![at + (open * c + v * c) * s, at, at + (open * c - v * c) * s]
+    };
+    let rhombus = |from: DVec2, u: DVec2| {
+        let v = u.perp();
+        vec![
+            from,
+            from + u * rl / 2.0 + v * rw,
+            from + u * rl,
+            from + u * rl / 2.0 - v * rw,
+            from,
+        ]
+    };
+    // the pipe's line stops `d` from the node; short of it (the fitting
+    // set off the node), the line goes on to it
+    let trim = |out: &mut DrainLayout, i: usize, u: DVec2, d: f64| {
+        let d = d.min(len(i) * 0.45);
+        if d < 0.0 {
+            out.bodies.push(vec![node, node + u * d]);
+        }
+        out.trims.push((i, d.max(0.0)));
+    };
+    // a pipe the water comes in by: the fitting's body `l0` from `from`,
+    // its reducers, its socket open to the pipe
+    let inflow = |out: &mut DrainLayout, i: usize, from: DVec2, u: DVec2, l0: f64| {
+        let mut at = from + u * l0;
+        if l0 > 1e-9 {
+            out.bodies.push(vec![from, at]);
+        }
+        for _ in 0..reds[i] {
+            out.sockets.push(rhombus(at, u));
+            at += u * rl;
+        }
+        out.sockets.push(vee(at, u));
+        trim(out, i, u, (at - node).dot(u) + m);
+    };
+    // the pipe the water leaves by: the fitting's spigot `sp` from `from`
+    // into the next socket (a reducer's, then the pipe's)
+    let outflow = |out: &mut DrainLayout, i: usize, from: DVec2, u: DVec2, sp: f64| {
+        let mut at = from + u * sp;
+        if sp > 1e-9 {
+            out.bodies.push(vec![from, at]);
+        }
+        if reds[i] > 0 {
+            at += u * m;
+            out.sockets.push(vee(at, -u));
+            for _ in 0..reds[i] {
+                out.sockets.push(rhombus(at, u));
+                at += u * rl;
+            }
+        }
+        at += u * m;
+        out.sockets.push(vee(at, -u));
+        trim(out, i, u, (at - node).dot(u));
+    };
+    let arms: Vec<usize> = (0..n.arms.len()).collect();
+    let o = arms.iter().copied().find(|&i| n.arms[i].out);
+    // a stack or an offset seen end on: its circle, the flat pipes'
+    // fittings round it
+    let end_on: Vec<usize> = arms
+        .iter()
+        .copied()
+        .filter(|&i| flat(i).is_none())
+        .collect();
+    if !end_on.is_empty() {
+        let r = end_on
+            .iter()
+            .map(|&i| n.arms[i].outer / 2000.0)
+            .fold(0.0, f64::max);
+        for &i in &arms {
+            let Some(u) = flat(i) else { continue };
+            let v = u.perp();
+            if n.arms[i].out {
+                // the stack's foot: the elbow widening from the circle to
+                // the pipe's socket
+                let mouth = r + r.max(0.5 * s);
+                for side in [1.0, -1.0] {
+                    out.bodies.push(vec![
+                        node + u * (0.8 * r) + v * (0.6 * r * side),
+                        node + u * mouth + v * (m * side),
+                    ]);
+                }
+                let mut at = node + u * (mouth + m);
+                out.bodies.push(vee(at, -u));
+                for _ in 0..reds[i] {
+                    out.sockets.push(rhombus(at, u));
+                    at += u * rl;
+                }
+                if reds[i] > 0 {
+                    at += u * m;
+                    out.sockets.push(vee(at, -u));
+                }
+                trim(&mut out, i, u, (at - node).dot(u));
+            } else {
+                inflow(&mut out, i, node + u * r, u, 0.35 * s);
+            }
+        }
+        return out;
+    }
+    let Some(o) = o else {
+        return out;
+    };
+    let Some(uo) = flat(o) else { return out };
+    match (n.arms.len(), n.branch) {
+        (2, _) => {
+            let i = 1 - o;
+            let Some(ui) = flat(i) else { return out };
+            if elbows == 0 {
+                inflow(&mut out, i, node, ui, 0.0);
+                outflow(&mut out, o, node, uo, 0.3 * s);
+            } else if elbows == 1 || ui.dot(uo) < -0.9 {
+                inflow(&mut out, i, node, ui, 0.75 * s);
+                outflow(&mut out, o, node, uo, 0.7 * s);
+            } else {
+                // two elbows and more: the corner cut, a socket between
+                let (p1, p2) = (node + ui * s, node + uo * s);
+                let e = (p2 - p1).normalize_or_zero();
+                let ld = p1.distance(p2);
+                let sp = p1 + e * ((ld - m) / 2.0).max(0.0);
+                let v2 = sp + e * m;
+                out.bodies.push(vec![p1, sp]);
+                out.bodies.push(vec![v2, p2]);
+                out.sockets.push(vee(v2, -e));
+                inflow(&mut out, i, p1, ui, 0.75 * s);
+                outflow(&mut out, o, p2, uo, 0.7 * s);
+            }
+        }
+        (3, Some(bi)) if bi != o => {
+            let ru = arms
+                .iter()
+                .copied()
+                .find(|&i| i != o && i != bi)
+                .unwrap_or(0);
+            let (Some(uu), Some(ub)) = (flat(ru), flat(bi)) else {
+                return out;
+            };
+            let alpha = n
+                .parts
+                .iter()
+                .find(|p| p.kind == F::Branch)
+                .and_then(|p| p.angle)
+                .unwrap_or(45.0)
+                .to_radians();
+            let br = ub.dot(uu).clamp(-1.0, 1.0).acos();
+            let turns = count(F::Elbow, bi);
+            // the branch pipe bent before the tee: the bend on the pipe's
+            // line, the tee's stub at its own angle to the run upstream
+            let stub = 0.65 * s;
+            let jb = stub + reds[bi] as f64 * rl + m + 0.85 * s;
+            let bent = (turns > 0 && br.sin() > 0.2).then(|| {
+                let l = jb * alpha.sin() / br.sin();
+                let sh = jb * (br - alpha).sin() / br.sin();
+                let j = node - uu * sh;
+                let b = node + ub * l;
+                (j, b, l)
+            });
+            let j = bent.map_or(node, |x| x.0);
+            inflow(&mut out, ru, j, uu, 0.9 * s);
+            outflow(&mut out, o, j, uo, 1.0 * s);
+            match bent {
+                None => inflow(&mut out, bi, node, ub, stub),
+                Some((j, b, l)) => {
+                    let t = (b - j).normalize_or_zero();
+                    let mut at = j + t * stub;
+                    out.bodies.push(vec![j, at]);
+                    for _ in 0..reds[bi] {
+                        out.sockets.push(rhombus(at, t));
+                        at += t * rl;
+                    }
+                    out.sockets.push(vee(at, t));
+                    // the elbow: from its spigot in that socket to the
+                    // bend, then along the pipe to its own socket
+                    let inlet = b + ub * 0.9 * s;
+                    out.bodies.push(vec![at + t * m, b, inlet]);
+                    out.sockets.push(vee(inlet, ub));
+                    trim(&mut out, bi, ub, l + 0.9 * s + m);
+                }
+            }
+        }
+        _ => {
+            for &i in &arms {
+                let Some(u) = flat(i) else { continue };
+                if i == o {
+                    outflow(&mut out, i, node, u, 1.0 * s);
+                } else {
+                    inflow(&mut out, i, node, u, 0.9 * s);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Cut a drain pipe's plan lines (`items`, the pipe `id`'s) short of the
+/// nodes it meets at fittings, as [`drain_layout`] lays them out.
+pub fn trim_drain_lines(
+    items: &mut Vec<PlanItem>,
+    nodes: &[creabim_services::fittings::DrainNode],
+    id: ElementId,
+    mm: f64,
+) {
+    for n in nodes {
+        if !n.arms.iter().any(|a| a.pipe == id) {
+            continue;
+        }
+        let node = n.pos.truncate();
+        for (i, d) in drain_layout(n, mm).trims {
+            let a = &n.arms[i];
+            if a.pipe != id || d <= 1e-9 {
+                continue;
+            }
+            let Some(u) = a.dir.truncate().try_normalize() else {
+                continue;
+            };
+            let mut next = Vec::with_capacity(items.len() + 1);
+            for it in items.drain(..) {
+                let PlanItem::Line {
+                    id: lid,
+                    pen,
+                    a: p,
+                    b: q,
+                } = it
+                else {
+                    next.push(it);
+                    continue;
+                };
+                // only the pipe's own line through the node
+                let off = |x: DVec2| (x - node).perp_dot(u).abs();
+                if lid != id || off(p) > 2e-3 || off(q) > 2e-3 {
+                    next.push(it);
+                    continue;
+                }
+                let (sp, sq) = ((p - node).dot(u), (q - node).dot(u));
+                let (lo, hi) = (-1e-6, d);
+                let at = |sv: f64| p + (q - p) * ((sv - sp) / (sq - sp));
+                let mut keep: Vec<(f64, f64)> = vec![];
+                let (s0, s1) = (sp.min(sq), sp.max(sq));
+                if s1 - s0 < 1e-9 {
+                    next.push(it);
+                    continue;
+                }
+                if s0 < lo {
+                    keep.push((s0, s1.min(lo)));
+                }
+                if s1 > hi {
+                    keep.push((s0.max(hi), s1));
+                }
+                for (x, y) in keep {
+                    if y - x > 1e-6 {
+                        next.push(PlanItem::Line {
+                            id: lid,
+                            pen,
+                            a: at(x),
+                            b: at(y),
+                        });
+                    }
+                }
+            }
+            *items = next;
+        }
+    }
+}
+
+/// The marks of the drains' fittings (George 2026-12-09, his sample
+/// drawings) a plan draws on the pipe `id`, where it is the node's
+/// [`drain_carrier`]: a socket "V" at each joint, its point the way the
+/// water goes (the fitting's sockets at the node, the next pipe's a
+/// little after it), a cross "X" for each reducer, and the pieces' marks
+/// written beside the node ("R125/160", "O160/125", "45°"), dragged
+/// where the view keeps them (`moves`, paper mm) with a leader back when
+/// far, on an opaque patch with `back`. Returns the symbols and the
+/// labels apart, the labels to go over everything; m in the plan.
+pub fn drain_fitting_marks(
+    nodes: &[creabim_services::fittings::DrainNode],
+    id: ElementId,
+    moves: &[creabim_core::LabelMove],
+    mm: f64,
+    rgb: [f32; 3],
+    back: bool,
+) -> (Vec<PlanItem>, Vec<PlanItem>) {
+    use crate::annotation::{Annotation, Shape, TextLook};
+    use creabim_services::fittings::FittingKind as F;
+    let (mut marks, mut labels) = (vec![], vec![]);
+    let line = |pts: Vec<DVec2>, rgb: [f32; 3]| PlanItem::Curve {
+        id,
+        points: pts,
+        rgb,
+        dashed: false,
+        width: 0.0,
+    };
+    for n in nodes {
+        let Some(ci) = drain_carrier(n) else { continue };
+        if n.arms[ci].pipe != id {
+            continue;
+        }
+        let node = n.pos.truncate();
+        let lay = drain_layout(n, mm);
+        marks.extend(lay.bodies.into_iter().map(|b| line(b, rgb)));
+        marks.extend(lay.sockets.into_iter().map(|b| line(b, FITTING_GREEN)));
+        // a plug on a free end: a cap square across it, twice
+        if n.parts.iter().any(|p| p.kind == F::Plug) {
+            if let Some(u) = n.arms[0].dir.truncate().try_normalize() {
+                let v = u.perp();
+                for off in [0.0, 0.5 * mm] {
+                    let at = node - u * off;
+                    marks.push(line(vec![at + v * 1.4 * mm, at - v * 1.4 * mm], rgb));
+                }
+            }
+        }
+        let text = drain_fitting_text(n);
+        if text.is_empty() {
+            continue;
+        }
+        let look = TextLook {
+            size: 2.0,
+            rgb: Some(LABEL_GREEN),
+            back,
+            ..TextLook::default()
+        };
+        // beside the node, clear of every pipe there (the stack's other
+        // nodes over it too): across the carrier first, on the side fewer
+        // of its pipes go to, else along it
+        let uc = n.arms[ci].dir.truncate().normalize();
+        let score = |s: DVec2| {
+            n.arms
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != ci)
+                .map(|(_, a)| a.dir.truncate().dot(s))
+                .sum::<f64>()
+        };
+        let across = if uc.x.abs() >= uc.y.abs() {
+            DVec2::Y
+        } else {
+            DVec2::X
+        };
+        let along = across.perp();
+        let first = if score(across) <= score(-across) {
+            across
+        } else {
+            -across
+        };
+        let here: Vec<DVec2> = nodes
+            .iter()
+            .filter(|o| o.pos.truncate().distance(node) < 1e-3)
+            .flat_map(|o| o.arms.iter())
+            .filter_map(|a| {
+                let d = a.dir.truncate();
+                (d.length() > 0.5).then(|| d.normalize())
+            })
+            .collect();
+        let worst = |s: DVec2| here.iter().map(|d| d.dot(s)).fold(-1.0, f64::max);
+        let candidates = [first, -first, along, -along];
+        let side = candidates
+            .iter()
+            .copied()
+            .find(|s| worst(*s) <= 0.35)
+            .unwrap_or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| worst(*a).total_cmp(&worst(*b)))
+                    .unwrap_or(first)
+            });
+        let rows: Vec<&str> = text.split('\n').collect();
+        let step = look.size * 1.5 * mm;
+        let w = rows.iter().map(|l| look.width(l)).fold(0.0, f64::max) * mm;
+        let h = rows.len() as f64 * step;
+        let reach = side.x.abs() * w + side.y.abs() * h;
+        let mid = node + side * (2.5 * mm + reach / 2.0);
+        let home = mid + DVec2::new(-w / 2.0, (rows.len() as f64 - 1.0) * step / 2.0);
+        let k = n.arms[ci].n;
+        let by = moves
+            .iter()
+            .find(|m| m.of == id && m.n == k)
+            .map_or(DVec2::ZERO, |m| m.by);
+        let at = home + by * mm;
+        // dragged away: a leader back to the node
+        let leader = (by.length() > 6.0).then_some(node);
+        labels.push(PlanItem::Annotation {
+            id,
+            item: Box::new(Annotation {
+                shape: Shape::Note {
+                    at,
+                    leader,
+                    elbow: None,
+                    angle: 0.0,
+                },
+                text,
+                look,
+                mm,
+            }),
+        });
+    }
+    (marks, labels)
+}
+
+/// Where a drain fitting's label of the pipe `id` sits by itself in a
+/// plan, and its number among the pipe's ([`creabim_core::LabelMove::n`]):
+/// the drag of a label finds which it is from where it was put.
+pub fn drain_label_homes(
+    nodes: &[creabim_services::fittings::DrainNode],
+    id: ElementId,
+    mm: f64,
+) -> Vec<(u32, DVec2)> {
+    let mut out = vec![];
+    for (it, n) in drain_fitting_marks(nodes, id, &[], mm, [0.0; 3], false)
+        .1
+        .iter()
+        .zip(nodes.iter().filter(|n| {
+            drain_carrier(n).is_some_and(|ci| n.arms[ci].pipe == id)
+                && !drain_fitting_text(n).is_empty()
+        }))
+    {
+        if let PlanItem::Annotation { item, .. } = it {
+            if let crate::annotation::Shape::Note { at, .. } = item.shape {
+                let ci = drain_carrier(n).unwrap_or(0);
+                out.push((n.arms[ci].n, at));
+            }
+        }
+    }
+    out
+}
+
+/// Where a drain accessory's label (a vent head "HL810-DN100", an air
+/// admittance valve "HL900N-DN100", a cleanout "ČK-DN100") sits by
+/// itself in a plan: beside and below the valve.
+pub fn drain_valve_home(at: DVec2, mm: f64) -> DVec2 {
+    at + DVec2::new(3.0, -3.5) * mm
+}
+
+/// The label a plan writes at a drain accessory, as the office's drawings
+/// do ("HL600-DN100" under a rainwater stack, George 2026-12-09): its
+/// product, dragged where the view keeps it (`moves`, its number 0) with
+/// a leader back when far, on an opaque patch with `back`.
+pub fn drain_valve_label(
+    model: &Model,
+    e: &Element,
+    x: &creabim_core::mep::Valve,
+    moves: &[creabim_core::LabelMove],
+    mm: f64,
+    back: bool,
+) -> Option<PlanItem> {
+    use crate::annotation::{Annotation, Shape, TextLook};
+    let Some(creabim_core::ElementKind::Pipe(p)) = model.get(x.pipe).map(|h| &h.kind) else {
+        return None;
+    };
+    if !creabim_services::fittings::is_drain(p.kind()) {
+        return None;
+    }
+    let product = creabim_services::drainacc::of_valve(&x.kind, p, x.product.as_deref())?;
+    let node = x.at(p).truncate();
+    let by = moves
+        .iter()
+        .find(|m| m.of == e.id && m.n == 0)
+        .map_or(DVec2::ZERO, |m| m.by);
+    let at = drain_valve_home(node, mm) + by * mm;
+    Some(PlanItem::Annotation {
+        id: e.id,
+        item: Box::new(Annotation {
+            shape: Shape::Note {
+                at,
+                leader: (by.length() > 6.0).then_some(node),
+                elbow: None,
+                angle: 0.0,
+            },
+            text: product.mark,
+            look: TextLook {
+                size: 2.0,
+                rgb: Some(LABEL_GREEN),
+                back,
+                ..TextLook::default()
+            },
+            mm,
+        }),
+    })
+}
+
 /// What a services drawing writes at a pipe, as the office's: a water
 /// pipe its system's code and outside diameter by wall (`SV 25x3.5`), a drain its
 /// `DN`, the rest their system's code and size.
@@ -876,7 +1462,28 @@ pub fn pipe_text(p: &Pipe) -> String {
             }
             lines.join("\n")
         }
-        K::Sanitary | K::Storm | K::Flue => {
+        // a drain by its outside diameter, and its fall where wider than
+        // D50, as the office's plans write it: "D125 - 2%" (George
+        // 2026-12-09, foul and rainwater alike)
+        K::Sanitary | K::Storm => {
+            let (a, b) = (p.start, p.end);
+            let run = a.truncate().distance(b.truncate());
+            let fall = (a.z - b.z).abs();
+            let slope = (run > 1e-6 && !p.is_vertical()).then(|| fall / run * 100.0);
+            match slope.filter(|s| *s > 0.05 && p.outer_mm > 50.1) {
+                Some(s) => {
+                    let s = (s * 10.0).round() / 10.0;
+                    let s = if (s - s.round()).abs() < 1e-9 {
+                        format!("{s:.0}")
+                    } else {
+                        format!("{s:.1}").replace('.', ",")
+                    };
+                    format!("D{}{i} - {s}%", n(p.outer_mm))
+                }
+                None => format!("D{}{i}", n(p.outer_mm)),
+            }
+        }
+        K::Flue => {
             format!("DN{}{i}", n(p.nominal_mm))
         }
         // a split heat pump's set: its liquid and gas pipe, insulated,
@@ -2018,6 +2625,93 @@ pub fn pipe_plan(model: &Model, e: &Element, p: &Pipe, cut: f64) -> Vec<PlanItem
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drain_pipes_stop_at_the_sockets_of_their_fittings() {
+        use creabim_services::fittings::{DrainArm, DrainNode, DrainPart, FittingKind as F};
+        let (a, b, c) = (ElementId::new(), ElementId::new(), ElementId::new());
+        let arm = |pipe, dir: DVec3, outer, out, n| DrainArm {
+            pipe,
+            dir,
+            len: 3.0,
+            outer,
+            out,
+            n,
+        };
+        let part = |kind, arm, mark: &str, angle| DrainPart {
+            kind,
+            arm,
+            mark: mark.into(),
+            label: String::new(),
+            code: String::new(),
+            d: vec![],
+            angle,
+        };
+        // George's sample: a D125 run on as D160, a square D110 branch
+        // into it by a 45° branch and a 45° elbow
+        let n = DrainNode {
+            pos: DVec3::ZERO,
+            arms: vec![
+                arm(a, DVec3::Y, 125.0, false, 1),
+                arm(b, -DVec3::Y, 160.0, true, 0),
+                arm(c, DVec3::X, 110.0, false, 1),
+            ],
+            parts: vec![
+                part(F::Reducer, Some(0), "R125/160", None),
+                part(F::Branch, None, "O160/110", Some(45.0)),
+                part(F::Elbow, Some(2), "45°", Some(45.0)),
+            ],
+            branch: Some(2),
+        };
+        let mm = 0.05;
+        let lay = drain_layout(&n, mm);
+        // every pipe stops short of the node, the branch further than the
+        // run upstream (its elbow is bent before the branch)
+        assert_eq!(lay.trims.len(), 3);
+        let t = |i| lay.trims.iter().find(|x| x.0 == i).unwrap().1;
+        assert!(t(0) > 0.0 && t(1) > 0.0 && t(2) > t(0), "{:?}", lay.trims);
+        // sockets: the reducer's, its rhombus, the next pipe's, the
+        // branch's and the elbow's
+        assert_eq!(lay.sockets.len(), 5);
+        // the 45° branch's stub joins the run downstream of the node
+        let low = lay
+            .bodies
+            .iter()
+            .flatten()
+            .map(|p| p.y)
+            .fold(f64::MAX, f64::min);
+        assert!(low < -SOCKET_MM * mm);
+        // the pipe's line cut there, the rest kept
+        let mut items = vec![PlanItem::Line {
+            id: c,
+            pen: Pen::Projection,
+            a: DVec2::new(3.0, 0.0),
+            b: DVec2::ZERO,
+        }];
+        trim_drain_lines(&mut items, std::slice::from_ref(&n), c, mm);
+        let PlanItem::Line { a: p, b: q, .. } = items[0] else {
+            panic!()
+        };
+        assert!((p.x.min(q.x) - t(2)).abs() < 1e-9 && p.x.max(q.x) == 3.0);
+        // a stack's foot: the pipe starts past the circle of the stack's
+        // real size and its widening elbow
+        let foot = DrainNode {
+            pos: DVec3::ZERO,
+            arms: vec![
+                arm(a, DVec3::Z, 110.0, false, 1),
+                arm(b, DVec3::X, 110.0, true, 0),
+            ],
+            parts: vec![
+                part(F::Elbow, Some(0), "45°", Some(45.0)),
+                part(F::Elbow, Some(0), "45°", Some(45.0)),
+            ],
+            branch: None,
+        };
+        let lay = drain_layout(&foot, mm);
+        assert_eq!(lay.trims.len(), 1);
+        assert!(lay.trims[0].1 > 0.11);
+        assert_eq!(lay.bodies.len(), 3);
+    }
     use creabim_core::{ElementKind, Level, Transaction};
 
     fn model_with(p: impl FnOnce(creabim_core::ElementId) -> Pipe) -> (Model, Element) {
@@ -2289,7 +2983,8 @@ mod tests {
         };
         let mut riser = pipe(level, None);
         riser.system = "K".into();
-        riser.nominal_mm = 110.0;
+        riser.nominal_mm = 100.0;
+        (riser.outer_mm, riser.inner_mm) = (110.0, 103.6);
         riser.start = DVec3::new(6.0, 3.0, 0.0);
         riser.end = DVec3::new(6.0, 3.0, 2.5);
         // a rise within its storey is no stack: it has no mark
@@ -2347,7 +3042,9 @@ mod tests {
         // the riser: its stack's mark in a circle, and its size
         assert!(matches!(&labels[0], PlanItem::Tag { text, round: true, .. } if text == "K1"));
         let (text, _) = read(&labels[1]);
-        assert_eq!(text, "DN110");
+        // a drain by its outside diameter, as the office's plans write it
+        // (George 2026-12-09: "K1-110", "D125 - 2%")
+        assert_eq!(text, "D110");
         // one label for the three, the one farthest up first, and where
         // they run
         let (text, shape) = read(&labels[2]);

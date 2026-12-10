@@ -498,6 +498,9 @@ pub struct PlanState {
     /// With a stretch's number when it is that stretch's text of a
     /// dimension that is dragged, not its line.
     anno_drag: Option<(ElementId, DVec2, DVec2, Option<usize>)>,
+    /// `anno_drag` is a drain fitting's label (R125/160, O160/125, 45°),
+    /// kept in the view by its number among its pipe's.
+    fitting_drag: bool,
     /// An underfloor heating zone picked in the plan, and its drag.
     pub ufh_zone_pick: crate::ufhzonedit::Picked,
     /// The other selected dimensions dragged along with `anno_drag`'s:
@@ -824,6 +827,7 @@ impl Default for PlanState {
             dim: vec![],
             tag_host: None,
             anno_drag: None,
+            fitting_drag: false,
             ufh_zone_pick: Default::default(),
             witness_drag: None,
             anno_group: vec![],
@@ -9790,6 +9794,10 @@ fn drag_annotation(
     if let Some(r) = drag_witness(doc, view, xf, response, state, selection) {
         return Some(r);
     }
+    // a drain fitting's label (George 2026-12-09)
+    if let Some(r) = drag_fitting_label(doc, view, drawing, xf, response, state, selection, mm) {
+        return Some(r);
+    }
     // the labels of the water axonometry and the drain sections
     if creabim_geom::labels::movable(doc.model(), view) {
         return drag_drawn_label(doc, view, drawing, xf, response, state, selection);
@@ -10154,6 +10162,108 @@ fn drag_annotation(
         }
         _ => Ok(()),
     };
+    Some(r.err().map(|e| e.to_string()))
+}
+
+/// Drags a drain fitting's label ("R125/160", "O160/125", "45°") in a
+/// services plan: where it was dragged is kept in the view, by its pipe
+/// and its number among the pipe's labels; the pipes stay (George
+/// 2026-12-09).
+#[allow(clippy::too_many_arguments)]
+fn drag_fitting_label(
+    doc: &mut Document,
+    view: ElementId,
+    drawing: &Drawing,
+    xf: &Xf,
+    response: &egui::Response,
+    state: &mut PlanState,
+    selection: &mut Selection,
+    mm: f64,
+) -> Option<Option<String>> {
+    let moved = |doc: &Document, id: ElementId, n: u32| match doc.model().get(view).map(|e| &e.kind)
+    {
+        Some(ElementKind::View(v)) => v
+            .label_moves
+            .iter()
+            .find(|m| m.of == id && m.n == n)
+            .map_or(DVec2::ZERO, |m| m.by),
+        _ => DVec2::ZERO,
+    };
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        let p = response
+            .ctx
+            .input(|i| i.pointer.press_origin())
+            .or(response.interact_pointer_pos())?;
+        let w = xf.to_world(p);
+        let hit = drawing.items.iter().rev().find_map(|it| match it {
+            PlanItem::Annotation { id, item }
+                if matches!(
+                    doc.model().get(*id).map(|e| &e.kind),
+                    Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
+                ) =>
+            {
+                let creabim_geom::annotation::Shape::Note { at, .. } = item.shape else {
+                    return None;
+                };
+                let pts = item.extent();
+                let first = *pts.first()?;
+                let (lo, hi) = pts
+                    .iter()
+                    .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                let pad = DVec2::splat(mm * 0.5);
+                (w.cmpge(lo - pad).all() && w.cmple(hi + pad).all()).then_some((*id, at))
+            }
+            _ => None,
+        });
+        if let Some((id, at)) = hit {
+            // which of the pipe's labels: the one whose own place, moved
+            // as the view keeps it, is where this one is
+            // a drain accessory's: its only one
+            let homes = match doc.model().get(id).map(|e| &e.kind) {
+                Some(ElementKind::Valve(_)) => vec![(0, at)],
+                _ => {
+                    let nodes = creabim_services::fittings::drain_nodes(doc.model());
+                    creabim_geom::mep::drain_label_homes(&nodes, id, mm)
+                }
+            };
+            let n = homes
+                .iter()
+                .min_by(|a, b| {
+                    let off =
+                        |(k, home): &(u32, DVec2)| (*home + moved(doc, id, *k) * mm).distance(at);
+                    off(a).total_cmp(&off(b))
+                })
+                .map(|(k, _)| *k);
+            if let Some(n) = n {
+                state.anno_drag = Some((id, w, moved(doc, id, n), Some(n as usize)));
+                state.fitting_drag = true;
+                state.drag_owner = Some(response.id);
+                selection.only(id);
+            }
+        }
+    }
+    if !state.fitting_drag || state.drag_owner != Some(response.id) {
+        return None;
+    }
+    let (id, grab, start, n) = state.anno_drag?;
+    if response.drag_stopped() || !response.dragged() {
+        state.anno_drag = None;
+        state.fitting_drag = false;
+        return Some(None);
+    }
+    let p = xf.to_world(response.interact_pointer_pos()?);
+    let n = n? as u32;
+    let by = start + (p - grab) / mm;
+    let r = doc.edit_merged(view, "Move label", |e| {
+        if let ElementKind::View(v) = &mut e.kind {
+            match v.label_moves.iter_mut().find(|m| m.of == id && m.n == n) {
+                Some(m) => m.by = by,
+                None => v
+                    .label_moves
+                    .push(creabim_core::LabelMove { of: id, n, by }),
+            }
+        }
+    });
     Some(r.err().map(|e| e.to_string()))
 }
 

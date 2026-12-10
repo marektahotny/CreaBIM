@@ -277,6 +277,39 @@ pub fn valve_fields(
             label = "Reverse the flow";
         }
     }
+    // a drain accessory of a maker's range: its product (George
+    // 2026-12-09: "sortiment HL ... do knižnice")
+    if creabim_services::drainacc::KINDS.contains(&v.kind.as_str())
+        && creabim_services::fittings::is_drain(pipe.kind())
+    {
+        use creabim_services::drainacc;
+        let tr = crate::i18n::tr;
+        let d = pipe.outer_mm;
+        let shown = drainacc::chosen(&v.kind, d, v.product.as_deref())
+            .map_or(tr("Generic"), |p| format!("{} {}", p.article, p.name));
+        crate::app::helpui::combo(ui, "Product")
+            .selected_text(shown)
+            .width(width)
+            .show_ui(ui, |ui| {
+                for p in drainacc::for_valve(&v.kind, d) {
+                    let on = v.product.as_deref() == Some(p.id);
+                    let flow = if p.flow_ls >= 0.1 {
+                        format!(" · {} l/s", crate::i18n::num(p.flow_ls, 2))
+                    } else {
+                        String::new()
+                    };
+                    if ui
+                        .selectable_label(on, format!("{} {}", p.article, p.name))
+                        .on_hover_text(format!("{}{flow} · {}\n{}", p.maker, p.about, p.source))
+                        .clicked()
+                        && !on
+                    {
+                        v.product = Some(p.id.to_string());
+                        label = "Product";
+                    }
+                }
+            });
+    }
     if matches!(v.kind.as_str(), "ventilator" | "vyustO" | "vyfukVzt") {
         use creabim_services::extractfans as xf;
         let tr = crate::i18n::tr;
@@ -3120,8 +3153,14 @@ mod tool_tests {
             .iter()
             .find(|f| f.system == "K" && f.kind == creabim_services::fittings::FittingKind::Branch)
             .unwrap();
-        assert_eq!(tee.angle, Some(87.0));
+        // SiTech+ makes no 87,5° 110/40 branch: its 45° one and a 45°
+        // elbow on the branch, as it is put together (George 2026-12-09)
+        assert_eq!(tee.angle, Some(45.0));
         assert!(tee.label.contains("110/40"), "{}", tee.label);
+        assert!(fittings.iter().any(|f| f.system == "K"
+            && f.kind == creabim_services::fittings::FittingKind::Elbow
+            && f.angle == Some(45.0)
+            && f.d == [40.0]));
 
         // 2) from the stack to a fixture: a tee in the stack in the size
         // picked in the bar, climbing by its slope to the outlet; the size
@@ -3171,7 +3210,8 @@ mod tool_tests {
             .any(|f| at(f) && f.kind == K::Reducer && f.label.contains("75/50")));
         assert!(fittings
             .iter()
-            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.0)));
+            // the maker's square elbow: SiTech+ 87,5°
+            .any(|f| at(f) && f.kind == K::Elbow && f.angle == Some(87.5)));
         // a run from the open end it left goes on climbing (that end is its
         // upper one), from the stack's foot it falls on to the sewer
         state.cancel();
