@@ -484,6 +484,17 @@ fn with_numbers(
     Some(creabim_core::Transaction::new(label).replace(before, after))
 }
 
+/// The heights of `n` skin bars on a side face: evenly between the bars
+/// at the bottom and the middle of the depth (STN EN 1992-1-1 7.3.3(3):
+/// between the tension steel and the neutral axis).
+fn side_levels(n: usize, bot: f64, top: f64, inset: f64) -> Vec<f64> {
+    let lo = bot + inset;
+    let hi = (bot + top) / 2.0;
+    (1..=n)
+        .map(|i| lo + (hi - lo) * i as f64 / (n + 1) as f64)
+        .collect()
+}
+
 /// The detail's bars in the order they are written: the stirrups, then
 /// the runs or straight bars from the top down (as the sample).
 pub fn rows(d: &Detail) -> Vec<&Bar> {
@@ -1107,6 +1118,14 @@ fn elevation(p: &mut Pen2, d: &Detail, k: f64, cover: f64, phi_w: f64, top: f64)
                 let s = x0 + (len_mm - length) / 2.0 * k;
                 p.bar(vec![DVec2::new(s, y), DVec2::new(s + length * k, y)]);
             }
+            (Role::Distribution, Shape::Straight { length }) => {
+                // skin bars: evenly up the lower half (to the neutral
+                // axis), one line per level
+                let s = x0 + (len_mm - length) / 2.0 * k;
+                for y in side_levels(bar.count / 2, bot, top, (cover + phi_w) * k) {
+                    p.bar(vec![DVec2::new(s, y), DVec2::new(s + length * k, y)]);
+                }
+            }
             (Role::Stirrups, _) => {
                 let s = bar.spacing.unwrap_or(150.0);
                 for at in rebar::stirrup_places(len_mm, cover, s, &bar.zones) {
@@ -1282,6 +1301,23 @@ fn section(
             let ty = if *up { top + 2.5 } else { bot - under - 2.5 };
             p.text(
                 DVec2::new(x + b / 2.0, ty),
+                &num(bar).to_string(),
+                TEXT,
+                Anchor::Middle,
+            );
+        }
+    }
+    // skin bars on both side faces
+    for bar in d.bars.iter().filter(|b| b.role == Role::Distribution) {
+        let r = (bar.phi / 2.0 * k).max(0.35);
+        let levels = side_levels(bar.count / 2, bot, top, (cover + phi_w) * k);
+        for y in &levels {
+            p.dot(DVec2::new(x + inside(bar.phi), *y), r);
+            p.dot(DVec2::new(x + b - inside(bar.phi), *y), r);
+        }
+        if let Some(y) = levels.last() {
+            p.text(
+                DVec2::new(x - 2.0, *y),
                 &num(bar).to_string(),
                 TEXT,
                 Anchor::Middle,

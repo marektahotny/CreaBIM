@@ -93,6 +93,13 @@ pub struct Norm {
     pub sl_max_mm: f64,
     pub st_max: f64,
     pub st_max_mm: f64,
+    /// 6.2.1(4): a lintel up to this span (m) where VEd ≤ VRd,c may go
+    /// without the minimum shear reinforcement; none when the table has
+    /// no value (then 9.2.2 holds in full).
+    pub minor_span: Option<f64>,
+    /// 7.3.3(3): the depth (mm) from which a beam takes skin bars on its
+    /// side faces; none when the table has no value.
+    pub skin_h: Option<f64>,
     pub beta1: f64,
     pub gap_k1: f64,
     pub gap_k2: f64,
@@ -262,6 +269,8 @@ impl Norm {
             sl_max_mm,
             st_max,
             st_max_mm,
+            minor_span: value(tables, T_DETAIL, "lintel_minor_span", "value"),
+            skin_h: value(tables, T_DETAIL, "skin_h", "value"),
             beta1,
             gap_k1,
             gap_k2,
@@ -367,6 +376,9 @@ pub struct LintelCheck {
     pub top: (usize, f64),
     /// Stirrups: φ mm, spacing mm (at the supports), legs.
     pub stirrups: (f64, f64, usize),
+    /// Skin bars on the side faces (7.3.3(3)), both faces together: count,
+    /// φ mm; none (0) in a beam under 1 m deep.
+    pub skin: (usize, f64),
     /// Closer stirrups at the ends where the shear needs them (from each
     /// end inward), and the middle's spacing, mm.
     pub zones: Vec<creabim_core::rebar::Zone>,
@@ -510,9 +522,24 @@ fn pick_bars(
     phi_w: f64,
     need: f64,
     dg: f64,
+    phi_min: f64,
+) -> Option<(usize, f64)> {
+    pick_from(n, b, cover_w, phi_w, need, dg, phi_min)
+        .or_else(|| pick_from(n, b, cover_w, phi_w, need, dg, 0.0))
+}
+
+/// [`pick_bars`] from the diameters `phi_min` and up.
+fn pick_from(
+    n: &Norm,
+    b: f64,
+    cover_w: f64,
+    phi_w: f64,
+    need: f64,
+    dg: f64,
+    phi_min: f64,
 ) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64, f64)> = None;
-    for &phi in &BARS {
+    for &phi in BARS.iter().filter(|p| **p >= phi_min - 1e-9) {
         let gap = (n.gap_k1 * phi).max(dg + n.gap_k2).max(n.gap_min);
         let room = b - 2.0 * (cover_w + phi_w);
         let cnt = ((need / area(1, phi)).ceil() as usize).max(2);
@@ -829,7 +856,7 @@ pub fn check_lintel(
         } else {
             as_min
         };
-        let Some(p) = pick_bars(n, bm, c_w, phi_w, need, s.aggregate) else {
+        let Some(p) = pick_bars(n, bm, c_w, phi_w, need, s.aggregate, s.bar_min) else {
             break;
         };
         bottom = p;
@@ -838,9 +865,25 @@ pub fn check_lintel(
         }
         phi = p.1;
     }
+    // the shear the concrete alone carries (6.2.2), with As of bars `as_l`
+    let vrdc_of = |as_l: f64| {
+        let k = (1.0 + (200.0 / d).sqrt()).min(2.0);
+        let rho_l = (as_l / (bm * d)).min(n.rho_l_max);
+        (n.crd_c * k * (100.0 * rho_l * n.fck).cbrt()).max(n.vmin * k.powf(1.5) * n.fck.sqrt())
+            * bm
+            * d
+            / 1000.0
+    };
+    // 6.2.1(4): a lintel of minor importance up to its span where the
+    // concrete alone carries the shear may go without the minimum shear
+    // reinforcement, and so without 9.2.2's legs' spacing: one plain
+    // stirrup holding the bars (George 2026-12-10: an inner stirrup only
+    // where the check needs it)
+    let minor = n.minor_span.is_some_and(|sp| leff <= sp + 1e-9)
+        && v_ed <= vrdc_of(area(bottom.0, bottom.1));
     // four legs (9.2.2(8)): the inner stirrup's corners need bars too,
     // so at least 4 bottom and 4 top bars when they fit
-    let four = bm - 2.0 * c_w - phi_w > (n.st_max * d).min(n.st_max_mm) + 1e-9;
+    let four = !minor && bm - 2.0 * c_w - phi_w > (n.st_max * d).min(n.st_max_mm) + 1e-9;
     let fits = |cnt: usize, phi: f64| {
         let gap = (n.gap_k1 * phi).max(s.aggregate + n.gap_k2).max(n.gap_min);
         cnt as f64 * phi + (cnt as f64 - 1.0) * gap <= bm - 2.0 * (c_w + phi_w) + 1e-9
@@ -899,18 +942,12 @@ pub fn check_lintel(
         format!("As = {} mm² ≤ 0,04·Ac = {} mm²", f1(as_prov), f1(as_max)),
         as_prov / as_max,
     ));
-    if bottom.0 < 2 || pick_bars(n, bm, c_w, phi_w, as_prov - 1.0, s.aggregate).is_none() {
+    if bottom.0 < 2 || pick_bars(n, bm, c_w, phi_w, as_prov - 1.0, s.aggregate, 0.0).is_none() {
         notes.push("výstuž sa do šírky prekladu v jednej vrstve nezmestí".into());
     }
     // shear (VEd at the support's axis, on the safe side)
     let z = 0.9 * d;
-    let k = (1.0 + (200.0 / d).sqrt()).min(2.0);
-    let rho_l = (as_prov / (bm * d)).min(n.rho_l_max);
-    let vrdc = (n.crd_c * k * (100.0 * rho_l * n.fck).cbrt())
-        .max(n.vmin * k.powf(1.5) * n.fck.sqrt())
-        * bm
-        * d
-        / 1000.0;
+    let vrdc = vrdc_of(as_prov);
     let nu1 = n.nu1_a * (1.0 - n.fck / n.nu1_fck);
     let vrd_max = |cot: f64| n.alpha_cw * bm * z * nu1 * n.fcd / (cot + 1.0 / cot) / 1000.0;
     // the flattest strut the concrete takes
@@ -921,7 +958,12 @@ pub fn check_lintel(
     // the outer legs' axes apart against st,max (9.2.2(8))
     let legs = if four { 4 } else { 2 };
     let asw = area(legs, phi_w);
-    let s_rho = asw / (n.rho_w_min * n.fck.sqrt() / n.fyk * bm);
+    // no ρw,min where 6.2.1(4) lets the minimum shear reinforcement go
+    let s_rho = if minor {
+        f64::INFINITY
+    } else {
+        asw / (n.rho_w_min * n.fck.sqrt() / n.fyk * bm)
+    };
     let s_l = (n.sl_max * d).min(n.sl_max_mm);
     let s_v = if v_ed > vrdc {
         asw * z * n.fyd * cot / (v_ed * 1000.0)
@@ -1012,21 +1054,44 @@ pub fn check_lintel(
     ));
     let rho_w = asw / (spacing * bm);
     let rho_w_min = n.rho_w_min * n.fck.sqrt() / n.fyk;
-    items.push((
-        "ρw,min, sl,max (9.2.2)".into(),
-        format!(
-            "ρw = {} ≥ ρw,min = {}; s = {:.0} ≤ sl,max = {:.0} mm",
-            format!("{rho_w:.5}").replace('.', ","),
-            format!("{rho_w_min:.5}").replace('.', ","),
-            spacing,
-            s_l
-        ),
-        (rho_w_min / rho_w).max(spacing / s_l),
-    ));
+    if minor {
+        items.push((
+            "Minimálna šmyková výstuž (6.2.1(4))".into(),
+            format!(
+                "preklad s rozpätím leff = {} m ≤ {} m a VEd ≤ VRd,c: minimálnu šmykovú výstuž možno vynechať; strmene Ø{:.0} dvojstrižné len konštrukčne, á {:.0} ≤ sl,max = {:.0} mm",
+                f2(leff),
+                f1(n.minor_span.unwrap_or(0.0)),
+                phi_w,
+                spacing,
+                s_l
+            ),
+            spacing / s_l,
+        ));
+    } else {
+        items.push((
+            "ρw,min, sl,max (9.2.2)".into(),
+            format!(
+                "ρw = {} ≥ ρw,min = {}; s = {:.0} ≤ sl,max = {:.0} mm",
+                format!("{rho_w:.5}").replace('.', ","),
+                format!("{rho_w_min:.5}").replace('.', ","),
+                spacing,
+                s_l
+            ),
+            (rho_w_min / rho_w).max(spacing / s_l),
+        ));
+    }
+    if four {
+        notes.push(format!(
+            "vetvy strmeňa {:.0} mm od seba > st,max = 0,75·d = {:.0} mm (9.2.2(8), SK NA.2.88): vnútorný strmeň",
+            bm - 2.0 * c_w - phi_w,
+            (n.st_max * d).min(n.st_max_mm)
+        ));
+    }
     // partial fixity at the supports (β1) on top
     let (as_top_req, _, _) = bending(n, bm, d, n.beta1 * m_ed);
     let top_need = as_top_req.max(as_min);
-    let mut top = pick_bars(n, bm, c_w, phi_w, top_need, s.aggregate).unwrap_or((2, BARS[0]));
+    let mut top =
+        pick_bars(n, bm, c_w, phi_w, top_need, s.aggregate, s.bar_min).unwrap_or((2, BARS[0]));
     if four && top.0 < 4 && fits(4, top.1) {
         top.0 = 4;
         notes.push(
@@ -1157,6 +1222,42 @@ pub fn check_lintel(
         ),
         u,
     ));
+    // skin bars on the side faces of a deep beam (7.3.3(3)): As by 7.3.2(2)
+    // with k = 0,5 and σs = fyk, between the tension steel and the neutral
+    // axis, spaced as 7.3.4 lets at half the main bars' stress
+    let mut skin = (0usize, 0.0);
+    if let Some(h_skin) = n.skin_h.filter(|v| hm >= *v - 1e-9) {
+        let as_skin = 0.4 * 0.5 * n.fctm * (bm * hm / 2.0) / n.fyk;
+        let phi = BARS
+            .iter()
+            .copied()
+            .find(|p| *p >= s.bar_min - 1e-9)
+            .unwrap_or(BARS[0]);
+        // the zone: from the bottom bars up to the neutral axis
+        let (eta, lambda) = n.block();
+        let x = as_prov * n.fyd / (lambda * eta * n.fcd * bm);
+        let zone = (d - x).max(0.0);
+        let by_area = (as_skin / 2.0 / area(1, phi)).ceil() as usize;
+        let by_spacing = n
+            .crack_limits(sigma_s / 2.0)
+            .1
+            .map_or(1, |sm| ((zone / sm).ceil() as usize).saturating_sub(1));
+        let per_face = by_area.max(by_spacing).max(1);
+        skin = (2 * per_face, phi);
+        items.push((
+            "Povrchová výstuž bočných stien (7.3.3(3))".into(),
+            format!(
+                "h = {:.0} mm ≥ {:.0} mm: As,skin = 0,4·0,5·fct,eff·Act/fyk = {} mm² → {}Ø{:.0} na každej strane (= {} mm²) medzi ťahanou výstužou a neutrálnou osou",
+                hm,
+                h_skin,
+                f1(as_skin),
+                per_face,
+                phi,
+                f1(area(2 * per_face, phi))
+            ),
+            as_skin / area(2 * per_face, phi),
+        ));
+    }
     Ok(LintelCheck {
         id: row.id,
         name: row.name.clone(),
@@ -1176,6 +1277,7 @@ pub fn check_lintel(
         bottom,
         top,
         stirrups: (phi_w, spacing, legs),
+        skin,
         zones,
         stirrup_mid,
         cnom: c_w,
@@ -1259,6 +1361,7 @@ fn deeper(
 
 /// Checks a ring beam as a peripheral tie: Ftie,per = li·q1 ≤ Q2, its
 /// bars (4 in the corners) at fyk (9.10.1(4)).
+#[allow(clippy::too_many_arguments)]
 pub fn check_ring(
     n: &Norm,
     id: ElementId,
@@ -1267,13 +1370,14 @@ pub fn check_ring(
     b: f64,
     h: f64,
     td: &TakeDown,
+    phi_min: f64,
 ) -> RingCheck {
     let f_tie = (length * n.tie_q1).min(n.tie_q2);
     let as_req = f_tie * 1000.0 / n.fyk;
     let phi = BARS
         .iter()
         .copied()
-        .find(|p| area(4, *p) >= as_req - 1e-9)
+        .find(|p| *p >= phi_min - 1e-9 && area(4, *p) >= as_req - 1e-9)
         .unwrap_or(BARS[BARS.len() - 1]);
     // what the trusses put on its wall
     let mut reactions = Load::ZERO;
@@ -1376,6 +1480,50 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
             b.width,
             b.depth,
             td,
+            s.bar_min,
+        ));
+    }
+    // a lintel merged with ring beams carries their tie on through its
+    // top bars (9.10.2.2): at least the ring beams' As, lapped into them
+    for (id, c) in &mut lintels {
+        let Ok(c) = c else { continue };
+        let Some(ElementKind::Beam(b)) = model.get(*id).map(|e| &e.kind) else {
+            continue;
+        };
+        if !creabim_core::masonry::lintel_in_ring(model, b) {
+            continue;
+        }
+        let need = rings
+            .iter()
+            .filter(|r| match model.get(r.id).map(|e| &e.kind) {
+                Some(ElementKind::Beam(rb)) => [rb.start, rb.end]
+                    .iter()
+                    .any(|p| [b.start, b.end].iter().any(|q| p.distance(*q) < 0.05)),
+                _ => false,
+            })
+            .map(|r| r.as_req)
+            .fold(0.0, f64::max);
+        if need <= 0.0 {
+            continue;
+        }
+        let (bm, c_w) = (c.b * 1000.0, c.cnom);
+        if area(c.top.0, c.top.1) + 1e-6 < need {
+            if let Some(p) = pick_bars(&norm, bm, c_w, s.stirrup, need, s.aggregate, c.top.1) {
+                // never fewer bars than the stirrups' corners hold
+                c.top = (p.0.max(c.top.0), p.1);
+            }
+        }
+        let have = area(c.top.0, c.top.1);
+        c.items.push((
+            "Obvodové ťahadlo cez preklad (9.10.2.2)".into(),
+            format!(
+                "veniec je spojený s prekladom: horná výstuž prekladu {}Ø{:.0} = {} mm² ≥ As venca {} mm², presahom do venca",
+                c.top.0,
+                c.top.1,
+                f1(have),
+                f1(need)
+            ),
+            need / have,
         ));
     }
     Checks {
@@ -1451,6 +1599,8 @@ mod tests {
                     &["eta1_other", "0,7"],
                     &["eta2_limit", "32"],
                     &["lb_min_t", "0,3"],
+                    &["lintel_minor_span", "2,0"],
+                    &["skin_h", "1000"],
                 ],
             ),
             t(
@@ -1599,6 +1749,91 @@ mod tests {
         assert!(c.reinforcement().contains("strmene Ø8"));
     }
 
+    /// A short lintel the concrete alone carries in shear: no minimum
+    /// shear reinforcement (6.2.1(4)), so one plain stirrup however wide;
+    /// a longer one keeps 9.2.2(8)'s legs' spacing.
+    #[test]
+    fn a_short_lintel_needs_no_inner_stirrup() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 10.0,
+            q: Some(3.0),
+            s: Some(0.0),
+        };
+        let short = check_lintel(
+            &n,
+            &tables,
+            &s,
+            &row(1.5, 0.3, rest, vec![]),
+            0.3,
+            0.25,
+            0.25,
+        )
+        .unwrap();
+        assert_eq!(short.stirrups.2, 2, "{:#?}", short.items);
+        assert!(short.items.iter().any(|i| i.0.contains("6.2.1(4)")));
+        let long = check_lintel(
+            &n,
+            &tables,
+            &s,
+            &row(2.5, 0.3, rest, vec![]),
+            0.3,
+            0.25,
+            0.25,
+        )
+        .unwrap();
+        assert_eq!(long.stirrups.2, 4, "{:#?}", long.items);
+        // the least diameter is the designer's: by the calculation alone Ø8
+        // may do, Ø12 asked for gives Ø12
+        let big = Settings {
+            bar_min: 12.0,
+            ..Settings::default()
+        };
+        let c = check_lintel(
+            &n,
+            &tables,
+            &big,
+            &row(1.5, 0.3, rest, vec![]),
+            0.3,
+            0.25,
+            0.25,
+        )
+        .unwrap();
+        assert!(
+            c.bottom.1 >= 12.0 && c.top.1 >= 12.0,
+            "{:?} {:?}",
+            c.bottom,
+            c.top
+        );
+    }
+
+    /// A beam 1 m deep takes skin bars on its sides (7.3.3(3)).
+    #[test]
+    fn a_deep_lintel_gets_skin_bars() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 10.0,
+            q: Some(3.0),
+            s: Some(0.0),
+        };
+        let r = row(3.0, 1.2, rest, vec![]);
+        let shallow = check_lintel(&n, &tables, &s, &r, 0.3, 0.5, 0.25).unwrap();
+        assert_eq!(shallow.skin.0, 0);
+        let deep = check_lintel(&n, &tables, &s, &r, 0.3, 1.0, 0.25).unwrap();
+        // 0,4·0,5·2,2·(300·1000/2)/500 = 132 mm² → at least one bar a side
+        assert!(deep.skin.0 >= 2 && deep.skin.0 % 2 == 0, "{:?}", deep.skin);
+        assert!(area(deep.skin.0, deep.skin.1) >= 132.0 - 1e-6);
+        let r2 = crate::rcbars::RebarNorm::of(&tables).unwrap();
+        let bars = crate::rcbars::lintel_bars(&n, &r2, &deep, 3.5, false);
+        assert!(bars
+            .iter()
+            .any(|b| b.role == creabim_core::rebar::Role::Distribution));
+    }
+
     /// A tall wall over a short opening: only the triangle's masonry.
     #[test]
     fn a_lintel_under_a_tall_wall_carries_the_triangle() {
@@ -1651,6 +1886,7 @@ mod tests {
             0.25,
             0.25,
             &TakeDown::default(),
+            8.0,
         );
         assert!((c.f_tie - 70.0).abs() < 1e-9);
         assert!((c.as_req - 140.0).abs() < 1e-9);
@@ -1663,6 +1899,7 @@ mod tests {
             0.25,
             0.25,
             &TakeDown::default(),
+            8.0,
         );
         assert!((c.f_tie - 40.0).abs() < 1e-9);
     }
@@ -1726,6 +1963,7 @@ mod tests {
             0.25,
             0.25,
             &TakeDown::default(),
+            8.0,
         );
         let bars = crate::rcbars::ring_bars(&n, &r, &ring, &Settings::default());
         assert_eq!(bars.iter().map(|b| b.count).take(2).sum::<usize>(), 4);
