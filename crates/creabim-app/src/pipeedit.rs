@@ -395,6 +395,180 @@ pub fn join(
     Ok((tx, "Joined."))
 }
 
+/// A pipe's heights typed in Properties, as a transaction labelled
+/// `label`: `before` is the pipe as it was, `after` as edited. What is
+/// joined to its ends stays joined: a pipe or a riser meeting a moved end
+/// (or sitting with its end on the pipe's middle, a tee not split there)
+/// stretches to it (George 2026-12-10: "potrubie sa mi rozpojilo").
+///
+/// A level pipe given a new height (both ends together) takes along the
+/// other `selected` pipes' ends at its old height, and with `whole_run`
+/// also every level pipe of its system joined to it at that height, its
+/// branches too: the whole run at 400 mm goes to 450 mm round its
+/// corners, the pipes up to the fixtures and the risers stretching to it
+/// (George 2026-12-10: "celú trasu v tej výške 400 mm ... posunúť na
+/// výšku 450 mm").
+pub fn heights_changed(
+    model: &Model,
+    before: &Element,
+    after: &Element,
+    selected: &[ElementId],
+    whole_run: bool,
+    label: &str,
+) -> Option<Transaction> {
+    let (ElementKind::Pipe(old), ElementKind::Pipe(new)) = (&before.kind, &after.kind) else {
+        return None;
+    };
+    const NEAR: f64 = 0.003;
+    const SAME: f64 = 0.001;
+    let floor = |level| model.level(level).map_or(0.0, |l| l.elevation);
+    let world = |p: &Pipe| {
+        let up = DVec3::Z * floor(p.level);
+        [p.start + up, p.end + up]
+    };
+    let flat = |p: &Pipe| {
+        (p.start.z - p.end.z).abs() < SAME && p.start.truncate().distance(p.end.truncate()) > 1e-6
+    };
+    let on = |q: DVec3, s: [DVec3; 2]| {
+        let d = s[1] - s[0];
+        let t = ((q - s[0]).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        (s[0] + d * t).distance(q) < NEAR
+    };
+    let pipes: Vec<(&Element, &Pipe)> = model
+        .iter()
+        .filter(|e| !creabim_core::mep::is_ufh(e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) => Some((e, p)),
+            _ => None,
+        })
+        .collect();
+    let dz = new.start.z - old.start.z;
+    let shifted = flat(old)
+        && flat(new)
+        && dz.abs() > 1e-7
+        && (new.end.z - old.end.z - dz).abs() < 1e-7
+        && old.start.truncate().distance(new.start.truncate()) < 1e-9
+        && old.end.truncate().distance(new.end.truncate()) < 1e-9;
+    // the pipes that go along whole or by their ends at the old height
+    let mut carried: Vec<ElementId> = vec![before.id];
+    let mut changed: Vec<Element> = vec![after.clone()];
+    if shifted {
+        let h = floor(old.level) + old.start.z;
+        let at_h = |p: &Pipe| world(p).iter().any(|q| (q.z - h).abs() < SAME);
+        for id in selected {
+            if pipes.iter().any(|(e, p)| e.id == *id && at_h(p)) && !carried.contains(id) {
+                carried.push(*id);
+            }
+        }
+        if whole_run {
+            // level pipes of its system at that height, joined to one
+            // already going: end to end, or an end on the other's middle
+            let mut i = 0;
+            while i < carried.len() {
+                let Some(ends) = pipes
+                    .iter()
+                    .find(|(e, _)| e.id == carried[i])
+                    .map(|(_, p)| (world(p), p.system.clone()))
+                else {
+                    i += 1;
+                    continue;
+                };
+                for (e, p) in &pipes {
+                    if carried.contains(&e.id)
+                        || !flat(p)
+                        || !crate::pipesui::may_join(&p.system, &ends.1)
+                        || (world(p)[0].z - h).abs() >= SAME
+                    {
+                        continue;
+                    }
+                    let o = world(p);
+                    if ends.0.iter().any(|a| on(*a, o)) || o.iter().any(|b| on(*b, ends.0)) {
+                        carried.push(e.id);
+                    }
+                }
+                i += 1;
+            }
+        }
+        for id in carried.iter().skip(1) {
+            let Some((e, p)) = pipes.iter().find(|(e, _)| e.id == *id) else {
+                continue;
+            };
+            let mut q = (*p).clone();
+            let w = world(p);
+            if (w[0].z - h).abs() < SAME {
+                q.start.z += dz;
+            }
+            if (w[1].z - h).abs() < SAME {
+                q.end.z += dz;
+            }
+            if q != **p && q.length() >= 0.005 {
+                let mut n = (*e).clone();
+                n.kind = ElementKind::Pipe(q);
+                changed.push(n);
+            }
+        }
+    }
+    // the others stay joined: an end that sat where a moved end was, or
+    // on a moved pipe's middle, goes up or down with it
+    let moved: Vec<([DVec3; 2], [DVec3; 2], &str)> = changed
+        .iter()
+        .filter_map(|n| {
+            let ElementKind::Pipe(now) = &n.kind else {
+                return None;
+            };
+            let (_, was) = pipes.iter().find(|(e, _)| e.id == n.id)?;
+            Some((world(was), world(now), was.system.as_str()))
+        })
+        .collect();
+    let mut extra: Vec<Element> = vec![];
+    for (e, p) in &pipes {
+        if changed.iter().any(|n| n.id == e.id) {
+            continue;
+        }
+        let w = world(p);
+        let mut q = (*p).clone();
+        for (end, at) in w.iter().enumerate() {
+            // how far the pipe under this end went at this point
+            let lift = moved.iter().find_map(|(was, now, system)| {
+                if !crate::pipesui::may_join(&p.system, system) {
+                    return None;
+                }
+                if let Some(k) = was.iter().position(|x| x.distance(*at) < NEAR) {
+                    return Some(now[k].z - was[k].z);
+                }
+                let d = was[1] - was[0];
+                if d.truncate().length() < 1e-6 || !on(*at, *was) {
+                    return None;
+                }
+                let t = ((*at - was[0]).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                Some((now[0].z + (now[1].z - now[0].z) * t) - at.z)
+            });
+            if let Some(lift) = lift.filter(|l| l.abs() > 1e-7) {
+                if end == 0 {
+                    q.start.z += lift;
+                } else {
+                    q.end.z += lift;
+                }
+            }
+        }
+        if q != **p && q.length() >= 0.005 && q.validate().is_ok() {
+            let mut n = (*e).clone();
+            n.kind = ElementKind::Pipe(q);
+            extra.push(n);
+        }
+    }
+    changed.extend(extra);
+    let mut tx = Transaction::new(label);
+    for n in changed {
+        if let Some(was) = model.get(n.id) {
+            if *was != n {
+                tx = tx.replace(was.clone(), n);
+            }
+        }
+    }
+    (!tx.ops.is_empty()).then_some(tx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +715,84 @@ mod tests {
         assert!(pb.start.distance(DVec3::new(3.0, 0.0, 0.29)) < 1e-9);
         // 0.29 vs 0.27: a vertical piece between them
         assert_eq!(ps.len(), 3);
+    }
+
+    /// A run of cold water at 400 mm round a corner, a branch teed into
+    /// its middle, a pipe up to a fixture and a riser under its start.
+    fn run_at_400(doc: &mut Document, level: ElementId) -> [ElementId; 6] {
+        let v = |x, y, z| DVec3::new(x, y, z);
+        [
+            add(doc, level, v(0.0, 0.0, 0.4), v(3.0, 0.0, 0.4)),
+            add(doc, level, v(3.0, 0.0, 0.4), v(3.0, 2.0, 0.4)),
+            add(doc, level, v(3.0, 2.0, 0.4), v(3.0, 3.0, 0.4)),
+            add(doc, level, v(1.5, 0.0, 0.4), v(1.5, 1.0, 0.4)),
+            add(doc, level, v(3.0, 3.0, 0.4), v(3.0, 3.0, 0.6)),
+            add(doc, level, v(0.0, 0.0, -0.5), v(0.0, 0.0, 0.4)),
+        ]
+    }
+
+    fn raised(doc: &Document, id: ElementId, z: f64) -> (Element, Element) {
+        let e = doc.model().get(id).unwrap().clone();
+        let mut n = e.clone();
+        if let ElementKind::Pipe(p) = &mut n.kind {
+            p.start.z = z;
+            p.end.z = z;
+        }
+        (e, n)
+    }
+
+    fn zs(doc: &Document, id: ElementId) -> (f64, f64) {
+        let p = pipe(doc.model().get(id).unwrap()).unwrap();
+        (
+            (p.start.z * 1e4).round() / 1e4,
+            (p.end.z * 1e4).round() / 1e4,
+        )
+    }
+
+    #[test]
+    fn a_level_pipe_raised_takes_its_whole_run_along() {
+        let (mut doc, level) = setup();
+        let [ab, bc, cd, branch, drop, riser] = run_at_400(&mut doc, level);
+        let (e, n) = raised(&doc, ab, 0.45);
+        let tx = heights_changed(doc.model(), &e, &n, &[ab], true, "Pipe height").unwrap();
+        doc.commit(tx).unwrap();
+        for id in [ab, bc, cd, branch] {
+            assert_eq!(zs(&doc, id), (0.45, 0.45));
+        }
+        // the pipe up to the fixture keeps its top, the riser its foot
+        assert_eq!(zs(&doc, drop), (0.45, 0.6));
+        assert_eq!(zs(&doc, riser), (-0.5, 0.45));
+    }
+
+    #[test]
+    fn without_the_whole_run_only_the_selected_go_and_the_rest_stays_joined() {
+        let (mut doc, level) = setup();
+        let [ab, bc, cd, branch, _, riser] = run_at_400(&mut doc, level);
+        let (e, n) = raised(&doc, ab, 0.45);
+        let tx = heights_changed(doc.model(), &e, &n, &[ab, bc], false, "Pipe height").unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(zs(&doc, ab), (0.45, 0.45));
+        assert_eq!(zs(&doc, bc), (0.45, 0.45));
+        // joined at the corner, teed into the middle: they stretch to it
+        assert_eq!(zs(&doc, cd), (0.45, 0.4));
+        assert_eq!(zs(&doc, branch), (0.45, 0.4));
+        assert_eq!(zs(&doc, riser), (-0.5, 0.45));
+    }
+
+    #[test]
+    fn a_risers_end_typed_takes_the_joined_pipe_along() {
+        let (mut doc, level) = setup();
+        let [ab, bc, _, _, _, riser] = run_at_400(&mut doc, level);
+        let e = doc.model().get(riser).unwrap().clone();
+        let mut n = e.clone();
+        if let ElementKind::Pipe(p) = &mut n.kind {
+            p.end.z = 0.5;
+        }
+        let tx = heights_changed(doc.model(), &e, &n, &[riser], true, "Pipe height").unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(zs(&doc, riser), (-0.5, 0.5));
+        // a riser's end is no level run: the pipe on it stretches only
+        assert_eq!(zs(&doc, ab).0, 0.5);
+        assert_eq!(zs(&doc, bc), (0.4, 0.4));
     }
 }

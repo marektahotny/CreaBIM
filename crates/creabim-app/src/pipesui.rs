@@ -580,6 +580,18 @@ pub fn valve_fields(
 }
 
 /// The pipe's fields; the name of the change, or "" for none.
+/// The edit label of a level pipe's one height: the run at that height
+/// goes along ([`crate::pipeedit::heights_changed`]).
+pub const RUN_HEIGHT: &str = "Pipe run height";
+
+const WHOLE_RUN: &str = "pipe.heights.whole_run";
+
+/// Whether a level pipe's new height takes the whole run at its height
+/// along (on unless switched off, the choice kept).
+pub fn whole_run(ui: &egui::Ui) -> bool {
+    ui.data_mut(|d| *d.get_persisted_mut_or_insert_with(egui::Id::new(WHOLE_RUN), || true))
+}
+
 pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str {
     let mut label = "";
     let width = ui.available_width().min(220.0);
@@ -729,25 +741,26 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
                 }
             });
     }
-    // heights from the storey's floor or from ±0,000, the choice kept
-    // (George 2026-12-09)
-    let key = egui::Id::new("pipe.heights.datum");
-    let mut datum = ui.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(key));
-    crate::props::row(ui, "Heights from", |ui| {
-        ui.radio_value(&mut datum, false, crate::i18n::tr("storey floor"));
-        ui.radio_value(&mut datum, true, "±0,000");
-    });
-    ui.data_mut(|d| d.insert_persisted(key, datum));
-    let off = if datum { floor } else { 0.0 };
     let upright = p.start.truncate().distance(p.end.truncate()) < 1e-6;
     if upright {
-        // a riser: its bottom and top, whichever end each is
+        // a riser: its bottom and top, whichever end each is, always from
+        // ±0,000, so that a piece of stack in the storey above goes down
+        // into the one below as easily as up (George 2026-12-10: "pri
+        // stúpačke by sa mala zadávať vždy spodný aj horný bod od ±0.000")
         let low_first = p.start.z <= p.end.z;
-        let (mut lo, mut hi) = (p.start.z.min(p.end.z) + off, p.start.z.max(p.end.z) + off);
-        if num(ui, "Bottom edge", &mut lo, -50.0, 200.0)
-            | num(ui, "Top edge", &mut hi, -50.0, 200.0)
+        let (mut lo, mut hi) = (
+            p.start.z.min(p.end.z) + floor,
+            p.start.z.max(p.end.z) + floor,
+        );
+        crate::props::row(ui, "Heights from", |ui| {
+            ui.label("±0,000").on_hover_text(crate::i18n::tr(
+                "A riser's bottom and top are always from ±0,000, whichever storey it is in.",
+            ));
+        });
+        if num(ui, "Bottom point", &mut lo, -50.0, 200.0)
+            | num(ui, "Top point", &mut hi, -50.0, 200.0)
         {
-            let (lo, hi) = (lo - off, hi - off);
+            let (lo, hi) = (lo - floor, hi - floor);
             if low_first {
                 (p.start.z, p.end.z) = (lo, hi);
             } else {
@@ -756,6 +769,38 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
             label = "Pipe height";
         }
     } else {
+        // heights from the storey's floor or from ±0,000, the choice kept
+        // (George 2026-12-09)
+        let key = egui::Id::new("pipe.heights.datum");
+        let mut datum = ui.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(key));
+        crate::props::row(ui, "Heights from", |ui| {
+            ui.radio_value(&mut datum, false, crate::i18n::tr("storey floor"));
+            ui.radio_value(&mut datum, true, "±0,000");
+        });
+        ui.data_mut(|d| d.insert_persisted(key, datum));
+        let off = if datum { floor } else { 0.0 };
+        // a level pipe: one height for both its ends, the run at that
+        // height going along (George 2026-12-10: "celú trasu v tej výške
+        // 400 mm posunúť na 450 mm")
+        if (p.start.z - p.end.z).abs() < 1e-6 {
+            let mut h = p.start.z + off;
+            if num(ui, "Height", &mut h, -50.0, 200.0) {
+                p.start.z = h - off;
+                p.end.z = h - off;
+                label = RUN_HEIGHT;
+            }
+            let mut whole = whole_run(ui);
+            let was = whole;
+            crate::props::row(ui, "", |ui| {
+                ui.checkbox(&mut whole, crate::i18n::tr("Whole run at this height"))
+                    .on_hover_text(crate::i18n::tr(
+                        "The pipes joined to it at the same height go along, branches too; the pipes up to the fixtures and the risers stretch and stay joined. Off: only the selected pipes.",
+                    ));
+            });
+            if whole != was {
+                ui.data_mut(|d| d.insert_persisted(egui::Id::new(WHOLE_RUN), whole));
+            }
+        }
         let (mut a, mut b) = (p.start.z + off, p.end.z + off);
         if num(ui, "Start height", &mut a, -50.0, 200.0)
             | num(ui, "End height", &mut b, -50.0, 200.0)
@@ -774,6 +819,7 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
                 .add(
                     egui::DragValue::new(&mut pct)
                         .speed(0.1)
+                        .update_while_editing(false)
                         .range(-100.0..=100.0)
                         .suffix(" %"),
                 )
