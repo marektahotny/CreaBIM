@@ -75,7 +75,9 @@ pub fn mesh(model: &Model, id: ElementId, f: &Flashing) -> TriMesh {
                 .normalize_or(DVec2::X)
                 .perp();
             let profile = downpipe_outline(d.profile, d.size_mm / 1000.0, DVec2::ZERO);
-            crate::parts::sweep_mesh_on(&profile, &path, false, across.extend(0.0))
+            let mut m = crate::parts::sweep_mesh_on(&profile, &path, false, across.extend(0.0));
+            neck_into_gutter(model, d, t, path[0], &mut m);
+            m
         }
         FlashingItem::Capping(c) => {
             let Some((path, sheet, _, _)) = capping_sections(model, c, t) else {
@@ -94,6 +96,53 @@ pub fn mesh(model: &Model, id: ElementId, f: &Flashing) -> TriMesh {
             let path = [o.at.extend(z + 0.03), o.at.extend(z - 0.02)];
             crate::parts::sweep_mesh_on(&ring, &path, false, DVec3::X)
         }
+    }
+}
+
+/// The top of a downpipe's neck shaped to the gutter's underside, half
+/// the sheet into it: in a view the neck's outline then ends on the
+/// gutter's outline, as the outlet joins them, not under it with a flat
+/// top across the round (George 2026-12-10). `top` is the axis's top, at
+/// the gutter's bottom. Its top is left open: hidden in the sheet, it
+/// draws no line over the gutter where the gutter runs across the view.
+fn neck_into_gutter(
+    model: &Model,
+    d: &creabim_core::flashing::Downpipe,
+    t: f64,
+    top: DVec3,
+    m: &mut TriMesh,
+) {
+    let Some(g) = creabim_core::flashing::gutter_of(model, d.gutter) else {
+        return;
+    };
+    let Some(out) = creabim_core::flashing::downpipe_outward(model, d) else {
+        return;
+    };
+    let at_top = |i: &u32| (m.positions[*i as usize][2] as f64 - top.z).abs() < 1e-5;
+    let indices: Vec<u32> = m
+        .indices
+        .chunks(3)
+        .filter(|t| !t.iter().all(at_top))
+        .flatten()
+        .copied()
+        .collect();
+    m.indices = indices;
+    let inset = t.max(MIN_SHEET) / 2.0;
+    let r = g.width() / 2.0;
+    let at = top.truncate();
+    for p in m.positions.iter_mut() {
+        if (p[2] as f64 - top.z).abs() > 1e-5 {
+            continue;
+        }
+        let z = match g.profile {
+            GutterProfile::HalfRound => {
+                // across the gutter, the round rises from its bottom
+                let c = (DVec2::new(p[0] as f64, p[1] as f64) - at).dot(out);
+                top.z + r - (r * r - c * c).max(0.0).sqrt()
+            }
+            GutterProfile::Square => top.z,
+        };
+        p[2] = (z + inset) as f32;
     }
 }
 
