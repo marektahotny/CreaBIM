@@ -1131,6 +1131,7 @@ impl Builder {
                             top: Default::default(),
                             disallow_join: [false; 2],
                             attach_top: vec![],
+                            attach_base: vec![],
                             curtain: None,
                             layer_ends: vec![],
                             bulge: 0.0,

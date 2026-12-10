@@ -91,7 +91,7 @@ fn layer_items(
             let owned = creabim_core::curtain::wall_openings(model, e.id);
             let openings: Vec<&Opening> = owned.iter().collect();
             let ends = joins.get(&e.id).cloned().unwrap_or_default();
-            let top = creabim_core::walls::top_profile(model, w);
+            let top = creabim_core::walls::wall_profile(model, w);
             // a door or window set into a niche has no reveals of the
             // wall's layers turned round it: it stands in the niche's back
             let framed: Vec<&Opening> = openings
@@ -748,7 +748,7 @@ fn build_scene_unjoined(
                 let owned = creabim_core::curtain::wall_openings(model, e.id);
                 let openings: Vec<&Opening> = owned.iter().collect();
                 let ends = joins.get(&e.id).cloned().unwrap_or_default();
-                let top = creabim_core::walls::top_profile(model, w);
+                let top = creabim_core::walls::wall_profile(model, w);
                 let mesh = wall_mesh(w, level.elevation, &openings, &ends, top.as_ref());
                 // a round penetration: its square's corners filled back, a
                 // solid of its own (sections slice each solid on its own)
@@ -1837,6 +1837,30 @@ mod tests {
         let (text, down) = crate::annotate::slab_slope(&s, a, b, None).unwrap();
         assert_eq!(text, "8 %");
         assert!((down.unwrap() - DVec2::NEG_Y).length() < 1e-9);
+        // a wall on it with its base switched to follow it
+        let mut w = creabim_core::Wall::new(
+            s.level,
+            DVec2::new(2.0, 0.5),
+            DVec2::new(2.0, 9.5),
+            0.2,
+            3.0,
+        );
+        w.attach_base = vec![id];
+        let we = Element::new("Wall", ElementKind::Wall(w));
+        let wid = we.id;
+        Transaction::new("w").insert(we).apply(&mut m).unwrap();
+        let scene = build_scene(&m);
+        let low_at = |y: f64| {
+            scene
+                .iter()
+                .filter(|i| i.id == wid)
+                .flat_map(|i| i.mesh.positions.iter())
+                .filter(|p| (p[1] as f64 - y).abs() < 1e-3)
+                .map(|p| p[2] as f64)
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!((low_at(0.5) - 0.04).abs() < 1e-4, "{}", low_at(0.5));
+        assert!((low_at(9.5) - 0.76).abs() < 1e-4, "{}", low_at(9.5));
     }
 
     #[test]

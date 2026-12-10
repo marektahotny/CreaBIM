@@ -437,6 +437,7 @@ mod tests {
                 top: Default::default(),
                 disallow_join: [false; 2],
                 attach_top: vec![],
+                attach_base: vec![],
                 curtain: None,
                 layer_ends: vec![],
                 bulge: 0.0,
@@ -1262,6 +1263,49 @@ mod slope_tests {
             assert!((moved.rise_at(p) - high).abs() < 1e-9, "{t:?}");
             assert!((moved.slope.unwrap().percent() - 10.0).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn a_wall_base_follows_a_sloped_slab_only_when_switched_on() {
+        let mut s = ramp();
+        s.slope_from_edge(0, 10.0);
+        let mut m = Model::default();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        s.level = level.id;
+        let slab = Element::new("Ramp", ElementKind::Slab(s.clone()));
+        let w = crate::Wall::new(
+            level.id,
+            DVec2::new(2.0, 0.5),
+            DVec2::new(2.0, 9.5),
+            0.2,
+            3.0,
+        );
+        let wall = Element::new("Wall", ElementKind::Wall(w.clone()));
+        let (sid, wid) = (slab.id, wall.id);
+        Transaction::new("t")
+            .insert(level)
+            .insert(slab)
+            .insert(wall)
+            .apply(&mut m)
+            .unwrap();
+        // off: nothing to follow
+        assert!(crate::walls::wall_profile(&m, &w).is_none());
+        assert_eq!(crate::walls::base_candidates(&m, wid), vec![sid]);
+        let mut w = w;
+        w.attach_base = vec![sid];
+        let p = crate::walls::wall_profile(&m, &w).unwrap();
+        assert!(p.faces.is_empty());
+        for q in [DVec2::new(2.0, 1.0), DVec2::new(2.0, 9.0)] {
+            assert!((p.base_at(q).unwrap() - s.rise_at(q)).abs() < 1e-9);
+        }
+        // off the slab the base keeps its own height
+        assert!(p.base_at(DVec2::new(2.0, 12.0)).is_none());
     }
 
     #[test]

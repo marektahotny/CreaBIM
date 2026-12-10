@@ -331,9 +331,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     let cuts = creabim_geom::scene::cuts(model);
     let cutters: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.1).collect();
     // screen walls too: their holes are written in their shape
+    // and walls whose base stands on a sloped slab, as it follows it
     let screens: Vec<ElementId> = model
         .iter()
-        .filter(|e| creabim_core::screen::screen_of(model, e).is_some())
+        .filter(|e| {
+            creabim_core::screen::screen_of(model, e).is_some()
+                || matches!(&e.kind, ElementKind::Wall(w) if !w.attach_base.is_empty())
+        })
         .map(|e| e.id)
         .collect();
     let mut cut_meshes: HashMap<ElementId, creabim_geom::mesh::TriMesh> =

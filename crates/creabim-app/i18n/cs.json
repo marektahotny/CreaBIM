@@ -11504,5 +11504,8 @@
  "How much higher the top lies at the slab's far side than at the fixed edge (negative: lower); typing it sets the slope.": "O kolik výše leží horní povrch na protilehlé straně desky než na pevné hraně (záporné: níže); zadáním se nastaví sklon.",
  "Slope {} %, that is {}°, across {}.": "Sklon {} %, tj. {}°, na délce {}.",
  "Top from {} to {}, underside from {} to {}.": "Horní povrch od {} do {}, spodní od {} do {}.",
- "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových desek v % (šikmá deska), kolmo na první nakreslenou hranu, která zůstává ve výšce odsazení horní plochy: kladný stoupá od ní do desky, záporný klesá; 0 kreslí vodorovnou desku. Sklon a pevnou hranu každé desky změníte v jejích Vlastnostech."
+ "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových desek v % (šikmá deska), kolmo na první nakreslenou hranu, která zůstává ve výšce odsazení horní plochy: kladný stoupá od ní do desky, záporný klesá; 0 kreslí vodorovnou desku. Sklon a pevnou hranu každé desky změníte v jejích Vlastnostech.",
+ "Base follows the sloped slab": "Spodek podle šikmé desky",
+ "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.": "Zapnuto: spodek stěny sleduje horní povrch šikmé desky pod ní. Vypnuto: spodek zůstává vodorovně ve výšce odsazení spodku.",
+ "Wall base on sloped slab": "Spodek podle šikmé desky"
 }

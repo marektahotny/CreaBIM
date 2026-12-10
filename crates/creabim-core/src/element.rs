@@ -303,7 +303,7 @@ impl Element {
                         return Err("wall top offset must be a number".into());
                     }
                 }
-                if w.attach_top.contains(&self.id) {
+                if w.attach_top.contains(&self.id) || w.attach_base.contains(&self.id) {
                     return Err("a wall can't be attached to itself".into());
                 }
                 positive(w.length(), "wall length")
@@ -1220,6 +1220,12 @@ pub struct Wall {
     /// top follows its underside instead of stopping at `height`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attach_top: Vec<ElementId>,
+    /// Sloped slabs the base stands on (šikmá doska, George 2026-12-10:
+    /// "to prispôsobenie steny by sa malo dať vypnúť / zapnúť"): where one
+    /// is under it, the base follows the slab's top instead of lying at
+    /// `base_offset`. None for most walls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attach_base: Vec<ElementId>,
     /// A curtain wall: a grid of mullions holding glass or solid panels
     /// instead of a solid wall. Its thickness is the mullions' depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1414,6 +1420,7 @@ impl Wall {
             top: WallTop::Unconnected,
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,

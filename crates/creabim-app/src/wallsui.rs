@@ -329,6 +329,24 @@ pub(super) fn wall_fields(
         }
         crate::props::note(ui, format!("Attached to {}", names.join(", ")));
     }
+    // the base on a sloped slab under it, on or off (George 2026-12-10)
+    let under = walls::base_candidates(model, id);
+    if !under.is_empty() || !w.attach_base.is_empty() {
+        let mut on = !w.attach_base.is_empty();
+        if crate::props::switch(ui, &mut on, "Base follows the sloped slab")
+            .on_hover_text(crate::i18n::t(
+                "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.",
+            ))
+            .changed()
+        {
+            w.attach_base = if on { under } else { vec![] };
+            label = if on {
+                "Wall base on sloped slab"
+            } else {
+                "Wall base level"
+            };
+        }
+    }
 
     crate::props::row(ui, "Length", |ui| ui.label(crate::units::len(w.length())));
     if w.is_arc() {

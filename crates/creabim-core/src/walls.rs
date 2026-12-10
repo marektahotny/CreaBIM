@@ -395,6 +395,9 @@ impl TopFace {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TopProfile {
     pub faces: Vec<TopFace>,
+    /// The tops of the sloped slabs the wall's base stands on
+    /// ([`crate::Wall::attach_base`]); none for most walls.
+    pub base: Vec<TopFace>,
 }
 
 impl TopProfile {
@@ -408,12 +411,22 @@ impl TopProfile {
             .fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.min(z))))
     }
 
+    /// The height of the base at `p` in plan: the highest slab top under
+    /// it, or `None` where no slab the base stands on is.
+    pub fn base_at(&self, p: DVec2) -> Option<f64> {
+        self.base
+            .iter()
+            .filter(|f| f.contains(p))
+            .map(|f| f.z(p))
+            .fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.max(z))))
+    }
+
     /// Where along `a` → `b` (0..1) it crosses the edge of a face: where
-    /// the top bends or steps.
+    /// the top (or the base) bends or steps.
     pub fn breaks(&self, a: DVec2, b: DVec2) -> Vec<f64> {
         let d = b - a;
         let mut out = vec![];
-        for f in &self.faces {
+        for f in self.faces.iter().chain(&self.base) {
             let n = f.outline.len();
             for i in 0..n {
                 let (p, q) = (f.outline[i], f.outline[(i + 1) % n]);
@@ -514,7 +527,68 @@ pub fn top_profile(model: &Model, wall: &Wall) -> Option<TopProfile> {
         return None;
     }
     let faces = undersides(model, &wall.attach_top);
-    (!faces.is_empty()).then_some(TopProfile { faces })
+    (!faces.is_empty()).then_some(TopProfile {
+        faces,
+        ..Default::default()
+    })
+}
+
+/// The tops of the slabs `ids`, as tilted (or flat) pieces.
+pub fn slab_tops(model: &Model, ids: &[ElementId]) -> Vec<TopFace> {
+    ids.iter()
+        .filter_map(|id| match model.get(*id).map(|e| &e.kind) {
+            Some(ElementKind::Slab(s)) => {
+                let elevation = model.level(s.level).map_or(0.0, |l| l.elevation);
+                let (g, at) = s
+                    .slope
+                    .map_or((DVec2::ZERO, DVec2::ZERO), |sl| (sl.g, sl.at));
+                Some(TopFace {
+                    outline: s.outline(),
+                    g,
+                    c: s.top(elevation) - g.dot(at),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a wall's solid follows: its attached top ([`top_profile`]) and
+/// the sloped slabs its base stands on, when it has either.
+pub fn wall_profile(model: &Model, wall: &Wall) -> Option<TopProfile> {
+    let base = if wall.attach_base.is_empty() {
+        vec![]
+    } else {
+        slab_tops(model, &wall.attach_base)
+    };
+    let mut p = top_profile(model, wall).unwrap_or_default();
+    p.base = base;
+    (!p.faces.is_empty() || !p.base.is_empty()).then_some(p)
+}
+
+/// The sloped slabs a wall's base could stand on: those of its level
+/// under some of its axis.
+pub fn base_candidates(model: &Model, wall_id: ElementId) -> Vec<ElementId> {
+    let Some(ElementKind::Wall(w)) = model.get(wall_id).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let samples: Vec<DVec2> = (0..=8)
+        .map(|i| w.start.lerp(w.end, i as f64 / 8.0))
+        .collect();
+    model
+        .iter()
+        .filter(|e| match &e.kind {
+            ElementKind::Slab(s) => {
+                s.level == w.level
+                    && s.slope.is_some()
+                    && samples
+                        .iter()
+                        .any(|p| crate::polygon::contains(&s.outline(), *p))
+            }
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
 }
 
 /// The roofs, slabs and ceilings a wall's top would attach to: the lowest ones
@@ -536,7 +610,10 @@ pub fn attach_candidates(model: &Model, wall_id: ElementId) -> Vec<ElementId> {
             continue;
         }
         let faces = undersides(model, &[e.id]);
-        let profile = TopProfile { faces };
+        let profile = TopProfile {
+            faces,
+            ..Default::default()
+        };
         let low = samples
             .iter()
             .filter_map(|p| profile.z_at(*p))
