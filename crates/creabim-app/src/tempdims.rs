@@ -370,7 +370,7 @@ pub fn find(
         return vec![];
     };
     if let ElementKind::Pipe(p) = &e.kind {
-        return pipe_heights(id, p);
+        return pipe_heights(model, id, p);
     }
     // a level in a section or elevation (A5-2): its height above the level
     // below and below the level above, at the middle of the pane
@@ -751,8 +751,17 @@ pub fn find(
 /// status bar's message; else why it can't.
 /// A pipe's two end heights: each chip beside its end, out to the side
 /// of the run (a vertical pipe's bottom below, its top above).
-fn pipe_heights(id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
+fn pipe_heights(model: &Model, id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
     let (a, b) = (p.start.truncate(), p.end.truncate());
+    // a riser's ends from ±0,000, as in Properties (George 2026-12-10)
+    let (up, to) = if a.distance(b) < 1e-6 {
+        (
+            model.level(p.level).map_or(0.0, |l| l.elevation),
+            "±0,000".to_string(),
+        )
+    } else {
+        (0.0, crate::i18n::tr("the floor"))
+    };
     let run = (b - a).normalize_or_zero();
     let side = if run == DVec2::ZERO {
         DVec2::X
@@ -780,10 +789,10 @@ fn pipe_heights(id: ElementId, p: &creabim_core::mep::Pipe) -> Vec<TempDim> {
                 other: None,
                 a: at,
                 b: at + away.normalize() * 1e-3,
-                value: z,
+                value: z + up,
                 how: How::Height { end },
                 held: None,
-                to: crate::i18n::tr("the floor"),
+                to: to.clone(),
                 reach: None,
             }
         })
@@ -803,6 +812,13 @@ fn set_height(
     let ElementKind::Pipe(p) = &mut n.kind else {
         return Err("It is not a pipe.".into());
     };
+    // a riser's chips are from ±0,000
+    let typed = z;
+    let z = if p.start.truncate().distance(p.end.truncate()) < 1e-6 {
+        z - model.level(p.level).map_or(0.0, |l| l.elevation)
+    } else {
+        z
+    };
     let q = if end == 0 { &mut p.start } else { &mut p.end };
     if (q.z - z).abs() < 1e-7 {
         return Err("Already that high.".into());
@@ -821,7 +837,7 @@ fn set_height(
     }
     Ok((
         tx,
-        format!("{} Z {}", crate::i18n::tr("Height set:"), bare(z)),
+        format!("{} Z {}", crate::i18n::tr("Height set:"), bare(typed)),
     ))
 }
 
@@ -1862,14 +1878,18 @@ pub fn interact(
             temp.editing = Some((view, id, i));
             temp.angle = None;
             temp.typed.clear();
-            *status = Some(if matches!(dims[i].how, How::Height { .. }) {
-                crate::i18n::tr("Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.")
-            } else {
-                format!(
-                    "Type the distance to {}, then Enter. Tab: the next value; Esc: stop.",
-                    dims[i].to
-                )
-            });
+            *status = Some(
+                if matches!(dims[i].how, How::Height { .. }) && dims[i].to == "±0,000" {
+                    crate::i18n::tr("Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.")
+                } else if matches!(dims[i].how, How::Height { .. }) {
+                    crate::i18n::tr("Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.")
+                } else {
+                    format!(
+                        "Type the distance to {}, then Enter. Tab: the next value; Esc: stop.",
+                        dims[i].to
+                    )
+                },
+            );
         }
         return Some(None);
     }

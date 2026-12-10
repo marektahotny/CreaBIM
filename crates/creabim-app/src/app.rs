@@ -13261,6 +13261,33 @@ crate::props::row(ui, "File names", |ui| {
             self.flip_selected(false);
             return;
         }
+        // a pipe's heights: what is joined to it stays joined, a level
+        // pipe's run at its height goes along (George 2026-12-10)
+        if (label == "Pipe height" || label == crate::pipesui::RUN_HEIGHT)
+            && matches!(edited.kind, ElementKind::Pipe(_))
+        {
+            let selected = self.selection.all();
+            let whole = label == crate::pipesui::RUN_HEIGHT && crate::pipesui::whole_run(ui);
+            let tx = crate::pipeedit::heights_changed(
+                self.doc.model(),
+                &e,
+                &edited,
+                &selected,
+                whole,
+                "Pipe height",
+            );
+            if let Some(tx) = tx {
+                let n = tx.ops.len();
+                let r = self.doc.commit(tx);
+                let msg = if n > 1 {
+                    format!("{}: {n}", crate::i18n::tr("Pipe height set, pipes changed"))
+                } else {
+                    crate::i18n::tr("Pipe height set.").to_string()
+                };
+                self.report(r, msg);
+            }
+            return;
+        }
         if !label.is_empty() {
             // a layered element is always as thick as its layers
             let slot = creabim_core::assembly::assembly_slot(&edited).flatten();

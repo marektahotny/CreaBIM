@@ -11477,5 +11477,13 @@
  "Soffit": "Podhled střechy",
  "soffit": "podhled střechy",
  "Under the trusses' bottom chords at": "Pod spodními pásy vazníků ve výšce",
- "Trusses shortened by": "Vazníky zkráceny o"
+ "Trusses shortened by": "Vazníky zkráceny o",
+ "Whole run at this height": "Celá trasa v této výšce",
+ "The pipes joined to it at the same height go along, branches too; the pipes up to the fixtures and the risers stretch and stay joined. Off: only the selected pipes.": "Posunou se i potrubí na ni napojená ve stejné výšce, i odbočky; připojení k zařizovacím předmětům a stoupačky se prodlouží nebo zkrátí a zůstanou napojené. Vypnuto: jen vybraná potrubí.",
+ "Pipe height set, pipes changed": "Výška potrubí změněna, upravená potrubí",
+ "Pipe height set.": "Výška potrubí změněna.",
+ "Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.": "Napište výšku tohoto konce stoupačky od ±0,000 a Enter. Tab: druhý konec; Esc: konec.",
+ "Bottom point": "Spodní bod",
+ "Top point": "Horní bod",
+ "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží."
 }
