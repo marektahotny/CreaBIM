@@ -781,7 +781,18 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                 }
             }
         }
-        for (a, b) in feature_edges_seen(s, view) {
+        // a gutter or a downpipe: its outline only, not the seams of its
+        // round's facets (a line along the downpipe's axis, George
+        // 2026-12-10)
+        let outline_only = model
+            .get(s.id)
+            .is_some_and(crate::looks::is_gutter_or_downpipe);
+        let edges = if outline_only {
+            outline_edges_seen(s, view)
+        } else {
+            feature_edges_seen(s, view)
+        };
+        for (a, b) in edges {
             let Some((a, b)) = clip_segment(project(a), project(b), 1e-4, depth) else {
                 continue;
             };
@@ -2928,6 +2939,38 @@ pub fn feature_edges_seen(item: &SceneItem, view: Vec3) -> Vec<(DVec3, DVec3)> {
     })
 }
 
+/// A round thing's edges seen looking along `view`: its open boundaries,
+/// its sharp edges (a square's corners, a sheet's rim, its ends) and its
+/// outline, never the seams between the facets of its round nor the
+/// mitres where it bends (drawn only in part, they showed as ticks).
+///
+/// A face seen edge on (a gutter running away from the viewer, the sides
+/// of a downpipe) counts as turned neither way: its edges against the
+/// faces turned to the viewer are the outline, so the round's profile
+/// draws where the gutter turns a corner, and a downpipe's outline does
+/// not come and go with the sign of a rounding error.
+pub fn outline_edges_seen(item: &SceneItem, view: Vec3) -> Vec<(DVec3, DVec3)> {
+    let sharp = 70f32.to_radians().cos();
+    let view = view.normalize_or_zero();
+    let side = |n: &Vec3| {
+        let d = n.dot(view);
+        if d > 1e-3 {
+            1
+        } else if d < -1e-3 {
+            -1
+        } else {
+            0
+        }
+    };
+    edges_where(item, |ns| {
+        ns.len() == 1
+            || ns.iter().any(|a| ns.iter().any(|b| a.dot(*b) < sharp))
+            || ns
+                .iter()
+                .any(|a| ns.iter().any(|b| a.dot(*b) < 0.9999 && side(a) != side(b)))
+    })
+}
+
 /// [`feature_edges`] with its own crease: faces meeting at more than
 /// `acos(cos)` keep their edge. A sweep along a curve uses a wider one
 /// (25°), so the seams between its segments don't draw as ribs (MU23).
@@ -4828,6 +4871,38 @@ mod tests {
             / 2.0;
         // the whole face, 0.5 wide and 2 high: no wedge
         assert!((area.abs() - 1.0).abs() < 1e-4, "{area} {l:?}");
+    }
+
+    #[test]
+    fn a_downpipe_draws_its_outline_not_its_facets() {
+        // a round downpipe 100 mm, 3 m upright, seen from the south: its
+        // two sides and its ends, no seam between its facets (a line in
+        // its axis, George 2026-12-10)
+        let ring: Vec<DVec2> = (0..24)
+            .map(|i| DVec2::from_angle(std::f64::consts::TAU * i as f64 / 24.0) * 0.05)
+            .collect();
+        let path = [DVec3::new(0.0, 0.0, 3.0), DVec3::new(0.0, 0.0, 0.0)];
+        let item = SceneItem {
+            id: ElementId::new(),
+            mesh: crate::parts::sweep_mesh_on(&ring, &path, false, DVec3::X),
+            color: [0.5; 3],
+            surface: [0.5, 0.0, 1.0],
+            ghost: false,
+            layer: None,
+            finish: None,
+        };
+        let long: Vec<_> = outline_edges_seen(&item, Vec3::Y)
+            .into_iter()
+            .filter(|(a, b)| (a.z - b.z).abs() > 1.0)
+            .collect();
+        assert_eq!(long.len(), 2, "{long:?}");
+        let xs: Vec<f64> = long.iter().map(|(a, _)| a.x).collect();
+        assert!(xs.iter().all(|x| (x.abs() - 0.05).abs() < 1e-3), "{xs:?}");
+        assert!(xs[0] * xs[1] < 0.0, "{xs:?}");
+        // the facets' seams still draw for anything else
+        assert!(
+            feature_edges_seen(&item, Vec3::Y).len() > outline_edges_seen(&item, Vec3::Y).len()
+        );
     }
 
     #[test]
