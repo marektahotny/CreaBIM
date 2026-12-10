@@ -1,4 +1,10 @@
 {
+ "A piece of pipe between fittings too short:": "Príliš krátky kus potrubia medzi tvarovkami:",
+ "their laying lengths need": "ich stavebné dĺžky potrebujú",
+ "Lengthen": "Predĺžiť",
+ "Moves the lower (downstream) fitting on along the pipe by what is missing, a stack's lower branch down; the pipes joined there follow and lying ones keep their fall.": "Posunie nižšiu (po prúde) tvarovku pozdĺž potrubia o chýbajúcu dĺžku, na stúpačke spodnú odbočku nadol; napojené potrubia sa posunú s ňou a ležaté si zachovajú spád.",
+ "no room to move the fitting on: change the drawing": "nedá sa posunúť bez zmeny tvaroviek alebo spádu vetiev, upravte výkres (na stúpačke napojte jednu odbočku pod tvarovku druhej)",
+ "Lengthen a short piece": "Predĺženie krátkeho kusu",
  "Lying pipes climbing the way the water goes (red fall in the table)": "Ležaté potrubia stúpajúce v smere toku – protispád (červený sklon v tabuľke)",
  "It climbs the way the water goes: its upstream end is lower.": "Stúpa v smere toku vody: jeho horný (prítokový) koniec je nižšie.",
  "A device's drain hose straight on the pipe": "Odvodná hadica zariadenia priamo na potrubí",

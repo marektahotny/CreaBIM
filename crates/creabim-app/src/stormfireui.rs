@@ -252,6 +252,7 @@ impl CreaBimApp {
             _ => None,
         };
         let mut place_funnels = false;
+        let mut lengthen: Option<(glam::DVec3, glam::DVec3, Option<ElementId>)> = None;
         super::shell::window(t(title))
             .id(egui::Id::new("net.calc"))
             .open(&mut open)
@@ -315,6 +316,7 @@ impl CreaBimApp {
                                 &mut select,
                                 &mut place_valves,
                                 &mut place_funnels,
+                                &mut lengthen,
                             ),
                         }
                     }
@@ -615,6 +617,20 @@ impl CreaBimApp {
                         Err(e) => self.status = e.to_string(),
                     }
                 }
+            }
+            again = true;
+        }
+        if let Some((from, to, whole)) = lengthen {
+            // the downstream fitting moved on by what the piece lacks
+            // (George 2026-12-10: "kontroluj najkratsi kus a treba to
+            // korigovat"), as dragging its point would
+            match lengthen_tx(self.doc.model(), from, to, whole) {
+                Some(tx) => {
+                    if let Err(e) = self.doc.commit(tx) {
+                        self.status = e.to_string();
+                    }
+                }
+                None => self.status = t("no room to move the fitting on: change the drawing"),
             }
             again = true;
         }
@@ -1423,6 +1439,52 @@ fn drain_options(ui: &mut egui::Ui, s: &mut sanitary::DrainSettings) -> bool {
     changed
 }
 
+/// Moves a drain node at `from` to `to`: a pipe's end there (or the pipe
+/// `whole` by `to` − `from`), the other pipes joined there following it
+/// (lying drains keep their fall).
+fn lengthen_tx(
+    model: &Model,
+    from: glam::DVec3,
+    to: glam::DVec3,
+    whole: Option<ElementId>,
+) -> Option<Transaction> {
+    use creabim_core::ElementKind;
+    let near = |p: glam::DVec3| p.distance(from) < 1e-3;
+    let (before, mut moved) = model.iter().find_map(|e| {
+        let ElementKind::Pipe(p) = &e.kind else {
+            return None;
+        };
+        let z = glam::DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
+        let mut after = e.clone();
+        let ElementKind::Pipe(q) = &mut after.kind else {
+            return None;
+        };
+        if let Some(w) = whole {
+            if e.id != w {
+                return None;
+            }
+            q.start += to - from;
+            q.end += to - from;
+        } else if near(p.start + z) {
+            q.start = to - z;
+        } else if near(p.end + z) {
+            q.end = to - z;
+        } else {
+            return None;
+        }
+        Some((e.clone(), after))
+    })?;
+    let mut list = [moved.clone()];
+    let follow = creabim_core::joins::follow(model, &mut list);
+    moved = list[0].clone();
+    let mut tx = Transaction::new("Lengthen a short piece").replace(before, moved);
+    for (b, a) in follow {
+        tx = tx.replace(b, a);
+    }
+    Some(tx)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn drain_body(
     ui: &mut egui::Ui,
     model: &Model,
@@ -1431,6 +1493,7 @@ fn drain_body(
     select: &mut Option<ElementId>,
     place: &mut bool,
     funnels: &mut bool,
+    lengthen: &mut Option<(glam::DVec3, glam::DVec3, Option<ElementId>)>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1827,6 +1890,13 @@ fn drain_body(
                     "{}: {label}",
                     t("No maker's piece for this junction, put the branches at different heights")
                 ),
+                DrainCheck::Short { len, need, .. } => format!(
+                    "{} {} mm, {} {} mm",
+                    t("A piece of pipe between fittings too short:"),
+                    num(len * 1000.0, 0),
+                    t("their laying lengths need"),
+                    num(need * 1000.0, 0)
+                ),
             };
             ui.colored_label(ui.visuals().error_fg_color, what);
             let name = model
@@ -1835,6 +1905,19 @@ fn drain_body(
             let name = if name.is_empty() { t("Pipe") } else { name };
             if ui.link(name).clicked() {
                 *select = Some(c.pipe());
+            }
+            if let DrainCheck::Short { from, to, whole, .. } = c {
+                if from.distance(*to) > 1e-4 {
+                    if ui
+                        .button(t("Lengthen"))
+                        .on_hover_text(t("Moves the lower (downstream) fitting on along the pipe by what is missing, a stack's lower branch down; the pipes joined there follow and lying ones keep their fall."))
+                        .clicked()
+                    {
+                        *lengthen = Some((*from, *to, *whole));
+                    }
+                } else {
+                    ui.label(t("no room to move the fitting on: change the drawing"));
+                }
             }
         });
     }

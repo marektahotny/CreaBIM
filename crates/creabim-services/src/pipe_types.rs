@@ -88,6 +88,15 @@ pub struct Fitting {
     #[serde(rename = "L")]
     pub length: Option<f64>,
     pub kg: Option<f64>,
+    /// Its laying lengths, mm, from the axes' crossing to where the next
+    /// piece's end stops (a spigot's tip, a socket's stop), as the maker
+    /// prints them: an elbow's spigot then socket (Z1, Z2), a branch's
+    /// spigot, branch socket and run socket (Z1, Z2, Z3), a reducer's
+    /// spigot tip to its socket's stop (L − P2). Two pieces plugged into
+    /// each other stand `z` + `z` apart; a pipe between them shorter than
+    /// that does not fit. Empty where not published.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub z: Vec<f64>,
 }
 
 /// How a pipe that bends is bent: an arc rather than an elbow up to this

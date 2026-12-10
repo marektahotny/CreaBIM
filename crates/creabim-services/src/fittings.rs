@@ -1756,6 +1756,291 @@ pub fn drain_nodes_over(model: &Model, min: f64) -> Vec<DrainNode> {
     out
 }
 
+/// How far a node's pieces reach along its arm `i`, m (see
+/// [`CatalogueFitting::z`]): the branch's laying length on that side, the
+/// elbows', the reducers'; none where a piece's lengths are not
+/// published.
+fn reach(n: &DrainNode, i: usize, types: &[&PipeType]) -> Option<f64> {
+    let z_of = |code: &str| -> Option<&Vec<f64>> {
+        if code.is_empty() {
+            return None;
+        }
+        types
+            .iter()
+            .flat_map(|t| t.fittings.iter())
+            .find(|f| f.code == code)
+            .map(|f| &f.z)
+            .filter(|z| !z.is_empty())
+    };
+    let mut at = 0.0;
+    for p in &n.parts {
+        match p.kind {
+            // a plug, a seal, a connection piece at an outlet: nothing
+            // along the pipe that counts
+            FittingKind::Plug | FittingKind::Transition => {}
+            FittingKind::Reducer if p.arm == Some(i) => {
+                if n.arms.len() == 1 {
+                    continue;
+                }
+                at += z_of(&p.code)?.first().copied()? / 1000.0;
+            }
+            FittingKind::Branch | FittingKind::Tee => {
+                let z = z_of(&p.code)?;
+                let o = n.arms.iter().position(|a| a.out)?;
+                let side = if i == o {
+                    0
+                } else if n.branch == Some(i)
+                    || n.arms.len() == 4 && {
+                        // a double branch's branches: not in line with the
+                        // way out
+                        n.arms[i].dir.dot(n.arms[o].dir) > -0.9
+                    }
+                {
+                    1
+                } else {
+                    2
+                };
+                at += z.get(side).copied()? / 1000.0;
+            }
+            _ => {}
+        }
+    }
+    // the elbows: one at a corner of two pipes, its socket upstream and
+    // spigot downstream; two (2 × 45°) with the piece between them, the
+    // corner off the crossing; on a branch their way along it
+    let elbows: Vec<&DrainPart> = n
+        .parts
+        .iter()
+        .filter(|p| p.kind == FittingKind::Elbow)
+        .collect();
+    if elbows.is_empty() {
+        return Some(at);
+    }
+    let zs: Vec<(&Vec<f64>, f64)> = elbows
+        .iter()
+        .map(|p| Some((z_of(&p.code)?, p.angle?)))
+        .collect::<Option<_>>()?;
+    if n.arms.len() == 2 {
+        let out = n.arms[i].out;
+        match zs.as_slice() {
+            [(z, _)] => at += z.get(if out { 0 } else { 1 }).copied()? / 1000.0,
+            [(za, aa), (zb, ab)] => {
+                // A upstream, B downstream: A's spigot in B's socket
+                let s = (za.first()? + zb.get(1)?) / 1000.0;
+                let (ra, rb) = (aa.to_radians(), ab.to_radians());
+                let k = (ra + rb).sin();
+                if k.abs() < 1e-6 {
+                    return None;
+                }
+                at += if out {
+                    zb.first()? / 1000.0 + s * ra.sin() / k
+                } else {
+                    za.get(1)? / 1000.0 + s * rb.sin() / k
+                };
+            }
+            _ => return None,
+        }
+    } else if elbows.iter().all(|p| p.arm == Some(i)) {
+        for (z, _) in &zs {
+            at += (z.first()? + z.get(1)?) / 1000.0;
+        }
+    }
+    Some(at)
+}
+
+/// Where a too short piece between the nodes `n` (its arm `i`) and `m`
+/// (arm `j`) is put right by moving one of them `short` on, keeping what
+/// each is put together from: along a lying run the downstream node on
+/// along it (the pipe it leaves by long enough); along a stack the lower
+/// branch down or the upper one up, so long as their lying branch pipes
+/// still fall towards the stack and turn no more than 3° (the same
+/// fitting). None where neither fits: the drawing wants changing (two
+/// branches too close on a stack: one of them under the other's
+/// fitting). (from, to, the pipe moved whole), m in the model.
+fn lengthened(
+    n: &DrainNode,
+    i: usize,
+    m: &DrainNode,
+    j: usize,
+    short: f64,
+) -> Option<(DVec3, DVec3, Option<ElementId>)> {
+    let piece = (m.pos - n.pos).normalize_or_zero();
+    // a lying arm's fall towards its node after the node moves by `dz`,
+    // and before: atan of each
+    let falls = |x: &DrainNode, skip: usize, dz: f64| -> bool {
+        x.arms.iter().enumerate().all(|(k, a)| {
+            if k == skip || a.dir.z.abs() > 0.7 {
+                return true;
+            }
+            let h = a.len * a.dir.truncate().length();
+            if h < 1e-6 {
+                return false;
+            }
+            let rise = a.dir.z * a.len;
+            let (now, then) = ((rise / h).atan(), ((rise - dz) / h).atan());
+            then > 0.01f64.atan() - 1e-9 && (then - now).abs() <= 3f64.to_radians()
+        })
+    };
+    if piece.z.abs() > 0.7 {
+        // a stack: the lower node down, else the upper one up
+        let (lo, lj, hi, hj) = if n.pos.z < m.pos.z {
+            (n, i, m, j)
+        } else {
+            (m, j, n, i)
+        };
+        let room_below = lo
+            .arms
+            .iter()
+            .enumerate()
+            .filter(|(k, a)| *k != lj && a.dir.z < -0.7)
+            .map(|(_, a)| a.len)
+            .fold(0.0, f64::max);
+        if room_below > short + 0.05 && falls(lo, lj, -short) {
+            return Some((lo.pos, lo.pos - DVec3::Z * short, None));
+        }
+        let room_above = hi
+            .arms
+            .iter()
+            .enumerate()
+            .filter(|(k, a)| *k != hj && a.dir.z > 0.7)
+            .map(|(_, a)| a.len)
+            .fold(0.0, f64::max);
+        if room_above > short + 0.05 && falls(hi, hj, short) {
+            return Some((hi.pos, hi.pos + DVec3::Z * short, None));
+        }
+        return None;
+    }
+    // a lying run: the downstream node on, away from the upstream one;
+    // where the water turns off there, the pipe it leaves by moved off
+    // sideways whole (as one drags it), else the node on along it
+    let (up, down, dj) = if n.arms[i].out { (n, m, j) } else { (m, n, i) };
+    let away = (down.pos - up.pos).normalize_or_zero();
+    let to = down.pos + away * short;
+    let o = down.arms.iter().position(|b| b.out)?;
+    if o == dj {
+        return None;
+    }
+    let b = &down.arms[o];
+    if b.dir.dot(away) > 0.99 {
+        return (b.len > short + 0.05).then_some((down.pos, to, None));
+    }
+    // only the pipe's own end at the node (not a run going on through it)
+    (b.n <= 1).then_some((down.pos, to, Some(b.pipe)))
+}
+
+/// The pieces of drain pipe between two fittings shorter than the/// The pieces of drain pipe between two fittings shorter than the
+/// fittings' laying lengths (see [`DrainCheck::Short`]); only where the
+/// maker publishes them (Wavin AS+, manual 2019 pp. 24–26).
+fn short_pieces(model: &Model) -> Vec<DrainCheck> {
+    let mut out = vec![];
+    let dn = drain_nodes_over(model, 0.0);
+    let at_key: BTreeMap<[i64; 3], usize> = dn
+        .iter()
+        .enumerate()
+        .map(|(k, n)| (key(n.pos), k))
+        .collect();
+    let all = nodes(model);
+    let pipe_of = |id: ElementId| match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Pipe(p)) => Some(p),
+        _ => None,
+    };
+    let types_at = |n: &DrainNode| -> Vec<&'static PipeType> {
+        let mut v: Vec<&'static PipeType> = vec![];
+        for a in &n.arms {
+            if let Some(t) = pipe_of(a.pipe).and_then(|p| pipe_types::by_id(&p.pipe_type)) {
+                if !v.iter().any(|x| x.id == t.id) {
+                    v.push(t);
+                }
+            }
+        }
+        v
+    };
+    let mut seen: Vec<(usize, usize)> = vec![];
+    for (k, n) in dn.iter().enumerate() {
+        for (i, a) in n.arms.iter().enumerate() {
+            // along the arm to the next node with fittings, through
+            // straight joints of pipes without any
+            let (mut pos, mut dir, mut pipe) = (n.pos, a.dir, a.pipe);
+            let mut walked = 0.0;
+            let mut hit: Option<(usize, usize)> = None;
+            for _ in 0..50 {
+                let Some(p) = pipe_of(pipe) else { break };
+                let (s, e) = ends(model, p);
+                let len = s.distance(e);
+                if len < 1e-6 {
+                    break;
+                }
+                let u = (e - s) / len;
+                let here = (pos - s).dot(u);
+                let way = if dir.dot(u) > 0.0 { 1.0 } else { -1.0 };
+                // the nearest node of fittings on this pipe that way
+                let mut best: Option<(f64, usize, usize)> = None;
+                for (k2, m) in dn.iter().enumerate() {
+                    if k2 == k && walked < 1e-9 {
+                        continue;
+                    }
+                    for (j, b) in m.arms.iter().enumerate() {
+                        if b.pipe != pipe || b.dir.dot(dir) > -0.99 {
+                            continue;
+                        }
+                        let d = ((m.pos - s).dot(u) - here) * way;
+                        if d > 1e-4 && best.is_none_or(|x| d < x.0) {
+                            best = Some((d, k2, j));
+                        }
+                    }
+                }
+                if let Some((d, k2, j)) = best {
+                    walked += d;
+                    hit = Some((k2, j));
+                    break;
+                }
+                // on to the pipe's end, and through a plain straight joint
+                let end = if way > 0.0 { e } else { s };
+                walked += (end - pos).length();
+                if at_key.contains_key(&key(end)) {
+                    break;
+                }
+                let Some((_, list)) = all.get(&key(end)) else {
+                    break;
+                };
+                let [x, y] = list.as_slice() else { break };
+                let next = if x.id == pipe { y } else { x };
+                if next.id == pipe || next.dir.dot(dir) < 0.999 {
+                    break;
+                }
+                (pos, dir, pipe) = (end, next.dir, next.id);
+            }
+            let Some((k2, j)) = hit else { continue };
+            let pair = (k.min(k2), k.max(k2));
+            if seen.contains(&pair) {
+                continue;
+            }
+            seen.push(pair);
+            let m = &dn[k2];
+            let (Some(ra), Some(rb)) = (reach(n, i, &types_at(n)), reach(m, j, &types_at(m)))
+            else {
+                continue;
+            };
+            let need = ra + rb;
+            if walked + 0.002 >= need {
+                continue;
+            }
+            let short = need - walked;
+            let (from, to, whole) = lengthened(n, i, m, j, short).unwrap_or((n.pos, n.pos, None));
+            out.push(DrainCheck::Short {
+                pipe: a.pipe,
+                at: (n.pos + m.pos) / 2.0,
+                len: walked,
+                need,
+                from,
+                to,
+                whole,
+            });
+        }
+    }
+    out
+}
+
 /// What a drain's junctions want put right (George 2026-12-10: "treba
 /// popozerat vsetky mozne odbocky a napojenia").
 #[derive(Clone, Debug, PartialEq)]
@@ -1787,6 +2072,24 @@ pub enum DrainCheck {
         at: DVec3,
         label: String,
     },
+    /// A piece of pipe between two fittings shorter than their laying
+    /// lengths (George 2026-12-10: "kontroluj najkratsi kus a treba to
+    /// korigovat"): `len` drawn from node to node, `need` the two pieces'
+    /// laying lengths, m. The fix moves the node `from` → `to` (a
+    /// stack's lower branch down, a lying run's downstream fitting on
+    /// along it), or with `whole` that pipe whole by `to` − `from` (the
+    /// pipe a lying corner leaves by, moved off sideways), the pipes
+    /// joined following and keeping their falls; `from` = `to` where
+    /// neither keeps the fittings.
+    Short {
+        pipe: ElementId,
+        at: DVec3,
+        len: f64,
+        need: f64,
+        from: DVec3,
+        to: DVec3,
+        whole: Option<ElementId>,
+    },
 }
 
 impl DrainCheck {
@@ -1795,7 +2098,8 @@ impl DrainCheck {
         match self {
             DrainCheck::Funnel { pipe, .. }
             | DrainCheck::Narrow { pipe, .. }
-            | DrainCheck::NoPiece { pipe, .. } => *pipe,
+            | DrainCheck::NoPiece { pipe, .. }
+            | DrainCheck::Short { pipe, .. } => *pipe,
         }
     }
 }
@@ -1880,6 +2184,7 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
             _ => {}
         }
     }
+    out.extend(short_pieces(model));
     out
 }
 
@@ -2375,5 +2680,98 @@ mod tests {
         assert_eq!(c("WSI", 50.0, 40.0), ["HF220031W"]);
         assert!(c("WAS", 50.0, 25.0).is_empty());
         assert!(c("WAS", 110.0, outlet_d(100.0)).is_empty());
+    }
+
+    #[test]
+    fn a_piece_shorter_than_its_fittings_is_told_and_put_right() {
+        // George 2026-12-10: "kontroluj najkratsi kus a treba to
+        // korigovat". Two branches 4 cm apart on an AS+ stack: the D50's
+        // 87° branch 110/50 (its spigot 85 mm, AS+ manual 2019 p. 25) over
+        // the WC's 87° 110/110 (its run socket 56 mm) need 141 mm
+        let m = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.5], [0.0, 0.0, 0.46]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.46], [0.0, 0.0, -0.5]),
+            ("K", "WAS", 50.0, [-1.0, 0.0, 0.52], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [4.0, 0.0, 0.54], [0.0, 0.0, 0.46]),
+        ]);
+        let short: Vec<DrainCheck> = drain_checks(&m)
+            .into_iter()
+            .filter(|c| matches!(c, DrainCheck::Short { .. }))
+            .collect();
+        let [DrainCheck::Short {
+            len,
+            need,
+            from,
+            to,
+            ..
+        }] = short.as_slice()
+        else {
+            panic!("{short:?}");
+        };
+        assert!(
+            (len - 0.04).abs() < 1e-6 && (need - 0.141).abs() < 1e-6,
+            "{len} {need}"
+        );
+        // the WC's long branch at 2 % takes the lower branch 10 cm down
+        // (4,5 %, 1,4° steeper: still the 87° branch)
+        assert!(from.distance(DVec3::new(0.0, 0.0, 0.46)) < 1e-6, "{from}");
+        assert!(
+            to.distance(DVec3::new(0.0, 0.0, 0.46 - 0.101)) < 1e-6,
+            "{to}"
+        );
+        // a short WC branch would turn steeper than its fitting: no fix,
+        // the drawing changes (the D50 under the WC's branch)
+        let m = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.5], [0.0, 0.0, 0.46]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.46], [0.0, 0.0, -0.5]),
+            ("K", "WAS", 50.0, [-1.0, 0.0, 0.52], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [0.45, 0.0, 0.47], [0.0, 0.0, 0.46]),
+        ]);
+        let short: Vec<DrainCheck> = drain_checks(&m)
+            .into_iter()
+            .filter(|c| matches!(c, DrainCheck::Short { .. }))
+            .collect();
+        let [DrainCheck::Short { from, to, .. }] = short.as_slice() else {
+            panic!("{short:?}");
+        };
+        assert_eq!(from, to);
+        // two 87° elbows 5 cm apart on a lying AS+ 110: the lower elbow's
+        // spigot 114 mm and the other's socket 61 mm; the downstream one on
+        let m = model(&[
+            ("K", "WAS", 100.0, [0.0, 1.0, 0.62], [0.0, 0.0, 0.6]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.6], [0.05, 0.0, 0.599]),
+            ("K", "WAS", 100.0, [0.05, 0.0, 0.599], [0.05, -3.0, 0.539]),
+        ]);
+        let short: Vec<DrainCheck> = drain_checks(&m)
+            .into_iter()
+            .filter(|c| matches!(c, DrainCheck::Short { .. }))
+            .collect();
+        let [DrainCheck::Short {
+            need,
+            from,
+            to,
+            whole,
+            ..
+        }] = short.as_slice()
+        else {
+            panic!("{short:?}");
+        };
+        assert!(*need > 0.1, "{need}");
+        assert!(from.distance(DVec3::new(0.05, 0.0, 0.599)) < 1e-6, "{from}");
+        assert!(whole.is_some());
+        assert!(to.x > 0.05 + 0.1, "{to}");
+        // pieces long enough are not told
+        let m = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.5], [0.0, 0.0, 0.3]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.3], [0.0, 0.0, -0.5]),
+            ("K", "WAS", 50.0, [-1.0, 0.0, 0.52], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [4.0, 0.0, 0.38], [0.0, 0.0, 0.3]),
+        ]);
+        assert!(!drain_checks(&m)
+            .iter()
+            .any(|c| matches!(c, DrainCheck::Short { .. })));
     }
 }
