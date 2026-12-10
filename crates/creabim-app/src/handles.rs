@@ -2093,8 +2093,13 @@ pub fn apply(
         for (_, after) in creabim_core::joins::follow(model, &mut moved) {
             if let Some(o) = out.iter_mut().skip(1).find(|o| o.id == after.id) {
                 *o = after;
+            } else {
+                out.push(after);
             }
         }
+        // a drain's end takes the height that keeps its fall
+        let [first] = moved;
+        out[0] = first;
     }
     for e in &out {
         e.validate()?;

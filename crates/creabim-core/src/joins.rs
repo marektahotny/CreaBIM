@@ -1517,6 +1517,206 @@ fn follow_pipes(
     }
 }
 
+/// Drains keep their fall where their pipes are moved in plan (George
+/// 2026-12-10: "keď posúvam jednu vetvu, nedrží mi to spád"): a lying
+/// sloped drain pipe stretched or shortened by a move keeps its slope.
+/// Where a pipe's end moves on its own (a grip), the pipe the water
+/// leaves by sets the point's height from its own lower end; the pipes
+/// the water comes from keep theirs by rising or dropping whole up to
+/// the stacks, whose upright pipes take up the difference. Where a moved
+/// pipe brings the point along, its height stays and the pipes upstream
+/// follow the same way.
+fn keep_falls(
+    before: &Model,
+    changed: &mut [Element],
+    out: &mut HashMap<ElementId, Element>,
+    order: &mut Vec<ElementId>,
+) {
+    use crate::mep::{Pipe, SystemKind};
+    use glam::DVec3;
+    const NEAR: f64 = 0.002;
+    let drain = |p: &Pipe| matches!(p.kind(), SystemKind::Sanitary | SystemKind::Storm);
+    let lift = |level| DVec3::Z * before.level(level).map_or(0.0, |l| l.elevation);
+    // every drain pipe now: (id, before, now)
+    let mut now: Vec<(ElementId, Pipe, Pipe)> = vec![];
+    for e in before.iter() {
+        let ElementKind::Pipe(old) = &e.kind else {
+            continue;
+        };
+        if !drain(old) {
+            continue;
+        }
+        let cur = changed
+            .iter()
+            .find(|c| c.id == e.id)
+            .or_else(|| out.get(&e.id))
+            .and_then(|c| match &c.kind {
+                ElementKind::Pipe(p) => Some(p.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| old.clone());
+        now.push((e.id, old.clone(), cur));
+    }
+    let world = |p: &Pipe| {
+        let up = lift(p.level);
+        [p.start + up, p.end + up]
+    };
+    let plan = |p: &Pipe| p.start.truncate().distance(p.end.truncate());
+    let upright = |p: &Pipe| plan(p) < 1e-6;
+    // a lying sloped pipe's fall per metre of plan, before
+    let fall = |p: &Pipe| {
+        let l = plan(p);
+        (l > 1e-6).then(|| (p.start.z - p.end.z).abs() / l)
+    };
+    // a pipe whose ends both went the same way in plan: moved whole
+    let rigid = |old: &Pipe, cur: &Pipe| {
+        let (a, b) = (world(old), world(cur));
+        let (da, db) = (b[0] - a[0], b[1] - a[1]);
+        da.truncate().length() > 1e-9 && da.truncate().distance(db.truncate()) < 1e-6
+    };
+    // the points that went somewhere else in plan: where each was, where it is
+    let mut moved: Vec<(DVec3, DVec3)> = vec![];
+    for (_, old, cur) in &now {
+        for (a, b) in world(old).into_iter().zip(world(cur)) {
+            if a.truncate().distance(b.truncate()) > 1e-6
+                && !moved.iter().any(|m| m.1.distance(b) < NEAR)
+            {
+                moved.push((a, b));
+            }
+        }
+    }
+    if moved.is_empty() {
+        return;
+    }
+    let mut touched: HashSet<usize> = HashSet::new();
+    // raise or drop the end of pipe `k` at `at` by `dz`
+    fn shift(now: &mut [(ElementId, Pipe, Pipe)], k: usize, start: bool, dz: f64) {
+        let p = &mut now[k].2;
+        if start {
+            p.start.z += dz;
+        } else {
+            p.end.z += dz;
+        }
+    }
+    // the pipes the water comes from at `at` (all but `from`), shifted
+    // up or down by `dz` whole, on up to the stacks
+    fn upstream(
+        now: &mut [(ElementId, Pipe, Pipe)],
+        lift: &dyn Fn(ElementId) -> DVec3,
+        at: DVec3,
+        dz: f64,
+        seen: &mut HashSet<usize>,
+        touched: &mut HashSet<usize>,
+    ) {
+        let world = |k: usize, now: &[(ElementId, Pipe, Pipe)]| {
+            let up = lift(now[k].2.level);
+            [now[k].2.start + up, now[k].2.end + up]
+        };
+        for k in 0..now.len() {
+            if seen.contains(&k) {
+                continue;
+            }
+            let w = world(k, now);
+            let Some(i) = w.iter().position(|q| q.distance(at) < 0.002) else {
+                continue;
+            };
+            seen.insert(k);
+            touched.insert(k);
+            let p = &now[k].2;
+            if p.start.truncate().distance(p.end.truncate()) < 1e-6 {
+                // a stack's upright pipe takes it up
+                shift(now, k, i == 0, dz);
+                continue;
+            }
+            // a pipe going on up: whole, and on from its upper end
+            let other = w[1 - i];
+            if other.z > at.z - 1e-9 {
+                shift(now, k, true, dz);
+                shift(now, k, false, dz);
+                upstream(now, lift, other, dz, seen, touched);
+            } else {
+                shift(now, k, i == 0, dz);
+            }
+        }
+    }
+    let levels: HashMap<ElementId, f64> =
+        before.levels().map(|(e, l)| (e.id, l.elevation)).collect();
+    let lift_id = |level: ElementId| DVec3::Z * levels.get(&level).copied().unwrap_or(0.0);
+    for (was, here) in moved {
+        // the pipes at the point now: (index, which end, its far end now)
+        let at: Vec<(usize, bool, DVec3)> = (0..now.len())
+            .filter_map(|k| {
+                let w = world(&now[k].2);
+                let i = w.iter().position(|q| q.distance(here) < NEAR)?;
+                Some((k, i == 0, w[1 - i]))
+            })
+            .collect();
+        let stretched: Vec<bool> = now
+            .iter()
+            .map(|(_, old, cur)| {
+                !upright(old) && !rigid(old, cur) && (plan(old) - plan(cur)).abs() > 1e-6
+            })
+            .collect();
+        let stretched = |k: usize| stretched[k];
+        let whole = at.iter().any(|(k, _, _)| rigid(&now[*k].1, &now[*k].2));
+        let mut seen: HashSet<usize> = at.iter().map(|x| x.0).collect();
+        let mut z = here.z;
+        if !whole {
+            // the pipe the water leaves by: its other end lower, as it was
+            let down = at.iter().find(|(k, _, far)| {
+                stretched(*k) && far.z < was.z - 1e-9 && fall(&now[*k].1).is_some()
+            });
+            if let Some(&(k, _, far)) = down {
+                let s = fall(&now[k].1).unwrap_or(0.0);
+                z = far.z + s * plan(&now[k].2);
+                let dz = z - here.z;
+                if dz.abs() > 1e-9 {
+                    for &(j, start, _) in &at {
+                        shift(&mut now, j, start, dz);
+                        touched.insert(j);
+                    }
+                }
+            }
+        }
+        // the pipes the water comes from keep their fall: their upper end
+        // and what comes into it rise or drop
+        for &(k, start, far) in &at {
+            if !stretched(k) || far.z < was.z - 1e-9 {
+                continue;
+            }
+            let Some(s) = fall(&now[k].1) else { continue };
+            let want = z + s * plan(&now[k].2);
+            let dz = want - far.z;
+            if dz.abs() < 1e-9 {
+                continue;
+            }
+            shift(&mut now, k, !start, dz);
+            touched.insert(k);
+            upstream(&mut now, &lift_id, far, dz, &mut seen, &mut touched);
+        }
+    }
+    for k in touched {
+        let (id, old, cur) = &now[k];
+        if cur == old || cur.validate().is_err() {
+            continue;
+        }
+        if let Some(c) = changed.iter_mut().find(|c| c.id == *id) {
+            if let ElementKind::Pipe(p) = &mut c.kind {
+                *p = cur.clone();
+            }
+            continue;
+        }
+        let Some(e) = before.get(*id) else { continue };
+        let e = out.entry(*id).or_insert_with(|| e.clone());
+        if let ElementKind::Pipe(p) = &mut e.kind {
+            *p = cur.clone();
+        }
+        if !order.contains(id) {
+            order.push(*id);
+        }
+    }
+}
+
 /// The other walls that follow when `changed` replace their originals in
 /// `before` (moved, turned, stretched): ends that met a moved wall's end
 /// go with it, ends on a moved wall's body slide along their own wall to
@@ -1665,6 +1865,7 @@ pub fn follow(before: &Model, changed: &mut [Element]) -> Vec<(Element, Element)
         }
     }
     follow_pipes(before, changed, &moving, &mut out, &mut order);
+    keep_falls(before, changed, &mut out, &mut order);
     let mut result = vec![];
     for id in order {
         let (Some(b), Some(mut a)) = (before.get(id), out.remove(&id)) else {
@@ -1802,6 +2003,118 @@ mod tests {
             end(on.id),
             (DVec3::new(2.0, 0.5, 0.0), DVec3::new(5.0, 0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn a_drain_moved_in_plan_keeps_its_fall() {
+        // George 2026-12-10: the bend after a stack's foot moved, its
+        // pipes kept 2 % and 1 % no more
+        use glam::DVec3;
+        let mut m = Model::new();
+        let level = Element::new(
+            "L",
+            ElementKind::Level(Level {
+                elevation: -1.3,
+                height: 1.3,
+            }),
+        );
+        let l = level.id;
+        let pipe = |a: [f64; 3], b: [f64; 3]| {
+            Element::new(
+                "Pipe",
+                ElementKind::Pipe(crate::mep::Pipe {
+                    level: l,
+                    system: "K".into(),
+                    start: DVec3::from_array(a),
+                    end: DVec3::from_array(b),
+                    pipe_type: "KG".into(),
+                    nominal_mm: 100.0,
+                    outer_mm: 110.0,
+                    inner_mm: 103.6,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        // a stack down to its foot, 0,5 m at 2 % to a bend, 4 m at 1 %
+        let stack = pipe([0.0, 0.0, 1.5], [0.0, 0.0, 0.7]);
+        let a = pipe([0.0, 0.0, 0.7], [0.5, 0.0, 0.69]);
+        let b = pipe([0.5, 0.0, 0.69], [4.5, 0.0, 0.65]);
+        let tail = pipe([4.5, 0.0, 0.65], [4.5, 5.0, 0.55]);
+        Transaction::new("t")
+            .insert(level)
+            .insert(stack.clone())
+            .insert(a.clone())
+            .insert(b.clone())
+            .insert(tail.clone())
+            .apply(&mut m)
+            .unwrap();
+        let get = |after: &[(Element, Element)], changed: &[Element], id| {
+            changed
+                .iter()
+                .chain(after.iter().map(|(_, a)| a))
+                .find_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) if e.id == id => Some(p.clone()),
+                    _ => None,
+                })
+        };
+        let slope = |p: &crate::mep::Pipe| {
+            (p.start.z - p.end.z).abs() / p.start.truncate().distance(p.end.truncate())
+        };
+        // the bend's grip on the first pipe dragged 0,7 m on
+        let mut moved = a.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.end.x = 1.2;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let (pa, pb) = (
+            get(&after, &changed, a.id).unwrap(),
+            get(&after, &changed, b.id).unwrap(),
+        );
+        assert!((slope(&pa) - 0.02).abs() < 1e-9, "{pa:?}");
+        assert!((slope(&pb) - 0.01).abs() < 1e-9, "{pb:?}");
+        assert!(pa.end.distance(pb.start) < 1e-9);
+        // the far end of the run stays; the stack's foot takes it up
+        assert!((pb.end.z - 0.65).abs() < 1e-9);
+        let ps = get(&after, &changed, stack.id).unwrap();
+        assert!((ps.end.z - pa.start.z).abs() < 1e-9 && (ps.start.z - 1.5).abs() < 1e-9);
+        assert!((pa.start.z - (0.683 + 0.024)).abs() < 1e-9, "{pa:?}");
+        // the 4 m run moved 0,5 m aside whole: the pipe into it and the
+        // one out of it keep theirs
+        let mut moved = b.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.start.y += 0.5;
+            p.end.y += 0.5;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let pa = get(&after, &changed, a.id).unwrap();
+        assert!((slope(&pa) - 0.02).abs() < 1e-9, "{pa:?}");
+        assert!((pa.end.z - 0.69).abs() < 1e-9, "{pa:?}");
+        // water pipes keep their heights
+        let mut w = m.clone();
+        let mut t = Transaction::new("w");
+        for e in [&stack, &a, &b, &tail] {
+            let mut x = (*e).clone();
+            if let ElementKind::Pipe(p) = &mut x.kind {
+                p.system = "SV".into();
+            }
+            t = t.replace((*e).clone(), x);
+        }
+        t.apply(&mut w).unwrap();
+        let mut moved = w.get(a.id).unwrap().clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.end.x = 1.2;
+        }
+        let mut changed = [moved];
+        let after = follow(&w, &mut changed);
+        let pb = get(&after, &changed, b.id).unwrap();
+        assert!((pb.start.z - 0.69).abs() < 1e-9, "{pb:?}");
     }
 
     fn model(walls: &[(DVec2, DVec2)]) -> (Model, Vec<ElementId>) {
