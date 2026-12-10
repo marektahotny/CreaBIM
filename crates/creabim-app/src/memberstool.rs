@@ -716,7 +716,7 @@ fn sized_footing(model: &Model, state: &PlanState, mut f: creabim_core::Footing)
     f.thickness = m.footing_thickness;
     f.align = m.footing_align;
     f.align_offset = m.footing_offset;
-    let name = f.kind.label();
+    let name = f.kind.element_name();
     let mut e = state.typed(model, Element::new(name, ElementKind::Footing(f)));
     keep_bar_sizes(&mut e, state);
     e

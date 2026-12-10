@@ -4601,7 +4601,7 @@
  "Pack default": "Predvolené z balíka",
  "Pack default ({n})": "Predvolené z balíka ({n})",
  "Pad": "Pätka",
- "Pad footing": "Pätka",
+ "Pad footing": "Základová pätka",
  "Pad footing 1000 × 1000 × 450": "Pätka 1000 × 1000 × 450",
  "Pad footing 1200 × 1200 × 400": "Pätka 1200 × 1200 × 400",
  "Pad footing 1800 × 1800 × 500": "Pätka 1800 × 1800 × 500",
@@ -11512,5 +11512,13 @@
  "Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.": "Napíš výšku tohto konca stúpačky od ±0,000 a Enter. Tab: druhý koniec; Esc: koniec.",
  "Bottom point": "Spodný bod",
  "Top point": "Horný bod",
- "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodný a horný bod stúpačky sú vždy od ±0,000, nech je v ktoromkoľvek podlaží."
+ "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodný a horný bod stúpačky sú vždy od ±0,000, nech je v ktoromkoľvek podlaží.",
+ "Strip footings": "Základové pásy",
+ "Pad footings": "Základové pätky",
+ "From above G": "Zhora G",
+ "σ (charact.)": "σ (charakt.)",
+ "Walkable / storage strip on the trusses": "Pochôdzna / úložná časť na väzníkoch",
+ "A floor laid on the bottom chords in the middle of each common and girder truss: its width (0: none), its imposed load and its own weight go onto the trusses": "Podlaha položená na spodné pásy v strede každého bežného a nosného väzníka: jej šírka (0 = žiadna), úžitkové zaťaženie a vlastná tiaž idú do väzníkov",
+ "own qk": "vlastné qk",
+ "Its floor's own weight (boards)": "Vlastná tiaž jej podlahy (dosky)"
 }

@@ -617,6 +617,16 @@ pub struct Settings {
     /// The concrete's largest aggregate dg, mm: the bars' clear spacing
     /// dg + k2 (8.2(2)).
     pub aggregate: f64,
+    /// A walkable and storage strip on the trusses' bottom chords, in
+    /// the middle of each common and girder truss (George 2026-12-10:
+    /// "ak bude v strede väzníka pochôdzna časť a úložný priestor na
+    /// šírku 1,85 m"): its width, m (0: none).
+    pub attic_width: f64,
+    /// Its imposed load: a key of [`T_IMPOSED`], or a value typed, kN/m².
+    pub attic_use: String,
+    pub attic_qk: Option<f64>,
+    /// Its floor's own weight (boards on the chords), kN/m².
+    pub attic_g: f64,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -638,6 +648,10 @@ impl Default for Settings {
             ground_rd: None,
             stirrup: 8.0,
             aggregate: 16.0,
+            attic_width: 0.0,
+            attic_use: "A_floor".into(),
+            attic_qk: None,
+            attic_g: 0.0,
             step: 0.1,
         }
     }
@@ -954,6 +968,88 @@ impl LineKind {
     }
 }
 
+/// The name the walkable strip on the trusses goes by in their notes.
+pub const ATTIC: &str = "pochôdzna/úložná časť";
+
+/// What a column or a pad footing carries, kN.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointRow {
+    pub id: ElementId,
+    pub kind: PointKind,
+    /// `Stĺp S1`, `Základová pätka 01` (or its mark).
+    pub name: String,
+    pub storey: String,
+    /// Its section and height, or a pad's width × length × depth.
+    pub size: String,
+    /// What comes onto it from above, kN.
+    pub top: Load,
+    /// Its own weight, kN.
+    pub own: f64,
+    /// At its foot (a column) or under it (a pad), kN.
+    pub base: Load,
+    /// Its section (a column) or underside (a pad), m²: a pad's pressure
+    /// on the ground is base / area.
+    pub area: f64,
+    /// What it stands on.
+    pub onto: Vec<ElementId>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointKind {
+    Column,
+    Pad,
+}
+
+impl PointRow {
+    /// A pad's contact pressure, characteristic (gk + qk + sk) / A, kPa.
+    pub fn sigma(&self) -> Option<f64> {
+        (self.kind == PointKind::Pad && self.area > 0.0).then(|| {
+            (self.base.g + self.base.q.unwrap_or(0.0) + self.base.s.unwrap_or(0.0)) / self.area
+        })
+    }
+}
+
+/// The imposed load of a roof not accessible (category H) at `pitch`°,
+/// kN/m² of its slope: SK NA tab. 6.10, under 20° and over 40° as given,
+/// between them straight between the two (pozn. 2).
+pub fn roof_h(tables: &[ParamTable], pitch: f64) -> Option<f64> {
+    let flat = value(tables, T_IMPOSED, "H_flat", "qk")?;
+    let steep = value(tables, T_IMPOSED, "H_steep", "qk")?;
+    Some(if pitch <= 20.0 {
+        flat
+    } else if pitch >= 40.0 {
+        steep
+    } else {
+        flat + (steep - flat) * (pitch - 20.0) / 20.0
+    })
+}
+
+/// Is `p` inside polygon `poly` (even-odd)?
+fn point_in(p: DVec2, poly: &[DVec2]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A name sorted by its text, then by the number it ends with (S2 before
+/// S10).
+fn natural(name: &str) -> (String, u64) {
+    let digits = name
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    let (head, tail) = name.split_at(name.len() - digits);
+    (head.to_string(), tail.parse().unwrap_or(0))
+}
+
 /// A support reaction of a roof truss, kN by load case.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reaction {
@@ -1042,6 +1138,9 @@ pub struct TakeDown {
     pub lintels: Vec<LineRow>,
     pub beams: Vec<LineRow>,
     pub footings: Vec<LineRow>,
+    /// The columns and the pad footings under them (George 2026-12-10).
+    pub columns: Vec<PointRow>,
+    pub pads: Vec<PointRow>,
     /// Snow on the ground, kN/m², when the zone is set.
     pub sk: Option<f64>,
     pub altitude: f64,
@@ -1908,6 +2007,21 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     }
 
     // roofs
+    // the walkable strip on the trusses, its imposed load
+    let attic_q: Option<f64> = if s.attic_width > 0.0 {
+        let q = s
+            .attic_qk
+            .or_else(|| value(tables, T_IMPOSED, &s.attic_use, "qk"));
+        if q.is_none() {
+            out.warnings.push(format!(
+                "Pochôdzna časť na väzníkoch: úžitkové zaťaženie {} nie je v tabuľke {T_IMPOSED} – nezapočítané.",
+                s.attic_use
+            ));
+        }
+        q
+    } else {
+        None
+    };
     for e in model.iter() {
         let ElementKind::Roof(r) = &e.kind else {
             continue;
@@ -2060,10 +2174,28 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             .map(|m| m.1)
             .sum();
         row.members = (members / row.area).max(0.0) + 0.0; // never -0,00
+                                                           // the roof's imposed load H (not accessible, maintenance only) is
+                                                           // never taken with the snow (STN EN 1991-1-1, 3.3.2(1)): the
+                                                           // larger of the two goes down (George 2026-12-10: "prečo je qk
+                                                           // všade nulové?")
+        let roof_q = roof_h(tables, pitch).map(|h| h / cos);
+        let (q_roof, s_roof) = match (roof_q, roof_s) {
+            (Some(h), Some(sn)) if h > sn + 1e-9 => {
+                row.qk = Some(h);
+                out.warnings.push(format!(
+                    "{}: zaťaženie strechy kategórie H qk = {} kN/m² pôdorysu je väčšie ako sneh s = {} kN/m² – rozhoduje H, sneh sa s ním nekombinuje (STN EN 1991-1-1, 3.3.2(1)).",
+                    e.name,
+                    f2(h),
+                    f2(sn)
+                ));
+                (Some(h), Some(0.0))
+            }
+            (_, sn) => (Some(0.0), sn),
+        };
         let per_m2 = Load {
             g: row.gk + row.members + row.roofing,
-            q: Some(0.0),
-            s: roof_s,
+            q: q_roof,
+            s: s_roof,
         };
         if roof_s.is_none() {
             out.warnings.push(format!(
@@ -2104,6 +2236,24 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         for p in pts {
             if let Some((k, t)) = nearest_truss(&trusses, Some(e.id), None, p) {
                 let tr = &mut trusses[k];
+                // the walkable strip on its bottom chord, in its middle
+                if let Some(q) = attic_q.filter(|_| {
+                    matches!(tr.kind, truss::TrussKind::Common | truss::TrussKind::Girder)
+                        && (t - tr.len / 2.0).abs() <= s.attic_width / 2.0
+                }) {
+                    tr.loads.push((
+                        t,
+                        Load {
+                            g: s.attic_g.max(0.0) * da,
+                            q: Some(q * da),
+                            s: Some(0.0),
+                        },
+                    ));
+                    tr.g_ceiling += s.attic_g.max(0.0) * da;
+                    if !tr.ceilings.iter().any(|c| c == ATTIC) {
+                        tr.ceilings.push(ATTIC.into());
+                    }
+                }
                 if let Some(w) = &rw {
                     let mut v = w.at(p);
                     for x in v.iter_mut() {
@@ -2292,6 +2442,17 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 gk.push(format!("zavesené väzníky {}", f2(tin.hung.g)));
             }
             row.notes.insert(0, format!("Gk = {} kN", gk.join(" + ")));
+            if let Some(q) = attic_q.filter(|_| tin.ceilings.iter().any(|c| c == ATTIC)) {
+                row.notes.insert(
+                    1,
+                    format!(
+                        "{ATTIC} v strede š. {} m: qk {} kN/m², podlaha {} kN/m²",
+                        f2(s.attic_width),
+                        f2(q),
+                        f2(s.attic_g)
+                    ),
+                );
+            }
         }
         let mut loads: Vec<(f64, Load)> = tin.loads.clone();
         if let Some(w) = own {
@@ -2491,7 +2652,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                                 g.hung = g.hung.plus(down);
                             }
                         }
-                        truss::SupportKind::Column => {}
+                        truss::SupportKind::Column => add_to(&mut arriving, sup.id, down),
                     }
                     if (down.g - l.g).abs() > 0.005
                         || (down.s.unwrap_or(0.0) - l.s.unwrap_or(0.0)).abs() > 0.005
@@ -2543,7 +2704,13 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     let columns: Vec<(ElementId, DVec2, f64)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Column(c) if c.framing.is_none() => {
+            // the column itself, not the boards round it nor the XPS beside
+            // one in a wall (they stand next to it, nearer a beam's end)
+            ElementKind::Column(c)
+                if c.framing.is_none()
+                    && creabim_core::wrap::piece_of(e).is_none()
+                    && !c.in_wall.as_ref().is_some_and(|w| w.of.is_some()) =>
+            {
                 let base = elevation(model, c.level) + c.base_offset;
                 let h = match c.top {
                     creabim_core::WallTop::UpToLevel { level, offset } => {
@@ -2596,8 +2763,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         for end in [b.a, b.b] {
             if let Some(c) = columns
                 .iter()
-                .find(|c| c.1.distance(end) < 0.3 && (c.2 - b.base).abs() < 0.6)
+                .filter(|c| c.1.distance(end) < 0.3 && (c.2 - b.base).abs() < 0.6)
+                .min_by(|x, y| x.1.distance(end).total_cmp(&y.1.distance(end)))
             {
+                add_to(&mut arriving, c.0, total.scaled(0.5));
                 row.notes.push(format!(
                     "reakcia {:.2} kN (G {:.2}) do stĺpa",
                     total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
@@ -2698,6 +2867,19 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         })
         .collect();
     let marks = creabim_core::marks::marks(model);
+    // the lintels' positions, K1… system, P1… reinforced concrete, by
+    // their pieces (George 2026-12-10: the list names them so)
+    let lintel_marks: std::collections::HashMap<ElementId, String> =
+        creabim_core::structural::lintel_positions(model)
+            .into_iter()
+            .flat_map(|p| {
+                let m = p.mark;
+                p.groups
+                    .into_iter()
+                    .flatten()
+                    .map(move |id| (id, m.clone()))
+            })
+            .collect();
     let mut on_footing: Vec<(ElementId, Load, Vec<ElementId>)> = vec![];
     for w in order {
         let Some(we) = model.get(w.id) else { continue };
@@ -2742,7 +2924,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 .filter(|x| main.is_none_or(|m| m.1 != x.1))
                 .fold(Load::ZERO, |a, x| a.plus(x.7.scaled(x.6)));
             let extra = direct.plus(others).scaled(1.0 / len);
-            let mut notes: Vec<String> = vec![];
+            let mut notes: Vec<String> = vec!["medzi podperami".into()];
             let lintel = match main {
                 Some(m) => {
                     notes.push(format!("na ňom stojí {}", label_of(m.1)));
@@ -2767,14 +2949,14 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     ends: [None, None],
                 },
             };
-            let name = match we.mark.clone() {
+            let name = match lintel_marks.get(&w.id).cloned().or(we.mark.clone()) {
                 Some(m) if !m.trim().is_empty() => m,
                 _ => format!("ŽB preklad {:02}", free_n),
             };
             let mut row = LineRow {
                 id: w.id,
                 kind: LineKind::Lintel,
-                name: format!("{name} – medzi podperami"),
+                name,
                 storey: level_name(model, bm.level),
                 length: clear,
                 top: got.scaled(1.0 / len),
@@ -2793,8 +2975,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 let face = end + inward * bearing;
                 if let Some(c) = columns
                     .iter()
-                    .find(|c| c.1.distance(end) < reach && c.2 > w.base - 0.05)
+                    .filter(|c| c.1.distance(end) < reach && c.2 > w.base - 0.05)
+                    .min_by(|x, y| x.1.distance(end).total_cmp(&y.1.distance(end)))
                 {
+                    add_to(&mut arriving, c.0, total.scaled(0.5));
                     row.notes.push(format!(
                         "reakcia {:.2} kN (G {:.2}) do stĺpa",
                         total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
@@ -2928,20 +3112,35 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         };
         for o in openings.iter().filter(|o| o.1 == w.id) {
             let over = (wall.height - (o.4 + o.5)).max(0.0);
+            let lintel = lintels
+                .iter()
+                .find(|x| x.1 == o.0)
+                .map(|x| x.0)
+                .or_else(|| beams_over(model, w.id, w, o.2, o.2 + o.3));
+            // its effective span reaches past the opening by a1 = min(h/2,
+            // bearing/2) each side (STN EN 1992-1-1, 5.3.2.2): the trusses
+            // standing there load it too (George 2026-12-10: a truss 22 mm
+            // by the opening's edge was left out of the note)
+            let ai = match lintel.and_then(|l| model.get(l)).map(|e| &e.kind) {
+                Some(ElementKind::Beam(b)) => {
+                    (b.depth / 2.0).min(((b.length() - o.3) / 2.0).max(0.0) / 2.0)
+                }
+                _ => 0.0,
+            };
             // the trusses standing over it, their reactions spread over
-            // its width; never less than the wall's mean load
+            // its span; never less than the wall's mean load
             let hits: Vec<&&(ElementId, DVec2, Load, String)> = on_me
                 .iter()
                 .filter(|x| {
                     let t = (x.1 - w.a).dot(dir);
-                    t >= o.2 - 1e-3 && t <= o.2 + o.3 + 1e-3
+                    t >= o.2 - ai - 1e-3 && t <= o.2 + o.3 + ai + 1e-3
                 })
                 .collect();
             let top = if hits.is_empty() || o.3 < 0.05 {
                 top
             } else {
                 let sum = hits.iter().fold(Load::ZERO, |a, x| a.plus(x.2));
-                let conc = rest.plus(sum.scaled(1.0 / o.3));
+                let conc = rest.plus(sum.scaled(1.0 / (o.3 + 2.0 * ai)));
                 Load {
                     g: conc.g.max(top.g),
                     q: conc.q.zip(top.q).map(|(a, b)| a.max(b)),
@@ -2958,19 +3157,18 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 q: Some(0.0),
                 s: Some(0.0),
             });
-            let lintel = lintels
-                .iter()
-                .find(|x| x.1 == o.0)
-                .map(|x| x.0)
-                .or_else(|| beams_over(model, w.id, w, o.2, o.2 + o.3));
             let name = marks
                 .get(&o.0)
                 .cloned()
                 .unwrap_or_else(|| model.get(o.0).map(|e| e.name.clone()).unwrap_or_default());
+            // where it lies, after its mark
+            lnotes.insert(0, format!("nad {name} ({})", label_of(w.id)));
             out.lintels.push(LineRow {
                 id: lintel.unwrap_or(o.0),
                 kind: LineKind::Lintel,
-                name: format!("{} – {name}", label_of(w.id)),
+                name: lintel
+                    .and_then(|l| lintel_marks.get(&l).cloned())
+                    .unwrap_or_else(|| format!("bez prekladu – {name}")),
                 storey: row.storey.clone(),
                 length: o.3,
                 top,
@@ -3109,7 +3307,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         };
         i(a).cmp(&i(b))
     });
-    out.lintels.sort_by(|a, b| a.name.cmp(&b.name));
+    out.lintels
+        .sort_by(|a, b| natural(&a.name).cmp(&natural(&b.name)));
     // the trusses' beams by the names the take-down gave them
     for t in out.trusses.iter_mut() {
         for i in 0..t.reactions.len() {
@@ -3128,6 +3327,183 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         }
     }
 
+    // columns from the top down: what their beams, lintels and trusses
+    // bring, their own weight, onto the column, pad or strip under them
+    // (George 2026-12-10: "statika nepočíta základové pätky?")
+    let unit_weight = |m: Option<ElementId>| -> Option<f64> {
+        match &model.get(m?)?.kind {
+            ElementKind::Material(mat) => mat.density.map(|d| d * GRAVITY / 1000.0),
+            _ => None,
+        }
+    };
+    let pads: Vec<(ElementId, Vec<DVec2>, f64, &creabim_core::Footing)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Footing(f) if f.kind == creabim_core::FootingKind::Pad => {
+                Some((e.id, f.pad_outline(model), f.top(model), f))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut cols: Vec<(String, f64, f64, ElementId)> =
+        creabim_core::structural::column_positions(model)
+            .into_iter()
+            .flat_map(|p| {
+                let (mark, bottom, top) = (p.mark, p.bottom, p.top);
+                p.columns
+                    .into_iter()
+                    .map(move |id| (mark.clone(), bottom, top, id))
+            })
+            .collect();
+    cols.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut on_pad: Vec<(ElementId, Load, Vec<String>)> = vec![];
+    for (mark, bottom, top, id) in &cols {
+        let Some(ElementKind::Column(c)) = model.get(*id).map(|e| &e.kind) else {
+            continue;
+        };
+        let h = (top - bottom).max(0.0);
+        // its section, and the boards and render round it, by density
+        let mut own = 0.0;
+        let mut notes: Vec<String> = vec![];
+        match unit_weight(c.material) {
+            Some(g) => own += g * c.profile.area() * h,
+            None => notes.push("chýba objemová hmotnosť materiálu stĺpa".into()),
+        }
+        for e in model.iter() {
+            let ElementKind::Column(p) = &e.kind else {
+                continue;
+            };
+            if creabim_core::wrap::piece_of(e).is_some_and(|w| w.host == *id) {
+                let (b0, b1) = p.span(model);
+                own +=
+                    unit_weight(p.material).unwrap_or(0.0) * p.profile.area() * (b1 - b0).max(0.0);
+            }
+        }
+        let got = arriving
+            .iter()
+            .find(|x| x.0 == *id)
+            .map(|x| x.1)
+            .unwrap_or(Load::ZERO);
+        let base = got.plus(Load {
+            g: own,
+            q: Some(0.0),
+            s: Some(0.0),
+        });
+        let name = format!("Stĺp {mark}");
+        let mut onto = vec![];
+        // another column under it, a pad, else a strip it stands in
+        let under_col = cols.iter().find(|u| {
+            u.3 != *id
+                && (u.2 - bottom).abs() < 0.3
+                && match model.get(u.3).map(|e| &e.kind) {
+                    Some(ElementKind::Column(uc)) => uc.position.distance(c.position) < 0.3,
+                    _ => false,
+                }
+        });
+        let pad = pads
+            .iter()
+            .filter(|p| {
+                p.3.host == Some(*id)
+                    || (point_in(c.position, &p.1) && p.2 <= bottom + 0.05 && p.2 > bottom - 3.0)
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2));
+        let strip = footings.iter().find(|f| {
+            let fd = (f.2 - f.1).normalize_or_zero();
+            let t = (c.position - f.1).dot(fd);
+            t >= -0.05
+                && t <= f.1.distance(f.2) + 0.05
+                && seg_dist(c.position, f.1, f.2) < f.3 / 2.0
+        });
+        if let Some(u) = under_col {
+            add_to(&mut arriving, u.3, base);
+            onto.push(u.3);
+            notes.push(format!("na stĺpe {}", u.0));
+        } else if let Some(p) = pad {
+            onto.push(p.0);
+            match on_pad.iter_mut().find(|x| x.0 == p.0) {
+                Some(x) => {
+                    x.1 = x.1.plus(base);
+                    x.2.push(name.clone());
+                }
+                None => on_pad.push((p.0, base, vec![name.clone()])),
+            }
+        } else if let Some(f) = strip {
+            // a column in a wall on its strip: its load onto the strip
+            onto.push(f.0);
+            notes.push("stojí na základovom páse".into());
+            match on_footing.iter_mut().find(|x| x.0 == f.0) {
+                Some(x) => {
+                    x.1 = x.1.plus(base);
+                    x.2.push(*id);
+                }
+                None => on_footing.push((f.0, base, vec![*id])),
+            }
+        } else {
+            notes.push("pod stĺpom nie je stĺp, pätka ani základový pás".into());
+            out.warnings.push(format!(
+                "{name}: pod ním nie je stĺp, základová pätka ani základový pás – jeho zaťaženie ďalej nejde."
+            ));
+        }
+        out.columns.push(PointRow {
+            id: *id,
+            kind: PointKind::Column,
+            name,
+            storey: level_name(model, c.level),
+            size: format!("{} m, h = {} m", c.profile.label(), f2(h)),
+            top: got,
+            own,
+            base,
+            area: c.profile.area(),
+            onto,
+            notes,
+        });
+    }
+    out.columns
+        .sort_by(|a, b| natural(&a.name).cmp(&natural(&b.name)));
+    // the pads: what the columns bring and their own weight, spread over
+    // their underside
+    for (n, (pid, _, _, f)) in pads.iter().enumerate() {
+        let e = model.get(*pid);
+        let area = f.width * f.length;
+        let (g_m2, _) = build_up(model, *pid);
+        // its build-up is its depth: weight per m² of plan × its area
+        let own = g_m2 * area;
+        let got = on_pad
+            .iter()
+            .find(|x| x.0 == *pid)
+            .map(|x| (x.1, x.2.clone()))
+            .unwrap_or((Load::ZERO, vec![]));
+        let mut notes = vec![];
+        if got.1.is_empty() {
+            notes.push("nestojí na nej žiadny stĺp".to_string());
+        } else {
+            notes.push(format!("nesie {}", got.1.join(", ")));
+        }
+        if own <= 0.0 {
+            notes.push("chýba objemová hmotnosť materiálu pätky".into());
+        }
+        out.pads.push(PointRow {
+            id: *pid,
+            kind: PointKind::Pad,
+            name: match e.and_then(|e| e.mark.clone()) {
+                Some(m) if !m.trim().is_empty() => m,
+                _ => format!("Základová pätka {:02}", n + 1),
+            },
+            storey: level_name(model, f.level),
+            size: format!("{} × {} × {} m", f2(f.width), f2(f.length), f2(f.thickness)),
+            top: got.0,
+            own,
+            base: got.0.plus(Load {
+                g: own,
+                q: Some(0.0),
+                s: Some(0.0),
+            }),
+            area,
+            onto: vec![],
+            notes,
+        });
+    }
+
     for f in &footings {
         let len = f.1.distance(f.2);
         let got = on_footing
@@ -3143,7 +3519,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         let mut row = LineRow {
             id: f.0,
             kind: LineKind::Footing,
-            name: e.map(|e| e.name.clone()).unwrap_or_default(),
+            name: match e.and_then(|e| e.mark.clone()) {
+                Some(m) if !m.trim().is_empty() => m,
+                _ => format!("Základový pás {:02}", out.footings.len() + 1),
+            },
             storey: match e.map(|e| &e.kind) {
                 Some(ElementKind::Footing(ft)) => level_name(model, ft.level),
                 _ => String::new(),
@@ -3165,6 +3544,24 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         if own <= 0.0 {
             row.notes
                 .push("chýba objemová hmotnosť materiálu pásu".into());
+        }
+        let on_it: Vec<String> = out
+            .columns
+            .iter()
+            .filter(|c| got.1.contains(&c.id))
+            .map(|c| {
+                format!(
+                    "{} {} kN",
+                    c.name,
+                    f2(c.base.g + c.base.q.unwrap_or(0.0) + c.base.s.unwrap_or(0.0))
+                )
+            })
+            .collect();
+        if !on_it.is_empty() {
+            row.notes.push(format!(
+                "stojí na ňom {} (rozpočítané po dĺžke pásu)",
+                on_it.join(", ")
+            ));
         }
         out.footings.push(row);
     }
@@ -3239,6 +3636,31 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         }
         set.put(r.id, v);
     }
+    for r in t.columns.iter().chain(&t.pads) {
+        let mut v = vec![
+            V::text("size", "Rozmer", r.size.clone()),
+            V::num("gk", "Stále Gk", r.base.g, Unit::KN),
+        ];
+        if let Some(q) = r.base.q {
+            v.push(V::num("qk", "Úžitkové Qk", q, Unit::KN));
+        }
+        if let Some(sn) = r.base.s {
+            v.push(V::num("sk", "Sneh Sk", sn, Unit::KN));
+        }
+        match r.base.design(tables, &cat, snow) {
+            Some(d) => v.push(V::num("ed", "Návrhové Ed", d, Unit::KN)),
+            None => v.push(V::text("ed", "Návrhové Ed", "doplní sa z normy")),
+        }
+        if let Some(sigma) = r.sigma() {
+            v.push(V::num(
+                "sigma",
+                "Kontaktné napätie (charakt.)",
+                sigma,
+                Unit::KNm2,
+            ));
+        }
+        set.put(r.id, v);
+    }
     for tr in &t.trusses {
         let mut v = vec![
             V::num("length", "Dĺžka spodnej pásnice", tr.length, Unit::M),
@@ -3306,6 +3728,11 @@ fn f2(v: f64) -> String {
 fn load_text(l: &Load) -> String {
     let o = |v: Option<f64>| v.map_or("—".to_string(), f2);
     format!("g {} | q {} | s {} kN/m", f2(l.g), o(l.q), o(l.s))
+}
+
+fn load_text_kn(l: &Load) -> String {
+    let o = |v: Option<f64>| v.map_or("—".to_string(), f2);
+    format!("G {} | Q {} | S {} kN", f2(l.g), o(l.q), o(l.s))
 }
 
 /// The checks prepared: timber roof (STN EN 1995-1-1), RC lintels (STN EN
@@ -3695,13 +4122,33 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             ],
         ));
     }
+    for p in &t.pads {
+        items.push((
+            p.name.clone(),
+            vec![
+                ("Rozmer".into(), p.size.clone()),
+                ("Zaťaženie v základovej škáre".into(), load_text_kn(&p.base)),
+                (
+                    "Kontaktné napätie (charakt.)".into(),
+                    format!("{} kPa", f2(p.sigma().unwrap_or(0.0))),
+                ),
+                (
+                    "Rd zo zemín".into(),
+                    s.ground_rd
+                        .map_or("z inžinierskogeologického prieskumu".into(), |r| {
+                            format!("{} kPa", f2(r))
+                        }),
+                ),
+            ],
+        ));
+    }
     let mut waiting = table_waits(tables, &[T_COMBINATION, T_PSI]);
     if s.ground_rd.is_none() {
         waiting.push("Rd: zadá sa z inžinierskogeologického prieskumu".into());
     }
     waiting.push("STN EN 1997-1 (návrhový prístup) – norma nie je zakúpená".into());
     out.push(CheckPrep {
-        title: "Posudok základových pásov".into(),
+        title: "Posudok základových pásov a pätiek".into(),
         norm: "STN EN 1997-1 + NA".into(),
         items,
         waiting,
@@ -3902,6 +4349,106 @@ mod tests {
             !w2_row.notes.iter().any(|n| n.contains("nepodopretá")),
             "{w2_row:?}"
         );
+    }
+
+    /// George 2026-12-10: "statika nepočíta základové pätky?" A column
+    /// carrying a lintel's end stands on a pad: the pad gets the column's
+    /// load, its own weight and its pressure.
+    #[test]
+    fn a_pad_under_a_column_carries_what_the_column_brings() {
+        use creabim_core::members::{Column, Profile};
+        use creabim_core::{Element, Footing, Level, Material, Transaction, Wall};
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mut concrete = Material::default();
+        concrete.density = Some(2500.0);
+        let mat = Element::new("Betón", ElementKind::Material(concrete));
+        let mat_id = mat.id;
+        let mut w1 = Wall::new(l, DVec2::new(0.0, 0.0), DVec2::new(3.0, 0.0), 0.3, 3.0);
+        w1.bearing = Some(true);
+        let w1 = Element::new("Stena", ElementKind::Wall(w1));
+        let mut c = Column::new(
+            l,
+            DVec2::new(5.15, 0.0),
+            Profile::Rectangle {
+                width: 0.3,
+                depth: 0.3,
+            },
+        );
+        c.height = Some(3.0);
+        c.material = Some(mat_id);
+        let c = Element::new("Stĺp", ElementKind::Column(c));
+        let c_id = c.id;
+        let col = match &c.kind {
+            ElementKind::Column(x) => x.clone(),
+            _ => unreachable!(),
+        };
+        let mut pad = Footing::under_column(c_id, &col);
+        pad.width = 0.8;
+        pad.length = 0.8;
+        pad.thickness = 0.5;
+        pad.material = Some(mat_id);
+        let pad = Element::new(
+            creabim_core::FootingKind::Pad.element_name(),
+            ElementKind::Footing(pad),
+        );
+        let pad_id = pad.id;
+        Transaction::new("t")
+            .insert(lv)
+            .insert(mat)
+            .insert(w1)
+            .insert(c)
+            .insert(pad)
+            .apply(&mut m)
+            .unwrap();
+        let mut e = creabim_core::masonry::free_cast_lintel(
+            &m,
+            l,
+            DVec2::new(3.0, 0.0),
+            DVec2::new(5.0, 0.0),
+            0.2,
+        )
+        .unwrap();
+        if let ElementKind::Beam(b) = &mut e.kind {
+            b.top_offset = 0.5;
+            b.material = Some(mat_id);
+        }
+        let lid = e.id;
+        Transaction::new("t").insert(e).apply(&mut m).unwrap();
+        let td = take_down(&m, &Settings::default(), &template());
+        let lintel = td.lintels.iter().find(|r| r.id == lid).unwrap();
+        let half = lintel.base.g * (lintel.length + 0.5) / 2.0;
+        let column = td
+            .columns
+            .iter()
+            .find(|r| r.id == c_id)
+            .expect("the column's row");
+        // the lintel's half, then its own 0,3² × 3 × 24,525 kN/m³
+        let own = 0.09 * 3.0 * 2500.0 * GRAVITY / 1000.0;
+        assert!((column.own - own).abs() < 1e-6, "{column:?}");
+        assert!(
+            column.top.g > 0.0 && column.onto == vec![pad_id],
+            "{column:?} {half}"
+        );
+        let p = td
+            .pads
+            .iter()
+            .find(|r| r.id == pad_id)
+            .expect("the pad's row");
+        let pad_own = 0.8 * 0.8 * 0.5 * 2500.0 * GRAVITY / 1000.0;
+        assert!((p.own - pad_own).abs() < 1e-6, "{p:?}");
+        assert!((p.base.g - column.base.g - pad_own).abs() < 1e-6, "{p:?}");
+        let sigma = p.sigma().unwrap();
+        assert!((sigma - p.base.g / 0.64).abs() < 1e-6);
+        assert_eq!(p.name, "Základová pätka 01");
+        assert!(column.name.starts_with("Stĺp S"));
     }
 
     #[test]
@@ -4164,6 +4711,95 @@ mod tests {
         assert!(
             (wall_g - truss_r).abs() < 0.05 * roof_g + 1e-6,
             "{wall_g} {truss_r}"
+        );
+    }
+
+    /// George 2026-12-10: a walkable and storage strip 1,85 m wide in the
+    /// middle of the trusses, category A, goes into their reactions.
+    #[test]
+    fn a_walkable_strip_on_the_trusses_loads_them_in_their_middle() {
+        let m = with_trusses(v05_house(false));
+        let (mut t, st) = roof_tables();
+        t.retain(|x| x.id != T_IMPOSED);
+        t.extend(fireparams::parse(
+            "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nA_floor\t2,0\t2,0\tA\t\n",
+        ));
+        let before = take_down(&m, &st, &t);
+        let s = Settings {
+            attic_width: 1.85,
+            attic_g: 0.2,
+            ..st
+        };
+        let after = take_down(&m, &s, &t);
+        let q =
+            |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.q.unwrap_or(0.0)).sum() };
+        let g = |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.g).sum() };
+        let common: Vec<&TrussRow> = after
+            .trusses
+            .iter()
+            .filter(|r| matches!(r.kind, truss::TrussKind::Common | truss::TrussKind::Girder))
+            .collect();
+        assert!(!common.is_empty());
+        // about 1,85 m × the trusses' spacing × 2,0 kN/m² on each
+        let added = q(&after) - q(&before);
+        let strip: f64 = common.iter().map(|r| r.width * 1.85 * 2.0).sum();
+        assert!(
+            added > 0.0 && (added - strip).abs() < 0.15 * strip,
+            "{added} {strip}"
+        );
+        let added_g = g(&after) - g(&before);
+        assert!(
+            (added_g - strip / 2.0 * 0.2).abs() < 0.15 * strip / 2.0 * 0.2,
+            "{added_g}"
+        );
+        assert!(
+            common[0].notes.iter().any(|n| n.contains(ATTIC)),
+            "{:?}",
+            common[0].notes
+        );
+    }
+
+    /// George 2026-12-10: the roof's H load (maintenance) is never taken
+    /// with the snow; the larger of the two goes down.
+    #[test]
+    fn the_roofs_maintenance_load_governs_only_over_less_snow() {
+        let h = "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nH_flat\t0,75\t1,0\tH\t\nH_steep\t0,40\t1,0\tH\t\n";
+        assert!((roof_h(&fireparams::parse(h), 25.0).unwrap() - 0.6625).abs() < 1e-9);
+        let m = with_trusses(v05_house(false));
+        let run = |zone_a: &str| {
+            let (mut t, mut st) = roof_tables();
+            t.retain(|x| x.id != T_IMPOSED);
+            t.extend(fireparams::parse(h));
+            t.extend(fireparams::parse(&format!(
+                "#table snow_zones\n#columns zone\ta\tb\n2\t{zone_a}\t505"
+            )));
+            for tb in t.iter_mut() {
+                if tb.id == T_SNOW_SHAPE {
+                    *tb = fireparams::parse("#table stat_snow_shape\n#columns key\talpha_from\talpha_to\tmu1_from\tmu1_to\ttext\n1\t0\t30\t0,8\t0,8\t\n").remove(0);
+                }
+                if tb.id == T_SNOW_EXPOSURE {
+                    *tb = fireparams::parse("#table stat_snow_exposure\n#columns key\tvalue\ttext\nCe_normal\t1,0\t\nCt\t1,0\t\n").remove(0);
+                }
+            }
+            st.snow_zone = "2".into();
+            st.altitude = Some(0.0);
+            take_down(&m, &st, &t)
+        };
+        let q =
+            |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.q.unwrap_or(0.0)).sum() };
+        let sn =
+            |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.s.unwrap_or(0.0)).sum() };
+        // little snow (sk 0,30 → s 0,24): H governs, no snow with it
+        let low = run("0,3");
+        assert!(q(&low) > 0.0 && sn(&low) < 1e-9, "{} {}", q(&low), sn(&low));
+        assert!(low.areas.iter().any(|a| a.roof && a.qk.is_some()));
+        // much snow (sk 2,0 → s 1,6): snow governs, no H
+        let high = run("2,0");
+        assert!(
+            q(&high) < 1e-9 && sn(&high) > 0.0,
+            "{} {}",
+            q(&high),
+            sn(&high)
         );
     }
 

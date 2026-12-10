@@ -46,6 +46,17 @@ impl FootingKind {
         }
     }
 
+    /// The name a new footing of this kind is given in the model, in
+    /// Slovak (George 2026-12-10: "všetky Strip footing premenuj na
+    /// základový pás", the pads too).
+    pub fn element_name(self) -> &'static str {
+        match self {
+            FootingKind::Strip => "Základový pás",
+            FootingKind::Pad => "Základová pätka",
+            FootingKind::Pile => "Pilóta",
+        }
+    }
+
     /// The IFC predefined type it exports as.
     pub fn ifc_type(self) -> &'static str {
         match self {
@@ -737,9 +748,12 @@ pub fn under(
                 if let Some(d) = depth {
                     f.below = d;
                 }
-                ("Strip footing", f)
+                (FootingKind::Strip.element_name(), f)
             }
-            ElementKind::Column(c) => ("Pad footing", Footing::under_column(*id, c)),
+            ElementKind::Column(c) => (
+                FootingKind::Pad.element_name(),
+                Footing::under_column(*id, c),
+            ),
             _ => continue,
         };
         let mut fe = Element::new(name, ElementKind::Footing(f));
@@ -1238,4 +1252,29 @@ mod slab_tests {
         }
         assert!(checked > 0, "some wall stands in a slab");
     }
+}
+
+/// Footings still named by the old English defaults ("Strip footing",
+/// "Pad footing", "Pile") renamed in Slovak, once on loading; a name the
+/// designer typed stays.
+pub fn mend_names(model: &Model) -> Option<crate::Transaction> {
+    let mut tx = crate::Transaction::new("Footing names in Slovak");
+    for e in model.iter() {
+        let ElementKind::Footing(f) = &e.kind else {
+            continue;
+        };
+        let old = e.name.as_str();
+        if [
+            FootingKind::Strip.label(),
+            FootingKind::Pad.label(),
+            FootingKind::Pile.label(),
+        ]
+        .contains(&old)
+        {
+            let mut after = e.clone();
+            after.name = f.kind.element_name().to_string();
+            tx = tx.replace(e.clone(), after);
+        }
+    }
+    (!tx.ops.is_empty()).then_some(tx)
 }

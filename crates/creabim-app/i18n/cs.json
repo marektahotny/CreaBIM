@@ -11512,5 +11512,13 @@
  "Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.": "Napište výšku tohoto konce stoupačky od ±0,000 a Enter. Tab: druhý konec; Esc: konec.",
  "Bottom point": "Spodní bod",
  "Top point": "Horní bod",
- "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží."
+ "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží.",
+ "Strip footings": "Základové pasy",
+ "Pad footings": "Základové patky",
+ "From above G": "Shora G",
+ "σ (charact.)": "σ (charakt.)",
+ "Walkable / storage strip on the trusses": "Pochozí / úložná část na vaznících",
+ "A floor laid on the bottom chords in the middle of each common and girder truss: its width (0: none), its imposed load and its own weight go onto the trusses": "Podlaha položená na spodní pásy uprostřed každého běžného a nosného vazníku: její šířka (0 = žádná), užitné zatížení a vlastní tíha jdou do vazníků",
+ "own qk": "vlastní qk",
+ "Its floor's own weight (boards)": "Vlastní tíha její podlahy (desky)"
 }

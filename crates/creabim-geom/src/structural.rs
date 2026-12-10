@@ -129,8 +129,34 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
             if first.level != level {
                 continue;
             }
+            let cast = structural::is_cast(model, &p);
             for (id, b) in ids.iter().zip(&beams) {
-                outline(*id, &with_formwork(*id, b, &pieces), &mut out);
+                let pts = with_formwork(*id, b, &pieces);
+                if cast {
+                    // a reinforced concrete lintel: its outline and one
+                    // line corner to corner, very thin dashed (George
+                    // 2026-12-10: "železobetónové preklady majú krížom
+                    // veľmi tenkú čiarkovanú čiaru")
+                    let pen = Pen::Drafted(VERY_THIN_DASHED);
+                    for k in 0..pts.len() {
+                        out.push(PlanItem::Line {
+                            id: *id,
+                            pen,
+                            a: pts[k],
+                            b: pts[(k + 1) % pts.len()],
+                        });
+                    }
+                    if pts.len() == 4 {
+                        out.push(PlanItem::Line {
+                            id: *id,
+                            pen,
+                            a: pts[0],
+                            b: pts[2],
+                        });
+                    }
+                } else {
+                    outline(*id, &pts, &mut out);
+                }
             }
             let mid = beams
                 .iter()
@@ -198,6 +224,103 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
         }
     }
     out
+}
+
+/// A very thin dashed line: a reinforced concrete lintel in the
+/// structural plan.
+const VERY_THIN_DASHED: creabim_core::LineLook = creabim_core::LineLook {
+    pen: creabim_core::LinePen::VeryThin,
+    kind: creabim_core::LineType::Dashed,
+};
+
+/// The structural plan's own line weights (George 2026-12-10, after the
+/// office's drawing: walls very thick, the opening very thin): each
+/// opening in a wall drawn across it along the wall's faces by a very
+/// thin solid line, from jamb to jamb; a column standing on its own (not
+/// in a wall) outlined very thick.
+pub fn sta_lines(model: &Model, level: ElementId, items: &mut Vec<PlanItem>) {
+    let very_thin = Pen::Drafted(creabim_core::LineLook {
+        pen: creabim_core::LinePen::VeryThin,
+        kind: creabim_core::LineType::Solid,
+    });
+    let very_thick = Pen::Drafted(creabim_core::LineLook {
+        pen: creabim_core::LinePen::VeryThick,
+        kind: creabim_core::LineType::Solid,
+    });
+    // a column on its own: its outline very thick
+    let free_column = |id: ElementId| match model.get(id) {
+        Some(e) => match &e.kind {
+            ElementKind::Column(c) => {
+                c.in_wall.is_none()
+                    && c.framing.is_none()
+                    && creabim_core::wrap::piece_of(e).is_none()
+            }
+            _ => false,
+        },
+        None => false,
+    };
+    for it in items.iter_mut() {
+        if let PlanItem::Line { id, pen, .. } = it {
+            if matches!(pen, Pen::Cut | Pen::Projection) && free_column(*id) {
+                *pen = very_thick;
+            }
+        }
+    }
+    // the openings: the jambs the wall's cut leaves, joined face to face
+    let mut add = vec![];
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
+            continue;
+        };
+        if w.level != level || w.is_arc() {
+            continue;
+        }
+        let d = w.direction();
+        let n = d.perp();
+        let along = |q: DVec2| (q - w.start).dot(d);
+        // the wall's cut lines square to it at each side of the opening
+        let jamb = |u: f64| {
+            items.iter().find_map(|it| match it {
+                PlanItem::Line {
+                    id,
+                    pen: Pen::Cut,
+                    a,
+                    b,
+                } if *id == o.host
+                    && (along(*a) - u).abs() < 0.02
+                    && (along(*b) - u).abs() < 0.02
+                    && a.distance(*b) > 0.02 =>
+                {
+                    let (x, y) = if (*a - w.start).dot(n) < (*b - w.start).dot(n) {
+                        (*a, *b)
+                    } else {
+                        (*b, *a)
+                    };
+                    Some((x, y))
+                }
+                _ => None,
+            })
+        };
+        let (Some(j0), Some(j1)) = (jamb(o.offset), jamb(o.offset + o.width)) else {
+            continue;
+        };
+        add.push(PlanItem::Line {
+            id: e.id,
+            pen: very_thin,
+            a: j0.0,
+            b: j1.0,
+        });
+        add.push(PlanItem::Line {
+            id: e.id,
+            pen: very_thin,
+            a: j0.1,
+            b: j1.1,
+        });
+    }
+    items.extend(add);
 }
 
 /// The walls of a structural plan as outlines, without their hatch, as
@@ -1103,7 +1226,7 @@ mod tests {
         );
         assert!(marks
             .iter()
-            .all(|(t, r)| (t.starts_with('V') || t.starts_with('P')) && *r));
+            .all(|(t, r)| (t.starts_with('V') || t.starts_with('K') || t.starts_with('P')) && *r));
         // spot levels, ±0,000 among them, drawn
         let spots = m
             .iter()
@@ -1239,7 +1362,16 @@ mod tests {
         let lintels = structural::lintel_positions(&m);
         let rings = structural::ring_positions(&m);
         assert!(!lintels.is_empty() && !rings.is_empty());
-        assert_eq!(lintels[0].mark, "P1");
+        // system lintels K1…, reinforced concrete P1… (George 2026-12-10)
+        assert_eq!(lintels[0].mark, "K1");
+        for p in &lintels {
+            let cast = structural::is_cast(&m, p);
+            assert!(
+                p.mark.starts_with(if cast { 'P' } else { 'K' }),
+                "{}",
+                p.mark
+            );
+        }
         // a plan of the ground floor, the structural engineer's
         let (pid, _) = m
             .iter()
@@ -1279,13 +1411,25 @@ mod tests {
         let rules = creabim_core::masonry::rules(&m);
         let of = |it: &PlanItem| m.get(it.id());
         // no partition, door or window, furniture drawn; a door or window
-        // only as the pick area over its gap, not drawn
+        // only as the pick area over its gap and the wall's faces across
+        // it, very thin (George 2026-12-10)
+        let very_thin = Pen::Drafted(creabim_core::LineLook {
+            pen: creabim_core::LinePen::VeryThin,
+            kind: creabim_core::LineType::Solid,
+        });
+        assert!(d
+            .items
+            .iter()
+            .any(|it| matches!(it, PlanItem::Line { pen, .. } if *pen == very_thin)));
         assert!(d
             .items
             .iter()
             .all(|it| of(it).is_none_or(|e| match &e.kind {
                 ElementKind::Wall(w) => creabim_core::masonry::is_bearing(&m, w, &rules),
-                ElementKind::Opening(_) => matches!(it, PlanItem::Room { rgb: None, .. }),
+                ElementKind::Opening(_) => {
+                    matches!(it, PlanItem::Room { rgb: None, .. })
+                        || matches!(it, PlanItem::Line { pen, .. } if *pen == very_thin)
+                }
                 ElementKind::Object(_) | ElementKind::Room(_) => false,
                 _ => true,
             })));
@@ -1308,7 +1452,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(texts.contains(&"P1"), "{texts:?}");
+        assert!(texts.contains(&"K1"), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("SH=+")), "{texts:?}");
         assert!(texts.contains(&"S1"), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("HH=+")), "{texts:?}");
@@ -1335,7 +1479,10 @@ mod tests {
             let [(p, a), (sh, b)] = pair else {
                 panic!("{pair:?}")
             };
-            assert!(p.starts_with('P') && sh.starts_with("SH="), "{pair:?}");
+            assert!(
+                (p.starts_with('K') || p.starts_with('P')) && sh.starts_with("SH="),
+                "{pair:?}"
+            );
             assert!((a.x - b.x).abs() < 1e-9 && (a.y - b.y - 3.5 * mm).abs() < 1e-9);
         }
         if let Ok(out) = std::env::var("CREABIM_TEST_SVG") {
@@ -1359,7 +1506,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(dims.iter().any(|t| t.starts_with("P1 ")), "{dims:?}");
+        assert!(dims.iter().any(|t| t.starts_with("K1 ")), "{dims:?}");
         assert!(dims.iter().any(|t| t.starts_with("V1 ")), "{dims:?}");
         // its own section's mark there, not in the architect's plan
         assert!(d.items.iter().any(|it| it.id() == s1id));
@@ -1368,7 +1515,7 @@ mod tests {
         // the lists
         let l = lintel_schedule(&m);
         assert_eq!(l.rows.len(), lintels.len());
-        assert_eq!(l.rows[0].cells[0], "P1");
+        assert_eq!(l.rows[0].cells[0], "K1");
         let r = ring_schedule(&m);
         assert_eq!(r.rows[0].cells[0], "V1");
     }

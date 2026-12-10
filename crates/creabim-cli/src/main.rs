@@ -397,6 +397,20 @@ fn main() -> ExitCode {
         // the roof trusses laid out on each roof (and saved), and their
         // reactions as the statics finds them
         ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        // the take-down's lintels, beams, columns and footings, with the
+        // norms' table files given (George 2026-12-10)
+        ["statics", input, rest @ ..] => load(input).map(|m| {
+            let mut app = vec![];
+            for p in rest.iter() {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
+            }
+            print_statics(&m)
+        }),
         // each ceiling's and roof's build-up: R and U, with the timber
         // set into its insulation (STN EN ISO 6946, 6.7.2)
         ["thermal", input] => load(input).map(|m| print_thermal(&m)),
@@ -906,6 +920,55 @@ fn print_thermal(m: &Model) {
                 b.error * 100.0
             );
         }
+    }
+}
+
+fn print_statics(m: &Model) {
+    use creabim_services::statics;
+    let s = creabim_geom::statics::settings(m);
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for (title, rows) in [
+        ("Preklady", &td.lintels),
+        ("Prievlaky", &td.beams),
+        ("Základové pásy", &td.footings),
+    ] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | L {:.2} | g {:.2} q {} s {} kN/m | b {:.2} | {}",
+                r.name,
+                r.storey,
+                r.length,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                r.width,
+                r.notes.join("; ")
+            );
+        }
+    }
+    for (title, rows) in [("Stĺpy", &td.columns), ("Základové pätky", &td.pads)] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | {} | zhora G {:.2} | vl. {:.2} | G {:.2} Q {} S {} kN | σ {} | {}",
+                r.name,
+                r.storey,
+                r.size,
+                r.top.g,
+                r.own,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                o(r.sigma()),
+                r.notes.join("; ")
+            );
+        }
+    }
+    for w in &td.warnings {
+        println!("! {w}");
     }
 }
 

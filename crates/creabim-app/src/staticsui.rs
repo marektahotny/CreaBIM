@@ -248,10 +248,19 @@ impl CreaBimApp {
                             ui.strong(t("Beams"));
                             lines(ui, "statics.beams", &td.beams, &tables, &st.s, &td, &mut pick);
                         }
+                        if !td.columns.is_empty() {
+                            ui.add_space(8.0);
+                            ui.strong(t("Columns"));
+                            points(ui, "statics.columns", &td.columns, &tables, &st.s, &td, &mut pick);
+                        }
                     }
                     4 => lines(ui, "statics.lintels", &td.lintels, &tables, &st.s, &td, &mut pick),
                     5 => {
+                        ui.strong(t("Strip footings"));
                         lines(ui, "statics.footings", &td.footings, &tables, &st.s, &td, &mut pick);
+                        ui.add_space(8.0);
+                        ui.strong(t("Pad footings"));
+                        points(ui, "statics.pads", &td.pads, &tables, &st.s, &td, &mut pick);
                         footing_note(ui, &td, &st.s);
                     }
                     CHECKS_PAGE => checks_page(ui, model, &td, &tables, &st.s),
@@ -685,6 +694,56 @@ fn inputs(
                 None,
             );
             ui.end_row();
+            // a walkable and storage strip on the trusses (George 2026-12-10)
+            ui.label(t("Walkable / storage strip on the trusses"))
+                .on_hover_text(t("A floor laid on the bottom chords in the middle of each common and girder truss: its width (0: none), its imposed load and its own weight go onto the trusses"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.attic_width)
+                        .range(0.0..=20.0)
+                        .speed(0.05)
+                        .max_decimals(2)
+                        .suffix(" m"),
+                );
+                if s.attic_width > 0.0 {
+                    let mut own = s.attic_qk.is_some();
+                    if !own {
+                        choose(
+                            ui,
+                            "statics.attic_use",
+                            &mut s.attic_use,
+                            &statics::keys(tables, statics::T_IMPOSED),
+                            None,
+                        );
+                    }
+                    if ui.checkbox(&mut own, t("own qk")).changed() {
+                        s.attic_qk = own.then_some(
+                            statics::value(tables, statics::T_IMPOSED, &s.attic_use, "qk").unwrap_or(0.0),
+                        );
+                    }
+                    if let Some(q) = s.attic_qk.as_mut() {
+                        ui.add(
+                            egui::DragValue::new(q)
+                                .range(0.0..=50.0)
+                                .speed(0.05)
+                                .max_decimals(2)
+                                .suffix(" kN/m²"),
+                        );
+                    }
+                }
+            });
+            ui.end_row();
+            if s.attic_width > 0.0 {
+                ui.label(t("Its floor's own weight (boards)"));
+                ui.add(
+                    egui::DragValue::new(&mut s.attic_g)
+                        .range(0.0..=5.0)
+                        .speed(0.01)
+                        .max_decimals(3)
+                        .suffix(" kN/m²"),
+                );
+                ui.end_row();
+            }
             ui.label(t("Service class of timber"));
             ui.horizontal(|ui| {
                 for c in 1..=3u8 {
@@ -956,6 +1015,83 @@ fn lines(
     );
 }
 
+/// Columns and pad footings: what each carries, kN, a pad's pressure.
+fn points(
+    ui: &mut egui::Ui,
+    id: &str,
+    rows: &[statics::PointRow],
+    tables: &[ParamTable],
+    s: &Settings,
+    td: &TakeDown,
+    pick: &mut Option<ElementId>,
+) {
+    use crate::sheet::{self, Col};
+    let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
+    let snow = if td.altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    };
+    let pads = rows.iter().any(|r| r.kind == statics::PointKind::Pad);
+    let mut cols = vec![
+        Col::text("Element"),
+        Col::text("Storey"),
+        Col::text("Size"),
+        Col::num("From above G", "kN"),
+        Col::num("Own weight", "kN"),
+        Col::num("Gk", "kN"),
+        Col::num("Qk", "kN"),
+        Col::num("Sk", "kN"),
+        Col::num("Design Ed", "kN"),
+    ];
+    if pads {
+        cols.push(Col::num("σ (charact.)", "kPa"));
+    }
+    cols.push(Col::text("Note"));
+    if rows.is_empty() {
+        ui.weak(crate::i18n::tr("None in the model."));
+        return;
+    }
+    sheet::show(
+        ui,
+        id,
+        &cols,
+        rows.len(),
+        |row, i| {
+            let r = &rows[i];
+            row.cell(|ui| {
+                if ui
+                    .link(&r.name)
+                    .on_hover_text(crate::i18n::tr("Select it in the model"))
+                    .clicked()
+                {
+                    *pick = Some(r.id);
+                }
+            });
+            row.text(r.storey.clone());
+            row.text(r.size.clone());
+            row.text(f2(r.top.g));
+            row.text(f2(r.own));
+            row.text(f2(r.base.g));
+            row.text(opt(r.base.q));
+            row.text(opt(r.base.s));
+            row.cell(|ui| match r.base.design(tables, &cat, snow) {
+                Some(d) => {
+                    ui.label(f2(d));
+                }
+                None => {
+                    ui.weak(crate::i18n::tr("from the norm"));
+                }
+            });
+            if pads {
+                row.text(r.sigma().map(f2).unwrap_or_default());
+            }
+            row.text(r.notes.join("; "));
+        },
+        None,
+    );
+}
+
 fn footing_note(ui: &mut egui::Ui, td: &TakeDown, s: &Settings) {
     let t = crate::i18n::tr;
     ui.add_space(6.0);
@@ -975,6 +1111,20 @@ fn footing_note(ui: &mut egui::Ui, td: &TakeDown, s: &Settings) {
             };
             ui.label(text);
         }
+    }
+    for p in &td.pads {
+        let Some(sigma) = p.sigma() else { continue };
+        let text = match s.ground_rd {
+            Some(rd) if rd > 0.0 => format!(
+                "{}: σ = {} kPa (charakt.) | Rd = {} kPa – {}",
+                p.name,
+                f2(sigma),
+                f2(rd),
+                t("the check waits for STN EN 1997-1")
+            ),
+            _ => format!("{}: σ = {} kPa (charakt.)", p.name, f2(sigma)),
+        };
+        ui.label(text);
     }
 }
 

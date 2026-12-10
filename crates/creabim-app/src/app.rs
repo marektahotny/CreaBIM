@@ -16090,6 +16090,11 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
         tx.ops.extend(t.ops);
         any = true;
     }
+    // footings named in Slovak, not "Strip footing" (George 2026-12-10)
+    if let Some(t) = creabim_core::footing::mend_names(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
     // structural sections with their P/V marks and spot levels, once
     // (George 2026-11-24)
     if let Some(t) = creabim_geom::structural::section_marks(&model) {
