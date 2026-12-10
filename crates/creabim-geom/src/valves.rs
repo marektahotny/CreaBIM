@@ -833,6 +833,55 @@ fn drain_body(m: &mut TriMesh, model: &Model, v: &Valve, pipe: &Pipe, c: DVec3, 
     }
     .unwrap_or(DVec3::Z);
     let socket = r * 1.15;
+    // the maker's outline turned round the pipe's axis
+    if !x.profile.is_empty() {
+        let ring: Vec<_> = x
+            .profile
+            .iter()
+            .map(|&(z, w)| (c + o * z / 1000.0, (w / 1000.0).max(0.001)))
+            .collect();
+        crate::mep::taper(m, &ring);
+        // above the round part, a box as wide and deep as printed, up to
+        // the height printed from the outline's start (an air admittance
+        // valve's body on its spigot)
+        if let (Some((w, dp, h)), Some(&(z0, _)), Some(&(z1, _))) =
+            (x.size_mm, x.profile.first(), x.profile.last())
+        {
+            let top = z0 + h;
+            // an outlet to the side (a drip funnel on a wall pipe): the cup
+            // on past the outlet, upright, its foot the printed height
+            // under the outlet's axis
+            if top > z1 + 1.0 && o.z.abs() < 0.5 {
+                let o = DVec3::new(o.x, o.y, 0.0).normalize();
+                let side = o.cross(DVec3::Z);
+                let below = if x.height_mm > 0.0 {
+                    x.height_mm
+                } else {
+                    h / 2.0
+                };
+                cuboid(
+                    m,
+                    c + o * (z1 + w / 2.0) / 1000.0 + DVec3::Z * (h / 2.0 - below) / 1000.0,
+                    [o * w / 2000.0, side * dp / 2000.0, DVec3::Z * h / 2000.0],
+                );
+            } else if top > z1 + 1.0 {
+                let along = DVec3::new(o.y, -o.x, 0.0)
+                    .try_normalize()
+                    .unwrap_or(DVec3::X);
+                let side = o.cross(along).normalize_or(DVec3::Y);
+                cuboid(
+                    m,
+                    c + o * (z1 + top) / 2000.0,
+                    [
+                        along * w / 2000.0,
+                        side * dp / 2000.0,
+                        o * (top - z1) / 2000.0,
+                    ],
+                );
+            }
+        }
+        return true;
+    }
     match (x.size_mm, x.height_mm) {
         // an in-wall siphon: its box, the plate square to the pipe
         (Some((w, dp, h)), _) if v.kind == "kondenzat" => {

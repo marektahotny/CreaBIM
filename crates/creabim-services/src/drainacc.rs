@@ -19,7 +19,8 @@
 //! in [`PRODUCTS`], each with its source; the element library's
 //! `kanalizacia-prislusenstvo` adds others. Only what the maker or a
 //! seller prints is taken: a size the sources give only as the bag's
-//! (HL810, HL901, HL903, HL21) is left out, and its body in 3D is then
+//! is left out (HL810, HL901, HL903, HL905N.0, HL21: HL's drawings, DXF
+//! from George 2026-12-10), and its body in 3D is then
 //! the pipe's own.
 //! - HL660/2, HL660/2-80, HL660E rainwater debris traps ("Lapač střešních
 //!   splavenin"): HL catalogue 34 (CS), p. 252, sent by George
@@ -55,8 +56,15 @@ pub struct DrainProduct {
     /// Its outside size, mm: width, depth, height; none where not
     /// printed.
     pub size_mm: Option<(f64, f64, f64)>,
-    /// Its installation height, mm; 0 where not printed.
+    /// Its installation height, mm (one with an outlet to the side: the
+    /// outlet's axis over its foot); 0 where not printed.
     pub height_mm: f64,
+    /// Its outline turned round the pipe's axis, from the maker's
+    /// drawing: (mm along the pipe from its end, outwards; radius mm);
+    /// above its last point, up to [`Self::size_mm`]'s height from its
+    /// first, a box that wide and deep (a valve's body on its spigot);
+    /// none where no drawing.
+    pub profile: &'static [(f64, f64)],
     pub material: &'static str,
     pub standard: &'static str,
     pub weight_kg: f64,
@@ -88,14 +96,27 @@ pub const PRODUCTS: &[DrainProduct] = &[
         fits: &[110.0],
         flow_ls: 0.0,
         seal_mm: 0.0,
-        size_mm: None,
+        size_mm: Some((246.0, 246.0, 147.0)),
         height_mm: 0.0,
+        // HL's drawing: the socket Ø 118 over the pipe's last 60 mm, its
+        // skirt, the hat Ø 246 at 16 over the pipe's end, its cone up to
+        // Ø 188,3 at 66, the rim Ø 169 to 74, the top at 87 (147 in all)
+        profile: &[
+            (-60.0, 59.0),
+            (0.0, 59.0),
+            (16.0, 63.3),
+            (16.0, 123.0),
+            (66.0, 94.1),
+            (68.0, 84.5),
+            (74.0, 84.5),
+            (87.0, 0.0),
+        ],
         material: "PP",
         standard: "",
         weight_kg: 0.27,
         ean: "9003076908103",
-        about: "kryt HL810.0, manžeta HL810.1",
-        source: "HL technický list HL810 (unicor.rs/pdf/hl810_en.pdf); onninen.pl HL810",
+        about: "kryt HL810.0 Ø 246 × 147 mm; manžeta HL810.1 Ø 153 × 42 mm, hrdlo DN110",
+        source: "HL technický list HL810 (unicor.rs/pdf/hl810_en.pdf); onninen.pl HL810; HL výkres HL810_2_b.dxf (George 2026-12-10, kanalizacia/hl810-vykres.dxf)",
     },
     DrainProduct {
         id: "HL900N",
@@ -108,6 +129,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: Some((130.0, 120.0, 130.0)),
         height_mm: 0.0,
+        profile: &[],
         material: "",
         standard: "STN EN 12380, A1",
         weight_kg: 0.25,
@@ -126,6 +148,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: None,
         height_mm: 130.0,
+        profile: &[],
         material: "PP",
         standard: "STN EN 12380-1",
         weight_kg: 0.46,
@@ -142,14 +165,17 @@ pub const PRODUCTS: &[DrainProduct] = &[
         fits: &[75.0, 90.0, 110.0],
         flow_ls: 32.0,
         seal_mm: 0.0,
-        size_mm: None,
+        size_mm: Some((158.0, 119.0, 152.0)),
         height_mm: 0.0,
+        // HL's drawing: the spigot DN90 56 long, the body 158 × 119 on it,
+        // 152 in all; into DN75 or DN110 through its seal HL01101D
+        profile: &[(0.0, 45.0), (56.0, 45.0)],
         material: "ABS/PP",
         standard: "STN EN 12380, A1",
         weight_kg: 0.362,
         ean: "9003076031269",
-        about: "hrdlo DN90, nátrubky DN75/110; sieťka proti hmyzu HL0901.1E",
-        source: "HL technický list HL901 (unicor.rs/pdf/hl901_en.pdf); onninen.pl HL901",
+        about: "nátrubok DN90 dĺžky 56 mm, teleso 158 × 119 mm, výška 152 mm; tesnenie HL01101D na DN75/110; sieťka proti hmyzu HL0901.1E",
+        source: "HL technický list HL901 (unicor.rs/pdf/hl901_en.pdf); onninen.pl HL901; HL výkres HL901_2_a.dxf (George 2026-12-10, kanalizacia/hl901-vykres.dxf)",
     },
     DrainProduct {
         id: "HL903",
@@ -160,14 +186,18 @@ pub const PRODUCTS: &[DrainProduct] = &[
         fits: &[32.0, 40.0, 50.0],
         flow_ls: 8.0,
         seal_mm: 0.0,
-        size_mm: None,
+        size_mm: Some((63.0, 72.0, 114.0)),
         height_mm: 0.0,
+        // HL's drawing: the body DN50 with its thread R 6/4" 48 high, the
+        // insulating cover 63 × 72 × 66 on it, 114 in all; the adapter
+        // HL0904.0E (DN50 57, DN40 30, DN32 45 long) not drawn
+        profile: &[(0.0, 25.0), (48.0, 25.0)],
         material: "ABS/PP",
         standard: "STN EN 12380, A1",
         weight_kg: 0.139,
         ean: "9003076029013",
-        about: "redukcia DN32/40/50, sieťka na rýchle čistenie",
-        source: "HL technický list HL903 (unicor.rs/pdf/hl903_en.pdf); onninen.pl HL903",
+        about: "teleso DN50 so závitom R 6/4\" a krytom 63 × 72 mm, výška 114 mm; prechodka HL0904.0E DN50/40/32 (dĺžka 132 mm), prevlečná matica HL01047D, tesnenie HL01008D; sieťka na rýchle čistenie",
+        source: "HL technický list HL903 (unicor.rs/pdf/hl903_en.pdf); onninen.pl HL903; HL výkres HL903_2_a.dxf (George 2026-12-10, kanalizacia/hl903-vykres.dxf)",
     },
     DrainProduct {
         id: "HL904",
@@ -180,6 +210,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: None,
         height_mm: 97.0,
+        profile: &[],
         material: "PP",
         standard: "STN EN 12380, A1",
         weight_kg: 0.075,
@@ -196,14 +227,18 @@ pub const PRODUCTS: &[DrainProduct] = &[
         fits: &[50.0, 75.0],
         flow_ls: 13.0,
         seal_mm: 0.0,
-        size_mm: None,
+        size_mm: Some((165.0, 83.0, 180.0)),
         height_mm: 0.0,
+        // HL's drawing: the housing on its spigot DN75 (DN50 inside), 180
+        // high, 165 wide with its clips, 83 deep into the wall at least
+        // (165 at most), the spigot's axis 38 from its back
+        profile: &[(0.0, 37.5)],
         material: "PP/ABS",
         standard: "STN EN 12380, A1; STN EN 12056-2",
         weight_kg: 0.336,
         ean: "9003076036066",
-        about: "s prístupom ku kanalizácii; krycia doska zvlášť (HL905.4)",
-        source: "HL vyhlásenie o parametroch č. 106 (unicor.rs/pdf/HL905N-PDF.pdf); onninen.pl HL905N.0",
+        about: "výška 180 mm, šírka 165 mm, hĺbka v stene min. 83 / max. 165 mm, mriežka 105 × 105 mm; s prístupom ku kanalizácii; krycia doska zvlášť (HL905.4)",
+        source: "HL vyhlásenie o parametroch č. 106 (unicor.rs/pdf/HL905N-PDF.pdf); onninen.pl HL905N.0; HL výkres HL905N.0_2_a1.dxf (George 2026-12-10, kanalizacia/hl905n0-vykres.dxf)",
     },
     DrainProduct {
         id: "HL136N",
@@ -216,6 +251,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 60.0,
         size_mm: None,
         height_mm: 95.0,
+        profile: &[],
         material: "PP",
         standard: "",
         weight_kg: 0.0,
@@ -234,6 +270,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: Some((100.0, 60.0, 100.0)),
         height_mm: 0.0,
+        profile: &[],
         material: "PP/ABS",
         standard: "",
         weight_kg: 0.266,
@@ -250,14 +287,17 @@ pub const PRODUCTS: &[DrainProduct] = &[
         fits: &[32.0],
         flow_ls: 0.17,
         seal_mm: 60.0,
-        size_mm: None,
-        height_mm: 0.0,
+        size_mm: Some((92.0, 55.0, 104.0)),
+        height_mm: 81.0,
+        // HL's drawing: the outlet DN32 60 long out of the wall pipe, the
+        // cup 92 × 55 on it, 104 high, the outlet's axis 81 over its foot
+        profile: &[(0.0, 16.0), (60.0, 16.0)],
         material: "PP",
         standard: "DIN 19541, STN EN 1451",
         weight_kg: 0.09,
         ean: "9003076500215",
-        about: "kondenzát z klimatizácií a tepelných čerpadiel, poistné ventily ohrievačov; voľný výtok",
-        source: "HL technický list HL21 (media.hornbach.at as.157620693); inrusstrade.ru HL21",
+        about: "kalich 92 × 55 mm, výška 104 mm, os odtoku 81 mm nad dnom, odtok DN32 dĺžky 60 mm; kondenzát z klimatizácií a tepelných čerpadiel, poistné ventily ohrievačov; voľný výtok",
+        source: "HL technický list HL21 (media.hornbach.at as.157620693); inrusstrade.ru HL21; HL výkres HL21_2_a.dxf (George 2026-12-10, kanalizacia/hl21-vykres.dxf)",
     },
     DrainProduct {
         id: "HL660-2",
@@ -270,6 +310,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: Some((327.0, 164.0, 276.0)),
         height_mm: 0.0,
+        profile: &[],
         material: "PP stabilizovaný proti UV",
         standard: "STN EN 1451-1, STN EN 12056",
         weight_kg: 0.8,
@@ -288,6 +329,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: Some((327.0, 164.0, 276.0)),
         height_mm: 0.0,
+        profile: &[],
         material: "PP stabilizovaný proti UV",
         standard: "STN EN 1451-1, STN EN 12056",
         weight_kg: 0.8,
@@ -306,6 +348,7 @@ pub const PRODUCTS: &[DrainProduct] = &[
         seal_mm: 0.0,
         size_mm: Some((327.0, 164.0, 276.0)),
         height_mm: 0.0,
+        profile: &[],
         material: "PP stabilizovaný proti UV",
         standard: "STN EN 1451-1, STN EN 12056",
         weight_kg: 0.8,
@@ -362,6 +405,9 @@ pub struct DrainProductFile {
     pub size_mm: Option<(f64, f64, f64)>,
     #[serde(default)]
     pub height_mm: f64,
+    /// [mm along the pipe from its end, radius mm], from the maker's drawing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile: Vec<(f64, f64)>,
     #[serde(default)]
     pub material: String,
     #[serde(default)]
@@ -411,6 +457,13 @@ impl crate::extlib::Device for DrainProduct {
             num("sizeMm", d, 1.0, 5000.0)?;
             num("sizeMm", h, 1.0, 5000.0)?;
         }
+        if f.profile.len() > 200 {
+            return Err("profile: at most 200 points".into());
+        }
+        for (z, r) in &f.profile {
+            num("profile", *z, -2000.0, 2000.0)?;
+            num("profile", *r, 0.0, 2000.0)?;
+        }
         let article = if f.article.trim().is_empty() {
             f.id.clone()
         } else {
@@ -431,6 +484,7 @@ impl crate::extlib::Device for DrainProduct {
             seal_mm: f.seal_mm,
             size_mm: f.size_mm,
             height_mm: f.height_mm,
+            profile: Box::leak(f.profile.into_boxed_slice()),
             material: keep(f.material),
             standard: keep(f.standard),
             weight_kg: f.weight_kg,
@@ -452,6 +506,7 @@ impl crate::extlib::Device for DrainProduct {
             seal_mm: self.seal_mm,
             size_mm: self.size_mm,
             height_mm: self.height_mm,
+            profile: self.profile.to_vec(),
             material: self.material.into(),
             standard: self.standard.into(),
             weight_kg: self.weight_kg,
