@@ -2264,7 +2264,10 @@ mod tests {
             "hard landscape (paving, concrete flags)"
         );
         s.material = None;
-        assert_eq!(area_legend_name(&m, &named, &s), "Spevnená plocha parkovania");
+        assert_eq!(
+            area_legend_name(&m, &named, &s),
+            "Spevnená plocha parkovania"
+        );
     }
 
     #[test]

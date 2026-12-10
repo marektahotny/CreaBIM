@@ -11170,6 +11170,110 @@ crate::props::row(ui, "File names", |ui| {
                             }
                         }
                     }
+                    // a services legend's notes: its own, or the usual ones
+                    if matches!(
+                        v.kind,
+                        ViewKind::Schedule {
+                            category: ScheduleCategory::ServicesLegend
+                                | ScheduleCategory::MaterialLegend,
+                            ..
+                        }
+                    ) {
+                        ui.label(crate::i18n::t("Notes of the legend, one a line"));
+                        if ui
+                            .add(
+                                egui::TextEdit::multiline(&mut v.notes)
+                                    .desired_rows(4)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text(crate::i18n::t(
+                                        "Empty: the usual notes of the drawing's trades",
+                                    )),
+                            )
+                            .changed()
+                        {
+                            label = "Notes of the legend";
+                        }
+                        // each note on or off on its own (George 2026-11-27)
+                        // (a foundations legend without notes of its own
+                        // offers George's usual ones)
+                        let lines: Vec<String> = if matches!(
+                            v.kind,
+                            ViewKind::Schedule {
+                                category: ScheduleCategory::MaterialLegend,
+                                ..
+                            }
+                        ) {
+                            creabim_geom::matlegend::notes_of(self.doc.model(), id)
+                        } else {
+                            v.notes
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        };
+                        if !lines.is_empty() {
+                            ui.label(crate::i18n::t("Notes written on the drawing"));
+                        }
+                        for (i, l) in lines.iter().enumerate() {
+                            let mut on = !v.notes_off.iter().any(|o| o.trim() == l);
+                            let short: String = l.chars().take(70).collect();
+                            let short = if short.len() < l.len() {
+                                format!("{short}…")
+                            } else {
+                                short
+                            };
+                            if ui
+                                .push_id(("legend-note", i), |ui| ui.checkbox(&mut on, short))
+                                .inner
+                                .on_hover_text(l.as_str())
+                                .changed()
+                            {
+                                v.notes_off.retain(|o| o.trim() != l);
+                                if !on {
+                                    v.notes_off.push(l.clone());
+                                }
+                                label = "Note on the drawing";
+                            }
+                        }
+                        // the switched-off notes of lines no longer there
+                        v.notes_off.retain(|o| lines.iter().any(|l| l == o.trim()));
+                    }
+                    // the site legend's networks in the designer's own
+                    // words, e.g. a connection that is a building object
+                    // of its own (George 2026-12-10)
+                    if v.site_legend {
+                        let nets = creabim_geom::serviceslegend::networks(self.doc.model());
+                        if !nets.is_empty() {
+                            ui.label(crate::i18n::t("Own text of the networks in the legend"));
+                        }
+                        for (i, n) in nets.iter().enumerate() {
+                            let key = n.key();
+                            let mut own = v.row_texts.get(&key).cloned().unwrap_or_default();
+                            let usual = n.legend();
+                            if ui
+                                .push_id(("legend-net", i), |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut own)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text(usual.as_str()),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(crate::i18n::t(
+                                    "Empty: the usual text (state and kind of the network)",
+                                ))
+                                .changed()
+                            {
+                                if own.trim().is_empty() {
+                                    v.row_texts.remove(&key);
+                                } else {
+                                    v.row_texts.insert(key, own);
+                                }
+                                label = "Own text in the legend";
+                            }
+                        }
+                    }
                     if self.active_view != Some(id)
                         && ui.button(crate::i18n::t("Open this schedule")).clicked()
                     {
@@ -11453,110 +11557,6 @@ crate::props::row(ui, "File names", |ui| {
                     ) && view_style_combo(ui, "view_style", &mut v.style)
                     {
                         label = "View style"
-                    }
-                    // a services legend's notes: its own, or the usual ones
-                    if matches!(
-                        v.kind,
-                        ViewKind::Schedule {
-                            category: ScheduleCategory::ServicesLegend
-                                | ScheduleCategory::MaterialLegend,
-                            ..
-                        }
-                    ) {
-                        ui.label(crate::i18n::t("Notes of the legend, one a line"));
-                        if ui
-                            .add(
-                                egui::TextEdit::multiline(&mut v.notes)
-                                    .desired_rows(4)
-                                    .desired_width(f32::INFINITY)
-                                    .hint_text(crate::i18n::t(
-                                        "Empty: the usual notes of the drawing's trades",
-                                    )),
-                            )
-                            .changed()
-                        {
-                            label = "Notes of the legend";
-                        }
-                        // each note on or off on its own (George 2026-11-27)
-                        // (a foundations legend without notes of its own
-                        // offers George's usual ones)
-                        let lines: Vec<String> = if matches!(
-                            v.kind,
-                            ViewKind::Schedule {
-                                category: ScheduleCategory::MaterialLegend,
-                                ..
-                            }
-                        ) {
-                            creabim_geom::matlegend::notes_of(self.doc.model(), e.id)
-                        } else {
-                            v.notes
-                                .lines()
-                                .map(str::trim)
-                                .filter(|l| !l.is_empty())
-                                .map(str::to_string)
-                                .collect()
-                        };
-                        if !lines.is_empty() {
-                            ui.label(crate::i18n::t("Notes written on the drawing"));
-                        }
-                        for (i, l) in lines.iter().enumerate() {
-                            let mut on = !v.notes_off.iter().any(|o| o.trim() == l);
-                            let short: String = l.chars().take(70).collect();
-                            let short = if short.len() < l.len() {
-                                format!("{short}…")
-                            } else {
-                                short
-                            };
-                            if ui
-                                .push_id(("legend-note", i), |ui| ui.checkbox(&mut on, short))
-                                .inner
-                                .on_hover_text(l.as_str())
-                                .changed()
-                            {
-                                v.notes_off.retain(|o| o.trim() != l);
-                                if !on {
-                                    v.notes_off.push(l.clone());
-                                }
-                                label = "Note on the drawing";
-                            }
-                        }
-                        // the switched-off notes of lines no longer there
-                        v.notes_off.retain(|o| lines.iter().any(|l| l == o.trim()));
-                    }
-                    // the site legend's networks in the designer's own
-                    // words, e.g. a connection that is a building object
-                    // of its own (George 2026-12-10)
-                    if v.site_legend {
-                        let nets = creabim_geom::serviceslegend::networks(self.doc.model());
-                        if !nets.is_empty() {
-                            ui.label(crate::i18n::t("Own text of the networks in the legend"));
-                        }
-                        for (i, n) in nets.iter().enumerate() {
-                            let key = n.key();
-                            let mut own = v.row_texts.get(&key).cloned().unwrap_or_default();
-                            let usual = n.legend();
-                            if ui
-                                .push_id(("legend-net", i), |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut own)
-                                            .desired_width(f32::INFINITY)
-                                            .hint_text(usual.as_str()),
-                                    )
-                                })
-                                .inner
-                                .on_hover_text(crate::i18n::t(
-                                    "Empty: the usual text (state and kind of the network)",
-                                ))
-                                .changed()
-                            {
-                                if own.trim().is_empty() {
-                                    v.row_texts.remove(&key);
-                                } else {
-                                    v.row_texts.insert(key, own);
-                                }
-                                label = "Own text in the legend";
-                            }
-                        }
                     }
                     // a services plan is one trade's, or every trade's
                     if matches!(v.kind, ViewKind::Plan { .. })
