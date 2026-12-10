@@ -526,19 +526,6 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 hint: "Prefabricated roof trusses with the bottom chord out to the roof's edge: lay them out on a roof (spacing, girder and jack trusses at a hip), draw one by hand, and their support reactions onto the walls, ring beams and lintels",
             },
             Sep,
-            act(
-                "new.schedule:TimberList",
-                "Timber list",
-                "timber-list",
-                "The list of timber (výkaz reziva): each position with its section, length, pieces and volume",
-            ),
-            act(
-                "new.schedule:SteelList",
-                "Steel list",
-                "steel-list",
-                "The list of steel members (výpis oceľových prvkov): each position with its section, length, pieces, kg/m and mass, and the total",
-            ),
-            Sep,
             T(Tool::Column),
             T(Tool::Beam),
             Entry::Menu {
