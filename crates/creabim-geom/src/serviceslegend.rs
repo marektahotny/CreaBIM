@@ -605,6 +605,21 @@ pub fn networks(model: &Model) -> Vec<creabim_core::utility::UtilityLine> {
     out
 }
 
+/// A network's row in the legend `view`: the designer's own words where
+/// given there ("SO 02 Vodovodná prípojka"), else the usual
+/// "Navrhovaná - vodovod pitný PE 100 32x3".
+pub fn net_text(model: &Model, view: ElementId, n: &creabim_core::utility::UtilityLine) -> String {
+    match model.get(view).map(|e| &e.kind) {
+        Some(ElementKind::View(v)) => v
+            .row_texts
+            .get(&n.key())
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| n.legend(), str::to_string),
+        _ => n.legend(),
+    }
+}
+
 /// A sample of a network's line from `a`, `len` long: its pattern (dash,
 /// gap, …; a dash of nothing a dot) in its colour and weight, crossed
 /// when cancelled.
@@ -752,7 +767,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= HEAD + 3.0;
         for n in &nets {
             net_sample(&mut items, view, n, DVec2::new(0.0, y - LINE / 2.0), SAMPLE);
-            for l in wrap(&n.legend(), tw, TEXT) {
+            for l in wrap(&net_text(model, view, n), tw, TEXT) {
                 text(&mut items, DVec2::new(ind, y - LINE / 2.0), &l, TEXT, None);
                 y -= LINE;
             }
@@ -1516,6 +1531,45 @@ fn parcel_number(t: &str) -> bool {
     digits(parts.next()) && parts.clone().count() <= 1 && parts.all(|p| digits(Some(p)))
 }
 
+/// A paved area's legend text, in the application's language: the name
+/// the designer gave it, with its surface material in brackets, e.g.
+/// "Spevnená plocha parkovania (dlažba, betónové platne)" (George
+/// 2026-12-10: the legend showed the library's English key "Paving,
+/// concrete flags" and not his area). An area still named by default
+/// reads "spevnené plochy (…)".
+fn area_legend_name(
+    model: &Model,
+    e: &creabim_core::Element,
+    s: &creabim_core::site::Site,
+) -> String {
+    // "Dlažba" → "dlažba" inside the bracket, "PREMAC" stays
+    let soft = |t: String| {
+        let mut c = t.chars();
+        match (c.next(), c.next()) {
+            (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => {
+                a.to_lowercase().chain(t.chars().skip(1)).collect()
+            }
+            _ => t,
+        }
+    };
+    let own = e.name.trim();
+    let default = own.is_empty() || own == s.label();
+    let name = if default {
+        soft(tr(s.label()))
+    } else {
+        tr(own)
+    };
+    let material = s
+        .material
+        .and_then(|m| model.get(m))
+        .map(|m| tr(m.name.trim()))
+        .filter(|m| !m.is_empty());
+    match material {
+        Some(m) if m != name => format!("{name} ({})", soft(m)),
+        _ => name,
+    }
+}
+
 /// The site legend's rows for what its site plan draws of its own: the
 /// building as the site plan fills it, the roof's outline, the map's
 /// layers in their styles (with a parcel's number as the map writes
@@ -1670,11 +1724,8 @@ fn site_rows(
         };
         match &s.form {
             SiteForm::Area { pattern, .. } => {
-                let name = s
-                    .material
-                    .and_then(|m| model.get(m))
-                    .map_or_else(|| e.name.clone(), |m| m.name.clone());
-                if !areas.iter().any(|(n, _)| *n == name) {
+                let name = area_legend_name(model, e, s);
+                if !areas.iter().any(|(n, p)| *n == name && p == pattern) {
                     areas.push((name, *pattern));
                 }
             }
@@ -2064,6 +2115,23 @@ mod tests {
             .collect();
         assert!(heads.iter().any(|t| t == "UTILITY NETWORKS"));
         assert!(!heads.iter().any(|t| t == "PIPES"));
+        // the rows without the map table's number, and one in the
+        // designer's own words (George 2026-12-10)
+        assert!(!heads.iter().any(|t| t.starts_with("6.")), "{heads:?}");
+        let nets = networks(&m);
+        let before = m.get(vid).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::View(v) = &mut after.kind {
+            v.row_texts
+                .insert(nets[0].key(), "SO 02 Vodovodná prípojka".into());
+        }
+        Transaction::new("t")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        let d = drawing(vid, "Legend", &m);
+        assert!(d.items.iter().any(|i| matches!(i,
+            PlanItem::Text { text, .. } if text == "SO 02 Vodovodná prípojka")));
         // a pumping shaft on the site: its circle in the sewer's colour,
         // its mark and its line
         let le = Element::new(
@@ -2156,6 +2224,50 @@ mod tests {
             .collect();
         assert!(!texts.iter().any(|t| t == "PIPES"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "UTILITY NETWORKS"), "{texts:?}");
+    }
+
+    #[test]
+    fn a_paved_area_reads_by_its_own_name_and_material() {
+        // George 2026-12-10: "Spevnená plocha parkovania" read as the
+        // library key "Paving, concrete flags" in the site legend
+        let mut m = Model::new();
+        let le = Element::new(
+            "L",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = le.id;
+        let (mat, new) =
+            creabim_core::library::find_or_new(&m, "Paving, concrete flags").expect("library");
+        let mut tx = Transaction::new("p").insert(le);
+        if let Some(e) = new {
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut m).unwrap();
+        let mut s = creabim_core::site::Site::area(
+            level,
+            vec![DVec2::ZERO, DVec2::X, DVec2::ONE],
+            0.08,
+            creabim_core::site::Pattern::None,
+        );
+        s.material = Some(mat);
+        let named = Element::new("Spevnená plocha parkovania", ElementKind::Site(s.clone()));
+        assert_eq!(
+            area_legend_name(&m, &named, &s),
+            "Spevnená plocha parkovania (paving, concrete flags)"
+        );
+        let plain = Element::new(s.label(), ElementKind::Site(s.clone()));
+        assert_eq!(
+            area_legend_name(&m, &plain, &s),
+            "hard landscape (paving, concrete flags)"
+        );
+        s.material = None;
+        assert_eq!(
+            area_legend_name(&m, &named, &s),
+            "Spevnená plocha parkovania"
+        );
     }
 
     #[test]

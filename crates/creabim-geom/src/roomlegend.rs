@@ -22,7 +22,9 @@ pub struct Finishes {
 
 fn material_name(model: &Model, id: Option<ElementId>) -> Option<String> {
     let e = model.get(id?)?;
-    matches!(e.kind, ElementKind::Material(_)).then(|| e.name.clone())
+    // a library material is named by its English key ("Paving, concrete
+    // flags"): the legend writes it in the application's language
+    matches!(e.kind, ElementKind::Material(_)).then(|| tr(e.name.trim()))
 }
 
 /// A layer of a build-up as a finish: its material, when it is a finish
@@ -217,14 +219,14 @@ pub fn finishes(model: &Model, e: &Element, r: &Room) -> Finishes {
         if let Some((id, _)) = creabim_core::room::ceiling_over(model, r.level, r.at, top) {
             if let Some(c) = model.get(id) {
                 f.ceiling = creabim_core::material_of(model, c)
-                    .map(|(m, _)| m.name.clone())
+                    .map(|(m, _)| tr(m.name.trim()))
                     .or_else(|| {
                         c.of_type
                             .as_ref()
                             .and_then(|t| model.get(t.id))
-                            .map(|t| t.name.clone())
+                            .map(|t| tr(t.name.trim()))
                     })
-                    .unwrap_or_else(|| c.name.clone());
+                    .unwrap_or_else(|| tr(c.name.trim()));
             }
         } else {
             // the underside of the floor of the storey above
