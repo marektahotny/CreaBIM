@@ -614,6 +614,11 @@ pub struct Settings {
     /// The stirrups' diameter of RC lintels, mm (George 2026-12-08: most
     /// often Ø8).
     pub stirrup: f64,
+    /// The least diameter of the longitudinal bars of RC lintels and ring
+    /// beams, mm: STN EN 1992-1-1 and its SK NA set none for beams, so by
+    /// default the calculation alone picks them (George 2026-12-10: "len
+    /// podľa výpočtu"); a designer may set more.
+    pub bar_min: f64,
     /// The concrete's largest aggregate dg, mm: the bars' clear spacing
     /// dg + k2 (8.2(2)).
     pub aggregate: f64,
@@ -637,6 +642,7 @@ impl Default for Settings {
             concrete: "C20/25".into(),
             ground_rd: None,
             stirrup: 8.0,
+            bar_min: 8.0,
             aggregate: 16.0,
             step: 0.1,
         }

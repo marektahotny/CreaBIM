@@ -255,6 +255,8 @@ pub struct BeamBars {
     pub cover: f64,
     pub bottom: (usize, f64),
     pub top: (usize, f64),
+    /// Skin bars on the side faces, both together: count, φ.
+    pub sides: (usize, f64),
     /// φ, spacing, legs.
     pub stirrups: (f64, f64, usize),
     pub hook: f64,
@@ -294,6 +296,16 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             phi: b.top.1,
             shape: Shape::Straight { length },
             count: b.top.0,
+            spacing: None,
+            zones: vec![],
+        });
+    }
+    if b.sides.0 > 0 {
+        out.push(Bar {
+            role: Role::Distribution,
+            phi: b.sides.1,
+            shape: Shape::Straight { length: inner },
+            count: b.sides.0,
             spacing: None,
             zones: vec![],
         });
@@ -471,6 +483,7 @@ mod tests {
     fn a_lintel_like_the_sample() {
         // P-9: 3,70 m, cover 25: bottom bars 3650 (as in the sample)
         let bars = beam_bars(&BeamBars {
+            sides: (0, 0.0),
             length_m: 3.7,
             width: 240.0,
             depth: 310.0,
@@ -500,6 +513,7 @@ mod tests {
     #[test]
     fn four_legs_are_two_stirrups() {
         let bars = beam_bars(&BeamBars {
+            sides: (0, 0.0),
             length_m: 2.15,
             width: 300.0,
             depth: 250.0,
@@ -522,6 +536,7 @@ mod tests {
     #[test]
     fn top_bars_run_on_into_the_ring_beam() {
         let bars = beam_bars(&BeamBars {
+            sides: (0, 0.0),
             length_m: 3.7,
             width: 240.0,
             depth: 310.0,
