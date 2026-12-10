@@ -12899,6 +12899,15 @@
    },
    {
     "kind": "Tee",
+    "name": "Wavin AS+ Odbočka 87°",
+    "code": "HF016170W",
+    "d1": 90.0,
+    "d2": 90.0,
+    "angle": 87.0,
+    "kg": 0.646
+   },
+   {
+    "kind": "Tee",
     "name": "Wavin AS+ Odbočka 45°",
     "code": "HF016180W",
     "d1": 110.0,
@@ -12959,6 +12968,15 @@
     "d2": 110.0,
     "angle": 45.0,
     "kg": 1.216
+   },
+   {
+    "kind": "Tee",
+    "name": "Wavin AS+ Odbočka 87°",
+    "code": "HF016290W",
+    "d1": 110.0,
+    "d2": 110.0,
+    "angle": 87.0,
+    "kg": 1.061
    },
    {
     "kind": "Tee",
@@ -13046,6 +13064,20 @@
     "code": "HF017681W",
     "d1": 50.0,
     "kg": 0.051
+   },
+   {
+    "kind": "Accessory",
+    "name": "Wavin AS+ Tesniaca manžeta 1½\" 53 mm",
+    "code": "4024658",
+    "d1": 50.0,
+    "d2": 40.0
+   },
+   {
+    "kind": "Accessory",
+    "name": "Wavin AS+ Tesniaca manžeta 1¼\" 53 mm",
+    "code": "4024657",
+    "d1": 50.0,
+    "d2": 32.0
    },
    {
     "kind": "Branch",

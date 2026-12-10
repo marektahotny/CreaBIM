@@ -302,6 +302,9 @@ pub struct PipeResult {
     pub slope: f64,
     pub no_slope: bool,
     pub too_flat: bool,
+    /// A lying pipe climbing the way the water goes (George 2026-12-10:
+    /// a D50 rising 1 cm into the stack): its upstream end lower.
+    pub uphill: bool,
     /// h/d it runs at, and its velocity.
     pub fill: f64,
     pub velocity_ms: f64,
@@ -422,6 +425,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
     let mut slope = vec![0.0; n];
     let mut no_slope = vec![false; n];
     let mut too_flat = vec![false; n];
+    let mut uphill = vec![false; n];
     let mut need = vec![0.0; n];
     for i in 0..n {
         let node = &net.nodes[i];
@@ -459,6 +463,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             continue;
         }
         let connecting = count[i] <= 1;
+        // the network's pipes run from the outlet up: `p1` the end the
+        // water leaves by
+        uphill[i] = node.p2[2] + 0.001 < node.p1[2];
         let mut sl = slope_of(node.p1, node.p2);
         let least = if connecting {
             s.min_slope_branch
@@ -758,6 +765,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             slope: slope[big],
             no_slope: parts.iter().any(|&p| no_slope[p]),
             too_flat: parts.iter().any(|&p| too_flat[p]),
+            uphill: parts.iter().any(|&p| uphill[p]),
             fill,
             velocity_ms: v,
             capacity_ls: cap,
@@ -959,6 +967,11 @@ mod tests {
     /// upright), then to a collector: the upper stack's, the offset's and
     /// the lower stack's results.
     fn offset_stack(lean: Option<f64>) -> (PipeResult, PipeResult, PipeResult) {
+        offset_by(lean, -0.02)
+    }
+
+    /// The same, a lying offset `dz` over its 1 m.
+    fn offset_by(lean: Option<f64>, dz: f64) -> (PipeResult, PipeResult, PipeResult) {
         let mut doc = Document::from_model(creabim_core::sample::sample_house());
         let level = doc.model().levels().next().unwrap().0.id;
         let o = creabim_core::catalogue::starter("starter/wc").unwrap();
@@ -1003,7 +1016,7 @@ mod tests {
         let bend = top - DVec3::Z * 2.0;
         // the offset: 1 m along at 2 %, or leaning
         let off = match lean {
-            None => bend + DVec3::new(1.0, 0.0, -0.02),
+            None => bend + DVec3::new(1.0, 0.0, dz),
             Some(deg) => bend + DVec3::new(1.0, 0.0, -1.0 / deg.to_radians().tan()),
         };
         let foot = off - DVec3::Z * 2.0;
@@ -1041,6 +1054,11 @@ mod tests {
         assert_eq!(low.required_dn, 125.0, "{low:?}");
         assert!(low.proposed_mm >= 125.0, "{low:?}");
         assert!(!off.too_flat, "2 % is enough: {off:?}");
+        assert!(!off.uphill && !low.uphill && !up.uphill);
+        // the offset drawn rising 2 cm the way the water goes (George
+        // 2026-12-10, a D50 into K2): told
+        let (_, off, _) = offset_by(None, 0.02);
+        assert!(off.uphill, "{off:?}");
         // leaning 45° from the upright: no bend, no widening
         let (_, off, low) = offset_stack(Some(45.0));
         assert!(!off.offset_wider && !low.offset_wider, "{off:?} {low:?}");

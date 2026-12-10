@@ -862,6 +862,8 @@ pub fn drain_fitting_text(n: &creabim_services::fittings::DrainNode) -> String {
                     None => elbows.push((p.arm, vec![p.mark.clone()])),
                 }
             }
+            // a seal in a connection piece is not written
+            _ if p.mark.is_empty() => {}
             _ => lines.push(p.mark.clone()),
         }
     }
@@ -1304,6 +1306,29 @@ pub fn drain_fitting_marks(
         let h = rows.len() as f64 * step;
         let reach = side.x.abs() * w + side.y.abs() * h;
         let mid = node + side * (2.5 * mm + reach / 2.0);
+        // other nodes of a stack at the same point in plan (branches at
+        // two heights, George 2026-12-10 K2): the higher one's label
+        // first, this one past it, never over it
+        let before: usize = nodes
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| {
+                o.pos.truncate().distance(node) < 1e-3
+                    && (o.pos.z > n.pos.z + 1e-6
+                        || (o.pos.z - n.pos.z).abs() <= 1e-6
+                            && *j < nodes.iter().position(|x| std::ptr::eq(x, n)).unwrap_or(0))
+            })
+            .map(|(_, o)| {
+                let t = drain_fitting_text(o);
+                if t.is_empty() {
+                    0
+                } else {
+                    t.split('\n').count()
+                }
+            })
+            .sum();
+        let away = if side.y.abs() > 0.5 { side } else { -DVec2::Y };
+        let mid = mid + away * (before as f64 * step);
         let home = mid + DVec2::new(-w / 2.0, (rows.len() as f64 - 1.0) * step / 2.0);
         let k = n.arms[ci].n;
         let by = moves

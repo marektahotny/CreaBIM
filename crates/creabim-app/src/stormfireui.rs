@@ -237,6 +237,21 @@ impl CreaBimApp {
             NetCalc::Gas(_, s) => Some((**s).clone()),
             _ => None,
         };
+        // the foul drains' junctions to put right, kept till the model
+        // changes (never worked out on every frame)
+        let drain_checks = match calc {
+            NetCalc::Drain(Some(_), _) => Some(self.memo.get("drain.checks", model, (), || {
+                creabim_services::fittings::drain_checks(model)
+                    .into_iter()
+                    .filter(|c| {
+                        matches!(model.get(c.pipe()).map(|e| &e.kind),
+                            Some(creabim_core::ElementKind::Pipe(p)) if p.system == "K")
+                    })
+                    .collect::<Vec<_>>()
+            })),
+            _ => None,
+        };
+        let mut place_funnels = false;
         super::shell::window(t(title))
             .id(egui::Id::new("net.calc"))
             .open(&mut open)
@@ -292,7 +307,15 @@ impl CreaBimApp {
                             None => {
                                 ui.label(t("Draw the waste pipes (K) from each fixture's waste to where they leave the building, falling towards it, then calculate."));
                             }
-                            Some(r) => drain_body(ui, model, r, &mut select, &mut place_valves),
+                            Some(r) => drain_body(
+                                ui,
+                                model,
+                                r,
+                                drain_checks.as_deref().map_or(&[], |v| v.as_slice()),
+                                &mut select,
+                                &mut place_valves,
+                                &mut place_funnels,
+                            ),
                         }
                     }
                     NetCalc::Heat(r, _) => {
@@ -591,6 +614,30 @@ impl CreaBimApp {
                         Ok(_) => self.selection.only(id),
                         Err(e) => self.status = e.to_string(),
                     }
+                }
+            }
+            again = true;
+        }
+        if place_funnels {
+            // a drip funnel HL21 on each device's drain hose (George
+            // 2026-12-10: "nemal by tam byt HL21?")
+            let model = self.doc.model();
+            let mut tx = creabim_core::Transaction::new("Drip funnels");
+            let mut first = None;
+            for c in creabim_services::fittings::drain_checks(model) {
+                let creabim_services::fittings::DrainCheck::Funnel { pipe, t: at, .. } = c else {
+                    continue;
+                };
+                let mut v = creabim_core::mep::Valve::new(pipe, at, "kondenzat");
+                v.product = Some("HL21".to_string());
+                let e = creabim_core::Element::new("HL HL21", creabim_core::ElementKind::Valve(v));
+                first.get_or_insert(e.id);
+                tx = tx.insert(e);
+            }
+            if let Some(id) = first {
+                match self.doc.commit(tx) {
+                    Ok(_) => self.selection.only(id),
+                    Err(e) => self.status = e.to_string(),
                 }
             }
             again = true;
@@ -1380,8 +1427,10 @@ fn drain_body(
     ui: &mut egui::Ui,
     model: &Model,
     r: &sanitary::DrainResult,
+    checks: &[creabim_services::fittings::DrainCheck],
     select: &mut Option<ElementId>,
     place: &mut bool,
+    funnels: &mut bool,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1448,6 +1497,16 @@ fn drain_body(
             ),
         );
     }
+    let n = r.pipes.iter().filter(|p| p.uphill).count();
+    if n > 0 {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            format!(
+                "{}: {n}",
+                t("Lying pipes climbing the way the water goes (red fall in the table)")
+            ),
+        );
+    }
     if r.pipes.iter().any(|p| p.over) {
         warn(ui, t("Some pipes are too small even at the largest size of their type: a larger series, a steeper fall or another stack."));
     }
@@ -1502,7 +1561,10 @@ fn drain_body(
                     ui.label(format!("≤ {}", num(p.capacity_ls, 1)));
                 } else {
                     let s = num(p.slope * 100.0, 1);
-                    if p.too_flat || p.no_slope {
+                    if p.uphill {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("−{s}"))
+                            .on_hover_text(t("It climbs the way the water goes: its upstream end is lower."));
+                    } else if p.too_flat || p.no_slope {
                         ui.colored_label(ui.visuals().warn_fg_color, s);
                     } else {
                         ui.label(s);
@@ -1740,6 +1802,49 @@ fn drain_body(
         .clicked()
     {
         *place = true;
+    }
+    // the junctions and connections (George 2026-12-10: "treba
+    // popozerat vsetky mozne odbocky a napojenia a korektne realne
+    // doplnat tvarovky")
+    use creabim_services::fittings::DrainCheck;
+    for c in checks {
+        ui.horizontal_wrapped(|ui| {
+            let what = match c {
+                DrainCheck::Funnel { outlet, .. } => format!(
+                    "{} Ø{}: {}",
+                    t("A device's drain hose straight on the pipe"),
+                    num(*outlet, 0),
+                    t("it must run out free into a drip funnel with a trap, proposed HL21 (DN32)")
+                ),
+                DrainCheck::Narrow { outlet, pipe_d, .. } => format!(
+                    "{} D{} {} D{}",
+                    t("A fixture's outlet"),
+                    num(*outlet, 0),
+                    t("into a narrower pipe"),
+                    num(*pipe_d, 0)
+                ),
+                DrainCheck::NoPiece { label, .. } => format!(
+                    "{}: {label}",
+                    t("No maker's piece for this junction, put the branches at different heights")
+                ),
+            };
+            ui.colored_label(ui.visuals().error_fg_color, what);
+            let name = model
+                .get(c.pipe())
+                .map_or(String::new(), |e| e.name.clone());
+            let name = if name.is_empty() { t("Pipe") } else { name };
+            if ui.link(name).clicked() {
+                *select = Some(c.pipe());
+            }
+        });
+    }
+    if checks.iter().any(|c| matches!(c, DrainCheck::Funnel { .. }))
+        && ui
+            .button(t("Put drip funnels HL21 on them"))
+            .on_hover_text(t("HL21: a drip funnel DN32 with a trap for condensate of air conditioners and heat pumps and for heaters' safety valves, the outlet free over it. The pipe goes on from its DN32 (into an AS+ D50 by the connection piece and its 1¼\" seal)."))
+            .clicked()
+    {
+        *funnels = true;
     }
     ui.add_space(6.0);
     ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
