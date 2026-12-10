@@ -2366,7 +2366,14 @@ fn slope(
     let on_pipe = plan
         .then(|| slope_pipe(model, view, [d.a.host, d.b.host], a, b))
         .flatten()
-        .and_then(|(_, p)| pipe_slope(p, d.pattern.as_deref()));
+        .and_then(|(_, p)| pipe_slope(p, d.pattern.as_deref()))
+        // on a sloped slab: the slab's fall along the dimension's line
+        // (šikmá doska, George 2026-12-10)
+        .or_else(|| {
+            plan.then(|| slope_slab(model, view, [d.a.host, d.b.host], a, b))
+                .flatten()
+                .and_then(|(_, s)| slab_slope(s, a, b, d.pattern.as_deref()))
+        });
     let (a, b, offset) = match on_pipe {
         Some((_, Some(down))) if (b - a).dot(down) < 0.0 => (b, a, -d.offset),
         _ => (a, b, d.offset),
@@ -2437,6 +2444,58 @@ pub fn pipe_slope(
         .then(|| along.try_normalize())
         .flatten()
         .map(|u| if fall > 0.0 { u } else { -u });
+    Some((text, down))
+}
+
+/// The sloped slab a slope dimension in a plan is put on: the one either
+/// of its points is kept on, else a sloped slab of the plan's level whose
+/// outline holds both its points.
+pub fn slope_slab<'m>(
+    model: &'m Model,
+    view: &View,
+    hosts: [Option<ElementId>; 2],
+    a: DVec2,
+    b: DVec2,
+) -> Option<(ElementId, &'m creabim_core::Slab)> {
+    let slab = |id: ElementId| match &model.get(id)?.kind {
+        ElementKind::Slab(s) if s.slope.is_some() => Some((id, s)),
+        _ => None,
+    };
+    if let Some(found) = hosts.into_iter().flatten().find_map(slab) {
+        return Some(found);
+    }
+    let ViewKind::Plan { level, .. } = view.kind else {
+        return None;
+    };
+    model.iter().find_map(|e| match &e.kind {
+        ElementKind::Slab(s)
+            if s.level == level
+                && s.slope.is_some()
+                && [a, b]
+                    .iter()
+                    .all(|p| creabim_core::polygon::contains(&s.outline(), *p)) =>
+        {
+            Some((e.id, s))
+        }
+        _ => None,
+    })
+}
+
+/// What a slope dimension from `a` to `b` on sloped slab `s` reads with
+/// `pattern` (its format, `%` by default): the slab's fall along that
+/// line, and which way in the plan it falls (none when level along it);
+/// none when the pattern is the user's own text.
+pub fn slab_slope(
+    s: &creabim_core::Slab,
+    a: DVec2,
+    b: DVec2,
+    pattern: Option<&str>,
+) -> Option<(String, Option<DVec2>)> {
+    let format = creabim_core::annotation::slope_format(pattern)?;
+    let u = (b - a).try_normalize()?;
+    let rise = s.slope?.g.dot(u);
+    let text = creabim_core::annotation::slope_text(DVec2::new(1.0, rise), Some(format));
+    let down = (rise.abs() > 1e-9).then_some(if rise > 0.0 { -u } else { u });
     Some((text, down))
 }
 

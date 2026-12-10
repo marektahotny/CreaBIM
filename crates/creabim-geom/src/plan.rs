@@ -639,6 +639,14 @@ pub fn resolve_cuts(model: &Model, cuts: Vec<CutPiece>, section: bool) -> Vec<Cu
                 // a ceiling's layer steps where it meets the wall: cut the
                 // plaster by each convex part of it
                 ear_clipped(&tidy)
+            } else if matches!(
+                model.get(other.id).map(|e| &e.kind),
+                Some(creabim_core::ElementKind::Soffit(_))
+            ) {
+                // a soffit's layer turns up at the eave: its load-bearing
+                // board cuts the wall's insulation it runs through by each
+                // convex part (George 2026-12-10)
+                ear_clipped(&tidy)
             } else {
                 continue;
             };
@@ -3465,13 +3473,19 @@ const COVER_MARGIN: f64 = 0.005;
 /// (George 2026-12-09, Rez G). Left out; a line partly under the fill
 /// stays whole, as the fill covers its part. Not under an outline-only
 /// fill, nor of a door, window or object: a basin cut through shows its
-/// bowl's far rim.
+/// bowl's far rim. Nor the thin line between two of its layers of
+/// different materials (the ETICS insulation on the masonry, George
+/// 2026-12-10): a line is covered only where the fill on both its sides
+/// is one material.
 pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
-    type Fill<'a> = (&'a [DVec2], DVec2, DVec2);
+    type Fill<'a> = (&'a [DVec2], DVec2, DVec2, (Hatch, Option<[u32; 3]>));
     let mut fills: std::collections::HashMap<ElementId, Vec<Fill>> = Default::default();
     for it in items.iter() {
         if let PlanItem::Fill {
-            id, points, hatch, ..
+            id,
+            points,
+            hatch,
+            rgb,
         } = it
         {
             if points.len() < 3
@@ -3485,10 +3499,12 @@ pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
             }
             let lo = points.iter().copied().fold(DVec2::MAX, DVec2::min);
             let hi = points.iter().copied().fold(DVec2::MIN, DVec2::max);
-            fills
-                .entry(*id)
-                .or_default()
-                .push((points.as_slice(), lo, hi));
+            fills.entry(*id).or_default().push((
+                points.as_slice(),
+                lo,
+                hi,
+                (*hatch, rgb.map(|c| c.map(f32::to_bits))),
+            ));
         }
     }
     if fills.is_empty() {
@@ -3499,7 +3515,7 @@ pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
         let (lo, hi) = (a.min(b), a.max(b));
         let near: Vec<&Fill> = own
             .iter()
-            .filter(|(_, flo, fhi)| lo.cmple(*fhi).all() && hi.cmpge(*flo).all())
+            .filter(|(_, flo, fhi, _)| lo.cmple(*fhi).all() && hi.cmpge(*flo).all())
             .collect();
         if near.is_empty() {
             return false;
@@ -3513,7 +3529,7 @@ pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
         // where the line crosses the fills' edges: each stretch between
         // two crossings wholly in or out
         let mut ts = vec![0.0, 1.0];
-        for (poly, _, _) in &near {
+        for (poly, _, _, _) in &near {
             for i in 0..poly.len() {
                 let (c, e) = (poly[i], poly[(i + 1) % poly.len()]);
                 let f = e - c;
@@ -3529,10 +3545,17 @@ pub fn drop_own_covered(model: &Model, items: &mut Vec<PlanItem>) {
             }
         }
         ts.sort_by(f64::total_cmp);
-        let inside = |q: DVec2| near.iter().any(|(poly, _, _)| point_in(q, poly));
+        // the materials of the fills a point lies in
+        let under = |q: DVec2| {
+            near.iter()
+                .filter(|(poly, _, _, _)| point_in(q, poly))
+                .map(|f| f.3)
+                .collect::<Vec<_>>()
+        };
         ts.windows(2).filter(|w| w[1] - w[0] > 1e-9).all(|w| {
             let q = a + d * ((w[0] + w[1]) / 2.0);
-            inside(q + n) && inside(q - n)
+            let (left, right) = (under(q + n), under(q - n));
+            left.iter().any(|m| right.contains(m))
         })
     };
     let hidden: Vec<bool> = items
@@ -5456,6 +5479,63 @@ mod tests {
         // two apart make no one outline
         let far = vec![p(5.0, 0.0), p(6.0, 0.0), p(6.0, 0.05), p(5.0, 0.05)];
         assert!(super::union_touching(&[&left, &far], 1e-5).is_none());
+    }
+}
+
+#[cfg(test)]
+mod own_cover_tests {
+    use super::*;
+
+    /// George 2026-12-10: the thin line between a wall's ETICS insulation
+    /// and its masonry stays in a section; a seen line wholly inside one
+    /// of its fills still goes (Rez G, 2026-12-09).
+    #[test]
+    fn the_line_between_two_materials_of_one_element_stays() {
+        let m = creabim_core::starter::starter_house();
+        let id = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Wall(_)))
+            .unwrap()
+            .id;
+        let rect = |x0: f64, x1: f64| {
+            vec![
+                DVec2::new(x0, 0.0),
+                DVec2::new(x1, 0.0),
+                DVec2::new(x1, 3.0),
+                DVec2::new(x0, 3.0),
+            ]
+        };
+        let fill = |x0, x1, hatch| PlanItem::Fill {
+            id,
+            points: rect(x0, x1),
+            hatch,
+            rgb: None,
+        };
+        let line = |a: DVec2, b: DVec2| PlanItem::Line {
+            id,
+            pen: Pen::Projection,
+            a,
+            b,
+        };
+        let between = line(DVec2::new(0.15, 0.0), DVec2::new(0.15, 3.0));
+        let inside = line(DVec2::new(0.05, 1.0), DVec2::new(0.10, 2.0));
+        let mut items = vec![
+            fill(0.0, 0.15, Hatch::Insulation),
+            fill(0.15, 0.45, Hatch::MasonryOuter),
+            between.clone(),
+            inside.clone(),
+        ];
+        drop_own_covered(&m, &mut items);
+        assert!(items.contains(&between));
+        assert!(!items.contains(&inside));
+        // two pieces of one material: the line between them goes
+        let mut items = vec![
+            fill(0.0, 0.15, Hatch::Insulation),
+            fill(0.15, 0.45, Hatch::Insulation),
+            between.clone(),
+        ];
+        drop_own_covered(&m, &mut items);
+        assert!(!items.contains(&between));
     }
 }
 

@@ -331,9 +331,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     let cuts = creabim_geom::scene::cuts(model);
     let cutters: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.1).collect();
     // screen walls too: their holes are written in their shape
+    // and walls whose base stands on a sloped slab, as it follows it
     let screens: Vec<ElementId> = model
         .iter()
-        .filter(|e| creabim_core::screen::screen_of(model, e).is_some())
+        .filter(|e| {
+            creabim_core::screen::screen_of(model, e).is_some()
+                || matches!(&e.kind, ElementKind::Wall(w) if !w.attach_base.is_empty())
+        })
         .map(|e| e.id)
         .collect();
     let mut cut_meshes: HashMap<ElementId, creabim_geom::mesh::TriMesh> =
@@ -384,6 +388,30 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 }
             }
         }
+    }
+    // a sloped slab (šikmá doska) is no upright extrusion: its own solid,
+    // tessellated, unless it is written so already
+    for e in model.iter() {
+        let ElementKind::Slab(s) = &e.kind else {
+            continue;
+        };
+        if s.slope.is_none() || cut_meshes.contains_key(&e.id) {
+            continue;
+        }
+        let Some(level) = model.level(s.level) else {
+            continue;
+        };
+        let holes = creabim_core::slab::holes_of(model, e);
+        let m = creabim_geom::scene::sloped(
+            s,
+            creabim_geom::scene::slab_mesh_with_holes(
+                &s.outline(),
+                &holes,
+                s.top(level.elevation),
+                s.vertical_thickness(),
+            ),
+        );
+        cut_meshes.insert(e.id, m);
     }
     let layers_mode = opts.body == IfcBody::Layers;
     let elevation =
@@ -667,9 +695,12 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     );
                 }
                 // holes, and shafts passing through, as openings voiding it
+                // a sloped slab's from under its lowest to over its highest
+                let (lo, hi) = slab.top_range(0.0);
+                let (lo, hi) = (lo - slab.vertical_thickness(), hi);
                 for (i, h) in creabim_core::slab::holes_of(model, e).iter().enumerate() {
-                    let z = slab.top_offset - slab.thickness - 0.05;
-                    let solid = c.plan_extrusion(h, z, slab.thickness + 0.1);
+                    let z = lo - 0.05;
+                    let solid = c.plan_extrusion(h, z, hi - lo + 0.1);
                     c.void(r, pl, solid, &format!("{} hole {}", e.name, i + 1), None);
                 }
                 if let Some((a, _)) = creabim_core::assembly_of(model, e) {

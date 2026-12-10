@@ -828,12 +828,17 @@ fn set_height(
         return Err("That would leave the pipe with no length.".into());
     }
     let mut changed = vec![n.clone()];
-    let follow = creabim_core::joins::follow(model, &mut changed);
+    let (follow, dropped) = creabim_core::joins::follow_dropping(model, &mut changed);
     let mut tx = Transaction::new(format!("Set the height of {}", e.name)).replace(e.clone(), n);
     for (o, f) in follow {
         if o.id != e.id {
             tx = tx.replace(o, f);
         }
+    }
+    // a vertical piece whose ends the height brought together goes
+    // (George 2026-12-10: a 2 cm stub left on a drain's tee)
+    for id in dropped {
+        tx = tx.remove_cascade(model, id);
     }
     Ok((
         tx,

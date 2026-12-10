@@ -928,15 +928,16 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
         }
         ElementKind::Slab(s) => {
             // its outline's grips are every outline's (see handles_in)
-            let z = s.top(elevation(model, Some(s.level)));
             let n = s.boundary.len();
             // the face a thickness handle sits on is the one that moves
             let c = s.boundary.iter().copied().sum::<DVec2>() / n.max(1) as f64;
+            // on a sloped slab's faces over that point
+            let z = s.top_at(elevation(model, Some(s.level)), c);
             vec![
                 line(HandleKind::SlabTop, c.extend(z), DVec3::Z),
                 line(
                     HandleKind::SlabUnderside,
-                    c.extend(z - s.thickness),
+                    c.extend(z - s.vertical_thickness()),
                     DVec3::Z,
                 ),
             ]
@@ -1737,13 +1738,20 @@ pub fn apply(
             }
         }
         (ElementKind::Slab(s), HandleKind::SlabUnderside) => {
-            s.set_thickness(round(s.thickness - d.z, step / 5.0), false);
+            // upright on a sloped slab, its thickness square to the slope
+            s.set_thickness(
+                round(s.thickness - d.z / s.slope_factor(), step / 5.0),
+                false,
+            );
             if s.thickness < 0.02 {
                 return Err("too thin".into());
             }
         }
         (ElementKind::Slab(s), HandleKind::SlabTop) => {
-            s.set_thickness(round(s.thickness + d.z, step / 5.0), true);
+            s.set_thickness(
+                round(s.thickness + d.z / s.slope_factor(), step / 5.0),
+                true,
+            );
             if s.thickness < 0.02 {
                 return Err("too thin".into());
             }

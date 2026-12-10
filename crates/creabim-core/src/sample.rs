@@ -74,6 +74,7 @@ pub fn sample_house() -> Model {
             ElementKind::Slab(Slab {
                 layer_edges: vec![],
                 reinforcement: None,
+                slope: None,
                 kind: None,
                 level,
                 boundary: corners.to_vec(),
@@ -102,6 +103,7 @@ pub fn sample_house() -> Model {
                     top: Default::default(),
                     disallow_join: [false; 2],
                     attach_top: vec![],
+                    attach_base: vec![],
                     curtain: None,
                     layer_ends: vec![],
                     bulge: 0.0,
@@ -211,6 +213,7 @@ pub fn sample_house() -> Model {
             top: Default::default(),
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,

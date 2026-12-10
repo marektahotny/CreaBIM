@@ -102,6 +102,32 @@ pub fn of_wall<'a>(model: &'a Model, w: &Wall) -> Option<&'a Plinth> {
     }
 }
 
+/// How far the plinth's face lies in behind the facade's (the wall's
+/// exterior face), m: the facade insulation less the plinth's XPS (a
+/// recessed plinth, uskočený sokel); negative where the plinth stands
+/// out. As the 3D model lays it ([`Plinth::thickness`] for the first
+/// insulation layer). Zero without a plinth.
+pub fn recess(model: &Model, w: &Wall) -> f64 {
+    let Some(p) = of_wall(model, w) else {
+        return 0.0;
+    };
+    let Some(ElementKind::Assembly(a)) = w.assembly.and_then(|id| model.get(id)).map(|e| &e.kind)
+    else {
+        return 0.0;
+    };
+    if a.layers.is_empty() || a.total() <= 1e-9 {
+        return 0.0;
+    }
+    let Some(ins) = crate::assembly::wall_bands(a, w)
+        .into_iter()
+        .find(|b| b.function == crate::LayerFunction::Insulation)
+    else {
+        return 0.0;
+    };
+    let ins = ins.s1 - ins.s0;
+    ins - p.thickness.clamp(0.005, ins + 0.2)
+}
+
 /// The highest finished ground along the segment `a`–`b`, against the
 /// project's zero: the terrains and paved areas over it, sampled every
 /// 0.25 m. None when no ground lies under it.

@@ -126,8 +126,8 @@ pub use element::{
     ColumnAlign, Cut, Dimension, Element, ElementKind, FreeMesh, Grid, GridGroup, Guide, Hatch,
     HeightLimits, HostPoint, Ink, LabelMove, LeafOp, Level, LevelHead, Material, Opening,
     OpeningFrame, OpeningKind, Penetration, ScheduleCategory, SectionJog, SectionLine, Sheet,
-    SheetTitle, Sketch, Slab, SlabKind, Source, Tag, Underlay, View, ViewKind, ViewStyle, Viewport,
-    Wall, Workplane, VALVE_MM,
+    SheetTitle, Sketch, Slab, SlabKind, SlabSlope, Source, Tag, Underlay, View, ViewKind,
+    ViewStyle, Viewport, Wall, Workplane, VALVE_MM,
 };
 pub use footing::{Footing, FootingAlign, FootingKind};
 pub use graphics::{LineWeights, PlanGraphics};

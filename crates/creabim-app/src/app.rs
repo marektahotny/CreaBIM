@@ -10728,6 +10728,9 @@ crate::props::row(ui, "File names", |ui| {
                     if num(ui, "Top offset", &mut s.top_offset, -100.0, 100.0) {
                         label = "Slab top offset"
                     }
+                    if crate::slabtool::slope_rows(ui, s) {
+                        label = "Slab slope"
+                    }
                     // floor or foundation slab: priced apart, apart in the take-off
                     let auto = match creabim_core::slab::kind_of(
                         self.doc.model(),
@@ -10841,14 +10844,30 @@ crate::props::row(ui, "File names", |ui| {
                         );
                     }
                     let level = self.doc.model().level(s.level).map_or(0.0, |l| l.elevation);
-                    crate::props::note(
-                        ui,
-                        format!(
-                            "Top at {}, underside at {}.",
-                            crate::units::elevation(s.top(level)),
-                            crate::units::elevation(s.top(level) - s.thickness)
-                        ),
-                    );
+                    if s.slope.is_some() {
+                        // a sloped slab: its top from the lowest to the highest point
+                        let (lo, hi) = s.top_range(level);
+                        let t = s.vertical_thickness();
+                        crate::props::note(
+                            ui,
+                            format!(
+                                "Top from {} to {}, underside from {} to {}.",
+                                crate::units::elevation(lo),
+                                crate::units::elevation(hi),
+                                crate::units::elevation(lo - t),
+                                crate::units::elevation(hi - t)
+                            ),
+                        );
+                    } else {
+                        crate::props::note(
+                            ui,
+                            format!(
+                                "Top at {}, underside at {}.",
+                                crate::units::elevation(s.top(level)),
+                                crate::units::elevation(s.top(level) - s.thickness)
+                            ),
+                        );
+                    }
                     if !layered
                         && self.material_combo(
                             ui,

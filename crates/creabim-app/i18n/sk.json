@@ -1,4 +1,7 @@
 {
+ "stands free on a junction, left over from moving heights: drawn as a stack, and the junction taken for a four-way branch": "stojí s voľným koncom na odbočke, zostal po posúvaní výšok: kreslí sa ako stúpačka a odbočka sa berie ako štvorcestná",
+ "A short upright piece of pipe": "Krátky zvislý kus potrubia",
+ "Delete a left-over piece": "Odstrániť zvyšný kus potrubia",
  "Not connected to the drain (no pipe ends at the waste of its trap, the calculation leaves it out):": "Nenapojené na kanalizáciu (pri odpade ich zápachovej uzávierky nekončí žiadne potrubie, výpočet ich nezapočíta):",
  "A dishwasher by the sink (within 1.5 m) drains by its hose into the appliance connector of the sink's trap HL 100 and is counted with the sink.": "Umývačka riadu pri dreze (do 1,5 m) sa napája odtokovou hadicou do prípojky pre umývačku na zápachovej uzávierke drezu HL 100 a počíta sa spolu s drezom.",
  "Traps": "Zápachové uzávierky",
@@ -9863,6 +9866,9 @@
  "Exposure class of concrete": "Stupeň vplyvu prostredia betónu",
  "Largest aggregate of the concrete dg": "Najväčšie zrno kameniva betónu dg",
  "Stirrups of RC lintels": "Strmene ŽB prekladov",
+ "Least diameter of the longitudinal bars": "Najmenší priemer pozdĺžnych prútov",
+ "by the calculation only": "len podľa výpočtu",
+ "STN EN 1992-1-1 sets no least diameter for lintels and ring beams: the check picks the least steel that holds": "STN EN 1992-1-1 nedáva pre preklady a vence najmenší priemer: posudok volí najmenšiu plochu ocele, ktorá vyhovie",
  "Fill in the norm values…": "Doplniť hodnoty z noriem…",
  "Grid of the load areas": "Rastr zaťažovacích plôch",
  "Imposed load of a room": "Úžitkové zaťaženie miestnosti",
@@ -11520,5 +11526,19 @@
  "Walkable / storage strip on the trusses": "Pochôdzna / úložná časť na väzníkoch",
  "A floor laid on the bottom chords in the middle of each common and girder truss: its width (0: none), its imposed load and its own weight go onto the trusses": "Podlaha položená na spodné pásy v strede každého bežného a nosného väzníka: jej šírka (0 = žiadna), úžitkové zaťaženie a vlastná tiaž idú do väzníkov",
  "own qk": "vlastné qk",
- "Its floor's own weight (boards)": "Vlastná tiaž jej podlahy (dosky)"
+ "Its floor's own weight (boards)": "Vlastná tiaž jej podlahy (dosky)",
+ "Sloped slab": "Šikmá doska",
+ "The top tilts: it stays at the top offset along the fixed edge and rises (or falls, for a negative slope) square to it. The thickness is square to the slope; the sides stay plumb. Plans, sections, 3D, the take-off and walls attached to it follow.": "Horný povrch je šikmý: pozdĺž pevnej hrany zostáva vo výške odsadenia hornej plochy a kolmo na ňu stúpa (pri zápornom sklone klesá). Hrúbka je kolmá na sklon, boky dosky sú zvislé. Pôdorysy, rezy, 3D, výkaz výmer aj steny pripojené k doske sa prispôsobia.",
+ "Slab slope": "Sklon",
+ "Rise of the top per 100 m in plan, square to the fixed edge: positive rises from the edge into the slab, negative falls.": "Stúpanie horného povrchu na 100 m v pôdoryse, kolmo na pevnú hranu: kladný sklon stúpa od hrany do dosky, záporný klesá.",
+ "Fixed edge": "Pevná hrana",
+ "The edge along which the top stays at the top offset; edges are numbered from the slab's first corner, as drawn. The slope runs square to it.": "Hrana, pozdĺž ktorej zostáva horný povrch vo výške odsadenia hornej plochy; hrany sú číslované od prvého rohu dosky v poradí kreslenia. Sklon je kolmý na ňu.",
+ "Rise across": "Výškový rozdiel",
+ "How much higher the top lies at the slab's far side than at the fixed edge (negative: lower); typing it sets the slope.": "O koľko vyššie leží horný povrch na protiľahlej strane dosky ako na pevnej hrane (záporné: nižšie); zadaním sa nastaví sklon.",
+ "Slope {} %, that is {}°, across {}.": "Sklon {} %, t. j. {}°, na dĺžke {}.",
+ "Top from {} to {}, underside from {} to {}.": "Horný povrch od {} do {}, spodný od {} do {}.",
+ "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových dosiek v % (šikmá doska), kolmo na prvú nakreslenú hranu, ktorá zostáva vo výške odsadenia hornej plochy: kladný stúpa od nej do dosky, záporný klesá; 0 kreslí vodorovnú dosku. Sklon a pevnú hranu každej dosky zmeníte v jej Vlastnostiach.",
+ "Base follows the sloped slab": "Spodok podľa šikmej dosky",
+ "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.": "Zapnuté: spodok steny sleduje horný povrch šikmej dosky pod ňou. Vypnuté: spodok zostáva vodorovne vo výške odsadenia spodku.",
+ "Wall base on sloped slab": "Spodok podľa šikmej dosky"
 }

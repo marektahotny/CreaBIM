@@ -23,6 +23,7 @@ fn placement_keys(tag: &str) -> &'static [&'static str] {
             "bulge",
             "disallow_join",
             "attach_top",
+            "attach_base",
             "layer_ends",
         ],
         "Slab" => &["level", "boundary", "bulges", "holes", "layer_edges"],

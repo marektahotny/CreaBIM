@@ -778,6 +778,22 @@ fn inputs(
                     }
                 });
             ui.end_row();
+            ui.label(t("Least diameter of the longitudinal bars"));
+            egui::ComboBox::from_id_salt("statics.bar_min")
+                .selected_text(if s.bar_min <= 8.0 {
+                    t("by the calculation only")
+                } else {
+                    format!("Ø{:.0}", s.bar_min)
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut s.bar_min, 8.0, t("by the calculation only"));
+                    for d in [10.0, 12.0, 14.0, 16.0] {
+                        ui.selectable_value(&mut s.bar_min, d, format!("Ø{d:.0}"));
+                    }
+                })
+                .response
+                .on_hover_text(t("STN EN 1992-1-1 sets no least diameter for lintels and ring beams: the check picks the least steel that holds"));
+            ui.end_row();
             ui.label(t("Largest aggregate of the concrete dg"));
             ui.add(
                 egui::DragValue::new(&mut s.aggregate)

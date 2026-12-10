@@ -303,7 +303,7 @@ impl Element {
                         return Err("wall top offset must be a number".into());
                     }
                 }
-                if w.attach_top.contains(&self.id) {
+                if w.attach_top.contains(&self.id) || w.attach_base.contains(&self.id) {
                     return Err("a wall can't be attached to itself".into());
                 }
                 positive(w.length(), "wall length")
@@ -1220,6 +1220,12 @@ pub struct Wall {
     /// top follows its underside instead of stopping at `height`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attach_top: Vec<ElementId>,
+    /// Sloped slabs the base stands on (šikmá doska, George 2026-12-10:
+    /// "to prispôsobenie steny by sa malo dať vypnúť / zapnúť"): where one
+    /// is under it, the base follows the slab's top instead of lying at
+    /// `base_offset`. None for most walls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attach_base: Vec<ElementId>,
     /// A curtain wall: a grid of mullions holding glass or solid panels
     /// instead of a solid wall. Its thickness is the mullions' depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1414,6 +1420,7 @@ impl Wall {
             top: WallTop::Unconnected,
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,
@@ -1636,6 +1643,33 @@ pub struct Slab {
     /// most. See [`crate::kari`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reinforcement: Option<crate::kari::SlabMesh>,
+    /// A sloped slab (šikmá doska, George 2026-12-10): its top a tilted
+    /// plane through the top offset at [`SlabSlope::at`]; none for a level
+    /// one, as every older slab is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<SlabSlope>,
+}
+
+/// How a sloped slab's top tilts: a plane through `at` (where the top lies
+/// at the slab's top offset) rising `g` metres per metre in plan, `g`
+/// pointing up the slope. The thickness is measured square to the slope,
+/// as a roof's, so upright the slab is thicker; its sides stay plumb.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlabSlope {
+    pub at: DVec2,
+    pub g: DVec2,
+}
+
+impl SlabSlope {
+    /// The slope in per cent (rise per 100 m in plan).
+    pub fn percent(&self) -> f64 {
+        self.g.length() * 100.0
+    }
+
+    /// The slope's angle from level, degrees.
+    pub fn degrees(&self) -> f64 {
+        self.g.length().atan().to_degrees()
+    }
 }
 
 /// A floor/ceiling slab (stropná doska) or a foundation slab (základová
@@ -1666,7 +1700,89 @@ impl Slab {
             layer_edges: vec![],
             kind: None,
             reinforcement: None,
+            slope: None,
         }
+    }
+
+    /// How far the top at `p` (in plan) lies above its top offset: 0 for a
+    /// level slab.
+    pub fn rise_at(&self, p: DVec2) -> f64 {
+        self.slope.map_or(0.0, |s| s.g.dot(p - s.at))
+    }
+
+    /// Height of the top face over `p` in plan, given the level's
+    /// elevation: [`Slab::top`] on a level slab.
+    pub fn top_at(&self, elevation: f64, p: DVec2) -> f64 {
+        self.top(elevation) + self.rise_at(p)
+    }
+
+    /// How much longer the slab is along its slope than in plan: 1 for a
+    /// level one.
+    pub fn slope_factor(&self) -> f64 {
+        self.slope
+            .map_or(1.0, |s| (1.0 + s.g.length_squared()).sqrt())
+    }
+
+    /// The slab's height measured upright: its thickness on a level slab,
+    /// more on a sloped one (the thickness is square to the slope).
+    pub fn vertical_thickness(&self) -> f64 {
+        self.thickness * self.slope_factor()
+    }
+
+    /// The area of its top face along the slope, holes left out: the plan
+    /// area on a level slab.
+    pub fn sloped_area(&self) -> f64 {
+        self.area() * self.slope_factor()
+    }
+
+    /// The lowest and highest point of its top over the outline, given the
+    /// level's elevation.
+    pub fn top_range(&self, elevation: f64) -> (f64, f64) {
+        let top = self.top(elevation);
+        self.outline()
+            .iter()
+            .map(|p| top + self.rise_at(*p))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| {
+                (lo.min(z), hi.max(z))
+            })
+    }
+
+    /// Tilt the slab `percent` per cent square to edge `edge`, whose top
+    /// stays at the top offset: rising away from it into the slab, or
+    /// falling for a negative slope. 0 makes it level again.
+    pub fn slope_from_edge(&mut self, edge: usize, percent: f64) {
+        let n = self.boundary.len();
+        if n < 3 || percent.abs() < 1e-9 {
+            self.slope = None;
+            return;
+        }
+        let (a, b) = (self.boundary[edge % n], self.boundary[(edge + 1) % n]);
+        let d = (b - a).normalize_or_zero();
+        // into the slab: left of an edge of a counter-clockwise outline
+        let ccw = crate::polygon::signed_area2(&self.outline()) >= 0.0;
+        let inward = if ccw { d.perp() } else { -d.perp() };
+        self.slope = Some(SlabSlope {
+            at: (a + b) / 2.0,
+            g: inward * percent / 100.0,
+        });
+    }
+
+    /// The edge whose top stays at the top offset (the slope square to it,
+    /// through it) and the slope in per cent, rising into the slab
+    /// (negative: falling); `None` when the slope is set some other way.
+    pub fn slope_edge(&self) -> Option<(usize, f64)> {
+        let s = self.slope?;
+        let n = self.boundary.len();
+        let ccw = crate::polygon::signed_area2(&self.outline()) >= 0.0;
+        let g = s.g.length();
+        (0..n).find_map(|i| {
+            let (a, b) = (self.boundary[i], self.boundary[(i + 1) % n]);
+            let d = (b - a).normalize_or_zero();
+            let inward = if ccw { d.perp() } else { -d.perp() };
+            let on = (s.at - a).perp_dot(d).abs() < 1e-6;
+            let square = inward.perp_dot(s.g).abs() < 1e-9 * g.max(1.0);
+            (on && square && g > 0.0).then(|| (i, inward.dot(s.g) * 100.0))
+        })
     }
 
     /// The corners of layer `layer`'s outline: the slab's, with any of its
@@ -1737,7 +1853,8 @@ impl Slab {
     /// `keep_bottom` the underside (the top moves instead).
     pub fn set_thickness(&mut self, thickness: f64, keep_bottom: bool) {
         if keep_bottom {
-            self.top_offset += thickness - self.thickness;
+            // upright: on a sloped slab more than the thickness
+            self.top_offset += (thickness - self.thickness) * self.slope_factor();
         }
         self.thickness = thickness;
     }

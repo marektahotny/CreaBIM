@@ -262,6 +262,20 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                     }
                 }
             }
+            // a sloped slab's plane goes with it
+            if let Some(sl) = s.slope.as_mut() {
+                sl.at = t.point2(sl.at);
+                match t {
+                    Xform::Rotate { degrees, .. } => {
+                        sl.g = DVec2::from_angle(degrees.to_radians()).rotate(sl.g)
+                    }
+                    Xform::Stretch { factor, .. } => {
+                        sl.g =
+                            DVec2::new(sl.g.x * factor.z / factor.x, sl.g.y * factor.z / factor.y)
+                    }
+                    _ => {}
+                }
+            }
             s.make_ccw();
             match t {
                 Xform::Move(d) => s.top_offset += d.z,

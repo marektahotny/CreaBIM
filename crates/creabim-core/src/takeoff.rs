@@ -305,7 +305,8 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 )
             }
             ElementKind::Slab(s) => {
-                let area = s.area();
+                // a sloped slab's area along its slope
+                let area = s.sloped_area();
                 (
                     match crate::slab::kind_of(model, s) {
                         crate::SlabKind::Foundation | crate::SlabKind::Base => "Foundation slabs",

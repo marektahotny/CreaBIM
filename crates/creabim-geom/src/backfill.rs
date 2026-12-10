@@ -207,14 +207,29 @@ fn house_solids(model: &Model, items: &[SceneItem], pb: (DVec3, DVec3)) -> Vec<T
             continue;
         }
         let outline = match model.get(id).map(|e| &e.kind) {
-            Some(ElementKind::Wall(w)) if !w.is_arc() => Some(
-                joins
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_default()
-                    .footprint(w)
-                    .to_vec(),
-            ),
+            Some(ElementKind::Wall(w)) if !w.is_arc() => {
+                let ends = joins.get(&id).cloned().unwrap_or_default();
+                let mut o = ends.footprint(w);
+                // a plinth set back from the facade (or standing out of
+                // it): the fill runs up to its face, with no slit of air
+                // between (George 2026-12-10)
+                let recess = creabim_core::plinth::recess(model, w);
+                if recess.abs() > 1e-6 {
+                    let t = w.thickness / 2.0;
+                    // the exterior is on the right unless flipped
+                    let (s, k) = if w.flip {
+                        (t - recess, [0, 1])
+                    } else {
+                        (-t + recess, [3, 2])
+                    };
+                    let d = w.direction();
+                    let n = d.perp();
+                    let at = |u: f64| w.start + d * u + n * s;
+                    o[k[0]] = at(ends.start_at(w, s));
+                    o[k[1]] = at(ends.end_at(w, s));
+                }
+                Some(o.to_vec())
+            }
             Some(ElementKind::Slab(s)) => Some(s.boundary.clone()),
             _ => None,
         };

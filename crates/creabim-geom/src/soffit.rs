@@ -63,8 +63,17 @@ fn band_solid(
 
 /// One layer of the soffit, `from` to `to` out from the trusses: its
 /// fascia from its own underside up to the roof's, and its flat part in
-/// from the fascia to the wall.
-pub fn layer_mesh(model: &Model, s: &Soffit, p: &Place, from: f64, to: f64) -> TriMesh {
+/// from the fascia to the wall: a load-bearing layer (`structure`, the
+/// OSB board) through the wall's insulation to its core (George
+/// 2026-12-10), the others to its outer face.
+pub fn layer_mesh(
+    model: &Model,
+    s: &Soffit,
+    p: &Place,
+    from: f64,
+    to: f64,
+    structure: bool,
+) -> TriMesh {
     let mut m = TriMesh::default();
     let Some(r) = s.roof_of(model) else {
         return m;
@@ -74,7 +83,11 @@ pub fn layer_mesh(model: &Model, s: &Soffit, p: &Place, from: f64, to: f64) -> T
     let line = |by: &dyn Fn(usize) -> f64| inset_line(&p.trace, &p.outward, p.closed, by);
     let fascia_out = line(&|_| t - to);
     let fascia_in = line(&|_| t - from);
-    let flat_in = line(&|k| p.depth[k]);
+    let flat_in = if structure {
+        line(&|k| p.core_depth[k])
+    } else {
+        line(&|k| p.depth[k])
+    };
     let low = p.bottom - to;
     let roof = |q: DVec2| (base + r.underside_at(q)).max(low + 1e-3);
     let fascia_top: Vec<(f64, f64)> = fascia_out
@@ -104,7 +117,7 @@ pub fn layer_mesh(model: &Model, s: &Soffit, p: &Place, from: f64, to: f64) -> T
 /// The soffit as one solid of its whole thickness (no assembly).
 pub fn mesh(model: &Model, s: &Soffit) -> TriMesh {
     match s.place(model) {
-        Some(p) => layer_mesh(model, s, &p, 0.0, p.total),
+        Some(p) => layer_mesh(model, s, &p, 0.0, p.total, false),
         None => TriMesh::default(),
     }
 }

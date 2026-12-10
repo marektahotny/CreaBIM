@@ -2940,9 +2940,9 @@ pub fn feature_edges_seen(item: &SceneItem, view: Vec3) -> Vec<(DVec3, DVec3)> {
     })
 }
 
-/// A round thing's edges seen looking along `view`: its open boundaries,
-/// its sharp edges (a square's corners, a sheet's rim, its ends) and its
-/// outline, never the seams between the facets of its round nor the
+/// A round thing's edges seen looking along `view`: its sharp edges (a
+/// square's corners, a sheet's rim, its ends) and its outline, not an
+/// open end (a downpipe's top, hidden in the gutter's sheet), never the seams between the facets of its round nor the
 /// mitres where it bends (drawn only in part, they showed as ticks).
 ///
 /// A face seen edge on (a gutter running away from the viewer, the sides
@@ -2964,8 +2964,7 @@ pub fn outline_edges_seen(item: &SceneItem, view: Vec3) -> Vec<(DVec3, DVec3)> {
         }
     };
     edges_where(item, |ns| {
-        ns.len() == 1
-            || ns.iter().any(|a| ns.iter().any(|b| a.dot(*b) < sharp))
+        ns.iter().any(|a| ns.iter().any(|b| a.dot(*b) < sharp))
             || ns
                 .iter()
                 .any(|a| ns.iter().any(|b| a.dot(*b) < 0.9999 && side(a) != side(b)))

@@ -1,7 +1,8 @@
 //! The roof plan as STN drawings have it: the roof and every fold of it
 //! in a thin solid line, as all else seen from above outside it or
 //! standing up through it; under the roof, the load-bearing layer of the
-//! outer walls and the outer columns in a thin dashed line.
+//! outer walls and the outer columns in a thin dashed line, the
+//! load-bearing board of a soffit under the overhang in a very thin one.
 
 use crate::plan::{Pen, PlanItem};
 use creabim_core::{ElementId, ElementKind, Model};
@@ -138,6 +139,7 @@ pub fn apply(model: &Model, items: &mut Vec<PlanItem>, structural: bool) {
             }
         }
     }
+    soffit_boards(model, &faces, items);
     if !structural {
         return;
     }
@@ -161,6 +163,129 @@ pub fn apply(model: &Model, items: &mut Vec<PlanItem>, structural: bool) {
         let o = b.outline();
         for i in 0..o.len() {
             add(e.id, o[i], o[(i + 1) % o.len()], items);
+        }
+    }
+}
+
+/// The parts of a–b no line of `by` runs along (within a millimetre).
+fn uncovered(a: DVec2, b: DVec2, by: &[(DVec2, DVec2)]) -> Vec<(DVec2, DVec2)> {
+    const EPS: f64 = 1e-3;
+    let d = b - a;
+    let len = d.length();
+    if len < 1e-9 {
+        return vec![];
+    }
+    let u = d / len;
+    let mut covered: Vec<(f64, f64)> = by
+        .iter()
+        .filter(|(p, q)| (*p - a).perp_dot(u).abs() < EPS && (*q - a).perp_dot(u).abs() < EPS)
+        .map(|(p, q)| {
+            let (s, t) = ((*p - a).dot(u), (*q - a).dot(u));
+            (s.min(t).max(0.0), s.max(t).min(len))
+        })
+        .filter(|(s, t)| t > s)
+        .collect();
+    covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out = vec![];
+    let mut at = 0.0;
+    for (s, t) in covered {
+        if s > at + EPS {
+            out.push((a + u * at, a + u * s));
+        }
+        at = f64::max(at, t);
+    }
+    if len > at + EPS {
+        out.push((a + u * at, b));
+    }
+    out
+}
+
+/// The line of a soffit's load-bearing board: very thin, dashed.
+pub const SOFFIT_BOARD: Pen = Pen::Drafted(creabim_core::LineLook {
+    pen: creabim_core::LinePen::VeryThin,
+    kind: creabim_core::LineType::Dashed,
+});
+
+/// The outline of each soffit's load-bearing part (its OSB board) under
+/// the overhang, in a very thin dashed line (George 2026-12-10): from its
+/// upright part at the eave in to the walls' core. Its layers marked
+/// load-bearing; without one, the board against the trusses.
+fn soffit_boards(model: &Model, faces: &[Vec<DVec2>], items: &mut Vec<PlanItem>) {
+    // nothing else of it: it hangs under the roof (its fascia's top edges
+    // showed through at the eave)
+    items.retain(|it| {
+        !matches!(
+            model.get(it.id()).map(|e| &e.kind),
+            Some(ElementKind::Soffit(_))
+        )
+    });
+    // the walls' cores drawn already: where the board ends on one, its
+    // line is that one
+    let cores: Vec<(DVec2, DVec2)> = items
+        .iter()
+        .filter_map(|it| match it {
+            PlanItem::Line {
+                pen: Pen::Hidden,
+                a,
+                b,
+                ..
+            } => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    for e in model.iter() {
+        let Some(s) = creabim_core::soffit::of(e) else {
+            continue;
+        };
+        let Some(p) = s.place(model) else {
+            continue;
+        };
+        let layers = s.layers(model);
+        let structure: Vec<_> = layers
+            .iter()
+            .filter(|l| l.function == creabim_core::LayerFunction::Structure)
+            .collect();
+        // (without an assembly the soffit is one solid to the walls' face)
+        let (outer, core) = if structure.is_empty() || s.assembly.is_none() {
+            match layers.iter().min_by(|a, b| a.from.total_cmp(&b.from)) {
+                Some(l) => (l.to, false),
+                None => continue,
+            }
+        } else {
+            (structure.iter().map(|l| l.to).fold(0.0, f64::max), true)
+        };
+        let out = s.inset(&p, |_| p.total - outer);
+        let inn = if core {
+            s.inset(&p, |k| p.core_depth[k])
+        } else {
+            s.inset(&p, |k| p.depth[k])
+        };
+        let mut lines: Vec<(DVec2, DVec2)> = vec![];
+        for path in [&out, &inn] {
+            lines.extend(path.windows(2).map(|w| (w[0], w[1])));
+        }
+        if !p.closed {
+            let k = out.len().min(inn.len());
+            if k >= 2 {
+                lines.push((out[0], inn[0]));
+                lines.push((out[k - 1], inn[k - 1]));
+            }
+        }
+        for (a, b) in lines {
+            if a.distance(b) < 1e-9 {
+                continue;
+            }
+            for (a, b) in under(faces, a, b)
+                .into_iter()
+                .flat_map(|(a, b)| uncovered(a, b, &cores))
+            {
+                items.push(PlanItem::Line {
+                    id: e.id,
+                    pen: SOFFIT_BOARD,
+                    a,
+                    b,
+                });
+            }
         }
     }
 }

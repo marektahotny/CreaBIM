@@ -2120,6 +2120,15 @@ pub enum DrainCheck {
         to: DVec3,
         whole: Option<ElementId>,
     },
+    /// A short upright piece of drain standing on a junction with its
+    /// other end free (`len` m, `at` the junction): a vertical piece left
+    /// when heights were moved (George 2026-12-10: "preco je tu akoby
+    /// stupacka"). It is to be deleted.
+    Stray {
+        pipe: ElementId,
+        at: DVec3,
+        len: f64,
+    },
     /// A fixture no foul drain pipe takes the waste of (George 2026-12-10:
     /// "vsetky spotrebice odkontroluj cez co sa napajaju na kanalizaciu"):
     /// no pipe's end at its waste connection, as the drainage calculation
@@ -2135,7 +2144,8 @@ impl DrainCheck {
             DrainCheck::Funnel { pipe, .. }
             | DrainCheck::Narrow { pipe, .. }
             | DrainCheck::NoPiece { pipe, .. }
-            | DrainCheck::Short { pipe, .. } => *pipe,
+            | DrainCheck::Short { pipe, .. }
+            | DrainCheck::Stray { pipe, .. } => *pipe,
             DrainCheck::Unconnected { object, .. } => *object,
         }
     }
@@ -2179,6 +2189,12 @@ pub fn unconnected(model: &Model) -> Vec<DrainCheck> {
     out
 }
 
+/// How short an upright drain piece standing free on a junction is taken
+/// as left over, m ([`DrainCheck::Stray`]): about the laying lengths of
+/// the fittings it would take (AS+ manual 2019 pp. 24–26), so none fits
+/// on it; a riser to a fixture or a stack is longer.
+const STRAY: f64 = 0.1;
+
 /// The drains' junctions to put right (see [`DrainCheck`]).
 pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
     let mut out = vec![];
@@ -2198,12 +2214,32 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
             _ => None,
         })
         .collect();
-    for (pos, list) in nodes(model).into_values() {
-        match list.as_slice() {
+    let all = nodes(model);
+    for (pos, list) in all.values() {
+        let (pos, list) = (*pos, list.as_slice());
+        match list {
             [x] if is_drain(x.pipe.kind()) => {
                 let near = |q: &DVec3| {
                     q.truncate().distance(pos.truncate()) < 0.05 && (q.z - pos.z).abs() < 0.3
                 };
+                // a short upright piece standing free on a junction: left
+                // over (George 2026-12-10, "akoby stupacka")
+                let (a, b) = ends(model, x.pipe);
+                let other = if key(a) == key(pos) { b } else { a };
+                if x.len < STRAY
+                    && a.truncate().distance(b.truncate()) < 1e-6
+                    && all.get(&key(other)).is_some_and(|(_, l)| l.len() >= 3)
+                    && !free.connections.iter().any(|q| q.distance(pos) < 0.05)
+                    && !free.valves.iter().any(|q| q.distance(pos) < 0.05)
+                    && !free.outlets.iter().any(|o| near(&o.at))
+                {
+                    out.push(DrainCheck::Stray {
+                        pipe: x.id,
+                        at: other,
+                        len: x.len,
+                    });
+                    continue;
+                }
                 if !free.outlets.iter().any(|o| !o.funnel && near(&o.at)) {
                     continue;
                 }
@@ -2245,10 +2281,10 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
                     pipe_types::by_id(&x.pipe.pipe_type)
                         .is_some_and(|t| t.fittings.iter().any(|f| f.kind == "Tee"))
                 });
-                if !listed || !drain_node(&list) {
+                if !listed || !drain_node(list) {
                     continue;
                 }
-                if let Some(p) = drain_parts(&list, out_arm(&list))
+                if let Some(p) = drain_parts(list, out_arm(list))
                     .into_iter()
                     .find(|p| p.kind == FittingKind::Branch && p.code.is_empty())
                 {
@@ -2264,6 +2300,15 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
     }
     out.extend(short_pieces(model));
     out.extend(unconnected(model));
+    // a junction with a piece left over on it is told by that piece
+    let strays: Vec<[i64; 3]> = out
+        .iter()
+        .filter_map(|c| match c {
+            DrainCheck::Stray { at, .. } => Some(key(*at)),
+            _ => None,
+        })
+        .collect();
+    out.retain(|c| !matches!(c, DrainCheck::NoPiece { at, .. } if strays.contains(&key(*at))));
     out
 }
 
@@ -2931,5 +2976,38 @@ mod tests {
         tx.apply(&mut m).unwrap();
         assert!(unconnected(&m).iter().any(|c| c.pipe() == far));
         assert_eq!(crate::fixturespec::sink_of(&m, m.get(far).unwrap()), None);
+    }
+
+    #[test]
+    fn a_short_upright_piece_left_free_on_a_junction_is_told() {
+        let node = [0.0, 0.0, -0.661];
+        let m = model(&[
+            ("K", "KG", 110.0, [-1.0, 1.0, -0.6], node),
+            ("K", "KG", 110.0, node, [1.0, -1.0, -0.7]),
+            ("K", "KG", 110.0, [3.0, 0.0, -0.6], node),
+            ("K", "KG", 110.0, node, [0.0, 0.0, -0.639]),
+        ]);
+        let checks = drain_checks(&m);
+        let stray: Vec<_> = checks
+            .iter()
+            .filter(|c| matches!(c, DrainCheck::Stray { .. }))
+            .collect();
+        assert_eq!(stray.len(), 1, "{checks:?}");
+        assert!(
+            !checks
+                .iter()
+                .any(|c| matches!(c, DrainCheck::NoPiece { .. })),
+            "{checks:?}"
+        );
+        // a riser of a metre on it is no left-over
+        let m = model(&[
+            ("K", "KG", 110.0, [-1.0, 1.0, -0.6], node),
+            ("K", "KG", 110.0, node, [1.0, -1.0, -0.7]),
+            ("K", "KG", 110.0, [3.0, 0.0, -0.6], node),
+            ("K", "KG", 110.0, node, [0.0, 0.0, 0.4]),
+        ]);
+        assert!(!drain_checks(&m)
+            .iter()
+            .any(|c| matches!(c, DrainCheck::Stray { .. })));
     }
 }

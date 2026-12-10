@@ -1435,6 +1435,7 @@ fn follow_pipes(
     moving: &HashSet<ElementId>,
     out: &mut HashMap<ElementId, Element>,
     order: &mut Vec<ElementId>,
+    dropped: &mut Vec<ElementId>,
 ) {
     use glam::DVec3;
     const NEAR: f64 = 0.002;
@@ -1494,6 +1495,12 @@ fn follow_pipes(
                 now.start += delta;
             } else {
                 now.end += delta;
+            }
+            // its ends brought onto one another: it is no longer wanted
+            if now.length() < 0.005 && p.length() >= 0.005 && !dropped.contains(id) {
+                dropped.push(*id);
+                done.insert(*id);
+                continue;
             }
             if now.validate().is_err() || now.length() < 0.005 {
                 continue;
@@ -1725,6 +1732,17 @@ fn keep_falls(
 /// were. Changes `changed` in place and returns the other elements that
 /// change, as (before, after).
 pub fn follow(before: &Model, changed: &mut [Element]) -> Vec<(Element, Element)> {
+    follow_dropping(before, changed).0
+}
+
+/// [`follow`], and the pipes that would be left with no length by
+/// following (a vertical piece whose ends a height moved onto one
+/// another: George 2026-12-10, a 2 cm stub left standing on a drain's
+/// tee "akoby stupacka"): they are to be deleted.
+pub fn follow_dropping(
+    before: &Model,
+    changed: &mut [Element],
+) -> (Vec<(Element, Element)>, Vec<ElementId>) {
     let moving: HashSet<ElementId> = changed.iter().map(|e| e.id).collect();
     let walls = joinables(before);
     let mut out: HashMap<ElementId, Element> = HashMap::new();
@@ -1864,8 +1882,12 @@ pub fn follow(before: &Model, changed: &mut [Element]) -> Vec<(Element, Element)
             }
         }
     }
-    follow_pipes(before, changed, &moving, &mut out, &mut order);
+    let mut dropped = vec![];
+    follow_pipes(before, changed, &moving, &mut out, &mut order, &mut dropped);
     keep_falls(before, changed, &mut out, &mut order);
+    for id in &dropped {
+        out.remove(id);
+    }
     let mut result = vec![];
     for id in order {
         let (Some(b), Some(mut a)) = (before.get(id), out.remove(&id)) else {
@@ -1898,7 +1920,7 @@ pub fn follow(before: &Model, changed: &mut [Element]) -> Vec<(Element, Element)
         }
         result.insert(0, (b.clone(), a));
     }
-    result
+    (result, dropped)
 }
 
 /// An end that sat at `p_old`, `off` across `host_old`, slid along its own
@@ -2003,6 +2025,70 @@ mod tests {
             end(on.id),
             (DVec3::new(2.0, 0.5, 0.0), DVec3::new(5.0, 0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn a_vertical_piece_whose_ends_a_height_brings_together_goes() {
+        // George 2026-12-10: a branch joined 2 cm under a collector by a
+        // piece up; the collector's point then lowered onto the branch
+        use glam::DVec3;
+        let mut m = Model::new();
+        let level = Element::new(
+            "L",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = level.id;
+        let pipe = |a: DVec3, b: DVec3| {
+            Element::new(
+                "Pipe",
+                ElementKind::Pipe(crate::mep::Pipe {
+                    level: l,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: "KG".into(),
+                    nominal_mm: 100.0,
+                    outer_mm: 110.0,
+                    inner_mm: 103.6,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        let node = DVec3::new(0.0, 0.0, -0.639);
+        let low = DVec3::new(0.0, 0.0, -0.661);
+        let upper = pipe(DVec3::new(-1.0, 1.0, -0.6), node);
+        let lower = pipe(node, DVec3::new(1.0, -1.0, -0.7));
+        let stub = pipe(low, node);
+        let branch = pipe(DVec3::new(3.0, 0.0, -0.6), low);
+        Transaction::new("t")
+            .insert(level)
+            .insert(upper.clone())
+            .insert(lower.clone())
+            .insert(stub.clone())
+            .insert(branch.clone())
+            .apply(&mut m)
+            .unwrap();
+        let mut moved = upper.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.end = low;
+        }
+        let mut changed = [moved];
+        let (after, dropped) = follow_dropping(&m, &mut changed);
+        assert_eq!(dropped, vec![stub.id]);
+        assert!(after.iter().all(|(b, _)| b.id != stub.id));
+        // the collector's lower part comes down with it
+        assert!(after
+            .iter()
+            .any(|(_, a)| a.id == lower.id
+                && matches!(&a.kind, ElementKind::Pipe(p) if p.start == low)));
     }
 
     #[test]

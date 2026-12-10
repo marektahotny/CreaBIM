@@ -614,6 +614,11 @@ pub struct Settings {
     /// The stirrups' diameter of RC lintels, mm (George 2026-12-08: most
     /// often Ø8).
     pub stirrup: f64,
+    /// The least diameter of the longitudinal bars of RC lintels and ring
+    /// beams, mm: STN EN 1992-1-1 and its SK NA set none for beams, so by
+    /// default the calculation alone picks them (George 2026-12-10: "len
+    /// podľa výpočtu"); a designer may set more.
+    pub bar_min: f64,
     /// The concrete's largest aggregate dg, mm: the bars' clear spacing
     /// dg + k2 (8.2(2)).
     pub aggregate: f64,
@@ -647,6 +652,7 @@ impl Default for Settings {
             concrete: "C20/25".into(),
             ground_rd: None,
             stirrup: 8.0,
+            bar_min: 8.0,
             aggregate: 16.0,
             attic_width: 0.0,
             attic_use: "A_floor".into(),
@@ -4564,6 +4570,51 @@ mod tests {
         // it hangs under the bottom chords, its depth to the walls' face
         let p = s.place(doc.model()).unwrap();
         assert!((p.bottom - 2.8).abs() < 1e-9, "{p:?}");
+        // walls of masonry alone: its load-bearing board ends at their face
+        assert!(
+            p.core_depth
+                .iter()
+                .zip(&p.depth)
+                .all(|(c, d)| (c - d).abs() < 1e-9),
+            "{p:?}"
+        );
+        // with 50 mm of insulation on them it runs on through it to their
+        // core (George 2026-12-10)
+        {
+            use creabim_core::{Assembly, AssemblyUse, Layer, LayerFunction as F};
+            let a = Element::new(
+                "ETICS",
+                ElementKind::Assembly(Assembly::new(
+                    AssemblyUse::Wall,
+                    vec![
+                        Layer::new(F::Insulation, None, 0.05),
+                        Layer::new(F::Structure, None, 0.2),
+                        Layer::new(F::Insulation, None, 0.05),
+                    ],
+                )),
+            );
+            let aid = a.id;
+            let mut m2 = doc.model().clone();
+            let mut tx = Transaction::new("etics").insert(a);
+            for e in m2.iter() {
+                if let ElementKind::Wall(w) = &e.kind {
+                    let mut w = w.clone();
+                    w.assembly = Some(aid);
+                    let mut ne = e.clone();
+                    ne.kind = ElementKind::Wall(w);
+                    tx = tx.replace(e.clone(), ne);
+                }
+            }
+            tx.apply(&mut m2).unwrap();
+            let p2 = s.place(&m2).unwrap();
+            assert!(
+                p2.core_depth
+                    .iter()
+                    .zip(&p2.depth)
+                    .all(|(c, d)| (c - d - 0.05).abs() < 1e-6),
+                "{p2:?}"
+            );
+        }
         let size = creabim_core::soffit::takeoff(doc.model(), &s);
         assert!(
             size.length > 2.0 * (12.0 + 8.5) && size.area > 0.0,
