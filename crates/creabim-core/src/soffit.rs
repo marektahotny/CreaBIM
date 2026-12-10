@@ -29,6 +29,10 @@ const TRUSS_REACH: f64 = 0.25;
 /// How far in from the eave a wall face is looked for, m.
 const WALL_REACH: f64 = 3.0;
 
+/// How far behind the wall's outer face its core is looked for: thicker
+/// than any ETICS with its render, m.
+const CORE_REACH: f64 = 0.6;
+
 /// A soffit's build-up without an assembly: OSB 25 mm, insulation 30 mm,
 /// render 5 mm (George's S3), m.
 pub const DEFAULT_THICKNESS: f64 = 0.060;
@@ -79,6 +83,12 @@ pub struct Place {
     pub outward: Vec<DVec2>,
     /// Each stretch's depth in from the eave to the wall's outer face, m.
     pub depth: Vec<f64>,
+    /// Each stretch's depth in from the eave to the outer face of the
+    /// wall's load-bearing core (at a ring beam the XPS in its formwork,
+    /// part of the core), m: how far the soffit's load-bearing layers run
+    /// in, through the wall's insulation (George 2026-12-10). The wall's
+    /// outer face where no core is found.
+    pub core_depth: Vec<f64>,
     /// The trusses' bottom chords' underside, absolute m.
     pub bottom: f64,
     /// The whole build-up's thickness, m.
@@ -185,7 +195,7 @@ impl Soffit {
         let bottom = trusses_bottom(model, self.roof)?;
         let outward = self.outward(model);
         let boundary = &r.boundary;
-        let depth = self
+        let depth: Vec<f64> = self
             .trace
             .windows(2)
             .zip(&outward)
@@ -223,11 +233,33 @@ impl Soffit {
                 wall.unwrap_or_else(to_boundary).max(total + 0.01)
             })
             .collect();
+        // the wall's core behind its face, as near as the face is found
+        let core_depth = self
+            .trace
+            .windows(2)
+            .zip(&outward)
+            .zip(&depth)
+            .map(|((w, n), d)| {
+                let inward = -*n;
+                [0.2, 0.5, 0.8]
+                    .iter()
+                    .filter_map(|t| {
+                        let at = w[0].lerp(w[1], *t);
+                        core_distance(model, at, inward, bottom - 0.01)
+                    })
+                    // the core of the wall whose face it is, not one
+                    // further in
+                    .filter(|c| *c >= *d - 1e-6 && *c < *d + CORE_REACH)
+                    .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.min(c))))
+                    .unwrap_or(*d)
+            })
+            .collect();
         Some(Place {
             trace: self.trace.clone(),
             closed: self.is_closed(),
             outward,
             depth,
+            core_depth,
             bottom,
             total,
         })
@@ -238,6 +270,47 @@ impl Soffit {
     pub fn inset(&self, p: &Place, by: impl Fn(usize) -> f64) -> Vec<DVec2> {
         inset_line(&p.trace, &p.outward, p.closed, by)
     }
+}
+
+/// How far along `dir` from `at` the outer face of a wall's load-bearing
+/// core lies (the nearest face of a core a wall standing below height `z`
+/// has), m: as [`crate::flashing::facade_distance`] finds the wall's face.
+pub fn core_distance(model: &Model, at: DVec2, dir: DVec2, z: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for e in model.iter() {
+        let ElementKind::Wall(w) = &e.kind else {
+            continue;
+        };
+        if w.is_arc() || w.curtain.is_some() {
+            continue;
+        }
+        let base = crate::members::elevation(model, w.level) + w.base_offset;
+        if base >= z {
+            continue;
+        }
+        let d = w.direction();
+        let n = d.perp();
+        let (s0, s1) = crate::walls::core_span(model, w);
+        for side in [s0, s1] {
+            let a = w.start - d * w.thickness + n * side;
+            let b = w.end + d * w.thickness + n * side;
+            let e2 = b - a;
+            let den = dir.perp_dot(e2);
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            let s = (a - at).perp_dot(e2) / den;
+            let u = (a - at).perp_dot(dir) / den;
+            if s > 1e-6
+                && s < WALL_REACH + CORE_REACH
+                && (0.0..=1.0).contains(&u)
+                && best.is_none_or(|x| s < x)
+            {
+                best = Some(s);
+            }
+        }
+    }
+    best
 }
 
 /// Polyline `trace` (closed: its last point its first) with each stretch
@@ -309,7 +382,8 @@ pub fn trusses_bottom(model: &Model, roof: ElementId) -> Option<f64> {
 /// The materials of George's S3, outwards from the trusses: the OSB
 /// board, the ETICS insulation (BAUMIT with Nobasil FKD-RS), its render.
 pub const S3_MATERIALS: [(&str, crate::LayerFunction); 3] = [
-    ("OSB doska", crate::LayerFunction::Substrate),
+    // the board carries the rest: load-bearing (George 2026-12-10)
+    ("OSB doska", crate::LayerFunction::Structure),
     (
         "Minerálna vlna – fasádna doska",
         crate::LayerFunction::Insulation,

@@ -278,7 +278,11 @@ fn layer_items(
             assembly::depth_bands(a, a.total())
                 .into_iter()
                 .filter(|b| b.s1 - b.s0 > 1e-9)
-                .map(|b| (b, crate::soffit::layer_mesh(model, s, &p, b.s0, b.s1)))
+                .map(|b| {
+                    let structure = b.function == creabim_core::LayerFunction::Structure;
+                    let m = crate::soffit::layer_mesh(model, s, &p, b.s0, b.s1, structure);
+                    (b, m)
+                })
                 .collect()
         }
         _ => return None,
@@ -2144,5 +2148,11 @@ mod tests {
             .map(|(_, mesh)| closed_volume(mesh))
             .sum();
         assert!(xps_vol > 0.0);
+        // what a pit's back-fill runs up to: the XPS's face, behind the
+        // facade insulation (its layers fitted to the wall's thickness)
+        // less the XPS (George 2026-12-10: no slit of air at the plinth)
+        let r = creabim_core::plinth::recess(m, w);
+        let ins = 0.15 * w.thickness / 0.42;
+        assert!((r - (ins - 0.12)).abs() < 1e-9, "{r} {}", w.thickness);
     }
 }
