@@ -33,6 +33,11 @@ pub struct Placement {
     pub wall_top: Option<f64>,
     /// New slabs' top above the level's floor (negative: below).
     pub slab_top: f64,
+    /// New slabs' slope in per cent, square to the first edge drawn,
+    /// whose top stays at `slab_top`: rising from it into the slab,
+    /// negative falling; 0 for a level slab (šikmá doska, George
+    /// 2026-12-10).
+    pub slab_slope: f64,
     /// New roofs' base (wall plate) above the level's floor.
     pub roof_base: f64,
     /// New columns' base above the level's floor.
@@ -63,6 +68,9 @@ impl Placement {
     /// A new slab's or roof's height, by the tool drawing it.
     pub fn outline(&self, roof: bool, s: &mut creabim_core::Slab) {
         s.top_offset = if roof { self.roof_base } else { self.slab_top };
+        if !roof && self.slab_slope.abs() > 1e-9 {
+            s.slope_from_edge(0, self.slab_slope);
+        }
     }
 
     pub fn column(&self, c: &mut creabim_core::Column) {
@@ -138,6 +146,14 @@ fn num(key: &str, label: &str, value: f64, hint: &str) -> Value {
     })
 }
 
+/// A number in per cent typed in the bar (`place.<key>`).
+fn percent(key: &str, label: &str, value: f64, hint: &str) -> Value {
+    json!({
+        "kind": "number", "key": format!("place.{key}"), "label": label, "value": value,
+        "unit": "%", "step": 0.1, "min": -1000.0, "max": 1000.0, "hint": hint,
+    })
+}
+
 fn toggle(id: &str, label: &str, on: bool, icon: &str, hint: &str) -> Value {
     json!({
         "kind": "toggle", "id": format!("reach:{id}"), "label": label, "on": on,
@@ -185,6 +201,7 @@ pub fn tool_options(
         }
         Tool::Slab => vec![
             num("slab_top", "Top offset", p.slab_top, "Where new slabs' top face lies above the floor of the level (negative: below it); their thickness and layers come from the type"),
+            percent("slab_slope", "Slab slope", p.slab_slope, "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties."),
             reach(model, level, p.slab_top, None),
         ],
         Tool::Roof => vec![
@@ -249,6 +266,10 @@ pub fn tool_options(
 /// A number typed in the bar (`place.<what>`).
 pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
     let p = &mut state.members.place;
+    if key.trim_start_matches("place.") == "slab_slope" {
+        p.slab_slope = v.clamp(-1000.0, 1000.0);
+        return;
+    }
     let v = v.clamp(-50.0, 200.0);
     match key.trim_start_matches("place.") {
         "wall_base" => p.wall_base = v,

@@ -510,3 +510,120 @@ pub fn click(
         }
     }
 }
+
+/// The sloped-slab rows of a slab's Properties (šikmá doska, George
+/// 2026-12-10: "nevytváraj nový nástroj, len nastavenie"): on or off, the
+/// slope in per cent, the edge whose top stays at the top offset (the
+/// slope runs square to it) and, the same slope another way, how much the
+/// top rises from that edge to the far side. True when the slab changed.
+pub fn slope_rows(ui: &mut egui::Ui, s: &mut Slab) -> bool {
+    let mut changed = false;
+    let mut on = s.slope.is_some();
+    if crate::props::switch(ui, &mut on, "Sloped slab")
+        .on_hover_text(crate::i18n::t(
+            "The top tilts: it stays at the top offset along the fixed edge and rises (or falls, for a negative slope) square to it. The thickness is square to the slope; the sides stay plumb. Plans, sections, 3D, the take-off and walls attached to it follow.",
+        ))
+        .changed()
+    {
+        if on {
+            // a start the designer then sets: 2 % up from the first edge
+            s.slope_from_edge(0, 2.0);
+        } else {
+            s.slope = None;
+        }
+        changed = true;
+    }
+    let Some(sl) = s.slope else {
+        return changed;
+    };
+    let (edge, pct) = s.slope_edge().unwrap_or((0, sl.percent()));
+    let mut p = pct;
+    let typed = crate::props::row(ui, "Slab slope", |ui| {
+        crate::props::fill(
+            ui,
+            egui::DragValue::new(&mut p)
+                .speed(0.1)
+                .range(-1000.0..=1000.0)
+                .suffix(" %")
+                .update_while_editing(false)
+                // a decimal comma, as the rest of the app writes numbers
+                .custom_formatter(|v, _| crate::i18n::num(v, 2))
+                .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
+        )
+    })
+    .on_hover_text(crate::i18n::t(
+        "Rise of the top per 100 m in plan, square to the fixed edge: positive rises from the edge into the slab, negative falls.",
+    ));
+    if typed.changed() && (p - pct).abs() > 1e-12 {
+        s.slope_from_edge(edge, p);
+        changed = true;
+    }
+    // the edge that keeps the top offset, by number and length
+    let n = s.boundary.len();
+    let edge_text = |i: usize| {
+        format!(
+            "{} ({})",
+            i + 1,
+            crate::units::len(s.boundary[i].distance(s.boundary[(i + 1) % n]))
+        )
+    };
+    let mut pick = None;
+    crate::props::row(ui, "Fixed edge", |ui| {
+        egui::ComboBox::from_id_salt("slab.slope_edge")
+            .icon(crate::props::combo_icon)
+            .selected_text(edge_text(edge))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for i in 0..n {
+                    if ui.selectable_label(i == edge, edge_text(i)).clicked() && i != edge {
+                        pick = Some(i);
+                    }
+                }
+            })
+    })
+    .response
+    .on_hover_text(crate::i18n::t(
+        "The edge along which the top stays at the top offset; edges are numbered from the slab's first corner, as drawn. The slope runs square to it.",
+    ));
+    if let Some(i) = pick {
+        s.slope_from_edge(i, p);
+        changed = true;
+    }
+    // the same slope as a height: from the fixed edge to the far side
+    if let Some(sl) = s.slope {
+        let dir = sl.g.normalize_or_zero();
+        let across = s
+            .outline()
+            .iter()
+            .map(|q| (*q - sl.at).dot(dir).abs())
+            .fold(0.0, f64::max);
+        let (_, pct) = s.slope_edge().unwrap_or((edge, sl.percent()));
+        let mut rise = pct / 100.0 * across;
+        let before = rise;
+        if across > 1e-6
+            && crate::props::row(ui, "Rise across", |ui| {
+                crate::props::fill(ui, crate::units::drag(&mut rise).range(-100.0..=100.0))
+            })
+            .on_hover_text(crate::i18n::t(
+                "How much higher the top lies at the slab's far side than at the fixed edge (negative: lower); typing it sets the slope.",
+            ))
+            .changed()
+            && (rise - before).abs() > 1e-9
+        {
+            s.slope_from_edge(edge, rise / across * 100.0);
+            changed = true;
+        }
+        if let Some(sl) = s.slope {
+            crate::props::note(
+                ui,
+                format!(
+                    "Slope {} %, that is {}°, across {}.",
+                    crate::i18n::num(sl.percent(), 2),
+                    crate::i18n::num(sl.degrees(), 2),
+                    crate::units::len(across)
+                ),
+            );
+        }
+    }
+    changed
+}

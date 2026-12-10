@@ -1160,6 +1160,7 @@ impl Builder {
                             kind: ElementKind::Slab(Slab {
                                 layer_edges: vec![],
                                 reinforcement: None,
+                                slope: None,
                                 kind: None,
                                 level,
                                 boundary: p.footprint,

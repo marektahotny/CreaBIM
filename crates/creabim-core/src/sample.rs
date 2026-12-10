@@ -74,6 +74,7 @@ pub fn sample_house() -> Model {
             ElementKind::Slab(Slab {
                 layer_edges: vec![],
                 reinforcement: None,
+                slope: None,
                 kind: None,
                 level,
                 boundary: corners.to_vec(),

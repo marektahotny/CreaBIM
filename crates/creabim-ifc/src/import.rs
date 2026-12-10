@@ -1709,6 +1709,7 @@ impl<'a> Importer<'a> {
             kind: ElementKind::Slab(Slab {
                 layer_edges: vec![],
                 reinforcement: None,
+                slope: None,
                 kind: None,
                 level: lid,
                 boundary: p.outline,

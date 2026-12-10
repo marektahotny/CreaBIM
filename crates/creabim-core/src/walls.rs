@@ -450,10 +450,14 @@ pub fn undersides(model: &Model, ids: &[ElementId]) -> Vec<TopFace> {
             }
             Some(ElementKind::Slab(s)) => {
                 let elevation = model.level(s.level).map_or(0.0, |l| l.elevation);
+                // a sloped slab's underside tilts with its top
+                let (g, at) = s
+                    .slope
+                    .map_or((DVec2::ZERO, DVec2::ZERO), |sl| (sl.g, sl.at));
                 out.push(TopFace {
                     outline: s.outline(),
-                    g: DVec2::ZERO,
-                    c: s.top(elevation) - s.thickness,
+                    g,
+                    c: s.top(elevation) - s.vertical_thickness() - g.dot(at),
                 });
             }
             // a ceiling stops at the walls' faces: it holds up the
