@@ -21,16 +21,19 @@
 //! seller prints is taken: a size the sources give only as the bag's
 //! (HL810, HL901, HL903, HL21) is left out, and its body in 3D is then
 //! the pipe's own.
+//! - HL660/2, HL660/2-80, HL660E rainwater debris traps ("Lapač střešních
+//!   splavenin"): HL catalogue 34 (CS), p. 252, sent by George
+//!   2026-12-10 (`kanalizacia/hl-katalog-lapac-splavenin-hl660.pdf`).
 
 use crate::pipe_types::{self, Fitting, PipeType};
 use creabim_core::mep::Pipe;
 
 /// What a drain accessory is: the valve kind it goes on
 /// (`creabim_core::mep::VALVE_KINDS`).
-pub const KINDS: [&str; 3] = ["hlavica", "privzdus", "kondenzat"];
+pub const KINDS: [&str; 4] = ["hlavica", "privzdus", "kondenzat", "lapac"];
 
 /// A drain accessory of a maker's range: a vent head, an air admittance
-/// valve, a condensate trap or funnel.
+/// valve, a condensate trap or funnel, a downpipe's debris trap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrainProduct {
     /// Its code in files ("HL900N", "HL905N-0").
@@ -255,6 +258,60 @@ pub const PRODUCTS: &[DrainProduct] = &[
         ean: "9003076500215",
         about: "kondenzát z klimatizácií a tepelných čerpadiel, poistné ventily ohrievačov; voľný výtok",
         source: "HL technický list HL21 (media.hornbach.at as.157620693); inrusstrade.ru HL21",
+    },
+    DrainProduct {
+        id: "HL660-2",
+        article: "HL660/2",
+        maker: HL,
+        name: "Lapač strešných splavenín DN110/125 s vylamovacím krúžkom",
+        kind: "lapac",
+        fits: &[110.0, 125.0],
+        flow_ls: 6.6,
+        seal_mm: 0.0,
+        size_mm: Some((327.0, 164.0, 276.0)),
+        height_mm: 0.0,
+        material: "PP stabilizovaný proti UV",
+        standard: "STN EN 1451-1, STN EN 12056",
+        weight_kg: 0.8,
+        ean: "9003076011902",
+        about: "nemrznúca a suchá zápachová klapka; zvislý odtok; vylamovací tesniaci krúžok pre dažďový zvod Ø 75, 90, 100 a 110 mm, kôš na splaveniny, čistiace veko",
+        source: "HL katalóg 34 (CS), s. 252: HL660/2, HL660/2-80, HL660E",
+    },
+    DrainProduct {
+        id: "HL660-2-80",
+        article: "HL660/2-80",
+        maker: HL,
+        name: "Lapač strešných splavenín DN110/125 pre zvod Ø 80–110 mm",
+        kind: "lapac",
+        fits: &[110.0, 125.0],
+        flow_ls: 6.6,
+        seal_mm: 0.0,
+        size_mm: Some((327.0, 164.0, 276.0)),
+        height_mm: 0.0,
+        material: "PP stabilizovaný proti UV",
+        standard: "STN EN 1451-1, STN EN 12056",
+        weight_kg: 0.8,
+        ean: "9003076012626",
+        about: "nemrznúca a suchá zápachová klapka; zvislý odtok; krúžok pre dažďový zvod Ø 80, 100, 110 mm, kôš na splaveniny, čistiace veko",
+        source: "HL katalóg 34 (CS), s. 252: HL660/2, HL660/2-80, HL660E",
+    },
+    DrainProduct {
+        id: "HL660E",
+        article: "HL660E",
+        maker: HL,
+        name: "Lapač strešných splavenín DN110/125 s vyrezávacím krúžkom",
+        kind: "lapac",
+        fits: &[110.0, 125.0],
+        flow_ls: 6.6,
+        seal_mm: 0.0,
+        size_mm: Some((327.0, 164.0, 276.0)),
+        height_mm: 0.0,
+        material: "PP stabilizovaný proti UV",
+        standard: "STN EN 1451-1, STN EN 12056",
+        weight_kg: 0.8,
+        ean: "9003076029556",
+        about: "nemrznúca a suchá zápachová klapka; zvislý odtok; vyrezávací tesniaci krúžok pre dažďový zvod Ø 50–120 mm, kôš na splaveniny, čistiace veko; krúžok HL0600.5E pre hranaté zvody 80–100 mm zvlášť",
+        source: "HL katalóg 34 (CS), s. 252: HL660/2, HL660/2-80, HL660E",
     },
 ];
 
@@ -500,6 +557,11 @@ pub fn of_valve(kind: &str, p: &Pipe, product: Option<&str>) -> Option<Product> 
         "kondenzat" => Product {
             mark: format!("SK-DN{n:.0}"),
             label: format!("Sifón na kondenzát D{d:.0}"),
+            code: String::new(),
+        },
+        "lapac" => Product {
+            mark: format!("LS-DN{n:.0}"),
+            label: format!("Lapač strešných splavenín D{d:.0}"),
             code: String::new(),
         },
         "cistiaci" => match t.and_then(|t| item(t, "Cleanout", d, None)) {
@@ -821,6 +883,10 @@ mod tests {
         assert_eq!(chosen("privzdus", 110.0, None).unwrap().id, "HL900N");
         assert_eq!(chosen("privzdus", 40.0, None).unwrap().id, "HL903");
         assert_eq!(chosen("kondenzat", 32.0, None).unwrap().id, "HL136N");
+        // a downpipe's debris trap on its DN110 or KG125 outlet
+        assert_eq!(chosen("lapac", 125.0, None).unwrap().id, "HL660-2");
+        assert_eq!(chosen("lapac", 110.0, Some("HL660E")).unwrap().id, "HL660E");
+        assert!(chosen("lapac", 75.0, None).is_none());
         // the one chosen where it fits; a product of another kind is not
         assert_eq!(chosen("kondenzat", 32.0, Some("HL21")).unwrap().id, "HL21");
         assert_eq!(

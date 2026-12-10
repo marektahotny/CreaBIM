@@ -130,6 +130,17 @@ pub fn symbol(kind: &str, c: DVec2, u: DVec2, h: f64) -> Symbol {
                 [p(h * 0.45, -w * 0.7), p(h * 0.6, -w * 1.2)],
             ]);
         }
+        // a downpipe's debris trap: "Sítový odlučovač, ev. filtr" of
+        // tzb-info's "Grafické značky armatur" (a box, its screen a dotted
+        // diagonal), the trap's basket being one
+        "lapac" => {
+            boxed(&mut out, 1.0);
+            let (a, b) = (p(-h, -w), p(h, w));
+            for i in (0..9).step_by(2) {
+                let (s, e) = (i as f64 / 9.0, (i + 1) as f64 / 9.0);
+                out.segs.push([a + (b - a) * s, a + (b - a) * e]);
+            }
+        }
         "cistiaci" => {
             boxed(&mut out, 1.0);
             out.text = Some("Č");
@@ -837,6 +848,45 @@ fn drain_body(m: &mut TriMesh, model: &Model, v: &Valve, pipe: &Pipe, c: DVec3, 
                     along * dp / 2000.0,
                     DVec3::Z * h / 2000.0,
                 ],
+            );
+        }
+        // a downpipe's debris trap (HL660/2, HL catalogue 34 p. 252):
+        // its outlet socket down into the pipe, the chamber on it 327 ×
+        // 164, 276 high in all; the chamber's depth (136) and the outlet's
+        // axis 79 from the chamber's end measured off the catalogue's
+        // drawing to its dimension lines; always upright
+        (Some((w, dp, h)), _) if v.kind == "lapac" => {
+            let (w, dp, h) = (w / 1000.0, dp / 1000.0, h / 1000.0);
+            let chamber = h * 136.0 / 276.0;
+            let (outlet, inlet) = (0.079, 0.079 + 0.165);
+            let along = DVec3::new(o.x, o.y, 0.0)
+                .try_normalize()
+                .or_else(|| DVec3::new(b.x - a.x, b.y - a.y, 0.0).try_normalize())
+                .unwrap_or(DVec3::X);
+            let side = along.cross(DVec3::Z).normalize();
+            // on the outlet pipe's upper end: its socket there, the
+            // chamber over it; under a downpipe: the downpipe into the
+            // chamber's inlet, the outlet 165 beside it
+            let foot = if o.z < -0.5 {
+                c - DVec3::Z * h + along * (outlet - inlet)
+            } else {
+                c
+            };
+            let top = h - chamber;
+            crate::mep::taper(
+                m,
+                &[
+                    (foot, socket),
+                    (foot + DVec3::Z * top, socket),
+                    (foot + DVec3::Z * (top + 0.001), 0.001),
+                ],
+            );
+            // the chamber runs on past the outlet to the downpipe's inlet
+            let mid = foot + DVec3::Z * (top + chamber / 2.0) + along * (w / 2.0 - outlet);
+            cuboid(
+                m,
+                mid,
+                [along * w / 2.0, side * dp / 2.0, DVec3::Z * chamber / 2.0],
             );
         }
         // a valve's round body on its socket, its dome on top

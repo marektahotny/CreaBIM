@@ -955,6 +955,18 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcWasteTerminal", "WASTETRAP"),
         "STN EN 12056-1, STN EN 1451",
     )),
+    // a rainwater downpipe's debris trap with its basket and water seal
+    // at the foot of a downpipe (HL660/2, George's HL catalogue
+    // 2026-12-10)
+    nocalc(vk(
+        "lapac",
+        "Lapač strešných splavenín",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcWasteTerminal", "GULLYTRAP"),
+        "STN EN 1451-1, STN EN 12056-3",
+    )),
     nocalc(vk(
         "cistiaci",
         "Čistiaci kus",
@@ -1462,7 +1474,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 37);
+        assert_eq!(VALVE_KINDS.len(), 38);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();
