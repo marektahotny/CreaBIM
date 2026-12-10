@@ -1894,6 +1894,7 @@ mod tests {
                 insulation_set: false,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         );
         assert!(notes(doc.model(), id).is_empty());
@@ -1947,6 +1948,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             ));
         }
@@ -2128,6 +2130,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             ));
         }
@@ -2240,6 +2243,7 @@ mod tests {
                 insulation_set: true,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         );
         let mut fan = creabim_core::mep::Valve::new(duct.id, 0.5, "ventilator");

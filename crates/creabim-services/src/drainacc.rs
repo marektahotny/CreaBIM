@@ -973,6 +973,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         };
         let a = of_valve("privzdus", &p, None).unwrap();
         assert_eq!(
@@ -1021,6 +1022,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             )
         };

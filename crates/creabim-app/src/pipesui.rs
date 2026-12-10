@@ -701,6 +701,34 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
             label = "Pipe insulation";
         }
     }
+    // a drain's changes of direction: 45° elbows at most (2×45° for a
+    // square one) by the rule (upright yes, lying no), or as picked here
+    // (George 2026-12-10: "2×45° daj na výber ... aj vo zvislom smere")
+    if p.kind().is_gravity() {
+        let choices = [
+            (
+                None,
+                "by the rule: stack foot, top and offsets 2×45°, lying corners one elbow",
+            ),
+            (Some(true), "2×45° (elbows of 45° at most)"),
+            (Some(false), "one elbow as drawn"),
+        ];
+        let now = choices.iter().find(|c| c.0 == p.turn45).map_or("", |c| c.1);
+        crate::app::helpui::combo(ui, "Changes of direction")
+            .selected_text(crate::i18n::tr(now))
+            .width(width)
+            .show_ui(ui, |ui| {
+                for (v, text) in choices {
+                    let r = ui
+                        .selectable_label(p.turn45 == v, crate::i18n::tr(text))
+                        .on_hover_text(crate::i18n::tr("At both ends of this pipe. Over 45° the water jumps (Sokol, Peráčková 2023); Wavin AS+ manual: a stack's foot of two 45° elbows and a 250 mm calming stretch."));
+                    if r.clicked() && p.turn45 != v {
+                        p.turn45 = v;
+                        label = "Changes of direction";
+                    }
+                }
+            });
+    }
     // heights from the storey's floor or from ±0,000, the choice kept
     // (George 2026-12-09)
     let key = egui::Id::new("pipe.heights.datum");
@@ -787,6 +815,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         }
     }
 
@@ -1115,6 +1144,7 @@ impl PipeDraft {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         };
         if let Some(t) = self.pipe_type() {
             set_size(&mut p, t, self.nominal_mm);

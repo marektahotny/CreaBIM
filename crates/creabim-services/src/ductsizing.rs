@@ -590,6 +590,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         };
         // an L: 2 m, a 90° bend, 1 m to a diffuser of 100 m³/h; a fire
         // damper on the first leg

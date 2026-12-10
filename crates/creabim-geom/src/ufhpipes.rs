@@ -273,6 +273,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
                     insulation_set: true,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 };
                 if pipe.validate().is_err() {
                     continue;
@@ -517,6 +518,7 @@ mod tests {
             insulation_set: true,
             mark: None,
             marks: vec![],
+            turn45: None,
         };
         let laid = element(
             "t/1",

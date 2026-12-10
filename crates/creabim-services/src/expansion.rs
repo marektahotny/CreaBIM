@@ -662,6 +662,7 @@ mod tests {
                 insulation_set: false,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             };
             tx = tx.insert(Element::new("Pipe", ElementKind::Pipe(p)));
         }

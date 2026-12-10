@@ -420,6 +420,7 @@ mod tests {
                 insulation_set: true,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         )
     }

@@ -840,6 +840,7 @@ mod tests {
             insulation_set: true,
             mark: None,
             marks: vec![],
+            turn45: None,
         };
         assert!((duct_area(&p) - 0.08).abs() < 1e-9);
         p.height_mm = None;

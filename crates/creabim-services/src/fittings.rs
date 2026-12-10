@@ -999,8 +999,15 @@ fn drain_parts(list: &[End], o: usize) -> Vec<DrainPart> {
         }),
     };
     // a stack's foot, top or offset: elbows of 45° at most (Sokol,
-    // Peráčková 2023; Wavin AS+ manual 2019)
-    let gentle = list.iter().any(|x| x.dir.z.abs() > 0.7);
+    // Peráčková 2023; Wavin AS+ manual 2019); a pipe set to it (George
+    // 2026-12-10: "2×45° daj na výber") always, one set against it never
+    let gentle = if list.iter().any(|x| x.pipe.turn45 == Some(true)) {
+        true
+    } else if list.iter().any(|x| x.pipe.turn45 == Some(false)) {
+        false
+    } else {
+        list.iter().any(|x| x.dir.z.abs() > 0.7)
+    };
     let elbows = |out: &mut Vec<DrainPart>, arm: usize, d: f64, dev: f64| {
         for (a, f) in elbow_set(t, d, dev, gentle) {
             out.push(DrainPart {
@@ -1357,6 +1364,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             ));
         }
@@ -1653,6 +1661,35 @@ mod tests {
         let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
         assert_eq!(marks, ["45°", "45°"]);
         assert!(n[0].parts.iter().all(|p| p.code == "SF650200W"));
+        // ... unless a pipe there is set against it: one elbow (George
+        // 2026-12-10: "2×45° daj na výber ... aj vo zvislom smere")
+        let set = |m: &mut Model, to: bool| {
+            let ids: Vec<_> = m.iter().map(|e| e.id).collect();
+            let was = m.get(ids[1]).unwrap().clone();
+            let mut e = was.clone();
+            if let ElementKind::Pipe(p) = &mut e.kind {
+                p.turn45 = Some(to);
+            }
+            Transaction::new("turn").replace(was, e).apply(m).unwrap();
+        };
+        let mut m2 = m.clone();
+        set(&mut m2, false);
+        let n = drain_nodes(&m2);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["87°"]);
+        // a lying square corner: one 87° elbow by the rule, two 45° ones
+        // where a pipe is set to it
+        let mut m = model(&[
+            ("K", "KG", 100.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),
+            ("K", "KG", 100.0, [0.0, 0.0, 0.0], [3.0, 0.0, -0.06]),
+        ]);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["87°"]);
+        set(&mut m, true);
+        let n = drain_nodes(&m);
+        let marks: Vec<&str> = n[0].parts.iter().map(|p| p.mark.as_str()).collect();
+        assert_eq!(marks, ["45°", "45°"]);
         // a D110 turning by 60°: no such elbow, a 15° and a 45° one
         let m = model(&[
             ("K", "WSI", 100.0, [0.0, 3.0, 0.06], [0.0, 0.0, 0.0]),

@@ -430,6 +430,12 @@ pub struct Pipe {
     /// placed in each on its own (George 2026-11-30).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<(ElementId, glam::DVec2)>,
+    /// A drain's changes of direction at its ends made of 45° elbows at
+    /// most (two for a square one): none by the rule (a stack's foot, top
+    /// and offsets yes, lying corners not), true always, false never
+    /// (George 2026-12-10: "2×45° daj na výber ... aj vo zvislom smere").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn45: Option<bool>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -1363,6 +1369,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         }
     }
 
