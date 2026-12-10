@@ -11519,6 +11519,14 @@
  "Bottom point": "Spodní bod",
  "Top point": "Horní bod",
  "A riser's bottom and top are always from ±0,000, whichever storey it is in.": "Spodní a horní bod stoupačky jsou vždy od ±0,000, ať je v kterémkoli podlaží.",
+ "Strip footings": "Základové pasy",
+ "Pad footings": "Základové patky",
+ "From above G": "Shora G",
+ "σ (charact.)": "σ (charakt.)",
+ "Walkable / storage strip on the trusses": "Pochozí / úložná část na vaznících",
+ "A floor laid on the bottom chords in the middle of each common and girder truss: its width (0: none), its imposed load and its own weight go onto the trusses": "Podlaha položená na spodní pásy uprostřed každého běžného a nosného vazníku: její šířka (0 = žádná), užitné zatížení a vlastní tíha jdou do vazníků",
+ "own qk": "vlastní qk",
+ "Its floor's own weight (boards)": "Vlastní tíha její podlahy (desky)",
  "Sloped slab": "Šikmá deska",
  "The top tilts: it stays at the top offset along the fixed edge and rises (or falls, for a negative slope) square to it. The thickness is square to the slope; the sides stay plumb. Plans, sections, 3D, the take-off and walls attached to it follow.": "Horní povrch je šikmý: podél pevné hrany zůstává ve výšce odsazení horní plochy a kolmo na ni stoupá (při záporném sklonu klesá). Tloušťka je kolmá na sklon, boky desky jsou svislé. Půdorysy, řezy, 3D, výkaz výměr i stěny připojené k desce se přizpůsobí.",
  "Slab slope": "Sklon",
@@ -11532,5 +11540,12 @@
  "New slabs' slope in per cent (šikmá doska), square to the first edge drawn, whose top stays at the top offset: positive rises from it into the slab, negative falls; 0 draws a level slab. Each slab's slope and fixed edge can be changed in its Properties.": "Sklon nových desek v % (šikmá deska), kolmo na první nakreslenou hranu, která zůstává ve výšce odsazení horní plochy: kladný stoupá od ní do desky, záporný klesá; 0 kreslí vodorovnou desku. Sklon a pevnou hranu každé desky změníte v jejích Vlastnostech.",
  "Base follows the sloped slab": "Spodek podle šikmé desky",
  "On: the wall's base follows the top of the sloped slab under it. Off: the base stays level at its base offset.": "Zapnuto: spodek stěny sleduje horní povrch šikmé desky pod ní. Vypnuto: spodek zůstává vodorovně ve výšce odsazení spodku.",
- "Wall base on sloped slab": "Spodek podle šikmé desky"
+ "Wall base on sloped slab": "Spodek podle šikmé desky",
+ "Exposure class of columns outside the walls": "Stupeň vlivu prostředí sloupů mimo stěny",
+ "Relative humidity round RC columns (in walls / outside)": "Relativní vlhkost kolem ŽB sloupů (ve stěnách / venku)",
+ "Concrete's age when loaded t0 / cement class": "Stáří betonu při zatížení t0 / třída cementu",
+ "For the creep of RC columns (STN EN 1992-1-1, annex B)": "Pro dotvarování ŽB sloupů (STN EN 1992-1-1, příloha B)",
+ "Column feet fixed in their pads": "Paty sloupů vetknuté do patek",
+ "Off: a column's foot is a hinge (on the safe side for the frame); a free-standing column with no wall to lean on needs it fixed": "Vypnuto: pata sloupu je kloub (na straně bezpečnosti pro rám); volně stojící sloup bez opory ve stěně potřebuje vetknutou patu",
+ "Stirrups of RC lintels, beams and columns": "Třmínky ŽB překladů, průvlaků a sloupů"
 }

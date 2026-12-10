@@ -1,8 +1,9 @@
 //! The structural engineer's drawings (Statika, George 2026-11-23): what
 //! carries the building and the positions its lintels and ring beams are
-//! listed by, as the office's "výkres tvaru" marks them: P1, P2… for the
-//! lintels over the openings (one position for openings with the same
-//! lintels), V1, V2… for the ring beams by their section.
+//! listed by, as the office's "výkres tvaru" marks them: K1, K2… for the
+//! system lintels and P1, P2… for the reinforced concrete ones over the
+//! openings (one position for openings with the same lintels), V1, V2…
+//! for the ring beams by their section.
 
 use crate::masonry::{self, RING_BEAM};
 use crate::{Element, ElementId, ElementKind, Model};
@@ -10,7 +11,7 @@ use crate::{Element, ElementId, ElementKind, Model};
 /// One lintel position: the openings it lies over, alike.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LintelPosition {
-    /// `P1`.
+    /// `K1` (a system lintel) or `P1` (reinforced concrete).
     pub mark: String,
     /// What lies over each opening: `3× NP 1800/100`.
     pub label: String,
@@ -115,13 +116,31 @@ pub fn lintel_positions(model: &Model) -> Vec<LintelPosition> {
             .then_with(|| mm(a.1.length).cmp(&mm(b.1.length)))
             .then_with(|| a.1.label.cmp(&b.1.label))
     });
+    // the system lintels (ceramic, aerated concrete…) K1, K2…, the
+    // reinforced concrete ones P1, P2… (George 2026-12-10: "systémové
+    // preklady označuj písmenami K, železobetónové písmenami P")
+    let (mut k, mut r) = (0, 0);
     out.into_iter()
-        .enumerate()
-        .map(|(i, (_, mut p))| {
-            p.mark = format!("P{}", i + 1);
+        .map(|(_, mut p)| {
+            if is_cast(model, &p) {
+                r += 1;
+                p.mark = format!("P{r}");
+            } else {
+                k += 1;
+                p.mark = format!("K{k}");
+            }
             p
         })
         .collect()
+}
+
+/// Is position `p` a reinforced concrete lintel cast in place (its
+/// pieces' lintel has a [`masonry::CastLintel`])?
+pub fn is_cast(model: &Model, p: &LintelPosition) -> bool {
+    p.groups.iter().flatten().any(|id| {
+        matches!(model.get(*id).map(|e| &e.kind),
+            Some(ElementKind::Beam(b)) if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()))
+    })
 }
 
 /// The ring beam positions: one for each section, widest and deepest

@@ -397,6 +397,20 @@ fn main() -> ExitCode {
         // the roof trusses laid out on each roof (and saved), and their
         // reactions as the statics finds them
         ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        // the take-down's lintels, beams, columns and footings, with the
+        // norms' table files given (George 2026-12-10)
+        ["statics", input, rest @ ..] => load(input).map(|m| {
+            let mut app = vec![];
+            for p in rest.iter() {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
+            }
+            print_statics(&m)
+        }),
         // each ceiling's and roof's build-up: R and U, with the timber
         // set into its insulation (STN EN ISO 6946, 6.7.2)
         ["thermal", input] => load(input).map(|m| print_thermal(&m)),
@@ -906,6 +920,113 @@ fn print_thermal(m: &Model) {
                 b.error * 100.0
             );
         }
+    }
+}
+
+fn print_statics(m: &Model) {
+    use creabim_services::statics;
+    let s = creabim_geom::statics::settings(m);
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for (title, rows) in [
+        ("Preklady", &td.lintels),
+        ("Prievlaky", &td.beams),
+        ("Základové pásy", &td.footings),
+    ] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | L {:.2} | g {:.2} q {} s {} kN/m | b {:.2} | {}",
+                r.name,
+                r.storey,
+                r.length,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                r.width,
+                r.notes.join("; ")
+            );
+        }
+    }
+    for (title, rows) in [("Stĺpy", &td.columns), ("Základové pätky", &td.pads)] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | {} | zhora G {:.2} | vl. {:.2} | G {:.2} Q {} S {} kN | σ {} | {}",
+                r.name,
+                r.storey,
+                r.size,
+                r.top.g,
+                r.own,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                o(r.sigma()),
+                r.notes.join("; ")
+            );
+        }
+    }
+    let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
+    if !cc.missing.is_empty() {
+        println!("== ŽB stĺpy: chýba {}", cc.missing.join(", "));
+    }
+    println!("== Rám ŽB prievlakov");
+    for b in &cc.beams {
+        println!(
+            "{} | L {:.2} | konce: {} / {}",
+            b.name, b.length, b.ends[0], b.ends[1]
+        );
+        for (model, mp, mn, v) in &b.cases {
+            println!("   {model}: M+ {mp:.2} kNm, M− {mn:.2} kNm, V {v:.2} kN");
+        }
+        match &b.check {
+            Some(Ok(c)) => {
+                println!(
+                    "   výstuž: {} | využitie {:.2}",
+                    c.reinforcement(),
+                    c.utilisation()
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+            Some(Err(e)) => println!("   chyba: {e}"),
+            None => {}
+        }
+    }
+    println!("== ŽB stĺpy");
+    for (_, c) in &cc.columns {
+        match c {
+            Err(e) => println!("  chyba: {e}"),
+            Ok(c) => {
+                println!(
+                    "{} | {} | l {:.2} l0 {:.2} | {} | využitie {:.2} | {}",
+                    c.name,
+                    c.shape.label(),
+                    c.l,
+                    c.l0,
+                    c.reinforcement(),
+                    c.utilisation(),
+                    if c.braced { "stužený" } else { "nestužený" }
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+        }
+    }
+    for n in &cc.notes {
+        println!("· {n}");
+    }
+    for w in &td.warnings {
+        println!("! {w}");
     }
 }
 
