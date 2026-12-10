@@ -3307,8 +3307,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         };
         i(a).cmp(&i(b))
     });
-    out.lintels
-        .sort_by(|a, b| natural(&a.name).cmp(&natural(&b.name)));
+    out.lintels.sort_by_key(|a| natural(&a.name));
     // the trusses' beams by the names the take-down gave them
     for t in out.trusses.iter_mut() {
         for i in 0..t.reactions.len() {
@@ -3458,8 +3457,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             notes,
         });
     }
-    out.columns
-        .sort_by(|a, b| natural(&a.name).cmp(&natural(&b.name)));
+    out.columns.sort_by_key(|a| natural(&a.name));
     // the pads: what the columns bring and their own weight, spread over
     // their underside
     for (n, (pid, _, _, f)) in pads.iter().enumerate() {
@@ -4367,8 +4365,10 @@ mod tests {
             }),
         );
         let l = lv.id;
-        let mut concrete = Material::default();
-        concrete.density = Some(2500.0);
+        let concrete = Material {
+            density: Some(2500.0),
+            ..Default::default()
+        };
         let mat = Element::new("Betón", ElementKind::Material(concrete));
         let mat_id = mat.id;
         let mut w1 = Wall::new(l, DVec2::new(0.0, 0.0), DVec2::new(3.0, 0.0), 0.3, 3.0);
