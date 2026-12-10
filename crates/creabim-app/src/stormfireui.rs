@@ -1458,10 +1458,18 @@ fn drain_body(
                     *select = Some(p.id);
                 }
                 ui.label(&p.size);
-                if p.over {
-                    ui.colored_label(ui.visuals().error_fg_color, &p.proposed);
+                let proposed = if p.offset_wider {
+                    format!("{} *", p.proposed)
                 } else {
-                    ui.label(&p.proposed);
+                    p.proposed.clone()
+                };
+                let shown = if p.over {
+                    ui.colored_label(ui.visuals().error_fg_color, proposed)
+                } else {
+                    ui.label(proposed)
+                };
+                if p.offset_wider {
+                    shown.on_hover_text(t("Under a bend of the stack more than 45° from the upright: one DN wider, from just above its highest bend (STN 73 6760, Peráčková 2018)."));
                 }
                 ui.label(num(p.sum_du, 1));
                 ui.label(num(p.flow_ls, 2));
@@ -1670,6 +1678,9 @@ fn drain_body(
     }
     ui.add_space(6.0);
     ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
+    if r.pipes.iter().any(|p| p.offset_wider) {
+        ui.weak(t("* A stack bent more than 45° from the upright (at most 88.5°): from just above its highest bend down one DN wider than its flow asks, its lying part at 2 % at least; above a bend with more than 30 m of stack its bypass also at 2 % (STN 73 6760, after Peráčková, TZB-info 2018)."));
+    }
     ui.weak("STN EN 12056-2 · STN 73 6760");
 }
 

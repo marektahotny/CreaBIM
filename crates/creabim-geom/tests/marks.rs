@@ -910,6 +910,7 @@ fn a_typed_dimension_to_a_pipe_moves_the_pipe() {
                 insulation_set: false,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         )
     };

@@ -858,6 +858,25 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                         line(&mut items, c + w[0], c + w[1], Pen::Projection);
                     }
                 }
+                // a downpipe's debris trap: the screen's box with its
+                // dotted diagonal (tzb-info "Sítový odlučovač")
+                "lapac" => {
+                    let (a, b) = (p(-1.4, -0.9), p(1.4, 0.9));
+                    items.push(PlanItem::Polygon {
+                        id: e.id,
+                        pen: Pen::Projection,
+                        points: vec![c + a, c + p(b.x, a.y), c + b, c + p(a.x, b.y)],
+                    });
+                    for i in (0..7).step_by(2) {
+                        let (s, t) = (i as f64 / 7.0, (i + 1) as f64 / 7.0);
+                        line(
+                            &mut items,
+                            c + a + (b - a) * s,
+                            c + a + (b - a) * t,
+                            Pen::Projection,
+                        );
+                    }
+                }
                 // the vent head: the diamond with its rim across (ZTI.005)
                 "hlavica" => {
                     items.push(PlanItem::Polygon {
@@ -1031,6 +1050,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             )
         };

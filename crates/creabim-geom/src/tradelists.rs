@@ -833,6 +833,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             ));
         }

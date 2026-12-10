@@ -140,6 +140,7 @@ fn a_radiator_reads_its_kind_size_and_valves() {
                 insulation_set: false,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         )
     };

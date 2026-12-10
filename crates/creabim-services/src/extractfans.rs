@@ -2331,6 +2331,7 @@ pub fn propose(
                 insulation_set: true,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             };
             let el = Element::new(
                 format!("{tag} – potrubie Ø{:.0}", fan.dn),
@@ -2536,6 +2537,7 @@ pub fn propose_central(
             insulation_set: true,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         };
         let el = Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p));
         let id = el.id;
@@ -2669,6 +2671,7 @@ fn design_duct(
         insulation_set: true,
         mark: None,
         marks: Vec::new(),
+        turn45: None,
     };
     creabim_core::Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p))
 }
@@ -2985,6 +2988,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         }
     }
 

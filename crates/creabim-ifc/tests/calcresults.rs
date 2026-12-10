@@ -31,6 +31,7 @@ fn fire_main(doc: &mut Document) {
                 insulation_set: false,
                 mark: None,
                 marks: Vec::new(),
+                turn45: None,
             }),
         )
     };

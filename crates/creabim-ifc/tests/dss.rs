@@ -26,6 +26,7 @@ fn elements_systems_and_the_building_are_classified() {
             insulation_set: true,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         }),
     );
     doc.commit(Transaction::new("pipe").insert(pipe)).unwrap();

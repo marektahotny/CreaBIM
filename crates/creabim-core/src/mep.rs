@@ -430,6 +430,12 @@ pub struct Pipe {
     /// placed in each on its own (George 2026-11-30).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<(ElementId, glam::DVec2)>,
+    /// A drain's changes of direction at its ends made of 45° elbows at
+    /// most (two for a square one): none by the rule (a stack's foot, top
+    /// and offsets yes, lying corners not), true always, false never
+    /// (George 2026-12-10: "2×45° daj na výber ... aj vo zvislom smere").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn45: Option<bool>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -955,6 +961,18 @@ pub const VALVE_KINDS: &[ValveKind] = &[
         ("IfcWasteTerminal", "WASTETRAP"),
         "STN EN 12056-1, STN EN 1451",
     )),
+    // a rainwater downpipe's debris trap with its basket and water seal
+    // at the foot of a downpipe (HL660/2, George's HL catalogue
+    // 2026-12-10)
+    nocalc(vk(
+        "lapac",
+        "Lapač strešných splavenín",
+        None,
+        None,
+        &[M::Drain],
+        ("IfcWasteTerminal", "GULLYTRAP"),
+        "STN EN 1451-1, STN EN 12056-3",
+    )),
     nocalc(vk(
         "cistiaci",
         "Čistiaci kus",
@@ -1351,6 +1369,7 @@ mod tests {
             insulation_set: false,
             mark: None,
             marks: Vec::new(),
+            turn45: None,
         }
     }
 
@@ -1462,7 +1481,7 @@ mod tests {
 
     #[test]
     fn valves_are_pilon_designers_and_ours_and_sit_on_their_pipe() {
-        assert_eq!(VALVE_KINDS.len(), 37);
+        assert_eq!(VALVE_KINDS.len(), 38);
         let mut codes: Vec<_> = VALVE_KINDS.iter().map(|k| k.code).collect();
         codes.sort();
         codes.dedup();

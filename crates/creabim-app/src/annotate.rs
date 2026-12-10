@@ -2898,6 +2898,7 @@ mod tests {
                 insulation_set: false,
                 mark: None,
                 marks: vec![],
+                turn45: None,
             }),
         );
         let pid = pipe.id;

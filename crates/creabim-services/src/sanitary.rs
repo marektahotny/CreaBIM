@@ -232,6 +232,15 @@ impl Default for DrainSettings {
     }
 }
 
+/// A stack's offset more than this from the upright is a bend that
+/// widens it (STN 73 6760, after Peráčková, TZB-info 2018), degrees.
+pub const OFFSET_MAX_DEG: f64 = 45.0;
+/// The least fall of a bent stack's lying part (the same).
+pub const OFFSET_SLOPE: f64 = 0.02;
+/// The stacks' DN by STN EN 12056-2 table 11 (Peráčková 2018 tab. 2),
+/// the next of which a bent stack takes.
+const STACK_DN: [f64; 6] = [70.0, 90.0, 100.0, 125.0, 150.0, 200.0];
+
 /// A pipe's DN from its inner diameter (STN EN 12056-2, table 2 after
 /// PilonDesigner's).
 pub fn dn_of_inner(inner_mm: f64) -> f64 {
@@ -310,6 +319,9 @@ pub struct PipeResult {
     /// dB(A), with the sound-insulating clip and with the double one
     /// (Wavin's tests at 2 and 4 l/s, P-BA 62 to 64/2019, 9/2020).
     pub noise_db: Option<(f64, f64)>,
+    /// In a stack under a bend more than 45° from the upright: one DN
+    /// wider than its flow asks (STN 73 6760, Peráčková 2018).
+    pub offset_wider: bool,
 }
 
 /// The installation noise of a Wavin stack at a flow, dB(A): with the
@@ -470,6 +482,129 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             })
             .or_else(|| {
                 over[i] = !sizes.is_empty();
+                sizes.last().copied()
+            });
+    }
+    // a stack bent more than 45° from the upright (at most 88,5°): from
+    // just above its highest bend down, the DN next above the one its
+    // flow asks for, and its lying part at 2 % at least (Peráčková,
+    // Dimenzovanie splaškových odpadových potrubí, TZB-info 2018, after
+    // STN 73 6760)
+    let down = |i: usize| -> Option<usize> {
+        let mut u = net.nodes[i].parent;
+        while let Some(x) = u {
+            if net.nodes[x].kind == NodeKind::Pipe {
+                return Some(x);
+            }
+            u = net.nodes[x].parent;
+        }
+        None
+    };
+    let from_upright = |i: usize| -> f64 {
+        let (a, b) = (net.nodes[i].p1, net.nodes[i].p2);
+        let run = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        run.atan2((b[2] - a[2]).abs()).to_degrees()
+    };
+    // how high the upright pipes run up from one, m: a fixture's short
+    // drop is no stack (1,5 m, as the automatic valves take a stack)
+    fn upright_above(net: &crate::network::Network, i: usize) -> f64 {
+        let node = &net.nodes[i];
+        let own = (node.p2[2] - node.p1[2]).abs();
+        let mut best = 0.0f64;
+        let mut todo: Vec<usize> = node.children.clone();
+        while let Some(c) = todo.pop() {
+            let x = &net.nodes[c];
+            if x.kind != NodeKind::Pipe {
+                todo.extend(x.children.iter().copied());
+            } else if x.is_vertical() {
+                best = best.max(upright_above(net, c));
+            }
+        }
+        own + best
+    }
+    let mut bent = vec![false; n];
+    for v in 0..n {
+        if !net.nodes[v].is_vertical() || upright_above(net, v) < 1.5 {
+            continue;
+        }
+        // down the lying or leaning pipes under it to the next upright one
+        let mut lying = vec![];
+        let mut u = down(v);
+        while let Some(x) = u.filter(|&x| !net.nodes[x].is_vertical()) {
+            lying.push(x);
+            u = down(x);
+        }
+        let Some(w) = u else {
+            continue;
+        };
+        // a bend the waste runs through (a dry vent's is none)
+        if lying.is_empty()
+            || !lying
+                .iter()
+                .any(|&x| from_upright(x) > OFFSET_MAX_DEG + 0.5 && count[x] > 0)
+        {
+            continue;
+        }
+        // the offset and the stack under it to its foot, bends below
+        // included (only the highest bend widens it)
+        for &x in &lying {
+            bent[x] = true;
+            if slope[x] + 1e-6 < OFFSET_SLOPE {
+                too_flat[x] = true;
+            }
+        }
+        let mut x = Some(w);
+        while let Some(y) = x {
+            if !net.nodes[y].is_vertical() {
+                // a lying pipe stays in the stack only if it drops to
+                // another upright one
+                let mut z = Some(y);
+                while let Some(t) = z.filter(|&t| !net.nodes[t].is_vertical()) {
+                    z = down(t);
+                }
+                if z.is_none() {
+                    break;
+                }
+            }
+            bent[y] = true;
+            x = down(y);
+        }
+    }
+    for i in 0..n {
+        if !bent[i] {
+            continue;
+        }
+        let node = &net.nodes[i];
+        let rule = max_dn[i].max(if wc[i] { s.min_dn_wc } else { 0.0 });
+        let cap_dn = STACK_DN
+            .into_iter()
+            .find(|&d| stack_capacity(d, swept) >= q[i])
+            .unwrap_or(200.0);
+        let base = rule.max(cap_dn);
+        let wider = STACK_DN
+            .into_iter()
+            .find(|&d| d > base + 1e-6)
+            .unwrap_or(base);
+        if wider <= need[i] {
+            continue;
+        }
+        need[i] = wider;
+        let mut sizes: Vec<PipeSize> = node
+            .sizes
+            .iter()
+            .copied()
+            .filter(|z| z.inner_mm > 0.0)
+            .collect();
+        sizes.sort_by(|a, b| a.inner_mm.total_cmp(&b.inner_mm));
+        pick[i] = sizes
+            .iter()
+            .copied()
+            .find(|z| {
+                dn_of_inner(z.inner_mm) + 1e-6 >= wider
+                    && pick[i].is_none_or(|p| z.inner_mm + 1e-6 >= p.inner_mm)
+            })
+            .or_else(|| {
+                over[i] = true;
                 sizes.last().copied()
             });
     }
@@ -636,6 +771,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
                 .then(|| negative(big, &mut chain))
                 .flatten(),
             noise_db: stack.then(|| stack_noise(&node.material, q[big])).flatten(),
+            offset_wider: parts.iter().any(|&p| bent[p]),
         });
     }
     out.stacks = out.pipes.iter().filter(|p| p.stack).count();
@@ -766,6 +902,7 @@ mod tests {
                     insulation_set: false,
                     mark: None,
                     marks: Vec::new(),
+                    turn45: None,
                 }),
             )
         };
@@ -815,5 +952,98 @@ mod tests {
         assert!(sp.air > 0.0 && sp.air < 5.0, "{}", sp.air);
         assert_eq!(sp.against_traps(), dp);
         assert!(st.fitting_warn.is_some(), "a WC on a square 88,5°");
+    }
+
+    /// A WC on the sample house draining into a stack that is offset
+    /// half way down by a lying pipe (or one leaning `lean` from the
+    /// upright), then to a collector: the upper stack's, the offset's and
+    /// the lower stack's results.
+    fn offset_stack(lean: Option<f64>) -> (PipeResult, PipeResult, PipeResult) {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let o = creabim_core::catalogue::starter("starter/wc").unwrap();
+        let (tx, id) =
+            creabim_core::objects::place(doc.model(), &o, level, DVec2::new(3.0, 3.0), 0.0);
+        doc.commit(tx).unwrap();
+        let e = doc.model().get(id).unwrap();
+        let w = creabim_core::fixture::connectors(doc.model(), e)
+            .into_iter()
+            .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+            .unwrap()
+            .at;
+        let ty = crate::pipe_types::by_id("PPHT").unwrap();
+        let z = ty
+            .sizes
+            .iter()
+            .find(|z| z.outer_mm > 109.0)
+            .unwrap()
+            .clone();
+        let pipe = |a: DVec3, b: DVec3| {
+            Element::new(
+                "pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: ty.id.clone(),
+                    nominal_mm: z.nominal_mm,
+                    outer_mm: z.outer_mm,
+                    inner_mm: z.inner_mm,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        let top = DVec3::new(w.x, w.y + 0.3, w.z - 0.01);
+        let bend = top - DVec3::Z * 2.0;
+        // the offset: 1 m along at 2 %, or leaning
+        let off = match lean {
+            None => bend + DVec3::new(1.0, 0.0, -0.02),
+            Some(deg) => bend + DVec3::new(1.0, 0.0, -1.0 / deg.to_radians().tan()),
+        };
+        let foot = off - DVec3::Z * 2.0;
+        let out = foot + DVec3::new(3.0, 0.0, -0.06);
+        let upper = pipe(top, bend);
+        let offset = pipe(bend, off);
+        let lower = pipe(off, foot);
+        let ids = (upper.id, offset.id, lower.id);
+        let tx = Transaction::new("waste")
+            .insert(pipe(w, top))
+            .insert(upper)
+            .insert(offset)
+            .insert(lower)
+            .insert(pipe(foot, out));
+        doc.commit(tx).unwrap();
+        let r = run(
+            doc.model(),
+            "K",
+            &Settings::default(),
+            &DrainSettings::default(),
+        )
+        .unwrap();
+        let of = |id| r.pipes.iter().find(|p| p.id == id).unwrap().clone();
+        (of(ids.0), of(ids.1), of(ids.2))
+    }
+
+    #[test]
+    fn a_stack_bent_over_45_degrees_widens_under_the_bend() {
+        // a lying offset: the WC's DN 100, one wider under it (STN 73 6760)
+        let (up, off, low) = offset_stack(None);
+        assert_eq!(up.required_dn, 100.0, "{up:?}");
+        assert!(!up.offset_wider);
+        assert!(off.offset_wider && low.offset_wider, "{off:?} {low:?}");
+        assert_eq!(off.required_dn, 125.0, "{off:?}");
+        assert_eq!(low.required_dn, 125.0, "{low:?}");
+        assert!(low.proposed_mm >= 125.0, "{low:?}");
+        assert!(!off.too_flat, "2 % is enough: {off:?}");
+        // leaning 45° from the upright: no bend, no widening
+        let (_, off, low) = offset_stack(Some(45.0));
+        assert!(!off.offset_wider && !low.offset_wider, "{off:?} {low:?}");
+        assert_eq!(low.required_dn, 100.0, "{low:?}");
     }
 }
