@@ -650,6 +650,32 @@ pub fn clip_line(pts: &[DVec2], clip: Option<[DVec2; 2]>) -> Vec<Vec<DVec2>> {
     out
 }
 
+/// A DXF given no units read once, and the units it really has when it
+/// is a survey in S-JTSK (metres, or millimetres), whatever its header
+/// says or leaves out: a survey with no units was taken for
+/// millimetres and came in a thousand times too small.
+pub fn read_dxf_units(path: &str) -> (Option<f64>, Shown) {
+    let d = match dxf_import(path, None) {
+        Ok(d) => d,
+        Err(e) => return (None, Shown::Missing(e)),
+    };
+    let unit = d
+        .bounds
+        .and_then(|[a, b]| creabim_core::mapgroup::jtsk_unit([a / d.unit, b / d.unit]));
+    if let Some(u) = unit.filter(|u| (u - d.unit).abs() > 1e-12) {
+        let source = RefSource::Dxf {
+            path: path.to_string(),
+            unit: Some(u),
+        };
+        return (Some(u), read(&Model::default(), &source));
+    }
+    DXF_CAPPED.store(
+        d.faces.len() >= 400_000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    (unit, Shown::Lines(Arc::new(dxf_linework(&d, &[], None))))
+}
+
 /// Read a source.
 pub fn read(model: &Model, source: &RefSource) -> Shown {
     match source {
