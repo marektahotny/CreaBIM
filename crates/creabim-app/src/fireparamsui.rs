@@ -217,7 +217,18 @@ impl CreaBimApp {
         let mut keep = false;
         let mut app_only = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
-        super::shell::window(crate::i18n::tr("Fire calculation parameters"))
+        // named after the table shown: the statics' norm values opened
+        // from Statika read as statics, not as the fire calculation's
+        let heading = if d
+            .tables
+            .get(d.shown)
+            .is_some_and(|t| t.id.starts_with("stat_"))
+        {
+            "Norm values of the statics"
+        } else {
+            "Fire calculation parameters"
+        };
+        super::shell::window(crate::i18n::tr(heading))
             .id(egui::Id::new("fire.params"))
             .open(&mut open)
             .default_pos(area.center() - Vec2::new(380.0, 280.0))
