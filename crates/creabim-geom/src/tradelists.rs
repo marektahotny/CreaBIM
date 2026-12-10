@@ -454,6 +454,35 @@ fn device_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
             ],
         ));
     }
+    // the fixtures' traps, as the legend names them (George 2026-12-10:
+    // "vsetky spotrebice ... cez co sa napajaju na kanalizaciu ... dopln
+    // co chyba")
+    if part != Part::Trade(creabim_core::viewmodes::Trade::Plumbing) {
+        return;
+    }
+    let traps = tr("Traps");
+    let mut items: Vec<(String, usize, ElementId)> = vec![];
+    for e in model.iter() {
+        if !matches!(e.kind, ElementKind::Object(_))
+            || !creabim_core::viewmodes::Trade::Plumbing.owns(model, e)
+        {
+            continue;
+        }
+        let Some(trap) = creabim_services::fixturespec::trap_item(model, e) else {
+            continue;
+        };
+        match items.iter_mut().find(|x| x.0 == trap) {
+            Some(x) => x.1 += 1,
+            None => items.push((trap, 1, e.id)),
+        }
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, n, id) in items {
+        rows.push(row(
+            id,
+            [traps.clone(), name, String::new(), n.to_string(), tr("pcs")],
+        ));
+    }
 }
 
 /// The heating's bill beyond its pipes and valves (George 2026-11-27):

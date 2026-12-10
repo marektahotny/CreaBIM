@@ -591,6 +591,18 @@ pub fn of_valve(kind: &str, p: &Pipe, product: Option<&str>) -> Option<Product> 
             } else {
                 format!(", {}", x.standard)
             };
+            // a product not of the pipe's size (a drip funnel HL21 DN32
+            // over a D50): its own DN as its maker writes it
+            let n = if x.fits.iter().any(|f| (f - d).abs() < 0.6) {
+                n
+            } else {
+                x.fits
+                    .iter()
+                    .copied()
+                    .filter(|f| *f <= d + 0.6)
+                    .fold(0.0, f64::max)
+                    .max(x.fits.first().copied().unwrap_or(n).min(n))
+            };
             return Some(Product {
                 mark: format!("{}-DN{n:.0}", x.article),
                 label: format!("{} {}{flow}{std}", x.maker, x.name),
