@@ -137,7 +137,7 @@ pub(super) fn write(
         format!(
             "{},{},$,{},{},{},$",
             string("Česká agentúra pre štandardizáciu (comBIMe)"),
-            string("2026-10-09"),
+            string(dss::edition()),
             string("DSS"),
             string("Dátový štandard stavieb, triedy preložené do slovenčiny"),
             string("https://dss.koncepcebim.gov.cz"),

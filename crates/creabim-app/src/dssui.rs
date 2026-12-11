@@ -268,6 +268,17 @@ impl CreaBimApp {
                     ))
                     .weak(),
                 );
+                // where the standard comes from (George 2026-12-11)
+                let folder = dss::dir()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|| "DSS pri programe".into());
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}. Novší štandard: stiahnite dss.json z dss.ardit.cz do priečinka {folder} a spustite program znova.",
+                        dss::source()
+                    ))
+                    .weak(),
+                );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(format!("Zaradených prvkov: {}", check.classified));

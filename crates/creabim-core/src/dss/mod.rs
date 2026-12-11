@@ -3,8 +3,12 @@
 //! comBIMe): which data template (class) each element belongs to and
 //! which properties that class asks for in each phase of the project.
 //!
-//! The classes and properties CreaBIM's elements fall into are kept in
-//! `triedy.tsv` and `vlastnosti.tsv`, translated to Slovak. Each element
+//! The standard is read as the DSS viewer gives it (`dss.json`, George
+//! 2026-12-11: https://dss.ardit.cz/dss.json); the classes CreaBIM's
+//! elements fall into and the Slovak names of the properties are in
+//! `preklad.json`. Both are built in and may be newer in the folder `DSS`
+//! beside the program ([`set_dir`]): a new standard is a new file there,
+//! not a new program. Each element
 //! gets its class from what it is (a load-bearing wall, a WC pan, a cold
 //! water pipe...); the designer can pick another one. Values the model
 //! knows (lengths, areas, DN, the system, calculation results) are filled
@@ -204,6 +208,17 @@ impl Class {
         out.into_iter().filter_map(prop).collect()
     }
 
+    /// The indexes of every property it knows, each once.
+    fn all_prop_indexes(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self.props.clone();
+        for i in self.permit.iter().chain(&self.build).chain(&self.operate) {
+            if !out.contains(i) {
+                out.push(*i);
+            }
+        }
+        out
+    }
+
     /// "ULM001 stena nosná".
     pub fn title(&self) -> String {
         format!("{} {}", self.code, self.name)
@@ -212,69 +227,318 @@ impl Class {
 
 struct Tables {
     props: Vec<Prop>,
+    /// Each property's place in `props`, by its name.
+    by_name: std::collections::HashMap<&'static str, usize>,
     classes: Vec<Class>,
+    /// Earlier names of properties, each with the name it has now: a
+    /// value typed in under the earlier name is read under the new one.
+    aliases: Vec<(&'static str, &'static str)>,
+    /// Earlier codes of classes, each with its code now.
+    class_aliases: Vec<(&'static str, &'static str)>,
+    /// Where the standard and the translation were read from, in words.
+    source: String,
+    /// The day the standard in use was taken from comBIMe.
+    edition: String,
 }
 
-fn list(s: &str) -> Vec<usize> {
-    s.split(',').filter_map(|t| t.trim().parse().ok()).collect()
+/// The standard as the DSS viewer gives it (`dss.json`, George
+/// 2026-12-11: https://dss.ardit.cz/dss.json), read as it is.
+#[derive(Deserialize)]
+struct Standard {
+    #[serde(default)]
+    stazeno: String,
+    vlastnosti: Vec<StdProp>,
+    skupiny: Vec<StdGroup>,
+}
+
+#[derive(Deserialize)]
+struct StdProp {
+    n: String,
+    #[serde(default)]
+    t: String,
+    #[serde(default)]
+    j: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct StdGroup {
+    klic: String,
+    #[serde(default)]
+    sablony: Vec<StdTemplate>,
+}
+
+#[derive(Deserialize)]
+struct StdTemplate {
+    k: String,
+    #[serde(default)]
+    i: String,
+    #[serde(default)]
+    v: Vec<usize>,
+    #[serde(default)]
+    ip: Vec<usize>,
+    #[serde(default)]
+    iv: Vec<usize>,
+    #[serde(default)]
+    fm: Vec<usize>,
+    /// A template of SFDI (the road builders' dictionary), whose codes
+    /// may be the same as those of the standard's.
+    #[serde(default)]
+    sf: Option<serde_json::Value>,
+}
+
+/// CreaBIM's part (`preklad.json`): the classes it uses and the Slovak
+/// names of the standard's properties.
+#[derive(Deserialize)]
+struct Local {
+    #[serde(default)]
+    verzia: String,
+    /// The group's key in the standard by the letter of `triedy`.
+    skupiny: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    jednotky: std::collections::HashMap<String, String>,
+    triedy: Vec<LocalClass>,
+    /// Czech name → Slovak name.
+    #[serde(default)]
+    vlastnosti: std::collections::HashMap<String, String>,
+    /// Earlier Slovak name → the name now.
+    #[serde(default)]
+    aliasy: std::collections::BTreeMap<String, String>,
+    /// Earlier code of a class → its code now (a class picked by hand in
+    /// a project of an earlier standard).
+    #[serde(default)]
+    aliasy_tried: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct LocalClass {
+    kod: String,
+    skupina: String,
+    nazov: String,
+    /// The IFC entity where the standard's own is not one (it names only
+    /// the predefined type of a distribution system).
+    #[serde(default)]
+    ifc: Option<String>,
+}
+
+/// The standard and the translation built into the program.
+const BUILT_IN_STANDARD: &str = include_str!("dss.json");
+const BUILT_IN_LOCAL: &str = include_str!("preklad.json");
+
+/// The files of the folder `DSS` beside the program.
+pub const STANDARD_FILE: &str = "dss.json";
+pub const LOCAL_FILE: &str = "preklad.json";
+
+static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+
+/// The folder the standard is read from as well as the program's own
+/// copy (George 2026-12-11: a folder `DSS` beside the program), set once
+/// as the program starts: a newer `dss.json` downloaded into it takes
+/// effect without a new program. Returns false when it was set already.
+pub fn set_dir(dir: Option<std::path::PathBuf>) -> bool {
+    DIR.set(dir).is_ok()
+}
+
+/// The folder `DSS` beside the program, or the one the variable
+/// `CREABIM_DSS` names (tests, dev shots).
+pub fn folder_beside_program() -> Option<std::path::PathBuf> {
+    if let Some(v) = std::env::var_os("CREABIM_DSS") {
+        return Some(v.into());
+    }
+    Some(std::env::current_exe().ok()?.parent()?.join("DSS"))
+}
+
+/// The folder set, else the one the variable `CREABIM_DSS` names.
+pub fn dir() -> Option<&'static std::path::Path> {
+    DIR.get_or_init(|| std::env::var_os("CREABIM_DSS").map(Into::into))
+        .as_deref()
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// A file of the folder that reads as `T`, with its text; why not, else.
+fn from_dir<T: serde::de::DeserializeOwned>(name: &str) -> Option<Result<T, String>> {
+    let path = dir()?.join(name);
+    let text = std::fs::read_to_string(&path).ok()?;
+    Some(
+        serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("{}: {e}", path.display())),
+    )
+}
+
+/// Build the tables from a standard and a translation.
+fn build(std: &Standard, local: &Local) -> Tables {
+    let unit = |u: &String| -> &'static str {
+        leak(local.jednotky.get(u).cloned().unwrap_or_else(|| u.clone()))
+    };
+    let mut props = Vec::with_capacity(std.vlastnosti.len());
+    for (index, p) in std.vlastnosti.iter().enumerate() {
+        let units: Vec<&'static str> = p.j.iter().map(unit).collect();
+        let kind = match p.t.as_str() {
+            "číslo" => PropKind::Number,
+            "celé číslo" => PropKind::Integer,
+            "ano/ne" => PropKind::Bool,
+            "datum" => PropKind::Date,
+            "text" => PropKind::Text,
+            // no type given: a number where it has units
+            _ if !units.is_empty() => PropKind::Number,
+            _ => PropKind::Text,
+        };
+        let name = local.vlastnosti.get(&p.n).unwrap_or(&p.n);
+        props.push(Prop {
+            index,
+            name: leak(name.clone()),
+            kind,
+            units,
+        });
+    }
+    let mut by_name = std::collections::HashMap::new();
+    for (i, p) in props.iter().enumerate() {
+        by_name.entry(p.name).or_insert(i);
+    }
+    let known =
+        |l: &[usize]| -> Vec<usize> { l.iter().copied().filter(|i| *i < props.len()).collect() };
+    let mut classes = Vec::with_capacity(local.triedy.len());
+    for c in &local.triedy {
+        let group = match c.skupina.as_str() {
+            "E" => Group::Entity,
+            "P" => Group::Space,
+            "S" => Group::System,
+            _ => Group::Component,
+        };
+        let key = local.skupiny.get(&c.skupina);
+        let t = std
+            .skupiny
+            .iter()
+            .filter(|g| Some(&g.klic) == key)
+            .flat_map(|g| &g.sablony)
+            .find(|t| t.k == c.kod && t.sf.is_none());
+        let empty = vec![];
+        let (ifc, v, ip, iv, fm) = match t {
+            Some(t) => (t.i.as_str(), &t.v, &t.ip, &t.iv, &t.fm),
+            None => ("", &empty, &empty, &empty, &empty),
+        };
+        classes.push(Class {
+            code: leak(c.kod.clone()),
+            group,
+            ifc: leak(c.ifc.clone().unwrap_or_else(|| ifc.to_string())),
+            name: leak(c.nazov.clone()),
+            props: known(v),
+            permit: known(ip),
+            build: known(iv),
+            operate: known(fm),
+        });
+    }
+    let aliases = local
+        .aliasy
+        .iter()
+        .map(|(a, b)| (leak(a.clone()), leak(b.clone())))
+        .collect();
+    let class_aliases = local
+        .aliasy_tried
+        .iter()
+        .map(|(a, b)| (leak(a.clone()), leak(b.clone())))
+        .collect();
+    Tables {
+        props,
+        by_name,
+        classes,
+        aliases,
+        class_aliases,
+        source: String::new(),
+        edition: std.stazeno.clone(),
+    }
 }
 
 fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
-        let mut props = Vec::new();
-        for line in include_str!("vlastnosti.tsv").lines() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
+        let mut std: Standard =
+            serde_json::from_str(BUILT_IN_STANDARD).expect("the built-in DSS reads");
+        let mut local: Local =
+            serde_json::from_str(BUILT_IN_LOCAL).expect("the built-in DSS translation reads");
+        let mut words = vec![];
+        let mut std_from = "v programe".to_string();
+        let mut local_from = "v programe".to_string();
+        // the folder's files where they are newer than the program's own
+        match from_dir::<Standard>(STANDARD_FILE) {
+            Some(Ok(s)) if s.stazeno > std.stazeno && !s.vlastnosti.is_empty() => {
+                std = s;
+                std_from = format!(
+                    "z priečinka {}",
+                    dir().map(|d| d.display().to_string()).unwrap_or_default()
+                );
             }
-            let f: Vec<&'static str> = line.split('\t').collect();
-            let Some(index) = f.first().and_then(|s| s.parse().ok()) else {
-                continue;
-            };
-            let kind = match f.get(2).copied().unwrap_or("t") {
-                "c" => PropKind::Number,
-                "n" => PropKind::Integer,
-                "b" => PropKind::Bool,
-                "d" => PropKind::Date,
-                _ => PropKind::Text,
-            };
-            let units = f
-                .get(3)
-                .map(|u| u.split(',').filter(|s| !s.is_empty()).collect())
-                .unwrap_or_default();
-            props.push(Prop {
-                index,
-                name: f.get(1).copied().unwrap_or(""),
-                kind,
-                units,
-            });
+            Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
+            _ => {}
         }
-        let mut classes = Vec::new();
-        for line in include_str!("triedy.tsv").lines() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
+        match from_dir::<Local>(LOCAL_FILE) {
+            Some(Ok(l)) if l.verzia > local.verzia && !l.triedy.is_empty() => {
+                local = l;
+                local_from = format!(
+                    "z priečinka {}",
+                    dir().map(|d| d.display().to_string()).unwrap_or_default()
+                );
             }
-            let f: Vec<&'static str> = line.split('\t').collect();
-            let get = |i: usize| f.get(i).copied().unwrap_or("");
-            let group = match get(1) {
-                "E" => Group::Entity,
-                "P" => Group::Space,
-                "S" => Group::System,
-                _ => Group::Component,
-            };
-            classes.push(Class {
-                code: get(0),
-                group,
-                ifc: get(2),
-                name: get(3),
-                props: list(get(4)),
-                permit: list(get(5)),
-                build: list(get(6)),
-                operate: list(get(7)),
-            });
+            Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
+            _ => {}
         }
-        Tables { props, classes }
+        let mut t = build(&std, &local);
+        let untranslated = t
+            .classes
+            .iter()
+            .flat_map(Class::all_prop_indexes)
+            .filter(|i| !local.vlastnosti.contains_key(&std.vlastnosti[*i].n))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        let missing: Vec<&str> = local
+            .triedy
+            .iter()
+            .zip(&t.classes)
+            .filter(|(_, c)| {
+                c.ifc.is_empty() && c.props.is_empty() && c.permit.is_empty() && c.build.is_empty()
+            })
+            .map(|(l, _)| l.kod.as_str())
+            .collect();
+        let mut s = format!(
+            "DSS stiahnutý {} ({std_from}), preklad {} ({local_from})",
+            std.stazeno, local.verzia
+        );
+        if untranslated > 0 {
+            s.push_str(&format!(
+                "; vlastnosti bez prekladu (po česky): {untranslated}"
+            ));
+        }
+        if !missing.is_empty() {
+            s.push_str(&format!("; triedy, ktoré DSS nemá: {}", missing.join(", ")));
+        }
+        for w in words {
+            s.push_str("; ");
+            s.push_str(&w);
+        }
+        t.source = s;
+        t
     })
+}
+
+/// Where the standard in use comes from and how old it is, in words.
+pub fn source() -> &'static str {
+    &tables().source
+}
+
+/// The day the standard in use was taken from comBIMe ("2026-12-10").
+pub fn edition() -> &'static str {
+    &tables().edition
+}
+
+/// The name a property has now, for one it had before.
+pub fn current_name(name: &str) -> &str {
+    tables()
+        .aliases
+        .iter()
+        .find(|(a, _)| *a == name)
+        .map_or(name, |(_, b)| b)
 }
 
 /// Every class CreaBIM knows, in the standard's order.
@@ -284,17 +548,24 @@ pub fn classes() -> &'static [Class] {
 
 /// The class with this code.
 pub fn class(code: &str) -> Option<&'static Class> {
-    classes().iter().find(|c| c.code == code)
+    let t = tables();
+    let code = t
+        .class_aliases
+        .iter()
+        .find(|(a, _)| *a == code)
+        .map_or(code, |(_, b)| b);
+    t.classes.iter().find(|c| c.code == code)
 }
 
 /// The property with this index.
 pub fn prop(index: usize) -> Option<&'static Prop> {
-    tables().props.iter().find(|p| p.index == index)
+    tables().props.get(index)
 }
 
 /// The property with this name.
 pub fn prop_named(name: &str) -> Option<&'static Prop> {
-    tables().props.iter().find(|p| p.name == name)
+    let t = tables();
+    t.by_name.get(name).map(|i| &t.props[*i])
 }
 
 // ---------------------------------------------------------------------
@@ -317,15 +588,19 @@ impl Entry {
     pub fn is_empty(&self) -> bool {
         self.class.is_none() && self.values.is_empty()
     }
+    /// The value typed in for `name`, or under a name the property had
+    /// before (a project typed in with an earlier standard).
     pub fn value(&self, name: &str) -> Option<&str> {
         self.values
             .iter()
             .find(|(n, _)| n == name)
+            .or_else(|| self.values.iter().find(|(n, _)| current_name(n) == name))
             .map(|(_, v)| v.as_str())
     }
     pub fn set_value(&mut self, name: &str, value: &str) {
         let value = value.trim();
-        self.values.retain(|(n, _)| n != name);
+        self.values
+            .retain(|(n, _)| n != name && current_name(n) != name);
         if !value.is_empty() {
             self.values.push((name.to_string(), value.to_string()));
         }
@@ -528,7 +803,7 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         // splits and gathers the heating water
         (_, _) if crate::fixture::is_cooling(&key) => "EPD000",
         (_, _) if crate::fixture::is_manifold(&key) => "XZA001",
-        ("IfcElectricDistributionBoard", _) => "XDC010",
+        ("IfcElectricDistributionBoard", _) => "XDC002",
         // a pole of an overhead line on the plot
         ("IfcColumn", _) => "ULD001",
         ("IfcOutlet", _) => "XDB001",
@@ -943,9 +1218,6 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             put(&mut out, "hrúbka", Known::Len(thick));
         }
     }
-    if let Some((m, _)) = crate::marks::material_of(model, e) {
-        put(&mut out, "materiál", Known::Text(m.name.clone()));
-    }
     if let Some(l) = level_name(model, level_of_element(e)) {
         put(&mut out, "podlažie", Known::Text(l));
     }
@@ -1017,12 +1289,10 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             put(&mut out, "označenie systému", Known::Text(p.system.clone()));
             if let Some(s) = p.system_def() {
                 put(&mut out, "typ média", Known::Text(system_name(s.code)));
-                put(&mut out, "typ systému", Known::Text(system_name(s.code)));
                 put(&mut out, "druh systému", Known::Text(system_name(s.code)));
             }
             if !p.pipe_type.is_empty() {
                 put(&mut out, "druh rúry", Known::Text(p.pipe_type.clone()));
-                put(&mut out, "materiál", Known::Text(p.pipe_type.clone()));
             }
             match p.height_mm {
                 Some(h) => {
@@ -1042,11 +1312,13 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                 None => {
                     if p.nominal_mm > 0.0 {
                         put(&mut out, "menovitý priemer", Known::Raw(p.nominal_mm));
-                        put(&mut out, "menovitá svetlosť", Known::Raw(p.nominal_mm));
                     }
                     if p.outer_mm > 0.0 {
                         put(&mut out, "vonkajší priemer", Known::Raw(p.outer_mm));
                         put(&mut out, "priemer", Known::Len(p.outer_mm / 1000.0));
+                    }
+                    if p.inner_mm > 0.0 {
+                        put(&mut out, "vnútorný priemer", Known::Raw(p.inner_mm));
                     }
                     if p.outer_mm > p.inner_mm && p.inner_mm > 0.0 {
                         put(
@@ -1090,10 +1362,9 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                 );
                 if pipe.nominal_mm > 0.0 {
                     put(&mut out, "menovitý priemer", Known::Raw(pipe.nominal_mm));
-                    put(&mut out, "menovitá svetlosť", Known::Raw(pipe.nominal_mm));
                 }
                 if let Some(s) = pipe.system_def() {
-                    put(&mut out, "typ systému", Known::Text(system_name(s.code)));
+                    put(&mut out, "druh systému", Known::Text(system_name(s.code)));
                     put(&mut out, "typ média", Known::Text(system_name(s.code)));
                 }
                 if let Some(l) = level_name(model, Some(pipe.level)) {
@@ -1336,7 +1607,7 @@ fn joinery_values(out: &mut Vec<(&'static str, Known, Source)>, o: &crate::Openi
             put(out, "solárny faktor", Known::Raw(g));
         }
         if let Some(t) = p.tv {
-            put(out, "činiteľ prestupu svetla", Known::Raw(t));
+            put(out, "svetelný činiteľ prestupu", Known::Raw(t));
         }
         if let Some(r) = p.rw {
             put(out, "vážená nepriezvučnosť", Known::Raw(r));
@@ -1347,8 +1618,25 @@ fn joinery_values(out: &mut Vec<(&'static str, Known, Source)>, o: &crate::Openi
     }
     match o.door.as_ref().and_then(|d| d.fire.as_ref()) {
         Some(f) => {
-            if !f.rating.trim().is_empty() {
-                put(out, "požiarna odolnosť", Known::Text(f.rating.clone()));
+            // "EW 30/D3": the criterion, the minutes, the kind of
+            // construction, as designed
+            let (criterion, minutes, kind) = fire_parts(&f.rating);
+            if let Some(c) = criterion {
+                put(
+                    out,
+                    "požiarna odolnosť – navrhnutá – kritérium",
+                    Known::Text(c),
+                );
+            }
+            if let Some(t) = minutes {
+                put(out, "požiarna odolnosť – navrhnutá – čas", Known::Text(t));
+            }
+            if let Some(k) = kind {
+                put(
+                    out,
+                    "požiarna odolnosť – navrhnutá – druh konštrukcie",
+                    Known::Text(k),
+                );
             }
             put(out, "samozatvárač", Known::Bool(f.self_closing));
             put(out, "dymotesnosť", Known::Bool(f.smoke_tight));
@@ -1360,10 +1648,50 @@ fn joinery_values(out: &mut Vec<(&'static str, Known, Source)>, o: &crate::Openi
             } else {
                 "okno nie je požiarny uzáver"
             };
-            for name in ["požiarna odolnosť", "samozatvárač", "dymotesnosť"] {
+            for name in FIRE_CLOSURE {
                 put(out, name, Known::NotApplicable(why));
             }
         }
+    }
+}
+
+/// The properties of a fire closure, none of them asked where a door or
+/// window is not one.
+const FIRE_CLOSURE: [&str; 6] = [
+    "požiarna odolnosť – deklarovaná – čas",
+    "požiarna odolnosť – navrhnutá – kritérium",
+    "požiarna odolnosť – navrhnutá – čas",
+    "požiarna odolnosť – požadovaná – čas",
+    "samozatvárač",
+    "dymotesnosť",
+];
+
+/// A fire resistance as written ("EW 30/D3", "EI 45 C"): its criterion
+/// ("EW"), its minutes ("30") and the kind of construction after the
+/// slash ("D3"), each where it is there.
+fn fire_parts(rating: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let (main, kind) = match rating.split_once('/') {
+        Some((m, k)) => (m, Some(k.trim().to_string()).filter(|k| !k.is_empty())),
+        None => (rating, None),
+    };
+    let words: Vec<&str> = main.split([' ', '-']).filter(|w| !w.is_empty()).collect();
+    match words
+        .iter()
+        .position(|w| w.chars().all(|c| c.is_ascii_digit()))
+    {
+        Some(i) => {
+            let criterion = words[..i].join(" ");
+            (
+                Some(criterion).filter(|c| !c.is_empty()),
+                Some(words[i].to_string()),
+                kind,
+            )
+        }
+        None => (
+            Some(main.trim().to_string()).filter(|c| !c.is_empty()),
+            None,
+            kind,
+        ),
     }
 }
 
@@ -1564,12 +1892,8 @@ pub fn filled_building(model: &Model, d: &DssData) -> Option<(&'static Class, Ve
                     .map(|i| {
                         Value::Text(format!("{} {}", i.cadastre, i.parcels).trim().to_string())
                     }),
-                "počet nadzemných podlaží" | "počet podlaží – nadzemných" if above > 0 => {
-                    Some(Value::Int(above as i64))
-                }
-                "počet podzemných podlaží" | "počet podlaží – podzemných" => {
-                    Some(Value::Int(below as i64))
-                }
+                "počet nadzemných podlaží" if above > 0 => Some(Value::Int(above as i64)),
+                "počet podzemných podlaží" => Some(Value::Int(below as i64)),
                 _ => None,
             };
             Filled {
@@ -1655,10 +1979,55 @@ pub fn check(model: &Model) -> Check {
 mod tests {
     use super::*;
 
+    /// A newer standard read as it is: a property it adds shows by its
+    /// Czech name until translated, an earlier name reads as the new one,
+    /// an earlier class code as the new class.
+    #[test]
+    fn a_newer_standard_takes_effect_without_the_program() {
+        let mut std: serde_json::Value = serde_json::from_str(BUILT_IN_STANDARD).unwrap();
+        let props = std["vlastnosti"].as_array_mut().unwrap();
+        props.push(serde_json::json!({"n": "nová vlastnost", "t": "číslo", "j": ["měsíc"]}));
+        let new = props.len() - 1;
+        for g in std["skupiny"].as_array_mut().unwrap() {
+            for t in g["sablony"].as_array_mut().unwrap() {
+                if t["k"] == "QQC001" && t.get("sf").is_none() {
+                    t["ip"].as_array_mut().unwrap().push(new.into());
+                }
+            }
+        }
+        let std: Standard = serde_json::from_value(std).unwrap();
+        let local: Local = serde_json::from_str(BUILT_IN_LOCAL).unwrap();
+        let t = build(&std, &local);
+        let door = t.classes.iter().find(|c| c.code == "QQC001").unwrap();
+        let p = &t.props[*door.permit.last().unwrap()];
+        assert_eq!(p.name, "nová vlastnost");
+        assert_eq!(p.kind, PropKind::Number);
+        assert_eq!(p.units, vec!["mesiac"]);
+        assert_eq!(current_name("typ systému"), "druh systému");
+        assert_eq!(class("XDC010").map(|c| c.code), Some("XDC002"));
+        let mut e = Entry::default();
+        e.values.push(("typ systému".into(), "vodovod".into()));
+        assert_eq!(e.value("druh systému"), Some("vodovod"));
+        e.set_value("druh systému", "kanalizácia");
+        assert_eq!(
+            e.values,
+            vec![("druh systému".to_string(), "kanalizácia".to_string())]
+        );
+        assert_eq!(
+            fire_parts("EW 30/D3"),
+            (Some("EW".into()), Some("30".into()), Some("D3".into()))
+        );
+        assert_eq!(
+            fire_parts("EI 45-C"),
+            (Some("EI".into()), Some("45".into()), None)
+        );
+    }
+
     #[test]
     fn tables_read_and_refer_to_known_properties() {
         assert!(classes().len() > 90);
-        assert!(prop(451).is_some());
+        assert!(prop_named("účinnosť [%]").is_some());
+        assert!(source().starts_with("DSS stiahnutý"), "{}", source());
         for c in classes() {
             for i in c
                 .props
@@ -1851,8 +2220,12 @@ mod tests {
         ));
         assert_eq!(val(door, "počet krídel"), Some(Value::Int(1)));
         assert_eq!(
-            val(door, "požiarna odolnosť"),
-            Some(Value::Text("EW 30/D3".into()))
+            val(door, "požiarna odolnosť – navrhnutá – kritérium"),
+            Some(Value::Text("EW".into()))
+        );
+        assert_eq!(
+            val(door, "požiarna odolnosť – navrhnutá – čas"),
+            Some(Value::Text("30".into()))
         );
         assert_eq!(val(door, "samozatvárač"), Some(Value::Bool(true)));
         assert_eq!(val(door, "dymotesnosť"), Some(Value::Bool(false)));
@@ -1950,7 +2323,7 @@ mod tests {
             val(win, "šírka aktívneho krídla"),
             Some((_, Source::NotApplicable))
         ));
-        for name in ["požiarna odolnosť", "samozatvárač", "dymotesnosť"] {
+        for name in FIRE_CLOSURE {
             assert!(
                 matches!(val(win, name), Some((_, Source::NotApplicable))),
                 "{name}"

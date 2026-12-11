@@ -410,6 +410,13 @@ pub fn start_library() {
         .then(library_home)
         .flatten();
     creabim_services::extlib::set_dirs(library_dirs());
+    // the data standard (DSS): a newer dss.json in the folder DSS beside
+    // the program wins over the built-in one (George 2026-12-11)
+    creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
+    // read it now, beside the window opening, not when first shown
+    let _ = std::thread::Builder::new().name("dss".into()).spawn(|| {
+        let _ = creabim_core::dss::source();
+    });
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);

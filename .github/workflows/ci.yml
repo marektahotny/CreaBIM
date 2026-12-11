@@ -174,7 +174,10 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           name="creabim-windows-$VERSION"
-          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe ./tools/rfa-reader/publish/creabim-rfa.exe
+          # the data standard beside the program, to be replaced by a newer
+          # dss.json from dss.ardit.cz without a new build
+          mkdir -p DSS && cp crates/creabim-core/src/dss/dss.json crates/creabim-core/src/dss/preklad.json DSS/
+          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe ./tools/rfa-reader/publish/creabim-rfa.exe ./DSS
           tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-windows"
           # GITHUB_TOKEN may not create a tag on a commit that changes
           # .github/workflows ("Resource not accessible by integration"), so
