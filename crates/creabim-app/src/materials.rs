@@ -824,6 +824,8 @@ impl CreaBimApp {
                             for (id, name, m) in rows {
                                 let users = library::users(model, *id).len();
                                 crate::props::flow(ui, |ui| {
+                                    // a long name wraps, never cut (George 2026-12-11)
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                                     if swatch(ui, m, 16.0).clicked() {
                                         asks.push(Ask::Pick(*id));
                                     }

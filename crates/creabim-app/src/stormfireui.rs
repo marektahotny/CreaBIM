@@ -256,6 +256,7 @@ impl CreaBimApp {
         let mut place_funnels = false;
         let mut lengthen: Option<(glam::DVec3, glam::DVec3, Option<ElementId>)> = None;
         let mut stray: Option<ElementId> = None;
+        let mut gap: Option<(ElementId, bool, glam::DVec3)> = None;
         super::shell::window(t(title))
             .id(egui::Id::new("net.calc"))
             .open(&mut open)
@@ -321,6 +322,7 @@ impl CreaBimApp {
                                 &mut place_funnels,
                                 &mut lengthen,
                                 &mut stray,
+                                &mut gap,
                             ),
                         }
                     }
@@ -633,6 +635,24 @@ impl CreaBimApp {
             }
             again = true;
         }
+        if let Some((id, start, to)) = gap {
+            // a stack's piece moved onto the one under or over it (George
+            // 2026-12-11: its vent over the roof left out, 39 mm apart)
+            let model = self.doc.model();
+            if let Some(before) = model.get(id).cloned() {
+                let mut after = before.clone();
+                if let creabim_core::ElementKind::Pipe(q) = &mut after.kind {
+                    let z = model.level(q.level).map_or(0.0, |l| l.elevation);
+                    let end = if start { &mut q.start } else { &mut q.end };
+                    *end = glam::DVec3::new(end.x, end.y, to.z - z);
+                    let tx = Transaction::new("Join a stack's pieces").replace(before, after);
+                    if let Err(e) = self.doc.commit(tx) {
+                        self.status = e.to_string();
+                    }
+                }
+            }
+            again = true;
+        }
         if let Some((from, to, whole)) = lengthen {
             // the downstream fitting moved on by what the piece lacks
             // (George 2026-12-10: "kontroluj najkratsi kus a treba to
@@ -851,7 +871,8 @@ fn gas_body(ui: &mut egui::Ui, model: &Model, r: &gas::GasResult, select: &mut O
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(ui, "Appliances", r.appliances.len().to_string());
     row(
@@ -1092,7 +1113,8 @@ fn heat_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -1508,6 +1530,7 @@ fn drain_body(
     funnels: &mut bool,
     lengthen: &mut Option<(glam::DVec3, glam::DVec3, Option<ElementId>)>,
     stray: &mut Option<ElementId>,
+    gap: &mut Option<(ElementId, bool, glam::DVec3)>,
 ) {
     let t = crate::i18n::tr;
     let num = crate::i18n::num;
@@ -1515,7 +1538,8 @@ fn drain_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -1633,7 +1657,10 @@ fn drain_body(
                 }
                 ui.label(num(p.sum_du, 1));
                 ui.label(num(p.flow_ls, 2));
-                if p.stack {
+                if p.vent {
+                    ui.label(t("main vent"));
+                    ui.label("–");
+                } else if p.stack {
                     ui.label(t("stack"));
                     ui.label(format!("≤ {}", num(p.capacity_ls, 1)));
                 } else {
@@ -1657,6 +1684,9 @@ fn drain_body(
                 ui.end_row();
             }
         });
+    if r.pipes.iter().any(|p| p.vent) {
+        ui.weak(t("Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop."));
+    }
     // the Wavin stacks' installation noise
     let loud: Vec<&sanitary::PipeResult> =
         r.pipes.iter().filter(|p| p.noise_db.is_some()).collect();
@@ -1920,10 +1950,20 @@ fn drain_body(
                     num(len * 1000.0, 0),
                     t("stands free on a junction, left over from moving heights: drawn as a stack, and the junction taken for a four-way branch")
                 ),
+                DrainCheck::Gap { from, to, .. } => format!(
+                    "{} {} mm {}",
+                    t("The stack's pieces are not joined:"),
+                    num(from.distance(*to) * 1000.0, 0),
+                    t("apart, the calculation takes them as one stack; join them in the drawing")
+                ),
                 // in one line below
                 DrainCheck::Unconnected { .. } => return,
             };
-            ui.colored_label(ui.visuals().error_fg_color, what);
+            if matches!(c, DrainCheck::Gap { .. }) {
+                ui.colored_label(ui.visuals().warn_fg_color, what);
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, what);
+            }
             let name = model
                 .get(c.pipe())
                 .map_or(String::new(), |e| e.name.clone());
@@ -1951,6 +1991,15 @@ fn drain_body(
             if let DrainCheck::Stray { pipe, .. } = c {
                 if ui.button(t("Delete it")).clicked() {
                     *stray = Some(*pipe);
+                }
+            }
+            if let DrainCheck::Gap { pipe, start, to, .. } = c {
+                if ui
+                    .button(t("Join"))
+                    .on_hover_text(t("Moves the piece's free end onto the end of the piece under or over it, so the stack is one."))
+                    .clicked()
+                {
+                    *gap = Some((*pipe, *start, *to));
                 }
             }
         });
@@ -2008,7 +2057,8 @@ fn circ_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -2184,7 +2234,8 @@ fn med_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     ui.strong(t(r.gas.name()));
     row(ui, "Outlets", r.outlets.len().to_string());

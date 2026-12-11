@@ -11672,5 +11672,11 @@
  "Section A-A´ and plan of the cesspit dimensioned by its type (L, Š, V, B, Vn, DN, Ø 600) with its levels, on a sheet of its own under Drawings to print; it redraws itself when the type changes.": "Rez A-A´ a pôdorys žumpy okótované podľa jej typu (L, Š, V, B, Vn, DN, Ø 600) s výškami osadenia, na vlastnom liste vo Výkresoch na tlač; pri zmene typu sa prekreslí sám.",
  "The cesspit of this drawing is no longer in the model.": "Žumpa tohto výkresu už v modeli nie je.",
  "Pick a placed Klartec cesspit.": "Vyberte osadenú žumpu Klartec.",
- "Cesspit drawing: its sheet made under Drawings to print. It redraws itself when the type changes.": "Výkres žumpy: list vytvorený vo Výkresoch na tlač. Pri zmene typu sa prekreslí sám."
+ "Cesspit drawing: its sheet made under Drawings to print. It redraws itself when the type changes.": "Výkres žumpy: list vytvorený vo Výkresoch na tlač. Pri zmene typu sa prekreslí sám.",
+ "Join a stack's pieces": "Spojenie kusov stúpačky",
+ "main vent": "vetracie",
+ "The stack's pieces are not joined:": "Kusy stúpačky nie sú spojené:",
+ "apart, the calculation takes them as one stack; join them in the drawing": "od seba, výpočet ich berie ako jednu stúpačku; spoj ich aj vo výkrese",
+ "Moves the piece's free end onto the end of the piece under or over it, so the stack is one.": "Posunie voľný koniec kusu na koniec kusu pod ním alebo nad ním, aby bola stúpačka jedna.",
+ "Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop.": "Vetracie = hlavné vetracie potrubie: stúpačka nad najvyššou odbočkou až do voľného ovzdušia, v DN odpadového potrubia (STN EN 12056-2 tab. 11: jedna DN pre odpadové a hlavné vetracie potrubie; podľa Ondroušek, VVI 4/2002); jeho dĺžka sa počíta do výšky stúpačky pre Δpop."
 }
