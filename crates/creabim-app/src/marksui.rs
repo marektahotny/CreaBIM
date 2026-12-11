@@ -276,10 +276,11 @@ impl CreaBimApp {
                         let mut shown =
                             names.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
                         if names.len() > 2 {
-                            shown += &format!(" and {} more", names.len() - 2);
+                            shown += &crate::i18n::tr(" and {} more")
+                                .replace("{}", &(names.len() - 2).to_string());
                         }
                         ui.label(egui::RichText::new(&m).strong());
-                        ui.label(crate::i18n::tr(&shown));
+                        ui.label(shown);
                         if ui.small_button(crate::i18n::t("Select")).clicked() {
                             self.selection.extend(ids.clone(), false);
                         }
@@ -342,9 +343,27 @@ fn rules_grid(ui: &mut egui::Ui, rules: &mut MarkRules) {
                 "From",
                 "First",
             ] {
-                ui.label(egui::RichText::new(h).weak());
+                ui.label(egui::RichText::new(crate::i18n::tr(h)).weak());
             }
             ui.end_row();
+            // the order drop-down as wide as its longest choice, never cut
+            // (George 2026-12-11)
+            let order_w = MarkOrder::ALL
+                .iter()
+                .map(|o| {
+                    ui.painter()
+                        .layout_no_wrap(
+                            crate::i18n::tr(o.label()),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            egui::Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                })
+                .fold(0.0_f32, f32::max)
+                + ui.spacing().icon_width
+                + 2.0 * ui.spacing().button_padding.x
+                + 4.0;
             for class in MarkClass::ALL {
                 let r = rules.rule_mut(class);
                 ui.checkbox(&mut r.auto, crate::i18n::tr(class.label()));
@@ -370,8 +389,7 @@ fn rules_grid(ui: &mut egui::Ui, rules: &mut MarkRules) {
                 egui::ComboBox::from_id_salt(("mark_order", class))
                     .icon(crate::props::combo_icon)
                     .selected_text(crate::i18n::tw(r.order.label()))
-                    .width(ui.available_width().min(150.0))
-                    .truncate()
+                    .width(order_w)
                     .show_ui(ui, |ui| {
                         for o in MarkOrder::ALL {
                             ui.selectable_value(&mut r.order, o, crate::i18n::tw(o.label()));

@@ -12,6 +12,46 @@ pub fn label_width(width: f32) -> f32 {
     (width * 0.38).clamp(44.0, 160.0)
 }
 
+/// Whether `ui` is in a window (a calculation, a check, a dialog), not in
+/// a side panel.
+fn in_window(ui: &Ui) -> bool {
+    ui.layer_id().order != egui::Order::Background
+}
+
+/// The label column of a row `w` wide whose label is `natural` wide.
+/// A side panel keeps the narrow column of [`label_width`] (as Blender).
+/// In a window (George 2026-12-11: "Výpočtový prietok na vý…" cut in
+/// the drainage calculation with room to spare) the column takes the
+/// widest label of the rows around it, as measured the frame before, so
+/// every label shows whole and the controls still line up; the control
+/// keeps 40 % of the row, at least [`CONTROL_MIN`].
+fn column_width(ui: &Ui, w: f32, natural: f32) -> f32 {
+    let base = label_width(w);
+    if !in_window(ui) {
+        return base;
+    }
+    let id = ui.id().with("props_label_column");
+    let pass = ui.ctx().cumulative_pass_nr();
+    // (pass, widest of the last pass, widest of this pass)
+    let prev = ui.ctx().data_mut(|d| {
+        let e = d.get_temp_mut_or_insert_with(id, || (pass, 0.0_f32, 0.0_f32));
+        if e.0 != pass {
+            *e = (pass, e.2, 0.0);
+        }
+        e.2 = e.2.max(natural);
+        e.1
+    });
+    if natural > prev {
+        // the rows above took the narrower column: line them up again
+        ui.ctx().request_repaint();
+    }
+    let most = (w - (w * 0.4).max(CONTROL_MIN)).max(base);
+    (prev.max(natural) + 12.0).clamp(base, most)
+}
+
+/// The least room a row in a window leaves its control, points.
+const CONTROL_MIN: f32 = 140.0;
+
 /// Narrower than this, a row stacks: its label above, its control the
 /// full width below (A4-1). As Blender, rows keep one line down to a
 /// narrow panel and cut their labels instead (MU22).
@@ -225,7 +265,19 @@ fn row_with<R>(ui: &mut Ui, label: &str, wrap: bool, add: impl FnOnce(&mut Ui) -
             .inner;
     }
     let w = ui.available_width() - inset(ui);
-    let lw = label_width(w);
+    let natural = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_string(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let lw = column_width(ui, w, natural);
+    // in a window a label is never cut: what the wider column can't
+    // hold wraps onto a second line
+    let wrap = wrap || (in_window(ui) && natural > lw - 6.0);
     let mut h0 = ui.spacing().interact_size.y;
     if wrap {
         let muted = ui.visuals().widgets.noninteractive.fg_stroke.color;
@@ -491,7 +543,11 @@ pub fn actions2(
 pub fn note(ui: &mut Ui, text: impl Into<String>) {
     let text = crate::i18n::tr(&text.into());
     let w = ui.available_width() - inset(ui);
-    let lw = if w < STACK_BELOW { 0.0 } else { label_width(w) };
+    let lw = if w < STACK_BELOW {
+        0.0
+    } else {
+        column_width(ui, w, 0.0)
+    };
     ui.horizontal(|ui| {
         ui.add_space(lw);
         ui.add(egui::Label::new(egui::RichText::new(text).weak().small()).wrap());
