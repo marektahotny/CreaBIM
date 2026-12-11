@@ -628,6 +628,22 @@ pub fn med(rs: &[medgas::MedResult]) -> ResultSet {
                 V::num("allowed", "Dovolená tlaková strata", r.limit_pa, Unit::Pa),
                 V::num(key::PRESSURE, "Pretlak zdroja", r.source_kpa, Unit::KPa),
                 V::num("outlet_p", "Pretlak na vývode", r.outlet_kpa, Unit::KPa),
+                V::num("outlet_min", "Najmenej na vývode", r.min_kpa, Unit::KPa),
+                V::num(
+                    "outlet_extra",
+                    "Prídavný odber na posudzovanom vývode",
+                    r.limits.extra_lmin,
+                    Unit::Lmin,
+                ),
+                V::text(
+                    "pressures",
+                    "Tlaky podľa",
+                    if r.limits.norm {
+                        "STN EN ISO 7396-1, 7.2"
+                    } else {
+                        "PilonDesigner (tabuľky normy nenačítané)"
+                    },
+                ),
             ],
         );
         for o in &r.outlets {
