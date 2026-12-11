@@ -851,7 +851,8 @@ fn gas_body(ui: &mut egui::Ui, model: &Model, r: &gas::GasResult, select: &mut O
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(ui, "Appliances", r.appliances.len().to_string());
     row(
@@ -1092,7 +1093,8 @@ fn heat_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -1515,7 +1517,8 @@ fn drain_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -2008,7 +2011,8 @@ fn circ_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     row(
         ui,
@@ -2184,7 +2188,8 @@ fn med_body(
         ui.colored_label(ui.visuals().warn_fg_color, s);
     };
     let row = |ui: &mut egui::Ui, k: &str, v: String| {
-        crate::props::row(ui, k, |ui| ui.label(v));
+        // a long result wraps, never cut (George 2026-12-11)
+        crate::props::row(ui, k, |ui| ui.add(egui::Label::new(v).wrap()));
     };
     ui.strong(t(r.gas.name()));
     row(ui, "Outlets", r.outlets.len().to_string());
