@@ -1462,8 +1462,12 @@ impl Modal {
                 let a1 = target.map_or(a0, |t| self.flat(t - base));
                 let mut deg = a0.angle_to(a1).to_degrees();
                 if !snap.is_some_and(|s| s.kind.is_point()) {
-                    let step = if ev.ctrl { 15.0 } else { 1.0 };
-                    deg = (deg / step).round() * step;
+                    // smoothly with the pointer, Ctrl by 15°: whole
+                    // degrees made a long site line jump (George
+                    // 2026-12-11)
+                    if ev.ctrl {
+                        deg = (deg / 15.0).round() * 15.0;
+                    }
                 }
                 if still || !deg.is_finite() {
                     deg = 0.0;
@@ -2077,7 +2081,11 @@ impl Modal {
                             Some(a) if a.dot(-map.look) < 0.0 => -1.0,
                             _ => 1.0,
                         };
-                        snap(d, if ctrl { 15.0 } else { 1.0 }) * toward
+                        // smoothly with the pointer, Ctrl by 15°: whole
+                        // degrees jumped a long site line far round (George
+                        // 2026-12-11, "ide to po skokoch")
+                        let d = if ctrl { snap(d, 15.0) } else { d };
+                        d * toward
                     }
                 };
                 match turn {

@@ -183,6 +183,17 @@ pub fn host_frame(model: &Model, id: ElementId) -> Option<DAffine3> {
             o.position.extend(elevation(Some(o.level))),
         ),
         ElementKind::Guide(g) => along(g.a + DVec3::Z * elevation(g.level), g.b - g.a),
+        // a drafted point, or a drafted circle's centre: a dimension to it
+        // follows it (George 2026-12-11)
+        ElementKind::Detail(d)
+            if matches!(
+                d.kind,
+                creabim_core::DetailKind::Point(_) | creabim_core::DetailKind::Circle(_)
+            ) =>
+        {
+            let f = creabim_core::DrawingFrame::of(model, d.view)?;
+            DAffine3::from_translation(f.to_model(*d.points.first()?))
+        }
         // a pipe's axis: a dimension to it follows the pipe
         ElementKind::Pipe(p) => along(
             p.start + DVec3::Z * elevation(Some(p.level)),

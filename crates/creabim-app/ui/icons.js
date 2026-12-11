@@ -329,6 +329,8 @@ window.ICONS = {
 "polyline": "<path d=\"M3 19 8 8l6 7 7-11\" /> <circle cx=\"3\" cy=\"19\" r=\"1.3\" /> <circle cx=\"21\" cy=\"4\" r=\"1.3\" />",
 "slope-dim": "<path d=\"M2 20 22 10\" /> <path d=\"M17 4.5 6 10\" /> <path d=\"m6 10 3.6-.1M6 10l2-3\" /> <path d=\"M15 20h7\" stroke-dasharray=\"2 1.5\" />",
 "arc-3pt": "<path d=\"M4 18A9 9 0 0 1 20 18\" /> <circle cx=\"4\" cy=\"18\" r=\"1.5\" /> <circle cx=\"20\" cy=\"18\" r=\"1.5\" /> <circle cx=\"12\" cy=\"9.1\" r=\"1.5\" />",
+"circle-centre": "<path d=\"M20 12A8 8 0 1 1 12 4\" /> <circle cx=\"12\" cy=\"12\" r=\"1.5\" /> <path d=\"M12 12 17.7 6.3\" stroke-dasharray=\"2 1.6\" /> <circle cx=\"12\" cy=\"4\" r=\"1.5\" /> <circle cx=\"20\" cy=\"12\" r=\"1.5\" />",
+"point-cross": "<path d=\"M6 4l12 12M18 4 6 16\" /> <path d=\"M3 21h18M3 19v4M21 19v4\" />",
 "curve-line": "<path d=\"M3 18c3-9 6-9 9-4s6 5 9-6\" /> <circle cx=\"3\" cy=\"18\" r=\"1.3\" /> <circle cx=\"21\" cy=\"8\" r=\"1.3\" />",
 "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\" />",
 "calc-water": "<path d=\"M7 1.5S2 7 2 10.5a5 5 0 0 0 10 0C12 7 7 1.5 7 1.5z\" /><rect x=\"14\" y=\"12\" width=\"9\" height=\"11\" rx=\"1.5\" /><path d=\"M16.2 15h4.6\" /><path d=\"M16.5 18h.01M18.5 18h.01M20.5 18h.01M16.5 20.5h.01M18.5 20.5h.01M20.5 20.5h.01\" />",

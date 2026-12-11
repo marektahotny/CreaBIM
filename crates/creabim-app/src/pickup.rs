@@ -64,6 +64,8 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
             DetailKind::Line(_) => Tool::Line,
             DetailKind::Arc(_) => Tool::Arc,
             DetailKind::Curve(_) => Tool::Curve,
+            DetailKind::Circle(_) => Tool::Circle,
+            DetailKind::Point(_) => Tool::Point,
             _ => Tool::Detail,
         },
         ElementKind::Pipe(_) => Tool::Pipe,
@@ -333,7 +335,11 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
         }
         ElementKind::RoomSeparator(sep) => s.details.separator = sep.look,
         ElementKind::Detail(d) => match &d.kind {
-            DetailKind::Line(l) | DetailKind::Arc(l) | DetailKind::Curve(l) => s.details.line = *l,
+            DetailKind::Line(l)
+            | DetailKind::Arc(l)
+            | DetailKind::Curve(l)
+            | DetailKind::Circle(l)
+            | DetailKind::Point(l) => s.details.line = *l,
             k => {
                 s.details.kind = *k;
                 s.details.width = d.width;
