@@ -11660,5 +11660,17 @@
  "walls {}, bottom {} (read off the maker's drawing)": "steny {}, dno {} (odčítané z výkresu výrobcu)",
  "laid by a crane on a level concrete base at least {} larger on every side, on a {} to {} sand bed": "osadená autožeriavom na vodorovný podkladový betón najmenej o {} väčší na každú stranu, na pieskovom lôžku {} až {}",
  "the pit's side at least {} off the tank, reach for the emptying tanker": "okraj výkopu najmenej {} od nádrže, prístup pre cisternové vozidlo",
- "a deeper one gets an access shaft of sewer rings": "pri väčšej hĺbke vstupná šachta z kanalizačných skruží"
+ "a deeper one gets an access shaft of sewer rings": "pri väčšej hĺbke vstupná šachta z kanalizačných skruží",
+ "Cesspit": "Žumpa",
+ "SECTION": "REZ",
+ "PLAN": "PÔDORYS",
+ "Laying the cesspit": "Osadenie žumpy",
+ "Bottom level": "Úroveň dna",
+ "Cesspit drawing": "Výkres žumpy",
+ "Cesspit drawing for ZTI": "Výkres žumpy do ZTI",
+ "Open the cesspit drawing": "Otvoriť výkres žumpy",
+ "Section A-A´ and plan of the cesspit dimensioned by its type (L, Š, V, B, Vn, DN, Ø 600) with its levels, on a sheet of its own under Drawings to print; it redraws itself when the type changes.": "Rez A-A´ a pôdorys žumpy okótované podľa jej typu (L, Š, V, B, Vn, DN, Ø 600) s výškami osadenia, na vlastnom liste vo Výkresoch na tlač; pri zmene typu sa prekreslí sám.",
+ "The cesspit of this drawing is no longer in the model.": "Žumpa tohto výkresu už v modeli nie je.",
+ "Pick a placed Klartec cesspit.": "Vyberte osadenú žumpu Klartec.",
+ "Cesspit drawing: its sheet made under Drawings to print. It redraws itself when the type changes.": "Výkres žumpy: list vytvorený vo Výkresoch na tlač. Pri zmene typu sa prekreslí sám."
 }

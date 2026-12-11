@@ -11660,5 +11660,17 @@
  "walls {}, bottom {} (read off the maker's drawing)": "stěny {}, dno {} (odečtené z výkresu výrobce)",
  "laid by a crane on a level concrete base at least {} larger on every side, on a {} to {} sand bed": "osazená autojeřábem na vodorovný podkladní beton nejméně o {} větší na každou stranu, na pískovém loži {} až {}",
  "the pit's side at least {} off the tank, reach for the emptying tanker": "okraj výkopu nejméně {} od nádrže, přístup pro cisternové vozidlo",
- "a deeper one gets an access shaft of sewer rings": "při větší hloubce vstupní šachta z kanalizačních skruží"
+ "a deeper one gets an access shaft of sewer rings": "při větší hloubce vstupní šachta z kanalizačních skruží",
+ "Cesspit": "Jímka",
+ "SECTION": "ŘEZ",
+ "PLAN": "PŮDORYS",
+ "Laying the cesspit": "Osazení jímky",
+ "Bottom level": "Úroveň dna",
+ "Cesspit drawing": "Výkres jímky",
+ "Cesspit drawing for ZTI": "Výkres jímky do ZTI",
+ "Open the cesspit drawing": "Otevřít výkres jímky",
+ "Section A-A´ and plan of the cesspit dimensioned by its type (L, Š, V, B, Vn, DN, Ø 600) with its levels, on a sheet of its own under Drawings to print; it redraws itself when the type changes.": "Řez A-A´ a půdorys jímky okótované podle jejího typu (L, Š, V, B, Vn, DN, Ø 600) s výškami osazení, na vlastním listu ve Výkresech k tisku; při změně typu se překreslí sám.",
+ "The cesspit of this drawing is no longer in the model.": "Jímka tohoto výkresu už v modelu není.",
+ "Pick a placed Klartec cesspit.": "Vyberte osazenou jímku Klartec.",
+ "Cesspit drawing: its sheet made under Drawings to print. It redraws itself when the type changes.": "Výkres jímky: list vytvořen ve Výkresech k tisku. Při změně typu se překreslí sám."
 }

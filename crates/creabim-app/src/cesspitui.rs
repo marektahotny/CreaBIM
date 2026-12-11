@@ -229,6 +229,32 @@ impl CreaBimApp {
             Ok(_) => name,
             Err(e) => format!("Couldn't do that: {e}"),
         };
+        // its drawing, when made, on the paper and at the scale the new
+        // size wants
+        let model = self.doc.model();
+        if !creabim_geom::cesspitdetail::views_of(model, id).is_empty() {
+            if let Some((Some(tx), _)) = creabim_geom::docset::cesspit_sheet(model, id) {
+                let _ = self.doc.commit(tx);
+            }
+        }
+    }
+
+    /// The drawing of cesspit `id` on its ZTI sheet, made when it has
+    /// none, and opened.
+    pub(super) fn cesspit_drawing(&mut self, id: ElementId) {
+        match creabim_geom::docset::cesspit_sheet(self.doc.model(), id) {
+            None => self.status = "Pick a placed Klartec cesspit.".into(),
+            Some((tx, sheet)) => {
+                if let Some(tx) = tx {
+                    let r = self.doc.commit(tx);
+                    self.report(
+                        r,
+                        "Cesspit drawing: its sheet made under Drawings to print. It redraws itself when the type changes.",
+                    );
+                }
+                self.active_view = Some(sheet);
+            }
+        }
     }
 }
 
@@ -242,13 +268,17 @@ fn cover_use(c: &str) -> &'static str {
     }
 }
 
-/// A placed cesspit's size and cover, to change in its properties.
-/// Returns the new ones when either changed.
-pub(super) fn cesspit_fields(
-    ui: &mut egui::Ui,
-    model: &Model,
-    e: &Element,
-) -> Option<(&'static str, &'static str)> {
+/// What a placed cesspit's properties ask for.
+pub(super) enum CesspitAsk {
+    /// Its new size and cover.
+    Size(&'static str, &'static str),
+    /// Its drawing on its own ZTI sheet.
+    Drawing,
+}
+
+/// A placed cesspit's size and cover, to change in its properties, and
+/// its dimensioned drawing for the ZTI.
+pub(super) fn cesspit_fields(ui: &mut egui::Ui, model: &Model, e: &Element) -> Option<CesspitAsk> {
     let key = creabim_core::objects::type_of(model, e)?
         .catalogue
         .as_deref()?;
@@ -284,5 +314,20 @@ pub(super) fn cesspit_fields(
     ui.collapsing(t("Maker's values"), |ui| {
         values(ui, cesspit::by_code(code).unwrap_or(tank))
     });
-    (code != tank.code || cv != cover).then_some((code, cv))
+    // its section and plan with every size, on a sheet of the ZTI
+    // (George 2026-12-11)
+    let drawn = !creabim_geom::cesspitdetail::views_of(model, e.id).is_empty();
+    let label = if drawn {
+        "Open the cesspit drawing"
+    } else {
+        "Cesspit drawing for ZTI"
+    };
+    let ask = ui
+        .button(t(label))
+        .on_hover_text(t("Section A-A´ and plan of the cesspit dimensioned by its type (L, Š, V, B, Vn, DN, Ø 600) with its levels, on a sheet of its own under Drawings to print; it redraws itself when the type changes."))
+        .clicked();
+    if code != tank.code || cv != cover {
+        return Some(CesspitAsk::Size(code, cv));
+    }
+    ask.then_some(CesspitAsk::Drawing)
 }

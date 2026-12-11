@@ -1012,6 +1012,7 @@ spec_enum! {
         TrussReactions = "truss_reactions",
         RebarDetail = "rebar_detail",
         RebarList = "rebar_list",
+        CesspitDetail = "cesspit_detail",
     }
 }
 

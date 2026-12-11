@@ -29,8 +29,9 @@
 //! at ±0, as the water meter shaft's.
 
 use super::valvebox::rod;
-use super::{cylinder, look, metal, prism, squircle, stack, v2, v3, Build, Look};
+use super::{cylinder, look, metal, squircle, stack, v2, v3, Build, Look};
 use crate::objects::{CatalogueObject, Mount, ObjectCategory};
+use crate::EditMesh;
 use crate::Hatch;
 use glam::DVec2;
 use std::f64::consts::TAU;
@@ -180,11 +181,11 @@ pub const DEFAULT_COVER: &str = "B 125";
 
 /// The connecting pipe of KL AN 24's two tanks: DN 200, its axis 937
 /// over their bottom (off its drawing).
-const TWIN_PIPE: (f64, f64) = (0.2, 0.937);
+pub const TWIN_PIPE: (f64, f64) = (0.2, 0.937);
 
 /// The cover's frame: its flange Ø 780 on the slab, 100 high to the lid's
 /// top (off the drawings).
-const FRAME: (f64, f64) = (0.78, 0.1);
+pub const FRAME: (f64, f64) = (0.78, 0.1);
 
 impl Tank {
     /// Its height over all, m: V and the roof slab over it, or V where V
@@ -217,6 +218,58 @@ impl Tank {
     /// The volume as the maker writes it ("0,75", "6").
     pub fn volume_text(&self) -> String {
         format!("{}", self.volume).replace('.', ",")
+    }
+
+    /// The tanks along its length, from and to, m (its middle at 0): one,
+    /// or KL AN 24's two of 3600, 600 apart.
+    pub fn spans(&self) -> Vec<(f64, f64)> {
+        let x0 = -self.l / 2.0;
+        if self.twin {
+            let one = (self.l - 0.6) / 2.0;
+            vec![(x0, x0 + one), (self.l / 2.0 - one, self.l / 2.0)]
+        } else {
+            vec![(x0, self.l / 2.0)]
+        }
+    }
+
+    /// Where its inlets come in across it, m (`-w..0`): in the middle, or
+    /// 600 from either side.
+    pub fn inlet_ys(&self) -> Vec<f64> {
+        if self.two_inlets {
+            vec![-0.6, -self.w + 0.6]
+        } else {
+            vec![-self.w / 2.0]
+        }
+    }
+
+    /// The middle of each tank's opening Ø 600 in plan, m: on the first
+    /// inlet's axis, [`Tank::opening`] from the tank's inlet end; a round
+    /// tank's in its middle.
+    pub fn openings(&self) -> Vec<DVec2> {
+        self.spans()
+            .iter()
+            .map(|&(a, _)| {
+                if self.round {
+                    v2(0.0, -self.w / 2.0)
+                } else {
+                    v2(a + self.opening, self.inlet_ys()[0])
+                }
+            })
+            .collect()
+    }
+
+    /// The inlet pipe's axis over the tank's bottom, m.
+    pub fn inlet_axis(&self) -> f64 {
+        self.vn + self.pipe_od() / 2.0
+    }
+
+    /// The wall's thickness `z` over the bottom, m: the tub's walls taper
+    /// from [`Tank::wall`]`.1` on its floor to `.0` under the slab.
+    pub fn wall_at(&self, z: f64) -> f64 {
+        let (wt, wb) = self.wall;
+        let zs = self.height() - self.b;
+        let f = ((z - self.floor) / (zs - self.floor)).clamp(0.0, 1.0);
+        wb + (wt - wb) * f
     }
 
     /// Its outer size as the maker writes it ("2700 × 1600 × 2000",
@@ -343,7 +396,10 @@ fn slab_with_opening(
             }
         }
     };
+    // every direction round, a long stave split so each piece of the
+    // top stays convex
     let n = dirs.len();
+    let mut round = vec![];
     for i in 0..n {
         let (a0, a1) = (
             dirs[i],
@@ -353,22 +409,43 @@ fn slab_with_opening(
                 dirs[0] + TAU
             },
         );
-        // a long stave split so each piece stays convex
         let steps = (((a1 - a0) / (TAU / 32.0)).ceil() as usize).max(1);
-        for k in 0..steps {
-            let (s0, s1) = (
-                a0 + (a1 - a0) * k as f64 / steps as f64,
-                a0 + (a1 - a0) * (k + 1) as f64 / steps as f64,
-            );
-            let p = |a: f64| c + DVec2::from_angle(a) * r;
-            b.add(
-                "Roof slab",
-                l.clone(),
-                prism(vec![p(s0), out(s0), out(s1), p(s1)], z0, z1),
-                false,
-            );
+        round.extend((0..steps).map(|k| a0 + (a1 - a0) * k as f64 / steps as f64));
+    }
+    let p = |a: f64| c + DVec2::from_angle(a) * r;
+    // one part: the slab round its opening
+    b.add(
+        "Roof slab",
+        l.clone(),
+        tube(
+            round.iter().map(|a| p(*a)).collect(),
+            round.iter().map(|a| out(*a)).collect(),
+            z0,
+            z1,
+        ),
+        false,
+    );
+}
+
+/// A closed solid between the outline `outer` and the hole `inner`
+/// (as many points each, both counterclockwise), `z0` to `z1`: up the
+/// outside, over the top, down the hole and back under the bottom.
+fn tube(inner: Vec<DVec2>, outer: Vec<DVec2>, z0: f64, z1: f64) -> EditMesh {
+    let n = outer.len();
+    debug_assert_eq!(inner.len(), n);
+    let rings = [(&outer, z0), (&outer, z1), (&inner, z1), (&inner, z0)];
+    let mut m = EditMesh::default();
+    for (pts, z) in rings {
+        m.vertices.extend(pts.iter().map(|q| q.extend(z)));
+    }
+    let at = |r: usize, j: usize| ((r % 4) * n + j % n) as u32;
+    for r in 0..4 {
+        for j in 0..n {
+            m.faces
+                .push(vec![at(r, j), at(r, j + 1), at(r + 1, j + 1), at(r + 1, j)]);
         }
     }
+    m
 }
 
 /// A round wall from `r0` to `r1` about `c`, `z0` to `z1`, in `n`
@@ -381,16 +458,12 @@ fn ring(
     z: (f64, f64),
     n: usize,
 ) {
-    for i in 0..n {
-        let (a0, a1) = (TAU * i as f64 / n as f64, TAU * (i + 1) as f64 / n as f64);
-        let p = |r: f64, a: f64| c + DVec2::from_angle(a) * r;
-        b.add(
-            name,
-            l.clone(),
-            prism(vec![p(r0, a0), p(r1, a0), p(r1, a1), p(r0, a1)], z.0, z.1),
-            false,
-        );
-    }
+    let round = |r: f64| -> Vec<DVec2> {
+        (0..n)
+            .map(|i| c + DVec2::from_angle(TAU * i as f64 / n as f64) * r)
+            .collect()
+    };
+    b.add(name, l.clone(), tube(round(r0), round(r1), z.0, z.1), false);
 }
 
 /// One tank body: the tub (its walls tapering from `wall.1` at the
@@ -473,7 +546,8 @@ pub fn cesspit(t: &Tank, cover: &str) -> CatalogueObject {
     let concrete = look(
         "Concrete C30/37, watertight",
         "concrete",
-        Hatch::Concrete,
+        // precast reinforced concrete: cut as such in sections
+        Hatch::Reinforced,
         [176, 176, 170],
         0.9,
     );
@@ -482,27 +556,9 @@ pub fn cesspit(t: &Tank, cover: &str) -> CatalogueObject {
     let seal = plastic("Pipe sleeve with sealing ring", [60, 60, 62]);
     let (l, w, h) = (t.l, t.w, t.height());
     let x0 = -l / 2.0;
-    // the tanks: one, or KL AN 24's two of 3600 600 apart
-    let tank_l = if t.twin { (l - 0.6) / 2.0 } else { l };
-    let spans: Vec<(f64, f64)> = if t.twin {
-        vec![(x0, x0 + tank_l), (l / 2.0 - tank_l, l / 2.0)]
-    } else {
-        vec![(x0, l / 2.0)]
-    };
-    // the inlets: in the middle, or 600 from either side; the opening on
-    // the back one's axis
-    let ys: Vec<f64> = if t.two_inlets {
-        vec![-0.6, -w + 0.6]
-    } else {
-        vec![-w / 2.0]
-    };
-    for &(a, z) in &spans {
-        // KL AN 24's second tank: its opening as far from its near end
-        let c = if t.round {
-            v2(0.0, -w / 2.0)
-        } else {
-            v2(a + t.opening, ys[0])
-        };
+    let spans = t.spans();
+    let ys = t.inlet_ys();
+    for (&(a, z), c) in spans.iter().zip(t.openings()) {
         body(&mut b, t, (a, z), c, &concrete, &iron, cover);
     }
     // the inlets through the left wall: the sleeve in the wall, the pipe
@@ -510,7 +566,7 @@ pub fn cesspit(t: &Tank, cover: &str) -> CatalogueObject {
     // down inside
     let od = t.pipe_od();
     let r = od / 2.0;
-    let za = t.vn + r; // the inlet's axis
+    let za = t.inlet_axis();
     let wall = t.wall.0.max(t.wall.1);
     let out = x0 - 0.15;
     for &y in &ys {
@@ -684,6 +740,15 @@ mod tests {
                 // the cover on the ground
                 assert!((o.object.offset + hi.z).abs() < 1e-9, "{}", o.name);
                 assert!(!o.object.plan_symbol().is_empty());
+                // its slab one part, not a list of pieces in Properties
+                let slabs = o
+                    .object
+                    .parts
+                    .iter()
+                    .filter(|p| p.name == "Roof slab")
+                    .count();
+                assert_eq!(slabs, if t.twin { 2 } else { 1 }, "{}", o.name);
+                assert!(o.object.parts.len() <= 16, "{}", o.name);
             }
         }
     }

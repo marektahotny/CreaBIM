@@ -1815,6 +1815,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::TrussReactions => core::ScheduleCategory::TrussReactions,
                 f::ScheduleCategory::RebarDetail => core::ScheduleCategory::RebarDetail,
                 f::ScheduleCategory::RebarList => core::ScheduleCategory::RebarList,
+                f::ScheduleCategory::CesspitDetail => core::ScheduleCategory::CesspitDetail,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {

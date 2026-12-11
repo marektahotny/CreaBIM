@@ -10597,7 +10597,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut zone_code: Option<(String, String)> = None;
         let show_visibility = matches!(e.kind, ElementKind::View(_));
         let mut object_type = false;
-        let mut cesspit_size: Option<(&'static str, &'static str)> = None;
+        let mut cesspit_ask: Option<cesspitui::CesspitAsk> = None;
         // a placed view's new scale: (its view, the scale)
         let mut rescale: Option<(ElementId, f64)> = None;
         let mut turn_by_line: Option<ElementId> = None;
@@ -13156,7 +13156,7 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     // a Klartec cesspit: its size and cover (George 2026-12-11)
                     if let Some(c) = cesspitui::cesspit_fields(ui, self.doc.model(), &e) {
-                        cesspit_size = Some(c);
+                        cesspit_ask = Some(c);
                     }
                     // a site object: which plans draw it (George 2026-11-29)
                     if let Some(l) = objectsui::drawings_field(ui, self.doc.model(), &e, o) {
@@ -13485,8 +13485,10 @@ crate::props::row(ui, "File names", |ui| {
                 None => {}
             }
         }
-        if let Some((code, cover)) = cesspit_size {
-            self.resize_cesspit(id, code, cover);
+        match cesspit_ask {
+            Some(cesspitui::CesspitAsk::Size(code, cover)) => self.resize_cesspit(id, code, cover),
+            Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
+            None => {}
         }
         if object_type {
             self.object_type_section(ui, id);
