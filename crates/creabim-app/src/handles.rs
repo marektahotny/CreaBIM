@@ -4831,7 +4831,7 @@ fn hold_lines(
             // an arc's or a curve's points have no straight line of their own
             let straight = !matches!(
                 &orig.kind,
-                ElementKind::Detail(dt) if matches!(dt.kind, DetailKind::Arc(_) | DetailKind::Curve(_))
+                ElementKind::Detail(dt) if matches!(dt.kind, DetailKind::Arc(_) | DetailKind::Curve(_) | DetailKind::Circle(_))
             );
             let prev = if i > 0 {
                 Some(i - 1)
@@ -4987,6 +4987,16 @@ fn grip_anchor(
     }
     match (kind, &orig.kind) {
         (HandleKind::Vertex { ring, i }, _) => {
+            // a circle's start or end turns about its centre
+            if let ElementKind::Detail(dt) = &orig.kind {
+                if matches!(dt.kind, DetailKind::Circle(_)) {
+                    let frame = creabim_core::DrawingFrame::of(model, dt.view)?;
+                    if i == 0 {
+                        return None;
+                    }
+                    return Some(frame.to_model(*dt.points.first()?));
+                }
+            }
             if matches!(
                 &orig.kind,
                 ElementKind::Detail(dt) if matches!(dt.kind, DetailKind::Arc(_) | DetailKind::Curve(_))

@@ -501,8 +501,20 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
         // scaled in the model, then laid back on the drawing
         ElementKind::Detail(d) => {
             let frame = crate::DrawingFrame::of(model, d.view)?;
+            let on = |p: DVec2| frame.to_drawing(t.point3(frame.to_model(p)));
+            // a circle mirrored runs round the other way
+            if let crate::DetailKind::Circle(_) = d.kind {
+                let (o, x, y) = (on(DVec2::ZERO), on(DVec2::X), on(DVec2::Y));
+                if (x - o).perp_dot(y - o) < 0.0 {
+                    d.flip = !d.flip;
+                }
+            }
             for p in &mut d.points {
-                *p = frame.to_drawing(t.point3(frame.to_model(*p)));
+                *p = on(*p);
+            }
+            // and stays round: its end as far out as its start
+            if let Some((_, r, ..)) = d.circle() {
+                d.set_radius(r);
             }
             if let Xform::Scale { factor, .. } = t {
                 d.width *= factor.abs();

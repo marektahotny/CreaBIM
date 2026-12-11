@@ -41,6 +41,10 @@ pub enum How {
     /// 2026-12-06): typing it raises or drops that end, so ends at
     /// different heights make a fall; the pipes joined there follow.
     Height { end: usize },
+    /// A drafted circle's or arc's radius, from its centre `a` to `b` on
+    /// it (George 2026-12-11): typing it makes the circle that size about
+    /// the same centre.
+    Radius,
 }
 
 /// One temporary dimension, in the plan's drawing.
@@ -77,6 +81,36 @@ pub struct TempState {
     /// The selected wall's angle being typed into (George 2026-12-07):
     /// in which view, for which wall, which of its angles.
     pub angle: Option<(ElementId, ElementId, usize)>,
+}
+
+/// A drafted circle or arc drawn in `view`, selected: its radius from its
+/// centre to the middle of the arc (to the right of a whole circle).
+pub fn circle_dims(model: &Model, view: ElementId, id: ElementId) -> Vec<TempDim> {
+    let Some(ElementKind::Detail(d)) = model.get(id).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let Some((c, r, a0, sweep)) = d.circle() else {
+        return vec![];
+    };
+    if d.view != view {
+        return vec![];
+    }
+    let at = if d.is_whole_circle() {
+        0.0
+    } else {
+        a0 + sweep / 2.0
+    };
+    vec![TempDim {
+        owner: id,
+        other: None,
+        a: c,
+        b: c + DVec2::from_angle(at) * r,
+        value: r,
+        how: How::Radius,
+        held: None,
+        to: String::new(),
+        reach: None,
+    }]
 }
 
 /// A placed dimension whose two ends are on levels (in a section or
@@ -850,6 +884,26 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
     if let How::Height { end } = d.how {
         return set_height(model, d, end, value);
     }
+    if d.how == How::Radius {
+        if value <= 0.0 {
+            return Err("Type a radius more than zero.".into());
+        }
+        let e = model.get(d.owner).ok_or("It is gone.")?;
+        let mut now = e.clone();
+        let ElementKind::Detail(c) = &mut now.kind else {
+            return Err("It is not a circle.".into());
+        };
+        c.set_radius(value);
+        let msg = format!(
+            "Radius {} → {}. Ctrl+Z to undo.",
+            crate::units::len(d.value),
+            crate::units::len(value)
+        );
+        return Ok((
+            Transaction::new("Set circle radius").replace(e.clone(), now),
+            msg,
+        ));
+    }
     // 0 sets it flush against what it measures to; a length must be more
     if value < 0.0 || (value == 0.0 && matches!(d.how, How::Length { .. } | How::Extent { .. })) {
         return Err(if value < 0.0 {
@@ -911,6 +965,7 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
             }
         }
         How::Height { .. } => unreachable!("heights are set above"),
+        How::Radius => unreachable!("radii are set above"),
         How::Extent { n } => {
             // the points on its far side along `n` move out
             let ElementKind::Site(site) = &e.kind else {
@@ -1720,7 +1775,10 @@ pub fn interact(
         return Some(r);
     }
     let near = xf.to_world(painter.clip_rect().center());
-    let mut dims = find(doc.model(), level, id, near, wref, foot);
+    let mut dims = circle_dims(doc.model(), view, id);
+    if dims.is_empty() {
+        dims = find(doc.model(), level, id, near, wref, foot);
+    }
     if dims.is_empty() {
         dims.extend(dim_level_temp(doc.model(), id, temp.click.unwrap_or(near)));
     }
@@ -1810,6 +1868,8 @@ pub fn interact(
             "|".to_string()
         } else if height {
             format!("Z {}", bare(d.value))
+        } else if d.how == How::Radius {
+            format!("R {}", bare(d.value))
         } else {
             bare(d.value)
         };
@@ -1856,7 +1916,9 @@ pub fn interact(
                 pal.raise,
             );
         }
-        if over_value {
+        if over_value && d.how == How::Radius {
+            *hint = Some("Click the value and type a new radius");
+        } else if over_value {
             *hint = Some("Click the value and type a new one: the element moves to make it true");
         } else if over_lock {
             *hint = Some(if d.held.is_some() {
@@ -1886,6 +1948,8 @@ pub fn interact(
             *status = Some(
                 if matches!(dims[i].how, How::Height { .. }) && dims[i].to == "±0,000" {
                     crate::i18n::tr("Type the height of this end of the riser from ±0,000, then Enter. Tab: the other end; Esc: stop.")
+                } else if dims[i].how == How::Radius {
+                    crate::i18n::tr("Type the circle's radius, then Enter. Esc: stop.")
                 } else if matches!(dims[i].how, How::Height { .. }) {
                     crate::i18n::tr("Type the height of this end above the floor (minus for below), then Enter. Tab: the other end; Esc: stop.")
                 } else {

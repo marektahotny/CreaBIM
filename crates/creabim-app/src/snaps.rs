@@ -67,6 +67,21 @@ pub enum SnapKind {
 
 static DIVISIONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// The drafted points (Bod) drawn in `view`, and where each is.
+pub fn detail_points(model: &creabim_core::Model, view: ElementId) -> Vec<(ElementId, DVec2)> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            creabim_core::ElementKind::Detail(d)
+                if d.view == view && matches!(d.kind, creabim_core::DetailKind::Point(_)) =>
+            {
+                Some((e.id, *d.points.first()?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The parts every edge snaps at, as ArchiCAD's special snaps: 0 off, else
 /// 3, 4, 5… (halves are the midpoint snap's).
 pub fn divisions() -> u8 {
@@ -1062,6 +1077,14 @@ impl Snapper {
                     Some(e.id),
                 );
             }
+        }
+    }
+
+    /// Every drafted point drawn in `view`: the middle of its cross, as an
+    /// end point, so a dimension can be put to it.
+    pub fn add_detail_points(&mut self, model: &creabim_core::Model, view: ElementId) {
+        for (id, p) in detail_points(model, view) {
+            self.point(p.extend(0.0), SnapKind::Endpoint, Source::Edge, Some(id));
         }
     }
 

@@ -153,6 +153,8 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Line => "draft-line",
         Tool::Polyline => "polyline",
         Tool::Arc => "arc-3pt",
+        Tool::Circle => "circle-centre",
+        Tool::Point => "point-cross",
         Tool::Curve => "curve-line",
         Tool::Radius => "radius",
         Tool::Diameter => "diameter",
@@ -2947,6 +2949,8 @@ impl CreaBimApp {
                 | Tool::Polyline
                 | Tool::Arc
                 | Tool::Curve
+                | Tool::Circle
+                | Tool::Point
                 | Tool::Slope
         );
         match front? {
@@ -4075,7 +4079,12 @@ impl CreaBimApp {
             }));
         }
         let sep = tool == Tool::RoomSeparator;
-        if sep || matches!(tool, Tool::Line | Tool::Polyline | Tool::Arc | Tool::Curve) {
+        if sep
+            || matches!(
+                tool,
+                Tool::Line | Tool::Polyline | Tool::Arc | Tool::Curve | Tool::Circle | Tool::Point
+            )
+        {
             let (look, key) = if sep {
                 (self.plan.details.separator.unwrap_or_default(), "sep")
             } else {

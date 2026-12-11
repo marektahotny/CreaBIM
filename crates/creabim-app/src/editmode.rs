@@ -184,12 +184,22 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
             let Some(frame) = creabim_core::DrawingFrame::of(model, d.view) else {
                 return vec![];
             };
+            // a circle's grips: its centre, its start and its end (a whole
+            // circle's end is its start, one grip)
+            let mut corners = d.model_points(frame);
+            let circle = matches!(
+                d.kind,
+                creabim_core::DetailKind::Circle(_) | creabim_core::DetailKind::Point(_)
+            );
+            if d.is_whole_circle() {
+                corners.truncate(2);
+            }
             vec![RingInfo {
                 ring: Ring::Outline,
-                corners: d.model_points(frame),
+                corners,
                 closed: d.kind.is_area(),
                 normal: frame.normal(),
-                reshapes: !matches!(d.kind, creabim_core::DetailKind::BreakLine),
+                reshapes: !circle && !matches!(d.kind, creabim_core::DetailKind::BreakLine),
             }]
         }
         ElementKind::Sketch(sk) if sk.circle.is_none() => {
@@ -380,6 +390,14 @@ fn set_corner(e: &mut Element, ring: Ring, i: usize, p: DVec2) -> Result<(), Str
         let c = path.get_mut(i).ok_or("that corner is gone")?;
         *c = p.extend(c.z);
         return Ok(());
+    }
+    // a circle's centre takes it along; its start or end turns it and
+    // sets its radius
+    if let (ElementKind::Detail(d), Ring::Outline) = (&mut e.kind, ring) {
+        if matches!(d.kind, creabim_core::DetailKind::Circle(_)) {
+            d.move_circle_point(i, p);
+            return Ok(());
+        }
     }
     let pts = ring_mut(&mut e.kind, ring).ok_or("that outline is gone")?;
     *pts.get_mut(i).ok_or("that corner is gone")? = p;
@@ -583,7 +601,8 @@ fn merge_if_on_neighbour(model: &Model, e: &mut Element, ring: Ring, i: usize) -
         return false;
     };
     let n = info.corners.len();
-    if n <= info.fewest() || i >= n {
+    // a circle's points are not corners to merge
+    if n <= info.fewest() || i >= n || !info.reshapes {
         return false;
     }
     let c = info.corners[i];

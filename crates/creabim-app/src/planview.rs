@@ -115,6 +115,12 @@ pub enum Tool {
     Arc,
     /// A drafted smooth curve through the points clicked.
     Curve,
+    /// A drafted circle or arc: its centre, its radius, then where it
+    /// starts and ends (Kružnica, George 2026-12-11).
+    Circle,
+    /// A drafted point: a small cross whose middle snaps, for a dimension
+    /// to it (Bod, George 2026-12-11).
+    Point,
     /// An underfloor heating zone in a room: an edge zone, a place of
     /// reduced output or a hole, drawn as a polygon or a rectangle.
     UfhZone,
@@ -133,7 +139,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 61] = [
+    pub const ALL: [Tool; 63] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -195,6 +201,9 @@ impl Tool {
         Tool::UfhZone,
         Tool::PipeSizes,
         Tool::Measure,
+        // last, so the tools before it keep their numbers
+        Tool::Circle,
+        Tool::Point,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -224,6 +233,8 @@ impl Tool {
             Tool::Polyline => "Polyline",
             Tool::Arc => "Arc by three points",
             Tool::Curve => "Curve",
+            Tool::Circle => "Circle by centre",
+            Tool::Point => "Point",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -288,6 +299,8 @@ impl Tool {
             Tool::Slope => "Click a sloping line (a roof, a ramp, terrain, a pipe in a section) or two points on it, then the side the arrow goes. In a plan, click a pipe: its own fall is read and kept up to date; elsewhere click two points the way it falls, its slope is typed in the top bar.",
             Tool::Line => "Click the start and the end of a line; it is drawn in this view only, in the pen and line type picked in the top bar. Snaps to ends, middles and edges; Shift keeps it square; type a length and Enter.",
             Tool::Arc => "Click the arc's start, its end, then a point it passes through; it is drawn in this view only, in the pen and line type picked in the top bar. Points snap to ends, middles and edges.",
+            Tool::Point => "Click where a point goes: a small cross, drawn in this view only in the pen picked in the top bar. Its middle snaps, so a dimension can be put to it; it follows the point when it is moved.",
+            Tool::Circle => "Click the centre, then the radius (click, or type it and Enter), then where the arc starts and where it ends; it goes round the way the pointer goes, Space turns it. Enter or a click on its start makes a whole circle. Drawn in this view only, in the pen and line type picked in the top bar; points snap onto it.",
             Tool::Curve => "Click the points a smooth curve passes through (paths, beds, terrain edges); Enter, a double-click or a right-click finishes it, the first point again closes it. Pen and line type in the top bar; move its points later by their grips.",
             Tool::Polyline => "Click the points of a continuous line of straight segments; Enter, a double-click or a right-click finishes it, the first point again closes it. Shift keeps a segment square; type a length and Enter. Pen and line type in the top bar.",
             Tool::Radius => "Click an arc or circle, or three points on one. Then click where the dimension line goes.",
@@ -2472,9 +2485,14 @@ fn show_pane(
     if response.clicked() {
         state.temp.click = response.interact_pointer_pos().map(|p| xf.to_world(p));
     }
+    // a drafted circle selected shows its radius in any drawing
+    let circle_picked = selection.others.is_empty()
+        && selection
+            .active
+            .is_some_and(|id| !crate::tempdims::circle_dims(doc.model(), view, id).is_empty());
     let temp_level = match kind {
         PaneKind::Plan { level } if !level_picked => Some(level),
-        PaneKind::Section { .. } if level_picked => Some(view),
+        PaneKind::Section { .. } if level_picked || circle_picked => Some(view),
         _ => None,
     };
     if let (Some(level), Tool::Select, false) = (temp_level, tool, state.temp_dims_off) {
@@ -3416,6 +3434,7 @@ fn show_pane(
     // a callout's box or a detail component being drawn, and Enter to
     // finish the component
     if tool == Tool::Callout || crate::detailtool::drafts(tool) {
+        crate::detailtool::follow(state, view, hover_world);
         crate::detailtool::preview(
             doc.model(),
             &painter,
@@ -3441,6 +3460,15 @@ fn show_pane(
         {
             state.details.swap = !state.details.swap;
             state.status = Some("The membrane goes on the other side.".into());
+        }
+        // Space turns the arc being drawn round the other way
+        if tool == Tool::Circle
+            && space
+            && state.details.view == Some(view)
+            && state.details.path.len() == 3
+        {
+            state.details.swap = !state.details.swap;
+            state.status = Some("The arc goes round the other way.".into());
         }
         let double = response.double_clicked() && crate::detailtool::finishable(state);
         if crate::detailtool::drafts(tool)
@@ -4926,6 +4954,8 @@ fn plan_click(
         | Tool::Polyline
         | Tool::Arc
         | Tool::Curve
+        | Tool::Circle
+        | Tool::Point
         | Tool::Slope => Ok(()),
         // a library profile placed at the click, pulled up (MU36)
         Tool::Extrusion if state.parts.extrusion_library.is_some() => {
@@ -6632,7 +6662,15 @@ fn refresh_snaps(
             .collect();
         let mut valves = valves;
         valves.extend(foreign_underlay(model, view, &plan.items));
+        // a drafted point snaps at its middle only, not at its cross's
+        // arms (George 2026-12-11)
+        valves.extend(
+            crate::snaps::detail_points(model, view)
+                .into_iter()
+                .map(|p| p.0),
+        );
         let mut s = Snapper::from_drawing(&plan.items, &valves);
+        s.add_detail_points(model, view);
         s.add_underlay_centres(model, view);
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
@@ -7800,14 +7838,7 @@ fn draw_thin(painter: &egui::Painter, xf: &Xf, item: &PlanItem, o: &Ovr) -> Opti
             pen,
             ..
         } if *pen != Pen::Underlay => {
-            let n = 24;
-            let pts: Vec<Pos2> = (0..=n)
-                .map(|i| {
-                    let t = start + (end - start) * i as f64 / n as f64;
-                    xf.to_screen(*center + DVec2::from_angle(t) * *radius)
-                })
-                .collect();
-            line(&pts, pen);
+            line(&arc_points(xf, *center, *radius, *start, *end), pen);
         }
         PlanItem::Polygon { pen, points, .. } if *pen != Pen::Cut => {
             let mut pts: Vec<Pos2> = points.iter().map(|p| xf.to_screen(*p)).collect();
@@ -8118,14 +8149,40 @@ pub fn draw_item_with(
             } else {
                 ink
             };
-            let n = 24;
-            let pts: Vec<Pos2> = (0..=n)
-                .map(|i| {
-                    let t = start + (end - start) * i as f64 / n as f64;
-                    xf.to_screen(*center + DVec2::from_angle(t) * *radius)
-                })
-                .collect();
-            painter.add(egui::Shape::line(pts, Stroke::new(1.0, ink)));
+            let pts = arc_points(xf, *center, *radius, *start, *end);
+            match pen {
+                // a drafted circle or arc: its pen's width and line type,
+                // as a drafted line (George 2026-12-11)
+                Pen::Drafted(look) => {
+                    let w = if selected {
+                        2.0
+                    } else {
+                        (look.pen.mm() * 7.0).clamp(0.8, 3.5) as f32
+                    };
+                    match look.kind.dashes() {
+                        None => {
+                            painter.add(egui::Shape::line(pts, Stroke::new(w, ink)));
+                        }
+                        Some(d) => {
+                            let v: Vec<DVec2> = pts
+                                .iter()
+                                .map(|p| DVec2::new(p.x as f64, p.y as f64))
+                                .collect();
+                            let dashes: Vec<f64> = d.iter().map(|d| d * 2.5).collect();
+                            for piece in creabim_geom::looks::dash_polyline(&v, &dashes, w as f64) {
+                                let q: Vec<Pos2> = piece
+                                    .iter()
+                                    .map(|p| egui::pos2(p.x as f32, p.y as f32))
+                                    .collect();
+                                painter.add(egui::Shape::line(q, Stroke::new(w, ink)));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    painter.add(egui::Shape::line(pts, Stroke::new(1.0, ink)));
+                }
+            }
         }
         PlanItem::Label { at, text, .. } => {
             let p = xf.to_screen(*at);
@@ -8525,10 +8582,30 @@ pub fn is_mark(item: &PlanItem) -> bool {
     }
 }
 
+/// Is `p` (near the circle) along the part of it an arc from `start` to
+/// `end` (radians, counter-clockwise) covers, or within `tol` of its ends?
+/// An open arc is picked on itself, not on the rest of its circle.
+fn on_arc_span(p: DVec2, center: DVec2, radius: f64, start: f64, end: f64, tol: f64) -> bool {
+    let tau = std::f64::consts::TAU;
+    let sweep = end - start;
+    if sweep.abs() >= tau - 1e-9 {
+        return true;
+    }
+    let (lo, span) = if sweep >= 0.0 {
+        (start, sweep)
+    } else {
+        (end, -sweep)
+    };
+    let along = ((p - center).to_angle() - lo).rem_euclid(tau);
+    let slack = tol / radius.max(1e-9);
+    along <= span + slack || along >= tau - slack
+}
+
 fn arc_points(xf: &Xf, center: DVec2, radius: f64, start: f64, end: f64) -> Vec<Pos2> {
-    (0..=24)
+    let n = creabim_geom::detail::arc_steps(end - start);
+    (0..=n)
         .map(|i| {
-            let t = start + (end - start) * i as f64 / 24.0;
+            let t = start + (end - start) * i as f64 / n as f64;
             xf.to_screen(center + DVec2::from_angle(t) * radius)
         })
         .collect()
@@ -10724,9 +10801,11 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
                 center,
                 radius,
                 pen,
-                ..
+                start,
+                end,
             } if !matches!(pen, Pen::Underlay | Pen::Hidden)
-                && (p.distance(*center) - radius).abs() < tol =>
+                && (p.distance(*center) - radius).abs() < tol
+                && on_arc_span(p, *center, *radius, *start, *end, tol) =>
             {
                 found(*id)
             }
