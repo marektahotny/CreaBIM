@@ -451,75 +451,208 @@ fn build(std: &Standard, local: &Local) -> Tables {
     }
 }
 
+/// The standard and the translation in use: the folder's where newer
+/// than the program's own; with where each came from and what could not
+/// be read.
+fn chosen() -> (Standard, Local, String, String, Vec<String>) {
+    let mut std: Standard =
+        serde_json::from_str(BUILT_IN_STANDARD).expect("the built-in DSS reads");
+    let mut local: Local =
+        serde_json::from_str(BUILT_IN_LOCAL).expect("the built-in DSS translation reads");
+    let mut words = vec![];
+    let mut std_from = "v programe".to_string();
+    let mut local_from = "v programe".to_string();
+    let folder = || {
+        format!(
+            "z priečinka {}",
+            dir().map(|d| d.display().to_string()).unwrap_or_default()
+        )
+    };
+    match from_dir::<Standard>(STANDARD_FILE) {
+        Some(Ok(s)) if s.stazeno > std.stazeno && !s.vlastnosti.is_empty() => {
+            std = s;
+            std_from = folder();
+        }
+        Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
+        _ => {}
+    }
+    match from_dir::<Local>(LOCAL_FILE) {
+        Some(Ok(l)) if l.verzia > local.verzia && !l.triedy.is_empty() => {
+            local = l;
+            local_from = folder();
+        }
+        Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
+        _ => {}
+    }
+    (std, local, std_from, local_from, words)
+}
+
+/// The Czech names of the properties of CreaBIM's classes with no Slovak
+/// name yet.
+fn untranslated(t: &Tables, std: &Standard, local: &Local) -> Vec<String> {
+    t.classes
+        .iter()
+        .flat_map(Class::all_prop_indexes)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|i| &std.vlastnosti[i].n)
+        .filter(|n| !local.vlastnosti.contains_key(*n))
+        .cloned()
+        .collect()
+}
+
+/// The codes of CreaBIM's classes the standard has no template for.
+fn missing_classes(t: &Tables) -> Vec<&'static str> {
+    t.classes
+        .iter()
+        .filter(|c| {
+            c.ifc.is_empty()
+                && c.props.is_empty()
+                && c.permit.is_empty()
+                && c.build.is_empty()
+                && c.operate.is_empty()
+        })
+        .map(|c| c.code)
+        .collect()
+}
+
+fn load() -> Tables {
+    let (std, local, std_from, local_from, words) = chosen();
+    let mut t = build(&std, &local);
+    let untranslated = untranslated(&t, &std, &local).len();
+    let missing = missing_classes(&t);
+    let mut s = format!(
+        "DSS stiahnutý {} ({std_from}), preklad {} ({local_from})",
+        std.stazeno, local.verzia
+    );
+    if untranslated > 0 {
+        s.push_str(&format!(
+            "; vlastnosti bez prekladu (po česky): {untranslated}"
+        ));
+    }
+    if !missing.is_empty() {
+        s.push_str(&format!("; triedy, ktoré DSS nemá: {}", missing.join(", ")));
+    }
+    for w in words {
+        s.push_str("; ");
+        s.push_str(&w);
+    }
+    t.source = s;
+    t
+}
+
+/// The tables in use; replaced whole when a newer standard is taken
+/// ([`install`]), the earlier ones kept, as what was read from them may
+/// still be held.
+static CURRENT: std::sync::RwLock<Option<&'static Tables>> = std::sync::RwLock::new(None);
+
 fn tables() -> &'static Tables {
-    static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(|| {
-        let mut std: Standard =
-            serde_json::from_str(BUILT_IN_STANDARD).expect("the built-in DSS reads");
-        let mut local: Local =
-            serde_json::from_str(BUILT_IN_LOCAL).expect("the built-in DSS translation reads");
-        let mut words = vec![];
-        let mut std_from = "v programe".to_string();
-        let mut local_from = "v programe".to_string();
-        // the folder's files where they are newer than the program's own
-        match from_dir::<Standard>(STANDARD_FILE) {
-            Some(Ok(s)) if s.stazeno > std.stazeno && !s.vlastnosti.is_empty() => {
-                std = s;
-                std_from = format!(
-                    "z priečinka {}",
-                    dir().map(|d| d.display().to_string()).unwrap_or_default()
-                );
-            }
-            Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
-            _ => {}
-        }
-        match from_dir::<Local>(LOCAL_FILE) {
-            Some(Ok(l)) if l.verzia > local.verzia && !l.triedy.is_empty() => {
-                local = l;
-                local_from = format!(
-                    "z priečinka {}",
-                    dir().map(|d| d.display().to_string()).unwrap_or_default()
-                );
-            }
-            Some(Err(e)) => words.push(format!("súbor sa nedá prečítať: {e}")),
-            _ => {}
-        }
-        let mut t = build(&std, &local);
-        let untranslated = t
-            .classes
-            .iter()
-            .flat_map(Class::all_prop_indexes)
-            .filter(|i| !local.vlastnosti.contains_key(&std.vlastnosti[*i].n))
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        let missing: Vec<&str> = local
-            .triedy
-            .iter()
-            .zip(&t.classes)
-            .filter(|(_, c)| {
-                c.ifc.is_empty() && c.props.is_empty() && c.permit.is_empty() && c.build.is_empty()
-            })
-            .map(|(l, _)| l.kod.as_str())
-            .collect();
-        let mut s = format!(
-            "DSS stiahnutý {} ({std_from}), preklad {} ({local_from})",
-            std.stazeno, local.verzia
-        );
-        if untranslated > 0 {
-            s.push_str(&format!(
-                "; vlastnosti bez prekladu (po česky): {untranslated}"
-            ));
-        }
-        if !missing.is_empty() {
-            s.push_str(&format!("; triedy, ktoré DSS nemá: {}", missing.join(", ")));
-        }
-        for w in words {
-            s.push_str("; ");
-            s.push_str(&w);
-        }
-        t.source = s;
-        t
+    if let Some(t) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
+        return t;
+    }
+    let mut w = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = *w {
+        return t;
+    }
+    let t: &'static Tables = Box::leak(Box::new(load()));
+    *w = Some(t);
+    t
+}
+
+/// Read the standard again (after a newer `dss.json` was put in the
+/// folder).
+pub fn reload() {
+    let t: &'static Tables = Box::leak(Box::new(load()));
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(t);
+}
+
+/// What a downloaded standard would change, before it is taken.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    /// The day it was taken from comBIMe.
+    pub edition: String,
+    /// Newer than the one in use.
+    pub newer: bool,
+    /// Its properties, all of them.
+    pub props: usize,
+    /// CreaBIM's classes it has, of how many.
+    pub classes_found: usize,
+    pub classes_total: usize,
+    /// CreaBIM's classes it has not.
+    pub missing: Vec<String>,
+    /// The properties of CreaBIM's classes with no Slovak name yet
+    /// (shown in Czech).
+    pub untranslated: Vec<String>,
+    /// CreaBIM's classes whose properties asked for in a phase change.
+    pub changed: Vec<String>,
+}
+
+fn read_standard(text: &str) -> Result<Standard, String> {
+    let s: Standard = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("súbor nie je DSS v tvare dss.json: {e}"))?;
+    if s.vlastnosti.is_empty() || s.skupiny.is_empty() || s.stazeno.trim().is_empty() {
+        return Err("v súbore chýbajú vlastnosti, skupiny alebo dátum stiahnutia".into());
+    }
+    Ok(s)
+}
+
+/// What the standard `text` (a `dss.json`) would change.
+pub fn preview(text: &str) -> Result<Preview, String> {
+    let cand = read_standard(text)?;
+    let (_, local, ..) = chosen();
+    let new = build(&cand, &local);
+    let now = tables();
+    let names = |t: &Tables, l: &[usize]| -> std::collections::BTreeSet<&'static str> {
+        l.iter()
+            .filter_map(|i| t.props.get(*i))
+            .map(|p| p.name)
+            .collect()
+    };
+    let missing: Vec<String> = missing_classes(&new)
+        .iter()
+        .map(|c| c.to_string())
+        .collect();
+    let changed = new
+        .classes
+        .iter()
+        .filter(|c| !missing.iter().any(|m| m == c.code))
+        .filter(|c| {
+            let Some(o) = now.classes.iter().find(|o| o.code == c.code) else {
+                return true;
+            };
+            names(&new, &c.permit) != names(now, &o.permit)
+                || names(&new, &c.build) != names(now, &o.build)
+                || names(&new, &c.operate) != names(now, &o.operate)
+        })
+        .map(|c| c.title())
+        .collect();
+    Ok(Preview {
+        edition: cand.stazeno.clone(),
+        newer: cand.stazeno.as_str() > now.edition.as_str(),
+        props: cand.vlastnosti.len(),
+        classes_total: new.classes.len(),
+        classes_found: new.classes.len() - missing.len(),
+        untranslated: untranslated(&new, &cand, &local),
+        missing,
+        changed,
     })
+}
+
+/// Take the standard `text` (a `dss.json`): write it into the folder
+/// (the one there before kept as `dss-predosly.json`) and read it.
+pub fn install(text: &str) -> Result<std::path::PathBuf, String> {
+    read_standard(text)?;
+    let folder = dir().ok_or("nie je určený priečinok DSS pri programe")?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let path = folder.join(STANDARD_FILE);
+    let tmp = folder.join("dss.json.novy");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if path.is_file() {
+        let _ = std::fs::copy(&path, folder.join("dss-predosly.json"));
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    reload();
+    Ok(path)
 }
 
 /// Where the standard in use comes from and how old it is, in words.
@@ -2021,6 +2154,36 @@ mod tests {
             fire_parts("EI 45-C"),
             (Some("EI".into()), Some("45".into()), None)
         );
+    }
+
+    /// A downloaded standard is shown before it is taken: what is the
+    /// same as in use changes nothing, a newer one names what changes.
+    #[test]
+    fn a_downloaded_standard_is_previewed() {
+        let same = preview(BUILT_IN_STANDARD).unwrap();
+        assert!(!same.newer);
+        assert_eq!(same.classes_found, same.classes_total);
+        assert!(
+            same.changed.is_empty() && same.untranslated.is_empty(),
+            "{same:?}"
+        );
+        let mut std: serde_json::Value = serde_json::from_str(BUILT_IN_STANDARD).unwrap();
+        std["stazeno"] = "2099-01-01".into();
+        let props = std["vlastnosti"].as_array_mut().unwrap();
+        props.push(serde_json::json!({"n": "nová vlastnost", "t": "text"}));
+        let new = props.len() - 1;
+        for g in std["skupiny"].as_array_mut().unwrap() {
+            for t in g["sablony"].as_array_mut().unwrap() {
+                if t["k"] == "QQC001" && t.get("sf").is_none() {
+                    t["iv"].as_array_mut().unwrap().push(new.into());
+                }
+            }
+        }
+        let p = preview(&std.to_string()).unwrap();
+        assert!(p.newer);
+        assert_eq!(p.untranslated, vec!["nová vlastnost".to_string()]);
+        assert_eq!(p.changed, vec![class("QQC001").unwrap().title()]);
+        assert!(preview("{}").is_err());
     }
 
     #[test]

@@ -21,6 +21,48 @@ pub(super) struct DssUi {
     /// The measures and marks of the model, for the revision they were
     /// worked out for: Properties shows them every frame.
     cx: Option<(u64, std::rc::Rc<dss::Ctx>)>,
+    /// The newer standard asked of dss.ardit.cz (George 2026-12-11).
+    online: Option<std::sync::Arc<std::sync::Mutex<Online>>>,
+}
+
+/// Where the DSS viewer gives the standard.
+const DSS_URL: &str = "https://dss.ardit.cz/dss.json";
+
+/// The standard asked of dss.ardit.cz.
+enum Online {
+    Busy,
+    Failed(String),
+    Ready(String, dss::Preview),
+    Taken(String),
+}
+
+/// Ask dss.ardit.cz for its standard, on a thread of its own.
+fn fetch_standard(ctx: &egui::Context) -> std::sync::Arc<std::sync::Mutex<Online>> {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(Online::Busy));
+    let out = state.clone();
+    let ctx = ctx.clone();
+    let _ = std::thread::Builder::new()
+        .name("dss-online".into())
+        .spawn(move || {
+            let got = ureq::AgentBuilder::new()
+                .timeout_connect(std::time::Duration::from_secs(15))
+                .timeout_read(std::time::Duration::from_secs(60))
+                .build()
+                .get(DSS_URL)
+                .set("User-Agent", "CreaBIM")
+                .call()
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.into_string().map_err(|e| e.to_string()))
+                .and_then(|text| dss::preview(&text).map(|p| (text, p)));
+            if let Ok(mut s) = out.lock() {
+                *s = match got {
+                    Ok((text, p)) => Online::Ready(text, p),
+                    Err(e) => Online::Failed(e),
+                };
+            }
+            ctx.request_repaint();
+        });
+    state
 }
 
 /// The classes that fit an element of this kind: rooms take spaces,
@@ -272,13 +314,92 @@ impl CreaBimApp {
                 let folder = dss::dir()
                     .map(|d| d.display().to_string())
                     .unwrap_or_else(|| "DSS pri programe".into());
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}. Novší štandard: stiahnite dss.json z dss.ardit.cz do priečinka {folder} a spustite program znova.",
-                        dss::source()
-                    ))
-                    .weak(),
-                );
+                ui.label(egui::RichText::new(format!("{}.", dss::source())).weak());
+                ui.horizontal(|ui| {
+                    let busy = self
+                        .dss
+                        .online
+                        .as_ref()
+                        .and_then(|o| o.lock().ok().map(|s| matches!(*s, Online::Busy)))
+                        .unwrap_or(false);
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Skontrolovať novší DSS na dss.ardit.cz"))
+                        .on_hover_text(format!(
+                            "Stiahne {DSS_URL} a ukáže, čo sa zmení. Použije sa až po potvrdení; uloží sa do priečinka {folder}."
+                        ))
+                        .clicked()
+                    {
+                        self.dss.online = Some(fetch_standard(ui.ctx()));
+                    }
+                    if busy {
+                        ui.spinner();
+                        ui.label("Sťahujem…");
+                    }
+                });
+                // dev shots: a saved dss.json in place of the download
+                if self.dss.online.is_none() {
+                    if let Some(f) = std::env::var_os("CREABIM_SHOT_DSS_JSON") {
+                        let st = match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| dss::preview(&t).map(|p| (t, p))) {
+                            Ok((t, p)) => Online::Ready(t, p),
+                            Err(e) => Online::Failed(e),
+                        };
+                        self.dss.online = Some(std::sync::Arc::new(std::sync::Mutex::new(st)));
+                    }
+                }
+                let mut take: Option<String> = None;
+                if let Some(state) = self.dss.online.clone() {
+                    if let Ok(st) = state.lock() {
+                        match &*st {
+                            Online::Busy => {}
+                            Online::Failed(e) => {
+                                ui.colored_label(ui.visuals().error_fg_color, format!("DSS sa nepodarilo stiahnuť: {e}"));
+                            }
+                            Online::Taken(msg) => {
+                                ui.label(msg);
+                            }
+                            Online::Ready(text, p) if !p.newer => {
+                                let _ = text;
+                                ui.label(format!(
+                                    "Na dss.ardit.cz je DSS stiahnutý {}; novší ako ten, ktorý používate ({}), nie je.",
+                                    p.edition,
+                                    dss::edition()
+                                ));
+                            }
+                            Online::Ready(text, p) => {
+                                ui.label(format!(
+                                    "Na dss.ardit.cz je novší DSS stiahnutý {} (teraz {}): {} vlastností, triedy CreaBIM {} z {}.",
+                                    p.edition,
+                                    dss::edition(),
+                                    p.props,
+                                    p.classes_found,
+                                    p.classes_total
+                                ));
+                                let list = |ui: &mut egui::Ui, title: String, items: &[String]| {
+                                    if !items.is_empty() {
+                                        egui::CollapsingHeader::new(title).default_open(false).show(ui, |ui| {
+                                            ui.label(items.join(", "));
+                                        });
+                                    }
+                                };
+                                list(ui, format!("Zmenia sa povinné vlastnosti tried: {}", p.changed.len()), &p.changed);
+                                list(ui, format!("Vlastnosti bez slovenského prekladu (ukážu sa po česky): {}", p.untranslated.len()), &p.untranslated);
+                                list(ui, format!("Triedy, ktoré nový DSS nemá: {}", p.missing.len()), &p.missing);
+                                if ui.button("Použiť nový DSS").clicked() {
+                                    take = Some(text.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(text) = take {
+                    let msg = match dss::install(&text) {
+                        Ok(path) => format!("Nový DSS sa používa ({}), uložený v {}.", dss::edition(), path.display()),
+                        Err(e) => format!("Nový DSS sa nepodarilo uložiť: {e}"),
+                    };
+                    self.dss.online = Some(std::sync::Arc::new(std::sync::Mutex::new(Online::Taken(msg))));
+                    self.dss.cx = None;
+                    recheck = true;
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(format!("Zaradených prvkov: {}", check.classified));
