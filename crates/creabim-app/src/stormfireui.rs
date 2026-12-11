@@ -644,8 +644,35 @@ impl CreaBimApp {
                 if let creabim_core::ElementKind::Pipe(q) = &mut after.kind {
                     let z = model.level(q.level).map_or(0.0, |l| l.elevation);
                     let end = if start { &mut q.start } else { &mut q.end };
+                    let from = *end + glam::DVec3::Z * z;
                     *end = glam::DVec3::new(end.x, end.y, to.z - z);
-                    let tx = Transaction::new("Join a stack's pieces").replace(before, after);
+                    let system = q.system.clone();
+                    let mut tx = Transaction::new("Join a stack's pieces").replace(before, after);
+                    // the lying pipes joined at the moved end go with it
+                    // (George 2026-12-11: his D50 on the upper piece's
+                    // foot then comes into the stack with the WC branch)
+                    for e in model.iter().filter(|e| e.id != id) {
+                        let creabim_core::ElementKind::Pipe(p) = &e.kind else {
+                            continue;
+                        };
+                        if p.system != system {
+                            continue;
+                        }
+                        let lz = model.level(p.level).map_or(0.0, |l| l.elevation);
+                        let mut moved = e.clone();
+                        let mut any = false;
+                        if let creabim_core::ElementKind::Pipe(m) = &mut moved.kind {
+                            for pt in [&mut m.start, &mut m.end] {
+                                if (*pt + glam::DVec3::Z * lz).distance(from) <= 0.02 {
+                                    *pt = glam::DVec3::new(pt.x, pt.y, to.z - lz);
+                                    any = true;
+                                }
+                            }
+                        }
+                        if any {
+                            tx = tx.replace(e.clone(), moved);
+                        }
+                    }
                     if let Err(e) = self.doc.commit(tx) {
                         self.status = e.to_string();
                     }

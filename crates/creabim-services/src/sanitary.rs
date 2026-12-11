@@ -1157,6 +1157,56 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_stacks_upper_piece_with_a_branch_on_its_foot_is_still_joined() {
+        // George 2026-12-11: his condensate D50 drawn onto the foot of
+        // K2's upper piece, 53 mm over the lower piece's top (the WC's
+        // branch): the gap is still told and closed
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let ty = crate::pipe_types::by_id("PPHT").unwrap();
+        let size = |d: f64| ty.sizes.iter().find(|z| z.outer_mm > d).unwrap().clone();
+        let pipe = |a: DVec3, b: DVec3, d: f64| {
+            let z = size(d);
+            Element::new(
+                "pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: ty.id.clone(),
+                    nominal_mm: z.nominal_mm,
+                    outer_mm: z.outer_mm,
+                    inner_mm: z.inner_mm,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        let top = DVec3::new(5.0, 5.0, 0.047);
+        let foot = top + DVec3::Z * 0.053;
+        let lower = pipe(top, top - DVec3::Z * 0.65, 109.0);
+        let upper = pipe(top + DVec3::Z * 2.25, foot, 109.0);
+        let upper_id = upper.id;
+        let tx = Transaction::new("stack")
+            .insert(lower)
+            .insert(upper)
+            // the WC branch onto the lower piece's top, the D50 onto the
+            // upper piece's foot
+            .insert(pipe(top + DVec3::new(0.45, 0.0, 0.013), top, 109.0))
+            .insert(pipe(foot + DVec3::new(-0.6, 0.0, 0.03), foot, 49.0));
+        doc.commit(tx).unwrap();
+        let gaps = crate::model::stack_gaps(doc.model(), "K");
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(gaps[0].pipe, upper_id);
+        assert!((gaps[0].to.z - 0.047).abs() < 1e-9, "{gaps:?}");
+    }
+
     /// A WC on the sample house draining into a stack that is offset
     /// half way down by a lying pipe (or one leaning `lean` from the
     /// upright), then to a collector: the upper stack's, the offset's and

@@ -78,57 +78,68 @@ fn close_stack_gaps(ends: &mut [(ElementId, DVec3, DVec3)]) -> Vec<StackGap> {
     let upright =
         |a: DVec3, b: DVec3| (b - a).truncate().length() < 0.005 && (b.z - a.z).abs() > 0.05;
     let mut out = vec![];
-    for i in 0..ends.len() {
-        if !upright(ends[i].1, ends[i].2) {
-            continue;
-        }
-        for start in [true, false] {
-            let (e, other) = if start {
-                (ends[i].1, ends[i].2)
-            } else {
-                (ends[i].2, ends[i].1)
-            };
-            // an end something is joined at stays
-            let joined = ends.iter().enumerate().any(|(j, x)| {
-                j != i
-                    && (x.1.distance(e) <= JOIN
-                        || x.2.distance(e) <= JOIN
-                        || inside(x.1, x.2, e).is_some())
-            });
-            if joined {
+    // first the free ends; then an upper piece's foot that only lying
+    // pipes are joined at (George 2026-12-11: his D50 drawn onto the
+    // upper piece's foot 53 mm over the lower one's top, both then left
+    // out), the lying pipes then joining the stack along it
+    for loose in [false, true] {
+        for i in 0..ends.len() {
+            if !upright(ends[i].1, ends[i].2) {
                 continue;
             }
-            let up = e.z > other.z;
-            let found = ends
-                .iter()
-                .enumerate()
-                .filter(|&(j, x)| j != i && upright(x.1, x.2))
-                .filter(|(_, x)| x.1.truncate().distance(e.truncate()) < 0.01)
-                // it lies on past the end, the gap between
-                .filter(|(_, x)| {
-                    if up {
-                        x.1.z.min(x.2.z) > e.z
-                    } else {
-                        x.1.z.max(x.2.z) < e.z
-                    }
-                })
-                .flat_map(|(j, x)| [(j, x.1), (j, x.2)])
-                .filter(|(_, q)| (q.z - e.z).abs() <= STACK_GAP)
-                .min_by(|a, b| (a.1.z - e.z).abs().total_cmp(&(b.1.z - e.z).abs()));
-            let Some((j, to)) = found else {
-                continue;
-            };
-            out.push(StackGap {
-                pipe: ends[i].0,
-                start,
-                from: e,
-                to,
-                onto: ends[j].0,
-            });
-            if start {
-                ends[i].1 = to;
-            } else {
-                ends[i].2 = to;
+            for start in [true, false] {
+                let (e, other) = if start {
+                    (ends[i].1, ends[i].2)
+                } else {
+                    (ends[i].2, ends[i].1)
+                };
+                let up = e.z > other.z;
+                if loose && up {
+                    continue;
+                }
+                // an end something is joined at stays (in the second
+                // round: an upright something)
+                let joined = ends.iter().enumerate().any(|(j, x)| {
+                    j != i
+                        && (!loose || upright(x.1, x.2))
+                        && (x.1.distance(e) <= JOIN
+                            || x.2.distance(e) <= JOIN
+                            || inside(x.1, x.2, e).is_some())
+                });
+                if joined {
+                    continue;
+                }
+                let found = ends
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, x)| j != i && upright(x.1, x.2))
+                    .filter(|(_, x)| x.1.truncate().distance(e.truncate()) < 0.01)
+                    // it lies on past the end, the gap between
+                    .filter(|(_, x)| {
+                        if up {
+                            x.1.z.min(x.2.z) > e.z
+                        } else {
+                            x.1.z.max(x.2.z) < e.z
+                        }
+                    })
+                    .flat_map(|(j, x)| [(j, x.1), (j, x.2)])
+                    .filter(|(_, q)| (q.z - e.z).abs() <= STACK_GAP)
+                    .min_by(|a, b| (a.1.z - e.z).abs().total_cmp(&(b.1.z - e.z).abs()));
+                let Some((j, to)) = found else {
+                    continue;
+                };
+                out.push(StackGap {
+                    pipe: ends[i].0,
+                    start,
+                    from: e,
+                    to,
+                    onto: ends[j].0,
+                });
+                if start {
+                    ends[i].1 = to;
+                } else {
+                    ends[i].2 = to;
+                }
             }
         }
     }
