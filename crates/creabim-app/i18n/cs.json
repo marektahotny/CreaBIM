@@ -11591,5 +11591,11 @@
  "no parcel there": "tam není parcela",
  "the cadastre has there no.": "katastr má na tom místě p. č.",
  "the cadastre's service is out of order for now": "služba katastru je dočasně nedostupná",
- "no connection to the cadastre": "není spojení s katastrem"
+ "no connection to the cadastre": "není spojení s katastrem",
+ "Join a stack's pieces": "Spojení kusů stoupačky",
+ "main vent": "větrací",
+ "The stack's pieces are not joined:": "Kusy stoupačky nejsou spojené:",
+ "apart, the calculation takes them as one stack; join them in the drawing": "od sebe, výpočet je bere jako jednu stoupačku; spoj je i ve výkrese",
+ "Moves the piece's free end onto the end of the piece under or over it, so the stack is one.": "Posune volný konec kusu na konec kusu pod ním nebo nad ním, aby byla stoupačka jedna.",
+ "Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop.": "Větrací = hlavní větrací potrubí: stoupačka nad nejvyšší odbočkou až do volného ovzduší, v DN odpadního potrubí (ČSN EN 12056-2 tab. 11: jedna DN pro odpadní a hlavní větrací potrubí; podle Ondroušek, VVI 4/2002); jeho délka se počítá do výšky stoupačky pro Δpop."
 }

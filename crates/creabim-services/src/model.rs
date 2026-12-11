@@ -37,6 +37,118 @@ pub struct ModelNetwork {
     /// Cold water: the water heaters' inlets the pipes reach (equipment
     /// nodes), which take what the hot water draws ([`link_heaters`]).
     pub heater_inlets: Vec<NodeId>,
+    /// Drains: the pieces of a stack standing one on the other a little
+    /// apart, taken as joined ([`stack_gaps`]).
+    pub stack_gaps: Vec<StackGap>,
+}
+
+/// How far apart two upright pieces of a drain stack standing one on the
+/// other in the same place may be and still be taken as one stack, m:
+/// about a fitting's laying length (Wavin AS+ manual 2019 pp. 24–26), so
+/// no fitting fits between them; nothing is drawn there, the pieces were
+/// only not snapped together (George 2026-12-11: a stack's upper part,
+/// its vent out over the roof, 39 mm over the lower part's top, left out
+/// of the calculation and of the drawings).
+pub const STACK_GAP: f64 = 0.1;
+
+/// Two upright pieces of a drain stack, one over the other in the same
+/// place, a little apart ([`STACK_GAP`]): `pipe`'s free end `from`
+/// (its start where `start`) belongs at `to`, the end of `onto`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StackGap {
+    pub pipe: ElementId,
+    pub start: bool,
+    pub from: DVec3,
+    pub to: DVec3,
+    pub onto: ElementId,
+}
+
+impl StackGap {
+    /// How far apart they are, m.
+    pub fn len(&self) -> f64 {
+        self.from.distance(self.to)
+    }
+}
+
+/// The gaps between the upright pieces of drain stacks among `ends` (each
+/// pipe's id and its ends in the model), closed in `ends`: a free end of
+/// an upright piece moved onto the nearest end of another upright piece
+/// in the same place that lies on past it, up to [`STACK_GAP`] away.
+fn close_stack_gaps(ends: &mut [(ElementId, DVec3, DVec3)]) -> Vec<StackGap> {
+    let upright =
+        |a: DVec3, b: DVec3| (b - a).truncate().length() < 0.005 && (b.z - a.z).abs() > 0.05;
+    let mut out = vec![];
+    for i in 0..ends.len() {
+        if !upright(ends[i].1, ends[i].2) {
+            continue;
+        }
+        for start in [true, false] {
+            let (e, other) = if start {
+                (ends[i].1, ends[i].2)
+            } else {
+                (ends[i].2, ends[i].1)
+            };
+            // an end something is joined at stays
+            let joined = ends.iter().enumerate().any(|(j, x)| {
+                j != i
+                    && (x.1.distance(e) <= JOIN
+                        || x.2.distance(e) <= JOIN
+                        || inside(x.1, x.2, e).is_some())
+            });
+            if joined {
+                continue;
+            }
+            let up = e.z > other.z;
+            let found = ends
+                .iter()
+                .enumerate()
+                .filter(|&(j, x)| j != i && upright(x.1, x.2))
+                .filter(|(_, x)| x.1.truncate().distance(e.truncate()) < 0.01)
+                // it lies on past the end, the gap between
+                .filter(|(_, x)| {
+                    if up {
+                        x.1.z.min(x.2.z) > e.z
+                    } else {
+                        x.1.z.max(x.2.z) < e.z
+                    }
+                })
+                .flat_map(|(j, x)| [(j, x.1), (j, x.2)])
+                .filter(|(_, q)| (q.z - e.z).abs() <= STACK_GAP)
+                .min_by(|a, b| (a.1.z - e.z).abs().total_cmp(&(b.1.z - e.z).abs()));
+            let Some((j, to)) = found else {
+                continue;
+            };
+            out.push(StackGap {
+                pipe: ends[i].0,
+                start,
+                from: e,
+                to,
+                onto: ends[j].0,
+            });
+            if start {
+                ends[i].1 = to;
+            } else {
+                ends[i].2 = to;
+            }
+        }
+    }
+    out
+}
+
+/// The gaps between the upright pieces of the stacks of drain system
+/// `code` (see [`STACK_GAP`]), to be closed.
+pub fn stack_gaps(model: &Model, code: &str) -> Vec<StackGap> {
+    let mut ends: Vec<(ElementId, DVec3, DVec3)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.system == code && p.length() > 1e-6 => {
+                let (a, b) = ends(model, p);
+                Some((e.id, a, b))
+            }
+            _ => None,
+        })
+        .collect();
+    close_stack_gaps(&mut ends)
 }
 
 struct Seg {
@@ -88,13 +200,31 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     if pipes.is_empty() {
         return None;
     }
-    let ends_all: Vec<DVec3> = pipes
+    // each pipe's ends; a drain stack's pieces a little apart joined
+    let mut at: Vec<(ElementId, DVec3, DVec3)> = pipes
         .iter()
-        .flat_map(|(_, p)| {
+        .map(|(id, p)| {
             let (a, b) = ends(model, p);
-            [a, b]
+            (*id, a, b)
         })
         .collect();
+    let drain = creabim_core::mep::systems()
+        .iter()
+        .find(|x| x.code == code)
+        .is_some_and(|x| crate::fittings::is_drain(x.kind));
+    let gaps = if drain {
+        close_stack_gaps(&mut at)
+    } else {
+        vec![]
+    };
+    let ends = |_: &Model, p: &Pipe| -> (DVec3, DVec3) {
+        let i = pipes
+            .iter()
+            .position(|(_, q)| std::ptr::eq(q, p))
+            .expect("one of the pipes");
+        (at[i].1, at[i].2)
+    };
+    let ends_all: Vec<DVec3> = at.iter().flat_map(|x| [x.1, x.2]).collect();
     // the valves and accessories on them: where, what and its own ζ
     let valves: Vec<(ElementId, DVec3, AccessoryRole, Option<f64>, &'static str)> = model
         .iter()
@@ -299,7 +429,10 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         .or_else(|| lowest(&all))
         .unwrap_or(0);
 
-    let mut out = ModelNetwork::default();
+    let mut out = ModelNetwork {
+        stack_gaps: gaps,
+        ..ModelNetwork::default()
+    };
     let mut used = vec![false; segs.len()];
     let mut seen = vec![false; points.len()];
     seen[root] = true;

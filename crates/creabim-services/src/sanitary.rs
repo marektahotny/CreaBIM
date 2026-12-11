@@ -325,6 +325,12 @@ pub struct PipeResult {
     /// In a stack under a bend more than 45° from the upright: one DN
     /// wider than its flow asks (STN 73 6760, Peráčková 2018).
     pub offset_wider: bool,
+    /// The stack's main vent (hlavné vetracie potrubie): an upright piece
+    /// of a stack over its highest branch, carrying no waste, up to where
+    /// it takes in air. It keeps the stack's DN (STN EN 12056-2 table 11
+    /// gives one DN for "odpadní potrubí a hlavní větrací potrubí", after
+    /// Ondroušek, VVI 4/2002).
+    pub vent: bool,
 }
 
 /// The installation noise of a Wavin stack at a flow, dB(A): with the
@@ -646,6 +652,39 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             }
         }
     }
+    // a stack's main vent: the upright pieces over its highest branch,
+    // carrying nothing, keep the stack's DN, never narrower ("Odpadní
+    // potrubí a hlavní větrací potrubí" share their DN in STN EN 12056-2
+    // table 11; the main vent goes on open to the air: Ondroušek, VVI
+    // 4/2002); root first, so a vent of several pieces takes it up
+    let mut vent = vec![false; n];
+    for i in net.pre_order() {
+        let node = &net.nodes[i];
+        if node.kind != NodeKind::Pipe || !node.is_vertical() || count[i] > 0 {
+            continue;
+        }
+        let Some(d) = down(i) else {
+            continue;
+        };
+        let below = &net.nodes[d];
+        if !below.is_vertical() || (count[d] == 0 && !vent[d]) {
+            continue;
+        }
+        vent[i] = true;
+        need[i] = need[i].max(need[d]);
+        if let Some(z) = pick[d] {
+            if pick[i].is_none_or(|me| me.inner_mm + 1e-6 < z.inner_mm) {
+                let mut sizes: Vec<PipeSize> = node
+                    .sizes
+                    .iter()
+                    .copied()
+                    .filter(|x| x.inner_mm + 1e-6 >= z.inner_mm)
+                    .collect();
+                sizes.sort_by(|a, b| a.inner_mm.total_cmp(&b.inner_mm));
+                pick[i] = sizes.first().copied().or(Some(z));
+            }
+        }
+    }
     // how each runs
     let mut res: Vec<Option<(f64, f64, f64)>> = vec![None; n];
     for i in 0..n {
@@ -778,11 +817,21 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             negative_pa: (stack && count[big] > 1 && q[big] > 0.0)
                 .then(|| negative(big, &mut chain))
                 .flatten(),
-            noise_db: stack.then(|| stack_noise(&node.material, q[big])).flatten(),
+            noise_db: (stack && !vent[big])
+                .then(|| stack_noise(&node.material, q[big]))
+                .flatten(),
             offset_wider: parts.iter().any(|&p| bent[p]),
+            vent: parts.iter().all(|&p| vent[p]),
         });
     }
-    out.stacks = out.pipes.iter().filter(|p| p.stack).count();
+    // the stacks: upright runs one on the other, each counted once
+    let mut roots: Vec<usize> = (0..n)
+        .filter(|&i| net.nodes[i].kind == NodeKind::Pipe && net.nodes[i].is_vertical())
+        .map(|i| root(&mut chain, i))
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    out.stacks = roots.len();
     let root = 0;
     out.sum_du = du[root];
     out.fixtures = count[root];
@@ -1024,6 +1073,88 @@ mod tests {
         // fixture's DU as its largest
         assert_eq!(r.fixtures, 2, "{r:?}");
         assert!((r.sum_du - 1.6).abs() < 1e-9, "{r:#?}");
+    }
+
+    /// George 2026-12-11: a stack's upper part, its vent out over the
+    /// roof, drawn 39 mm over the lower part's top, was left out of the
+    /// calculation. The pieces are one stack; the vent over the highest
+    /// branch keeps the stack's DN and counts in its height.
+    #[test]
+    fn a_stack_vent_a_little_apart_is_the_stacks_main_vent() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let o = creabim_core::catalogue::starter("starter/wc").unwrap();
+        let (tx, id) =
+            creabim_core::objects::place(doc.model(), &o, level, DVec2::new(3.0, 3.0), 0.0);
+        doc.commit(tx).unwrap();
+        let e = doc.model().get(id).unwrap();
+        let w = creabim_core::fixture::connectors(doc.model(), e)
+            .into_iter()
+            .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+            .unwrap()
+            .at;
+        let ty = crate::pipe_types::by_id("PPHT").unwrap();
+        let size = |d: f64| ty.sizes.iter().find(|z| z.outer_mm > d).unwrap().clone();
+        let pipe = |a: DVec3, b: DVec3, d: f64| {
+            let z = size(d);
+            Element::new(
+                "pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: ty.id.clone(),
+                    nominal_mm: z.nominal_mm,
+                    outer_mm: z.outer_mm,
+                    inner_mm: z.inner_mm,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        // the WC into the stack, down 3 m and out
+        let tee = DVec3::new(w.x + 1.0, w.y, w.z - 0.02);
+        let foot = tee - DVec3::Z * 3.0;
+        let stack = pipe(foot, tee, 109.0);
+        // the vent: from 39 mm over the tee up 3 m, drawn narrower
+        let vent = pipe(tee + DVec3::Z * 0.039, tee + DVec3::Z * 3.0, 49.0);
+        let (stack_id, vent_id) = (stack.id, vent.id);
+        let tx = Transaction::new("stack")
+            .insert(pipe(w, tee, 109.0))
+            .insert(stack)
+            .insert(vent)
+            .insert(pipe(foot, foot + DVec3::new(-3.0, 0.0, -0.06), 109.0));
+        doc.commit(tx).unwrap();
+        let gaps = crate::model::stack_gaps(doc.model(), "K");
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(gaps[0].pipe, vent_id);
+        assert!((gaps[0].len() - 0.039).abs() < 1e-6);
+        let r = run(
+            doc.model(),
+            "K",
+            &Settings::default(),
+            &DrainSettings::default(),
+        )
+        .expect("waste");
+        assert_eq!(r.unreached, 0, "{r:#?}");
+        assert_eq!(r.stacks, 1, "{r:#?}");
+        let st = r.pipes.iter().find(|p| p.id == stack_id).unwrap();
+        let v = r.pipes.iter().find(|p| p.id == vent_id).unwrap();
+        assert!(st.stack && !st.vent, "{st:?}");
+        assert!(v.stack && v.vent && v.flow_ls == 0.0, "{v:?}");
+        // never narrower than the stack: DN 100 for the WC's
+        assert!(v.proposed_mm + 1e-6 >= st.proposed_mm, "{v:?} {st:?}");
+        assert!(v.required_dn >= 100.0, "{v:?}");
+        // the drain checks tell of the gap, which "Join" closes
+        let checks = crate::fittings::drain_checks(doc.model());
+        assert!(checks.iter().any(
+            |c| matches!(c, crate::fittings::DrainCheck::Gap { pipe, .. } if *pipe == vent_id)
+        ));
     }
 
     /// A WC on the sample house draining into a stack that is offset
