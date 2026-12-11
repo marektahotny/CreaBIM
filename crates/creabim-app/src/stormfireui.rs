@@ -2247,21 +2247,32 @@ fn med_body(
             "{} kPa ({} {} kPa)",
             num(r.loss_pa / 1000.0, 2),
             t("limit"),
-            num(r.limit_pa / 1000.0, 0)
+            num(r.limit_pa / 1000.0, 1)
         ),
     );
-    row(
-        ui,
-        "At the critical outlet",
+    let at_outlet = if r.gas == medgas::MedGas::Vac {
+        // the norm's limit is absolute (STN EN ISO 7396-1, 7.2.4)
+        format!(
+            "{} kPa {} = {} kPa {} ({} {} kPa {})",
+            num(r.outlet_kpa, 1),
+            t("below the atmosphere"),
+            num(medgas::ATM - r.outlet_kpa, 1),
+            t("abs."),
+            t("at most"),
+            num(medgas::ATM - r.min_kpa, 1),
+            t("abs.")
+        )
+    } else {
         format!(
             "{} kPa ({} {} kPa, {} {} kPa)",
             num(r.outlet_kpa, 1),
             t("source"),
             num(r.source_kpa, 0),
-            t("least"),
+            t("at least"),
             num(r.min_kpa, 0)
-        ),
-    );
+        )
+    };
+    row(ui, "At the critical outlet", at_outlet);
     row(ui, "Gas density", format!("{} kg/m³", num(r.rho, 3)));
     if r.loss_pa > r.limit_pa + 1e-6 {
         warn(ui, t("The loss is over the allowed: the largest sizes of the critical branch are not enough, choose a larger series."));
@@ -2362,6 +2373,35 @@ fn med_body(
             }
         });
     ui.add_space(6.0);
-    ui.weak(t("Bold: the critical branch. Each kind of room: Q = Q1 + (n − 1)·Δ (HTM 02-01); copper at most 10 m/s, vacuum 15 m/s; fittings +30 %; O2 and AIR from 420 kPa, at least 370 kPa at the outlets; VAC 60 kPa below the atmosphere, at least 40 kPa."));
+    let l = &r.limits;
+    if l.norm {
+        if r.gas == medgas::MedGas::Vac {
+            ui.weak(format!(
+                "{} {} kPa {} (STN EN ISO 7396-1, 7.2.4); {} {} l/min (7.2.4).",
+                t("Vacuum at the outlets at most"),
+                num(l.rule, 0),
+                t("absolute"),
+                t("The outlet checked draws on top of the design flow"),
+                num(l.extra_lmin, 0)
+            ));
+        } else {
+            ui.weak(format!(
+                "{} {} kPa (STN EN ISO 7396-1, {}); {} {} % = {} kPa (7.2.2); {} {} l/min (7.2.2).",
+                t("Source at the nominal distribution pressure"),
+                num(l.source_kpa, 0),
+                t("table 2"),
+                t("at the outlets at least"),
+                num(l.rule, 0),
+                num(l.min_kpa, 0),
+                t("The outlet checked draws on top of the design flow"),
+                num(l.extra_lmin, 0)
+            ));
+        }
+        ui.weak(t("The norm gives no flows, diversity nor velocity (4.4.1): Q = Q1 + (n − 1)·Δ of HTM 02-01, one of the norm's examples; copper at most 10 m/s, vacuum 15 m/s, fittings +30 % and the pipes' loss at most 20 kPa, the rest for the regulator and the outlet, are PilonDesigner's."));
+        ui.weak(t("Bold: the critical branch."));
+    } else {
+        warn(ui, t("The tables of STN EN ISO 7396-1 are not loaded (Manage › Norm tables): PilonDesigner's pressures used, no extra flow at the outlet checked."));
+        ui.weak(t("Bold: the critical branch. Each kind of room: Q = Q1 + (n − 1)·Δ (HTM 02-01); copper at most 10 m/s, vacuum 15 m/s; fittings +30 %; O2 and AIR from 420 kPa, at least 370 kPa at the outlets; VAC 60 kPa below the atmosphere, at least 40 kPa."));
+    }
     ui.weak("STN EN ISO 7396-1 · STN EN 13348 · STN EN ISO 9170-1");
 }
