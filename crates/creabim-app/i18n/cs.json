@@ -11699,5 +11699,22 @@
  "The stack's pieces are not joined:": "Kusy stoupačky nejsou spojené:",
  "apart, the calculation takes them as one stack; join them in the drawing": "od sebe, výpočet je bere jako jednu stoupačku; spoj je i ve výkrese",
  "Moves the piece's free end onto the end of the piece under or over it, so the stack is one.": "Posune volný konec kusu na konec kusu pod ním nebo nad ním, aby byla stoupačka jedna.",
- "Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop.": "Větrací = hlavní větrací potrubí: stoupačka nad nejvyšší odbočkou až do volného ovzduší, v DN odpadního potrubí (ČSN EN 12056-2 tab. 11: jedna DN pro odpadní a hlavní větrací potrubí; podle Ondroušek, VVI 4/2002); jeho délka se počítá do výšky stoupačky pro Δpop."
+ "Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop.": "Větrací = hlavní větrací potrubí: stoupačka nad nejvyšší odbočkou až do volného ovzduší, v DN odpadního potrubí (ČSN EN 12056-2 tab. 11: jedna DN pro odpadní a hlavní větrací potrubí; podle Ondroušek, VVI 4/2002); jeho délka se počítá do výšky stoupačky pro Δpop.",
+ "Own branch fitting": "Samostatná odbočka",
+ "Shared double or corner branch": "Společná dvojitá nebo rohová odbočka",
+ "On a stack": "Na stoupačce",
+ "A drain branch ended on a stack is put right by the program: its own branch fitting, moved down (or up, where its pipe still falls) until it is the maker's laying lengths away from the other branches; or one double or corner branch fitting with the branch next to it, where the maker has one. The fittings come from the maker's catalogue": "Přípojku ukončenou na stoupačce upraví program: samostatná odbočka se posune níž (nebo výš, pokud potrubí stále padá) tak, aby byla od ostatních odboček alespoň o stavební délky tvarovek výrobce; nebo jedna dvojitá či rohová odbočka se sousední přípojkou, pokud ji výrobce má. Tvarovky jsou z katalogu výrobce",
+ "Joined into one branch fitting with the branch next to it: its end moved by": "Spojena do jedné odbočky se sousední přípojkou: její konec posunut o",
+ "lower": "níž",
+ "higher": "výš",
+ "Its own branch fitting on the stack, moved": "Samostatná odbočka na stoupačce, posunuta o",
+ "the maker's laying lengths of the two fittings": "stavební délky obou tvarovek výrobce",
+ "The branch could not be put right on the stack": "Přípojku na stoupačce nebylo možné upravit",
+ "no room on the stack": "na stoupačce není místo, uprav ručně",
+ "its pipe would not fall": "potrubí by nemělo spád nebo by bylo strmější než 45°",
+ "can't move it": "nelze posunout",
+ "the maker publishes no laying lengths": "výrobce nezveřejňuje stavební délky tvarovek, uprav ručně",
+ "Couldn't do that": "Nepodařilo se",
+ "Its own branch fitting: moved down (or up, where the pipe still falls) until it is the maker's laying lengths away from the other branches. Shared: at the height of the branch next to it, one double or corner branch fitting, where the maker has one.": "Samostatná odbočka: posune se níž (nebo výš, pokud potrubí stále padá), dokud není od ostatních odboček alespoň o stavební délky tvarovek výrobce. Společná: ve výšce sousední přípojky jedna dvojitá nebo rohová odbočka, pokud ji výrobce má.",
+ "Nothing to change on the stack.": "Na stoupačce není co měnit."
 }

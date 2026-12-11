@@ -10592,6 +10592,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut redraw = false;
         let mut new_style = false;
         let mut add_valve: Option<&'static str> = None;
+        let mut stack_join: Option<crate::stackjoin::StackJoin> = None;
         let mut edit_joinery = false;
         let mut equalise = false;
         // a title page's sets changed: its part's pages are made again
@@ -13276,6 +13277,7 @@ crate::props::row(ui, "File names", |ui| {
                         label = l;
                     }
                     add_valve = crate::pipesui::valve_add(ui, p);
+                    stack_join = crate::stackjoin::fields(ui, self.doc.model(), id);
                 }
                 ElementKind::Valve(v) => {
                     let l = crate::pipesui::valve_fields(ui, self.doc.model(), v);
@@ -13304,6 +13306,13 @@ crate::props::row(ui, "File names", |ui| {
         }
         if edit_joinery {
             self.joinery_open(edited.id);
+        }
+        if let Some(how) = stack_join {
+            // put right by the program, as the Pipe tool does (George
+            // 2026-12-11)
+            self.status = crate::stackjoin::settle_in(&mut self.doc, edited.id, how)
+                .unwrap_or_else(|| crate::i18n::tr("Nothing to change on the stack."));
+            return;
         }
         if let Some(code) = add_valve {
             let name = creabim_core::mep::valve_kind(code).map_or(code, |k| k.name);
@@ -14553,7 +14562,13 @@ impl CreaBimApp {
                             && d.kind == creabim_core::DimensionKind::Linear
                             && d.points().count() > 1
                     }
-                    _ => e.name == pick,
+                    // "#<id>": one element by its id
+                    _ => {
+                        e.name == pick
+                            || pick
+                                .strip_prefix('#')
+                                .is_some_and(|x| format!("{:?}", e.id).contains(x))
+                    }
                 });
                 if let Some(e) = found {
                     self.selection.only(e.id);

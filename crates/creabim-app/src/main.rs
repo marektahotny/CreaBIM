@@ -60,6 +60,7 @@ mod sketch;
 mod slabtool;
 mod snaps;
 mod soffitui;
+mod stackjoin;
 mod sun;
 mod svgicon;
 mod takeoffpane;

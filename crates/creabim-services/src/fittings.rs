@@ -1258,18 +1258,22 @@ pub enum Double {
 }
 
 /// Two branches `a`, `b` off a run along `run`: their arrangement round
-/// it (see [`Double`]), seen along the run.
-fn double_of(run: DVec3, a: DVec3, b: DVec3) -> Option<Double> {
+/// it (see [`Double`]), seen along the run, and how far the branches are
+/// off that piece's own
+/// angle round the run, degrees: a branch up to 45° off comes in by an
+/// elbow on it (George 2026-12-11: his condensate D50 into K2 160° from
+/// the WC branch; the fitter turns it in by a 15° or 30° elbow).
+fn double_turn(run: DVec3, a: DVec3, b: DVec3) -> Option<(Double, f64)> {
     let flat = |v: DVec3| (v - run * v.dot(run)).normalize_or_zero();
     let (fa, fb) = (flat(a), flat(b));
     if fa == DVec3::ZERO || fb == DVec3::ZERO {
         return None;
     }
     let ang = fa.dot(fb).clamp(-1.0, 1.0).acos().to_degrees();
-    if ang > 165.0 {
-        Some(Double::Opposite)
-    } else if (ang - 90.0).abs() < 15.0 {
-        Some(Double::Corner)
+    if ang >= 135.0 {
+        Some((Double::Opposite, 180.0 - ang))
+    } else if (ang - 90.0).abs() < 45.0 {
+        Some((Double::Corner, (ang - 90.0).abs()))
     } else {
         None
     }
@@ -1372,7 +1376,16 @@ fn double_parts(
         }
     };
     let run_dir = (list[ri].dir - list[rj].dir).normalize_or_zero();
-    let kind = double_of(run_dir, list[b1].dir, list[b2].dir);
+    let turn = double_turn(run_dir, list[b1].dir, list[b2].dir);
+    let kind = turn.map(|(k, _)| k);
+    // the branch turned in by an elbow where the two are off the piece's
+    // angle: the smaller one, of two alike the second
+    let off = turn.map_or(0.0, |(_, t)| t);
+    let bent = if list[b1].pipe.outer_mm < list[b2].pipe.outer_mm - 0.1 {
+        b1
+    } else {
+        b2
+    };
     let bd = list[b1].pipe.outer_mm.max(list[b2].pipe.outer_mm);
     let drawn = (ang(b1) + ang(b2)) / 2.0;
     let fits: Vec<&CatalogueFitting> = t.map_or(vec![], |t| {
@@ -1450,6 +1463,9 @@ fn double_parts(
         let turn = (ang(b) - angle).abs();
         if turn > 3.0 {
             elbows(out, b, d, turn);
+        }
+        if b == bent && off > 3.0 && pick.is_some() {
+            elbows(out, b, d, off);
         }
     }
 }
@@ -1961,7 +1977,7 @@ fn lengthened(
 /// The pieces of drain pipe between two fittings shorter than the/// The pieces of drain pipe between two fittings shorter than the
 /// fittings' laying lengths (see [`DrainCheck::Short`]); only where the
 /// maker publishes them (Wavin AS+, manual 2019 pp. 24–26).
-fn short_pieces(model: &Model) -> Vec<DrainCheck> {
+pub fn short_pieces(model: &Model) -> Vec<DrainCheck> {
     let mut out = vec![];
     let dn = drain_nodes_over(model, 0.0);
     let at_key: BTreeMap<[i64; 3], usize> = dn
@@ -2813,7 +2829,27 @@ mod tests {
         };
         assert_eq!(codes(&two([-1.0, 0.0, 0.52])), ["HF016500W"]);
         assert_eq!(codes(&two([0.0, 1.0, 0.52])), ["HF016520W"]);
-        let odd = two([-0.85, 0.53, 0.52]);
+        // a branch up to 45° off across comes in by an elbow on it
+        // (George 2026-12-11: his condensate D50 into K2 160° from the
+        // WC branch): the double branch, the reducer 110/50, a 15° elbow
+        let d50 = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.5], [0.0, 0.0, -0.5]),
+            ("K", "WAS", 100.0, [1.0, 0.0, 0.52], [0.0, 0.0, 0.5]),
+            ("K", "WAS", 50.0, [-0.94, -0.34, 0.53], [0.0, 0.0, 0.5]),
+        ]);
+        let f = derive(&d50);
+        assert!(codes(&d50).contains(&"HF016500W".to_string()), "{f:?}");
+        assert!(
+            f.iter().any(|f| f.label.contains("Redukcia d110/50")),
+            "{f:?}"
+        );
+        assert!(
+            f.iter().any(|f| f.label.contains("Koleno 15° d50")),
+            "{f:?}"
+        );
+        // two branches 32° apart: no maker's piece
+        let odd = two([0.85, 0.53, 0.52]);
         let f = derive(&odd);
         assert!(
             f.iter()
