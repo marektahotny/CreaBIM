@@ -46,6 +46,15 @@ pub enum DetailKind {
     /// A drafted smooth curve through its points (PilonDesigner's
     /// Krivka); closed when its last point is its first.
     Curve(LineLook),
+    /// A drafted circle or arc about its centre (Kružnica, George
+    /// 2026-12-11): its points are the centre, the start and the end, the
+    /// start and the end on the circle. It runs counter-clockwise from the
+    /// start to the end, clockwise when the item's `flip` is set; a whole
+    /// circle when the end is the start. See [`DetailItem::circle`].
+    Circle(LineLook),
+    /// A drafted point (Bod, George 2026-12-11): a small cross on paper,
+    /// its one point what snaps, so a dimension can be put to it.
+    Point(LineLook),
 }
 
 /// The pen a drafted line is drawn with: its width on paper, as
@@ -171,6 +180,8 @@ impl DetailKind {
             DetailKind::Line(_) => "Line",
             DetailKind::Arc(_) => "Arc",
             DetailKind::Curve(_) => "Curve",
+            DetailKind::Circle(_) => "Circle by centre",
+            DetailKind::Point(_) => "Point",
         }
     }
 
@@ -189,30 +200,43 @@ impl DetailKind {
             DetailKind::Repeat { .. } => 0.065,
             DetailKind::Region { .. } => 0.0,
             DetailKind::BreakLine => 0.0,
-            DetailKind::Line(_) | DetailKind::Arc(_) | DetailKind::Curve(_) => 0.0,
+            DetailKind::Line(_)
+            | DetailKind::Arc(_)
+            | DetailKind::Curve(_)
+            | DetailKind::Circle(_)
+            | DetailKind::Point(_) => 0.0,
         }
     }
 
     /// A drafted line's pen and line type, for the kinds that are one.
     pub fn line_look(&mut self) -> Option<&mut LineLook> {
         match self {
-            DetailKind::Line(l) | DetailKind::Arc(l) | DetailKind::Curve(l) => Some(l),
+            DetailKind::Line(l)
+            | DetailKind::Arc(l)
+            | DetailKind::Curve(l)
+            | DetailKind::Circle(l)
+            | DetailKind::Point(l) => Some(l),
             _ => None,
         }
     }
 
-    /// Is it a drafted line, arc or curve?
+    /// Is it a drafted line, arc, curve or circle?
     pub fn is_drafted(self) -> bool {
         matches!(
             self,
-            DetailKind::Line(_) | DetailKind::Arc(_) | DetailKind::Curve(_)
+            DetailKind::Line(_)
+                | DetailKind::Arc(_)
+                | DetailKind::Curve(_)
+                | DetailKind::Circle(_)
+                | DetailKind::Point(_)
         )
     }
 
     /// The fewest points it is made of.
     pub fn min_points(self) -> usize {
         match self {
-            DetailKind::Region { .. } | DetailKind::Arc(_) => 3,
+            DetailKind::Region { .. } | DetailKind::Arc(_) | DetailKind::Circle(_) => 3,
+            DetailKind::Point(_) => 1,
             _ => 2,
         }
     }
@@ -318,9 +342,104 @@ impl DetailItem {
         Ok(())
     }
 
-    /// The path's length.
+    /// The path's length; a circle's or arc's round it.
     pub fn length(&self) -> f64 {
+        if let Some((_, r, _, sweep)) = self.circle() {
+            return r * sweep.abs();
+        }
         self.points.windows(2).map(|w| w[0].distance(w[1])).sum()
+    }
+
+    /// A circle's centre, radius, the angle it starts at (radians, from
+    /// the drawing's x axis) and how far it turns from there: positive
+    /// counter-clockwise, negative clockwise, a whole turn for a whole
+    /// circle. None for other kinds, or with no radius.
+    pub fn circle(&self) -> Option<(DVec2, f64, f64, f64)> {
+        let DetailKind::Circle(_) = self.kind else {
+            return None;
+        };
+        let [c, s, e, ..] = self.points[..] else {
+            return None;
+        };
+        let r = c.distance(s);
+        if r < 1e-9 {
+            return None;
+        }
+        let tau = std::f64::consts::TAU;
+        let a0 = (s - c).to_angle();
+        if self.is_whole_circle() {
+            return Some((c, r, a0, tau));
+        }
+        let a1 = (e - c).to_angle();
+        let sweep = if self.flip {
+            -(a0 - a1).rem_euclid(tau)
+        } else {
+            (a1 - a0).rem_euclid(tau)
+        };
+        Some((c, r, a0, sweep))
+    }
+
+    /// Is it a whole circle: a circle whose end is its start?
+    pub fn is_whole_circle(&self) -> bool {
+        match (self.kind, &self.points[..]) {
+            (DetailKind::Circle(_), [c, s, e, ..]) => {
+                e.distance(*s) <= 1e-9 * c.distance(*s).max(1.0)
+            }
+            _ => false,
+        }
+    }
+
+    /// A circle's radius set to `r`: its start and end move out or in
+    /// along their radii, the centre stays.
+    pub fn set_radius(&mut self, r: f64) {
+        if let (DetailKind::Circle(_), [c, rest @ ..]) = (self.kind, &mut self.points[..]) {
+            for p in rest.iter_mut().take(2) {
+                let d = (*p - *c).normalize_or(DVec2::X);
+                *p = *c + d * r;
+            }
+        }
+    }
+
+    /// Point `i` of a circle moved to `p` as its grip is dragged: the
+    /// centre takes the whole circle with it; the start or the end turns
+    /// to `p` and the radius becomes its distance from the centre (a whole
+    /// circle keeps its end on its start).
+    pub fn move_circle_point(&mut self, i: usize, p: DVec2) {
+        let DetailKind::Circle(_) = self.kind else {
+            return;
+        };
+        let whole = self.is_whole_circle();
+        let [c, s, e, ..] = &mut self.points[..] else {
+            return;
+        };
+        match i {
+            0 => {
+                let d = p - *c;
+                *c += d;
+                *s += d;
+                *e += d;
+            }
+            1 | 2 => {
+                let r = c.distance(p);
+                if r < 1e-6 {
+                    return;
+                }
+                let moved = p;
+                let other = if i == 1 { *e } else { *s };
+                let other = *c + (other - *c).normalize_or(DVec2::X) * r;
+                // the start brought onto the end, or the end onto the
+                // start: a whole circle
+                let whole = whole || moved.distance(other) < 1e-3;
+                let (ns, ne) = match (whole, i) {
+                    (true, _) => (moved, moved),
+                    (false, 1) => (moved, other),
+                    _ => (other, moved),
+                };
+                *s = ns;
+                *e = ne;
+            }
+            _ => {}
+        }
     }
 }
 

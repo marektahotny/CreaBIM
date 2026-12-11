@@ -219,6 +219,11 @@ FINAL={
  "polyline": '<path d="M3 19 8 8l6 7 7-11" /> <circle cx="3" cy="19" r="1.3" /> <circle cx="21" cy="4" r="1.3" />',
  "slope-dim": '<path d="M2 20 22 10" /> <path d="M17 4.5 6 10" /> <path d="m6 10 3.6-.1M6 10l2-3" /> <path d="M15 20h7" stroke-dasharray="2 1.5" />',
  "arc-3pt": '<path d="M4 18A9 9 0 0 1 20 18" /> <circle cx="4" cy="18" r="1.5" /> <circle cx="20" cy="18" r="1.5" /> <circle cx="12" cy="9.1" r="1.5" />',
+ # a circle or arc about its centre (Kružnica, 2026-12-11): three
+ # quarters round, its centre and radius
+ "circle-centre": '<path d="M20 12A8 8 0 1 1 12 4" /> <circle cx="12" cy="12" r="1.5" /> <path d="M12 12 17.7 6.3" stroke-dasharray="2 1.6" /> <circle cx="12" cy="4" r="1.5" /> <circle cx="20" cy="12" r="1.5" />',
+ # a drafted point (Bod, 2026-12-11): a small cross
+ "point-cross": '<path d="M6 4l12 12M18 4 6 16" /> <path d="M3 21h18M3 19v4M21 19v4" />',
  "curve-line": '<path d="M3 18c3-9 6-9 9-4s6 5 9-6" /> <circle cx="3" cy="18" r="1.3" /> <circle cx="21" cy="8" r="1.3" />',
  # drafting and datums
  "guide": '<path d="m3 21 18-18" stroke-dasharray="2.5 2.5" /> <circle cx="12" cy="12" r="2.5" />',

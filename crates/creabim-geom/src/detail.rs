@@ -11,6 +11,10 @@ use glam::DVec2;
 pub const MEMBRANE_OFFSET: f64 = 2.0;
 pub const MEMBRANE_PARTNER: f64 = 3.5;
 
+/// How far each arm of a drafted point's cross reaches from it, across
+/// and up, in paper millimetres.
+pub const POINT_ARM: f64 = 1.0;
+
 /// `pts` moved `by` to their left (right when negative), corners mitred.
 pub fn offset_path(pts: &[DVec2], by: f64) -> Vec<DVec2> {
     creabim_core::offset::offset_path(pts, by)
@@ -195,6 +199,39 @@ pub fn detail_items(id: ElementId, d: &DetailItem, mm: f64, look: MembraneLook) 
                 line(&mut out, Pen::Drafted(look), a, b);
             }
         }
+        // one true arc, so its centre, quadrants and every point on it
+        // snap, and a radius dimension can be put on it (George
+        // 2026-12-11); its dashes run on round it on screen and paper
+        DetailKind::Circle(look) => {
+            if let Some((center, radius, a0, sweep)) = d.circle() {
+                let (start, end) = if sweep >= 0.0 {
+                    (a0, a0 + sweep)
+                } else {
+                    (a0 + sweep, a0)
+                };
+                out.push(PlanItem::Arc {
+                    id,
+                    pen: Pen::Drafted(look),
+                    center,
+                    radius,
+                    start,
+                    end,
+                });
+            }
+        }
+        // a small cross on paper, solid in its pen
+        DetailKind::Point(look) => {
+            if let Some(&p) = d.points.first() {
+                let pen = Pen::Drafted(creabim_core::LineLook {
+                    kind: creabim_core::LineType::Solid,
+                    ..look
+                });
+                let h = POINT_ARM * mm;
+                for v in [DVec2::new(h, h), DVec2::new(h, -h)] {
+                    line(&mut out, pen, p - v, p + v);
+                }
+            }
+        }
         DetailKind::Arc(look) | DetailKind::Curve(look) => {
             let path = drafted_path(d.kind, &d.points);
             // a curve's dashes run on round it, not again from each of
@@ -249,6 +286,13 @@ pub fn drafted_path(kind: DetailKind, pts: &[DVec2]) -> Vec<DVec2> {
         DetailKind::Curve(_) => smooth(pts),
         _ => pts.to_vec(),
     }
+}
+
+/// How many straight pieces an arc turning `sweep` radians is drawn in:
+/// 96 to a whole circle, so it reads round on paper, and never fewer than
+/// 24.
+pub fn arc_steps(sweep: f64) -> usize {
+    ((sweep.abs() / std::f64::consts::TAU * 96.0).ceil() as usize).clamp(24, 96)
 }
 
 /// A centripetal Catmull-Rom curve through `pts`.

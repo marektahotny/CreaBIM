@@ -36,12 +36,14 @@ A detail component belongs to the view it is drawn in and shows in no other view
 
 ## Lines
 
-**Line**, **Polyline**, **Arc by three points** and **Curve** on the Annotate tab draw plain lines in the open plan, section or detail, as PilonDesigner's Line: only in that view, never in 3D, schedules or IFC.
+**Line**, **Polyline**, **Arc by three points**, **Circle**, **Curve** and **Point** on the Annotate tab draw plain lines in the open plan, section or detail, as PilonDesigner's Line: only in that view, never in 3D, schedules or IFC.
 
 - **Line**: click its start and its end. Each two clicks make one line.
 - **Polyline**: click its points one after another; Enter, a double-click or a right-click finishes it, and a click on the first point closes it.
 - **Arc by three points**: click its start, its end, then a point it passes through.
+- **Circle**: click its centre, then its radius (click, or type it and press Enter), then where it starts and where it ends; the arc goes round the way the pointer goes, Space turns it the other way. Enter (or a click on its start) makes a whole circle. Other points snap onto a drawn circle: its centre, quadrants, ends and any point on it. Selected, it shows its centre and its radius as a temporary dimension: click the value and type a new radius.
 - **Curve**: click the points a smooth curve passes through (paths, beds, terrain edges); finish it as a polyline, a click on the first point closes it. Its points can be moved later by their grips.
+- **Point**: click where it goes: a small cross. Its middle snaps (as an end point), so a dimension can be put to it, and the dimension follows when the point is moved.
 
 In the tool options pick the **line type** (solid, dashed for what is hidden below the cut, dash-dot for axes, dash-double-dot for what is above the cut) and the **pen** (0,10 / 0,15 / 0,20 / 0,50 mm on paper). Points snap to ends, middles and edges; Shift keeps a segment square, and a length typed while drawing places the next point at that distance (Enter). A placed line's type and pen are in *Properties*.
 

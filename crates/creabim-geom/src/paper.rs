@@ -395,9 +395,10 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                 start,
                 end,
             } => {
-                let pts: Vec<DVec2> = (0..=24)
+                let n = crate::detail::arc_steps(end - start);
+                let pts: Vec<DVec2> = (0..=n)
                     .map(|i| {
-                        let t = start + (end - start) * i as f64 / 24.0;
+                        let t = start + (end - start) * i as f64 / n as f64;
                         to(*center + DVec2::from_angle(t) * *radius)
                     })
                     .collect();

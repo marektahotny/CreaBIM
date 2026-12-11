@@ -39,6 +39,11 @@ pub struct DetailSettings {
     /// starts, m: as over the kitchen's base cabinets in George's ASR
     /// drawings, (600)(900).
     pub tiling: (f64, f64),
+    /// How far round the pointer has gone about a circle's centre since
+    /// its start was clicked (radians, counter-clockwise positive), and
+    /// the pointer's last angle: the arc goes the way the pointer went.
+    pub sweep: f64,
+    pub sweep_at: Option<f64>,
 }
 
 impl Default for DetailSettings {
@@ -54,6 +59,8 @@ impl Default for DetailSettings {
             line: Default::default(),
             separator: None,
             tiling: (0.6, 0.9),
+            sweep: 0.0,
+            sweep_at: None,
         }
     }
 }
@@ -98,7 +105,13 @@ impl DetailSettings {
 pub fn drafts(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Detail | Tool::Line | Tool::Polyline | Tool::Arc | Tool::Curve
+        Tool::Detail
+            | Tool::Line
+            | Tool::Polyline
+            | Tool::Arc
+            | Tool::Curve
+            | Tool::Circle
+            | Tool::Point
     )
 }
 
@@ -109,6 +122,8 @@ pub fn kind_now(state: &PlanState) -> DetailKind {
         Tool::Line | Tool::Polyline => DetailKind::Line(state.details.line),
         Tool::Arc => DetailKind::Arc(state.details.line),
         Tool::Curve => DetailKind::Curve(state.details.line),
+        Tool::Circle => DetailKind::Circle(state.details.line),
+        Tool::Point => DetailKind::Point(state.details.line),
         _ => state.details.kind,
     }
 }
@@ -127,7 +142,154 @@ pub fn last_point(state: &PlanState, view: ElementId) -> Option<DVec2> {
     if !drafts(state.tool) || state.details.view != Some(view) {
         return None;
     }
+    // a circle's radius, start and end are all taken from its centre:
+    // Shift, the drawing angle and a typed radius go from there
+    if state.tool == Tool::Circle {
+        return state.details.path.first().copied();
+    }
     state.details.path.last().copied()
+}
+
+/// The circle being drawn: its centre and radius, once both are given.
+fn circle_now(d: &DetailSettings) -> Option<(DVec2, f64)> {
+    let [c, r, ..] = d.path[..] else {
+        return None;
+    };
+    let r = c.distance(r);
+    (r > 1e-9).then_some((c, r))
+}
+
+/// `p` brought onto the circle about `c` of radius `r`, along its radius.
+fn onto(c: DVec2, r: f64, p: DVec2) -> DVec2 {
+    c + (p - c).normalize_or(DVec2::X) * r
+}
+
+/// Does the circle being drawn run clockwise from its start: the pointer
+/// went round that way, unless Space turned it.
+fn clockwise(d: &DetailSettings) -> bool {
+    (d.sweep < 0.0) != d.swap
+}
+
+/// Follow the pointer round the circle being drawn, once its start is
+/// clicked, so its arc goes the way the pointer goes. Called every frame
+/// with the pointer's point.
+pub fn follow(state: &mut PlanState, view: ElementId, hover: Option<DVec2>) {
+    let d = &mut state.details;
+    if state.tool != Tool::Circle || d.view != Some(view) || d.path.len() != 3 {
+        return;
+    }
+    let (Some(p), Some(c)) = (hover, d.path.first().copied()) else {
+        return;
+    };
+    if p.distance(c) < 1e-9 {
+        return;
+    }
+    let a = (p - c).to_angle();
+    if let Some(last) = d.sweep_at {
+        let pi = std::f64::consts::PI;
+        d.sweep += (a - last + pi).rem_euclid(std::f64::consts::TAU) - pi;
+    }
+    d.sweep_at = Some(a);
+}
+
+/// The circle the points clicked so far make: its centre, its start and
+/// its end, whole (end on start) unless `end` is given; and whether it
+/// runs clockwise.
+fn circle_item(view: ElementId, d: &DetailSettings, end: Option<DVec2>) -> Option<DetailItem> {
+    let (c, r) = circle_now(d)?;
+    let start = onto(c, r, d.path.get(2).copied().unwrap_or(d.path[1]));
+    let end = end.map_or(start, |e| onto(c, r, e));
+    let mut item = DetailItem::new(view, DetailKind::Circle(d.line), vec![c, start, end]);
+    item.width = 0.0;
+    item.flip = clockwise(d);
+    Some(item)
+}
+
+/// The Circle tool's click: its centre, its radius, its start, its end.
+/// A click on its start again (or Enter) makes a whole circle.
+fn circle_click(
+    doc: &mut Document,
+    p: DVec2,
+    tol: f64,
+    state: &mut PlanState,
+    selection: &mut Selection,
+) -> Result<(), ModelError> {
+    let d = &mut state.details;
+    let near = |a: DVec2| a.distance(p) < tol.max(1e-6);
+    match d.path.len() {
+        0 => {
+            d.path.push(p);
+            d.swap = false;
+            state.status = Some("Circle: click its radius, or type it and press Enter.".into());
+        }
+        1 => {
+            if near(d.path[0]) {
+                return Ok(());
+            }
+            d.path.push(p);
+            state.status =
+                Some("Circle: click where it starts; Enter makes a whole circle.".into());
+        }
+        2 => {
+            let Some((c, r)) = circle_now(d) else {
+                return Ok(());
+            };
+            d.path.push(onto(c, r, p));
+            d.sweep = 0.0;
+            d.sweep_at = Some((p - c).to_angle());
+            state.status = Some(
+                "Circle: click where it ends; it goes round the way the pointer goes, Space turns it. A click on its start or Enter makes a whole circle.".into(),
+            );
+        }
+        _ => {
+            let Some((c, r)) = circle_now(d) else {
+                return Ok(());
+            };
+            let start = d.path[2];
+            let end = onto(c, r, p);
+            let whole = near(start) || end.distance(start) < tol.max(1e-6);
+            return make_circle(doc, state, selection, (!whole).then_some(end));
+        }
+    }
+    Ok(())
+}
+
+/// Make the circle drawn: whole, or an arc to `end`.
+fn make_circle(
+    doc: &mut Document,
+    state: &mut PlanState,
+    selection: &mut Selection,
+    end: Option<DVec2>,
+) -> Result<(), ModelError> {
+    let d = &mut state.details;
+    let Some(view) = d.view else {
+        return Ok(());
+    };
+    let item = circle_item(view, d, end);
+    d.path.clear();
+    d.off.clear();
+    d.sweep = 0.0;
+    d.sweep_at = None;
+    d.swap = false;
+    let Some(item) = item else {
+        state.status = Some("A circle needs a radius.".into());
+        return Ok(());
+    };
+    let whole = item.is_whole_circle();
+    // named in the interface's language: "Kružnica"
+    let e = Element::new(
+        crate::i18n::tr(DetailKind::Circle(d.line).label()),
+        ElementKind::Detail(item),
+    );
+    // the next is not drawn over a selection's grips
+    selection.clear();
+    state.status = Some(if whole {
+        "Circle drawn, in this view only. Select it for its centre and radius; click on for the next.".into()
+    } else {
+        "Arc drawn, in this view only. Select it for its centre and radius; click on for the next."
+            .into()
+    });
+    doc.commit(Transaction::new("Draw circle").insert(e))
 }
 
 fn view_of(model: &Model, id: ElementId) -> Option<&View> {
@@ -212,6 +374,9 @@ pub fn detail_click(
         d.off.clear();
         d.view = Some(view);
     }
+    if tool == Tool::Circle {
+        return circle_click(doc, p, tol, state, selection);
+    }
     let near = |a: DVec2| a.distance(p) < tol.max(1e-6);
     let done = match (d.path.first(), d.path.last()) {
         (Some(first), _) if kind.is_area() && d.path.len() >= 3 && near(*first) => true,
@@ -236,6 +401,7 @@ pub fn detail_click(
             d.off.push(raw - p);
             ((matches!(kind, DetailKind::BreakLine) || tool == Tool::Line) && d.path.len() == 2)
                 || (tool == Tool::Arc && d.path.len() == 3)
+                || tool == Tool::Point
         }
     };
     if done {
@@ -278,7 +444,12 @@ fn path_hint(label: &str, kind: DetailKind, n: usize) -> String {
 /// Has the path enough points to make its component?
 pub fn finishable(state: &PlanState) -> bool {
     let d = &state.details;
-    let need = kind_now(state).min_points();
+    // a circle with its radius given is a whole circle
+    let need = if state.tool == Tool::Circle {
+        2
+    } else {
+        kind_now(state).min_points()
+    };
     d.view.is_some() && d.path.len() >= need
 }
 
@@ -290,7 +461,12 @@ pub fn keep(doc: &mut Document, state: &mut PlanState, selection: &mut Selection
     }
     let n = state.details.path.len();
     let label = label_now(state);
+    let circle = state.tool == Tool::Circle;
     match finish(doc, state, selection) {
+        Ok(()) if circle => {
+            state.status = Some("Circle kept whole. Ctrl+Z takes it away.".into());
+            true
+        }
         Ok(()) => {
             state.status = Some(format!(
                 "{label} kept with its {n} points. Ctrl+Z takes it away."
@@ -310,6 +486,11 @@ pub fn finish(
     state: &mut PlanState,
     selection: &mut Selection,
 ) -> Result<(), ModelError> {
+    if state.tool == Tool::Circle {
+        // Enter: a whole circle from the start clicked, or from the
+        // radius point when there is none yet
+        return make_circle(doc, state, selection, None);
+    }
     let kind = kind_now(state);
     let label = label_now(state);
     let line = kind.is_drafted();
@@ -332,7 +513,13 @@ pub fn finish(
     let mut item = DetailItem::new(view, kind, path);
     item.width = if line { 0.0 } else { d.width };
     item.flip = flip && matches!(kind, DetailKind::Membrane);
-    let e = Element::new(label, ElementKind::Detail(item));
+    // a point named in the interface's language: "Bod"
+    let name = if matches!(kind, DetailKind::Point(_)) {
+        crate::i18n::tr(label)
+    } else {
+        label.to_string()
+    };
+    let e = Element::new(name, ElementKind::Detail(item));
     // a line drawn after another is not selected, so the next is not
     // drawn over a selection's grips
     if line {
@@ -366,6 +553,40 @@ pub fn preview(
             if let (Some(a), Some(b)) = (state.pending, hover) {
                 let r = egui::Rect::from_two_pos(xf.to_screen(a), xf.to_screen(b));
                 painter.rect_stroke(r, 0.0, accent, egui::StrokeKind::Middle);
+            }
+        }
+        crate::planview::Tool::Circle => {
+            let d = &state.details;
+            if d.view != Some(view) || d.path.is_empty() {
+                return;
+            }
+            let c = d.path[0];
+            let thin = Stroke::new(1.0, crate::theme::interaction());
+            // the radius: from the centre to the pointer, then to where
+            // the arc starts and ends
+            let mut d = d.clone();
+            let item = match (d.path.len(), hover) {
+                (1, Some(h)) => {
+                    d.path.push(h);
+                    circle_item(view, &d, None)
+                }
+                (2, _) => circle_item(view, &d, None),
+                (_, h) => circle_item(view, &d, h),
+            };
+            let centre = xf.to_screen(c);
+            painter.circle_stroke(centre, 3.0, thin);
+            if let (Some(h), Some((cc, r))) = (hover, circle_now(&d)) {
+                let on = onto(cc, r, h);
+                painter.line_segment([centre, xf.to_screen(on)], thin);
+                if d.path.len() >= 3 {
+                    painter.line_segment([centre, xf.to_screen(d.path[2])], thin);
+                }
+            }
+            if let Some(item) = item {
+                let look = creabim_core::styles::active_pack(model).membranes;
+                for it in creabim_geom::detail::detail_items(ElementId::new(), &item, mm, look) {
+                    crate::planview::draw_item(painter, xf, &it, true, mm);
+                }
             }
         }
         t if drafts(t) => {
@@ -403,13 +624,18 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
             // a drafted line, arc or curve can always be turned back into
             // one, in the pen and line type it had (or the usual ones)
             let look = d.kind.line_look().copied().unwrap_or_default();
+            // a circle's points are its centre, start and end, a point's
+            // just one: each stays what it is
+            let circle = matches!(d.kind, DetailKind::Circle(_) | DetailKind::Point(_));
             let kinds = [
                 DetailKind::Line(look),
                 DetailKind::Arc(look),
                 DetailKind::Curve(look),
             ]
             .into_iter()
-            .chain(DetailKind::ALL);
+            .chain(DetailKind::ALL)
+            .filter(|_| !circle)
+            .chain(circle.then_some(d.kind));
             for k in kinds {
                 // an arc needs three points
                 if d.points.len() < k.min_points() {
@@ -436,6 +662,8 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
             | DetailKind::Line(_)
             | DetailKind::Arc(_)
             | DetailKind::Curve(_)
+            | DetailKind::Circle(_)
+            | DetailKind::Point(_)
     ) {
         crate::props::flow(ui, |ui| {
             ui.label(crate::i18n::t("Width"));
@@ -470,10 +698,22 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
                 }
             });
         }
-        DetailKind::Line(look) | DetailKind::Arc(look) | DetailKind::Curve(look) => {
+        DetailKind::Line(look)
+        | DetailKind::Arc(look)
+        | DetailKind::Curve(look)
+        | DetailKind::Point(look) => {
             if line_look_ui(ui, look) {
                 label = "Line look";
             }
+        }
+        DetailKind::Circle(look) => {
+            if line_look_ui(ui, look) {
+                label = "Line look";
+            }
+            label = match circle_fields(ui, d) {
+                "" => label,
+                l => l,
+            };
         }
         DetailKind::Region { hatch } => {
             egui::ComboBox::from_id_salt("detail.hatch")
@@ -500,6 +740,56 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
         )))
         .weak(),
     );
+    label
+}
+
+/// A circle's radius, whole or an arc, and which way round the arc goes;
+/// returns the edit's name when one changed.
+fn circle_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
+    let Some((c, r, a0, _)) = d.circle() else {
+        return "";
+    };
+    let mut label = "";
+    let mut radius = r;
+    crate::props::flow(ui, |ui| {
+        ui.label(crate::i18n::t("Radius"));
+        if ui
+            .add(crate::units::drag(&mut radius).range(0.001..=1000.0))
+            .changed()
+        {
+            label = "Circle radius";
+        }
+    });
+    if !label.is_empty() {
+        d.set_radius(radius);
+    }
+    let mut whole = d.is_whole_circle();
+    if crate::props::switch(ui, &mut whole, "Whole circle")
+        .on_hover_text(crate::i18n::t(
+            "Off: a half circle from its start, its end then moved by its grip.",
+        ))
+        .changed()
+    {
+        // a whole circle opened: half of it, from its start
+        let end = if whole {
+            d.points[1]
+        } else {
+            c + DVec2::from_angle(a0 + std::f64::consts::PI) * r
+        };
+        if let Some(e) = d.points.get_mut(2) {
+            *e = end;
+        }
+        label = "Whole circle";
+    }
+    if !whole
+        && crate::props::switch(ui, &mut d.flip, "Clockwise")
+            .on_hover_text(crate::i18n::t(
+                "The arc goes round from its start to its end the other way.",
+            ))
+            .changed()
+    {
+        label = "Arc direction";
+    }
     label
 }
 
@@ -820,5 +1110,137 @@ mod tests {
             .unwrap();
         assert_eq!(curve.points.len(), 4);
         assert_eq!(curve.points.first(), curve.points.last());
+    }
+
+    fn details(doc: &Document) -> Vec<DetailItem> {
+        doc.model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Detail(d) => Some(d.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_circle_is_its_centre_its_radius_then_its_start_and_end() {
+        let (mut doc, section) = doc_with_section();
+        let mut state = PlanState::default();
+        state.tool = Tool::Circle;
+        let mut sel = Selection::default();
+        let p = DVec2::new;
+        // centre, radius 1, start to the right, the pointer going round
+        // anticlockwise to the top, then the end clicked there
+        for q in [p(2.0, 1.0), p(2.0, 2.0), p(4.0, 1.0)] {
+            detail_click(&mut doc, section, q, q, TOL, &mut state, &mut sel).unwrap();
+        }
+        for a in [10.0f64, 45.0, 80.0, 90.0] {
+            let h = p(2.0, 1.0) + DVec2::from_angle(a.to_radians()) * 1.5;
+            follow(&mut state, section, Some(h));
+        }
+        let end = p(2.0, 3.0);
+        detail_click(&mut doc, section, end, end, TOL, &mut state, &mut sel).unwrap();
+        let all = details(&doc);
+        assert_eq!(all.len(), 1);
+        let c = &all[0];
+        assert!(matches!(c.kind, DetailKind::Circle(_)));
+        let (centre, r, a0, sweep) = c.circle().unwrap();
+        assert!(centre.distance(p(2.0, 1.0)) < 1e-9);
+        assert!(
+            (r - 1.0).abs() < 1e-9,
+            "the start is brought onto the radius"
+        );
+        assert!(a0.abs() < 1e-9);
+        assert!((sweep - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        assert!((c.length() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_pointer_going_clockwise_or_space_turns_the_arc() {
+        let (mut doc, section) = doc_with_section();
+        let mut state = PlanState::default();
+        state.tool = Tool::Circle;
+        let mut sel = Selection::default();
+        let p = DVec2::new;
+        for q in [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 0.0)] {
+            detail_click(&mut doc, section, q, q, TOL, &mut state, &mut sel).unwrap();
+        }
+        // round clockwise to the top: three quarters of a turn
+        for a in [-30.0f64, -120.0, -200.0, -270.0] {
+            follow(&mut state, section, Some(DVec2::from_angle(a.to_radians())));
+        }
+        detail_click(
+            &mut doc,
+            section,
+            p(0.0, 1.0),
+            p(0.0, 1.0),
+            TOL,
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        let c = details(&doc).pop().unwrap();
+        let (.., sweep) = c.circle().unwrap();
+        assert!((sweep + 1.5 * std::f64::consts::PI).abs() < 1e-9, "{sweep}");
+    }
+
+    #[test]
+    fn enter_after_the_radius_makes_a_whole_circle() {
+        let (mut doc, section) = doc_with_section();
+        let mut state = PlanState::default();
+        state.tool = Tool::Circle;
+        let mut sel = Selection::default();
+        let p = DVec2::new;
+        for q in [p(1.0, 1.0), p(1.0, 1.5)] {
+            detail_click(&mut doc, section, q, q, TOL, &mut state, &mut sel).unwrap();
+        }
+        assert!(finishable(&state));
+        finish(&mut doc, &mut state, &mut sel).unwrap();
+        let c = details(&doc).pop().unwrap();
+        assert!(c.is_whole_circle());
+        let (_, r, _, sweep) = c.circle().unwrap();
+        assert!((r - 0.5).abs() < 1e-9);
+        assert!((sweep - std::f64::consts::TAU).abs() < 1e-9);
+        assert!(state.details.path.is_empty());
+    }
+
+    #[test]
+    fn a_circles_grips_move_it_or_turn_and_size_it() {
+        let p = DVec2::new;
+        let mut d = DetailItem::new(
+            ElementId::new(),
+            DetailKind::Circle(Default::default()),
+            vec![p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)],
+        );
+        d.move_circle_point(0, p(2.0, 2.0));
+        assert_eq!(d.points, vec![p(2.0, 2.0), p(3.0, 2.0), p(2.0, 3.0)]);
+        // the end dragged out: radius 2, the start follows out
+        d.move_circle_point(2, p(0.0, 2.0));
+        let (c, r, a0, sweep) = d.circle().unwrap();
+        assert!(c.distance(p(2.0, 2.0)) < 1e-9 && (r - 2.0).abs() < 1e-9);
+        assert!(a0.abs() < 1e-9 && (sweep - std::f64::consts::PI).abs() < 1e-9);
+        d.set_radius(0.5);
+        assert!((d.circle().unwrap().1 - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_point_tool_puts_a_point_at_each_click() {
+        let (mut doc, section) = doc_with_section();
+        let mut state = PlanState::default();
+        state.tool = Tool::Point;
+        let mut sel = Selection::default();
+        let p = DVec2::new;
+        for q in [p(1.0, 1.0), p(2.0, 1.0)] {
+            detail_click(&mut doc, section, q, q, TOL, &mut state, &mut sel).unwrap();
+        }
+        let all = details(&doc);
+        assert_eq!(all.len(), 2);
+        assert!(all
+            .iter()
+            .all(|d| matches!(d.kind, DetailKind::Point(_)) && d.points.len() == 1));
+        // drawn as a cross of two strokes through it
+        let items =
+            creabim_geom::detail::detail_items(ElementId::new(), &all[0], 0.01, Default::default());
+        assert_eq!(items.len(), 2);
     }
 }
