@@ -257,6 +257,9 @@ pub struct Settings {
     pub drawing_font: String,
     /// The width of the drawings' letters: 0.7 is 70 % of the face's own.
     pub text_width: f64,
+    /// Where Project › Dátový štandard downloads the DSS from; empty is
+    /// https://dss.ardit.cz/dss.json (George 2026-12-11: it may move).
+    pub dss_url: String,
 }
 
 impl Default for Settings {
@@ -306,6 +309,7 @@ impl Default for Settings {
             edit_vertex_size: 4.0,
             drawing_font: String::new(),
             text_width: 0.7,
+            dss_url: String::new(),
         }
     }
 }
