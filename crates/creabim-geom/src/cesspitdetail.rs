@@ -56,7 +56,7 @@ pub fn is_drawing(v: &View) -> bool {
 
 /// The placed cesspit `id`: its size, cover class and where its bottom
 /// lies, m from ±0,000.
-fn placed(model: &Model, id: ElementId) -> Option<(&'static Tank, &'static str, f64)> {
+fn placed(model: &Model, id: ElementId) -> Option<(Tank, &'static str, f64)> {
     let e = model.get(id)?;
     let t = creabim_core::objects::type_of(model, e)?;
     let (tank, cover) = cesspit::of_key(t.catalogue.as_deref()?)?;
@@ -88,6 +88,7 @@ pub fn views_of(model: &Model, id: ElementId) -> Vec<ElementId> {
 /// title its own (the sheet's title for the view hidden).
 pub fn new_view(model: &Model, id: ElementId) -> Option<Element> {
     let (t, _, _) = placed(model, id)?;
+    let t = &t;
     let mut v = View::schedule(ScheduleCategory::CesspitDetail);
     v.scale = scale_for(t);
     v.detail_of = Some(id);
@@ -112,6 +113,7 @@ pub fn keep_scale(model: &Model) -> Option<Transaction> {
         let Some((t, _, _)) = v.detail_of.and_then(|id| placed(model, id)) else {
             continue;
         };
+        let t = &t;
         let want = scale_for(t);
         if (v.scale - want).abs() > 1e-9 {
             let mut after = e.clone();
@@ -139,6 +141,7 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
         .into_iter()
         .filter_map(|id| {
             let (t, cover, bottom) = placed(model, id)?;
+            let t = &t;
             Some(Row {
                 id,
                 cells: vec![
@@ -372,6 +375,7 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         );
         return PlanView { items };
     };
+    let t = &t;
     let k = 1000.0 / v.scale.max(1.0);
     // the title, as the maker names it
     p.text(
@@ -941,6 +945,29 @@ mod tests {
             let (lo, hi) = d.bounds().unwrap();
             assert!(hi.y <= 6.0 && lo.x >= -1.0, "{}: {lo} {hi}", t.code);
         }
+    }
+
+    #[test]
+    fn an_inlet_of_another_dn_is_drawn_as_ordered() {
+        // George 2026-12-11: KL AN 20 fed by a KG 160
+        let mut doc = creabim_core::Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let t = cesspit::by_code("KL AN 20").unwrap().with_dn(150);
+        let c = cesspit(&t, "B 125");
+        let (tx, id) =
+            creabim_core::objects::place(doc.model(), &c, level, DVec2::new(-10.0, -5.0), 0.0);
+        doc.commit(tx).unwrap();
+        let view = new_view(doc.model(), id).unwrap();
+        let vid = view.id;
+        doc.commit(Transaction::new("v").insert(view)).unwrap();
+        let all = texts(&drawing(vid, doc.model()));
+        assert!(all.iter().any(|x| x.contains("DN 150")), "{all:?}");
+        assert!(!all.iter().any(|x| x.contains("DN 315")), "{all:?}");
+        assert!(
+            all.iter()
+                .any(|x| x.contains("KL AN 20, 20 m³, inlet DN 150")),
+            "{all:?}"
+        );
     }
 
     #[test]

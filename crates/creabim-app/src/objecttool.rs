@@ -230,7 +230,7 @@ pub fn preview(
             } else if walled.on {
                 format!("{} · against the wall", c.name)
             } else {
-                format!("{} · {:.0}°", c.name, rotation)
+                format!("{} · {:.0}°", crate::i18n::tr(&c.name), rotation)
             },
             egui::FontId::proportional(12.0),
             stroke.color,
