@@ -322,6 +322,10 @@ pub struct PipeResult {
     /// dB(A), with the sound-insulating clip and with the double one
     /// (Wavin's tests at 2 and 4 l/s, P-BA 62 to 64/2019, 9/2020).
     pub noise_db: Option<(f64, f64)>,
+    /// A stack's piece: which stack it belongs to (the same number for
+    /// every piece of one stack, the pieces upright one on the other), so
+    /// a stack cut by its branches into several pipes is told once.
+    pub stack_of: Option<usize>,
     /// In a stack under a bend more than 45° from the upright: one DN
     /// wider than its flow asks (STN 73 6760, Peráčková 2018).
     pub offset_wider: bool,
@@ -820,6 +824,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             noise_db: (stack && !vent[big])
                 .then(|| stack_noise(&node.material, q[big]))
                 .flatten(),
+            stack_of: stack.then(|| root(&mut chain, big)),
             offset_wider: parts.iter().any(|&p| bent[p]),
             vent: parts.iter().all(|&p| vent[p]),
         });
@@ -1205,6 +1210,77 @@ mod tests {
         assert_eq!(gaps.len(), 1, "{gaps:?}");
         assert_eq!(gaps[0].pipe, upper_id);
         assert!((gaps[0].to.z - 0.047).abs() < 1e-9, "{gaps:?}");
+    }
+
+    #[test]
+    fn a_stack_cut_by_a_branch_is_one_stack() {
+        // George 2026-12-11: K2 cut in two by his D50's tee was listed
+        // twice in the noise table; both pieces belong to one stack
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let o = creabim_core::catalogue::starter("starter/wc").unwrap();
+        let (tx, id) =
+            creabim_core::objects::place(doc.model(), &o, level, DVec2::new(3.0, 3.0), 0.0);
+        doc.commit(tx).unwrap();
+        let e = doc.model().get(id).unwrap();
+        let w = creabim_core::fixture::connectors(doc.model(), e)
+            .into_iter()
+            .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+            .unwrap()
+            .at;
+        let ty = crate::pipe_types::by_id("WAS").unwrap();
+        let z = ty
+            .sizes
+            .iter()
+            .find(|z| z.outer_mm > 109.0)
+            .unwrap()
+            .clone();
+        let pipe = |a: DVec3, b: DVec3| {
+            Element::new(
+                "pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: ty.id.clone(),
+                    nominal_mm: z.nominal_mm,
+                    outer_mm: z.outer_mm,
+                    inner_mm: z.inner_mm,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        let top = DVec3::new(w.x, w.y + 0.3, w.z - 0.01);
+        let mid = top - DVec3::Z * 0.4;
+        let foot = top - DVec3::Z * 3.0;
+        let (upper, lower) = (pipe(top, mid), pipe(mid, foot));
+        let ids = (upper.id, lower.id);
+        let tx = Transaction::new("waste")
+            .insert(pipe(w, top))
+            .insert(upper)
+            .insert(lower)
+            // a lying branch onto the cut, carrying nothing
+            .insert(pipe(mid + DVec3::new(0.0, 1.0, 0.03), mid))
+            .insert(pipe(foot, foot + DVec3::new(3.0, 0.0, -0.06)));
+        doc.commit(tx).unwrap();
+        let r = run(
+            doc.model(),
+            "K",
+            &Settings::default(),
+            &DrainSettings::default(),
+        )
+        .unwrap();
+        let of = |id| r.pipes.iter().find(|p| p.id == id).unwrap().clone();
+        let (u, l) = (of(ids.0), of(ids.1));
+        assert!(u.stack_of.is_some(), "{u:?}");
+        assert_eq!(u.stack_of, l.stack_of);
+        assert_eq!(r.stacks, 1);
     }
 
     /// A WC on the sample house draining into a stack that is offset

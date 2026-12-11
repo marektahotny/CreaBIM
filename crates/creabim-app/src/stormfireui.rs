@@ -1715,8 +1715,9 @@ fn drain_body(
         ui.weak(t("Main vent: the stack over its highest branch up to the open air, in the stack's DN (STN EN 12056-2 table 11: one DN for the stack and its main vent; after Ondroušek, VVI 4/2002); its length counts in the stack's height for Δpop."));
     }
     // the Wavin stacks' installation noise
-    let loud: Vec<&sanitary::PipeResult> =
-        r.pipes.iter().filter(|p| p.noise_db.is_some()).collect();
+    let loud = once_a_stack(r.pipes.iter().filter(|p| p.noise_db.is_some()), |p| {
+        p.flow_ls
+    });
     if !loud.is_empty() {
         ui.add_space(6.0);
         ui.strong(t("Installation noise of the Wavin stacks"));
@@ -1750,8 +1751,9 @@ fn drain_body(
         ));
     }
     // the negative pressure in the stacks (Dobromyslov)
-    let stacks: Vec<&sanitary::PipeResult> =
-        r.pipes.iter().filter(|p| p.negative_pa.is_some()).collect();
+    let stacks = once_a_stack(r.pipes.iter().filter(|p| p.negative_pa.is_some()), |p| {
+        p.negative_pa.map_or(0.0, |sp| sp.against_traps())
+    });
     if !stacks.is_empty() {
         ui.add_space(6.0);
         ui.strong(t("Negative pressure in the stacks"));
@@ -2391,4 +2393,24 @@ fn med_body(
     ui.add_space(6.0);
     ui.weak(t("Bold: the critical branch. Each kind of room: Q = Q1 + (n − 1)·Δ (HTM 02-01); copper at most 10 m/s, vacuum 15 m/s; fittings +30 %; O2 and AIR from 420 kPa, at least 370 kPa at the outlets; VAC 60 kPa below the atmosphere, at least 40 kPa."));
     ui.weak("STN EN ISO 7396-1 · STN EN 13348 · STN EN ISO 9170-1");
+}
+
+/// A stack cut by its branches into several pipes, told once: by its
+/// piece that matters most (`key`: the most flow, the most pressure).
+fn once_a_stack<'a>(
+    pipes: impl Iterator<Item = &'a sanitary::PipeResult>,
+    key: impl Fn(&sanitary::PipeResult) -> f64,
+) -> Vec<&'a sanitary::PipeResult> {
+    let mut out: Vec<&sanitary::PipeResult> = vec![];
+    for p in pipes {
+        let same = p
+            .stack_of
+            .and_then(|s| out.iter().position(|o| o.stack_of == Some(s)));
+        match same {
+            Some(i) if key(p) > key(out[i]) => out[i] = p,
+            Some(_) => {}
+            None => out.push(p),
+        }
+    }
+    out
 }
