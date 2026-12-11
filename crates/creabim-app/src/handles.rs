@@ -4490,6 +4490,7 @@ pub fn interact(
             *status = Some(format!("Can't go there: {e}"));
         }
         let applied = d.edit.applied();
+        let mut stacked: Option<String> = None;
         // a pipe's end let go onto another pipe or a stack: joined there
         // (George 2026-12-11: "keď ho k niečomu dopnem, musí sa tiež
         // vytvoriť spoj")
@@ -4498,6 +4499,12 @@ pub fn interact(
                 if let Some(tx) = crate::pipesui::join_dropped_end(doc.model(), id, i == 0) {
                     if let Err(e) = doc.commit(tx) {
                         *status = Some(format!("Can't join there: {e}"));
+                    } else if let Some(note) =
+                        crate::stackjoin::settle_in(doc, id, crate::stackjoin::StackJoin::Own)
+                    {
+                        // a drain branch on a stack: its own fitting at the
+                        // maker's distance (George 2026-12-11)
+                        stacked = Some(note);
                     }
                 }
             }
@@ -4533,6 +4540,9 @@ pub fn interact(
                     )
                 });
             }
+        }
+        if stacked.is_some() {
+            *status = stacked;
         }
         let press = d.press;
         crate::actlog::line(format!(

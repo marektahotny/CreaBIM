@@ -973,6 +973,10 @@ pub struct PipeDraft {
     /// Ending on a pipe or outlet at another height: a vertical piece
     /// there (the slope kept) or the last pipe sloped straight to it.
     pub offset_join: OffsetJoin,
+    /// A drain branch ending on a stack: its own branch fitting at the
+    /// maker's distance from the others, or one shared with the branch
+    /// next to it (George 2026-12-11), put right by the program.
+    pub stack_join: crate::stackjoin::StackJoin,
     /// A run begun on an outlet or pipe takes its height (Revit's
     /// Inherit Elevation); off, it rises or drops there to the Height set.
     pub inherit_height: bool,
@@ -1091,6 +1095,7 @@ impl PipeDraft {
                 SlopeDir::Off
             },
             offset_join: OffsetJoin::AddVertical,
+            stack_join: Default::default(),
             inherit_height: true,
             inherit_size: true,
             auto_connect: true,
@@ -1103,6 +1108,7 @@ impl PipeDraft {
     pub fn keep_choices(&mut self, from: &PipeDraft) {
         self.riser_pick = from.riser_pick;
         self.offset_join = from.offset_join;
+        self.stack_join = from.stack_join;
         self.inherit_height = from.inherit_height;
         self.inherit_size = from.inherit_size;
         self.auto_connect = from.auto_connect;
@@ -2223,7 +2229,15 @@ pub fn click(
             if let Some(id) = last {
                 selection.only(id);
             }
-            doc.commit(tx)
+            doc.commit(tx)?;
+            // a drain branch on a stack: put right there as picked in
+            // the bar (George 2026-12-11: "nech to doriesi program")
+            if draft.falls() && draft.auto_connect {
+                if let Some(note) = crate::stackjoin::settle_in(doc, id, draft.stack_join) {
+                    state.status = Some(note);
+                }
+            }
+            Ok(())
         }
     }
 }
@@ -2332,6 +2346,11 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "hint": "Ending on a pipe or outlet at another height: a vertical piece where it meets it (the slope kept), or the last pipe sloped straight to it",
         }),
         json!({
+            "kind": "menu", "key": "pipe.stackjoin", "label": "On a stack",
+            "value": crate::i18n::tr(draft.stack_join.name()),
+            "hint": "A drain branch ended on a stack is put right by the program: its own branch fitting, moved down (or up, where its pipe still falls) until it is the maker's laying lengths away from the other branches; or one double or corner branch fitting with the branch next to it, where the maker has one. The fittings come from the maker's catalogue",
+        }),
+        json!({
             "kind": "toggle", "id": "pipe.flag:inherit_height", "label": "Inherit height", "on": draft.inherit_height,
             "icon": "arrow-up-to-line",
             "hint": "A run begun on an outlet or a pipe takes its height; off, it rises or drops there to the Height set",
@@ -2347,6 +2366,10 @@ pub fn tool_options(draft: &PipeDraft) -> Vec<serde_json::Value> {
             "hint": "Runs start and end joined to the outlet or pipe clicked; off, to draw beside another pipe without joining it",
         }),
     ];
+    // joins to a stack: drains only
+    if !draft.falls() {
+        out.retain(|o| o["key"] != "pipe.stackjoin");
+    }
     if draft.is_air() {
         out.push(json!({
             "kind": "toggle", "id": "reach:pipe_terminal", "label": "Terminal at the start", "on": draft.terminal_start,
@@ -2428,6 +2451,16 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
                     format!("pipe.offsetjoin:{}", d.code()),
                     crate::i18n::tr(d.name()),
                     *d == draft.offset_join,
+                )
+            })
+            .collect(),
+        "pipe.stackjoin" => crate::stackjoin::StackJoin::ALL
+            .iter()
+            .map(|d| {
+                (
+                    format!("pipe.stackjoin:{}", d.code()),
+                    crate::i18n::tr(d.name()),
+                    *d == draft.stack_join,
                 )
             })
             .collect(),
@@ -2522,6 +2555,15 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
         "pipe.offsetjoin" => {
             if let Some(d) = OffsetJoin::ALL.iter().find(|d| d.code() == arg) {
                 draft.offset_join = *d;
+            }
+            return true;
+        }
+        "pipe.stackjoin" => {
+            if let Some(d) = crate::stackjoin::StackJoin::ALL
+                .iter()
+                .find(|d| d.code() == arg)
+            {
+                draft.stack_join = *d;
             }
             return true;
         }
@@ -3551,6 +3593,71 @@ mod tool_tests {
 
     /// George's sewer, drawn stack first and the fixtures joined to it one
     /// by one, sizes changed as he draws (George 2026-12-04).
+    /// George 2026-12-11 ("blbuvzdorne"): a D50 drawn onto a Wavin AS+
+    /// stack 2 cm under the WC's branch gets its own fitting where the
+    /// two fit, by the maker's laying lengths, as picked in the bar.
+    #[test]
+    fn a_branch_drawn_too_near_another_on_a_stack_is_moved_where_the_fittings_fit() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut state = crate::planview::PlanState::default();
+        let mut sel = crate::selection::Selection::default();
+        let k = |state: &mut crate::planview::PlanState, dn: &str, h: f64| {
+            assert!(action(&mut state.members.pipe, "pipe", "K"));
+            action(&mut state.members.pipe, "pipe.type", "WAS");
+            action(&mut state.members.pipe, "pipe.size", dn);
+            state.members.pipe.height = h;
+        };
+        let stack = DVec2::new(4.0, 3.0);
+        k(&mut state, "100", -0.6);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        crate::memberstool::set_option(&mut state, "member.pipe_height", 2.3);
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        state.cancel();
+        // the WC's branch, then the D50 arriving 2 cm under it
+        k(&mut state, "100", 0.06);
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.45, 0.0),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        state.cancel();
+        k(&mut state, "50", 0.04);
+        assert_eq!(
+            state.members.pipe.stack_join,
+            crate::stackjoin::StackJoin::Own
+        );
+        click(
+            &mut doc,
+            level,
+            stack + DVec2::new(0.0, 0.6),
+            &mut state,
+            &mut sel,
+        )
+        .unwrap();
+        click(&mut doc, level, stack, &mut state, &mut sel).unwrap();
+        state.cancel();
+        let ends: Vec<(f64, f64)> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.start.truncate().distance(p.end.truncate()) > 0.1 => {
+                    Some((p.outer_mm, p.end.z))
+                }
+                _ => None,
+            })
+            .collect();
+        let wc = ends.iter().find(|e| e.0 > 100.0).unwrap().1;
+        let d50 = ends.iter().find(|e| e.0 < 60.0).unwrap().1;
+        assert!(wc - d50 >= 0.172 - 1e-6, "{wc} {d50}");
+        assert!(creabim_services::fittings::short_pieces(doc.model()).is_empty());
+    }
+
     #[test]
     fn a_sewer_is_drawn_stack_first_then_fixtures_joined_with_reducers() {
         use creabim_core::Document;

@@ -372,6 +372,7 @@ impl CreaBimApp {
                 | "pipe.type"
                 | "pipe.slopedir"
                 | "pipe.offsetjoin"
+                | "pipe.stackjoin"
                 | "pipe.flag"
         ) {
             // a run goes on in the size or type picked from its next

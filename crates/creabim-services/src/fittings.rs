@@ -1977,7 +1977,7 @@ fn lengthened(
 /// The pieces of drain pipe between two fittings shorter than the/// The pieces of drain pipe between two fittings shorter than the
 /// fittings' laying lengths (see [`DrainCheck::Short`]); only where the
 /// maker publishes them (Wavin AS+, manual 2019 pp. 24–26).
-fn short_pieces(model: &Model) -> Vec<DrainCheck> {
+pub fn short_pieces(model: &Model) -> Vec<DrainCheck> {
     let mut out = vec![];
     let dn = drain_nodes_over(model, 0.0);
     let at_key: BTreeMap<[i64; 3], usize> = dn
