@@ -2164,6 +2164,20 @@ mod tests {
         assert!((p.start.z - 0.5).abs() < 1e-9, "{p:?}");
         assert!((p.end.z - 0.41).abs() < 1e-9, "{p:?}");
         assert!(after.iter().all(|(b, _)| b.id != up.id), "{after:?}");
+        // the branch's free upper end drawn out 1 m: it rises by its fall,
+        // its lower end and the run stay
+        let mut moved = up.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.start.x = -1.0;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let ElementKind::Pipe(p) = &changed[0].kind else {
+            panic!()
+        };
+        assert!((p.start.z - 0.54).abs() < 1e-9, "{p:?}");
+        assert!((p.end.z - 0.5).abs() < 1e-9, "{p:?}");
+        assert!(after.iter().all(|(b, _)| b.id != run.id), "{after:?}");
     }
 
     #[test]
