@@ -1293,6 +1293,8 @@ impl CreaBimApp {
         let mut fire_check = false;
         // the plot's data asked of the cadastre
         let mut cadastre = false;
+        // the map's parcels to pick the plot's from, once asked for
+        let mut pick = self.plot_pick.take();
         let screen = crate::app::shell::window_room(ctx);
         // side by side in columns as the room right of the project
         // browser allows: project and sheets, site and place, fire safety
@@ -1489,11 +1491,14 @@ impl CreaBimApp {
                         egui::Button::new(crate::i18n::t("Plot from the cadastre")),
                     )
                     .on_hover_text(crate::i18n::t(
-                        "Asks the cadastre's public service for the parcel under the building: its number, district and area. Needs the S-JTSK origin and the internet.",
+                        "Reads the parcels off the project's map package (Kataster > Map package) and ticks those the building stands on; tick the others of the plot. For each ticked parcel the cadastre's public service gives the official area, the sheet of ownership and the district. Needs the internet.",
                     ))
                     .clicked()
                 {
                     cadastre = true;
+                }
+                if let Some(pick) = &mut pick {
+                    plot_rows(ui, pick);
                 }
                 degrees(ui, "Latitude", &mut draft.latitude, 90.0);
                 degrees(ui, "Longitude", &mut draft.longitude, 180.0);
@@ -1944,12 +1949,34 @@ impl CreaBimApp {
             );
         }
         if cadastre {
-            self.status = match plot_from_cadastre(self.doc.model(), &mut draft) {
-                Ok(s) => s,
-                Err(e) => crate::i18n::tr(&format!(
-                    "The cadastre did not answer ({e}): check the connection, or type the plot's data in."
-                )),
-            };
+            // the map package's parcels; the old point query only for a
+            // project without a map's cadastre
+            match crate::plotpick::PlotPick::of_model(self.doc.model()) {
+                Ok(p) => {
+                    if !p.rows.iter().any(|r| r.on) {
+                        self.status = crate::i18n::tr(
+                            "The building stands on none of the map's parcels yet: tick the parcels of the plot.",
+                        );
+                    }
+                    pick = Some(p);
+                }
+                Err(no_map) => {
+                    pick = None;
+                    self.status = match plot_from_cadastre(self.doc.model(), &mut draft) {
+                        Ok(s) => s,
+                        Err(e) if e == "no building" => no_map,
+                        Err(e) => crate::i18n::tr(&format!(
+                            "The cadastre did not answer ({e}): check the connection, or type the plot's data in."
+                        )),
+                    };
+                }
+            }
+        }
+        if let Some(p) = &mut pick {
+            p.ask(ctx);
+            if let Some(s) = p.write(&mut draft) {
+                self.status = s;
+            }
         }
         if fire_params {
             self.open_fire_params();
@@ -1970,7 +1997,55 @@ impl CreaBimApp {
         }
         self.project_open = open && !close;
         self.project_draft = self.project_open.then_some(draft);
+        self.plot_pick = if self.project_open { pick } else { None };
     }
+}
+
+/// The map's parcels as rows to tick, each with what the cadastre said.
+fn plot_rows(ui: &mut egui::Ui, pick: &mut crate::plotpick::PlotPick) {
+    let t = crate::i18n::tr;
+    let answers: Vec<_> = (0..pick.rows.len()).map(|i| pick.answer(i)).collect();
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.label(t("Parcels of the map: tick those of the plot"));
+        egui::ScrollArea::vertical()
+            .id_salt("project.plot.parcels")
+            .max_height(150.0)
+            .show(ui, |ui| {
+                for (row, got) in pick.rows.iter_mut().zip(&answers) {
+                    ui.horizontal(|ui| {
+                        let name = if row.built {
+                            format!("{} ({})", row.parcel.number, t("under the building"))
+                        } else {
+                            row.parcel.number.clone()
+                        };
+                        ui.checkbox(&mut row.on, name);
+                        let drawn = row
+                            .parcel
+                            .drawn_area()
+                            .map(|a| format!("{} {} m²", t("in the map"), crate::i18n::num(a, 0)));
+                        let what = match (got, row.on) {
+                            (Some(Ok(p)), _) => [
+                                p.area.map(|a| format!("{} m²", crate::i18n::num(a, 0))),
+                                p.sheet.as_ref().map(|s| format!("LV {s}")),
+                                p.land_kind.clone(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                            (Some(Err(e)), _) => format!(
+                                "{}: {e}{}",
+                                t("cadastre"),
+                                drawn.map(|d| format!("; {d}")).unwrap_or_default()
+                            ),
+                            (None, true) => t("asking the cadastre…"),
+                            (None, false) => drawn.unwrap_or_default(),
+                        };
+                        ui.weak(what);
+                    });
+                }
+            });
+    });
 }
 
 /// The parcel under the building asked of the cadastre's public service
@@ -1982,7 +2057,7 @@ fn plot_from_cadastre(
 ) -> Result<String, String> {
     use creabim_exchange::kataster::{eskn_url, parse_eskn, Register};
     let [e0, n0] = draft.sjtsk.ok_or("no S-JTSK origin")?;
-    // the middle of the building, else the project's origin
+    // the middle of the building
     let ends: Vec<glam::DVec2> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -1991,8 +2066,10 @@ fn plot_from_cadastre(
         })
         .flatten()
         .collect();
+    // no building: the origin may lie anywhere (on the road before the
+    // plot), so the parcel there is not the plot's
     let mid = if ends.is_empty() {
-        glam::DVec2::ZERO
+        return Err("no building".into());
     } else {
         let lo = ends.iter().fold(ends[0], |a, p| a.min(*p));
         let hi = ends.iter().fold(ends[0], |a, p| a.max(*p));

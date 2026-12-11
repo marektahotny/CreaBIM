@@ -45,6 +45,7 @@ mod pipeedit;
 mod pipesui;
 mod placement;
 mod planview;
+mod plotpick;
 mod printing;
 mod props;
 mod pumpui;
