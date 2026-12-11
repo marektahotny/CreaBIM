@@ -2135,6 +2135,19 @@ pub enum DrainCheck {
     /// finds them; a dishwasher by a sink drains into the sink's trap
     /// ([`crate::fixturespec::sink_of`]) and is not one.
     Unconnected { object: ElementId, at: DVec3 },
+    /// Two upright pieces of a stack one over the other in the same
+    /// place, a little apart (George 2026-12-11: the upper part with its
+    /// vent out over the roof 39 mm over the lower one's top, so neither
+    /// the calculation nor the drawings took it): `pipe`'s free end
+    /// (its start where `start`) at `from` belongs at `to`. The
+    /// calculation takes them as joined (see
+    /// [`crate::model::STACK_GAP`]); the fix moves the end there.
+    Gap {
+        pipe: ElementId,
+        start: bool,
+        from: DVec3,
+        to: DVec3,
+    },
 }
 
 impl DrainCheck {
@@ -2145,7 +2158,8 @@ impl DrainCheck {
             | DrainCheck::Narrow { pipe, .. }
             | DrainCheck::NoPiece { pipe, .. }
             | DrainCheck::Short { pipe, .. }
-            | DrainCheck::Stray { pipe, .. } => *pipe,
+            | DrainCheck::Stray { pipe, .. }
+            | DrainCheck::Gap { pipe, .. } => *pipe,
             DrainCheck::Unconnected { object, .. } => *object,
         }
     }
@@ -2300,6 +2314,28 @@ pub fn drain_checks(model: &Model) -> Vec<DrainCheck> {
     }
     out.extend(short_pieces(model));
     out.extend(unconnected(model));
+    // the stacks' pieces not snapped together, each drain system's
+    let mut codes: Vec<&str> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if is_drain(p.kind()) => Some(p.system.as_str()),
+            _ => None,
+        })
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    for code in codes {
+        out.extend(
+            crate::model::stack_gaps(model, code)
+                .into_iter()
+                .map(|g| DrainCheck::Gap {
+                    pipe: g.pipe,
+                    start: g.start,
+                    from: g.from,
+                    to: g.to,
+                }),
+        );
+    }
     // a junction with a piece left over on it is told by that piece
     let strays: Vec<[i64; 3]> = out
         .iter()
