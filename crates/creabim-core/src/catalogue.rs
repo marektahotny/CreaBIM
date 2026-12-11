@@ -13,6 +13,7 @@ use crate::{EditMesh, Hatch, Material};
 use glam::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+pub mod cesspit;
 mod entourage;
 mod fixtures;
 pub mod heat;

@@ -1403,7 +1403,8 @@
         "heating_scheme",
         "truss_reactions",
         "rebar_detail",
-        "rebar_list"
+        "rebar_list",
+        "cesspit_detail"
       ]
     },
     "Callout": {

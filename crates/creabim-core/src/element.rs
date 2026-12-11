@@ -2756,7 +2756,8 @@ pub struct View {
     /// The storey a legend of rooms lists; none lists every storey's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of_level: Option<ElementId>,
-    /// The cast element a reinforcement detail draws.
+    /// The cast element a reinforcement detail draws; the cesspit a
+    /// cesspit drawing draws.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_of: Option<ElementId>,
     /// A table's column widths set on the sheet, paper mm, by the
@@ -3203,6 +3204,13 @@ pub enum ScheduleCategory {
     /// details on its sheet by their numbers, each diameter's running
     /// metres and weight, as George's two samples.
     RebarList,
+    /// The drawing of a cesspit (George 2026-12-11, "samostatný výkres do
+    /// ZTI ... reálne okótovaná žumpa podľa toho, aká bude"): its section
+    /// A-A' and plan with every size of the maker's type, its levels and
+    /// inlet, as the maker's drawing. The cesspit is the view's
+    /// [`View::detail_of`]; drawn at the view's scale. Not offered as a
+    /// new schedule: the cesspit's Properties place one.
+    CesspitDetail,
 }
 
 impl ScheduleCategory {
@@ -3295,6 +3303,7 @@ impl ScheduleCategory {
             ScheduleCategory::TrussReactions => return "Roof truss reactions".into(),
             ScheduleCategory::RebarDetail => return "Reinforcement detail".into(),
             ScheduleCategory::RebarList => return "List of reinforcement".into(),
+            ScheduleCategory::CesspitDetail => return "Cesspit drawing".into(),
         };
         format!("{one} Schedule")
     }
@@ -3351,6 +3360,7 @@ impl ScheduleCategory {
             ScheduleCategory::TrussReactions => "Roof truss reactions",
             ScheduleCategory::RebarDetail => "Reinforcement detail",
             ScheduleCategory::RebarList => "List of reinforcement",
+            ScheduleCategory::CesspitDetail => "Cesspit drawing",
         }
     }
 
@@ -3370,6 +3380,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::FloorBuildUps
                     | ScheduleCategory::RebarDetail
                     | ScheduleCategory::RebarList
+                    | ScheduleCategory::CesspitDetail
             )
     }
 

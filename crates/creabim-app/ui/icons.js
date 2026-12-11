@@ -381,6 +381,7 @@ window.ICONS = {
 "utility-line": "<path d=\"M1 12h4.5M10.5 12h3M18.5 12H23\" /><circle cx=\"8\" cy=\"12\" r=\"2.5\" /><circle cx=\"16\" cy=\"12\" r=\"2.5\" /><path d=\"M1 5h22\" stroke-dasharray=\"3 2\" />",
 "site-catalogue": "<rect x=\"2.5\" y=\"2.5\" width=\"19\" height=\"19\" rx=\"1.5\" /><circle cx=\"12\" cy=\"12\" r=\"6\" /><path d=\"M8 10h8M7 12h10M8 14h8\" />",
 "rain-soak": "<path d=\"M6 8a3 3 0 0 1 .6-5.9A4.5 4.5 0 0 1 15 3.5a2.3 2.3 0 0 1 .2 4.5z\" /><path d=\"M8 10.5v2M12 10.5v2M16 10.5v2\" /><path d=\"M1 15h22\" /><rect x=\"6\" y=\"17\" width=\"12\" height=\"5\" /><path d=\"M10 17v5M14 17v5\" />",
+"cesspit": "<path d=\"M1 6h7.5M16.5 6H23\" /><rect x=\"5\" y=\"9\" width=\"17\" height=\"12\" rx=\"1\" /><path d=\"M10.5 9V6h4v3\" /><path d=\"M9.5 5h6\" /><path d=\"M0.5 13h4.5M3 11l2 2-2 2\" /><path d=\"M8 16.5h11\" stroke-dasharray=\"2 1.5\" />",
 "retention-tank": "<rect x=\"3\" y=\"5\" width=\"15\" height=\"15\" rx=\"1\" /><path d=\"M3 11c2.5 1.5 5-1.5 7.5 0s5-1.5 7.5 0\" /><path d=\"M18 17h4.5M20.5 15l2 2-2 2\" /><path d=\"M10.5 1v4\" />",
 "bill": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\" /><path d=\"M14 2v6h6\" /><path d=\"M15.5 12.4a3.6 3.6 0 1 0 0 5.2\" /><path d=\"M8.5 14h5M8.5 16h5\" />",
 "legend": "<rect x=\"2.5\" y=\"2.5\" width=\"19\" height=\"19\" rx=\"1.5\" /><rect x=\"5.5\" y=\"6\" width=\"4\" height=\"3\" /><path d=\"M12 7.5h6.5\" /><path d=\"M5.5 12h4\" stroke-dasharray=\"1.5 1\" /><path d=\"M12 12h6.5\" /><path d=\"M5.5 15h4v3h-4zM5.5 18l4-3\" /><path d=\"M12 16.5h6.5\" />",

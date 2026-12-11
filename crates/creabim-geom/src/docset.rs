@@ -268,7 +268,7 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::TrussReactions
             | S::RebarDetail
             | S::RebarList => Some("STA"),
-            S::DrainSections | S::WaterAxonometry | S::GasList => Some("ZTI"),
+            S::DrainSections | S::WaterAxonometry | S::GasList | S::CesspitDetail => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps | S::HeatingScheme => Some("VYK"),
             S::VentilationHrv => Some("VZT"),
             S::ElectricalList | S::BoardDiagram => Some("ELI"),
@@ -721,11 +721,108 @@ pub fn heating_scheme_sheet(model: &Model) -> Option<(Option<Transaction>, Eleme
     Some((Some(b.tx), sheet))
 }
 
+/// Cesspit `id` drawn and dimensioned on a sheet of the plumbing's part
+/// numbered `S01_ZTI_00n_ZUM` (George 2026-12-11), made when it has none;
+/// and the sheet it stands on. The drawing's scale follows its size.
+/// None when `id` is no cesspit.
+pub fn cesspit_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction>, ElementId)> {
+    use crate::cesspitdetail as cd;
+    // its scale as its size wants, first
+    let mut m = model.clone();
+    let mut tx = Transaction::new("Cesspit drawing");
+    if let Some(f) = cd::keep_scale(&m) {
+        if f.apply(&mut m).is_ok() {
+            tx.ops.extend(f.ops);
+        }
+    }
+    let paper = |m: &Model, v: ElementId, like: &Sheet| {
+        let points = view_drawing(m, v)?
+            .items
+            .iter()
+            .flat_map(|i| i.extent())
+            .collect();
+        fit_paper(m, v, like, points)
+    };
+    // drawn already: its sheet, on the paper it fits now
+    for v in cd::views_of(&m, id) {
+        let on = m.iter().find_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.view == v => Some((e.id, vp.sheet)),
+            _ => None,
+        });
+        if let Some((vp, sheet)) = on {
+            if let Some(f) = refit_sheet(&m, sheet, vp, v, paper) {
+                tx.ops.extend(f.ops);
+            }
+            return Some(((!tx.ops.is_empty()).then_some(tx), sheet));
+        }
+    }
+    let view = match cd::views_of(&m, id).first() {
+        Some(v) => *v,
+        None => {
+            let view = cd::new_view(&m, id)?;
+            let vid = view.id;
+            let one = Transaction::new("view").insert(view.clone());
+            one.apply(&mut m).ok()?;
+            tx = tx.insert(view);
+            vid
+        }
+    };
+    let name = m.get(view)?.name.clone();
+    let building = model
+        .iter()
+        .find_map(|e| match &e.kind {
+            ElementKind::Sheet(s) if s.number.starts_with('S') && s.number.contains('_') => {
+                s.number.split('_').next().map(str::to_string)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "S01".into());
+    let part = format!("{building}_ZTI");
+    let taken = |k: usize| {
+        let key = format!("{part}_{k:03}_");
+        model
+            .iter()
+            .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.starts_with(&key)))
+    };
+    let k = (1..1000).find(|k| !taken(*k)).unwrap_or(999);
+    let number = format!("{part}_{k:03}_ZUM");
+    let (size, at) = paper(&m, view, &Sheet::a(number.clone(), "A3"))?;
+    let sheet = Element::new(name, ElementKind::Sheet(Sheet::a(number, size)));
+    let sid = sheet.id;
+    let one = Transaction::new("sheet").insert(sheet.clone());
+    one.apply(&mut m).ok()?;
+    let vp = crate::sheet::new_viewport(&m, sid, view, at);
+    Some((
+        Some(
+            tx.insert(sheet)
+                .insert(Element::new("Viewport", ElementKind::Viewport(vp))),
+        ),
+        sid,
+    ))
+}
+
 /// The smallest paper the plant room's scheme `view` goes on whole, in
 /// the frame's top left corner and clear of the title block (George
 /// 2026-12-05: on a 3×A4), like `sheet`; with the spot its middle goes
 /// on.
 fn scheme_paper(model: &Model, view: ElementId, like: &Sheet) -> Option<(&'static str, DVec2)> {
+    let points: Vec<DVec2> = crate::heatscheme::drawing(view, &model.get(view)?.name, model)
+        .items
+        .iter()
+        .flat_map(|i| i.extent())
+        .collect();
+    fit_paper(model, view, like, points)
+}
+
+/// The smallest paper `view`, whose drawing reaches `points`, goes on
+/// whole in the frame's top left corner, clear of the title block; with
+/// the spot its middle goes on.
+fn fit_paper(
+    model: &Model,
+    view: ElementId,
+    like: &Sheet,
+    points: Vec<DVec2>,
+) -> Option<(&'static str, DVec2)> {
     use crate::sheet::{BINDING, LIST_INSET, MARGIN};
     let scale = match model.get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => v.paper_scale(),
@@ -736,11 +833,6 @@ fn scheme_paper(model: &Model, view: ElementId, like: &Sheet) -> Option<(&'stati
     let (lo, hi) = d.bounds()?;
     let target = (lo + hi) / 2.0;
     let half = (hi - lo) * k / 2.0;
-    let points: Vec<DVec2> = crate::heatscheme::drawing(view, &model.get(view)?.name, model)
-        .items
-        .iter()
-        .flat_map(|i| i.extent())
-        .collect();
     let mut sizes: Vec<_> = Sheet::SIZES.to_vec();
     sizes.sort_by(|a, b| (a.1 * a.2).total_cmp(&(b.1 * b.2)));
     let mut last = None;
@@ -779,6 +871,17 @@ fn refit_scheme_sheet(
     vp: ElementId,
     view: ElementId,
 ) -> Option<Transaction> {
+    refit_sheet(model, sheet, vp, view, scheme_paper)
+}
+
+/// [`refit_scheme_sheet`] for any drawing, its paper found by `paper`.
+fn refit_sheet(
+    model: &Model,
+    sheet: ElementId,
+    vp: ElementId,
+    view: ElementId,
+    paper: impl Fn(&Model, ElementId, &Sheet) -> Option<(&'static str, DVec2)>,
+) -> Option<Transaction> {
     let others = model
         .iter()
         .any(|e| matches!(&e.kind, ElementKind::Viewport(x) if x.sheet == sheet && e.id != vp));
@@ -789,7 +892,7 @@ fn refit_scheme_sheet(
     let (ElementKind::Sheet(s), ElementKind::Viewport(v)) = (&se.kind, &ve.kind) else {
         return None;
     };
-    let (size, at) = scheme_paper(model, view, s)?;
+    let (size, at) = paper(model, view, s)?;
     let fresh = Sheet::a(s.number.clone(), size);
     let target = crate::sheet::new_viewport(model, sheet, view, at).target;
     let same_paper = (fresh.width - s.width).abs() < 0.5 && (fresh.height - s.height).abs() < 0.5;
@@ -1526,6 +1629,22 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 tr("Water supply axonometry"),
                 &[d, legend],
             );
+        }
+        // each cesspit drawn and dimensioned on a sheet of its own
+        // (George 2026-12-11); one drawn before keeps its sheet
+        if trade == Trade::Plumbing {
+            for id in crate::cesspitdetail::cesspits(&b.m) {
+                if !crate::cesspitdetail::views_of(&b.m, id).is_empty() {
+                    continue;
+                }
+                let Some(view) = crate::cesspitdetail::new_view(&b.m, id) else {
+                    continue;
+                };
+                let name = view.name.clone();
+                b.made.views += 1;
+                let d = b.add(view);
+                b.sheet(number(&part, "ZUM", &mut n), name, &[d]);
+            }
         }
         // the electrician's board diagram on a sheet of its own
         if trade == Trade::Electrical && !creabim_core::electrical::circuits(&b.m).is_empty() {

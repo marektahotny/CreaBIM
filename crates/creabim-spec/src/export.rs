@@ -1132,6 +1132,7 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::TrussReactions => f::ScheduleCategory::TrussReactions,
                 core::ScheduleCategory::RebarDetail => f::ScheduleCategory::RebarDetail,
                 core::ScheduleCategory::RebarList => f::ScheduleCategory::RebarList,
+                core::ScheduleCategory::CesspitDetail => f::ScheduleCategory::CesspitDetail,
             });
         }
     }

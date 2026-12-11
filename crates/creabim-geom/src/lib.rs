@@ -16,6 +16,7 @@ pub mod netlines;
 pub mod turn;
 
 pub mod boarddiagram;
+pub mod cesspitdetail;
 pub mod cropbox;
 pub mod curtain;
 pub mod declutter;

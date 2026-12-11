@@ -302,6 +302,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::DrainSections => "pipe",
         ScheduleCategory::WaterAxonometry => "pipe",
         ScheduleCategory::HeatingScheme => "flame",
+        ScheduleCategory::CesspitDetail => "cesspit",
         ScheduleCategory::Identification => "table-2",
         ScheduleCategory::Documents => "sheet-template",
         ScheduleCategory::MaterialLegend => "brick-wall",

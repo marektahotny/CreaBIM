@@ -46,6 +46,8 @@ pub(crate) mod autosave;
 mod autovalvesui;
 #[path = "calcresultsui.rs"]
 mod calcresultsui;
+#[path = "cesspitui.rs"]
+mod cesspitui;
 #[path = "circuitsui.rs"]
 mod circuitsui;
 #[path = "circuitui.rs"]
@@ -503,6 +505,8 @@ pub struct CreaBimApp {
     valve_box: Option<creabim_core::catalogue::valvebox::ValveBoxConfig>,
     /// The soakaway being sized, while its window is open.
     soakaway: Option<soakawayui::SoakawayDraft>,
+    /// The Klartec cesspit being picked, while its window is open.
+    cesspit: Option<cesspitui::CesspitDraft>,
     /// The cadastre's window of site symbols and networks is open.
     site_symbols_open: bool,
     /// The window placing the building on the plot by distances is open.
@@ -812,6 +816,7 @@ impl CreaBimApp {
             med_unit: None,
             valve_box: None,
             soakaway: None,
+            cesspit: None,
             site_symbols_open: false,
             place_exact_open: false,
             masonry: None,
@@ -10592,6 +10597,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut zone_code: Option<(String, String)> = None;
         let show_visibility = matches!(e.kind, ElementKind::View(_));
         let mut object_type = false;
+        let mut cesspit_ask: Option<cesspitui::CesspitAsk> = None;
         // a placed view's new scale: (its view, the scale)
         let mut rescale: Option<(ElementId, f64)> = None;
         let mut turn_by_line: Option<ElementId> = None;
@@ -13148,6 +13154,10 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(l) = objectsui::length_field(ui, self.doc.model(), &e, o) {
                         label = l;
                     }
+                    // a Klartec cesspit: its size and cover (George 2026-12-11)
+                    if let Some(c) = cesspitui::cesspit_fields(ui, self.doc.model(), &e) {
+                        cesspit_ask = Some(c);
+                    }
                     // a site object: which plans draw it (George 2026-11-29)
                     if let Some(l) = objectsui::drawings_field(ui, self.doc.model(), &e, o) {
                         label = l;
@@ -13474,6 +13484,11 @@ crate::props::row(ui, "File names", |ui| {
                 Some(Err(why)) => self.status = crate::i18n::tr(&why),
                 None => {}
             }
+        }
+        match cesspit_ask {
+            Some(cesspitui::CesspitAsk::Size(code, cover)) => self.resize_cesspit(id, code, cover),
+            Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
+            None => {}
         }
         if object_type {
             self.object_type_section(ui, id);
@@ -15555,6 +15570,7 @@ impl eframe::App for CreaBimApp {
             med_unit_window,
             valve_box_window,
             soakaway_window,
+            cesspit_window,
             site_symbols_window,
             place_exact_window,
             masonry_window,

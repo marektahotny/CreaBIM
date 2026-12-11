@@ -902,6 +902,7 @@ What a schedule lists.
 - `"truss_reactions"`
 - `"rebar_detail"`
 - `"rebar_list"`
+- `"cesspit_detail"`
 
 ### Callout
 
