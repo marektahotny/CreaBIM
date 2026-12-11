@@ -614,6 +614,8 @@ pub struct CreaBimApp {
     copy_guides: Option<(ElementId, Vec<(bool, f64)>)>,
     /// The project information being edited, until Apply.
     project_draft: Option<creabim_core::ProjectInfo>,
+    /// The map's parcels picked for the plot (Project information).
+    pub(crate) plot_pick: Option<crate::plotpick::PlotPick>,
     /// Export > IFC: the window asking how walls and slabs go out (MU20).
     ifc_dialog: bool,
     /// The New project window, with the classic panels.
@@ -864,6 +866,7 @@ impl CreaBimApp {
             overlap_seen: 0,
             schedule_export: None,
             project_draft: None,
+            plot_pick: None,
             ifc_dialog: false,
             new_project_classic: false,
             recent_cards: Vec::new(),
@@ -14562,6 +14565,17 @@ impl CreaBimApp {
                     .unwrap_or_default();
                 p.sjtsk.get_or_insert([-547382.28, -1253318.85]);
                 self.project_draft = Some(p);
+                // the map's parcels listed, those numbered ticked
+                // (`CREABIM_SHOT_PLOT=225/1,225/2`; the cadastre's answers
+                // read from `CREABIM_SHOT_ESKN=<dir>`)
+                if let Ok(on) = std::env::var("CREABIM_SHOT_PLOT") {
+                    self.plot_pick = crate::plotpick::PlotPick::of_model(self.doc.model()).ok();
+                    if let Some(pick) = &mut self.plot_pick {
+                        for r in &mut pick.rows {
+                            r.on |= on.split(',').any(|n| n.trim() == r.parcel.number);
+                        }
+                    }
+                }
             }
             // the 3D camera: "x,y,z,yaw,pitch,distance" (degrees, m)
             if let Ok(o) = std::env::var("CREABIM_SHOT_ORBIT") {

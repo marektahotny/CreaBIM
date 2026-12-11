@@ -200,6 +200,141 @@ pub fn parse_eskn(xml: &str, reg: Register) -> Option<Parcel> {
     (p.number.is_some() || p.district.is_some()).then_some(p)
 }
 
+/// A parcel of a map package's cadastre (Pilon Map Downloader's
+/// `situacia.dxf`: boundaries on `KN_parcely_C`, numbers on `KN_cisla_C`),
+/// in the drawing's own coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapParcel {
+    /// Its number as the map writes it ("225/1").
+    pub number: String,
+    pub register: Register,
+    /// Where its number stands: a point inside it, to ask the cadastre at.
+    pub at: glam::DVec2,
+    /// Its whole boundary, where the map closes it (a parcel cut off by
+    /// the map's edge has none).
+    pub ring: Option<Vec<glam::DVec2>>,
+}
+
+impl MapParcel {
+    /// Its area drawn in the map, m² (not the cadastre's official one).
+    pub fn drawn_area(&self) -> Option<f64> {
+        self.ring.as_deref().map(ring_area)
+    }
+
+    /// Whether point `p` (the drawing's coordinates) lies in it.
+    pub fn holds(&self, p: glam::DVec2) -> bool {
+        self.ring.as_deref().is_some_and(|r| ring_holds(r, p))
+    }
+}
+
+/// A closed ring's area.
+pub fn ring_area(r: &[glam::DVec2]) -> f64 {
+    let n = r.len();
+    (0..n)
+        .map(|i| r[i].perp_dot(r[(i + 1) % n]))
+        .sum::<f64>()
+        .abs()
+        / 2.0
+}
+
+/// Whether `p` lies inside closed ring `r` (even–odd).
+pub fn ring_holds(r: &[glam::DVec2], p: glam::DVec2) -> bool {
+    let mut inside = false;
+    let n = r.len();
+    for i in 0..n {
+        let (a, b) = (r[i], r[(i + n - 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .replace(['č'], "c")
+        .replace(['í'], "i")
+        .replace(['á'], "a")
+}
+
+/// A layer of the cadastre: `Some((numbers, register))` for one with
+/// the parcels' boundaries (false) or their numbers (true).
+fn kn_layer(layer: &str) -> Option<(bool, Register)> {
+    let n = fold(layer);
+    let kn = n.starts_with("kn") || n.contains("parcel") || n.contains("katast");
+    if !kn {
+        return None;
+    }
+    let reg = if n.ends_with("_e") || n.ends_with(" e") || n.ends_with("-e") {
+        Register::E
+    } else {
+        Register::C
+    };
+    let numbers = n.contains("cisl") || n.contains("text") || n.contains("popis");
+    Some((numbers, reg))
+}
+
+/// Whether `s` reads as a parcel's number: "225", "225/1".
+fn is_parcel_number(s: &str) -> bool {
+    let mut parts = s.split('/');
+    let digits =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let first = parts.next();
+    match parts.next() {
+        None => digits(first),
+        Some(second) => digits(first) && digits(Some(second)) && parts.next().is_none(),
+    }
+}
+
+/// The parcels a map package's drawing gives: each number of its
+/// cadastre with the smallest closed boundary of the same register
+/// round it, in the order the map writes them; one number once.
+pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
+    let rings: Vec<(Register, &Vec<glam::DVec2>)> = d
+        .polys
+        .iter()
+        .filter(|p| p.closed && p.pts.len() >= 3)
+        .filter_map(|p| match kn_layer(&p.layer) {
+            Some((false, reg)) => Some((reg, &p.pts)),
+            _ => None,
+        })
+        .collect();
+    let mut out: Vec<MapParcel> = vec![];
+    for t in &d.texts {
+        let Some((true, reg)) = kn_layer(&t.layer) else {
+            continue;
+        };
+        let number = t.text.trim().to_string();
+        if !is_parcel_number(&number) || out.iter().any(|p| p.number == number && p.register == reg)
+        {
+            continue;
+        }
+        let ring = rings
+            .iter()
+            .filter(|(r, pts)| *r == reg && ring_holds(pts, t.p))
+            .map(|(_, pts)| *pts)
+            .min_by(|a, b| ring_area(a).total_cmp(&ring_area(b)))
+            .cloned();
+        out.push(MapParcel {
+            number,
+            register: reg,
+            at: t.p,
+            ring,
+        });
+    }
+    out
+}
+
+/// Parcels' numbers in the cadastre's order: by the number before the
+/// slash, then after it ("9/2" before "225/1" before "225/10").
+pub fn parcel_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |s: &str| {
+        let mut it = s.split('/').map(|p| p.parse::<u64>().unwrap_or(u64::MAX));
+        (it.next().unwrap_or(0), it.next().unwrap_or(0))
+    };
+    key(a).cmp(&key(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +359,79 @@ mod tests {
             url.contains("kn_wms_norm/MapServer/WmsServer?")
                 && url.contains("crs=EPSG:3857&bbox=1")
         );
+    }
+
+    fn kn_map() -> crate::dxf::DxfImport {
+        use glam::DVec2 as V;
+        let poly = |layer: &str, pts: &[(f64, f64)], closed: bool| crate::dxf::Poly {
+            pts: pts.iter().map(|&(x, y)| V::new(x, y)).collect(),
+            closed,
+            layer: layer.into(),
+            dashed: false,
+            z: None,
+        };
+        let text = |layer: &str, s: &str, x: f64, y: f64| crate::dxf::Text {
+            p: V::new(x, y),
+            text: s.into(),
+            h: 0.5,
+            angle: 0.0,
+            layer: layer.into(),
+            align: 1,
+            wf: 1.0,
+        };
+        crate::dxf::DxfImport {
+            polys: vec![
+                // two plots side by side, a road below cut by the map's edge
+                poly(
+                    "KN_parcely_C",
+                    &[(0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (0.0, 30.0)],
+                    true,
+                ),
+                poly(
+                    "KN_parcely_C",
+                    &[(20.0, 0.0), (40.0, 0.0), (40.0, 30.0), (20.0, 30.0)],
+                    true,
+                ),
+                poly("KN_parcely_C", &[(-50.0, -1.0), (90.0, -1.0)], false),
+                poly("ZBGIS_budovy", &[(2.0, 2.0), (8.0, 2.0), (8.0, 8.0)], true),
+            ],
+            texts: vec![
+                text("KN_cisla_C", "225/1", 10.0, 15.0),
+                text("KN_cisla_C", "225/2", 30.0, 15.0),
+                text("KN_cisla_C", "486", 10.0, -5.0),
+                text("KN_cisla_C", "225/1", 11.0, 16.0),
+                text("TEREN_koty", "164.2", 5.0, 5.0),
+            ],
+            fills: vec![],
+            points: vec![],
+            faces: vec![],
+            has3d: false,
+            layers: vec![],
+            unit: 1.0,
+            bounds: None,
+        }
+    }
+
+    #[test]
+    fn a_map_package_gives_its_parcels_with_their_boundaries() {
+        let p = map_parcels(&kn_map());
+        let names: Vec<&str> = p.iter().map(|p| p.number.as_str()).collect();
+        assert_eq!(names, ["225/1", "225/2", "486"]);
+        assert_eq!(p[0].drawn_area(), Some(600.0));
+        assert!(p[0].holds(glam::DVec2::new(5.0, 5.0)));
+        assert!(!p[1].holds(glam::DVec2::new(5.0, 5.0)));
+        // the road runs off the map: its number, no boundary
+        assert_eq!(p[2].ring, None);
+        assert!(p.iter().all(|p| p.register == Register::C));
+    }
+
+    #[test]
+    fn parcel_numbers_sort_as_the_cadastre_writes_them() {
+        let mut v = vec!["225/10", "225/2", "9/2", "225/1", "226"];
+        v.sort_by(|a, b| parcel_order(a, b));
+        assert_eq!(v, ["9/2", "225/1", "225/2", "225/10", "226"]);
+        assert!(is_parcel_number("225/1") && is_parcel_number("486"));
+        assert!(!is_parcel_number("164.2") && !is_parcel_number("1/2/3") && !is_parcel_number(""));
     }
 
     #[test]
