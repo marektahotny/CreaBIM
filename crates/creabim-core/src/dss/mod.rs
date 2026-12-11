@@ -950,6 +950,9 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         ("IfcSpaceHeater", "RADIATOR") => "EPC001",
         ("IfcTank", _) if key.contains("zasobnik") => "CPA001",
         ("IfcTank", _) if key.contains("retention") || key.contains("soakaway") => "CMA008",
+        // a cesspit: a closed tank at atmospheric pressure ("nádrž
+        // kanalizace, jímky a poklopy")
+        ("IfcTank", _) if key.contains("cesspit") => "CMA002",
         ("IfcTank", _) => "CMB003",
         // a pumping shaft
         ("IfcDistributionChamberElement", "SUMP") if key.contains("pumping") => "GPA006",

@@ -55,6 +55,10 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
         })
         .map(|(e, _)| tzb::object_name(e))
         .next();
+    let cesspit = tzb::site_objects(m, creabim_core::catalogue::cesspit::KEY)
+        .into_iter()
+        .map(|(e, _)| tzb::object_name(e))
+        .next();
     let connection = if ground.is_empty() {
         fill("kanalizačná prípojka – v modeli nie je nakreslené potrubie kanalizácie v zemi")
     } else {
@@ -73,7 +77,11 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
              Kanalizačná prípojka je so svetlosťou {dn}{fall}. Zvodové potrubia budú uložené v \
              štrkopieskovom lôžku. Prípojka je splašková, teda bude odvádzať splaškové odpadové vody. \
              Kanalizačná prípojka je vyhotovená z rúr {}.",
-            fill("kam: do verejnej splaškovej kanalizácie trasovanej v priľahlej komunikácii"),
+            // a cesspit on the plot takes the sewage (George 2026-12-11)
+            match &cesspit {
+                Some(c) => format!("do vodotesnej akumulačnej nádrže – {c} na pozemku investora"),
+                None => fill("kam: do verejnej splaškovej kanalizácie trasovanej v priľahlej komunikácii"),
+            },
             and_list(&tzb::type_names(&ground))
         )
     };

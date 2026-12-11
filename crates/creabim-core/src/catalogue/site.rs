@@ -14,6 +14,7 @@ use super::{cuboid, cylinder, look, metal, prism, squircle, stack, v2, v3, Build
 use crate::objects::{CatalogueObject, Mount, ObjectCategory};
 use crate::Hatch;
 use glam::{DVec2, DVec3};
+use std::borrow::Cow;
 use std::f64::consts::TAU;
 
 fn plastic(name: &str, rgb: [u8; 3]) -> Look {
@@ -896,25 +897,30 @@ pub fn pumping_shaft() -> CatalogueObject {
 
 /// The line a site plan's legend gives an object from the catalogue
 /// (`starter/<key>`), if it has one: what the symbol means.
-pub fn legend(catalogue: &str) -> Option<&'static str> {
-    Some(match catalogue.trim_start_matches("starter/") {
-        "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
-            "Proposed water meter shaft with the water meter assembly"
-        }
-        "site-tegra-425" => "6.200 Proposed sewer manhole Wavin Tegra 425",
-        "site-tegra-600" => "6.200 Proposed sewer manhole Wavin Tegra 600",
-        "site-pumping-shaft-laura-l" => {
-            "Proposed domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
-        }
-        "site-electricity-pillar" => "Proposed electricity meter pillar",
-        k if k.starts_with("site-nn-pole-") => "Proposed concrete pole of the low voltage line",
-        "site-gas-meter-box" => "Proposed gas meter box with the main shut-off valve (HUP)",
-        k if k.starts_with("site-soakaway-") => "Proposed rainwater soakaway EKODREN DRENBLOK",
-        k if k.starts_with("site-retention-") => {
-            "Proposed rainwater retention tank EKODREN DRENBLOK"
-        }
-        _ => return None,
-    })
+pub fn legend(catalogue: &str) -> Option<Cow<'static, str>> {
+    if let Some((t, _)) = super::cesspit::of_key(catalogue) {
+        return Some(super::cesspit::legend(t, false).into());
+    }
+    Some(Cow::Borrowed(
+        match catalogue.trim_start_matches("starter/") {
+            "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
+                "Proposed water meter shaft with the water meter assembly"
+            }
+            "site-tegra-425" => "6.200 Proposed sewer manhole Wavin Tegra 425",
+            "site-tegra-600" => "6.200 Proposed sewer manhole Wavin Tegra 600",
+            "site-pumping-shaft-laura-l" => {
+                "Proposed domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
+            }
+            "site-electricity-pillar" => "Proposed electricity meter pillar",
+            k if k.starts_with("site-nn-pole-") => "Proposed concrete pole of the low voltage line",
+            "site-gas-meter-box" => "Proposed gas meter box with the main shut-off valve (HUP)",
+            k if k.starts_with("site-soakaway-") => "Proposed rainwater soakaway EKODREN DRENBLOK",
+            k if k.starts_with("site-retention-") => {
+                "Proposed rainwater retention tank EKODREN DRENBLOK"
+            }
+            _ => return None,
+        },
+    ))
 }
 
 /// The abbreviation a site plan writes by a site object of the catalogue
@@ -927,6 +933,8 @@ pub fn abbreviation(catalogue: &str) -> Option<&'static str> {
     Some(match catalogue.trim_start_matches("starter/") {
         "site-water-meter-shaft" | "site-water-meter-shaft-2" => "V.Š.",
         "site-tegra-425" | "site-tegra-600" => "R.Š.",
+        // the cesspit (George 2026-12-11: "do situácie stačí popis ŽUMPA")
+        k if super::cesspit::is_cesspit(k) => "ŽUMPA",
         "site-electricity-pillar" => "RE",
         "site-gas-meter-box" => "MP",
         k if k.starts_with("site-soakaway-") => "VZ",
@@ -947,25 +955,30 @@ pub fn numbered(a: &str) -> bool {
 /// the gas meter box the low pressure gas's.
 /// The legend line of a site object already there (drawn thin), if its
 /// type has one.
-pub fn legend_existing(catalogue: &str) -> Option<&'static str> {
-    Some(match catalogue.trim_start_matches("starter/") {
-        "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
-            "Existing water meter shaft with the water meter assembly"
-        }
-        "site-tegra-425" => "Existing sewer manhole Wavin Tegra 425",
-        "site-tegra-600" => "Existing sewer manhole Wavin Tegra 600",
-        "site-pumping-shaft-laura-l" => {
-            "Existing domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
-        }
-        "site-electricity-pillar" => "Existing electricity meter pillar",
-        k if k.starts_with("site-nn-pole-") => "Existing concrete pole of the low voltage line",
-        "site-gas-meter-box" => "Existing gas meter box with the main shut-off valve (HUP)",
-        k if k.starts_with("site-soakaway-") => "Existing rainwater soakaway EKODREN DRENBLOK",
-        k if k.starts_with("site-retention-") => {
-            "Existing rainwater retention tank EKODREN DRENBLOK"
-        }
-        _ => return None,
-    })
+pub fn legend_existing(catalogue: &str) -> Option<Cow<'static, str>> {
+    if let Some((t, _)) = super::cesspit::of_key(catalogue) {
+        return Some(super::cesspit::legend(t, true).into());
+    }
+    Some(Cow::Borrowed(
+        match catalogue.trim_start_matches("starter/") {
+            "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
+                "Existing water meter shaft with the water meter assembly"
+            }
+            "site-tegra-425" => "Existing sewer manhole Wavin Tegra 425",
+            "site-tegra-600" => "Existing sewer manhole Wavin Tegra 600",
+            "site-pumping-shaft-laura-l" => {
+                "Existing domestic pumping shaft fitted with LAURA \"L\" with pump NORIA LUCA"
+            }
+            "site-electricity-pillar" => "Existing electricity meter pillar",
+            k if k.starts_with("site-nn-pole-") => "Existing concrete pole of the low voltage line",
+            "site-gas-meter-box" => "Existing gas meter box with the main shut-off valve (HUP)",
+            k if k.starts_with("site-soakaway-") => "Existing rainwater soakaway EKODREN DRENBLOK",
+            k if k.starts_with("site-retention-") => {
+                "Existing rainwater retention tank EKODREN DRENBLOK"
+            }
+            _ => return None,
+        },
+    ))
 }
 
 pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
@@ -974,6 +987,7 @@ pub fn network(catalogue: &str) -> Option<crate::utility::NetKind> {
     Some(match k {
         "site-water-meter-shaft" | "site-water-meter-shaft-2" => NetKind::Water,
         "site-tegra-425" | "site-tegra-600" | "site-pumping-shaft-laura-l" => NetKind::FoulSewer,
+        k if super::cesspit::is_cesspit(k) => NetKind::FoulSewer,
         "site-electricity-pillar" => NetKind::PowerLow,
         k if k.starts_with("site-nn-pole-") => NetKind::PowerLow,
         "site-gas-meter-box" => NetKind::GasLow,

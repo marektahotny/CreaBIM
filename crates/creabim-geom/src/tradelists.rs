@@ -413,6 +413,13 @@ fn insulation_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
     }
 }
 
+/// Is `e` a Klartec cesspit ([`creabim_core::catalogue::cesspit`])?
+fn is_cesspit(model: &Model, e: &creabim_core::Element) -> bool {
+    creabim_core::objects::type_of(model, e)
+        .and_then(|t| t.catalogue.as_deref())
+        .is_some_and(creabim_core::catalogue::cesspit::is_cesspit)
+}
+
 /// A trade's devices standing in the model, by type, counted: the
 /// sanitary ware, the air terminals and units, the medical gas outlets;
 /// a gas appliance on the gas's (George 2026-12-03).
@@ -430,7 +437,12 @@ fn device_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
         let ours = match part {
             // a gas boiler is the heating's
             Part::Gas => on_gas && !creabim_core::viewmodes::Trade::Heating.owns(model, e),
-            Part::Trade(t) => t.owns(model, e) && !on_gas,
+            // a cesspit on the plot is the plumber's (George 2026-12-11)
+            Part::Trade(t) => {
+                (t.owns(model, e)
+                    || (t == creabim_core::viewmodes::Trade::Plumbing && is_cesspit(model, e)))
+                    && !on_gas
+            }
         };
         if !ours {
             continue;

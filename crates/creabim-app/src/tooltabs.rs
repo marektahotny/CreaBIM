@@ -192,6 +192,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "The water meter shaft with its assembly, Wavin Tegra 425 and 600 inspection chambers, the electricity meter pillar and the gas meter box, from the catalogue",
             ),
             act(
+                "site:cesspit",
+                "Cesspit Klartec",
+                "cesspit",
+                "A watertight accumulation tank (cesspit) KLARTEC KL AN 0,75 to 33 m³: pick its size from the maker's list, then place it like the water meter shaft. Drawn in the site plan (walls dashed, cover solid) and in the plumbing foundation plan, its inlet ready for the sewer pipe",
+            ),
+            act(
                 "site:symbols",
                 "Site symbols",
                 "map-pin",
