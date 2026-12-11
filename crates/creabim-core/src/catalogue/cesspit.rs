@@ -176,6 +176,14 @@ pub const TANKS: [Tank; 10] = [
 /// 250 kerbsides, D 400 roads).
 pub const COVERS: [&str; 4] = ["A 15", "B 125", "C 250", "D 400"];
 
+/// The inlet DNs the maker's list has and the KG pipe each takes (DN 110
+/// → KG 100, DN 315 → KG 300). The pipe sleeves are built in "of the
+/// required DN" (klartec.sk, Akumulačné nádrže, Technický popis: "šachtové
+/// púzdra s olejuvzdorným tesniacim krúžkom požadovaného DN"), so any
+/// tank may be ordered with any of them (George 2026-12-11: "áno, pre
+/// všetky žumpy").
+pub const INLET_DNS: [(u32, u32); 5] = [(110, 100), (125, 125), (150, 150), (200, 200), (315, 300)];
+
 /// The cover class a new cesspit takes: B 125, which a car may cross.
 pub const DEFAULT_COVER: &str = "B 125";
 
@@ -207,6 +215,36 @@ impl Tank {
             300 => 0.315,
             n => n as f64 / 1000.0,
         }
+    }
+
+    /// This size with its inlet (or inlets) of DN `dn`, one of
+    /// [`INLET_DNS`]; the maker's own DN when `dn` is none of them. Vn
+    /// stays the inlet pipe's bottom over the tank's bottom.
+    pub fn with_dn(&self, dn: u32) -> Tank {
+        let mut t = *self;
+        if let Some(&(d, kg)) = INLET_DNS.iter().find(|(d, _)| *d == dn) {
+            t.dn = d;
+            t.kg = kg;
+        }
+        t
+    }
+
+    /// The DNs of [`INLET_DNS`] its inlet may take: those whose pipe,
+    /// its bottom at Vn, still passes under the roof slab.
+    pub fn dns(&self) -> Vec<u32> {
+        INLET_DNS
+            .iter()
+            .map(|&(d, _)| d)
+            .filter(|&d| {
+                let t = self.with_dn(d);
+                t.vn + t.pipe_od() <= t.height() - t.b + 1e-9
+            })
+            .collect()
+    }
+
+    /// Is its inlet the DN the maker's list gives this size?
+    pub fn standard_dn(&self) -> bool {
+        by_code(self.code).is_none_or(|s| s.dn == self.dn)
     }
 
     /// The part of its catalogue key after `site-cesspit-klartec-`
@@ -292,16 +330,22 @@ pub fn is_cesspit(catalogue: &str) -> bool {
     catalogue.trim_start_matches("starter/").starts_with(KEY)
 }
 
-/// The size and the cover class of a cesspit's catalogue key.
-pub fn of_key(catalogue: &str) -> Option<(&'static Tank, &'static str)> {
+/// The size (with its inlet's DN) and the cover class of a cesspit's
+/// catalogue key: `<size>-<cover>`, and `-dn<DN>` after it where the
+/// inlet is not the maker's standard one.
+pub fn of_key(catalogue: &str) -> Option<(Tank, &'static str)> {
     let rest = catalogue.trim_start_matches("starter/").strip_prefix(KEY)?;
     TANKS.iter().find_map(|t| {
         let s = t.slug();
-        let class = rest.strip_prefix(s.as_str())?.strip_prefix('-')?;
+        let tail = rest.strip_prefix(s.as_str())?.strip_prefix('-')?;
+        let (class, dn) = match tail.split_once("-dn") {
+            Some((c, d)) => (c, Some(d.parse::<u32>().ok()?)),
+            None => (tail, None),
+        };
         let cover = COVERS
             .iter()
             .find(|c| c.to_lowercase().replace(' ', "") == class)?;
-        Some((t, *cover))
+        Some((dn.map_or(*t, |d| t.with_dn(d)), *cover))
     })
 }
 
@@ -312,8 +356,14 @@ pub fn by_code(code: &str) -> Option<&'static Tank> {
 
 /// Its name: the maker's, the size it is by ("Cesspit Klartec KL AN 6
 /// (6 m³)").
+/// An inlet not of the maker's standard DN is in it too (the take-off
+/// counts by name).
 pub fn name(t: &Tank) -> String {
-    format!("Cesspit Klartec {} ({} m³)", t.code, t.volume_text())
+    let mut s = format!("Cesspit Klartec {} ({} m³)", t.code, t.volume_text());
+    if !t.standard_dn() {
+        s.push_str(&format!(", inlet DN {}", t.dn));
+    }
+    s
 }
 
 fn plastic(name: &str, rgb: [u8; 3]) -> Look {
@@ -665,12 +715,16 @@ pub fn cesspit(t: &Tank, cover: &str) -> CatalogueObject {
     d.push("the pit's side at least 600 off the tank, reach for the emptying tanker".into());
     d.push("a deeper one gets an access shaft of sewer rings".into());
     let description = d.join("; ");
+    let mut key = format!(
+        "{KEY}{}-{}",
+        t.slug(),
+        cover.to_lowercase().replace(' ', "")
+    );
+    if !t.standard_dn() {
+        key.push_str(&format!("-dn{}", t.dn));
+    }
     b.finish(
-        &format!(
-            "{KEY}{}-{}",
-            t.slug(),
-            cover.to_lowercase().replace(' ', "")
-        ),
+        &key,
         &name(t),
         &description,
         ObjectCategory::Site,
@@ -681,13 +735,19 @@ pub fn cesspit(t: &Tank, cover: &str) -> CatalogueObject {
 
 /// Every size's legend line in a site plan (George 2026-12-11: "ŽUMPA –
 /// Navrhovaná izolovaná žumpa KLARTEK KL AN 6, 6 m3").
+/// An inlet not of the maker's standard DN is named after it ("…, 20
+/// m³, inlet DN 150").
 pub fn legend(t: &Tank, existing: bool) -> String {
-    format!(
+    let mut s = format!(
         "{} insulated cesspit KLARTEC {}, {} m³",
         if existing { "Existing" } else { "Proposed" },
         t.code,
         t.volume_text()
-    )
+    );
+    if !t.standard_dn() {
+        s.push_str(&format!(", inlet DN {}", t.dn));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -728,7 +788,7 @@ mod tests {
         for (k, t) in TANKS.iter().enumerate() {
             for c in COVERS {
                 let o = cesspit(t, c);
-                assert_eq!(of_key(&o.key), Some((&TANKS[k], c)), "{}", o.key);
+                assert_eq!(of_key(&o.key), Some((TANKS[k], c)), "{}", o.key);
                 assert!(is_cesspit(&o.key));
                 o.object.validate().unwrap();
                 assert_eq!(o.materials.len(), o.object.parts.len());
@@ -784,5 +844,50 @@ mod tests {
         assert_eq!(n("Tank (tub)"), 2);
         assert_eq!(n("Cast-iron cover"), 2);
         assert_eq!(n("Connecting pipe"), 1);
+    }
+
+    #[test]
+    fn any_size_takes_an_inlet_of_any_of_the_makers_dns() {
+        // George 2026-12-11: KL AN 20's DN 300 inlet fed by a KG 160
+        let t = by_code("KL AN 20").unwrap().with_dn(150);
+        assert_eq!((t.dn, t.kg), (150, 150));
+        assert!(!t.standard_dn());
+        let o = cesspit(&t, "B 125");
+        assert!(o.key.ends_with("-kl-an-20-b125-dn150"), "{}", o.key);
+        assert_eq!(of_key(&o.key), Some((t, "B 125")));
+        let c = part_connectors(&o.object);
+        assert_eq!(c.len(), 2);
+        assert!(c.iter().all(|c| c.dn == 150.0));
+        // Vn stays the pipe's bottom
+        assert!((c[0].at.z - (1.52 + 0.08)).abs() < 1e-9);
+        assert!(o.description.contains("inlet DN 150 (pipe KG DN 150)"));
+        assert_eq!(o.name, "Cesspit Klartec KL AN 20 (20 m³), inlet DN 150");
+        assert_eq!(
+            legend(&t, false),
+            "Proposed insulated cesspit KLARTEC KL AN 20, 20 m³, inlet DN 150"
+        );
+        // the maker's own DN keeps the old key and legend
+        let s = by_code("KL AN 20").unwrap().with_dn(315);
+        assert!(s.standard_dn());
+        assert!(cesspit(&s, "B 125").key.ends_with("-kl-an-20-b125"));
+        assert_eq!(
+            legend(&s, false),
+            "Proposed insulated cesspit KLARTEC KL AN 20, 20 m³"
+        );
+        // a DN 315 sleeve doesn't fit under the small one's slab
+        assert_eq!(by_code("KL AN 0,75").unwrap().dns(), [110, 125, 150]);
+        // a DN not in the list leaves it as it is
+        assert_eq!(by_code("KL AN 6").unwrap().with_dn(180).dn, 150);
+        for t in &TANKS {
+            assert!(t.dns().contains(&t.dn), "{}", t.code);
+            for d in t.dns() {
+                let x = t.with_dn(d);
+                assert!(
+                    x.vn + x.pipe_od() < x.height() - x.b + 1e-9,
+                    "{} DN {d}",
+                    t.code
+                );
+            }
+        }
     }
 }

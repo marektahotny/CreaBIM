@@ -899,7 +899,7 @@ pub fn pumping_shaft() -> CatalogueObject {
 /// (`starter/<key>`), if it has one: what the symbol means.
 pub fn legend(catalogue: &str) -> Option<Cow<'static, str>> {
     if let Some((t, _)) = super::cesspit::of_key(catalogue) {
-        return Some(super::cesspit::legend(t, false).into());
+        return Some(super::cesspit::legend(&t, false).into());
     }
     Some(Cow::Borrowed(
         match catalogue.trim_start_matches("starter/") {
@@ -957,7 +957,7 @@ pub fn numbered(a: &str) -> bool {
 /// type has one.
 pub fn legend_existing(catalogue: &str) -> Option<Cow<'static, str>> {
     if let Some((t, _)) = super::cesspit::of_key(catalogue) {
-        return Some(super::cesspit::legend(t, true).into());
+        return Some(super::cesspit::legend(&t, true).into());
     }
     Some(Cow::Borrowed(
         match catalogue.trim_start_matches("starter/") {

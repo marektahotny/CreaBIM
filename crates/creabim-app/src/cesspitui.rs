@@ -15,6 +15,8 @@ use eframe::egui::{self, Vec2};
 pub struct CesspitDraft {
     pub code: &'static str,
     pub cover: &'static str,
+    /// Its inlet's DN when not the maker's standard one for the size.
+    pub dn: Option<u32>,
 }
 
 impl Default for CesspitDraft {
@@ -22,6 +24,7 @@ impl Default for CesspitDraft {
         Self {
             code: "KL AN 6",
             cover: DEFAULT_COVER,
+            dn: None,
         }
     }
 }
@@ -33,6 +36,49 @@ fn mm(m: f64) -> String {
 /// A size as the list offers it: "KL AN 6 · 6 m³ · 2700 × 1600 × 2000".
 fn choice(t: &Tank) -> String {
     format!("{} · {} m³ · {}", t.code, t.volume_text(), t.size_text())
+}
+
+/// Size `code` with its inlet of DN `dn` (none: the maker's standard
+/// one; a DN its slab leaves no room for: the standard one too).
+pub(super) fn tank(code: &str, dn: Option<u32>) -> Tank {
+    let t = cesspit::by_code(code).unwrap_or(&TANKS[3]);
+    match dn {
+        Some(d) if t.dns().contains(&d) => t.with_dn(d),
+        _ => *t,
+    }
+}
+
+/// The inlet's DN to pick: the DNs the maker builds sleeves of that fit
+/// size `code` (klartec.sk: "šachtové púzdra … požadovaného DN"; George
+/// 2026-12-11), its standard one marked.
+fn dn_row(ui: &mut egui::Ui, salt: &str, code: &str, dn: &mut Option<u32>, props: bool) {
+    let t = crate::i18n::t;
+    let std = tank(code, None);
+    let now = tank(code, *dn);
+    let text = |x: &Tank| {
+        let mut s = format!("DN {} (KG DN {})", x.dn, x.kg);
+        if x.standard_dn() {
+            s = format!("{s} · {}", t("maker's standard"));
+        }
+        s
+    };
+    crate::props::row(ui, "Inlet DN", |ui| {
+        ui.spacing_mut().combo_width = ui.available_width();
+        let mut pick = now.dn;
+        let mut combo = egui::ComboBox::from_id_salt(salt).selected_text(text(&now));
+        if props {
+            combo = combo.icon(crate::props::combo_icon);
+        }
+        combo
+            .show_ui(ui, |ui| {
+                for d in std.dns() {
+                    ui.selectable_value(&mut pick, d, text(&std.with_dn(d)));
+                }
+            })
+            .response
+            .on_hover_text(t("The maker builds the pipe sleeves with the sealing ring of the required DN: order the tank with the inlet of the pipe that comes in, no reducer needed."));
+        *dn = (pick != std.dn).then_some(pick);
+    });
 }
 
 /// The maker's values of size `t` in a grid.
@@ -134,17 +180,18 @@ impl CreaBimApp {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.weak(t("Watertight accumulation tank KLARTEC KL AN: pick its size, then place it like the water meter shaft (its cover on the ground at ±0)."));
                     ui.add_space(4.0);
-                    let tank = cesspit::by_code(d.code).unwrap_or(&TANKS[3]);
+                    let size = cesspit::by_code(d.code).unwrap_or(&TANKS[3]);
                     crate::props::row(ui, "Tank size", |ui| {
                         ui.spacing_mut().combo_width = ui.available_width();
                         egui::ComboBox::from_id_salt("site.cesspit.size")
-                            .selected_text(choice(tank))
+                            .selected_text(choice(size))
                             .show_ui(ui, |ui| {
                                 for x in &TANKS {
                                     ui.selectable_value(&mut d.code, x.code, choice(x));
                                 }
                             });
                     });
+                    dn_row(ui, "site.cesspit.dn", d.code, &mut d.dn, false);
                     crate::props::row(ui, "Cover Ø 600", |ui| {
                         ui.spacing_mut().combo_width = ui.available_width();
                         egui::ComboBox::from_id_salt("site.cesspit.cover")
@@ -160,8 +207,7 @@ impl CreaBimApp {
                             });
                     });
                     ui.add_space(4.0);
-                    let tank = cesspit::by_code(d.code).unwrap_or(&TANKS[3]);
-                    values(ui, tank);
+                    values(ui, &tank(d.code, d.dn));
                     ui.add_space(6.0);
                     egui::CollapsingHeader::new(t("General technical data"))
                         .id_salt("site.cesspit.general")
@@ -179,8 +225,7 @@ impl CreaBimApp {
                 });
             });
         if place {
-            let tank = cesspit::by_code(d.code).unwrap_or(&TANKS[3]);
-            let unit = cesspit::cesspit(tank, d.cover);
+            let unit = cesspit::cesspit(&tank(d.code, d.dn), d.cover);
             self.status = format!(
                 "{}: {}",
                 crate::i18n::tr(&unit.name),
@@ -204,11 +249,12 @@ impl CreaBimApp {
         id: ElementId,
         code: &'static str,
         cover: &'static str,
+        dn: Option<u32>,
     ) {
-        let Some(tank) = cesspit::by_code(code) else {
+        if cesspit::by_code(code).is_none() {
             return;
-        };
-        let c = cesspit::cesspit(tank, cover);
+        }
+        let c = cesspit::cesspit(&tank(code, dn), cover);
         let model = self.doc.model();
         let Some(before) = model.get(id).cloned() else {
             return;
@@ -270,8 +316,8 @@ fn cover_use(c: &str) -> &'static str {
 
 /// What a placed cesspit's properties ask for.
 pub(super) enum CesspitAsk {
-    /// Its new size and cover.
-    Size(&'static str, &'static str),
+    /// Its new size, cover and inlet DN (none: the maker's standard).
+    Size(&'static str, &'static str, Option<u32>),
     /// Its drawing on its own ZTI sheet.
     Drawing,
 }
@@ -282,20 +328,23 @@ pub(super) fn cesspit_fields(ui: &mut egui::Ui, model: &Model, e: &Element) -> O
     let key = creabim_core::objects::type_of(model, e)?
         .catalogue
         .as_deref()?;
-    let (tank, cover) = cesspit::of_key(key)?;
+    let (now, cover) = cesspit::of_key(key)?;
     let t = crate::i18n::t;
-    let (mut code, mut cv) = (tank.code, cover);
+    let size = cesspit::by_code(now.code)?;
+    let was_dn = (!now.standard_dn()).then_some(now.dn);
+    let (mut code, mut cv, mut dn) = (size.code, cover, was_dn);
     crate::props::row(ui, "Tank size", |ui| {
         ui.spacing_mut().combo_width = ui.available_width();
         egui::ComboBox::from_id_salt("site_cesspit_size")
             .icon(crate::props::combo_icon)
-            .selected_text(choice(tank))
+            .selected_text(choice(size))
             .show_ui(ui, |ui| {
                 for x in &TANKS {
                     ui.selectable_value(&mut code, x.code, choice(x));
                 }
             });
     });
+    dn_row(ui, "site_cesspit_dn", code, &mut dn, true);
     crate::props::row(ui, "Cover Ø 600", |ui| {
         ui.spacing_mut().combo_width = ui.available_width();
         egui::ComboBox::from_id_salt("site_cesspit_cover")
@@ -311,9 +360,7 @@ pub(super) fn cesspit_fields(ui: &mut egui::Ui, model: &Model, e: &Element) -> O
                 }
             });
     });
-    ui.collapsing(t("Maker's values"), |ui| {
-        values(ui, cesspit::by_code(code).unwrap_or(tank))
-    });
+    ui.collapsing(t("Maker's values"), |ui| values(ui, &tank(code, dn)));
     // its section and plan with every size, on a sheet of the ZTI
     // (George 2026-12-11)
     let drawn = !creabim_geom::cesspitdetail::views_of(model, e.id).is_empty();
@@ -326,8 +373,10 @@ pub(super) fn cesspit_fields(ui: &mut egui::Ui, model: &Model, e: &Element) -> O
         .button(t(label))
         .on_hover_text(t("Section A-A´ and plan of the cesspit dimensioned by its type (L, Š, V, B, Vn, DN, Ø 600) with its levels, on a sheet of its own under Drawings to print; it redraws itself when the type changes."))
         .clicked();
-    if code != tank.code || cv != cover {
-        return Some(CesspitAsk::Size(code, cv));
+    // (another size keeps a DN picked for the old one where it fits:
+    // dn_row falls back to the new size's standard one)
+    if code != size.code || cv != cover || dn != was_dn {
+        return Some(CesspitAsk::Size(code, cv, dn));
     }
     ask.then_some(CesspitAsk::Drawing)
 }

@@ -8452,18 +8452,20 @@ impl CreaBimApp {
                 let (lo, hi) = c.object.bounds();
                 let s = hi - lo;
                 ui.label(
-                    egui::RichText::new(crate::i18n::tr(&format!(
+                    // the name translated on its own: its numbers would
+                    // otherwise mix with the sizes'
+                    egui::RichText::new(format!(
                         "{}: {} × {} × {}, {}",
-                        c.name,
+                        crate::i18n::tr(&c.name),
                         crate::units::len(s.x),
                         crate::units::len(s.y),
                         crate::units::len(s.z),
-                        match c.object.mount {
+                        crate::i18n::t(match c.object.mount {
                             creabim_core::objects::Mount::Wall => "on a wall",
                             creabim_core::objects::Mount::Floor => "on the floor",
                             creabim_core::objects::Mount::Ceiling => "hung from the ceiling",
-                        }
-                    )))
+                        })
+                    ))
                     .weak(),
                 );
             }
@@ -13486,7 +13488,9 @@ crate::props::row(ui, "File names", |ui| {
             }
         }
         match cesspit_ask {
-            Some(cesspitui::CesspitAsk::Size(code, cover)) => self.resize_cesspit(id, code, cover),
+            Some(cesspitui::CesspitAsk::Size(code, cover, dn)) => {
+                self.resize_cesspit(id, code, cover, dn)
+            }
             Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
             None => {}
         }

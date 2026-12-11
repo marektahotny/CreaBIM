@@ -62,7 +62,14 @@ impl CreaBimApp {
                 "Shows the window for a while; it comes back where it was once placed.",
             );
         }
-        heatplace::pointer_note(ctx, &format!("{}: {}", crate::i18n::t("Placing"), p.what));
+        heatplace::pointer_note(
+            ctx,
+            &format!(
+                "{}: {}",
+                crate::i18n::t("Placing"),
+                crate::i18n::tr(&p.what)
+            ),
+        );
         self.parked = Some(p);
     }
 }

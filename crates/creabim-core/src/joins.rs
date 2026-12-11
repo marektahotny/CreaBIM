@@ -1666,6 +1666,22 @@ fn keep_falls(
             .collect();
         let stretched = |k: usize| stretched[k];
         let whole = at.iter().any(|(k, _, _)| rigid(&now[*k].1, &now[*k].2));
+        // a pipe's free lower end drawn out or in by its grip: the end
+        // itself takes the height that keeps the fall, its upper end and
+        // what drains into it staying (George 2026-12-11: "pri ťahaní za
+        // bod by sa mal držať spád")
+        if let [(k, start, far)] = at.as_slice() {
+            if !whole && stretched(*k) && far.z > was.z - 1e-9 {
+                if let Some(s) = fall(&now[*k].1) {
+                    let dz = far.z - s * plan(&now[*k].2) - here.z;
+                    if dz.abs() > 1e-9 {
+                        shift(&mut now, *k, *start, dz);
+                        touched.insert(*k);
+                    }
+                    continue;
+                }
+            }
+        }
         let mut seen: HashSet<usize> = at.iter().map(|x| x.0).collect();
         let mut z = here.z;
         if !whole {
@@ -2089,6 +2105,79 @@ mod tests {
             .iter()
             .any(|(_, a)| a.id == lower.id
                 && matches!(&a.kind, ElementKind::Pipe(p) if p.start == low)));
+    }
+
+    #[test]
+    fn a_drains_free_lower_end_dragged_keeps_its_fall() {
+        // George 2026-12-11: "pri ťahaní za bod by sa mal držať spád";
+        // its upper end, and what drains into it, stay
+        use glam::DVec3;
+        let mut m = Model::new();
+        let level = Element::new(
+            "L",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = level.id;
+        let pipe = |a: [f64; 3], b: [f64; 3]| {
+            Element::new(
+                "Pipe",
+                ElementKind::Pipe(crate::mep::Pipe {
+                    level: l,
+                    system: "K".into(),
+                    start: DVec3::from_array(a),
+                    end: DVec3::from_array(b),
+                    pipe_type: "WAS".into(),
+                    nominal_mm: 50.0,
+                    outer_mm: 50.0,
+                    inner_mm: 44.0,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        // a branch 1 m at 2 % into a run 2 m at 3 %, its lower end free
+        let up = pipe([0.0, 0.0, 0.52], [1.0, 0.0, 0.5]);
+        let run = pipe([1.0, 0.0, 0.5], [3.0, 0.0, 0.44]);
+        Transaction::new("t")
+            .insert(level)
+            .insert(up.clone())
+            .insert(run.clone())
+            .apply(&mut m)
+            .unwrap();
+        // its free end drawn out 1 m, at its height as the grip leaves it
+        let mut moved = run.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.end.x = 4.0;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let ElementKind::Pipe(p) = &changed[0].kind else {
+            panic!()
+        };
+        assert!((p.start.z - 0.5).abs() < 1e-9, "{p:?}");
+        assert!((p.end.z - 0.41).abs() < 1e-9, "{p:?}");
+        assert!(after.iter().all(|(b, _)| b.id != up.id), "{after:?}");
+        // the branch's free upper end drawn out 1 m: it rises by its fall,
+        // its lower end and the run stay
+        let mut moved = up.clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.start.x = -1.0;
+        }
+        let mut changed = [moved];
+        let after = follow(&m, &mut changed);
+        let ElementKind::Pipe(p) = &changed[0].kind else {
+            panic!()
+        };
+        assert!((p.start.z - 0.54).abs() < 1e-9, "{p:?}");
+        assert!((p.end.z - 0.5).abs() < 1e-9, "{p:?}");
+        assert!(after.iter().all(|(b, _)| b.id != run.id), "{after:?}");
     }
 
     #[test]
