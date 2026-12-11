@@ -1478,10 +1478,14 @@ fn drain_goes_up(model: &creabim_core::Model, level: ElementId, at: DVec3, syste
         let ElementKind::Pipe(q) = &e.kind else {
             continue;
         };
-        if q.level != level || q.system != system || creabim_core::mep::is_ufh(e) {
+        if q.system != system || creabim_core::mep::is_ufh(e) {
             continue;
         }
-        for (end, other) in [(q.start, q.end), (q.end, q.start)] {
+        // another level's pipes in this level's heights (a stack drawn on
+        // the storey above, its foot under this one's floor)
+        let up = DVec3::Z * level_lift(model, q.level, level);
+        let (a, b) = (q.start + up, q.end + up);
+        for (end, other) in [(a, b), (b, a)] {
             if end.distance(at) < 0.003 {
                 at_end = true;
                 // the pipe leaves this point level or falling: the point is
@@ -1525,34 +1529,59 @@ fn picked_riser(
     draft.riser_pick != RiserPick::Auto && stack_at(model, level, p, None).is_some()
 }
 
-/// The vertical pipes standing on one point in plan, one over another.
-pub struct Stack<'a> {
+/// The vertical pipes standing on one point in plan, one over another,
+/// in the heights of the level drawn on.
+pub struct Stack {
     pub at: DVec2,
     pub lo: f64,
     pub hi: f64,
-    pub pieces: Vec<&'a Pipe>,
+    pub pieces: Vec<Pipe>,
 }
 
-/// The vertical pipes of `level` nearest `p` in plan within reach (of
-/// `system`, where one is given), as one stack from its lowest end to
-/// its highest.
-pub fn stack_at<'a>(
-    model: &'a creabim_core::Model,
+/// How much higher level `of`'s heights stand than level `on`'s, m.
+fn level_lift(model: &creabim_core::Model, of: ElementId, on: ElementId) -> f64 {
+    let elev = |l| model.level(l).map_or(0.0, |l| l.elevation);
+    elev(of) - elev(on)
+}
+
+/// The vertical pipes nearest `p` in plan within reach (of `system`,
+/// where one is given), as one stack from its lowest end to its highest,
+/// in `level`'s heights: those of `level` and those of other levels that
+/// reach into its storey (George 2026-12-11: K2 drawn on the ground
+/// floor down to −0,60 under it, and the drain under the foundations
+/// drawn on their level could not start at its foot).
+pub fn stack_at(
+    model: &creabim_core::Model,
     level: ElementId,
     p: DVec2,
     system: Option<&str>,
-) -> Option<Stack<'a>> {
-    let upright: Vec<&Pipe> = model
+) -> Option<Stack> {
+    let (floor, top) = model
+        .level(level)
+        .map_or((0.0, f64::MAX), |l| (l.elevation, l.elevation + l.height));
+    let upright: Vec<Pipe> = model
         .iter()
         .filter(|e| !creabim_core::mep::is_ufh(e))
         .filter_map(|e| match &e.kind {
             ElementKind::Pipe(q)
-                if q.level == level
-                    && system.is_none_or(|s| s == q.system)
+                if system.is_none_or(|s| s == q.system)
                     && q.start.truncate().distance(q.end.truncate()) < 1e-6
                     && q.start.truncate().distance(p) <= PIPE_REACH =>
             {
-                Some(q)
+                if q.level == level {
+                    return Some(q.clone());
+                }
+                // another level's, where it reaches into this storey
+                let up = level_lift(model, q.level, level);
+                let (lo, hi) = (q.start.z.min(q.end.z) + up, q.start.z.max(q.end.z) + up);
+                if hi + floor < floor - 1e-6 || lo + floor > top + 1e-6 {
+                    return None;
+                }
+                let mut c = q.clone();
+                c.start.z += up;
+                c.end.z += up;
+                c.level = level;
+                Some(c)
             }
             _ => None,
         })
@@ -1561,7 +1590,7 @@ pub fn stack_at<'a>(
         .iter()
         .map(|q| q.start.truncate())
         .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))?;
-    let pieces: Vec<&Pipe> = upright
+    let pieces: Vec<Pipe> = upright
         .into_iter()
         .filter(|q| q.start.truncate().distance(at) < 0.002)
         .collect();
@@ -1652,9 +1681,16 @@ pub fn split_at(
         // (George 2026-12-02: a cut piece lost its design mark, stayed
         // when the design laid the pipe anew, and the heating calc
         // reported it as not joined to the network)
-        if q.level != level || creabim_core::mep::is_ufh(e) {
+        if creabim_core::mep::is_ufh(e) {
             continue;
         }
+        // another level's pipe only where it is upright (a stack drawn
+        // on the storey above, reaching down): in its own heights
+        let upright = q.start.truncate().distance(q.end.truncate()) < 1e-6;
+        if q.level != level && !upright {
+            continue;
+        }
+        let at = at - DVec3::Z * level_lift(model, q.level, level);
         let run = q.end - q.start;
         let len2 = run.length_squared();
         if len2 < 1e-9 {
@@ -1677,6 +1713,223 @@ pub fn split_at(
         return tx;
     }
     tx
+}
+
+/// A drain stack's upright pieces one over the other a little apart
+/// round `at` (level heights), with nothing between them there: closed at
+/// `at`, the piece under it reaching up and the one over it down to it,
+/// so a pipe joined there meets the stack at one node and its branch is
+/// made (George 2026-12-11: his branch reached K2 at +0,069, between its
+/// pieces ending at +0,047 and starting at +0,086, and stayed unjoined).
+/// Returns whether it closed one.
+pub fn close_stack_gap(
+    model: &creabim_core::Model,
+    mut tx: Transaction,
+    level: ElementId,
+    at: DVec3,
+    system: &str,
+) -> (Transaction, bool) {
+    let gap = creabim_services::model::STACK_GAP;
+    // its pieces on any level, in `level`'s heights by `up_of`
+    let pieces: Vec<(&Element, &Pipe)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(q)
+                if q.system == system
+                    && creabim_services::fittings::is_drain(q.kind())
+                    && q.start.truncate().distance(q.end.truncate()) < 1e-6
+                    && q.start.truncate().distance(at.truncate()) < 0.005 =>
+            {
+                Some((e, q))
+            }
+            _ => None,
+        })
+        .collect();
+    let up_of = |q: &Pipe| level_lift(model, q.level, level);
+    let span = |q: &Pipe| {
+        let up = up_of(q);
+        (q.start.z.min(q.end.z) + up, q.start.z.max(q.end.z) + up)
+    };
+    if pieces.iter().any(|(_, q)| {
+        let (lo, hi) = span(q);
+        at.z >= lo - 1e-3 && at.z <= hi + 1e-3
+    }) {
+        return (tx, false);
+    }
+    let below = pieces
+        .iter()
+        .filter(|(_, q)| span(q).1 < at.z && at.z - span(q).1 <= gap)
+        .max_by(|a, b| span(a.1).1.total_cmp(&span(b.1).1));
+    let above = pieces
+        .iter()
+        .filter(|(_, q)| span(q).0 > at.z && span(q).0 - at.z <= gap)
+        .min_by(|a, b| span(a.1).0.total_cmp(&span(b.1).0));
+    if below.is_none() && above.is_none() {
+        return (tx, false);
+    }
+    for (piece, top) in [(below, true), (above, false)] {
+        let Some((e, q)) = piece else {
+            continue;
+        };
+        let mut after = (*e).clone();
+        let z = at.z - up_of(q);
+        if let ElementKind::Pipe(n) = &mut after.kind {
+            // its top end (the piece under) or its foot (the one over)
+            let start_is = if top {
+                q.start.z >= q.end.z
+            } else {
+                q.start.z <= q.end.z
+            };
+            if start_is {
+                n.start.z = z;
+            } else {
+                n.end.z = z;
+            }
+        }
+        tx = tx.replace((*e).clone(), after);
+    }
+    (tx, true)
+}
+
+/// A pipe's end let go by its grip (`start` its start) onto another pipe
+/// of a system it may join: brought onto it and joined there (George
+/// 2026-12-11: "keď ho k niečomu dopnem, musí sa tiež vytvoriť spoj"),
+/// as the Pipe tool joins a run's end. A stack within reach in plan takes
+/// it at its own height (a drain keeps the fall it was dragged with), the
+/// stack's pieces closed round it where they stand a little apart;
+/// another pipe's end, else its axis, within reach takes it at that
+/// point, the pipe split there for the tee; where that point is lower, a
+/// vertical piece drops to it, where higher (water would climb) the
+/// pipe's end goes up to it. None where the end is joined already or
+/// nothing is within reach.
+pub fn join_dropped_end(
+    model: &creabim_core::Model,
+    id: ElementId,
+    start: bool,
+) -> Option<Transaction> {
+    let e = model.get(id)?;
+    let ElementKind::Pipe(p) = &e.kind else {
+        return None;
+    };
+    if p.start.truncate().distance(p.end.truncate()) < 1e-6 || creabim_core::mep::is_ufh(e) {
+        return None;
+    }
+    let (end, other) = if start {
+        (p.start, p.end)
+    } else {
+        (p.end, p.start)
+    };
+    // the other pipes it may join on its level
+    let others: Vec<(&Element, &Pipe)> = model
+        .iter()
+        .filter(|x| x.id != id && !creabim_core::mep::is_ufh(x))
+        .filter_map(|x| match &x.kind {
+            ElementKind::Pipe(q) if q.level == p.level && may_join(&p.system, &q.system) => {
+                Some((x, q))
+            }
+            _ => None,
+        })
+        .collect();
+    // joined already: another pipe's end there, or its axis through it
+    let joined = others.iter().any(|(_, q)| {
+        if q.start.distance(end) < 0.003 || q.end.distance(end) < 0.003 {
+            return true;
+        }
+        let run = q.end - q.start;
+        let l2 = run.length_squared();
+        l2 > 1e-9 && {
+            let s = ((end - q.start).dot(run) / l2).clamp(0.0, 1.0);
+            (q.start + run * s).distance(end) < 0.003
+        }
+    });
+    if joined {
+        return None;
+    }
+    let drain = creabim_services::fittings::is_drain(p.kind());
+    let plan = end.truncate();
+    // a stack in reach: at the end's own height on it
+    let target: Option<DVec3> = match stack_at(model, p.level, plan, Some(&p.system))
+        .filter(|st| st.at.distance(plan) <= PIPE_REACH && st.at.distance(other.truncate()) > 0.01)
+    {
+        Some(st) => {
+            let gap = creabim_services::model::STACK_GAP;
+            let z = end.z.clamp(st.lo - gap, st.hi + gap);
+            Some(st.at.extend(z))
+        }
+        None => {
+            // another pipe's end first, then its axis
+            let mut best: Option<(bool, f64, DVec3)> = None;
+            for (_, q) in &others {
+                let (a, b) = (q.start.truncate(), q.end.truncate());
+                if a.distance(b) < 1e-6 {
+                    continue;
+                }
+                let mut offer = |is_end: bool, at: DVec3| {
+                    let d = at.truncate().distance(plan);
+                    if d > PIPE_REACH || at.truncate().distance(other.truncate()) < 0.01 {
+                        return;
+                    }
+                    let key = (!is_end, d);
+                    if best.is_none_or(|b| (!b.0, b.1) > key) {
+                        best = Some((is_end, d, at));
+                    }
+                };
+                offer(true, q.start);
+                offer(true, q.end);
+                let run = b - a;
+                let t = ((plan - a).dot(run) / run.length_squared()).clamp(0.0, 1.0);
+                offer(false, q.start + (q.end - q.start) * t);
+            }
+            best.map(|b| b.2)
+        }
+    };
+    let at = target?;
+    let mut after = e.clone();
+    let mut tx = Transaction::new("Join pipe");
+    let mut drop_to: Option<f64> = None;
+    if let ElementKind::Pipe(n) = &mut after.kind {
+        let z = if at.z > end.z + 0.001 && drain {
+            // a drain never climbs into what it joins: its end up to it
+            at.z
+        } else {
+            if (at.z - end.z).abs() > 0.001 {
+                drop_to = Some(at.z);
+            }
+            end.z
+        };
+        let new = at.truncate().extend(z);
+        if start {
+            n.start = new;
+        } else {
+            n.end = new;
+        }
+    }
+    let new_end = match &after.kind {
+        ElementKind::Pipe(n) => {
+            if start {
+                n.start
+            } else {
+                n.end
+            }
+        }
+        _ => end,
+    };
+    tx = tx.replace(e.clone(), after.clone());
+    if let Some(z) = drop_to {
+        // a vertical piece from its end to the point it joins
+        let mut riser = p.clone();
+        riser.start = new_end;
+        riser.end = new_end.truncate().extend(z);
+        riser.mark = None;
+        riser.marks = Vec::new();
+        tx = tx.insert(Element::new(e.name.clone(), ElementKind::Pipe(riser)));
+    }
+    let (t, closed) = close_stack_gap(model, tx, p.level, at, &p.system);
+    tx = t;
+    if !closed {
+        tx = split_at(model, tx, p.level, at, &p.system);
+    }
+    Some(tx)
 }
 
 /// The pipe `e` cut in two at `at`, `s` of the way along it: itself up
@@ -1931,9 +2184,16 @@ pub fn click(
             }
             // started or ended on the middle of a pipe: that pipe is
             // split there, so the branch meets it at a fitting
-            tx = split_at(doc.model(), tx, level, pipe.start, &draft.system);
+            let (t, _) = close_stack_gap(doc.model(), tx, level, pipe.start, &draft.system);
+            tx = split_at(doc.model(), t, level, pipe.start, &draft.system);
             if let Some(at) = join {
-                tx = split_at(doc.model(), tx, level, at, &draft.system);
+                // on a stack between its pieces a little apart: they are
+                // closed there, else the pipe is split for the tee
+                let (t, closed) = close_stack_gap(doc.model(), tx, level, at, &draft.system);
+                tx = t;
+                if !closed {
+                    tx = split_at(doc.model(), tx, level, at, &draft.system);
+                }
             }
             let end = pipe.end;
             let (t, id) = insert(tx, pipe);
@@ -2553,6 +2813,67 @@ pub fn place_riser(
 #[cfg(test)]
 mod tool_tests {
     use super::*;
+
+    /// George 2026-12-11: K2 drawn on the ground floor down under it
+    /// could not be started at its foot from the floor below, a branch
+    /// reaching it between its pieces 39 mm apart stayed unjoined, and a
+    /// pipe's end dragged onto it did not join.
+    #[test]
+    fn a_stack_is_found_from_the_level_under_it_and_joined_between_its_pieces() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let mut levels: Vec<(ElementId, f64)> = doc
+            .model()
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation))
+            .collect();
+        levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let (ground, first) = (levels[0].0, levels[1].0);
+        let lift = levels[1].1 - levels[0].1;
+        let mut d = PipeDraft::default();
+        action(&mut d, "pipe", "K");
+        let at = DVec2::new(2.0, 2.0);
+        // on the upper level: a piece from 0,6 m under its floor to 0,047
+        // and one from 0,086 up
+        let lower = d.riser(first, at, -0.6, 0.047);
+        let upper = d.riser(first, at, 0.086, 2.3);
+        let (le, ue) = (
+            Element::new("K", ElementKind::Pipe(lower)),
+            Element::new("K", ElementKind::Pipe(upper)),
+        );
+        let (lid, uid) = (le.id, ue.id);
+        // a branch lying on the upper level, its free end short of the stack
+        let mut branch = d.pipe(first, DVec2::new(1.0, 2.0), DVec2::new(1.9, 2.0));
+        branch.start.z = 0.1;
+        branch.end.z = 0.07;
+        let be = Element::new("K", ElementKind::Pipe(branch));
+        let bid = be.id;
+        doc.commit(Transaction::new("t").insert(le).insert(ue).insert(be))
+            .unwrap();
+        // from the level under: the stack and its foot in its heights
+        let st = stack_at(doc.model(), ground, at, Some("K")).expect("stack");
+        assert!((st.lo - (lift - 0.6)).abs() < 1e-9, "{}", st.lo);
+        assert!(!drain_goes_up(doc.model(), ground, at.extend(st.lo), "K"));
+        // the branch's end dragged onto the stack: brought onto it, the
+        // pieces closed round it
+        let mut moved = doc.model().get(bid).unwrap().clone();
+        if let ElementKind::Pipe(p) = &mut moved.kind {
+            p.end = DVec3::new(2.0, 2.0, 0.066);
+        }
+        let before = doc.model().get(bid).unwrap().clone();
+        doc.commit(Transaction::new("drag").replace(before, moved))
+            .unwrap();
+        let tx = join_dropped_end(doc.model(), bid, false).expect("joined");
+        doc.commit(tx).unwrap();
+        let z = |id| match &doc.model().get(id).unwrap().kind {
+            ElementKind::Pipe(p) => (p.start.z.min(p.end.z), p.start.z.max(p.end.z)),
+            _ => unreachable!(),
+        };
+        assert!((z(lid).1 - 0.066).abs() < 1e-9, "{:?}", z(lid));
+        assert!((z(uid).0 - 0.066).abs() < 1e-9, "{:?}", z(uid));
+        // joined now: nothing more to do
+        assert!(join_dropped_end(doc.model(), bid, false).is_none());
+    }
 
     #[test]
     fn a_riser_is_placed_one_piece_a_storey_with_its_mark() {

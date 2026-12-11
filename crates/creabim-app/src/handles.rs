@@ -4490,6 +4490,18 @@ pub fn interact(
             *status = Some(format!("Can't go there: {e}"));
         }
         let applied = d.edit.applied();
+        // a pipe's end let go onto another pipe or a stack: joined there
+        // (George 2026-12-11: "keď ho k niečomu dopnem, musí sa tiež
+        // vytvoriť spoj")
+        if let (true, Some(HandleKind::Member { i, .. })) = (applied, kind) {
+            if i < 2 {
+                if let Some(tx) = crate::pipesui::join_dropped_end(doc.model(), id, i == 0) {
+                    if let Err(e) = doc.commit(tx) {
+                        *status = Some(format!("Can't join there: {e}"));
+                    }
+                }
+            }
+        }
         if applied {
             // the full summary in the status bar; by the grip, for a
             // second, only the value that changed
