@@ -257,6 +257,9 @@ pub struct Settings {
     pub drawing_font: String,
     /// The width of the drawings' letters: 0.7 is 70 % of the face's own.
     pub text_width: f64,
+    /// Where Project › Dátový štandard downloads the DSS from; empty is
+    /// https://dss.ardit.cz/dss.json (George 2026-12-11: it may move).
+    pub dss_url: String,
 }
 
 impl Default for Settings {
@@ -306,6 +309,7 @@ impl Default for Settings {
             edit_vertex_size: 4.0,
             drawing_font: String::new(),
             text_width: 0.7,
+            dss_url: String::new(),
         }
     }
 }
@@ -410,6 +414,13 @@ pub fn start_library() {
         .then(library_home)
         .flatten();
     creabim_services::extlib::set_dirs(library_dirs());
+    // the data standard (DSS): a newer dss.json in the folder DSS beside
+    // the program wins over the built-in one (George 2026-12-11)
+    creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
+    // read it now, beside the window opening, not when first shown
+    let _ = std::thread::Builder::new().name("dss".into()).spawn(|| {
+        let _ = creabim_core::dss::source();
+    });
     creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
     creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
     creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);

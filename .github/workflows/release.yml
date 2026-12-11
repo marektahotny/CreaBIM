@@ -61,6 +61,8 @@ jobs:
           Copy-Item target/release/creabim.exe "$name/creabim-cli.exe"
           Copy-Item LICENSE, README.md "$name/"
           Copy-Item docs/RELEASE_README.txt "$name/READ ME FIRST.txt"
+          New-Item -ItemType Directory -Force "$name/DSS" | Out-Null
+          Copy-Item crates/creabim-core/src/dss/dss.json, crates/creabim-core/src/dss/preklad.json "$name/DSS/"
           Compress-Archive -Path $name -DestinationPath "$name.zip"
       - name: Installer
         shell: pwsh

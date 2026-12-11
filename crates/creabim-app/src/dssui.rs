@@ -21,6 +21,89 @@ pub(super) struct DssUi {
     /// The measures and marks of the model, for the revision they were
     /// worked out for: Properties shows them every frame.
     cx: Option<(u64, std::rc::Rc<dss::Ctx>)>,
+    /// The newer standard asked of dss.ardit.cz (George 2026-12-11).
+    online: Option<std::sync::Arc<std::sync::Mutex<Online>>>,
+    /// The address being typed, before it is kept in the settings.
+    url_edit: Option<String>,
+}
+
+/// Where the DSS viewer gives the standard, unless the settings name
+/// another address (George 2026-12-11: it may move one day).
+pub(crate) const DSS_URL: &str = "https://dss.ardit.cz/dss.json";
+
+/// The address the standard is asked of: the one in the settings, or
+/// dss.ardit.cz. A bare site ("https://dss.ardit.cz") means its dss.json.
+pub(crate) fn dss_url(setting: &str) -> String {
+    let u = setting.trim();
+    if u.is_empty() {
+        return DSS_URL.into();
+    }
+    let u = if u.contains("://") {
+        u.to_string()
+    } else {
+        format!("https://{u}")
+    };
+    let rest = u.split_once("://").map_or(u.as_str(), |(_, r)| r);
+    if !rest.trim_end_matches('/').contains('/') {
+        return format!("{}/dss.json", u.trim_end_matches('/'));
+    }
+    u
+}
+
+/// Why an address can't be asked, in words; `None` when it can.
+fn url_problem(setting: &str) -> Option<&'static str> {
+    if setting.trim().is_empty() {
+        return None;
+    }
+    let u = dss_url(setting);
+    let host = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .map(|r| r.split('/').next().unwrap_or(""));
+    match host {
+        None => Some("adresa musí začínať https://"),
+        Some(h) if h.is_empty() || !h.contains('.') || u.contains(char::is_whitespace) => {
+            Some("adresa nie je platná")
+        }
+        _ => None,
+    }
+}
+
+/// The standard asked of dss.ardit.cz.
+enum Online {
+    Busy,
+    Failed(String),
+    Ready(String, dss::Preview),
+    Taken(String),
+}
+
+/// Ask dss.ardit.cz for its standard, on a thread of its own.
+fn fetch_standard(ctx: &egui::Context, url: String) -> std::sync::Arc<std::sync::Mutex<Online>> {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(Online::Busy));
+    let out = state.clone();
+    let ctx = ctx.clone();
+    let _ = std::thread::Builder::new()
+        .name("dss-online".into())
+        .spawn(move || {
+            let got = ureq::AgentBuilder::new()
+                .timeout_connect(std::time::Duration::from_secs(15))
+                .timeout_read(std::time::Duration::from_secs(60))
+                .build()
+                .get(&url)
+                .set("User-Agent", "CreaBIM")
+                .call()
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.into_string().map_err(|e| e.to_string()))
+                .and_then(|text| dss::preview(&text).map(|p| (text, p)));
+            if let Ok(mut s) = out.lock() {
+                *s = match got {
+                    Ok((text, p)) => Online::Ready(text, p),
+                    Err(e) => Online::Failed(e),
+                };
+            }
+            ctx.request_repaint();
+        });
+    state
 }
 
 /// The classes that fit an element of this kind: rooms take spaces,
@@ -268,6 +351,139 @@ impl CreaBimApp {
                     ))
                     .weak(),
                 );
+                // where the standard comes from (George 2026-12-11)
+                let folder = dss::dir()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|| "DSS pri programe".into());
+                ui.label(egui::RichText::new(format!("{}.", dss::source())).weak());
+                // the address it is downloaded from (George 2026-12-11)
+                let saved = self.shell.settings.dss_url.clone();
+                let mut keep: Option<String> = None;
+                ui.horizontal(|ui| {
+                    ui.label("Adresa DSS:");
+                    let edit = self.dss.url_edit.get_or_insert_with(|| dss_url(&saved));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(edit)
+                            .desired_width(340.0)
+                            .hint_text(DSS_URL),
+                    )
+                    .on_hover_text(
+                        "Odkiaľ sa sťahuje dss.json. Ak sa DSS presťahuje na inú stránku, prepíšte adresu \
+                         (stačí aj adresa stránky, napr. https://dss.ardit.cz) a stlačte Enter.",
+                    );
+                    let text = edit.trim().to_string();
+                    let problem = url_problem(&text);
+                    if r.lost_focus() && problem.is_none() {
+                        keep = Some(text.clone());
+                    }
+                    if let Some(p) = problem {
+                        ui.colored_label(ui.visuals().error_fg_color, p);
+                    }
+                    if dss_url(&text) != DSS_URL
+                        && ui
+                            .small_button("Pôvodná")
+                            .on_hover_text(format!("Vráti adresu {DSS_URL}."))
+                            .clicked()
+                    {
+                        self.dss.url_edit = Some(DSS_URL.into());
+                        keep = Some(String::new());
+                    }
+                });
+                if let Some(u) = keep {
+                    // the built-in address is kept as none, so it follows the program
+                    let u = if u.is_empty() || dss_url(&u) == DSS_URL { String::new() } else { u };
+                    if u != self.shell.settings.dss_url {
+                        self.shell.settings.dss_url = u;
+                        self.shell.settings.store();
+                    }
+                }
+                let url = dss_url(&self.shell.settings.dss_url);
+                let host = url.split_once("://").map_or(url.as_str(), |(_, r)| r).split('/').next().unwrap_or("").to_string();
+                ui.horizontal(|ui| {
+                    let busy = self
+                        .dss
+                        .online
+                        .as_ref()
+                        .and_then(|o| o.lock().ok().map(|s| matches!(*s, Online::Busy)))
+                        .unwrap_or(false);
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(format!("Skontrolovať novší DSS na {host}")))
+                        .on_hover_text(format!(
+                            "Stiahne {url} a ukáže, čo sa zmení. Použije sa až po potvrdení; uloží sa do priečinka {folder}."
+                        ))
+                        .clicked()
+                    {
+                        self.dss.online = Some(fetch_standard(ui.ctx(), url.clone()));
+                    }
+                    if busy {
+                        ui.spinner();
+                        ui.label("Sťahujem…");
+                    }
+                });
+                // dev shots: a saved dss.json in place of the download
+                if self.dss.online.is_none() {
+                    if let Some(f) = std::env::var_os("CREABIM_SHOT_DSS_JSON") {
+                        let st = match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| dss::preview(&t).map(|p| (t, p))) {
+                            Ok((t, p)) => Online::Ready(t, p),
+                            Err(e) => Online::Failed(e),
+                        };
+                        self.dss.online = Some(std::sync::Arc::new(std::sync::Mutex::new(st)));
+                    }
+                }
+                let mut take: Option<String> = None;
+                if let Some(state) = self.dss.online.clone() {
+                    if let Ok(st) = state.lock() {
+                        match &*st {
+                            Online::Busy => {}
+                            Online::Failed(e) => {
+                                ui.colored_label(ui.visuals().error_fg_color, format!("DSS sa nepodarilo stiahnuť: {e}"));
+                            }
+                            Online::Taken(msg) => {
+                                ui.label(msg);
+                            }
+                            Online::Ready(text, p) if !p.newer => {
+                                let _ = text;
+                                ui.label(format!(
+                                    "Na {host} je DSS stiahnutý {}; novší ako ten, ktorý používate ({}), nie je.",
+                                    p.edition,
+                                    dss::edition()
+                                ));
+                            }
+                            Online::Ready(text, p) => {
+                                ui.label(format!(
+                                    "Na {host} je novší DSS stiahnutý {} (teraz {}): {} vlastností, triedy CreaBIM {} z {}.",
+                                    p.edition,
+                                    dss::edition(),
+                                    p.props,
+                                    p.classes_found,
+                                    p.classes_total
+                                ));
+                                let list = |ui: &mut egui::Ui, title: String, items: &[String]| {
+                                    if !items.is_empty() {
+                                        egui::CollapsingHeader::new(title).default_open(false).show(ui, |ui| {
+                                            ui.label(items.join(", "));
+                                        });
+                                    }
+                                };
+                                list(ui, format!("Zmenia sa povinné vlastnosti tried: {}", p.changed.len()), &p.changed);
+                                list(ui, format!("Vlastnosti bez slovenského prekladu (ukážu sa po česky): {}", p.untranslated.len()), &p.untranslated);
+                                list(ui, format!("Triedy, ktoré nový DSS nemá: {}", p.missing.len()), &p.missing);
+                                if ui.button("Použiť nový DSS").clicked() {
+                                    take = Some(text.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(text) = take {
+                    let msg = match dss::install(&text) {
+                        Ok(path) => format!("Nový DSS sa používa ({}), uložený v {}.", dss::edition(), path.display()),
+                        Err(e) => format!("Nový DSS sa nepodarilo uložiť: {e}"),
+                    };
+                    self.dss.online = Some(std::sync::Arc::new(std::sync::Mutex::new(Online::Taken(msg))));
+                    self.dss.cx = None;
+                    recheck = true;
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(format!("Zaradených prvkov: {}", check.classified));
@@ -486,4 +702,32 @@ fn values_grid(
             }
         });
     out
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::{dss_url, url_problem, DSS_URL};
+
+    #[test]
+    fn the_dss_address_can_be_rewritten() {
+        assert_eq!(dss_url(""), DSS_URL);
+        assert_eq!(dss_url("  "), DSS_URL);
+        assert_eq!(dss_url("https://dss.ardit.cz"), DSS_URL);
+        assert_eq!(dss_url("https://dss.ardit.cz/"), DSS_URL);
+        assert_eq!(
+            dss_url("https://dss.example.sk"),
+            "https://dss.example.sk/dss.json"
+        );
+        assert_eq!(
+            dss_url("https://x.sk/data/dss-2027.json"),
+            "https://x.sk/data/dss-2027.json"
+        );
+        assert_eq!(url_problem(""), None);
+        assert_eq!(url_problem("https://dss.ardit.cz"), None);
+        assert_eq!(dss_url("dss.ardit.cz"), DSS_URL);
+        assert_eq!(url_problem("dss.ardit.cz"), None);
+        assert!(url_problem("ftp://dss.ardit.cz").is_some());
+        assert!(url_problem("https://").is_some());
+        assert!(url_problem("https://a b.sk").is_some());
+    }
 }

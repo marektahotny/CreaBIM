@@ -106,6 +106,9 @@ fn main() -> ExitCode {
     creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
     creabim_core::skbase::set_library(creabim_services::extlib::library_base);
     creabim_services::libtables::set_providers();
+    // the data standard (DSS): a newer dss.json in the folder DSS beside
+    // the program wins over the built-in one (George 2026-12-11)
+    creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     creabim_core::takeoff::set_rebar_lines(creabim_geom::rebardetail::takeoff_lines);
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -387,6 +390,27 @@ fn main() -> ExitCode {
                 .ok_or_else(|| format!("no sheet numbered {number:?}"))?;
             let svg = sheet_svg(&m, id, &info(input)).expect("is a sheet");
             std::fs::write(out, svg).map_err(|e| e.to_string())
+        }),
+        // the data standard's check of a model: what has no class and
+        // which required properties lack a value, by property
+        ["dss", input] => load(input).map(|m| {
+            let c = creabim_core::dss::check(&m);
+            println!("{}", creabim_core::dss::source());
+            println!(
+                "classified {}, without a class {}, with missing values {}",
+                c.classified,
+                c.unclassified.len(),
+                c.missing.len()
+            );
+            let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
+            for (_, miss) in &c.missing {
+                for n in miss {
+                    *by.entry(n).or_default() += 1;
+                }
+            }
+            for (n, k) in by {
+                println!("  {k:4}  {n}");
+            }
         }),
         ["pdf", input, out] => load(input).and_then(|m| {
             if sheets(&m).is_empty() {
