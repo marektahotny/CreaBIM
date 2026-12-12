@@ -374,21 +374,44 @@ pub fn frame_beam_bars(
     out
 }
 
-/// The footing a column stands on: a pad or strip whose top is at the
-/// column's foot (within 50 mm) and whose plan holds the column's
-/// centre; its depth and its width across the column, m.
-pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<(f64, f64)> {
+/// The footing a column stands on, as its starter bars reach it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootingUnder {
+    /// From the column's foot down to the footing's top, m: 0 on a pad
+    /// or strip right under it, the plinth's height when the column
+    /// stands in a wall over its strip (George 2026-12-12: the starters
+    /// then come out of the strip).
+    pub gap: f64,
+    /// The footing's own depth, m.
+    pub depth: f64,
+    /// Its width across, m.
+    pub width: f64,
+}
+
+impl FootingUnder {
+    /// From the column's foot down to the footing's underside, m.
+    pub fn below(&self) -> f64 {
+        self.gap + self.depth
+    }
+}
+
+/// The footing under column `c`: a pad whose outline holds its point or
+/// a strip whose width does, with its top at or below the column's foot
+/// (the highest such one).
+pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<FootingUnder> {
     let (z0, _) = c.span(model);
-    model.iter().find_map(|e| {
-        let ElementKind::Footing(f) = &e.kind else {
-            return None;
-        };
-        if (f.top(model) - z0).abs() > 0.05 {
-            return None;
-        }
-        if f.kind.at_point() {
-            let o = f.pad_outline(model);
-            let inside = {
+    model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Footing(f) = &e.kind else {
+                return None;
+            };
+            let top = f.top(model);
+            if top > z0 + 0.05 {
+                return None;
+            }
+            let width = if f.kind.at_point() {
+                let o = f.pad_outline(model);
                 let mut ins = false;
                 for i in 0..o.len() {
                     let (a, b) = (o[i], o[(i + 1) % o.len()]);
@@ -398,22 +421,25 @@ pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<(f64, f6
                         ins = !ins;
                     }
                 }
-                ins
+                ins.then_some(f.width.min(f.length))?
+            } else {
+                let (a, b) = f.line(model);
+                let len = a.distance(b);
+                if len < 1e-6 {
+                    return None;
+                }
+                let d = (b - a) / len;
+                let u = (c.position - a).dot(d);
+                let v = (c.position - a).perp_dot(d).abs();
+                (u >= -1e-3 && u <= len + 1e-3 && v <= f.width / 2.0 + 1e-3).then_some(f.width)?
             };
-            inside.then_some((f.thickness, f.width.min(f.length)))
-        } else {
-            let (a, b) = f.line(model);
-            let len = a.distance(b);
-            if len < 1e-6 {
-                return None;
-            }
-            let d = (b - a) / len;
-            let u = (c.position - a).dot(d);
-            let v = (c.position - a).perp_dot(d).abs();
-            (u >= -1e-3 && u <= len + 1e-3 && v <= f.width / 2.0 + 1e-3)
-                .then_some((f.thickness, f.width))
-        }
-    })
+            Some(FootingUnder {
+                gap: (z0 - top).max(0.0),
+                depth: f.thickness,
+                width,
+            })
+        })
+        .min_by(|a, b| a.gap.total_cmp(&b.gap))
 }
 
 /// The table of the column's own detailing values.
@@ -474,13 +500,13 @@ pub fn column_bars(
             spacing: None,
             zones: vec![],
         }];
-        if let Some((depth, _)) = footing_under(model, c) {
+        if let Some(f) = footing_under(model, c) {
             let lap = r.lap(n, phi, true);
             bars.push(Bar {
                 role: Role::Starters,
                 phi,
                 shape: Shape::Angle {
-                    a: rebar::ceil50(depth * 1000.0 - ground - phw + lap),
+                    a: rebar::ceil50(f.below() * 1000.0 - ground - phw + lap),
                     b: leg,
                 },
                 count,
@@ -720,5 +746,61 @@ mod tests {
     fn the_hook_of_an_r8_stirrup_is_80() {
         assert_eq!(rn().hook(8.0), 80.0);
         assert_eq!(rn().hook(6.0), 70.0);
+    }
+
+    /// George 2026-12-12: a column standing in a wall on the plinth over
+    /// its strip gets its starters out of the strip, from under the
+    /// plinth; a pad right under a column has no gap.
+    #[test]
+    fn a_column_over_a_plinth_finds_the_strip_under_it() {
+        use creabim_core::members::Profile;
+        use creabim_core::{Column, Element, Footing, Level, Transaction};
+        use glam::DVec2;
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mut c = Column::new(
+            l,
+            DVec2::new(2.0, 0.0),
+            Profile::Rectangle {
+                width: 0.25,
+                depth: 0.25,
+            },
+        );
+        c.base_offset = -0.195;
+        let ce = Element::new("Stĺp", ElementKind::Column(c.clone()));
+        let mut strip = Footing::strip(l, DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0));
+        strip.below = 0.6;
+        strip.thickness = 0.7;
+        let mut far = Footing::pad(l, DVec2::new(4.0, 0.0));
+        far.below = 0.3;
+        let tx = Transaction::new("t")
+            .insert(lv)
+            .insert(ce)
+            .insert(Element::new("Pás", ElementKind::Footing(strip)))
+            .insert(Element::new("Pätka", ElementKind::Footing(far)));
+        tx.apply(&mut m).unwrap();
+        let f = footing_under(&m, &c).expect("the strip");
+        assert!((f.gap - 0.405).abs() < 1e-9, "{f:?}");
+        assert!((f.below() - 1.105).abs() < 1e-9, "{f:?}");
+        assert!((f.width - creabim_core::footing::STRIP_WIDTH).abs() < 1e-9);
+        // a pad with its top at the foot: no gap
+        let mut on = Column::new(
+            l,
+            DVec2::new(4.0, 0.0),
+            Profile::Rectangle {
+                width: 0.25,
+                depth: 0.25,
+            },
+        );
+        on.base_offset = -0.3;
+        let f = footing_under(&m, &on).expect("the pad");
+        assert!(f.gap.abs() < 1e-9 && (f.depth - 0.4).abs() < 1e-9, "{f:?}");
     }
 }
