@@ -139,11 +139,13 @@ pub struct Detail {
 }
 
 /// What a column's detail draws besides a beam's: its foot above
-/// ±0,000 (m), the footing it stands on (depth and width across it, m;
-/// none: 0) and its bars on each face along b and h.
+/// ±0,000 (m), the footing it stands on (how far below the foot its top
+/// is, its depth and width across it, m; none: 0) and its bars on each
+/// face along b and h.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnPart {
     pub bottom: f64,
+    pub gap: f64,
     pub footing: f64,
     pub footing_width: f64,
     pub along: (usize, usize),
@@ -423,7 +425,8 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 continue;
             };
             let (z0, z1) = c.span(model);
-            let (footing, footing_width) = rcbars::footing_under(model, c).unwrap_or((0.0, 0.0));
+            let (gap, footing, footing_width) = rcbars::footing_under(model, c)
+                .map_or((0.0, 0.0, 0.0), |f| (f.gap, f.depth, f.width));
             here.push(Detail {
                 ids: vec![*id],
                 mark: p.mark.clone(),
@@ -431,6 +434,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 beam: false,
                 column: Some(ColumnPart {
                     bottom: z0,
+                    gap,
                     footing,
                     footing_width,
                     along: x.along.unwrap_or((2, 2)),
@@ -1205,12 +1209,16 @@ fn column_drawing(p: &mut Pen2, d: &Detail, c: &ColumnPart, k: f64, num: &dyn Fn
     // the column, the footing under it
     p.rect(DVec2::new(x0, foot), DVec2::new(x0 + b, top), Pen::Cut);
     let fd = c.footing * 1000.0 * k;
+    // a column in a wall stands on the plinth over its strip: the
+    // footing's top lies that much lower
+    let gap = c.gap * 1000.0 * k;
+    let ftop = foot - gap;
     if fd > 1e-6 {
         let fw = (c.footing_width * 1000.0 * k).max(b + 8.0);
         let fx = x0 + b / 2.0 - fw / 2.0;
         p.rect(
-            DVec2::new(fx, foot - fd),
-            DVec2::new(fx + fw, foot),
+            DVec2::new(fx, ftop - fd),
+            DVec2::new(fx + fw, ftop),
             Pen::Projection,
         );
     }
@@ -1224,7 +1232,15 @@ fn column_drawing(p: &mut Pen2, d: &Detail, c: &ColumnPart, k: f64, num: &dyn Fn
     p.level(DVec2::new(x0 + b, top), 14.0, d.top, true);
     p.level(DVec2::new(fr, foot), 10.0, c.bottom, true);
     if fd > 1e-6 {
-        p.level(DVec2::new(fr, foot - fd), 10.0, c.bottom - c.footing, false);
+        if gap > 1e-6 {
+            p.level(DVec2::new(fr, ftop), 10.0, c.bottom - c.gap, true);
+        }
+        p.level(
+            DVec2::new(fr, ftop - fd),
+            10.0,
+            c.bottom - c.gap - c.footing,
+            false,
+        );
     }
     let inset = |phi: f64| (cover + phi_w + phi / 2.0) * k;
     // the longitudinal bars, each bent over into the beam at the top
@@ -1248,7 +1264,7 @@ fn column_drawing(p: &mut Pen2, d: &Detail, c: &ColumnPart, k: f64, num: &dyn Fn
     if let Some(st) = starters {
         if let Shape::Angle { a, b: leg } = st.shape {
             let i = inset(st.phi) + st.phi * k * 1.5;
-            let low = foot - fd + c.starter_low * k;
+            let low = ftop - fd + c.starter_low * k;
             let yt = low + a * k;
             let lap = (yt - foot) / k;
             p.bar(vec![
@@ -1331,7 +1347,7 @@ fn column_drawing(p: &mut Pen2, d: &Detail, c: &ColumnPart, k: f64, num: &dyn Fn
         let (y0, y1, at_top) = if bar.role == Role::Vertical {
             (foot, foot + a * k, true)
         } else {
-            let low = foot - fd + c.starter_low * k;
+            let low = ftop - fd + c.starter_low * k;
             (low, low + a * k, false)
         };
         let corner = if at_top { y1 } else { y0 };
