@@ -98,6 +98,9 @@ fn settle(
     // the room units' core holes follow the units
     let holes = creabim_services::recuperation::settle(model, tx);
     out.ops.extend(holes.ops);
+    // a pipe's program-given name follows its size and type
+    let names = pipesui::rename_settle(model, tx);
+    out.ops.extend(names.ops);
     out
 }
 

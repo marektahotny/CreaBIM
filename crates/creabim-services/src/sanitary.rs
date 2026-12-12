@@ -447,6 +447,12 @@ pub fn run(model: &Model, code: &str, fx: &Settings, s: &DrainSettings) -> Optio
         ground: crate::drainnorm::in_ground(model),
         condensate: crate::drainnorm::condensate_pipes(model),
         norm: crate::drainnorm::DrainNorm::of(model),
+        branch: m
+            .fixtures
+            .iter()
+            .flatten()
+            .filter_map(|&id| Some((id, crate::drainnorm::branch_key(model, model.get(id)?))))
+            .collect(),
     };
     Some(calc(&m, s, &ctx))
 }
@@ -461,6 +467,9 @@ struct Context {
     /// The pipes condensate drains into ([`crate::drainnorm::condensate_pipes`]).
     condensate: Vec<ElementId>,
     norm: crate::drainnorm::DrainNorm,
+    /// Each fixture's row of tab. 5 and whether it is a urinal
+    /// ([`crate::drainnorm::branch_key`]).
+    branch: Vec<(ElementId, (Option<&'static str>, bool))>,
 }
 
 fn slope_of(p1: [f64; 3], p2: [f64; 3]) -> f64 {
@@ -490,12 +499,27 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
     let mut wc = vec![false; n];
     let mut count = vec![0usize; n];
     let mut wcs = vec![0usize; n];
+    // STN 73 6760 tab. 5: the least DN of the connecting pipes, by the
+    // fixtures themselves and by how many (and how many urinals) a pipe
+    // takes
+    let mut tab5 = vec![0.0f64; n];
+    let mut urinals = vec![0usize; n];
     for i in net.post_order() {
         let node = &net.nodes[i];
         if let Some(f) = &node.fixture {
             du[i] = f.du;
             max_du[i] = f.du;
             max_dn[i] = f.drain_dn.max(f.connector_nominal_mm);
+            let (key, urinal) = m
+                .fixtures
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(|id| ctx.branch.iter().find(|b| b.0 == id))
+                .map_or((None, false), |b| b.1);
+            let key = key.or(f.wc_flusher.then_some("wc_flush_over_6l_or_pressure"));
+            tab5[i] = key.and_then(|k| ctx.norm.branch_dn(k)).unwrap_or(0.0);
+            urinals[i] = usize::from(urinal);
             wc[i] = f.is_wc;
             wcs[i] = usize::from(f.is_wc);
             count[i] = 1;
@@ -510,7 +534,10 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
             wc[i] |= wc[c];
             count[i] += count[c];
             wcs[i] += wcs[c];
+            tab5[i] = tab5[i].max(tab5[c]);
+            urinals[i] += urinals[c];
         }
+        tab5[i] = tab5[i].max(ctx.norm.branch_min_for(count[i], urinals[i]));
     }
     // the stacks, the fixtures' drops (STN 73 6760: part of the
     // connecting pipe, its fall H) and the collectors: from the stacks'
@@ -583,7 +610,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
             .filter(|z| z.inner_mm > 0.0)
             .collect();
         sizes.sort_by(|a, b| a.inner_mm.total_cmp(&b.inner_mm));
-        let rule = max_dn[i].max(if wc[i] { s.min_dn_wc } else { 0.0 });
+        let rule = max_dn[i]
+            .max(if wc[i] { s.min_dn_wc } else { 0.0 })
+            .max(tab5[i]);
         let fits_rule = |z: &PipeSize| dn_of_inner(z.inner_mm) + 1e-6 >= rule;
         if node.is_vertical() {
             slope[i] = 1.0;
@@ -778,7 +807,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
             continue;
         }
         let node = &net.nodes[i];
-        let rule = max_dn[i].max(if wc[i] { s.min_dn_wc } else { 0.0 });
+        let rule = max_dn[i]
+            .max(if wc[i] { s.min_dn_wc } else { 0.0 })
+            .max(tab5[i]);
         let cap_dn = STACK_DN
             .into_iter()
             .find(|&d| stack_capacity(d, swept) >= q[i])
@@ -1476,6 +1507,26 @@ mod tests {
         // to the wall (the connecting bend, not counted), down, along the
         // wall, down the drop: two bends
         assert_eq!(b.bends, 2, "{b:?}");
+        // STN 73 6760 tab. 5 (made-up value, not the norm's): a pipe
+        // taking more than one fixture no less than DN 70; each basin's
+        // own pipe as before
+        let mut info = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
+        info.fire_params = creabim_core::fireparams::parse(
+            "#table drain_min_dn_unvented_branch\n#norm X\n#edition t\n#columns key\tdn\nmore_than_one_fixture\t70\n",
+        );
+        let tx = creabim_core::set_project(m, info);
+        doc.commit(tx).unwrap();
+        let r = run(
+            doc.model(),
+            "K",
+            &Settings::default(),
+            &DrainSettings::default(),
+        )
+        .unwrap();
+        let d = r.pipes.iter().find(|p| p.id == drop_id).unwrap();
+        assert!(d.proposed_mm >= 70.0, "{d:?}");
+        let own = r.pipes.iter().filter(|p| p.proposed_mm < 70.0).count();
+        assert!(own >= 2, "{:#?}", r.pipes);
     }
 
     #[test]

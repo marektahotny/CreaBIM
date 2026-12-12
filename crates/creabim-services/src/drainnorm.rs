@@ -10,12 +10,15 @@
 
 use creabim_core::fireparams::{self, ParamTable};
 use creabim_core::mep::SystemKind;
-use creabim_core::{ElementId, ElementKind, Model};
+use creabim_core::{Element, ElementId, ElementKind, Model};
 use glam::{DVec2, DVec3};
 
 /// Tab. 6: unvented connecting pipes, rows `length_m`, `bends_over_67`,
 /// `drop_m`, `slope_pct`, columns `recommended`, `maximum`.
 pub const UNVENTED: &str = "drain_unvented_branch";
+/// Tab. 5: the least DN of an unvented connecting pipe, rows by what it
+/// takes, column `dn`.
+pub const MIN_DN_BRANCH: &str = "drain_min_dn_unvented_branch";
 /// Tab. 7: the least DN of a stack, rows by what it takes, column `dn`.
 pub const MIN_DN_STACK: &str = "drain_min_dn_stack";
 /// Tab. 8: WCs a stack may take, columns `dn`, `main_vent`,
@@ -56,6 +59,9 @@ pub struct DrainNorm {
     pub branch_drop: Option<(f64, f64)>,
     /// The recommended fall and the least one, fractions.
     pub branch_slope: Option<(f64, f64)>,
+    /// Tab. 5: the least DN of an unvented connecting pipe, by row key
+    /// (`urinal`, `wash_trough_or_fountain`, `more_than_one_fixture`…).
+    pub branch_min_dn: Vec<(String, f64)>,
     /// Tab. 7: a stack taking baths, sinks, urinals (a dwelling's).
     pub stack_min_dn: Option<f64>,
     /// Tab. 8: DN, WCs with a main vent.
@@ -134,6 +140,13 @@ impl DrainNorm {
             n.branch_drop = pair("drop_m");
             n.branch_slope = pair("slope_pct").map(|(a, b)| (a / 100.0, b / 100.0));
         }
+        if let Some(t) = find(MIN_DN_BRANCH) {
+            n.branch_min_dn = t
+                .rows
+                .iter()
+                .filter_map(|r| Some((r.first()?.clone(), num(t, r.first()?, "dn")?)))
+                .collect();
+        }
         if let Some(t) = find(MIN_DN_STACK) {
             n.stack_min_dn = num(t, "urinals_baths_dwelling_sinks_tech", "dn");
         }
@@ -172,12 +185,37 @@ impl DrainNorm {
         Self::from_tables(&fireparams::effective(&own))
     }
 
+    /// Tab. 5: the DN of row `key`, none without it.
+    pub fn branch_dn(&self, key: &str) -> Option<f64> {
+        self.branch_min_dn
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, d)| *d)
+    }
+
+    /// Tab. 5: the least DN of an unvented connecting pipe taking
+    /// `fixtures` fixtures, `urinals` of them urinals; 0 where the table
+    /// asks nothing (each fixture's own row is [`branch_key`]'s).
+    pub fn branch_min_for(&self, fixtures: usize, urinals: usize) -> f64 {
+        let mut dn = 0.0f64;
+        let mut by = |ok: bool, key: &str| {
+            if ok {
+                dn = dn.max(self.branch_dn(key).unwrap_or(0.0));
+            }
+        };
+        by(fixtures > 1, "more_than_one_fixture");
+        by(urinals > 1, "two_or_more_urinals");
+        by(urinals > 6, "more_than_6_urinals");
+        dn
+    }
+
     /// Any of the norm's tables is there.
     pub fn known(&self) -> bool {
         !self.capacity.is_empty()
             || self.collector_fill.is_some()
             || self.branch_slope.is_some()
             || self.stack_min_dn.is_some()
+            || !self.branch_min_dn.is_empty()
     }
 
     /// What a collector of `dn` carries at `slope` (a fraction) filled
@@ -947,6 +985,42 @@ struct Access {
     holes: Vec<DVec2>,
 }
 
+/// Tab. 5: the row of fixture `e` itself, by its family and name (the
+/// table's other rows count fixtures on the pipe, see
+/// [`DrainNorm::branch_min_for`]); whether it is a urinal. WCs keep the
+/// calculation's own least DN (Nastavenia, 100 by default): the flush
+/// volume the table asks for is not known of a WC (a pressure flusher's
+/// row is taken by the calculation, which knows it).
+pub fn branch_key(model: &Model, e: &Element) -> (Option<&'static str>, bool) {
+    let family = creabim_core::fixture::family_of(model, e).unwrap_or_default();
+    let text = crate::fixtures::normalize(&format!("{family} {}", e.name));
+    let has = |w: &[&str]| w.iter().any(|w| text.contains(w));
+    if has(&["pisoar", "urinal"]) {
+        let wall = has(&["stani", "stena", "stien", "zlab", "stall", "wall", "trough"]);
+        return (
+            Some(if wall {
+                "urinal_stall_or_wall"
+            } else {
+                "urinal"
+            }),
+            true,
+        );
+    }
+    if has(&["zlab", "fontan", "fountain", "trough"]) {
+        return (Some("wash_trough_or_fountain"), false);
+    }
+    if crate::fixturespec::is_sink(family) {
+        let long = creabim_core::objects::type_of(model, e).is_some_and(|t| {
+            let z = t.size();
+            z.x.max(z.y) > 1.5 + 1e-6
+        });
+        if long {
+            return (Some("large_kitchen_sink_over_1_5m"), false);
+        }
+    }
+    (None, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -957,7 +1031,8 @@ mod tests {
             "#table drain_collector_capacity\n#norm X\n#edition t\n#columns slope_pct\tq100\tv100\tq125\tv125\n1,0\t4\t0,8\t6\t0,9\n2,0\t6\t1,0\t9\t1,2\n\
              #table drain_collector_rules\n#norm X\n#edition t\n#columns key\tvalue\ncollector_fill\t0,7\ncollector_min_dn_ground\t100\n\
              #table drain_cleanout_spacing\n#norm X\n#edition t\n#columns key\tdn_max\tm\nany\t100\t10\nfoul_100_300\t300\t15\n\
-             #table drain_wc_per_stack\n#norm X\n#edition t\n#columns dn\tmain_vent\tsecondary_vent\n90\t5\t9\n100\t10\t20\n",
+             #table drain_wc_per_stack\n#norm X\n#edition t\n#columns dn\tmain_vent\tsecondary_vent\n90\t5\t9\n100\t10\t20\n\
+             #table drain_min_dn_unvented_branch\n#norm X\n#edition t\n#columns key\tdn\nmore_than_one_fixture\t50\nurinal\t50\ntwo_or_more_urinals\t60\nmore_than_6_urinals\t100\n",
         )
     }
 
@@ -980,5 +1055,11 @@ mod tests {
         assert_eq!(n.wcs_allowed(100.0), Some(10.0));
         assert_eq!(n.wcs_allowed(70.0), None);
         assert!(!DrainNorm::default().known());
+        // tab. 5 (made-up values): by how many fixtures and urinals
+        assert_eq!(n.branch_dn("urinal"), Some(50.0));
+        assert_eq!(n.branch_min_for(1, 0), 0.0);
+        assert_eq!(n.branch_min_for(2, 0), 50.0);
+        assert_eq!(n.branch_min_for(3, 2), 60.0);
+        assert_eq!(n.branch_min_for(7, 7), 100.0);
     }
 }

@@ -1083,6 +1083,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // pipes named by a size or type they no longer have
+                // (George 2026-12-12: an AS+ 50 drop named "K DN 100 (110)")
+                let tx = crate::pipesui::stale_names(self.doc.model());
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: {n} pipes named by their size in {path}"
+                        ));
+                    }
+                }
                 // the site objects' abbreviations (VŠ, RŠ) in the site
                 // plans of a file saved before they were (George 2026-12-03)
                 let tx = creabim_geom::siteobjects::tag_abbreviations(self.doc.model());

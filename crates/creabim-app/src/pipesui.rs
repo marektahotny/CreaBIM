@@ -55,6 +55,72 @@ pub fn size_label(p: &Pipe) -> String {
     }
 }
 
+/// The name a pipe is given when drawn: its system and size, "K 50x3".
+pub fn auto_name(p: &Pipe) -> String {
+    format!("{} {}", p.system, size_label(p))
+}
+
+/// Is `name` one the program gave a pipe of `p`'s system (its system and
+/// a size of any type), not one typed by hand?
+fn auto_named(p: &Pipe, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(&format!("{} ", p.system)) else {
+        return false;
+    };
+    pipe_types::all().iter().any(|t| {
+        t.sizes
+            .iter()
+            .any(|s| t.size_label(s.nominal_mm, p.height_mm) == rest)
+    })
+}
+
+/// A pipe's name follows its size and type when they change, as long as
+/// it is the one the program gave it (George 2026-12-12: a D50 drop drawn
+/// as KG 110 and changed to AS+ 50 stayed "K DN 100 (110)", and the drain
+/// calculation named it so).
+pub fn rename_settle(model: &creabim_core::Model, tx: &Transaction) -> Transaction {
+    let mut out = Transaction::new("names");
+    for op in &tx.ops {
+        let creabim_core::Op::Replace { before, after } = op else {
+            continue;
+        };
+        let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&before.kind, &after.kind) else {
+            continue;
+        };
+        if after.name != before.name || !auto_named(a, &before.name) {
+            continue;
+        }
+        let name = auto_name(b);
+        if name == after.name {
+            continue;
+        }
+        let Some(now) = model.get(after.id) else {
+            continue;
+        };
+        let mut renamed = now.clone();
+        renamed.name = name;
+        out = out.replace(now.clone(), renamed);
+    }
+    out
+}
+
+/// The pipes whose program-given name no longer says their size or type
+/// (a file saved before names followed them): named anew.
+pub fn stale_names(model: &creabim_core::Model) -> Transaction {
+    let mut out = Transaction::new("names");
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        let name = auto_name(p);
+        if e.name != name && auto_named(p, &e.name) {
+            let mut renamed = e.clone();
+            renamed.name = name;
+            out = out.replace(e.clone(), renamed);
+        }
+    }
+    out
+}
+
 /// A length field in a row, as the rest of Properties draws them.
 fn num(ui: &mut egui::Ui, text: &str, v: &mut f64, lo: f64, hi: f64) -> bool {
     crate::props::row(ui, text, |ui| {
@@ -2012,7 +2078,7 @@ pub fn halves(
 }
 
 pub(crate) fn insert(tx: Transaction, pipe: Pipe) -> (Transaction, ElementId) {
-    let name = format!("{} {}", pipe.system, size_label(&pipe));
+    let name = auto_name(&pipe);
     let e = Element::new(name, ElementKind::Pipe(pipe));
     let id = e.id;
     (tx.insert(e), id)
@@ -2997,6 +3063,61 @@ mod tool_tests {
         assert_eq!(halves.len(), 2, "teed into");
         assert!(halves.iter().all(|p| p.level == first));
         assert!(doc.model().get(id).is_some());
+    }
+
+    /// George 2026-12-12: a D50 drop drawn as KG 110 and changed to AS+
+    /// 50 kept "K DN 100 (110)", and the drain calculation named it so.
+    #[test]
+    fn a_pipes_given_name_follows_its_size_and_type() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut d = PipeDraft::default();
+        action(&mut d, "pipe", "K");
+        let mut kg = d.riser(level, DVec2::new(1.0, 1.0), -0.6, 0.5);
+        kg.pipe_type = "KG".into();
+        set_size(&mut kg, pipe_types::by_id("KG").unwrap(), 100.0);
+        let (tx, id) = insert(Transaction::new("t"), kg.clone());
+        doc.commit(tx).unwrap();
+        assert_eq!(doc.model().get(id).unwrap().name, "K DN 100 (110)");
+        let mut m = doc.model().clone();
+        // changed to AS+ 50: named anew with the edit
+        let before = m.get(id).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::Pipe(p) = &mut after.kind {
+            p.pipe_type = "WAS".into();
+            set_size(p, pipe_types::by_id("WAS").unwrap(), 50.0);
+        }
+        let tx = Transaction::new("size").replace(before.clone(), after.clone());
+        tx.apply(&mut m).unwrap();
+        let names = rename_settle(&m, &tx);
+        names.apply(&mut m).unwrap();
+        assert_eq!(m.get(id).unwrap().name, "K 50x3");
+        // a name typed by hand stays
+        let typed = m.get(id).unwrap().clone();
+        let mut own = typed.clone();
+        own.name = "Prípojka práčky".into();
+        Transaction::new("n")
+            .replace(typed, own.clone())
+            .apply(&mut m)
+            .unwrap();
+        let mut wider = own.clone();
+        if let ElementKind::Pipe(p) = &mut wider.kind {
+            set_size(p, pipe_types::by_id("WAS").unwrap(), 70.0);
+        }
+        let tx = Transaction::new("size").replace(own, wider);
+        tx.apply(&mut m).unwrap();
+        assert!(rename_settle(&m, &tx).ops.is_empty());
+        // a file saved with the stale name: named anew on opening
+        let mut stale = m.get(id).unwrap().clone();
+        let old = stale.clone();
+        stale.name = "K DN 100 (110)".into();
+        Transaction::new("n")
+            .replace(old, stale)
+            .apply(&mut m)
+            .unwrap();
+        stale_names(&m).apply(&mut m).unwrap();
+        assert_eq!(m.get(id).unwrap().name, "K 75x3,5");
     }
 
     #[test]
