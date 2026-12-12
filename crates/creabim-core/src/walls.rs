@@ -224,6 +224,48 @@ pub fn location_label(model: &Model, wall: &Wall) -> String {
     }
 }
 
+/// Where the wall starts and ends along its location line, as `u` from
+/// its start (George 2026-12-12): at a corner, where its location line
+/// meets the same line of the wall it is joined to, not at its own end
+/// point. A wall whose end stops a hair short of the corner (the join runs
+/// it on to the other wall's face) then measures what is built and what a
+/// dimension between the faces reads. A free end or a T stays where it is.
+pub fn corner_span(model: &Model, id: crate::ElementId, wall: &Wall) -> (f64, f64) {
+    let len = wall.length();
+    let d = wall.direction();
+    if len < 1e-9 || wall.is_arc() {
+        return (0.0, len);
+    }
+    let (a, _) = location_line(model, wall);
+    let at = |end: bool| -> Option<f64> {
+        let o = crate::joins::corner_partner(model, id, end)?;
+        let ElementKind::Wall(ow) = &model.get(o)?.kind else {
+            return None;
+        };
+        if ow.is_arc() || ow.length() < 1e-9 {
+            return None;
+        }
+        let od = ow.direction();
+        let cross = d.perp_dot(od);
+        if cross.abs() < 1e-3 {
+            return None;
+        }
+        // the partner's line of the same kind as this wall's location line
+        let q = ow.start + od.perp() * offset_of(model, ow, wall.location);
+        let u = (q - a).perp_dot(od) / cross;
+        let own = if end { len } else { 0.0 };
+        // only a corner close by: never further than the partner is thick
+        ((u - own).abs() <= ow.thickness.max(wall.thickness)).then_some(u)
+    };
+    let u0 = at(false).unwrap_or(0.0);
+    let u1 = at(true).unwrap_or(len);
+    if u1 - u0 > 1e-6 {
+        (u0, u1)
+    } else {
+        (0.0, len)
+    }
+}
+
 /// The wall's location line, start to end.
 pub fn location_line(model: &Model, wall: &Wall) -> (DVec2, DVec2) {
     let n = wall.direction().perp() * location_offset(model, wall);

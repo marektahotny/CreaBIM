@@ -556,12 +556,17 @@ pub fn find(
                 };
                 let off = n0 * side * (w.thickness / 2.0 + 0.6);
                 let end = (near - q).length() < (near - p).length();
+                // corner to corner along its location line, where it meets
+                // the same line of the walls at its corners: the faces a
+                // dimension snaps to (George 2026-12-12: a wall stopping
+                // 2 mm short of the corner read 9678 beside his 9 680)
+                let (u0, u1) = walls::corner_span(model, id, w);
                 out.push(TempDim {
                     owner: id,
                     other: None,
-                    a: p + off,
-                    b: q + off,
-                    value: len,
+                    a: p + u * u0 + off,
+                    b: p + u * u1 + off,
+                    value: u1 - u0,
                     how: How::Length { end },
                     held: None,
                     to: "its length".into(),
@@ -1102,10 +1107,12 @@ pub fn padlock(model: &Model, view: ElementId, d: &TempDim) -> Option<(Transacti
 /// (within 0,005°), else to two places with how far it is off square when
 /// it is near it: `89,47° (−0,53°)`.
 pub fn angle_text(deg: f64) -> String {
-    let c = |v: f64| format!("{v:.2}").replace('.', ",");
+    // three decimals (George 2026-12-12): a wall off square by less than
+    // a hundredth of a degree shows too
+    let c = |v: f64| format!("{v:.3}").replace('.', ",");
     let off = deg - 90.0;
-    if off.abs() < 0.005 {
-        "90°".into()
+    if is_square(deg) {
+        "90,000°".into()
     } else if off.abs() < 10.0 {
         let sign = if off < 0.0 { "−" } else { "+" };
         format!("{}° ({sign}{}°)", c(deg), c(off.abs()))
@@ -1114,9 +1121,9 @@ pub fn angle_text(deg: f64) -> String {
     }
 }
 
-/// Is the angle square, as [`angle_text`] writes it?
+/// Is the angle square, as [`angle_text`] writes it (to three decimals)?
 pub fn is_square(deg: f64) -> bool {
-    (deg - 90.0).abs() < 0.005
+    (deg - 90.0).abs() < 0.0005
 }
 
 /// Draw the angles at which walls meet (George 2026-12-02): an arc between
@@ -1453,10 +1460,11 @@ fn chips_read() {
 
 #[test]
 fn angles_read() {
-    assert_eq!(angle_text(90.001), "90°");
-    assert_eq!(angle_text(89.47), "89,47° (−0,53°)");
-    assert_eq!(angle_text(90.5), "90,50° (+0,50°)");
-    assert_eq!(angle_text(135.0), "135,00°");
+    assert_eq!(angle_text(90.0004), "90,000°");
+    assert_eq!(angle_text(90.001), "90,001° (+0,001°)");
+    assert_eq!(angle_text(89.47), "89,470° (−0,530°)");
+    assert_eq!(angle_text(90.5), "90,500° (+0,500°)");
+    assert_eq!(angle_text(135.0), "135,000°");
 }
 
 /// A length's number alone, in the project's units.
@@ -2070,7 +2078,7 @@ mod tests {
         };
         let a = angle_to(&doc, i1);
         assert!((a.degrees - 92.0).abs() < 1e-6);
-        assert_eq!(angle_text(a.degrees), "92,00° (+2,00°)");
+        assert_eq!(angle_text(a.degrees), "92,000° (+2,000°)");
         let before = ends(&doc, i1);
         let (tx, _) = set_angle(doc.model(), i2, &a, 90.0).unwrap();
         doc.commit(tx).unwrap();
@@ -2229,6 +2237,62 @@ mod tests {
             panic!()
         };
         assert!((w.length() - (len + 0.5)).abs() < 1e-6, "{}", w.length());
+    }
+
+    #[test]
+    fn a_wall_stopping_short_of_its_corner_measures_to_the_corner() {
+        // George 2026-12-12 (RD Sklenár): walls drawn on their core's
+        // exterior face, one end 2,34 mm short of the corner; the join
+        // closes it, his dimension reads 9 680, the length chip read 9678
+        crate::units::set(creabim_core::Units::metric());
+        let level = Element::new(
+            "Level 0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 2.7,
+            }),
+        );
+        let lid = level.id;
+        let wall = |a: DVec2, b: DVec2| {
+            Element::new("W", ElementKind::Wall(Wall::new(lid, a, b, 0.3, 2.7)))
+        };
+        let side = wall(DVec2::new(0.0, 0.0), DVec2::new(0.0, 9.68 - 0.00234));
+        let top = wall(DVec2::new(0.0, 9.68), DVec2::new(5.0, 9.68));
+        let foot = wall(DVec2::new(5.0, 0.0), DVec2::new(0.0, 0.0));
+        let sid = side.id;
+        let mut doc = Document::new();
+        doc.commit(
+            Transaction::new("set up")
+                .insert(level)
+                .insert(side)
+                .insert(top)
+                .insert(foot),
+        )
+        .unwrap();
+        let dims = find(
+            doc.model(),
+            lid,
+            sid,
+            DVec2::new(1e3, 1e3),
+            WallRef::CoreFace,
+            None,
+        );
+        let d = dims
+            .iter()
+            .find(|d| matches!(d.how, How::Length { .. }))
+            .expect("a wall's own length");
+        assert!((d.value - 9.68).abs() < 1e-9, "{}", d.value);
+        // typing it lengthens the wall by the difference
+        let (tx, _) = set(doc.model(), d, 9.70).unwrap();
+        doc.commit(tx).unwrap();
+        let ElementKind::Wall(w) = &doc.model().get(sid).unwrap().kind else {
+            panic!()
+        };
+        assert!(
+            (w.length() - (9.67766 + 0.02)).abs() < 1e-6,
+            "{}",
+            w.length()
+        );
     }
 
     #[test]
