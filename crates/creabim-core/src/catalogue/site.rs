@@ -386,7 +386,9 @@ pub fn tegra(dia: f64, depth: f64) -> CatalogueObject {
     let mm = (dia * 1000.0).round() as u32;
     let r = dia / 2.0;
     let wall = 0.02;
-    let c = v2(0.0, -r - 0.12);
+    // placed by its axis, the channel's line through it (George
+    // 2026-12-12: "uprav osadzanie šachiet na osi šachty")
+    let c = v2(0.0, 0.0);
     let pp = plastic("PP, Wavin orange-brown", [176, 92, 46]);
     // the base: a solid bottom with the channel's benching, in and out
     b.add(
@@ -439,6 +441,87 @@ pub fn tegra(dia: f64, depth: f64) -> CatalogueObject {
         ("IfcDistributionChamberElement", "INSPECTIONCHAMBER"),
         Mount::Floor,
     )
+}
+
+/// The catalogue shafts placed by their axis (Tegra 425, 600, LAURA).
+const ON_AXIS: [&str; 3] = [
+    "site-tegra-425",
+    "site-tegra-600",
+    "site-pumping-shaft-laura-l",
+];
+
+/// Is catalogue object `key` placed by its axis, not by its back edge?
+pub fn on_axis(key: &str) -> bool {
+    ON_AXIS
+        .iter()
+        .any(|k| key.trim_start_matches("starter/") == *k)
+}
+
+/// Shafts placed before they were set by their axis (George 2026-12-12):
+/// their types' shapes and symbols those of the catalogue now, and each
+/// placed one moved by as much, so that it stays where it stood.
+pub fn shafts_on_their_axis(model: &crate::Model) -> crate::Transaction {
+    use crate::objects::Object;
+    use crate::types::{ElementType, TypeParams};
+    use crate::ElementKind;
+    let mut tx = crate::Transaction::new("Shafts placed by their axis");
+    for e in model.iter() {
+        let ElementKind::ElementType(ElementType {
+            params: TypeParams::Object(t),
+            ..
+        }) = &e.kind
+        else {
+            continue;
+        };
+        let Some(key) = t.catalogue.as_deref() else {
+            continue;
+        };
+        if !on_axis(key) {
+            continue;
+        }
+        let Some(now) = crate::catalogue::starter(key) else {
+            continue;
+        };
+        let fresh = &now.object;
+        if fresh.parts.len() != t.parts.len() {
+            continue;
+        }
+        // how far its shape lies from the catalogue's, in plan
+        let mid = |t: &crate::objects::ObjectType| {
+            let (lo, hi) = t.bounds();
+            ((lo + hi) / 2.0).truncate()
+        };
+        let d = mid(t) - mid(fresh);
+        if d.length() < 1e-6 {
+            continue;
+        }
+        let mut after = e.clone();
+        if let ElementKind::ElementType(ElementType {
+            params: TypeParams::Object(n),
+            ..
+        }) = &mut after.kind
+        {
+            for (p, f) in n.parts.iter_mut().zip(&fresh.parts) {
+                p.mesh = f.mesh.clone();
+            }
+            n.symbol = fresh.symbol.clone();
+        }
+        tx = tx.replace(e.clone(), after);
+        for o in model.iter() {
+            let ElementKind::Object(x) = &o.kind else {
+                continue;
+            };
+            if x.own.is_some() || o.of_type.as_ref().is_none_or(|r| r.id != e.id) {
+                continue;
+            }
+            let mut moved = o.clone();
+            if let ElementKind::Object(Object { position, .. }) = &mut moved.kind {
+                *position = x.to_plan(d);
+            }
+            tx = tx.replace(o.clone(), moved);
+        }
+    }
+    tx
 }
 
 /// The electricity meter pillar at the plot's edge: a plastic pillar
@@ -720,7 +803,8 @@ pub fn pumping_shaft() -> CatalogueObject {
     let zg = zb + 2.7; // the ground
     let (ri, ro) = (0.5, 0.53);
     let pit = ro + 0.4;
-    let c = v2(0.0, -pit);
+    // placed by its axis (George 2026-12-12)
+    let c = v2(0.0, 0.0);
     let sq = |h: f64| (v3(c.x - h, c.y - h, 0.0), v3(c.x + h, c.y + h, 0.0));
     let (lo, hi) = sq(pit);
     b.add(
@@ -1017,6 +1101,66 @@ pub fn starters() -> Vec<CatalogueObject> {
 mod tests {
     use super::*;
     use crate::fixture::{part_connectors, ConnKind};
+
+    #[test]
+    fn a_shaft_placed_before_stays_where_it_stood_set_by_its_axis() {
+        // George 2026-12-12: shafts placed by their axis
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let c = crate::catalogue::starter("starter/site-tegra-600").unwrap();
+        // its axis is its origin: both channel connections on it
+        let k = part_connectors(&c.object);
+        assert!(k.iter().all(|k| k.at.y.abs() < 1e-9), "{k:?}");
+        let at = DVec2::new(3.0, 4.0);
+        let (tx, id) = crate::objects::place(doc.model(), &c, level, at, 30.0);
+        doc.commit(tx).unwrap();
+        let ends = |m: &crate::Model| -> Vec<DVec3> {
+            crate::fixture::connectors(m, m.get(id).unwrap())
+                .into_iter()
+                .map(|c| c.at)
+                .collect()
+        };
+        let now = ends(doc.model());
+        // as it was before: its shape 0,42 m behind its origin
+        let back = DVec3::new(0.0, -0.42, 0.0);
+        let ty = doc.model().get(id).unwrap().of_type.clone().unwrap().id;
+        let mut old = doc.model().get(ty).unwrap().clone();
+        if let crate::ElementKind::ElementType(crate::types::ElementType {
+            params: crate::types::TypeParams::Object(t),
+            ..
+        }) = &mut old.kind
+        {
+            for p in &mut t.parts {
+                for v in &mut p.mesh.vertices {
+                    *v += back;
+                }
+            }
+        }
+        let mut was = doc.model().get(id).unwrap().clone();
+        if let crate::ElementKind::Object(o) = &mut was.kind {
+            o.position = o.to_plan(-back.truncate());
+        }
+        let tx = crate::Transaction::new("old")
+            .replace(doc.model().get(ty).unwrap().clone(), old)
+            .replace(doc.model().get(id).unwrap().clone(), was);
+        doc.commit(tx).unwrap();
+        let before = ends(doc.model());
+        for (a, b) in before.iter().zip(&now) {
+            assert!(a.distance(*b) < 1e-9, "{a} {b}");
+        }
+        let tx = shafts_on_their_axis(doc.model());
+        assert_eq!(tx.ops.len(), 2);
+        doc.commit(tx).unwrap();
+        for (a, b) in ends(doc.model()).iter().zip(&now) {
+            assert!(a.distance(*b) < 1e-9, "{a} {b}");
+        }
+        let o = match &doc.model().get(id).unwrap().kind {
+            crate::ElementKind::Object(o) => o.clone(),
+            _ => panic!(),
+        };
+        assert!(o.position.distance(at) < 1e-9, "{:?}", o.position);
+        assert!(shafts_on_their_axis(doc.model()).ops.is_empty());
+    }
 
     #[test]
     fn the_site_objects_join_their_networks() {

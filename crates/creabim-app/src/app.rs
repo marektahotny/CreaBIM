@@ -1072,6 +1072,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // sewer shafts placed by their axis now (George
+                // 2026-12-12): those placed before stay where they stood
+                let tx = creabim_core::catalogue::site::shafts_on_their_axis(self.doc.model());
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: {n} shaft types and shafts set by their axis in {path}"
+                        ));
+                    }
+                }
                 // the site objects' abbreviations (VŠ, RŠ) in the site
                 // plans of a file saved before they were (George 2026-12-03)
                 let tx = creabim_geom::siteobjects::tag_abbreviations(self.doc.model());
@@ -10601,6 +10612,7 @@ crate::props::row(ui, "File names", |ui| {
         let show_visibility = matches!(e.kind, ElementKind::View(_));
         let mut object_type = false;
         let mut cesspit_ask: Option<cesspitui::CesspitAsk> = None;
+        let mut manhole_cut = false;
         // a placed view's new scale: (its view, the scale)
         let mut rescale: Option<(ElementId, f64)> = None;
         let mut turn_by_line: Option<ElementId> = None;
@@ -13161,6 +13173,16 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(c) = cesspitui::cesspit_fields(ui, self.doc.model(), &e) {
                         cesspit_ask = Some(c);
                     }
+                    // a sewer manhole: the drain drawn across it cut by its
+                    // two connections (George 2026-12-12)
+                    if crate::trimtool::manhole_ends(self.doc.model(), &e).is_some()
+                        && ui
+                            .button(crate::i18n::t("Join the pipe through the manhole"))
+                            .on_hover_text(crate::i18n::t("The drain pipe drawn across the manhole is cut at its two connections: in up to the one, out on from the other, its fall kept. The same: Trim/Extend › Split (Shift+X) and a click on the pipe in the manhole."))
+                            .clicked()
+                    {
+                        manhole_cut = true;
+                    }
                     // a site object: which plans draw it (George 2026-11-29)
                     if let Some(l) = objectsui::drawings_field(ui, self.doc.model(), &e, o) {
                         label = l;
@@ -13502,6 +13524,23 @@ crate::props::row(ui, "File names", |ui| {
             }
             Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
             None => {}
+        }
+        if manhole_cut {
+            let model = self.doc.model();
+            let done = model
+                .get(id)
+                .ok_or_else(|| "That is no sewer manhole.".to_string())
+                .and_then(|e| crate::trimtool::through_shaft(model, e));
+            match done {
+                Ok(tx) => {
+                    let r = self.doc.commit(tx);
+                    self.report(
+                        r,
+                        crate::i18n::tr("The pipe now runs into the manhole and on out of it."),
+                    );
+                }
+                Err(why) => self.status = crate::i18n::tr(&why),
+            }
         }
         if object_type {
             self.object_type_section(ui, id);
