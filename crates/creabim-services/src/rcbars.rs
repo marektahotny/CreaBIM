@@ -393,8 +393,7 @@ pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<(f64, f6
                 for i in 0..o.len() {
                     let (a, b) = (o[i], o[(i + 1) % o.len()]);
                     if (a.y > c.position.y) != (b.y > c.position.y)
-                        && c.position.x
-                            < (b.x - a.x) * (c.position.y - a.y) / (b.y - a.y) + a.x
+                        && c.position.x < (b.x - a.x) * (c.position.y - a.y) / (b.y - a.y) + a.x
                     {
                         ins = !ins;
                     }
@@ -504,7 +503,11 @@ pub fn column_bars(
             stirrups: (phw, s_mid, 2),
             hook: r.hook(phw),
             top_extend: 0.0,
-            zones: if s_end < s_mid - 1e-6 { vec![zone] } else { vec![] },
+            zones: if s_end < s_mid - 1e-6 {
+                vec![zone]
+            } else {
+                vec![]
+            },
         }));
         let mut one = own_or(e.id, &chk.name, None, bars, |_| vec![]);
         one.along = Some(chk.layout.along);

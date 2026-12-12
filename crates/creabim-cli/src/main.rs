@@ -118,7 +118,10 @@ fn main() -> ExitCode {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
             files.sort();
-            for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "tsv")) {
+            for f in files
+                .iter()
+                .filter(|f| f.extension().is_some_and(|x| x == "tsv"))
+            {
                 if let Ok(t) = std::fs::read_to_string(f) {
                     app.extend(creabim_core::fireparams::parse(&t));
                 }

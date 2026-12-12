@@ -10079,7 +10079,11 @@ fn drag_annotation(
                     // an RC beam's (prievlak's) its own
                     ElementKind::Beam(b) => match &b.lintel {
                         Some(l) => l.mark_at.unwrap_or(DVec2::ZERO),
-                        None if creabim_core::structural::is_rc_beam(doc.model(), doc.model().get(id)?) => {
+                        None if creabim_core::structural::is_rc_beam(
+                            doc.model(),
+                            doc.model().get(id)?,
+                        ) =>
+                        {
                             b.mark_at.unwrap_or(DVec2::ZERO)
                         }
                         None => return None,
