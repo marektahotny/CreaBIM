@@ -1047,7 +1047,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
     out.norm = norm.known();
     // the connecting pipes, each from its farthest fixture to the stack
     // or collector it joins (tab. 6): its length, its fall down upright
-    // pieces, its bends over 67° (the fixture's own elbow not counted)
+    // pieces, its bends over 67° (the connecting bend not counted)
     let flow_dir = |i: usize| {
         let (a, b) = (net.nodes[i].p1, net.nodes[i].p2);
         glam::DVec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).normalize_or_zero()
@@ -1061,6 +1061,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
         let mut run: Vec<usize> = vec![];
         let (mut length, mut fall, mut bends) = (0.0, 0.0, 0usize);
         let mut prev: Option<glam::DVec3> = None;
+        let mut connecting = false;
         let mut into = false;
         let mut x = down(f);
         while let Some(i) = x {
@@ -1076,7 +1077,13 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
             }
             let d = flow_dir(i);
             if prev.is_some_and(|p| turn(p, d) > 67.0) {
-                bends += 1;
+                // the first is the connecting bend (pripájacie koleno),
+                // where the trap's arm meets the pipe: tab. 6 counts
+                // it not
+                if connecting {
+                    bends += 1;
+                }
+                connecting = true;
             }
             prev = Some(d);
             x = down(i);
@@ -1466,6 +1473,9 @@ mod tests {
             b.drop >= 1.0 - 1e-6 && b.traps == 2 && b.into_collector,
             "{b:?}"
         );
+        // to the wall (the connecting bend, not counted), down, along the
+        // wall, down the drop: two bends
+        assert_eq!(b.bends, 2, "{b:?}");
     }
 
     #[test]
