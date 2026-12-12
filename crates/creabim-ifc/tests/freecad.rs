@@ -74,11 +74,15 @@ fn freecad_style_breps_become_native_walls_slabs_and_windows() {
     assert_eq!(host, "Wall-Ext-S");
     assert!((w2.width - 1.2).abs() < 1e-6 && (w2.height - 1.2).abs() < 1e-6);
     assert!((w2.sill - 0.9).abs() < 1e-6, "{}", w2.sill);
-    assert!((w2.offset - 5.15).abs() < 1e-6, "{}", w2.offset);
     // the wall: 300 thick, 2.75 high, along y = 0
     let ElementKind::Wall(s) = &named("Wall-Ext-S").kind else {
         panic!()
     };
+    // its jamb 5.15 along the wall from its start as drawn, x = 5.0 (the
+    // start now sits where the corner's centrelines cross, George
+    // 2026-12-12, so the offset is counted from there)
+    let jamb = s.start + s.direction() * w2.offset;
+    assert!((jamb.x - 5.0).abs() < 1e-6, "{} {}", jamb, w2.offset);
     assert!((s.thickness - 0.3).abs() < 1e-6 && (s.height - 2.75).abs() < 1e-6);
     assert!(s.start.y.abs() < 1e-6 && s.end.y.abs() < 1e-6);
     // W6 fills an opening and a hole cut in its wall: one window, no hole
