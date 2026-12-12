@@ -2217,6 +2217,32 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
             !v.valve_bare,
             &conns,
         ));
+        // a stack's way on out of this storey: an arrow up, down or both
+        // through its circle, one for each system's stack in its place
+        // (George 2026-12-12)
+        if let creabim_core::ViewKind::Plan { level, .. } = kind {
+            let floor = model.level(*level).map_or(0.0, |l| l.elevation);
+            let mut done: Vec<(creabim_core::mep::SystemKind, DVec2)> = vec![];
+            for e in &pipes {
+                let ElementKind::Pipe(p) = &e.kind else {
+                    continue;
+                };
+                let at = p.start.truncate();
+                if at.distance(p.end.truncate()) > 1e-6
+                    || done
+                        .iter()
+                        .any(|(k, q)| *k == p.kind() && q.distance(at) < 0.01)
+                {
+                    continue;
+                }
+                let arrows =
+                    crate::mep::stack_arrows(model, e, p, floor, spatial, v.scale / 1000.0);
+                if !arrows.is_empty() {
+                    done.push((p.kind(), at));
+                    lines.extend(arrows);
+                }
+            }
+        }
         d.items.extend(lines);
         let (marks, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
             .into_iter()
