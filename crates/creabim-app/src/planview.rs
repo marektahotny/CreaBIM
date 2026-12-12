@@ -11117,6 +11117,13 @@ fn place_opening(
             });
             o.height = o.width;
         }
+        // the profession it is drawn in owns it: only its drawings and the
+        // architect's show it (George 2026-12-12)
+        if kind == OpeningKind::Hole {
+            if let Some(t) = drawing_trade(doc.model(), state.in_view) {
+                o.penetration.get_or_insert_with(Default::default).trade = Some(t);
+            }
+        }
         if !typed {
             o.door = leaf;
         }
@@ -11195,12 +11202,31 @@ fn place_slab_penetration(
     let pen = creabim_core::Penetration {
         round: mm.hole_round,
         size: Some(size),
+        trade: drawing_trade(m, state.in_view),
         ..Default::default()
     };
     let shaft = creabim_core::Shaft::through_slab(&slab, pen, p);
     let e = Element::new("Penetration", ElementKind::Shaft(shaft));
     selection.only(e.id);
     doc.commit(Transaction::new("Place penetration").insert(e))
+}
+
+/// The trade whose drawing the view `view` is, the one a penetration
+/// drawn in it belongs to: none in the architect's, the structural
+/// engineer's or the coordination drawings.
+fn drawing_trade(
+    model: &creabim_core::Model,
+    view: Option<ElementId>,
+) -> Option<creabim_core::viewmodes::Trade> {
+    use creabim_core::viewmodes::DisplayMode;
+    match view.and_then(|v| model.get(v)).map(|e| &e.kind) {
+        Some(ElementKind::View(v))
+            if DisplayMode::of(v) == DisplayMode::Services && !v.coordination =>
+        {
+            v.trade
+        }
+        _ => None,
+    }
 }
 
 /// The pane behaviour for a view.
@@ -12660,6 +12686,73 @@ mod tests {
     /// The Penetration tool off a wall goes into the floor slab, or (set
     /// so) the ceiling slab over the storey: PilonDesigner's marks, solid
     /// in the floor, a dash and two dots and "(strop)" in the ceiling.
+    #[test]
+    fn a_penetration_shows_in_its_trades_drawings_and_the_architects() {
+        use creabim_core::viewmodes::{DisplayMode, Trade};
+        let m = creabim_core::starter::starter_house();
+        let (plan, level) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v) if !v.ceiling_plan => match v.kind {
+                    ViewKind::Plan { level, .. } => Some((e.id, level)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let slab = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Slab(s) if s.level == level => Some(s.outline()),
+                _ => None,
+            })
+            .unwrap();
+        let c = slab.iter().copied().sum::<DVec2>() / slab.len() as f64;
+        // a ZTI plan of the same storey
+        let ElementKind::View(mut v) = m.get(plan).unwrap().kind.clone() else {
+            panic!()
+        };
+        DisplayMode::Services.apply(&mut v);
+        v.trade = Some(Trade::Plumbing);
+        let zti = Element::new("1. NP ZTI", ElementKind::View(v.clone()));
+        v.trade = Some(Trade::Heating);
+        let vyk = Element::new("1. NP VYK", ElementKind::View(v));
+        let mut doc = Document::from_model(m);
+        let (zti, vyk) = {
+            let ids = (zti.id, vyk.id);
+            doc.commit(Transaction::new("v").insert(zti).insert(vyk))
+                .unwrap();
+            ids
+        };
+        let mut state = PlanState::default();
+        state.members.hole_host = 2;
+        let mut sel = Selection::default();
+        // drawn in the ZTI plan: the plumbing's
+        state.in_view = Some(zti);
+        place_slab_penetration(&mut doc, level, c, &state, &mut sel).unwrap();
+        let pz = sel.active.unwrap();
+        // drawn in the architect's: no trade's
+        state.in_view = Some(plan);
+        place_slab_penetration(&mut doc, level, c + DVec2::new(0.6, 0.0), &state, &mut sel)
+            .unwrap();
+        let pa = sel.active.unwrap();
+        let m = doc.model();
+        let ElementKind::Shaft(s) = &m.get(pz).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!(s.penetration.as_ref().unwrap().trade, Some(Trade::Plumbing));
+        let shows = |view: ElementId, id: ElementId| {
+            creabim_geom::section::view_drawing(m, view)
+                .unwrap()
+                .items
+                .iter()
+                .any(|i| i.id() == id)
+        };
+        assert!(shows(plan, pz) && shows(plan, pa));
+        assert!(shows(zti, pz) && !shows(zti, pa));
+        assert!(!shows(vyk, pz) && !shows(vyk, pa));
+    }
+
     #[test]
     fn a_penetration_goes_into_the_floor_or_the_ceiling_slab() {
         let m = creabim_core::starter::starter_house();
