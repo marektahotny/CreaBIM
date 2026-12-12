@@ -68,6 +68,13 @@ pub struct Size {
     /// ISO 21003 (radiator heating, 90 °C), bar, where lower than the
     /// type's: HERZ PipeFix 40 × 3,5, 8 bar (technical sheet 08 2025, p. 2).
     pub max_bar_class5: Option<f64>,
+    /// A drain fitting's socket: how deep a spigot goes in, and its
+    /// outside diameter, mm, as the maker's catalogue gives them (Wavin
+    /// KG: socket depth t of the fittings, Du of the pipe's socket; AS+
+    /// and SiTech+: the insertion length, the outside the bore plus two
+    /// walls of the pipe, their catalogues print no other).
+    pub socket_mm: Option<f64>,
+    pub socket_outer_mm: Option<f64>,
 }
 
 /// A fitting or adaptor from a manufacturer's catalogue: `d1` the size it
@@ -164,6 +171,10 @@ pub struct PipeType {
     /// Laid in the ground (a water service pipe): checked for its depth
     /// and fall, sleeved through foundations.
     pub in_ground: bool,
+    /// Its fittings' laying lengths `z` of a spigot end stop where the
+    /// next piece's socket begins, not at the spigot's tip (Wavin KG: the
+    /// 45° branch's z1 is negative): the tip is a socket's depth further.
+    pub z_spigot_out_of_socket: bool,
 }
 
 /// Every type, in PilonDesigner's order: the first for a medium is its
@@ -451,6 +462,8 @@ impl PipeType {
             opt(&at("barM"), s.bar_m, 100.0)?;
             opt(&at("fixM"), s.fix_m, 100.0)?;
             opt(&at("maxBarClass5"), s.max_bar_class5, 1000.0)?;
+            opt(&at("socketMm"), s.socket_mm, 10_000.0)?;
+            opt(&at("socketOuterMm"), s.socket_outer_mm, 10_000.0)?;
             if i > 0 && s.nominal_mm <= self.sizes[i - 1].nominal_mm {
                 return Err(format!("sizes[{i}]: the sizes must rise (nominalMm)"));
             }

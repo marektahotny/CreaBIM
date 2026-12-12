@@ -784,9 +784,14 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
         // a gutter or a downpipe: its outline only, not the seams of its
         // round's facets (a line along the downpipe's axis, George
         // 2026-12-10)
-        let outline_only = model
-            .get(s.id)
-            .is_some_and(crate::looks::is_gutter_or_downpipe);
+        // a drain pipe too, with its fittings' sockets: their steps
+        // (George 2026-12-12: "v reze to vyzerá zvláštne")
+        let outline_only = model.get(s.id).is_some_and(|e| {
+            crate::looks::is_gutter_or_downpipe(e)
+                || matches!(&e.kind, ElementKind::Pipe(p)
+                    if p.height_mm.is_none()
+                        && creabim_services::fittings::is_drain(p.kind()))
+        });
         let edges = if outline_only {
             outline_edges_seen(s, view)
         } else {
