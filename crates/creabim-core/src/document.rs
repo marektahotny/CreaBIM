@@ -291,6 +291,13 @@ impl Document {
                 tx.ops.extend(round.ops);
             }
         }
+        // the reinforcement details keep their positions' marks, a deleted
+        // reinforcement drawing leaves no list of reinforcement behind
+        if let Some(extra) = crate::structural::settle_views(&self.model, tx) {
+            if extra.apply(&mut self.model).is_ok() {
+                tx.ops.extend(extra.ops);
+            }
+        }
         // what the app keeps in step (the underfloor heating's pipes)
         if let Some(f) = SETTLER.get() {
             let extra = f(&self.model, tx);

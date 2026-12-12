@@ -668,21 +668,40 @@ pub fn place(
         // first every view, its viewport off the sheet, so that the list
         // already has its rows when it takes its corner
         let away = DVec2::splat(-1.0e5);
-        let mut vps: Vec<(creabim_core::Element, creabim_core::Element, ElementId)> = vec![];
+        // (the new view, or None for one there was, its viewport, the
+        // detail's first element)
+        let mut vps: Vec<(
+            Option<creabim_core::Element>,
+            creabim_core::Element,
+            ElementId,
+        )> = vec![];
+        let on_sheet = |m: &Model, view: ElementId| {
+            m.iter()
+                .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == view))
+        };
         for id in ids {
             let Some(i) = ds.iter().position(|d| d.ids.contains(id)) else {
                 continue;
             };
-            if done.contains(&i) || !views_of(&work, *id).is_empty() {
+            let there = views_of(&work, *id);
+            if done.contains(&i) || there.iter().any(|v| on_sheet(&work, *v)) {
                 continue;
             }
             done.push(i);
-            let view = new_view(&ds[i]);
-            let vid = view.id;
-            let one = creabim_core::Transaction::new("view").insert(view.clone());
-            if one.apply(&mut work).is_err() {
-                continue;
-            }
+            // a view of it placed nowhere (its drawing deleted) goes on
+            // the sheet again rather than a second one being made
+            let (view, vid) = match there.first() {
+                Some(v) => (None, *v),
+                None => {
+                    let view = new_view(&ds[i]);
+                    let vid = view.id;
+                    let one = creabim_core::Transaction::new("view").insert(view.clone());
+                    if one.apply(&mut work).is_err() {
+                        continue;
+                    }
+                    (Some(view), vid)
+                }
+            };
             let vp = crate::sheet::new_viewport(&work, sheet, vid, away);
             let vpe = creabim_core::Element::new("Viewport", ElementKind::Viewport(vp));
             let two = creabim_core::Transaction::new("viewport").insert(vpe.clone());
@@ -697,14 +716,31 @@ pub fn place(
         // the sheet's list of reinforcement, once per sheet, in the top
         // right corner where that is free
         if !has_list(&work, sheet) {
-            let mut v = creabim_core::View::schedule(ScheduleCategory::RebarList);
-            v.sheet_title.hidden = true;
-            let view = creabim_core::Element::new(
-                creabim_core::words::tr("List of reinforcement"),
-                ElementKind::View(v),
-            );
+            // a list placed nowhere (left by a deleted drawing) is taken
+            // rather than a second one made (George 2026-12-12)
+            let spare = work.iter().find(|e| {
+                matches!(&e.kind, ElementKind::View(v) if matches!(v.kind,
+                    ViewKind::Schedule { category: ScheduleCategory::RebarList, .. }))
+                    && !on_sheet(&work, e.id)
+            });
+            let (view, made) = match spare {
+                Some(e) => (e.clone(), false),
+                None => {
+                    let mut v = creabim_core::View::schedule(ScheduleCategory::RebarList);
+                    v.sheet_title.hidden = true;
+                    let view = creabim_core::Element::new(
+                        creabim_core::words::tr("List of reinforcement"),
+                        ElementKind::View(v),
+                    );
+                    (view, true)
+                }
+            };
             let vid = view.id;
-            let one = creabim_core::Transaction::new("view").insert(view.clone());
+            let one = if made {
+                creabim_core::Transaction::new("view").insert(view.clone())
+            } else {
+                creabim_core::Transaction::new("view")
+            };
             if one.apply(&mut work).is_ok() {
                 let at = crate::sheet::top_right_spot(&work, sheet, vid)
                     .unwrap_or_else(|| crate::sheet::free_spot(&work, sheet, vid));
@@ -712,7 +748,10 @@ pub fn place(
                 let vpe = creabim_core::Element::new("Viewport", ElementKind::Viewport(vp));
                 let two = creabim_core::Transaction::new("viewport").insert(vpe.clone());
                 if two.apply(&mut work).is_ok() {
-                    tx = tx.insert(view).insert(vpe);
+                    if made {
+                        tx = tx.insert(view);
+                    }
+                    tx = tx.insert(vpe);
                 }
             }
         }
@@ -735,7 +774,11 @@ pub fn place(
                 .or_else(|| empty.then(|| crate::sheet::free_spot(&work, sheet, vp.view)));
             let Some(at) = spot else {
                 // no room: off this sheet again, for the next one
-                let off = creabim_core::Transaction::new("off").remove_cascade(&work, view.id);
+                // (a view there was stays, only its viewport goes)
+                let off = match &view {
+                    Some(v) => creabim_core::Transaction::new("off").remove_cascade(&work, v.id),
+                    None => creabim_core::Transaction::new("off").remove_cascade(&work, vpe.id),
+                };
                 let _ = off.apply(&mut work);
                 left.push(first);
                 continue;
@@ -747,7 +790,10 @@ pub fn place(
             if back.apply(&mut work).is_err() {
                 continue;
             }
-            tx = tx.insert(view).insert(placed);
+            if let Some(view) = view {
+                tx = tx.insert(view);
+            }
+            tx = tx.insert(placed);
             empty = false;
             any = true;
         }

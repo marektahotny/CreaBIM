@@ -11861,5 +11861,6 @@
  "Heat input, kW": "Příkon, kW",
  "Sources": "Zdroje",
  "does not comply": "nevyhovuje",
- "connecting pipe joining by": "připojovací potrubí, napojené přes"
+ "connecting pipe joining by": "připojovací potrubí, napojené přes",
+ "is in the project once; it is open. Place it on a sheet with Place view…": "je v projektu jednou a je otevřen. Na výkres ho dáte přes Umístit pohled…"
 }

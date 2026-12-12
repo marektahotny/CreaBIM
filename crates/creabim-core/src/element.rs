@@ -3339,6 +3339,22 @@ impl ScheduleCategory {
         format!("{one} Schedule")
     }
 
+    /// Does it list the whole project, whatever view shows it, so that a
+    /// second one would only repeat the first (George 2026-12-12: "ani
+    /// neviem, čo mám vložiť na výkres")? The statics' lists. A new one
+    /// of these opens the one there is.
+    pub fn one_per_project(self) -> bool {
+        matches!(
+            self,
+            ScheduleCategory::LintelPositions
+                | ScheduleCategory::LintelList
+                | ScheduleCategory::RingBeamList
+                | ScheduleCategory::KariList
+                | ScheduleCategory::LoadList
+                | ScheduleCategory::TrussReactions
+        )
+    }
+
     /// Does it list placed objects, counted by type?
     pub fn is_objects(self) -> bool {
         matches!(
