@@ -11778,5 +11778,9 @@
  "Kind of building for the limit settlement": "Druh stavby pre medzné sadanie",
  "Geotechnical category": "Geotechnická kategória",
  "1st: simple ground and loads up to 250 kN a column, 100 kN/m a wall – the settlement is not checked (STN 73 1001, 3.2, 4.2.2(2))": "1.: jednoduché základové pomery a zaťaženie do 250 kN na stĺp, 100 kN/m na stenu – sadanie sa neposudzuje (STN 73 1001, 3.2, 4.2.2(2))",
- "Foundations (STN 73 1001, STN EN 1997-1/NA)": "Zakladanie (STN 73 1001, STN EN 1997-1/NA)"
+ "Foundations (STN 73 1001, STN EN 1997-1/NA)": "Zakladanie (STN 73 1001, STN EN 1997-1/NA)",
+ "in the slab": "v doske",
+ "in the ground under the slab": "v zemi pod doskou",
+ "in the ground": "v zemi",
+ "under the ceiling": "pod stropom"
 }

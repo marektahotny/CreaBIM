@@ -11778,5 +11778,9 @@
  "Kind of building for the limit settlement": "Druh stavby pro mezní sedání",
  "Geotechnical category": "Geotechnická kategorie",
  "1st: simple ground and loads up to 250 kN a column, 100 kN/m a wall – the settlement is not checked (STN 73 1001, 3.2, 4.2.2(2))": "1.: jednoduché základové poměry a zatížení do 250 kN na sloup, 100 kN/m na stěnu – sedání se neposuzuje (STN 73 1001, 3.2, 4.2.2(2))",
- "Foundations (STN 73 1001, STN EN 1997-1/NA)": "Zakládání (STN 73 1001, STN EN 1997-1/NA)"
+ "Foundations (STN 73 1001, STN EN 1997-1/NA)": "Zakládání (STN 73 1001, STN EN 1997-1/NA)",
+ "in the slab": "v desce",
+ "in the ground under the slab": "v zemi pod deskou",
+ "in the ground": "v zemi",
+ "under the ceiling": "pod stropem"
 }

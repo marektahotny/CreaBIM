@@ -1694,6 +1694,106 @@ fn led_away(model: &Model, at: DVec2) -> bool {
 /// and fixtures' marks in.
 pub const LABEL_GREEN: [f32; 3] = [0.0, 0.6, 0.32];
 
+/// Where a lying pipe runs about its floor, as its label says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Bed {
+    /// In the floor's build-up, over its slab's load-bearing layer.
+    Floor,
+    /// In the slab's load-bearing layer.
+    Slab,
+    /// Under the lowest storey's slab, in the ground.
+    UnderSlab,
+    /// In the ground out of the building.
+    Ground,
+    /// Hung under the slab over a storey.
+    Ceiling,
+}
+
+impl Bed {
+    fn text(self) -> &'static str {
+        match self {
+            Bed::Floor => "in the floor",
+            Bed::Slab => "in the slab",
+            Bed::UnderSlab => "in the ground under the slab",
+            Bed::Ground => "in the ground",
+            Bed::Ceiling => "under the ceiling",
+        }
+    }
+}
+
+/// How far under a slab a pipe still hangs from it, m.
+const UNDER_CEILING: f64 = 0.5;
+
+/// Where a lying pipe `z` over level `level` runs at `p` in plan, by its
+/// height against the slab over it there and that slab's layers (its
+/// build-up over the first load-bearing layer): `floors` the storeys'
+/// elevations, the lowest first. None where it runs free in a room.
+fn bed(
+    model: &Model,
+    floors: &[f64],
+    level: creabim_core::ElementId,
+    p: DVec2,
+    z: f64,
+) -> Option<Bed> {
+    use creabim_core::ElementKind;
+    let elev = |l| model.level(l).map_or(0.0, |x| x.elevation);
+    let zw = elev(level) + z;
+    let lowest = floors.first().copied().unwrap_or(0.0);
+    // the slab over it (or the one it lies in): its top, build-up, depth
+    let mut over: Option<(f64, f64, f64)> = None;
+    for e in model.iter() {
+        let ElementKind::Slab(s) = &e.kind else {
+            continue;
+        };
+        if s.slope.is_some()
+            || s.boundary.len() < 3
+            || !creabim_core::polygon::contains(&s.boundary, p)
+            || s.holes
+                .iter()
+                .any(|h| h.len() > 2 && creabim_core::polygon::contains(h, p))
+        {
+            continue;
+        }
+        let top = elev(s.level) + s.top_offset;
+        if top < zw - 0.1 || over.is_some_and(|o| o.0 <= top) {
+            continue;
+        }
+        let build = match creabim_core::assembly::assembly_of(model, e) {
+            Some((_, a))
+                if a.layers
+                    .iter()
+                    .any(|l| l.function == creabim_core::assembly::LayerFunction::Structure) =>
+            {
+                a.spans(s.thickness)[a.core().0].0
+            }
+            // a slab of no layers: all of it the floor
+            _ => s.thickness,
+        };
+        over = Some((top, build, s.thickness));
+    }
+    let Some((top, build, depth)) = over else {
+        return if zw < lowest - 0.05 {
+            Some(Bed::Ground)
+        } else if z < 0.1 {
+            Some(Bed::Floor)
+        } else {
+            None
+        };
+    };
+    let ground = top <= lowest + 0.3;
+    if zw >= top - build - 1e-3 {
+        Some(Bed::Floor)
+    } else if zw >= top - depth - 1e-3 {
+        Some(Bed::Slab)
+    } else if ground {
+        Some(Bed::UnderSlab)
+    } else if zw >= top - depth - UNDER_CEILING {
+        Some(Bed::Ceiling)
+    } else {
+        None
+    }
+}
+
 /// The labels of a services plan's pipes: pipes running side by side
 /// share one, a line each in their order across, turned along them and
 /// set beside the bundle, with where they run (in the floor, in a wall)
@@ -1735,6 +1835,8 @@ pub fn pipe_labels(
         /// half its width with the insulation, m: a duct's label stands
         /// clear of its outline
         half: f64,
+        /// a duct: "in the floor" only, low as it was
+        air: bool,
     }
     let mut out = vec![];
     let mut runs: Vec<Run> = vec![];
@@ -1802,6 +1904,7 @@ pub fn pipe_labels(
             } else {
                 0.0
             },
+            air: p.kind().is_air(),
         });
     }
     for (mark, id, a, sizes, moved) in stacks {
@@ -1837,6 +1940,7 @@ pub fn pipe_labels(
             _ => false,
         })
     };
+    let floors = creabim_services::drainnorm::storey_floors(model);
     let mut used = vec![false; runs.len()];
     let mut placed: Vec<(String, DVec2)> = vec![];
     for i in 0..runs.len() {
@@ -1877,14 +1981,27 @@ pub fn pipe_labels(
             }
         }
         let mid = seed.a + u * (lo + hi) / 2.0;
-        let floor = members.iter().all(|(_, j)| runs[*j].z < 0.1);
+        // where they run by their real height against the floor's build-up
+        // and slab (George 2026-12-12: drawn on the ground floor at -0,6 m,
+        // they lie under the slab, not in the floor)
+        let beds: Vec<Option<Bed>> = members
+            .iter()
+            .map(|(c, j)| {
+                let r = &runs[*j];
+                if r.air {
+                    (r.z < 0.1).then_some(Bed::Floor)
+                } else {
+                    bed(model, &floors, r.level, mid + n * *c, r.z)
+                }
+            })
+            .collect();
         let wall = members
             .iter()
             .all(|(c, _)| in_wall(seed.level, mid + n * *c));
         if wall {
             lines.push(creabim_core::words::tr("in the wall"));
-        } else if floor {
-            lines.push(creabim_core::words::tr("in the floor"));
+        } else if let Some(Some(b)) = beds.first().filter(|f| beds.iter().all(|x| x == *f)) {
+            lines.push(creabim_core::words::tr(b.text()));
         }
         let text = lines.join("\n");
         if placed
@@ -3063,6 +3180,41 @@ mod tests {
         // every mark written is one of the legend's
         assert!(!all.is_empty());
         assert!(all.iter().all(|m| rows.iter().any(|r| r.spec.mark == *m)));
+    }
+
+    #[test]
+    fn a_pipe_is_labelled_where_it_really_runs() {
+        // George 2026-12-12: a drain drawn on the ground floor at -0,6 m
+        // lies in the ground under the slab, not "in the floor"
+        let m = creabim_core::sample::sample_house();
+        let floors = creabim_services::drainnorm::storey_floors(&m);
+        let (level, l) = m
+            .levels()
+            .find(|(_, l)| (l.elevation - floors[0]).abs() < 1e-6)
+            .unwrap();
+        let s = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Slab(s)
+                    if (m.level(s.level).unwrap().elevation + s.top_offset - l.elevation).abs()
+                        < 0.3 =>
+                {
+                    Some(s.clone())
+                }
+                _ => None,
+            })
+            .expect("a ground floor slab");
+        let p = s.boundary.iter().fold(DVec2::ZERO, |a, b| a + *b) / s.boundary.len() as f64;
+        let top = m.level(s.level).unwrap().elevation + s.top_offset - l.elevation;
+        let at = |z: f64| bed(&m, &floors, level.id, p, z);
+        assert_eq!(at(top - 0.01), Some(Bed::Floor));
+        assert_eq!(at(top - s.thickness - 0.25), Some(Bed::UnderSlab));
+        assert_eq!(at(top + 1.2), None);
+        // out of the building, under the ground floor's level
+        assert_eq!(
+            bed(&m, &floors, level.id, p + DVec2::splat(100.0), -0.6),
+            Some(Bed::Ground)
+        );
     }
 
     #[test]
