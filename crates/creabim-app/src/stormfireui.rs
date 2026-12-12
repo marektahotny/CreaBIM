@@ -2250,6 +2250,22 @@ fn norm_lines(
                 ui.visuals().warn_fg_color
             };
             ui.colored_label(color, what);
+            // a connecting pipe by its fixture first, then the piece by
+            // which it joins the stack or collector (George 2026-12-12: the
+            // line named only "K DN 100 (110)", the KG after the fixture's
+            // D50 drop, and he took it for the drop)
+            if let NormCheck::Branch {
+                fixture: Some(f),
+                ..
+            } = c
+            {
+                if let Some(e) = model.get(*f) {
+                    if ui.link(t(&e.name)).clicked() {
+                        *select = Some(*f);
+                    }
+                    ui.label(t("connecting pipe joining by"));
+                }
+            }
             let id = c.pipe();
             let name = model.get(id).map_or(String::new(), |e| e.name.clone());
             let name = if name.is_empty() { t("Pipe") } else { name };
