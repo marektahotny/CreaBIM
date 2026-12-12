@@ -12591,6 +12591,49 @@ crate::props::row(ui, "File names", |ui| {
                                 }
                             });
                         }
+                    } else if d.kind == creabim_core::DimensionKind::Edges {
+                        // which edges it writes, and from what (George
+                        // 2026-12-12): both by default
+                        use creabim_core::annotation::EdgeMark;
+                        let mark = EdgeMark::of(d.pattern.as_deref());
+                        let mut rows = mark.rows();
+                        // wrapping, so no choice is cut
+                        crate::props::flow(ui, |ui| {
+                            ui.label(crate::i18n::t("Writes"));
+                            ui.selectable_value(&mut rows, 0, crate::i18n::t("Both edges"));
+                            ui.selectable_value(&mut rows, 1, crate::i18n::t("Top edge"));
+                            ui.selectable_value(&mut rows, 2, crate::i18n::t("Bottom edge"));
+                        });
+                        let mut bpv = mark.bpv;
+                        crate::props::row(ui, "Height from", |ui| {
+                            ui.selectable_value(&mut bpv, false, "±0,000")
+                                .on_hover_text(crate::i18n::t(
+                                    "The height from the project's ±0,000",
+                                ));
+                            ui.selectable_value(&mut bpv, true, "Bpv").on_hover_text(
+                                crate::i18n::t("The height above sea level (Bpv): the project's ±0,000 in Bpv (Project information) plus the height"),
+                            );
+                        });
+                        let now = EdgeMark {
+                            bpv,
+                            ..mark.with_rows(rows)
+                        };
+                        if now != mark {
+                            d.pattern = now.pattern();
+                            label = "Edge level text";
+                        }
+                        // its leader and dot can be left out (George
+                        // 2026-12-13)
+                        let mut leader = !d.short;
+                        if crate::props::switch(ui, &mut leader, "Leader line")
+                            .on_hover_text(crate::i18n::t(
+                                "A leader with a dot from the element to the box; off, only the box",
+                            ))
+                            .changed()
+                        {
+                            d.short = !leader;
+                            label = "Edge level leader";
+                        }
                     } else {
                         let what = crate::annotate::offset_label(d.kind);
                         if num(ui, what, &mut d.offset, -100.0, 100.0) {
@@ -12673,7 +12716,9 @@ crate::props::row(ui, "File names", |ui| {
                     // its own number format over the style pack's (A5-2)
                     if !matches!(
                         d.kind,
-                        creabim_core::DimensionKind::Spot | creabim_core::DimensionKind::Slope
+                        creabim_core::DimensionKind::Spot
+                            | creabim_core::DimensionKind::Slope
+                            | creabim_core::DimensionKind::Edges
                     ) && crate::props::subsection(ui, "dim.format", "Number format", false)
                     {
                         let mut own = d.format.is_some();

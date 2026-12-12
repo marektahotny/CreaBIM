@@ -1055,6 +1055,18 @@ impl Dimension {
         }
     }
 
+    /// The top and bottom edge levels of what `a` is on, in a box at `b`
+    /// (see [`crate::annotation::EdgeMark`] for `pattern`). Its `short`
+    /// leaves out the leader and its dot: only the box.
+    pub fn edges(view: ElementId, a: HostPoint, b: HostPoint, pattern: Option<String>) -> Self {
+        Self {
+            kind: DimensionKind::Edges,
+            pattern,
+            back: true,
+            ..Self::linear(view, a, b, 0.0)
+        }
+    }
+
     /// The slope of the line from `a` to `b`, written `offset` to its left
     /// as `pattern` says (see [`crate::annotation::slope_text`]).
     pub fn slope(

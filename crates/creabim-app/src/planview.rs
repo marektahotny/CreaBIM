@@ -136,10 +136,14 @@ pub enum Tool {
     /// Trim/Extend to corner or to a reference, and Split, as in Revit
     /// (George 2026-12-06).
     Trim,
+    /// A top/bottom edge level: a dot on a footing, wall, slab, beam or
+    /// pipe in a plan, a leader to a box reading its top (H.H.) and
+    /// bottom (S.H.) edges (George 2026-12-12).
+    EdgeLevel,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 63] = [
+    pub const ALL: [Tool; 64] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -204,6 +208,7 @@ impl Tool {
         // last, so the tools before it keep their numbers
         Tool::Circle,
         Tool::Point,
+        Tool::EdgeLevel,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -241,6 +246,7 @@ impl Tool {
             Tool::Note => "Note",
             Tool::Text => "Text",
             Tool::SpotLevel => "Spot level",
+            Tool::EdgeLevel => "Top/bottom edge level",
             Tool::Sketch => "Sketch",
             Tool::Guide => "Guide",
             Tool::Grid => "Grid",
@@ -306,6 +312,7 @@ impl Tool {
             Tool::Radius => "Click an arc or circle, or three points on one. Then click where the dimension line goes.",
             Tool::Diameter => "Click an arc or circle, or three points on one. Then click where the dimension line goes.",
             Tool::ArcLength => "Click an arc, or its start, a point on it and its end. Then click where the dimension line goes.",
+            Tool::EdgeLevel => "Click a footing, wall, slab, beam, column or pipe in a plan, then where its box goes: it writes the heights of its top edge (H.H.) and bottom edge (S.H.) and follows every change. Both, only the top or only the bottom, from ±0,000 or Bpv: in the top bar and Properties.",
             Tool::SpotLevel => "Click a point on a floor, slab or roof in a section or elevation, or on a slab in a plan (elsewhere in a plan it marks the plan's level), then click where its text goes. Its text pattern is in Properties.",
             Tool::Text => "Click where the text starts, then type it in Properties. Its size and angle are there too; drag it to move it, R turns it. Works in plans, sections, elevations and on sheets.",
             Tool::Note => "Click what the note points at, then where its text goes (turn Leader off to just click). Type its text in Properties. Works on sheets too.",
@@ -4978,6 +4985,7 @@ fn plan_click(
         | Tool::PipeSizes
         | Tool::Text
         | Tool::SpotLevel
+        | Tool::EdgeLevel
         | Tool::Sketch
         | Tool::Callout
         | Tool::Detail

@@ -116,7 +116,7 @@ fn turn_item(item: &mut PlanItem, r: DVec2, a: f64) {
                     t(e);
                 }
             }
-            Shape::Spot { at, text_at, .. } => {
+            Shape::Spot { at, text_at, .. } | Shape::Edges { at, text_at, .. } => {
                 t(at);
                 t(text_at);
             }
