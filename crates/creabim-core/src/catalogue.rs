@@ -1737,7 +1737,14 @@ mod tests {
                 assert!(v > 0.0, "{} {}: volume {v}", c.name, p.name);
             }
             let (lo, hi) = c.object.bounds();
-            assert!(lo.z >= -1e-9 && hi.y <= 1e-9, "{}: {lo} {hi}", c.name);
+            // shafts by their axis (George 2026-12-12), the rest by
+            // their back edge
+            let back = if site::on_axis(&c.key) {
+                hi.y + lo.y
+            } else {
+                hi.y
+            };
+            assert!(lo.z >= -1e-9 && back <= 1e-9, "{}: {lo} {hi}", c.name);
             // sockets and switches stand a few millimetres off their wall
             let depth = if c.object.category.is_services() {
                 0.005

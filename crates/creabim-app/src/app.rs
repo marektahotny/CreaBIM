@@ -1072,6 +1072,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // sewer shafts placed by their axis now (George
+                // 2026-12-12): those placed before stay where they stood
+                let tx = creabim_core::catalogue::site::shafts_on_their_axis(self.doc.model());
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: {n} shaft types and shafts set by their axis in {path}"
+                        ));
+                    }
+                }
                 // the site objects' abbreviations (VŠ, RŠ) in the site
                 // plans of a file saved before they were (George 2026-12-03)
                 let tx = creabim_geom::siteobjects::tag_abbreviations(self.doc.model());
