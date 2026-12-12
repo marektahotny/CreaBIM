@@ -7,7 +7,7 @@
     "group": "1",
     "fb": 2.25,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 8/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 400 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-400-375": {
@@ -16,7 +16,7 @@
     "group": "1",
     "fb": 2.25,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 8/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 400 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-400-500": {
@@ -25,7 +25,7 @@
     "group": "1",
     "fb": 2.25,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 8/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 400 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-440-250": {
@@ -34,7 +34,7 @@
     "group": "1",
     "fb": 2.6,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 10/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 440 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-440-300": {
@@ -43,7 +43,7 @@
     "group": "1",
     "fb": 2.6,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 10/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 440 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-440-375": {
@@ -52,7 +52,7 @@
     "group": "1",
     "fb": 2.6,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 10/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 440 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p4-600-200": {
@@ -61,7 +61,7 @@
     "group": "1",
     "fb": 4.75,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 11/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 4,0 N/mm², priemerná 4,5 N/mm², objemová hmotnosť v suchom stave 600 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p4-600-250": {
@@ -70,7 +70,7 @@
     "group": "1",
     "fb": 4.75,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 11/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 4,0 N/mm², priemerná 4,5 N/mm², objemová hmotnosť v suchom stave 600 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p4-600-300": {
@@ -79,7 +79,7 @@
     "group": "1",
     "fb": 4.75,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 11/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 4,0 N/mm², priemerná 4,5 N/mm², objemová hmotnosť v suchom stave 600 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p4-600-375": {
@@ -88,7 +88,7 @@
     "group": "1",
     "fb": 4.75,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Vyhlásenie o parametroch PORFIX č. 11/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 4,0 N/mm², priemerná 4,5 N/mm², objemová hmotnosť v suchom stave 600 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p6-650-200": {
@@ -97,7 +97,7 @@
     "group": "1",
     "fb": 6.3,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p6-650-250": {
@@ -106,7 +106,7 @@
     "group": "1",
     "fb": 6.3,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p6-650-300": {
@@ -115,7 +115,7 @@
     "group": "1",
     "fb": 6.3,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p6-650-375": {
@@ -124,7 +124,7 @@
     "group": "1",
     "fb": 6.3,
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); ρ v suchom stave – 02 Produktová časť (PDF s. 15); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
+    "source": "Odborná príručka PORFIX (elektronická verzia): normalizovaná pevnosť fb – 04-1 Statika, tabuľka „Výpočet pevnosti nosnej steny z tvárnic PORFIX“ (PDF s. 32); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-50": {
@@ -132,7 +132,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-75": {
@@ -140,7 +140,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-100": {
@@ -148,7 +148,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-125": {
@@ -156,7 +156,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-150": {
@@ -164,7 +164,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "porfix-p2-500-200": {
@@ -172,7 +172,7 @@
     "kind": "Aac",
     "group": "1",
     "mortar": "ThinLayer",
-    "source": "Odborná príručka PORFIX (elektronická verzia): ρ v suchom stave – PDF s. 16; malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1 – plné pórobetónové tvárnice, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S; fb príručka pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje)"
+    "source": "Vyhlásenie o parametroch PORFIX č. 9/26ZK z 13. 2. 2026 (EN 771-4+A1:2015, kategória I, pevnosť v tlaku 2,0 N/mm², objemová hmotnosť v suchom stave 500 kg/m³, reakcia na oheň A1); Odborná príručka PORFIX (elektronická verzia): fb pre priečkovky neuvádza (tab. N.B.4.1 EI ho nepotrebuje); malta na tenké škáry 1–3 mm (lepidlo PORFIX) – PDF s. 31 a 38; skupina 1: plné pórobetónové tvárnice, vyhlásenie skupinu neuvádza, STN EN 1996-1-2/AC tab. N.B.4 uvádza pre pórobetón len skupinu 1 a 1S"
    }
   },
   "omietka-sadra": {
