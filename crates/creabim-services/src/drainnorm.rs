@@ -920,23 +920,21 @@ fn cleanout_checks(
         adj[a].push((b, l, dn, pipe));
         adj[b].push((a, l, dn, pipe));
     }
-    // from a point to the nearest cleanout (not itself): its distance,
-    // the narrowest DN on the way and the last pipe
-    let nearest = |s: usize| -> Option<(f64, f64, ElementId)> {
+    // from a point to every cleanout it reaches (not itself), each by
+    // the shortest way: its distance and the narrowest DN on the way
+    let reach = |s: usize| -> Vec<(f64, f64)> {
         let mut best = vec![f64::INFINITY; n];
         let mut dn = vec![f64::INFINITY; n];
-        let mut pipe: Vec<Option<ElementId>> = vec![None; n];
         best[s] = 0.0;
         let mut todo = vec![s];
         while let Some(u) = todo.pop() {
             if u != s && is_access.contains(&u) {
                 continue;
             }
-            for &(v, l, d, p) in &adj[u] {
+            for &(v, l, d, _) in &adj[u] {
                 if best[u] + l + 1e-9 < best[v] {
                     best[v] = best[u] + l;
                     dn[v] = dn[u].min(d);
-                    pipe[v] = Some(p);
                     todo.push(v);
                 }
             }
@@ -944,8 +942,8 @@ fn cleanout_checks(
         is_access
             .iter()
             .filter(|&&v| v != s && best[v].is_finite())
-            .min_by(|&&a, &&b| best[a].total_cmp(&best[b]))
-            .map(|&v| (best[v], dn[v], pipe[v].unwrap_or(ElementId::NIL)))
+            .map(|&v| (best[v], dn[v]))
+            .collect()
     };
     let free_ends: Vec<usize> = (0..n)
         .filter(|&i| adj[i].len() == 1 && !is_access.contains(&i))
@@ -954,25 +952,31 @@ fn cleanout_checks(
         if adj[s].is_empty() {
             continue;
         }
-        let Some((d, dn, _)) = nearest(s) else {
+        // it is cleaned from any cleanout within tab. 14 of the way there
+        // (George 2026-12-12: his K1 run in D125 + D160 reaches the R.Š.
+        // 17 m off, under the 18 m of DN 125, but the nearer foot of K2
+        // only through D110, 12 m), else told by the nearest
+        let ways: Vec<(f64, f64)> = reach(s)
+            .into_iter()
+            .filter_map(|(d, dn)| Some((d, norm.cleanout_spacing(dn)?)))
+            .collect();
+        if ways.iter().any(|&(d, limit)| d <= limit + 0.05) {
+            continue;
+        }
+        let Some(&(d, limit)) = ways.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else {
             continue;
         };
-        let Some(limit) = norm.cleanout_spacing(dn) else {
-            continue;
-        };
-        if d > limit + 0.05 {
-            // told on the pipe at the point
-            let pipe = adj[s][0].3;
-            if !out.iter().any(|c| {
-                matches!(c, NormCheck::CleanoutSpacing { pipe: p, length, .. }
-                    if *p == pipe && (length - d).abs() < 0.05)
-            }) {
-                out.push(NormCheck::CleanoutSpacing {
-                    pipe,
-                    length: d,
-                    limit,
-                });
-            }
+        // told on the pipe at the point
+        let pipe = adj[s][0].3;
+        if !out.iter().any(|c| {
+            matches!(c, NormCheck::CleanoutSpacing { pipe: p, length, .. }
+                if *p == pipe && (length - d).abs() < 0.05)
+        }) {
+            out.push(NormCheck::CleanoutSpacing {
+                pipe,
+                length: d,
+                limit,
+            });
         }
     }
     out
@@ -1061,5 +1065,47 @@ mod tests {
         assert_eq!(n.branch_min_for(2, 0), 50.0);
         assert_eq!(n.branch_min_for(3, 2), 60.0);
         assert_eq!(n.branch_min_for(7, 7), 100.0);
+    }
+
+    #[test]
+    fn a_collector_end_is_cleaned_from_any_cleanout_within_its_ways_limit() {
+        // made-up spacing: up to DN 100 10 m, DN 125-300 15 m
+        let norm = DrainNorm::from_tables(&tables());
+        let piece = |a: [f64; 3], b: [f64; 3], dn: f64| crate::sanitary::CollectorPiece {
+            pipe: ElementId::new(),
+            down: a,
+            up: b,
+            length: DVec3::from(a).distance(DVec3::from(b)),
+            dn,
+        };
+        // a free end 9 m up a DN 125 to a junction; 4 m on through a
+        // DN 100 to a manhole's connection, the other way a DN 125 to the
+        // outlet
+        let run = |west: f64| crate::sanitary::DrainResult {
+            collector_pieces: vec![
+                piece([0.0, 0.0, 0.0], [0.0, 9.0, 0.0], 125.0),
+                piece([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], 100.0),
+                piece([-west, 0.0, 0.0], [0.0, 0.0, 0.0], 125.0),
+            ],
+            outlet_at: Some([-west, 0.0, 0.0]),
+            ..Default::default()
+        };
+        let access = Access {
+            valves: vec![],
+            holes: vec![DVec2::new(4.0, 0.0)],
+        };
+        // 13 m to the manhole through DN 100 (over 10), 14 m to the
+        // outlet through DN 125 (under 15): cleaned from the outlet
+        assert!(cleanout_checks(&run(5.0), &norm, &access).is_empty());
+        // 16 m to the outlet too: the end told by the nearest (and the
+        // manhole 11 m from the outlet through the DN 100)
+        let c = cleanout_checks(&run(7.0), &norm, &access);
+        assert!(
+            c.iter().any(
+                |c| matches!(c, NormCheck::CleanoutSpacing { length, limit, .. }
+                if (length - 13.0).abs() < 1e-6 && *limit == 10.0)
+            ),
+            "{c:?}"
+        );
     }
 }
