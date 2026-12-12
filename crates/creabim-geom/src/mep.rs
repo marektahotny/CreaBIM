@@ -1941,6 +1941,18 @@ pub fn pipe_labels(
         })
     };
     let floors = creabim_services::drainnorm::storey_floors(model);
+    // a plan of the foundations, under the lowest storey: all there lies
+    // in the ground, no need to say so (George 2026-12-12: "nedávaj mi
+    // tu ten popis vôbec v základoch")
+    let foundations = view
+        .and_then(|v| match &model.get(v)?.kind {
+            ElementKind::View(v) => match &v.kind {
+                creabim_core::ViewKind::Plan { level, .. } => model.level(*level),
+                _ => None,
+            },
+            _ => None,
+        })
+        .is_some_and(|l| l.elevation < floors.first().copied().unwrap_or(0.0) - 0.05);
     let mut used = vec![false; runs.len()];
     let mut placed: Vec<(String, DVec2)> = vec![];
     for i in 0..runs.len() {
@@ -2000,6 +2012,7 @@ pub fn pipe_labels(
             .all(|(c, _)| in_wall(seed.level, mid + n * *c));
         if wall {
             lines.push(creabim_core::words::tr("in the wall"));
+        } else if foundations {
         } else if let Some(Some(b)) = beds.first().filter(|f| beds.iter().all(|x| x == *f)) {
             lines.push(creabim_core::words::tr(b.text()));
         }
@@ -3215,6 +3228,54 @@ mod tests {
             bed(&m, &floors, level.id, p + DVec2::splat(100.0), -0.6),
             Some(Bed::Ground)
         );
+        // the label says so in the storey's plan, but not in the
+        // foundations' (George 2026-12-12: "nedávaj mi tu ten popis vôbec
+        // v základoch")
+        let mut m = m.clone();
+        let mut d = pipe(level.id, None);
+        d.system = "K".into();
+        (d.outer_mm, d.inner_mm, d.nominal_mm) = (110.0, 103.6, 100.0);
+        let z = top - s.thickness - 0.25;
+        d.start = (p - DVec2::X).extend(z);
+        d.end = (p + DVec2::X).extend(z - 0.04);
+        let e = Element::new("Drain", ElementKind::Pipe(d));
+        let base = Element::new(
+            "Foundations",
+            ElementKind::Level(creabim_core::Level {
+                elevation: floors[0] - 1.3,
+                height: 0.9,
+            }),
+        );
+        let storey = Element::new(
+            "Plan",
+            ElementKind::View(creabim_core::View::plan(level.id)),
+        );
+        let under = Element::new("Plan", ElementKind::View(creabim_core::View::plan(base.id)));
+        // the storeys are the levels with rooms
+        let room = Element::new(
+            "Room",
+            ElementKind::Room(creabim_core::Room {
+                level: level.id,
+                at: p,
+                ..Default::default()
+            }),
+        );
+        creabim_core::Transaction::new("t")
+            .insert(e.clone())
+            .insert(room)
+            .insert(base)
+            .insert(storey.clone())
+            .insert(under.clone())
+            .apply(&mut m)
+            .unwrap();
+        let said = |view| {
+            pipe_labels(&m, &[&e], 0.05, Some(view)).iter().any(|l| {
+                matches!(l, PlanItem::Annotation { item, .. }
+                    if item.text.contains(&creabim_core::words::tr("in the ground under the slab")))
+            })
+        };
+        assert!(said(storey.id));
+        assert!(!said(under.id));
     }
 
     #[test]
