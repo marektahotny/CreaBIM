@@ -424,6 +424,46 @@ pub struct Chimney {
     /// With the block's ventilation shaft.
     #[serde(default, skip_serializing_if = "is_false")]
     pub shaft: bool,
+    /// The fuel burnt by what is connected (vyhl. 248/2023 príl. 9 bod 4:
+    /// the least height above the terrain depends on it).
+    #[serde(default, skip_serializing_if = "is_solid")]
+    pub fuel: Fuel,
+    /// The rated heat input (menovitý tepelný príkon, MTP) of what is
+    /// connected, kW; 0 when not given (příl. 9 bod 5.2: the outlet's
+    /// height above the roof depends on it).
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub input_kw: u32,
+}
+
+/// The fuel a chimney's appliances burn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Fuel {
+    /// Wood, pellets, coal.
+    #[default]
+    Solid,
+    /// Oil.
+    Liquid,
+    /// Natural gas, LPG.
+    Gas,
+}
+
+impl Fuel {
+    pub const ALL: [Fuel; 3] = [Fuel::Solid, Fuel::Liquid, Fuel::Gas];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Fuel::Solid => "Solid fuel",
+            Fuel::Liquid => "Liquid fuel",
+            Fuel::Gas => "Gaseous fuel",
+        }
+    }
+}
+
+fn is_solid(f: &Fuel) -> bool {
+    *f == Fuel::Solid
+}
+fn is_zero32(v: &u32) -> bool {
+    *v == 0
 }
 
 fn is_zero(v: &u16) -> bool {
@@ -440,6 +480,8 @@ impl Default for Chimney {
             flue: 200,
             flue2: 0,
             shaft: false,
+            fuel: Fuel::Solid,
+            input_kw: 0,
         }
     }
 }
@@ -610,6 +652,7 @@ mod tests {
             flue: 180,
             flue2: 0,
             shaft: true,
+            ..Default::default()
         };
         assert_eq!(c.size(), "360 × 500 mm");
         assert_eq!(
@@ -635,6 +678,7 @@ mod tests {
             flue: 140,
             flue2: 180,
             shaft: true,
+            ..Default::default()
         };
         assert_eq!(c.size(), "360 × 810 mm");
         assert_eq!(c.kind().kg_m, 168.4);
@@ -656,6 +700,7 @@ mod tests {
             flue: 250,
             flue2: 0,
             shaft: true,
+            ..Default::default()
         };
         assert_eq!(c.size(), "480 × 620 mm");
         let (_, h) = c.shape(DVec2::ZERO, DVec2::X);

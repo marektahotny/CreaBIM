@@ -48,6 +48,8 @@ mod autovalvesui;
 mod calcresultsui;
 #[path = "cesspitui.rs"]
 mod cesspitui;
+#[path = "chimneycheckui.rs"]
+pub(crate) mod chimneycheckui;
 #[path = "circuitsui.rs"]
 mod circuitsui;
 #[path = "circuitui.rs"]
@@ -519,6 +521,8 @@ pub struct CreaBimApp {
     auto_valves: Option<creabim_core::autovalves::FillOpts>,
     route_check: Option<routecheckui::RouteCheck>,
     rail_check: Option<railcheckui::RailCheck>,
+    /// The chimney height check window is open.
+    chimney_check: bool,
     fire_check: Option<firecheckui::FireCheck>,
     /// What the check and calculation windows found, kept until the model
     /// or their settings change instead of worked out every frame.
@@ -857,6 +861,7 @@ impl CreaBimApp {
             auto_valves: None,
             route_check: None,
             rail_check: None,
+            chimney_check: false,
             fire_check: None,
             memo: memo::Memo::default(),
             norm_tables: None,
@@ -15664,6 +15669,7 @@ impl eframe::App for CreaBimApp {
             auto_valves_window,
             route_check_window,
             rail_check_window,
+            chimney_check_window,
             fire_check_window,
             norm_tables_window,
             library_window,

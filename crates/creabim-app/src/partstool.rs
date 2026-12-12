@@ -980,6 +980,111 @@ fn chimney_fields(ui: &mut egui::Ui, p: &mut Part) -> bool {
     changed
 }
 
+/// What burns in a chimney's appliances and their rated heat input: the
+/// heights its outlet must reach depend on them (vyhl. 248/2023 príl. 9).
+fn chimney_use_fields(ui: &mut egui::Ui, p: &mut Part) -> Option<&'static str> {
+    use creabim_core::chimney::Fuel;
+    let c = p.chimney.as_mut()?;
+    let mut label = None;
+    crate::props::row(ui, "Fuel", |ui| {
+        egui::ComboBox::from_id_salt("chimney_fuel")
+            .icon(crate::props::combo_icon)
+            .selected_text(crate::i18n::t(c.fuel.label()))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for f in Fuel::ALL {
+                    if ui
+                        .selectable_label(c.fuel == f, crate::i18n::t(f.label()))
+                        .clicked()
+                        && c.fuel != f
+                    {
+                        c.fuel = f;
+                        label = Some("Chimney fuel");
+                    }
+                }
+            })
+            .response
+            .on_hover_text(crate::i18n::t(
+                "The fuel of the appliances connected: the outlet at least 4 m above the terrain for gas, 6 m for solid and liquid fuels (vyhl. 248/2023 príl. 9 bod 4)",
+            ));
+    });
+    let mut kw = c.input_kw as f64;
+    let changed = crate::props::row(ui, "Heat input, kW", |ui| {
+        crate::props::fill(ui, egui::DragValue::new(&mut kw).range(0.0..=100_000.0).speed(1.0).max_decimals(0))
+            .on_hover_text(crate::i18n::t(
+                "Menovitý tepelný príkon (MTP) of the appliances connected, kW; 0 when not known (judged as under 0,3 MW). Under 0,3 MW the outlet must be 0,6 m above where it leaves a roof steeper than 20°, from 0,3 MW higher (vyhl. 248/2023 príl. 9 bod 5.2)",
+            ))
+            .changed()
+    });
+    if changed {
+        c.input_kw = kw.round().clamp(0.0, 100_000.0) as u32;
+        label = Some("Chimney heat input");
+    }
+    label
+}
+
+thread_local! {
+    /// The last chimney judged in Properties: worked out again only when
+    /// the model, the tables or the chimney changed, not every frame.
+    static HEIGHT_MEMO: std::cell::RefCell<Option<(u64, usize, Part, std::rc::Rc<Option<creabim_core::chimneycheck::Finding>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// How high the chimney's outlet stands against what it must reach, under
+/// its fields; the whole list in Architecture › Check chimney heights.
+fn chimney_height_result(ui: &mut egui::Ui, model: &Model, p: &Part) {
+    use creabim_core::chimneycheck;
+    if p.chimney.is_none() || p.void {
+        return;
+    }
+    let rev = model.revision();
+    let tables = creabim_core::fireparams::app_tables().as_ptr() as usize;
+    let found = HEIGHT_MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some((r, t, q, f)) = m.as_ref() {
+            if *r == rev && *t == tables && q == p {
+                return f.clone();
+            }
+        }
+        let rules = chimneycheck::Rules::read(&creabim_core::room::project_tables(model));
+        let f = std::rc::Rc::new(chimneycheck::check_part(
+            model,
+            creabim_core::ElementId::NIL,
+            p,
+            &rules,
+        ));
+        *m = Some((rev, tables, p.clone(), f.clone()));
+        f
+    });
+    let Some(f) = found.as_ref() else {
+        return;
+    };
+    let t = crate::i18n::tr;
+    ui.label(egui::RichText::new(t("Outlet height")).strong());
+    for r in &f.reqs {
+        let text = format!(
+            "{}: {} {} m ≥ {} m",
+            crate::app::chimneycheckui::reference_text(model, r),
+            t("above it"),
+            crate::app::chimneycheckui::m2(r.have),
+            crate::app::chimneycheckui::m2(r.need)
+        );
+        if r.ok() {
+            ui.label(format!("{text}: {}", t("complies")));
+        } else {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("{text}: {}", t("does not comply")),
+            );
+        }
+        weak(ui, format!("vyhl. 248/2023 {}", r.rule.clause()));
+    }
+    let notes = crate::app::chimneycheckui::notes_text(f);
+    if !notes.is_empty() {
+        weak(ui, notes);
+    }
+}
+
 fn num(ui: &mut egui::Ui, text: &str, v: &mut f64, lo: f64, hi: f64) -> bool {
     crate::props::row(ui, text, |ui| {
         crate::props::fill(ui, crate::units::drag(v).range(lo..=hi)).changed()
@@ -1005,6 +1110,10 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
     if chimney_fields(ui, p) {
         label = "Chimney type";
     }
+    if let Some(l) = chimney_use_fields(ui, p) {
+        label = l;
+    }
+    chimney_height_result(ui, model, p);
     if crate::props::switch(ui, &mut p.void, "Void: cuts what it meets")
         .on_hover_text(crate::i18n::t("A void cuts every wall, slab, roof, site surface and solid part it meets, and is drawn only as a see-through outline in 3D"))
         .changed()

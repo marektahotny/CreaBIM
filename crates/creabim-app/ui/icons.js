@@ -343,6 +343,7 @@ window.ICONS = {
 "earthworks": "<path d=\"M1 6h5l3.5 11h5L18 6h5\" /><path d=\"M2 9.5l2.5-2.5M2 13.5 6 9.5M18.5 13.5l4-4M20.5 15.5l2-2\" /><path d=\"M7.5 3h9\" stroke-dasharray=\"2 1.5\" />",
 "route-check": "<rect x=\"5\" y=\"2\" width=\"5\" height=\"14\" /><path d=\"M1 6h14M1 11h14\" /><path d=\"M18 12.5 12.6 22h10.8z\" /><path d=\"M18 16v2.6M18 20.4h.01\" />",
 "railing-check": "<path d=\"M1.5 4h13M2.5 4v13M7.5 4v13M12.5 4v6M1.5 17h9M2.5 10h10\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
+"chimney-check": "<path d=\"M3 21V6h7v15M2 6h9M5 3.5h3\" /><path d=\"M1 12h11\" stroke-dasharray=\"1.5 1.2\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "circuit-check": "<rect x=\"3\" y=\"1.5\" width=\"9\" height=\"15\" rx=\"1.5\" /><path d=\"M7.5 4.5v5\" /><circle cx=\"7.5\" cy=\"12.5\" r=\"1\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "model-check": "<path d=\"M2 15V6l6-4 6 4v9z\" /><path d=\"M6 15V10h4v5\" /><circle cx=\"18\" cy=\"18\" r=\"5\" /><path d=\"m15.7 18 1.6 1.6 3-3.2\" />",
 "pipe-cold": "<path d=\"M2 8h20M2 14h20\" /><path d=\"M12 17.5v5M9.8 18.8l4.4 2.4M14.2 18.8l-4.4 2.4\" />",

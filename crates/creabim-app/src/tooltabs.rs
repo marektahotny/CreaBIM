@@ -139,6 +139,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             T(Tool::Sweep),
             T(Tool::Void),
             T(Tool::Chimney),
+            act(
+                "chimney:check",
+                "Check chimney heights",
+                "chimney-check",
+                "Every chimney's outlet against vyhl. 248/2023 príl. 9: at least 4 m (gas) or 6 m (solid, liquid fuel) above the terrain, 0,6 m above where it leaves a roof steeper than 20°, over a flat roof 1,0 m above the roof or its parapet and above a nearby superstructure",
+            ),
             T(Tool::Sketch),
             Sep,
             T(Tool::Room),

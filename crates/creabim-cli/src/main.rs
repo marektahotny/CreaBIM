@@ -67,6 +67,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        the steel frame as a space frame: forces,
                                        deflections, the feet's forces for the anchors
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
+  creabim chimney-check <model>             every chimney's outlet height (vyhl. 248/2023 príl. 9)
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
                                        E fire safety); with all, <out> is a
@@ -690,6 +691,53 @@ fn main() -> ExitCode {
             }
             for (class, n) in counts {
                 println!("{class:28} {n}");
+            }
+        }),
+        ["chimney-check", input] => load(input).and_then(|m| {
+            use creabim_core::chimneycheck::{self, Reference, Rules};
+            let tables = creabim_core::room::project_tables(&m);
+            let found = chimneycheck::check(&m, &Rules::read(&tables));
+            if found.is_empty() {
+                println!("no chimney");
+            }
+            let mut bad = 0;
+            for f in &found {
+                let name = m.get(f.id).map_or("?", |e| e.name.as_str());
+                println!(
+                    "{name}: outlet {:.3}, {:?}, {} kW, roof {:?}, terrain {:?}",
+                    f.outlet, f.fuel, f.input_kw, f.roof, f.terrain
+                );
+                for r in &f.reqs {
+                    let what = match r.reference {
+                        Reference::Terrain => "terrain".to_string(),
+                        Reference::Penetration => "roof penetration".to_string(),
+                        Reference::Ridge => "ridge".to_string(),
+                        Reference::FlatRoof => "flat roof".to_string(),
+                        Reference::Parapet(_) => "parapet".to_string(),
+                        Reference::Near { distance, a, .. } => {
+                            format!("superstructure at {distance:.2} m, A {a:.2} m")
+                        }
+                    };
+                    if !r.ok() {
+                        bad += 1;
+                    }
+                    println!(
+                        "  {what} {:.3}: need {:.2} m, have {:.2} m {} [{}]",
+                        r.at,
+                        r.need,
+                        r.have,
+                        if r.ok() { "OK" } else { "TOO LOW" },
+                        r.rule.source()
+                    );
+                }
+                for n in &f.notes {
+                    println!("  note: {n:?}");
+                }
+            }
+            if bad == 0 {
+                Ok(())
+            } else {
+                Err(format!("{bad} chimney heights too low"))
             }
         }),
         ["check", input] => load(input).and_then(|m| {
