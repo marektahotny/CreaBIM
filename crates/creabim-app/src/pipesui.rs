@@ -1350,10 +1350,18 @@ pub fn pipe_node_picking(
         };
         // the underfloor heating's own pipes are laid by its design:
         // nothing joins onto them
-        if q.level != level || system.is_some_and(|s| s != q.system) || creabim_core::mep::is_ufh(e)
-        {
+        if system.is_some_and(|s| s != q.system) || creabim_core::mep::is_ufh(e) {
             continue;
         }
+        // another level's too where it runs in this storey, in this
+        // level's heights
+        let Some(up) = lift_into(model, q, level) else {
+            continue;
+        };
+        let mut q = q.clone();
+        q.start.z += up;
+        q.end.z += up;
+        let q = &q;
         let node = |at: DVec3| PipeNode {
             at,
             system: q.system.clone(),
@@ -1509,7 +1517,11 @@ fn drain_goes_up(model: &creabim_core::Model, level: ElementId, at: DVec3, syste
 /// run begun there tees into it?
 fn split_point(model: &creabim_core::Model, level: ElementId, at: DVec3, system: &str) -> bool {
     model.iter().any(|e| match &e.kind {
-        ElementKind::Pipe(q) if q.level == level && q.system == system => {
+        ElementKind::Pipe(q) if q.system == system => {
+            let Some(up) = lift_into(model, q, level) else {
+                return false;
+            };
+            let at = at - DVec3::Z * up;
             let run = q.end - q.start;
             let len2 = run.length_squared();
             if len2 < 1e-9 {
@@ -1542,6 +1554,23 @@ pub struct Stack {
     pub lo: f64,
     pub hi: f64,
     pub pieces: Vec<Pipe>,
+}
+
+/// How much higher a pipe of another level stands in `level`'s heights,
+/// where it runs in `level`'s storey (between its floor and its top): 0
+/// for `level`'s own; None for one elsewhere (George 2026-12-12: from K3's
+/// foot drawn on the foundations the run would not join the KG drawn on
+/// the ground floor at −0,60, inside the foundations' storey).
+fn lift_into(model: &creabim_core::Model, q: &Pipe, level: ElementId) -> Option<f64> {
+    if q.level == level {
+        return Some(0.0);
+    }
+    let (floor, top) = model
+        .level(level)
+        .map(|l| (l.elevation, l.elevation + l.height))?;
+    let up = level_lift(model, q.level, level);
+    let (lo, hi) = (q.start.z.min(q.end.z) + up, q.start.z.max(q.end.z) + up);
+    (hi + floor >= floor - 1e-6 && lo + floor <= top + 1e-6).then_some(up)
 }
 
 /// How much higher level `of`'s heights stand than level `on`'s, m.
@@ -1690,10 +1719,11 @@ pub fn split_at(
         if creabim_core::mep::is_ufh(e) {
             continue;
         }
-        // another level's pipe only where it is upright (a stack drawn
-        // on the storey above, reaching down): in its own heights
+        // another level's pipe where it is upright (a stack drawn on the
+        // storey above, reaching down) or runs in this storey: in its own
+        // heights
         let upright = q.start.truncate().distance(q.end.truncate()) < 1e-6;
-        if q.level != level && !upright {
+        if !upright && lift_into(model, q, level).is_none() {
             continue;
         }
         let at = at - DVec3::Z * level_lift(model, q.level, level);
@@ -2915,6 +2945,58 @@ mod tool_tests {
         assert!((z(uid).0 - 0.066).abs() < 1e-9, "{:?}", z(uid));
         // joined now: nothing more to do
         assert!(join_dropped_end(doc.model(), bid, false).is_none());
+    }
+
+    /// George 2026-12-12: from K3's foot on the foundations the run would
+    /// not join the KG drawn on the ground floor at −0,60 (inside the
+    /// foundations' storey): another level's lying pipe in this storey is
+    /// picked and teed into like this level's own.
+    #[test]
+    fn a_run_joins_a_lying_pipe_of_the_level_over_it_in_its_storey() {
+        use creabim_core::Document;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let mut levels: Vec<(ElementId, f64)> = doc
+            .model()
+            .levels()
+            .map(|(e, l)| (e.id, l.elevation))
+            .collect();
+        levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let (ground, first) = (levels[0].0, levels[1].0);
+        let lift = levels[1].1 - levels[0].1;
+        let mut d = PipeDraft::default();
+        action(&mut d, "pipe", "K");
+        let mut kg = d.pipe(first, DVec2::new(8.3, 0.76), DVec2::new(8.3, 5.96));
+        kg.start.z = -0.601;
+        kg.end.z = -0.705;
+        let e = Element::new("K", ElementKind::Pipe(kg));
+        let id = e.id;
+        doc.commit(Transaction::new("t").insert(e)).unwrap();
+        let at = DVec2::new(8.3, 4.767);
+        let n = pipe_node_picking(
+            doc.model(),
+            ground,
+            at,
+            lift - 0.636,
+            Some("K"),
+            RiserPick::Auto,
+        )
+        .expect("the ground floor's KG picked from the foundations");
+        let want = lift - 0.601 - 0.104 * (4.767 - 0.76) / 5.2;
+        assert!(n.at.truncate().distance(at) < 1e-9);
+        assert!((n.at.z - want).abs() < 1e-6, "{} vs {want}", n.at.z);
+        let tx = split_at(doc.model(), Transaction::new("split"), ground, n.at, "K");
+        doc.commit(tx).unwrap();
+        let halves: Vec<&Pipe> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.system == "K" => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(halves.len(), 2, "teed into");
+        assert!(halves.iter().all(|p| p.level == first));
+        assert!(doc.model().get(id).is_some());
     }
 
     #[test]
