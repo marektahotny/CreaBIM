@@ -306,6 +306,125 @@ pub fn split(model: &Model, e: &Element, p: DVec2) -> Result<Transaction, String
     }
 }
 
+/// A sewer manhole's (R.Š., Wavin Tegra) two drain connections, in the
+/// model (m), when `e` is one.
+pub fn manhole_ends(model: &Model, e: &Element) -> Option<[glam::DVec3; 2]> {
+    let key = creabim_core::objects::type_of(model, e)?
+        .catalogue
+        .as_deref()?;
+    if creabim_core::catalogue::site::abbreviation(key) != Some("R.Š.") {
+        return None;
+    }
+    let ElementKind::Object(o) = &e.kind else {
+        return None;
+    };
+    let floor = glam::DVec3::Z * model.level(o.level).map_or(0.0, |l| l.elevation);
+    let at: Vec<glam::DVec3> = creabim_core::fixture::connectors(model, e)
+        .into_iter()
+        .filter(|c| c.kind == creabim_core::fixture::ConnKind::K)
+        .map(|c| c.at + floor)
+        .collect();
+    match at.as_slice() {
+        [a, b, ..] => Some([*a, *b]),
+        _ => None,
+    }
+}
+
+/// How near a manhole's connection a pipe's axis passes in plan to be
+/// the one through it, m (as the drain's network joins them).
+const THROUGH: f64 = 0.1;
+
+/// The drain pipe that runs on through manhole `shaft` (its axis by both
+/// its connections in plan, neither at its ends), and where along it
+/// each connection lies, in order.
+fn pipe_through(model: &Model, shaft: &Element) -> Option<(Element, f64, f64)> {
+    let ends = manhole_ends(model, shaft)?;
+    let mut best: Option<(f64, Element, f64, f64)> = None;
+    for e in model.iter() {
+        let ElementKind::Pipe(q) = &e.kind else {
+            continue;
+        };
+        if q.kind() != creabim_core::mep::SystemKind::Sanitary {
+            continue;
+        }
+        let (a, b) = (q.start.truncate(), q.end.truncate());
+        let len = a.distance(b);
+        if len < 1e-6 {
+            continue;
+        }
+        let d = seg_dist(ends[0].truncate(), a, b) + seg_dist(ends[1].truncate(), a, b);
+        let (t0, t1) = (
+            along(a, b, ends[0].truncate()),
+            along(a, b, ends[1].truncate()),
+        );
+        let inside = |t: f64| t * len > 0.01 && (1.0 - t) * len > 0.01;
+        if d > 2.0 * THROUGH || !inside(t0) || !inside(t1) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|x| d < x.0) {
+            best = Some((d, e.clone(), t0.min(t1), t0.max(t1)));
+        }
+    }
+    best.map(|(_, e, a, b)| (e, a, b))
+}
+
+/// The drain pipe running on through sewer manhole `shaft` cut there
+/// (George 2026-12-12 "ako rozdeliť potrubie cez šachtu"): its part up
+/// to the connection it comes in by and its part on from the one it
+/// leaves by, keeping its line and fall; the piece inside the chamber
+/// goes, and so do valves on it.
+pub fn through_shaft(model: &Model, shaft: &Element) -> Result<Transaction, String> {
+    if manhole_ends(model, shaft).is_none() {
+        return Err("That is no sewer manhole.".into());
+    }
+    let (e, ta, tb) = pipe_through(model, shaft)
+        .ok_or("No drain pipe runs on through the manhole: draw it across the manhole first (one already joined to its connections stays as it is).")?;
+    let ElementKind::Pipe(q) = &e.kind else {
+        return Err("That can't be split here.".into());
+    };
+    let at = |t: f64| q.start + (q.end - q.start) * t;
+    let (first, mut second, valves) = halves(model, &e, ta, at(ta));
+    if let ElementKind::Pipe(x) = &mut second.kind {
+        x.start = at(tb);
+    }
+    let second_id = second.id;
+    let mut tx = Transaction::new("Pipe through manhole")
+        .replace(e.clone(), first)
+        .insert(second);
+    // the second half began at ta: its valves past the chamber stay on it
+    let s = (tb - ta) / (1.0 - ta);
+    for (o, mut n) in valves {
+        let ElementKind::Valve(v) = &mut n.kind else {
+            continue;
+        };
+        if v.pipe != second_id {
+            tx = tx.replace(o, n);
+        } else if v.t >= s {
+            v.t = (v.t - s) / (1.0 - s);
+            tx = tx.replace(o, n);
+        } else {
+            tx = tx.remove_cascade(model, o.id);
+        }
+    }
+    Ok(tx)
+}
+
+/// The sewer manhole a click at `p` on drain pipe `e` falls in: one the
+/// pipe runs through, `p` between its two connections.
+fn manhole_at(model: &Model, e: &Element, p: DVec2) -> Option<Element> {
+    model.iter().find_map(|m| {
+        let ends = manhole_ends(model, m)?;
+        let (x, _, _) = pipe_through(model, m)?;
+        if x.id != e.id {
+            return None;
+        }
+        let (a, b) = (ends[0].truncate(), ends[1].truncate());
+        let t = along(a, b, p);
+        (seg_dist(p, a, b) <= a.distance(b).max(0.5) && (-0.25..=1.25).contains(&t))
+            .then(|| m.clone())
+    })
+}
+
 /// The pipes joined end to end with pipe `id` (the run, its branches
 /// and risers, across storeys), of its own system: Revit's Tab on a
 /// pipe run (George 2026-12-06).
@@ -364,6 +483,18 @@ pub fn click(
     let under = element_at(model, items, p, tol);
     match state.mode {
         TrimMode::Split => match under {
+            // a drain pipe clicked in a sewer manhole it runs through:
+            // cut by the manhole's two connections
+            Some(e) if manhole_at(model, &e, p).is_some() => {
+                let m = manhole_at(model, &e, p).expect("just found");
+                match through_shaft(model, &m) {
+                    Ok(tx) => (
+                        Some(tx),
+                        tr("The pipe now runs into the manhole and on out of it."),
+                    ),
+                    Err(m) => (None, tr(&m)),
+                }
+            }
             Some(e) => match split(model, &e, p) {
                 Ok(tx) => (
                     Some(tx),
@@ -554,6 +685,72 @@ mod tests {
             })
             .count();
         assert_eq!(risers, 1);
+    }
+
+    #[test]
+    fn a_drain_drawn_across_a_manhole_is_cut_by_its_connections() {
+        // George 2026-12-12: "ako rozdeliť potrubie cez šachtu"
+        for by_click in [false, true] {
+            let (mut doc, level) = setup();
+            let o = creabim_core::catalogue::starter("starter/site-tegra-600").unwrap();
+            let (tx, shaft) =
+                creabim_core::objects::place(doc.model(), &o, level, DVec2::new(5.0, 5.0), 0.0);
+            doc.commit(tx).unwrap();
+            let e = doc.model().get(shaft).unwrap().clone();
+            let [c0, c1] = manhole_ends(doc.model(), &e).expect("a manhole");
+            let (a, b) = (c0.truncate(), c1.truncate());
+            let d = (b - a).normalize();
+            let (from, to) = (a - d * 3.0, b + d * 3.0);
+            let len = from.distance(to);
+            let mut p = PipeDraft::for_system(creabim_core::mep::system("K").unwrap())
+                .pipe(level, from, to);
+            p.start = from.extend(-0.6);
+            p.end = to.extend(-0.6 - 0.02 * len);
+            let pe = Element::new("p", ElementKind::Pipe(p));
+            doc.commit(Transaction::new("p").insert(pe.clone()))
+                .unwrap();
+            let n = doc.model().iter().count();
+            let tx = if by_click {
+                state_split(doc.model(), (a + b) / 2.0)
+            } else {
+                through_shaft(doc.model(), &e).unwrap()
+            };
+            doc.commit(tx).unwrap();
+            assert_eq!(doc.model().iter().count(), n + 1);
+            let first = get(&doc, pe.id);
+            assert!(first.end.truncate().distance(a) < 1e-9, "{first:?}");
+            let second = doc
+                .model()
+                .iter()
+                .find_map(|x| match &x.kind {
+                    ElementKind::Pipe(q) if x.id != pe.id && q.system == "K" => Some(q.clone()),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(second.start.truncate().distance(b) < 1e-9, "{second:?}");
+            assert!(second.end.truncate().distance(to) < 1e-9);
+            // the fall kept: 2 % on both parts, on one line
+            let fall = |q: &creabim_core::mep::Pipe| {
+                (q.start.z - q.end.z) / q.start.truncate().distance(q.end.truncate())
+            };
+            assert!((fall(&first) - 0.02).abs() < 1e-9 && (fall(&second) - 0.02).abs() < 1e-9);
+            assert!((first.end.z - (-0.6 - 0.06)).abs() < 1e-9, "{first:?}");
+            // once through, nothing more to cut
+            let e = doc.model().get(shaft).unwrap().clone();
+            assert!(through_shaft(doc.model(), &e).is_err());
+        }
+    }
+
+    /// What a Split click at `p` on the pipe there does.
+    fn state_split(model: &Model, p: DVec2) -> Transaction {
+        let e = model
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Pipe(_)))
+            .find(|e| axis(e).is_some_and(|(a, b)| seg_dist(p, a, b) < 0.05))
+            .unwrap()
+            .clone();
+        let m = manhole_at(model, &e, p).expect("in the manhole");
+        through_shaft(model, &m).unwrap()
     }
 
     #[test]
