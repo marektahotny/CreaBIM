@@ -47,7 +47,7 @@ Obrys a prieduch majú rozmery výrobcu podľa dátových listov Schiedel Sloven
 
 Listy výrobcu udávajú vonkajší rozmer tvárnice a jej šachtu, nie polohu prieduchov a šachty v nej: každý prieduch je v strede štvorcovej bunky šírky tvárnice na jej konci, šachta v strede zvyšku.
 
-### Výška ústia
+### Výška ústia {#outlet-height}
 
 Vlastnosti sa pýtajú aj na **Palivo** a **Príkon, kW** (menovitý tepelný príkon) pripojených spotrebičov a pod nimi ukazujú, ako vysoko je ústie (vrch komína) oproti tomu, kam musí siahať. **Architektúra › Kontrola výšky komínov** rovnako vypíše všetky komíny.
 
