@@ -3007,6 +3007,37 @@ fn show_pane(
             } else {
                 (b, a)
             };
+            // no building drawn yet: the place's side alone turns the
+            // ground square to the floor plans, the site plans staying as
+            // they look (George 2026-12-11)
+            let no_building = !doc
+                .model()
+                .iter()
+                .any(|e| matches!(e.kind, ElementKind::Wall(_)));
+            if state.place_pick == Some(None) && no_building {
+                state.place_pick = None;
+                let r = creabim_core::mapgroup::square_to_plans(side.0, side.1);
+                if r.degrees.abs() < 1e-9 {
+                    state.status = Some(crate::i18n::tr(
+                        "This side lies square to the floor plans already: draw the building along it.",
+                    ));
+                    return None;
+                }
+                let tx = creabim_core::mapgroup::turn_ground_keep_site_plans(doc.model(), &r);
+                if tx.ops.is_empty() {
+                    state.status = Some(crate::i18n::tr(
+                        "There is no map to move: download or import the site's map first.",
+                    ));
+                    return None;
+                }
+                if let Err(e) = doc.commit(tx) {
+                    return Some(e.to_string());
+                }
+                state.status = Some(crate::i18n::tr(
+                    "The site turned square to the floor plans: this side lies level or upright in them, the site plan looks as before. Draw the building along it. Ctrl+Z to undo.",
+                ));
+                return None;
+            }
             match state.place_pick {
                 Some(None) => {
                     state.place_pick = Some(Some(side));
@@ -10045,7 +10076,14 @@ fn drag_annotation(
                     ElementKind::Column(c) => c.mark_at.unwrap_or(DVec2::ZERO),
                     // a lintel's position mark moves, the lintel stays
                     // (George 2026-11-24)
-                    ElementKind::Beam(b) => b.lintel.as_ref()?.mark_at.unwrap_or(DVec2::ZERO),
+                    // an RC beam's (prievlak's) its own
+                    ElementKind::Beam(b) => match &b.lintel {
+                        Some(l) => l.mark_at.unwrap_or(DVec2::ZERO),
+                        None if creabim_core::structural::is_rc_beam(doc.model(), doc.model().get(id)?) => {
+                            b.mark_at.unwrap_or(DVec2::ZERO)
+                        }
+                        None => return None,
+                    },
                     // a stack's mark: the circle moves, its riser stays;
                     // a run's size label moves, the pipe stays
                     ElementKind::Pipe(p) => drawing
@@ -10160,8 +10198,9 @@ fn drag_annotation(
         }),
         Some(ElementKind::Beam(_)) => doc.edit_merged(id, "Move mark", |e| {
             if let ElementKind::Beam(x) = &mut e.kind {
-                if let Some(l) = &mut x.lintel {
-                    l.mark_at = Some(start + p - grab);
+                match &mut x.lintel {
+                    Some(l) => l.mark_at = Some(start + p - grab),
+                    None => x.mark_at = Some(start + p - grab),
                 }
             }
         }),

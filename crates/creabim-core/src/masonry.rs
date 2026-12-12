@@ -1707,6 +1707,17 @@ pub fn label(model: &Model, ids: &[ElementId]) -> String {
         let Some(ElementKind::Beam(b)) = model.get(*id).map(|e| &e.kind) else {
             continue;
         };
+        if model
+            .get(*id)
+            .is_some_and(|e| crate::structural::is_rc_beam(model, e))
+        {
+            cast.push(format!(
+                "ŽB prievlak {:.0}×{:.0}",
+                b.width * 1000.0,
+                b.depth * 1000.0
+            ));
+            continue;
+        }
         if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()) {
             cast.push(format!(
                 "ŽB {:.0}×{:.0}",

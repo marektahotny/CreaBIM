@@ -309,15 +309,70 @@ fn model_point_of(model: &Model, s: DVec2) -> Option<DVec2> {
 /// site's symbols, a sketch made there): it lies on the map, so it moves
 /// with it.
 pub fn ground_sketches(model: &Model) -> Vec<ElementId> {
+    // drafting and notes put in a site plan lie on the map too: the place
+    // for the building drawn there as lines (George 2026-12-11, his
+    // rectangle stayed behind while the map turned)
+    let site_plan = |v: ElementId| {
+        matches!(model.get(v).map(|e| &e.kind),
+            Some(ElementKind::View(w)) if w.graphics.range.is_site()
+                && matches!(w.kind, crate::ViewKind::Plan { .. }))
+    };
     model
         .iter()
         .filter_map(|e| match &e.kind {
             ElementKind::Sketch(s) if s.net.is_some() || s.mark.is_some() || s.view.is_some() => {
                 Some(e.id)
             }
+            ElementKind::Detail(d) if site_plan(d.view) => Some(e.id),
+            ElementKind::Note(n) if site_plan(n.view) => Some(e.id),
             _ => None,
         })
         .collect()
+}
+
+/// The turn that lays the side `a`→`b` level or upright (whichever is
+/// nearer) in the floor plans, about its corner `a`: the ground turned
+/// square to the building still to be drawn.
+pub fn square_to_plans(a: DVec2, b: DVec2) -> Rigid {
+    let th = (b - a).to_angle().to_degrees();
+    let by = (th / 90.0).round() * 90.0 - th;
+    Rigid {
+        about: a,
+        degrees: (by * 1e9).round() / 1e9,
+        by: DVec2::ZERO,
+    }
+}
+
+/// The site laid square to the floor plans before the building is drawn
+/// (George 2026-12-11: he turned the site plan to the place he drew for
+/// the house, and the 1st floor plan showed the map as it came down):
+/// the ground turned by `r` in the model as [`move_ground`] turns it,
+/// and every site plan turned back by as much, so it stays on screen and
+/// paper as it was while the floor plans now show the ground as it lies
+/// in it. Empty without a map.
+pub fn turn_ground_keep_site_plans(model: &Model, r: &Rigid) -> Transaction {
+    let mut out = move_ground(model, r);
+    if out.ops.is_empty() {
+        return out;
+    }
+    for e in model.iter() {
+        let ElementKind::View(v) = &e.kind else {
+            continue;
+        };
+        if !v.graphics.range.is_site() || !matches!(v.kind, crate::ViewKind::Plan { .. }) {
+            continue;
+        }
+        let t = (v.turn - r.degrees + 180.0).rem_euclid(360.0) - 180.0;
+        let t = (t * 1e9).round() / 1e9;
+        let mut now = e.clone();
+        if let ElementKind::View(w) = &mut now.kind {
+            w.turn = if t.abs() < 1e-9 { 0.0 } else { t };
+        }
+        if now != *e {
+            out = out.replace(e.clone(), now);
+        }
+    }
+    out
 }
 
 /// The ground (the map, the terrain, what was drawn on it in a site
@@ -773,6 +828,80 @@ mod tests {
         )
         .unwrap();
         (doc, m, oid)
+    }
+
+    #[test]
+    fn with_no_building_the_place_side_turns_the_ground_square_to_the_floor_plans() {
+        // George's Sklenár Suchá (2026-12-11): the place for the house
+        // drawn in the site plan as lines, askew; the site plan turned on
+        // paper to it; the 1st floor plan showed the map as it came down
+        let (mut doc, map, _) = mapped();
+        let level = Element::new(
+            "1. NP",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let mut site = crate::View::plan(level.id);
+        site.graphics.range.from_above = true;
+        site.graphics.range.footprint = true;
+        site.turn = -37.29;
+        let site = Element::new("Situácia", ElementKind::View(site));
+        let floor = Element::new("1. NP", ElementKind::View(crate::View::plan(level.id)));
+        let u = DVec2::from_angle(37.29_f64.to_radians());
+        let a = DVec2::new(30.3, 24.9);
+        let place = Element::new(
+            "place",
+            ElementKind::Detail(crate::DetailItem::new(
+                site.id,
+                crate::DetailKind::Line(Default::default()),
+                vec![
+                    a,
+                    a + u * 17.97,
+                    a + u * 17.97 + u.perp() * 10.0,
+                    a + u.perp() * 10.0,
+                ],
+            )),
+        );
+        let (sid, fid, pid) = (site.id, floor.id, place.id);
+        doc.commit(
+            Transaction::new("put in")
+                .insert(level)
+                .insert(site)
+                .insert(floor)
+                .insert(place),
+        )
+        .unwrap();
+        let r = square_to_plans(a, a + u);
+        assert!((r.degrees + 37.29).abs() < 1e-9);
+        let o0 = sjtsk_of(doc.model(), a).unwrap();
+        doc.commit(turn_ground_keep_site_plans(doc.model(), &r))
+            .unwrap();
+        // the place's side now level in the model, so in the floor plans
+        let ElementKind::Detail(d) = &doc.model().get(pid).unwrap().kind else {
+            panic!()
+        };
+        assert!((d.points[0] - a).length() < 1e-9);
+        assert!((d.points[1].y - a.y).abs() < 1e-9, "{:?}", d.points);
+        // the map turned with it, true north too
+        match &doc.model().get(map).unwrap().kind {
+            ElementKind::Reference(m) => assert!((m.rotation - (360.0 - 37.29)).abs() < 1e-9),
+            _ => panic!(),
+        }
+        let info = doc.model().project_info().unwrap().1.clone();
+        assert!((info.true_north + 37.29).abs() < 1e-9);
+        // the site plan looks as before: its turn taken back; the floor
+        // plan left square to the building
+        let turn = |id| match &doc.model().get(id).unwrap().kind {
+            ElementKind::View(v) => v.turn,
+            _ => panic!(),
+        };
+        assert_eq!(turn(sid), 0.0);
+        assert_eq!(turn(fid), 0.0);
+        // the place's corner reads the same S-JTSK coordinates
+        let o = sjtsk_of(doc.model(), a).unwrap();
+        assert!((o - o0).length() < 1e-6, "{o} {o0}");
     }
 
     #[test]

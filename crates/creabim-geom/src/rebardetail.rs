@@ -82,7 +82,19 @@ pub fn marks(model: &Model) -> Arc<Marks> {
         let tables = crate::statics::tables(model);
         let td = statics::take_down(model, &s, &tables);
         let checks = rclintel::check_all(model, &td, &tables, &s);
-        rcbars::element_bars(model, &checks, &tables, &s)
+        let mut all = rcbars::element_bars(model, &checks, &tables, &s)?;
+        // the RC beams between supports (prievlaky) as the frame designs
+        // them (George 2026-12-11)
+        if let Some(n) = &checks.norm {
+            let cols = creabim_services::rccolumn::check_columns(model, &td, &tables, &s);
+            all.extend(rcbars::frame_beam_bars(model, &tables, &cols.beams));
+            // and its columns (George 2026-12-11: "výstuž stĺpov … chýba
+            // vo výkrese výstuže"); without their table rows none
+            if let Ok(c) = rcbars::column_bars(model, n, &tables, &cols.columns) {
+                all.extend(c);
+            }
+        }
+        Ok(all)
     })
 }
 
@@ -105,6 +117,10 @@ pub struct Detail {
     /// "P3", "V1".
     pub mark: String,
     pub ring: bool,
+    /// An RC beam between supports (prievlak), not a lintel.
+    pub beam: bool,
+    /// An RC column's: its foot, the footing under it, its bars' layout.
+    pub column: Option<ColumnPart>,
     /// One piece's bars (a ring beam position's: all its beams', each
     /// mark once with its pieces or metres summed).
     pub bars: Vec<Bar>,
@@ -120,6 +136,20 @@ pub struct Detail {
     pub bearing: f64,
     /// The concrete's top above ±0,000, m.
     pub top: f64,
+}
+
+/// What a column's detail draws besides a beam's: its foot above
+/// ±0,000 (m), the footing it stands on (depth and width across it, m;
+/// none: 0) and its bars on each face along b and h.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnPart {
+    pub bottom: f64,
+    pub footing: f64,
+    pub footing_width: f64,
+    pub along: (usize, usize),
+    /// The starter bars' bend over the footing's underside, mm: the
+    /// cover on blinding and the link's φ.
+    pub starter_low: f64,
 }
 
 impl Detail {
@@ -145,7 +175,15 @@ impl Detail {
 
     /// "PREKLAD P3", "VENIEC V1".
     pub fn title(&self) -> String {
-        let word = if self.ring { "VENIEC" } else { "PREKLAD" };
+        let word = if self.ring {
+            "VENIEC"
+        } else if self.column.is_some() {
+            "STĹP"
+        } else if self.beam {
+            "PRIEVLAK"
+        } else {
+            "PREKLAD"
+        };
         format!("{word} {}", self.mark)
     }
 
@@ -153,6 +191,10 @@ impl Detail {
     fn word(&self) -> &'static str {
         if self.ring {
             "VENCA"
+        } else if self.column.is_some() {
+            "STĹPA"
+        } else if self.beam {
+            "PRIEVLAKU"
         } else {
             "PREKLADU"
         }
@@ -289,25 +331,38 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 let (Some(b), Some(bars)) = (beam(model, *id), bars_of(*id)) else {
                     continue;
                 };
-                let Some(cast) = b.lintel.as_ref().and_then(|l| l.cast) else {
-                    continue;
+                // an RC beam between supports (prievlak): no bearing, the
+                // boards round it the façade's, not its formwork's
+                let rc_beam = model
+                    .get(*id)
+                    .is_some_and(|e| structural::is_rc_beam(model, e));
+                let bearing = match b.lintel.as_ref().and_then(|l| l.cast) {
+                    Some(cast) => cast.bearing,
+                    None if rc_beam => 0.0,
+                    None => continue,
                 };
                 if let Some(d) = here.iter_mut().find(|d| &d.bars == bars) {
                     d.ids.push(*id);
                     continue;
                 }
-                let (outside, under) = insulation(model, *id);
+                let (outside, under) = if rc_beam {
+                    (0.0, 0.0)
+                } else {
+                    insulation(model, *id)
+                };
                 here.push(Detail {
                     ids: vec![*id],
                     mark: p.mark.clone(),
                     ring: false,
+                    beam: rc_beam,
+                    column: None,
                     bars: bars.clone(),
                     length: b.length(),
                     width: b.width,
                     depth: b.depth,
                     outside,
                     under,
-                    bearing: cast.bearing,
+                    bearing,
                     top: b.top(model),
                 });
             }
@@ -331,6 +386,8 @@ fn make_details(model: &Model) -> Vec<Detail> {
             ids: p.beams.clone(),
             mark: p.mark.clone(),
             ring: true,
+            beam: false,
+            column: None,
             bars: ring_bars(&mine, p.length),
             length: p.length,
             width: p.width,
@@ -340,6 +397,61 @@ fn make_details(model: &Model) -> Vec<Detail> {
             bearing: 0.0,
             top: b.top(model),
         });
+    }
+    // the RC columns by position, those with the same bars one detail
+    let ground = creabim_services::statics::value(
+        &crate::statics::tables(model),
+        "stat_concrete_column",
+        "ground_cover",
+        "value",
+    )
+    .unwrap_or(0.0);
+    for p in structural::column_positions(model) {
+        let mut here: Vec<Detail> = vec![];
+        for id in &p.columns {
+            let Some(x) = all.iter().find(|x| x.id == *id) else {
+                continue;
+            };
+            let Some(ElementKind::Column(c)) = model.get(*id).map(|e| &e.kind) else {
+                continue;
+            };
+            if let Some(d) = here.iter_mut().find(|d| d.bars == x.bars) {
+                d.ids.push(*id);
+                continue;
+            }
+            let creabim_core::members::Profile::Rectangle { width, depth } = c.profile else {
+                continue;
+            };
+            let (z0, z1) = c.span(model);
+            let (footing, footing_width) =
+                rcbars::footing_under(model, c).unwrap_or((0.0, 0.0));
+            here.push(Detail {
+                ids: vec![*id],
+                mark: p.mark.clone(),
+                ring: false,
+                beam: false,
+                column: Some(ColumnPart {
+                    bottom: z0,
+                    footing,
+                    footing_width,
+                    along: x.along.unwrap_or((2, 2)),
+                    starter_low: ground
+                        + x.bars
+                            .iter()
+                            .find(|b| b.role == Role::Stirrups)
+                            .map_or(0.0, |b| b.phi),
+                }),
+                bars: x.bars.clone(),
+                length: z1 - z0,
+                width,
+                depth,
+                outside: 0.0,
+                under: 0.0,
+                bearing: 0.0,
+                top: z1,
+            });
+        }
+        out.extend(here);
     }
     out
 }
@@ -936,7 +1048,7 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
             .chain((miss.len() > 5).then(|| "…".to_string()))
             .collect(),
             Ok(_) => vec![creabim_core::words::tr(
-                "The element of this detail is no longer a cast lintel or ring beam.",
+                "The element of this detail is no longer a cast lintel, RC beam, ring beam or RC column.",
             )],
         };
         let name = model.get(view).map_or(String::new(), |e| e.name.clone());
@@ -953,6 +1065,10 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     };
     let nums = numbers(model);
     let num = |b: &Bar| nums.get(&b.key()).copied().unwrap_or(0);
+    if let Some(c) = &d.column {
+        column_drawing(&mut p, &d, c, k, &num);
+        return PlanView { items };
+    }
     // the title, as the sample: "PREKLAD P3 – 1 ks", "DL. = 3,70 m"
     let title = if d.ring {
         d.title()
@@ -1060,6 +1176,232 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         }
     }
     PlanView { items }
+}
+
+/// A column's detail, as the office's sample draws one ("STĹP S1",
+/// vystuzeZBprvkov.dxf): its elevation from the footing up with the
+/// longitudinal bars bent over at the top, the starter bars from the
+/// footing lapped with them, the links and their spacings; its levels;
+/// beside it each bar drawn out upright with its length and mark; its
+/// section with the bars and the link, and the link drawn out.
+fn column_drawing(
+    p: &mut Pen2,
+    d: &Detail,
+    c: &ColumnPart,
+    k: f64,
+    num: &dyn Fn(&Bar) -> usize,
+) {
+    let title = format!("{} – {} ks", d.title(), d.pieces());
+    p.text(DVec2::ZERO, &title, TITLE, Anchor::Start);
+    p.text(
+        DVec2::new(0.5, -5.5),
+        &format!("{:.0}x{:.0} mm", d.width * 1000.0, d.depth * 1000.0),
+        SUB,
+        Anchor::Start,
+    );
+    let links: Vec<&Bar> = d.bars.iter().filter(|x| x.role == Role::Stirrups).collect();
+    let cover = d.cover().unwrap_or(25.0);
+    let phi_w = links.first().map_or(0.0, |s| s.phi);
+    let vertical = d.bars.iter().find(|x| x.role == Role::Vertical);
+    let starters = d.bars.iter().find(|x| x.role == Role::Starters);
+    let height = d.length * 1000.0;
+    let (b, h) = (d.width * 1000.0 * k, d.depth * 1000.0 * k);
+    let x0 = 30.0;
+    let top = -24.0;
+    let foot = top - height * k;
+    // the column, the footing under it
+    p.rect(DVec2::new(x0, foot), DVec2::new(x0 + b, top), Pen::Cut);
+    let fd = c.footing * 1000.0 * k;
+    if fd > 1e-6 {
+        let fw = (c.footing_width * 1000.0 * k).max(b + 8.0);
+        let fx = x0 + b / 2.0 - fw / 2.0;
+        p.rect(DVec2::new(fx, foot - fd), DVec2::new(fx + fw, foot), Pen::Projection);
+    }
+    // the levels: top, foot, the footing's underside
+    // on the right, clear of the links' spacings on the left
+    let fr = if fd > 1e-6 {
+        x0 + b / 2.0 + (c.footing_width * 1000.0 * k).max(b + 8.0) / 2.0
+    } else {
+        x0 + b
+    };
+    p.level(DVec2::new(x0 + b, top), 14.0, d.top, true);
+    p.level(DVec2::new(fr, foot), 10.0, c.bottom, true);
+    if fd > 1e-6 {
+        p.level(DVec2::new(fr, foot - fd), 10.0, c.bottom - c.footing, false);
+    }
+    let inset = |phi: f64| (cover + phi_w + phi / 2.0) * k;
+    // the longitudinal bars, each bent over into the beam at the top
+    if let Some(v) = vertical {
+        if let Shape::Angle { a, b: leg } = v.shape {
+            let i = inset(v.phi);
+            let yt = foot + a * k;
+            p.bar(vec![
+                DVec2::new(x0 + i, foot),
+                DVec2::new(x0 + i, yt),
+                DVec2::new(x0 + i + leg * k, yt),
+            ]);
+            p.bar(vec![
+                DVec2::new(x0 + b - i, foot),
+                DVec2::new(x0 + b - i, yt - v.phi * k),
+                DVec2::new(x0 + b - i - leg * k, yt - v.phi * k),
+            ]);
+        }
+    }
+    // the starter bars from the footing, bent at its bottom, lapped up
+    if let Some(st) = starters {
+        if let Shape::Angle { a, b: leg } = st.shape {
+            let i = inset(st.phi) + st.phi * k * 1.5;
+            let low = foot - fd + c.starter_low * k;
+            let yt = low + a * k;
+            let lap = (yt - foot) / k;
+            p.bar(vec![
+                DVec2::new(x0 + i - leg * k, low),
+                DVec2::new(x0 + i, low),
+                DVec2::new(x0 + i, yt),
+            ]);
+            p.bar(vec![
+                DVec2::new(x0 + b - i + leg * k, low),
+                DVec2::new(x0 + b - i, low),
+                DVec2::new(x0 + b - i, yt),
+            ]);
+            // the lap above the foot
+            p.dim(
+                DVec2::new(x0 + b + 4.0, foot),
+                DVec2::new(x0 + b + 4.0, yt),
+                0.0,
+                lap.round(),
+            );
+        }
+    }
+    // the links across, their spacings chained on the left
+    if let Some(l) = links.first() {
+        let places = rebar::stirrup_places(height, cover, l.spacing.unwrap_or(0.0), &l.zones);
+        for z in &places {
+            let y = foot + z * k;
+            p.line(
+                DVec2::new(x0 + cover * k, y),
+                DVec2::new(x0 + b - cover * k, y),
+                Pen::Projection,
+            );
+        }
+        let xd = x0 - 4.0;
+        let mut i = 0;
+        let mut from = 0.0;
+        while i < places.len() {
+            let gap = places[i] - from;
+            let mut j = i;
+            while j + 1 < places.len() && (places[j + 1] - places[j] - gap).abs() < 1.0 && i > 0 {
+                j += 1;
+            }
+            let n = j - i + 1;
+            let to = places[j];
+            let text = if n > 1 {
+                format!("{n}x{:.0}={:.0}", gap, to - from)
+            } else {
+                format!("{:.0}", to - from)
+            };
+            p.dim_text(DVec2::new(xd, foot + to * k), DVec2::new(xd, foot + from * k), 0.0, text);
+            from = to;
+            i = j + 1;
+        }
+        if height - from > 1.0 {
+            p.dim(
+                DVec2::new(xd, foot + height * k),
+                DVec2::new(xd, foot + from * k),
+                0.0,
+                (height - from).round(),
+            );
+        }
+    }
+    // its height
+    p.dim(
+        DVec2::new(x0 - 14.0, top),
+        DVec2::new(x0 - 14.0, foot),
+        0.0,
+        height.round(),
+    );
+    // each bar drawn out upright where it lies, its length and mark
+    let mut x = x0 + b + 36.0;
+    for bar in [vertical, starters].into_iter().flatten() {
+        let Shape::Angle { a, b: leg } = bar.shape else {
+            continue;
+        };
+        let (y0, y1, at_top) = if bar.role == Role::Vertical {
+            (foot, foot + a * k, true)
+        } else {
+            let low = foot - fd + c.starter_low * k;
+            (low, low + a * k, false)
+        };
+        let corner = if at_top { y1 } else { y0 };
+        let (s0, s1) = if at_top {
+            (DVec2::new(x, y0), DVec2::new(x, y1))
+        } else {
+            (DVec2::new(x, y1), DVec2::new(x, y0))
+        };
+        p.bar(vec![s0, s1, DVec2::new(x + leg * k, corner)]);
+        p.vtext(DVec2::new(x - 2.5, (y0 + y1) / 2.0), &format!("{:.0}", a), TEXT);
+        p.text(
+            DVec2::new(x + leg * k / 2.0, corner + if at_top { 1.5 } else { -3.5 }),
+            &format!("{:.0}", leg),
+            TEXT,
+            Anchor::Middle,
+        );
+        let lines = mark_lines(d, bar);
+        p.mark(DVec2::new(x + 4.0 + BUBBLE, (y0 + y1) / 2.0), num(bar), &lines);
+        x += 62.0;
+    }
+    // the section beside, the link drawn out under it
+    let xs = x + 4.0;
+    p.rect(DVec2::new(xs, top - h), DVec2::new(xs + b, top), Pen::Cut);
+    if let Some(l) = links.first() {
+        if let Shape::Stirrup { width, height: hh, .. } = l.shape {
+            let lo = DVec2::new(xs + (b - width * k) / 2.0, top - h + (h - hh * k) / 2.0);
+            let hi = lo + DVec2::new(width * k, hh * k);
+            p.bar(vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y), lo]);
+        }
+        p.text(
+            DVec2::new(xs + b + 2.0, top - h / 2.0),
+            &num(l).to_string(),
+            TEXT,
+            Anchor::Start,
+        );
+    }
+    if let Some(v) = vertical {
+        let r = (v.phi / 2.0 * k).max(0.35);
+        let i = inset(v.phi);
+        let (nx, ny) = c.along;
+        let (x1, x2) = (xs + i, xs + b - i);
+        let (y1, y2) = (top - h + i, top - i);
+        let at = |t: usize, n: usize| if n <= 1 { 0.5 } else { t as f64 / (n - 1) as f64 };
+        for t in 0..nx.max(1) {
+            let xx = x1 + (x2 - x1) * at(t, nx);
+            p.dot(DVec2::new(xx, y1), r);
+            p.dot(DVec2::new(xx, y2), r);
+        }
+        for t in 1..ny.saturating_sub(1) {
+            let yy = y1 + (y2 - y1) * at(t, ny);
+            p.dot(DVec2::new(x1, yy), r);
+            p.dot(DVec2::new(x2, yy), r);
+        }
+        p.text(
+            DVec2::new(xs + b / 2.0, top + 2.5),
+            &num(v).to_string(),
+            TEXT,
+            Anchor::Middle,
+        );
+    }
+    let y = top - h - 6.0;
+    p.dim(DVec2::new(xs, y), DVec2::new(xs + b, y), 0.0, d.width * 1000.0);
+    p.dim(
+        DVec2::new(xs + b + 6.0, top - h),
+        DVec2::new(xs + b + 6.0, top),
+        0.0,
+        d.depth * 1000.0,
+    );
+    let mut y = y - 12.0;
+    for l in &links {
+        y = stirrup_shape(p, d, l, k, xs, y, num(l)) - 6.0;
+    }
 }
 
 /// A lintel's elevation from `top`: the concrete, the insulation under

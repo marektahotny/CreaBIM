@@ -2752,6 +2752,19 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     // beams: line load, half to each end's wall; the lintels between
     // supports go with the walls, under the ones standing on them
     let free = free_lintels(model);
+    // an RC beam between supports goes by its P position, as the
+    // drawings mark it (George 2026-12-11)
+    let p_marks: std::collections::HashMap<ElementId, String> =
+        creabim_core::structural::lintel_positions(model)
+            .into_iter()
+            .flat_map(|p| {
+                let m = p.mark;
+                p.groups
+                    .into_iter()
+                    .flatten()
+                    .map(move |id| (id, m.clone()))
+            })
+            .collect();
     for b in beams.iter().filter(|b| !free.contains(&b.id)) {
         let len = b.a.distance(b.b);
         let got = arriving
@@ -2771,7 +2784,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             kind: LineKind::Beam,
             name: match model.get(b.id).and_then(|e| e.mark.clone()) {
                 Some(m) if !m.trim().is_empty() => m,
-                _ => format!("Prievlak {:02}", out.beams.len() + 1),
+                _ => match p_marks.get(&b.id) {
+                    Some(m) => format!("Prievlak {m}"),
+                    None => format!("Prievlak {:02}", out.beams.len() + 1),
+                },
             },
             storey: String::new(),
             length: len,

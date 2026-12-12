@@ -395,7 +395,7 @@ impl super::CreaBimApp {
             .default_size(egui::Vec2::new(520.0, 480.0))
             .constrain_to(area)
             .show(ctx, |ui| {
-                ui.label(tr("Each cast lintel and ring beam position as a reinforcement detail at 1:25, as the sample drawing: its elevation and section, the bars drawn out with their numbers. Lintels of one position with the same bars are one detail with their pieces. The bar marks are numbered for the whole project."));
+                ui.label(tr("Each cast lintel, RC beam, ring beam and RC column position as a reinforcement detail at 1:25, as the sample drawing: its elevation and section, the bars drawn out with their numbers. Members of one position with the same bars are one detail with their pieces. The bar marks are numbered for the whole project."));
                 if let Err(miss) = &*marks {
                     ui.colored_label(
                         egui::Color32::from_rgb(200, 60, 40),

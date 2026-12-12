@@ -637,7 +637,7 @@ impl CreaBimApp {
             "tab:site.place" => vec![
                 Item::new("site:place", "Place the building")
                     .icon("place-building")
-                    .hint("Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn"),
+                    .hint("Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn. With no building drawn yet, the click on the place's side alone turns the site so that side lies level in the floor plans; the site plan stays as it looks"),
                 Item::new("site:exact", "Place the building exactly")
                     .icon("place-exact")
                     .hint("Sets the building on the plot by typed distances: from the side boundary its side runs along, and from the rear boundary (askew too) at the nearest corner. The map moves under the building; the building and the floor plans stay as drawn"),
@@ -2119,7 +2119,7 @@ impl CreaBimApp {
                 }
                 self.plan.place_pick = Some(None);
                 self.status = crate::i18n::tr(
-                    "In the site plan, click a side of the place drawn on the map (a rectangle's edge) near the corner the building's corner goes to. Esc leaves it.",
+                    "In the site plan, click a side of the place drawn on the map (a rectangle's edge) near the corner the building's corner goes to; with no building drawn yet, that click alone turns the site square to the floor plans. Esc leaves it.",
                 );
             }
             "site" if arg == "reset" => {
