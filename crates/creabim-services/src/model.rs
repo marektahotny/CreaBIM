@@ -170,6 +170,16 @@ struct Seg {
     /// Not a pipe: a water meter in its shaft, from the service
     /// connection's end to a site pipe's (its name).
     meter: Option<String>,
+    /// The meter is a sewer manhole the drain runs through (its channel
+    /// from the pipe in to the pipe out).
+    manhole: bool,
+}
+
+/// The catalogue key of an object's type.
+fn type_key<'a>(model: &'a Model, e: &'a creabim_core::Element) -> Option<&'a str> {
+    creabim_core::objects::type_of(model, e)?
+        .catalogue
+        .as_deref()
 }
 
 /// The ends of `p` in the model, m.
@@ -272,6 +282,7 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
                 b: to,
                 pipe: p.clone(),
                 meter: None,
+                manhole: false,
             });
             at = to;
         }
@@ -317,6 +328,65 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
                     } else {
                         m.name.clone()
                     }),
+                    manhole: false,
+                });
+                edges.push((i, j));
+            }
+        }
+    }
+    // a foul drain goes on through a sewer manhole (R.Š., Wavin Tegra):
+    // its channel from the pipe at one connection to the pipe at the
+    // other (George 2026-12-11: the manhole by the building on the way
+    // to the cesspit)
+    if code == "K" {
+        let holes: Vec<(ElementId, String, Vec<DVec3>)> = model
+            .iter()
+            .filter(|e| {
+                type_key(model, e).and_then(creabim_core::catalogue::site::abbreviation)
+                    == Some("R.Š.")
+            })
+            .map(|e| {
+                let floor = match &e.kind {
+                    ElementKind::Object(o) => model.level(o.level).map_or(0.0, |l| l.elevation),
+                    _ => 0.0,
+                };
+                let at: Vec<DVec3> = fixture::connectors(model, e)
+                    .into_iter()
+                    .filter(|c| c.kind == ConnKind::K)
+                    .map(|c| c.at + DVec3::Z * floor)
+                    .collect();
+                (e.id, e.name.clone(), at)
+            })
+            .collect();
+        for (id, name, at) in holes {
+            // the pipe end by each connection, in plan (the chamber's
+            // depth is the ground's, the pipes' their fall's)
+            let ends: Vec<usize> = at
+                .iter()
+                .filter_map(|c| {
+                    (0..points.len())
+                        .filter(|&i| points[i].truncate().distance(c.truncate()) <= 0.1)
+                        .min_by(|&i, &j| points[i].distance(*c).total_cmp(&points[j].distance(*c)))
+                })
+                .collect();
+            for w in ends.windows(2) {
+                let (i, j) = (w[0], w[1]);
+                if i == j {
+                    continue;
+                }
+                let pipe = segs
+                    .iter()
+                    .zip(&edges)
+                    .find(|(_, e)| e.0 == i || e.1 == i || e.0 == j || e.1 == j)
+                    .map(|(sg, _)| sg.pipe.clone());
+                let Some(pipe) = pipe else { continue };
+                segs.push(Seg {
+                    id,
+                    a: points[i],
+                    b: points[j],
+                    pipe,
+                    meter: Some(name.clone()),
+                    manhole: true,
                 });
                 edges.push((i, j));
             }
@@ -421,7 +491,7 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     };
     // behind a meter shaft the public main's end of the service
     // connection
-    let main: Vec<usize> = if segs.iter().any(|sg| sg.meter.is_some()) {
+    let main: Vec<usize> = if segs.iter().any(|sg| sg.meter.is_some() && !sg.manhole) {
         let parts = crate::servicepart::parts(model);
         free.iter()
             .copied()
@@ -471,7 +541,11 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         seen[to] = true;
         let mut here = if let Some(name) = &sg.meter {
             let mut n = point_node(NodeKind::Accessory, [b.x, b.y, b.z], out.net.nodes.len());
-            n.role = AccessoryRole::WaterMeter;
+            n.role = if sg.manhole {
+                AccessoryRole::Other
+            } else {
+                AccessoryRole::WaterMeter
+            };
             n.name = name.clone();
             n.is_branch = branch;
             add(&mut out, parent, n, None, None)

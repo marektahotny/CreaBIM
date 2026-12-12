@@ -1415,7 +1415,30 @@ pub fn drain_valve_label(
         .iter()
         .find(|m| m.of == e.id && m.n == 0)
         .map_or(DVec2::ZERO, |m| m.by);
-    let at = drain_valve_home(node, mm) + by * mm;
+    // the accessories of one stack (a vent head over a cleanout) one
+    // line under another, the highest first, so none hides another
+    // (2026-12-12: the cleanout's mark covered HL810's)
+    let z_of = |v: &creabim_core::mep::Valve, q: &Pipe| {
+        model.level(q.level).map_or(0.0, |l| l.elevation) + v.at(q).z
+    };
+    let me = (z_of(x, p), e.id);
+    let above = model
+        .iter()
+        .filter(|o| o.id != e.id)
+        .filter_map(|o| match &o.kind {
+            creabim_core::ElementKind::Valve(v) => {
+                let q = v.host(model)?;
+                (creabim_services::fittings::is_drain(q.kind())
+                    && v.at(q).truncate().distance(node) < 0.05
+                    && creabim_services::drainacc::of_valve(&v.kind, q, v.product.as_deref())
+                        .is_some())
+                .then(|| (z_of(v, q), o.id))
+            }
+            _ => None,
+        })
+        .filter(|o| o.0 > me.0 + 1e-6 || (o.0 - me.0).abs() <= 1e-6 && o.1 < me.1)
+        .count();
+    let at = drain_valve_home(node, mm) + by * mm - DVec2::Y * (3.2 * mm * above as f64);
     Some(PlanItem::Annotation {
         id: e.id,
         item: Box::new(Annotation {
@@ -1564,6 +1587,15 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
     use creabim_core::ElementKind;
     let letter = stack_letter;
     let l = letter(p.kind())?;
+    // a foul fixture's drop through the floor into the collector is part
+    // of its connecting pipe, no stack (STN 73 6760 tab. 6; George
+    // 2026-12-11: the sink's and the washing machine's D50 drops got K
+    // marks)
+    let drops = if p.kind() == creabim_core::mep::SystemKind::Sanitary {
+        creabim_services::drainnorm::drops(model)
+    } else {
+        vec![]
+    };
     // a stack's place, to the centimetre; water risers standing together
     // (cold, hot, circulation within 30 cm) are one stack, and so are a
     // heating supply and return, the medical gases' pipes side by side
@@ -1574,7 +1606,8 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
         .filter_map(|e| match &e.kind {
             ElementKind::Pipe(o)
                 if letter(o.kind()) == Some(l)
-                    && o.start.truncate().distance(o.end.truncate()) < 1e-6 =>
+                    && o.start.truncate().distance(o.end.truncate()) < 1e-6
+                    && !drops.contains(&e.id) =>
             {
                 let z = model.level(o.level).map_or(0.0, |l| l.elevation);
                 Some((
@@ -2428,6 +2461,46 @@ pub fn pipe_shown(
     let e0 = storeys.get(p.level).map_or(0.0, |s| s.1);
     let (lo, hi) = (e0 + p.start.z.min(p.end.z), e0 + p.start.z.max(p.end.z));
     lo <= top + 1e-6 && hi >= bottom - 1e-6
+}
+
+/// Whether the plan of `level` shows a valve or a drain accessory on a
+/// pipe it shows ([`pipe_shown`]): within the plan's heights, or out of
+/// them with no storey between (a vent head over the roof in the top
+/// storey's plan). George 2026-12-11: the stacks' vent heads and air
+/// admittance valves (HL810, HL900N) were drawn in the foundations'
+/// plan, which only shows the stack going on up.
+pub fn valve_shown(
+    model: &Model,
+    storeys: &Storeys,
+    v: &creabim_core::mep::Valve,
+    level: ElementId,
+    window: Option<(f64, f64)>,
+) -> bool {
+    let Some(p) = v.host(model) else {
+        return false;
+    };
+    if !pipe_shown(storeys, p, level, window) {
+        return false;
+    }
+    let z = model.level(p.level).map_or(0.0, |l| l.elevation) + v.at(p).z;
+    let e0 = model.level(level).map_or(0.0, |l| l.elevation);
+    let (bottom, top) = window.unwrap_or_else(|| {
+        let h = storeys.get(level).map_or(3.0, |s| s.2);
+        (storeys.floor_of(e0), e0 + h)
+    });
+    if z >= bottom - 1e-6 && z <= top + 1e-6 {
+        return true;
+    }
+    // a storey's floor between the plan and the valve: that storey's
+    let floors = creabim_services::drainnorm::storey_floors(model);
+    if z > top {
+        !floors.iter().any(|f| *f > e0 + 1e-6 && *f <= z + 1e-6)
+    } else {
+        !floors.iter().any(|f| *f < e0 - 1e-6 && *f >= z - 1e-6)
+            && !floors
+                .iter()
+                .any(|f| (*f - e0).abs() < 1e-6 && z < *f - CEILING)
+    }
 }
 
 /// The levels whose plans show a pipe (George 2026-11-30: a water

@@ -2377,10 +2377,7 @@ pub fn plan_view_with(
                 items.extend(crate::objects::object_plan(model, e, cut_height));
                 shades.extend(crate::objects::object_shade(model, e, cut_height, graphics));
             }
-            ElementKind::Valve(v)
-                if v.host(model)
-                    .is_some_and(|p| crate::mep::pipe_shown(&storeys, p, level, window)) =>
-            {
+            ElementKind::Valve(v) if crate::mep::valve_shown(model, &storeys, v, level, window) => {
                 items.extend(crate::valves::valve_plan(model, e, v));
             }
             // gutters and downpipes, from whatever level: a downpipe runs
