@@ -765,14 +765,7 @@ fn f2(v: f64) -> String {
 
 /// Reinforced concrete by its material's name (not aerated concrete).
 pub fn is_rc(model: &Model, material: Option<ElementId>) -> bool {
-    let Some(e) = material.and_then(|m| model.get(m)) else {
-        return false;
-    };
-    let n = e.name.to_lowercase();
-    (n.contains("betón") || n.contains("beton") || n.contains("concrete"))
-        && !n.contains("pórob")
-        && !n.contains("porob")
-        && !n.contains("aerated")
+    creabim_core::structural::is_rc_material(model, material)
 }
 
 /// The STN EN 1990 factors (γ·ψ) of G, Q, S in each combination to

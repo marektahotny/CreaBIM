@@ -159,6 +159,9 @@ pub struct ElementBars {
     /// A ring beam's laps by bar diameter (φ, lap mm), for its position
     /// run round in stock bars as a whole.
     pub laps: Vec<(f64, f64)>,
+    /// A rectangular column's bars on each face along b and along h
+    /// (corners counted on both), for its section.
+    pub along: Option<(usize, usize)>,
 }
 
 impl ElementBars {
@@ -306,6 +309,265 @@ pub fn element_bars(
     Ok(out)
 }
 
+/// The RC beams between supports (prievlaky) of the frame, their bars
+/// from the frame's design ([`crate::rccolumn::check_beam`]: bottom bars
+/// for the span, top bars for the supports, two-legged stirrups): as a
+/// lintel's, straight inside the cover; at an end that runs into another
+/// concrete beam (a ring beam, the beam over a column) its bottom and top
+/// bars run on through it to its far face, less the cover. A
+/// hand-typed reinforcement (Properties › Výstuž) goes before.
+pub fn frame_beam_bars(
+    model: &Model,
+    tables: &[ParamTable],
+    beams: &[crate::rccolumn::FrameBeam],
+) -> Vec<ElementBars> {
+    let Ok(r) = RebarNorm::of(tables) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for fb in beams {
+        let Some(Ok(c)) = &fb.check else { continue };
+        let Some(e) = model.get(fb.id) else { continue };
+        let ElementKind::Beam(b) = &e.kind else {
+            continue;
+        };
+        let (bm, hm) = (c.b * 1000.0, c.h * 1000.0);
+        let mut designed = rebar::beam_bars(&BeamBars {
+            length_m: b.length(),
+            width: bm,
+            depth: hm,
+            cover: c.cnom,
+            bottom: c.bottom,
+            top: c.top,
+            sides: (0, 0.0),
+            stirrups: (c.stirrups.0, c.stirrups.1, 2),
+            hook: r.hook(c.stirrups.0),
+            top_extend: 0.0,
+            zones: vec![],
+        });
+        let len = b.length();
+        let on: f64 = if len > 1e-6 {
+            let d = (b.end - b.start) / len;
+            [(b.start, -d), (b.end, d)]
+                .iter()
+                .filter_map(|(p, out)| through(model, e.id, b.level, *p, *out))
+                .map(|m| m * 1000.0)
+                .sum()
+        } else {
+            0.0
+        };
+        if on > 0.0 {
+            for bar in &mut designed {
+                if matches!(bar.role, Role::Bottom | Role::Top) {
+                    bar.shape = Shape::Straight {
+                        length: rebar::floor50(len * 1000.0 - 2.0 * c.cnom + on),
+                    };
+                }
+            }
+        }
+        let need = |role: Role| bars_area(&designed, role);
+        let (nb, nt) = (need(Role::Bottom), need(Role::Top));
+        out.push(own_or(e.id, &fb.name, b.rebar.as_ref(), designed, |bars| {
+            shortfalls(bars, nb, nt, Some(c.stirrups))
+        }));
+    }
+    out
+}
+
+/// The footing a column stands on: a pad or strip whose top is at the
+/// column's foot (within 50 mm) and whose plan holds the column's
+/// centre; its depth and its width across the column, m.
+pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<(f64, f64)> {
+    let (z0, _) = c.span(model);
+    model.iter().find_map(|e| {
+        let ElementKind::Footing(f) = &e.kind else {
+            return None;
+        };
+        if (f.top(model) - z0).abs() > 0.05 {
+            return None;
+        }
+        if f.kind.at_point() {
+            let o = f.pad_outline(model);
+            let inside = {
+                let mut ins = false;
+                for i in 0..o.len() {
+                    let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                    if (a.y > c.position.y) != (b.y > c.position.y)
+                        && c.position.x
+                            < (b.x - a.x) * (c.position.y - a.y) / (b.y - a.y) + a.x
+                    {
+                        ins = !ins;
+                    }
+                }
+                ins
+            };
+            inside.then_some((f.thickness, f.width.min(f.length)))
+        } else {
+            let (a, b) = f.line(model);
+            let len = a.distance(b);
+            if len < 1e-6 {
+                return None;
+            }
+            let d = (b - a) / len;
+            let u = (c.position - a).dot(d);
+            let v = (c.position - a).perp_dot(d).abs();
+            (u >= -1e-3 && u <= len + 1e-3 && v <= f.width / 2.0 + 1e-3)
+                .then_some((f.thickness, f.width))
+        }
+    })
+}
+
+/// The table of the column's own detailing values.
+const T_COLUMN: &str = "stat_concrete_column";
+
+/// The RC columns' bar marks from their checks ([`crate::rccolumn`]):
+/// the longitudinal bars from the foot up to the top less the cover to
+/// them, bent over into the beam at the top; starter bars (čakačky) from
+/// the footing's underside less its cover (4.4.1.3(4) k1, on blinding),
+/// lapped with them above the foot by l0 (8.7.3), bent at the bottom;
+/// the legs of the bends as the office's sample (vystuzeZBprvkov.dxf,
+/// "ØR16/3550", "ØR16/1850": 200 mm), from the table; closed links at
+/// the check's spacing, closer by 9.5.3(4) within the larger size of
+/// the section at each end. Rectangular columns only.
+pub fn column_bars(
+    model: &Model,
+    n: &Norm,
+    tables: &[ParamTable],
+    cols: &[(ElementId, Result<crate::rccolumn::ColumnCheck, String>)],
+) -> Result<Vec<ElementBars>, Vec<String>> {
+    let r = RebarNorm::of(tables)?;
+    let mut miss = vec![];
+    let mut v = |key: &str| {
+        value(tables, T_COLUMN, key, "value").unwrap_or_else(|| {
+            miss.push(format!("{T_COLUMN}: {key} (value)"));
+            f64::NAN
+        })
+    };
+    let ground = v("ground_cover");
+    let leg = v("bar_bend_leg");
+    if !miss.is_empty() {
+        return Err(miss);
+    }
+    let mut out = vec![];
+    for (id, chk) in cols {
+        let Ok(chk) = chk else { continue };
+        let crate::rccolumn::Shape::Rect { b, h } = chk.shape else {
+            continue;
+        };
+        let Some(e) = model.get(*id) else { continue };
+        let ElementKind::Column(c) = &e.kind else {
+            continue;
+        };
+        let (z0, z1) = c.span(model);
+        let height = (z1 - z0) * 1000.0;
+        let cw = chk.cnom;
+        let (phw, s_mid, s_end) = chk.links;
+        let phi = chk.layout.phi;
+        let count = chk.layout.n;
+        let mut bars = vec![Bar {
+            role: Role::Vertical,
+            phi,
+            shape: Shape::Angle {
+                a: rebar::floor50(height - cw - phw),
+                b: leg,
+            },
+            count,
+            spacing: None,
+            zones: vec![],
+        }];
+        if let Some((depth, _)) = footing_under(model, c) {
+            let lap = r.lap(n, phi, true);
+            bars.push(Bar {
+                role: Role::Starters,
+                phi,
+                shape: Shape::Angle {
+                    a: rebar::ceil50(depth * 1000.0 - ground - phw + lap),
+                    b: leg,
+                },
+                count,
+                spacing: None,
+                zones: vec![],
+            });
+        }
+        let zone = rebar::Zone {
+            length: chk.end_zone * 1000.0,
+            spacing: s_end,
+        };
+        bars.extend(rebar::beam_bars(&BeamBars {
+            length_m: height / 1000.0,
+            width: b,
+            depth: h,
+            cover: cw,
+            bottom: (0, phi),
+            top: (0, phi),
+            sides: (0, 0.0),
+            stirrups: (phw, s_mid, 2),
+            hook: r.hook(phw),
+            top_extend: 0.0,
+            zones: if s_end < s_mid - 1e-6 { vec![zone] } else { vec![] },
+        }));
+        let mut one = own_or(e.id, &chk.name, None, bars, |_| vec![]);
+        one.along = Some(chk.layout.along);
+        out.push(one);
+    }
+    Ok(out)
+}
+
+/// How far past a beam's face an end still counts as running into
+/// another beam, m: the boards laid in its formwork (RD Baláž: XPS 50
+/// mm) lie between.
+const FORMWORK_REACH: f64 = 0.1;
+
+/// Where point `p`, an end of beam `me` on `level` going on in direction
+/// `out`, lies in another concrete beam (a ring beam, an RC beam or a
+/// cast lintel): how far on from `p` that beam's far face is, m.
+fn through(
+    model: &Model,
+    me: ElementId,
+    level: ElementId,
+    p: glam::DVec2,
+    out: glam::DVec2,
+) -> Option<f64> {
+    model
+        .iter()
+        .filter_map(|e| {
+            if e.id == me {
+                return None;
+            }
+            let ElementKind::Beam(o) = &e.kind else {
+                return None;
+            };
+            if o.level != level
+                || o.piece.is_some()
+                || !(creabim_core::structural::is_ring_beam(e)
+                    || creabim_core::structural::is_rc_beam(model, e)
+                    || o.lintel.as_ref().is_some_and(|l| l.cast.is_some()))
+            {
+                return None;
+            }
+            let len = o.length();
+            if len < 1e-6 {
+                return None;
+            }
+            let d = (o.end - o.start) / len;
+            let n = d.perp();
+            let u = (p - o.start).dot(d);
+            let t = (p - o.start).dot(n);
+            let across = out.dot(n);
+            if u < -1e-3 || u > len + 1e-3 || across.abs() < 0.2 {
+                return None;
+            }
+            if t.abs() > o.width / 2.0 + FORMWORK_REACH {
+                return None;
+            }
+            // its far face, on the side `out` goes to
+            let far = o.width / 2.0 * across.signum();
+            let reach = (far - t) / across;
+            (reach > 1e-3).then_some(reach)
+        })
+        .reduce(f64::max)
+}
+
 /// How many corners and junctions of the ring beams `rings` take the
 /// ring beam `id`'s L bars: each of its ends that meets another ring
 /// beam of its storey at an angle; a corner (two ends meeting) goes to
@@ -358,6 +620,7 @@ fn own_or(
             bars: r.bars.clone(),
             manual: true,
             laps: vec![],
+            along: None,
         },
         None => ElementBars {
             id,
@@ -366,6 +629,7 @@ fn own_or(
             manual: false,
             short: vec![],
             laps: vec![],
+            along: None,
         },
     }
 }

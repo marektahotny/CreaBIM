@@ -111,6 +111,23 @@ fn main() -> ExitCode {
     creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     creabim_core::takeoff::set_rebar_lines(creabim_geom::rebardetail::takeoff_lines);
+    // the norms' tables (the private pbs folder) where CREABIM_TABLES
+    // names a folder of them: sheets drawn as the program draws them
+    if let Some(dir) = std::env::var_os("CREABIM_TABLES") {
+        let mut app = vec![];
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "tsv")) {
+                if let Ok(t) = std::fs::read_to_string(f) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+        }
+        if !app.is_empty() {
+            creabim_core::fireparams::set_app_tables(app);
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()

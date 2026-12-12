@@ -1723,6 +1723,13 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
         if v.structural {
             crate::structural::keep_structure(model, &mut d.items);
             d.items.retain(|it| !model.get(it.id()).is_some_and(ring));
+            // the RC beams between supports (prievlaky) are drawn by their
+            // P position as the cast lintels are (plan_marks)
+            d.items.retain(|it| {
+                !model
+                    .get(it.id())
+                    .is_some_and(|e| creabim_core::structural::is_rc_beam(model, e))
+            });
             crate::structural::outline_walls(model, &mut d.items);
             let mm = v.scale / 1000.0;
             d.items

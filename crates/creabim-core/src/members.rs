@@ -322,6 +322,11 @@ pub struct Beam {
     /// takes the one its check designs (see [`crate::rebar`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebar: Option<crate::rebar::Reinforcement>,
+    /// Where an RC beam's position mark (P3) was dragged to in the
+    /// structural plan, from where it stands of itself (a lintel keeps
+    /// its own in its [`crate::masonry::Lintel`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark_at: Option<DVec2>,
 }
 
 fn is_zero2(v: &[f64; 2]) -> bool {
@@ -430,6 +435,7 @@ impl Beam {
             piece: None,
             framing: None,
             rebar: None,
+            mark_at: None,
         }
     }
 
