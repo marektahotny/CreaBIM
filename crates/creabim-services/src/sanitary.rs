@@ -949,10 +949,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
     }
     let mut height = vec![0.0; n];
     let mut branch_d = vec![0.0f64; n];
-    for i in 0..n {
-        if !stackv[i] {
-            continue;
-        }
+    for (i, _) in stackv.iter().enumerate().filter(|(_, &v)| v) {
         let r = root(&mut chain, i);
         height[r] += (net.nodes[i].p2[2] - net.nodes[i].p1[2]).abs();
         let mut below: Vec<usize> = net.nodes[i].children.clone();

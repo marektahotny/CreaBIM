@@ -30,13 +30,17 @@ pub const RULES: &str = "drain_collector_rules";
 /// `key`, `dn_max`, `m`.
 pub const CLEANOUT: &str = "drain_cleanout_spacing";
 
+/// One slope's row of tab. 13: the slope (a fraction) and each DN's
+/// (DN, Qmax l/s, v m/s).
+pub type CapacityRow = (f64, Vec<(f64, f64, f64)>);
+
 /// The norm's values the calculation and the checks use, read from the
 /// tables; each none where its table or row is missing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrainNorm {
     /// Collectors (zvodové potrubie, čl. 6.5.1.3, tab. 13): by slope (as
     /// a fraction), each DN's Qmax l/s and v m/s at 70 % filling.
-    pub capacity: Vec<(f64, Vec<(f64, f64, f64)>)>,
+    pub capacity: Vec<CapacityRow>,
     pub collector_fill: Option<f64>,
     pub collector_v: Option<(f64, f64)>,
     pub collector_min_dn: Option<f64>,
