@@ -472,6 +472,78 @@ mod tests {
         assert_eq!(super::belongs_id(m, central), super::Belongs::Plant);
     }
 
+    /// Each trade's drawings show its own penetrations alone: the heat
+    /// recovery's holes the ventilation's, one drawn in ZTI the
+    /// plumbing's, one drawn in the architect's drawings no trade's
+    /// (George 2026-12-12: "v ZTI nechcem vidieť prestup z VZT a ASR").
+    #[test]
+    fn each_trade_shows_its_own_penetrations() {
+        let mut m = crate::sample::sample_house();
+        let wall = m
+            .iter()
+            .find(|e| matches!(e.kind, crate::ElementKind::Wall(_)))
+            .unwrap()
+            .id;
+        let hole = |name: &str, trade: Option<super::Trade>, sill: f64| {
+            crate::Element::new(
+                name,
+                crate::ElementKind::Opening(crate::Opening {
+                    host: wall,
+                    kind: crate::OpeningKind::Hole,
+                    offset: 0.5,
+                    sill,
+                    width: 0.18,
+                    height: 0.18,
+                    penetration: trade.map(|t| crate::Penetration {
+                        trade: Some(t),
+                        ..Default::default()
+                    }),
+                    niche_depth: None,
+                    material: None,
+                    frame: Default::default(),
+                    flip_hand: false,
+                    flip_facing: false,
+                    no_outer_sill: false,
+                    no_inner_sill: false,
+                    threshold: false,
+                    threshold_material: None,
+                    setback: None,
+                    reveal: None,
+                    division: None,
+                    door: None,
+                    texts: None,
+                    performance: None,
+                }),
+            )
+        };
+        let vzt = hole(super::HRV_HOLE_NAME, None, 2.0);
+        let zti = hole("Penetration", Some(super::Trade::Plumbing), 1.0);
+        let asr = hole("Penetration", None, 1.0);
+        // a passage to the floor is no penetration: every drawing
+        let mut gap = hole("Opening", None, 0.0);
+        if let crate::ElementKind::Opening(o) = &mut gap.kind {
+            o.height = 2.0;
+            o.width = 0.9;
+        }
+        let ids = [vzt.id, zti.id, asr.id, gap.id];
+        for e in [vzt, zti, asr, gap] {
+            m.insert(e).unwrap();
+        }
+        use super::{Belongs, Trade};
+        assert_eq!(belongs_id(&m, ids[0]), Belongs::Device(Trade::Ventilation));
+        assert_eq!(belongs_id(&m, ids[1]), Belongs::Device(Trade::Plumbing));
+        assert_eq!(belongs_id(&m, ids[2]), Belongs::Architect);
+        assert_eq!(belongs_id(&m, ids[3]), Belongs::Building);
+        assert!(Trade::Ventilation.shows_element(&m, ids[0]));
+        assert!(!Trade::Plumbing.shows_element(&m, ids[0]));
+        assert!(Trade::Plumbing.shows_element(&m, ids[1]));
+        assert!(!Trade::Heating.shows_element(&m, ids[1]));
+        for t in Trade::ALL {
+            assert!(!t.shows_element(&m, ids[2]));
+            assert!(t.shows_element(&m, ids[3]));
+        }
+    }
+
     use super::*;
     use crate::{ElementKind, ViewKind};
 
@@ -682,6 +754,7 @@ impl Trade {
         match belongs_id(model, id) {
             Belongs::Trade(t) | Belongs::Device(t) => t == self,
             Belongs::Building | Belongs::Plant => true,
+            Belongs::Architect => false,
         }
     }
 }
@@ -734,6 +807,34 @@ pub enum Belongs {
     /// vo VZT a v ASR, ZTI nepotrebuje vidieť prvky decentralnej
     /// rekuperácie").
     Device(Trade),
+    /// The architect's alone, which no trade's drawing shows: a
+    /// penetration drawn in the architect's drawings (George 2026-12-12:
+    /// "v ZTI nechcem vidieť prestup z VZT a ASR"). The architect's and
+    /// the structural engineer's drawings and the coordination show it.
+    Architect,
+}
+
+/// The name the heat recovery design gives the holes it makes for its
+/// ducts and room units (`recuperation::hole`): the ventilation's
+/// penetrations.
+pub const HRV_HOLE_NAME: &str = "Rekuperácia – prestup";
+
+/// Whose a penetration is, `p` the way it is set up, `name` the
+/// element's: the trade it was drawn in, else the heat recovery's
+/// holes the ventilation's, else the architect's. Each trade's drawing
+/// shows its own penetrations alone, the architect's shows them all.
+fn penetration_belongs(p: Option<&crate::Penetration>, name: &str) -> Belongs {
+    match penetration_trade(p, name) {
+        Some(t) => Belongs::Device(t),
+        None => Belongs::Architect,
+    }
+}
+
+/// The trade a penetration is, `p` the way it is set up, `name` the
+/// element's; none, the architect's ([`penetration_belongs`]).
+pub fn penetration_trade(p: Option<&crate::Penetration>, name: &str) -> Option<Trade> {
+    p.and_then(|p| p.trade)
+        .or_else(|| (name == HRV_HOLE_NAME).then_some(Trade::Ventilation))
 }
 
 /// The catalogue key every decentral (room) heat recovery unit's type
@@ -860,6 +961,14 @@ pub fn belongs(model: &crate::Model, e: &crate::Element) -> Belongs {
                 return Belongs::Trade(Trade::Plumbing);
             }
             Belongs::Building
+        }
+        // a penetration (prestup) through a wall or a slab: its trade's
+        // and the architect's
+        ElementKind::Opening(o) if o.is_penetration() => {
+            penetration_belongs(o.penetration.as_ref(), &e.name)
+        }
+        ElementKind::Shaft(s) if s.penetration.as_ref().is_some_and(|p| !p.hole_only) => {
+            penetration_belongs(s.penetration.as_ref(), &e.name)
         }
         _ => Belongs::Building,
     }

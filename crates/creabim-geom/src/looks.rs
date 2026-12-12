@@ -249,7 +249,8 @@ impl Looks {
                         creabim_core::viewmodes::Belongs::Plant => {
                             Trade::ALL.into_iter().find(|t| t.owns(model, e))
                         }
-                        creabim_core::viewmodes::Belongs::Building => None,
+                        creabim_core::viewmodes::Belongs::Building
+                        | creabim_core::viewmodes::Belongs::Architect => None,
                     },
                     _ => None,
                 };

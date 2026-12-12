@@ -3289,6 +3289,16 @@ pub fn bill(model: &Model) -> Bill {
 mod tests {
     use super::*;
 
+    /// The holes are the ventilation's penetrations by their name: only
+    /// the VZT and the architect's drawings show them (George 2026-12-12).
+    #[test]
+    fn its_holes_are_named_as_the_ventilations() {
+        assert_eq!(
+            format!("{TAG} – prestup"),
+            creabim_core::viewmodes::HRV_HOLE_NAME
+        );
+    }
+
     #[test]
     fn shares_meet_every_need_and_sum_to_the_total() {
         // 30, 12, 38 m³/h of supply raised to 150 of extract
