@@ -3989,12 +3989,16 @@ mod tests {
         // the line and its label
         assert_eq!(items.len(), 2);
         assert!(matches!(items[1], PlanItem::Annotation { .. }));
-        // a riser is its small circle, with its stack's mark and its
-        // size beside it
+        // a riser is its small circle, its arrow up into the storey over
+        // it (a line and its head's two strokes), with its stack's mark
+        // and its size beside it
         assert!(matches!(
             of(m, riser_id)[..],
             [
                 PlanItem::Polygon { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. },
                 PlanItem::Tag { .. },
                 PlanItem::Annotation { .. }
             ]
