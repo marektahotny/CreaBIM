@@ -90,6 +90,22 @@ fn outline(id: ElementId, pts: &[DVec2], out: &mut Vec<PlanItem>) {
     }
 }
 
+/// The middle of the walls of `level` (of their ends' bounds).
+fn walls_centre(model: &Model, level: ElementId) -> Option<DVec2> {
+    let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+    for e in model.iter() {
+        if let ElementKind::Wall(w) = &e.kind {
+            if w.level == level {
+                for q in [w.start, w.end] {
+                    lo = lo.min(q);
+                    hi = hi.max(q);
+                }
+            }
+        }
+    }
+    (lo.x <= hi.x).then(|| (lo + hi) / 2.0)
+}
+
 /// The side of a lintel's wall its text goes on: the inside, and how far
 /// from the lintel's middle the wall's face is.
 fn inside_of(model: &Model, b: &creabim_core::Beam, mid: DVec2) -> (DVec2, f64) {
@@ -163,7 +179,17 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
                 .map(|b| (b.start + b.end) / 2.0)
                 .fold(DVec2::ZERO, |a, x| a + x)
                 / beams.len() as f64;
-            let (side, half_wall) = inside_of(model, first, mid);
+            let (mut side, half_wall) = inside_of(model, first, mid);
+            // an RC beam between supports (a porch's): its mark on the
+            // side away from the building, clear of the columns' marks
+            // inside the porch
+            if first.lintel.is_none() {
+                if let Some(c) = walls_centre(model, level) {
+                    if (mid - c).dot(side) < 0.0 {
+                        side = -side;
+                    }
+                }
+            }
             let sh = format!("SH={}", level_text(p.underside));
             // the mark over its underside, upright on the sheet whichever
             // way the wall runs, the pair clear of the wall's face on its
@@ -176,7 +202,10 @@ pub fn plan_marks(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
             ) * mm;
             let reach = half.x * side.x.abs() + half.y * side.y.abs();
             let dragged = model.get(ids[0]).and_then(|e| match &e.kind {
-                ElementKind::Beam(b) => b.lintel.as_ref().and_then(|l| l.mark_at),
+                ElementKind::Beam(b) => match &b.lintel {
+                    Some(l) => l.mark_at,
+                    None => b.mark_at,
+                },
                 _ => None,
             });
             let block = mid + side * (half_wall + 2.5 * mm + reach);
@@ -268,6 +297,7 @@ pub fn sta_lines(model: &Model, level: ElementId, items: &mut Vec<PlanItem>) {
     }
     // the openings: the jambs the wall's cut leaves, joined face to face
     let mut add = vec![];
+    let mut faces: Vec<(DVec2, DVec2)> = vec![];
     for e in model.iter() {
         let ElementKind::Opening(o) = &e.kind else {
             continue;
@@ -319,8 +349,82 @@ pub fn sta_lines(model: &Model, level: ElementId, items: &mut Vec<PlanItem>) {
             a: j0.1,
             b: j1.1,
         });
+        faces.push((j0.0, j1.0));
+        faces.push((j0.1, j1.1));
+    }
+    // the ring beam drawn whole over the wall's core would cover the
+    // opening's very thin faces with its heavy outline: over an opening
+    // the faces are the opening's alone, the ring beam's outline broken
+    // from jamb to jamb (George 2026-12-11, his "výkres tvaru": the ring
+    // beam's outline runs over the masonry only, the opening very thin)
+    let ring = |id: ElementId| {
+        model.get(id).is_some_and(|e| {
+            structural::is_ring_beam(e)
+                || creabim_core::wrap::piece_of(e).is_some_and(|p| {
+                    model.get(p.host).is_some_and(structural::is_ring_beam)
+                })
+        })
+    };
+    if !faces.is_empty() {
+        let mut out = Vec::with_capacity(items.len());
+        for it in items.drain(..) {
+            match it {
+                PlanItem::Line {
+                    id,
+                    pen: Pen::Cut,
+                    a,
+                    b,
+                } if ring(id) => {
+                    let mut pieces = vec![(a, b)];
+                    for (f0, f1) in &faces {
+                        pieces = pieces
+                            .into_iter()
+                            .flat_map(|(p, q)| without_span(p, q, *f0, *f1))
+                            .collect();
+                    }
+                    out.extend(pieces.into_iter().map(|(a, b)| PlanItem::Line {
+                        id,
+                        pen: Pen::Cut,
+                        a,
+                        b,
+                    }));
+                }
+                other => out.push(other),
+            }
+        }
+        *items = out;
     }
     items.extend(add);
+}
+
+/// The segment `a`–`b` less the stretch `f0`–`f1` where the two lie on
+/// one line (within half a millimetre), else whole; what is left
+/// shorter than a millimetre is dropped.
+fn without_span(a: DVec2, b: DVec2, f0: DVec2, f1: DVec2) -> Vec<(DVec2, DVec2)> {
+    let len = a.distance(b);
+    if len < 1e-6 {
+        return vec![];
+    }
+    let d = (b - a) / len;
+    let off = |p: DVec2| (p - a).perp_dot(d).abs();
+    if off(f0) > 5e-4 || off(f1) > 5e-4 {
+        return vec![(a, b)];
+    }
+    let (mut u0, mut u1) = ((f0 - a).dot(d), (f1 - a).dot(d));
+    if u0 > u1 {
+        std::mem::swap(&mut u0, &mut u1);
+    }
+    if u1 <= 1e-6 || u0 >= len - 1e-6 {
+        return vec![(a, b)];
+    }
+    let mut out = vec![];
+    if u0 > 1e-3 {
+        out.push((a, a + d * u0));
+    }
+    if u1 < len - 1e-3 {
+        out.push((a + d * u1, b));
+    }
+    out
 }
 
 /// The walls of a structural plan as outlines, without their hatch, as
@@ -1142,6 +1246,24 @@ pub fn sample(model: &mut Model) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Over an opening the ring beam's heavy face line is broken from
+    /// jamb to jamb, the rest kept (George 2026-12-11).
+    #[test]
+    fn ring_face_broken_over_an_opening() {
+        let a = DVec2::new(0.0, 0.0);
+        let b = DVec2::new(10.0, 0.0);
+        let left = without_span(a, b, DVec2::new(3.0, 0.0), DVec2::new(5.0, 0.0));
+        assert_eq!(left.len(), 2);
+        assert!((left[0].1.x - 3.0).abs() < 1e-9);
+        assert!((left[1].0.x - 5.0).abs() < 1e-9);
+        // a face on another line stays whole
+        let other = without_span(a, b, DVec2::new(3.0, 0.3), DVec2::new(5.0, 0.3));
+        assert_eq!(other, vec![(a, b)]);
+        // an opening past its end leaves it whole
+        let past = without_span(a, b, DVec2::new(11.0, 0.0), DVec2::new(12.0, 0.0));
+        assert_eq!(past, vec![(a, b)]);
+    }
     use creabim_core::{Element, Transaction, View, ViewKind};
 
     #[test]

@@ -10045,7 +10045,14 @@ fn drag_annotation(
                     ElementKind::Column(c) => c.mark_at.unwrap_or(DVec2::ZERO),
                     // a lintel's position mark moves, the lintel stays
                     // (George 2026-11-24)
-                    ElementKind::Beam(b) => b.lintel.as_ref()?.mark_at.unwrap_or(DVec2::ZERO),
+                    // an RC beam's (prievlak's) its own
+                    ElementKind::Beam(b) => match &b.lintel {
+                        Some(l) => l.mark_at.unwrap_or(DVec2::ZERO),
+                        None if creabim_core::structural::is_rc_beam(doc.model(), doc.model().get(id)?) => {
+                            b.mark_at.unwrap_or(DVec2::ZERO)
+                        }
+                        None => return None,
+                    },
                     // a stack's mark: the circle moves, its riser stays;
                     // a run's size label moves, the pipe stays
                     ElementKind::Pipe(p) => drawing
@@ -10160,8 +10167,9 @@ fn drag_annotation(
         }),
         Some(ElementKind::Beam(_)) => doc.edit_merged(id, "Move mark", |e| {
             if let ElementKind::Beam(x) = &mut e.kind {
-                if let Some(l) = &mut x.lintel {
-                    l.mark_at = Some(start + p - grab);
+                match &mut x.lintel {
+                    Some(l) => l.mark_at = Some(start + p - grab),
+                    None => x.mark_at = Some(start + p - grab),
                 }
             }
         }),

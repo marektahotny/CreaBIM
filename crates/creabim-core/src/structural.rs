@@ -43,6 +43,36 @@ pub fn is_ring_beam(e: &Element) -> bool {
     matches!(e.kind, ElementKind::Beam(_)) && e.name == RING_BEAM
 }
 
+/// Reinforced concrete by its material's name (not aerated concrete).
+pub fn is_rc_material(model: &Model, material: Option<ElementId>) -> bool {
+    let Some(e) = material.and_then(|m| model.get(m)) else {
+        return false;
+    };
+    let n = e.name.to_lowercase();
+    (n.contains("betón") || n.contains("beton") || n.contains("concrete"))
+        && !n.contains("pórob")
+        && !n.contains("porob")
+        && !n.contains("aerated")
+}
+
+/// Is `e` a reinforced concrete beam between supports drawn as a beam
+/// (a prievlak: wall–column, column–column, as the porch's), not a
+/// lintel, a ring beam, a truss or a board round one? Listed and drawn
+/// with the RC lintels as a P position (George 2026-12-11: "chýbajú
+/// prievlaky medzi stenami a stĺpom a stĺpom a stĺpom … nie sú ani vo
+/// výkaze prekladov"; his výkres tvaru marks such a member P10).
+pub fn is_rc_beam(model: &Model, e: &Element) -> bool {
+    let ElementKind::Beam(b) = &e.kind else {
+        return false;
+    };
+    b.lintel.is_none()
+        && b.framing.is_none()
+        && b.piece.is_none()
+        && crate::wrap::piece_of(e).is_none()
+        && !is_ring_beam(e)
+        && is_rc_material(model, b.material)
+}
+
 fn mm(v: f64) -> i64 {
     (v * 1000.0).round() as i64
 }
@@ -56,8 +86,11 @@ pub fn lintel_positions(model: &Model) -> Vec<LintelPosition> {
         let ElementKind::Beam(b) = &e.kind else {
             continue;
         };
-        let Some(l) = &b.lintel else { continue };
-        let key = l.opening.or(Some(e.id));
+        let key = match &b.lintel {
+            Some(l) => l.opening.or(Some(e.id)),
+            None if is_rc_beam(model, e) => Some(e.id),
+            None => continue,
+        };
         match groups.iter_mut().find(|g| g.0 == key) {
             Some(g) => g.1.push(e.id),
             None => groups.push((key, vec![e.id])),
@@ -111,8 +144,18 @@ pub fn lintel_positions(model: &Model) -> Vec<LintelPosition> {
             )),
         }
     }
+    // the RC beams between supports after the lintels of their storey, so
+    // that the lintels keep their numbers
+    let is_beam = |p: &LintelPosition| {
+        p.groups
+            .first()
+            .and_then(|g| g.first())
+            .and_then(|id| model.get(*id))
+            .is_some_and(|e| is_rc_beam(model, e))
+    };
     out.sort_by(|a, b| {
         a.0.total_cmp(&b.0)
+            .then_with(|| is_beam(&a.1).cmp(&is_beam(&b.1)))
             .then_with(|| mm(a.1.length).cmp(&mm(b.1.length)))
             .then_with(|| a.1.label.cmp(&b.1.label))
     });
@@ -138,8 +181,11 @@ pub fn lintel_positions(model: &Model) -> Vec<LintelPosition> {
 /// pieces' lintel has a [`masonry::CastLintel`])?
 pub fn is_cast(model: &Model, p: &LintelPosition) -> bool {
     p.groups.iter().flatten().any(|id| {
-        matches!(model.get(*id).map(|e| &e.kind),
-            Some(ElementKind::Beam(b)) if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()))
+        model.get(*id).is_some_and(|e| {
+            is_rc_beam(model, e)
+                || matches!(&e.kind,
+                    ElementKind::Beam(b) if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()))
+        })
     })
 }
 
