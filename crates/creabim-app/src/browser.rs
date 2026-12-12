@@ -4,7 +4,7 @@
 //! in its group keeps that place (`View::browser_order`); "Sort by level"
 //! (or "Sort automatically") gives the group back its automatic order.
 
-use creabim_core::{levels, ElementId, ElementKind, Model, Transaction, ViewKind};
+use creabim_core::{ElementId, ElementKind, Model, Transaction, ViewKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewGroup {
@@ -75,41 +75,162 @@ impl ViewGroup {
 
     /// What the automatic order of the group is called.
     pub fn auto_label(self) -> &'static str {
-        match self {
-            ViewGroup::Plans => "Sort by level",
-            _ => "Sort automatically",
+        let _ = self;
+        "Sort alphabetically"
+    }
+}
+
+/// Who a view is drawn for: the browser lists plans, sections and
+/// elevations in a folder for each (George 2026-12-04: "sortovať výkresy
+/// na profesie ... rozkliknúť a uvidím ich zoznam").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Profession {
+    Architecture,
+    Structural,
+    Plumbing,
+    Heating,
+    Ventilation,
+    MedGas,
+    Electrical,
+    FireSafety,
+    /// Another profession of annex 24 of the decree 60/2025 (BLZ, EPS,
+    /// KRA…), its plans on the architecture as a blind underlay, told by
+    /// the code ending their name ("1. NP BLZ", George 2026-12-09).
+    Other(&'static str),
+    Services,
+    Coordination,
+}
+
+impl Profession {
+    /// [`Profession::of`] for the view named `name`: a blind or
+    /// architecture plan whose name ends in an annex 24 code other than
+    /// ASR is that profession's.
+    pub fn of_named(v: &creabim_core::View, name: &str) -> Self {
+        let p = Self::of(v);
+        if p == Profession::Architecture {
+            if let Some((code, _)) = name
+                .rsplit(' ')
+                .next()
+                .and_then(creabim_core::project::annex24)
+                .filter(|(c, _)| !matches!(*c, "ASR" | "STA"))
+            {
+                return Profession::Other(code);
+            }
+        }
+        p
+    }
+
+    pub fn of(v: &creabim_core::View) -> Self {
+        use creabim_core::viewmodes::{Purpose, Trade};
+        match Purpose::of(v) {
+            Purpose::FireSafety => Profession::FireSafety,
+            Purpose::Architecture | Purpose::Blind if v.fire_zones || v.fire_distances => {
+                Profession::FireSafety
+            }
+            Purpose::Architecture | Purpose::Blind => Profession::Architecture,
+            Purpose::Structural => Profession::Structural,
+            Purpose::Trade(Trade::Plumbing) => Profession::Plumbing,
+            Purpose::Trade(Trade::Heating) => Profession::Heating,
+            Purpose::Trade(Trade::Ventilation) => Profession::Ventilation,
+            Purpose::Trade(Trade::MedGas) => Profession::MedGas,
+            Purpose::Trade(Trade::Electrical) => Profession::Electrical,
+            Purpose::Services => Profession::Services,
+            Purpose::Coordination => Profession::Coordination,
         }
     }
+
+    /// Its key in a group's key: "views:plans:ZTI".
+    pub fn key(self) -> &'static str {
+        match self {
+            Profession::Architecture => "ASR",
+            Profession::Structural => "STA",
+            Profession::Plumbing => "ZTI",
+            Profession::Heating => "VYK",
+            Profession::Ventilation => "VZT",
+            Profession::MedGas => "MED",
+            Profession::Other(code) => code,
+            Profession::Electrical => "ELI",
+            Profession::FireSafety => "PBS",
+            Profession::Services => "TZB",
+            Profession::Coordination => "KOO",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Profession::Architecture => "Architecture (ASR)",
+            Profession::Structural => "Structural (STA)",
+            Profession::Plumbing => "Plumbing and gas (ZTI)",
+            Profession::Heating => "Heating and cooling (VYK)",
+            Profession::Ventilation => "Ventilation (VZT)",
+            Profession::MedGas => "Medical gases (MED)",
+            Profession::Other(code) => {
+                // "Bleskozvod a uzemnenie (BLZ)", once a code
+                static TITLES: std::sync::Mutex<Vec<(&str, &'static str)>> =
+                    std::sync::Mutex::new(vec![]);
+                let mut t = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(x) = t.iter().find(|x| x.0 == code) {
+                    return x.1;
+                }
+                let name = creabim_core::project::annex24(code).map_or(code, |x| x.1);
+                let title: &'static str = Box::leak(format!("{name} ({code})").into_boxed_str());
+                t.push((code, title));
+                title
+            }
+            Profession::Electrical => "Electrical (ELI)",
+            Profession::FireSafety => "Fire safety (PBS)",
+            Profession::Services => "All trades",
+            Profession::Coordination => "Coordination",
+        }
+    }
+}
+
+/// Is a group of views listed by profession: plans, sections and
+/// elevations.
+pub fn by_profession(g: ViewGroup) -> bool {
+    matches!(
+        g,
+        ViewGroup::Plans | ViewGroup::Sections | ViewGroup::Elevations
+    )
+}
+
+/// A group's views by profession, in the professions' order, each in the
+/// group's order.
+pub fn professions(model: &Model, ids: &[ElementId]) -> Vec<(Profession, Vec<ElementId>)> {
+    let mut out: Vec<(Profession, Vec<ElementId>)> = vec![];
+    for id in ids {
+        let Some(e) = model.get(*id) else { continue };
+        let ElementKind::View(v) = &e.kind else {
+            continue;
+        };
+        let p = Profession::of_named(v, &e.name);
+        match out.iter_mut().find(|x| x.0 == p) {
+            Some(x) => x.1.push(*id),
+            None => out.push((p, vec![*id])),
+        }
+    }
+    out.sort_by_key(|x| x.0);
+    out
 }
 
 /// Every view of the model, grouped by kind in browser order, leaving out
 /// empty groups.
 pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
-    let elevations: Vec<(ElementId, f64)> = levels::sorted(model)
-        .into_iter()
-        .map(|(id, _, l)| (id, l.elevation))
-        .collect();
-    let level_rank = |level: ElementId| {
-        elevations
-            .iter()
-            .position(|(id, _)| *id == level)
-            .unwrap_or(usize::MAX)
-    };
     let mut out = vec![];
     for g in ViewGroup::ALL {
-        // (manual place, automatic place, model order, id)
-        let mut rows: Vec<(u32, usize, usize, ElementId)> = model
+        // (manual place, name as listed, model order, id): those never
+        // moved by name, alphabetically as Slovak orders words, numbers
+        // by their value (George 2026-11-30)
+        let mut rows: Vec<(u32, CollationKey, usize, ElementId)> = model
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match &e.kind {
-                ElementKind::View(v) if ViewGroup::of_view(v) == g => {
-                    let auto = match v.kind {
-                        ViewKind::Plan { level, .. } => level_rank(level),
-                        _ => 0,
-                    };
-                    // views never moved go after those placed by hand
-                    Some((v.browser_order.unwrap_or(u32::MAX), auto, i, e.id))
-                }
+                ElementKind::View(v) if ViewGroup::of_view(v) == g => Some((
+                    v.browser_order.unwrap_or(u32::MAX),
+                    collation_key(&crate::i18n::tr(&e.name)),
+                    i,
+                    e.id,
+                )),
                 _ => None,
             })
             .collect();
@@ -120,6 +241,77 @@ pub fn view_groups(model: &Model) -> Vec<(ViewGroup, Vec<ElementId>)> {
         out.push((g, rows.into_iter().map(|r| r.3).collect()));
     }
     out
+}
+
+/// A name's place in Slovak alphabetical order: see [`collation_key`].
+pub type CollationKey = Vec<(u8, u64, u32)>;
+
+/// A name's key in Slovak alphabetical order (STN 01 0181): ä, č, ch,
+/// ô, š and ž letters of their own, the other accents only telling
+/// otherwise equal words apart; a run of digits by its value. Each part:
+/// (0 a number, 1 a letter, 2 anything else), its value or letter's
+/// place, and the accent's rank.
+pub fn collation_key(name: &str) -> CollationKey {
+    const ORDER: &str = "aäbcčdefghijklmnoôpqrsštuvwxyzž";
+    let base = |c: char| -> (char, u32) {
+        match c {
+            'á' => ('a', 1),
+            'ď' => ('d', 1),
+            'é' | 'ě' => ('e', 1),
+            'í' => ('i', 1),
+            'ĺ' => ('l', 1),
+            'ľ' => ('l', 2),
+            'ň' => ('n', 1),
+            'ó' => ('o', 1),
+            'ŕ' => ('r', 1),
+            'ř' => ('r', 2),
+            'ť' => ('t', 1),
+            'ú' | 'ů' => ('u', 1),
+            'ý' => ('y', 1),
+            c => (c, 0),
+        }
+    };
+    let chars: Vec<char> = name.trim().to_lowercase().chars().collect();
+    let mut key = vec![];
+    let mut accents = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_digit() {
+            let mut n: u64 = 0;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                n = n
+                    .saturating_mul(10)
+                    .saturating_add(chars[i] as u64 - '0' as u64);
+                i += 1;
+            }
+            key.push((0, n, 0));
+            continue;
+        }
+        // "ch" after "h"
+        if c == 'c' && chars.get(i + 1) == Some(&'h') {
+            key.push((
+                1,
+                ORDER.chars().position(|x| x == 'h').unwrap_or(0) as u64 * 2 + 1,
+                0,
+            ));
+            i += 2;
+            continue;
+        }
+        let (b, accent) = base(c);
+        match ORDER.chars().position(|x| x == b) {
+            Some(p) => {
+                key.push((1, p as u64 * 2, 0));
+                accents.push(accent);
+            }
+            None => key.push((2, c as u64, 0)),
+        }
+        i += 1;
+    }
+    // the accents last: they only tell equal words apart
+    key.push((3, 0, 0));
+    key.extend(accents.into_iter().map(|a| (3, 0, a)));
+    key
 }
 
 /// Does any view of the group have a place set by hand?
@@ -179,7 +371,7 @@ fn set_order(model: &Model, tx: Transaction, id: ElementId, order: Option<u32>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use creabim_core::{sample::sample_house, Document, Element, View};
+    use creabim_core::{levels, sample::sample_house, Document, Element, View};
 
     fn names(model: &Model, group: ViewGroup) -> Vec<String> {
         view_groups(model)
@@ -191,6 +383,18 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn views_go_alphabetically_the_slovak_way() {
+        let mut names = vec![
+            "Rez 10", "Rez 2", "Čelo", "Cesta", "Chodba", "Hala", "Žabka", "Zima",
+        ];
+        names.sort_by_key(|n| collation_key(n));
+        assert_eq!(
+            names,
+            ["Cesta", "Čelo", "Hala", "Chodba", "Rez 2", "Rez 10", "Zima", "Žabka"]
+        );
     }
 
     #[test]
@@ -257,5 +461,53 @@ mod tests {
         let plan = groups[0].1[0];
         let other = groups[1].1[0];
         assert!(reorder(doc.model(), plan, Some(other)).ops.is_empty());
+    }
+
+    /// Plans of one storey for architecture, a trade and the fire drawing
+    /// go to folders of their own, in the professions' order (George
+    /// 2026-12-04).
+    #[test]
+    fn plans_are_listed_by_profession() {
+        use creabim_core::viewmodes::{Purpose, Trade};
+        let mut model = sample_house();
+        let plan = view_groups(&model)
+            .into_iter()
+            .find(|(g, _)| *g == ViewGroup::Plans)
+            .unwrap()
+            .1[0];
+        let base = model.get(plan).unwrap().clone();
+        let mut tx = creabim_core::Transaction::new("views");
+        for (name, how) in [("ZTI", 0), ("PBS", 1), ("VYK", 2)] {
+            let mut e = Element::new(format!("1. NP {name}"), base.kind.clone());
+            if let ElementKind::View(v) = &mut e.kind {
+                match how {
+                    0 => Purpose::Trade(Trade::Plumbing).apply(v),
+                    1 => Purpose::FireSafety.apply(v),
+                    _ => Purpose::Trade(Trade::Heating).apply(v),
+                }
+            }
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut model).unwrap();
+        let ids = view_groups(&model)
+            .into_iter()
+            .find(|(g, _)| *g == ViewGroup::Plans)
+            .unwrap()
+            .1;
+        let by: Vec<(&str, Vec<String>)> = professions(&model, &ids)
+            .into_iter()
+            .map(|(p, ids)| {
+                (
+                    p.key(),
+                    ids.iter()
+                        .map(|id| model.get(*id).unwrap().name.clone())
+                        .collect(),
+                )
+            })
+            .collect();
+        let keys: Vec<&str> = by.iter().map(|x| x.0).collect();
+        assert_eq!(keys, ["ASR", "ZTI", "VYK", "PBS"], "{by:?}");
+        assert_eq!(by[1].1, ["1. NP ZTI"]);
+        assert!(by_profession(ViewGroup::Sections) && !by_profession(ViewGroup::Schedules));
     }
 }

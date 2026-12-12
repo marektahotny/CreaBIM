@@ -4,9 +4,23 @@ on:
   push:
     branches: [main]
   pull_request:
+    # labeled: putting the label "exe" (or "exe-mac") on a pull request runs
+    # CI again and keeps its app files as a download
+    types: [opened, synchronize, reopened, labeled]
+  # Actions › CI › Run workflow: build any branch and keep its app files
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  # App files are built for download only when asked for: a pull request
+  # labelled "exe" (Windows) or "exe-mac" (macOS), a run started by hand, or
+  # a push to main. They are published as a pre-release (Releases page, tag
+  # build-<date>-<version>-<platform>), not as Actions artifacts: artifacts
+  # count towards the 0.5 GB Actions storage of GitHub Free (charged per
+  # GB-hour), release files do not. The cleanup job keeps the two newest
+  # builds of each platform.
+  KEEP_EXE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe') }}
+  KEEP_MAC: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe-mac') }}
 
 jobs:
   test:
@@ -17,11 +31,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Webview libraries
         if: runner.os == 'Linux'
         # a mirror can lag behind its index (404 on a just-updated package):
@@ -46,10 +60,10 @@ jobs:
     name: IFC export validates in IfcOpenShell
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - run: python -m pip install ifcopenshell pytest pypdf jsonschema
@@ -93,8 +107,13 @@ jobs:
           cmp small-house-export.json small-house-export-2.json
           python tools/validate_model_json.py examples/small-house.json small-house-export.json
           python -c "import pypdf; r = pypdf.PdfReader('small-house.pdf', strict=True); assert len(r.pages) == 3"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: env.KEEP_EXE == 'true'
+        # with a $0 Actions budget a full storage refuses uploads: not a CI failure
+        continue-on-error: true
         with:
+          # Actions storage is charged per hour: keep these small files one day
+          retention-days: 1
           name: sample-exports
           path: |
             house.ifc
@@ -108,14 +127,201 @@ jobs:
   windows-build:
     name: Windows app build
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p creabim-app -p creabim-cli
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          name: creabim-windows
-          path: |
-            target/release/creabim-app.exe
-            target/release/creabim.exe
+          # the release tag needs a commit that does not change workflows
+          fetch-depth: 100
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Revit add-in and reader of Revit families (element library)
+        shell: pwsh
+        # built for each Revit version (2024 .NET Framework 4.8, 2025-2026
+        # .NET 8, 2027 .NET 10) and carried in the app (build.rs), which
+        # installs it from Manage > Element library
+        run: |
+          $dotnet = "dotnet"
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) {
+            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+            & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0 -InstallDir "$env:RUNNER_TEMP\dotnet10"
+            $dotnet = "$env:RUNNER_TEMP\dotnet10\dotnet.exe"
+          }
+          foreach ($v in 2024, 2025, 2026, 2027) {
+            & $dotnet build tools/revit-addin/CreaBim.RevitExport.csproj -c Release --no-incremental "-p:RevitVersion=$v"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          "CREABIM_REVIT_ADDIN=$pwd\tools\revit-addin\bin\Release" >> $env:GITHUB_ENV
+          # the reader of Revit families without Revit (RvtIO), carried
+          # beside the app as creabim-rfa.exe (self-contained, one file)
+          & $dotnet publish tools/rfa-reader/CreaBim.RfaReader.csproj -c Release -r win-x64 -o tools/rfa-reader/publish
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # it runs (without arguments it says how it is used, exit 1)
+          $p = Start-Process -FilePath tools/rfa-reader/publish/creabim-rfa.exe -Wait -PassThru -NoNewWindow -RedirectStandardError "$env:RUNNER_TEMP\rfa.err"
+          if ($p.ExitCode -ne 1) { Write-Error "creabim-rfa.exe does not run ($($p.ExitCode))"; exit 1 }
+      - run: cargo build --release -p creabim-app -p creabim-cli
+      - name: Version
+        shell: bash
+        # shown as George numbers it: 0.5.1 is 0.5-1, 0.6.0 is 0.6
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/; s/^([0-9]+\.[0-9]+)\.([1-9][0-9]*)$/\1-\2/')" >> "$GITHUB_ENV"
+      - name: Publish the app as a pre-release
+        if: env.KEEP_EXE == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          name="creabim-windows-$VERSION"
+          # the data standard beside the program, to be replaced by a newer
+          # dss.json from dss.ardit.cz without a new build
+          mkdir -p DSS && cp crates/creabim-core/src/dss/dss.json crates/creabim-core/src/dss/preklad.json DSS/
+          7z a -tzip -mx=9 "$name.zip" ./target/release/creabim-app.exe ./target/release/creabim.exe ./tools/rfa-reader/publish/creabim-rfa.exe ./DSS
+          tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-windows"
+          # GITHUB_TOKEN may not create a tag on a commit that changes
+          # .github/workflows ("Resource not accessible by integration"), so
+          # the tag goes on the newest commit of this build that does not; the
+          # notes name the commit actually built.
+          base=$(git rev-list --no-merges --max-count=100 "$SHA" | while read -r c; do
+            git diff --quiet "$c^" "$c" -- .github/workflows && { echo "$c"; break; }; done)
+          url=$(gh release create "$tag" "$name.zip" --repo "$GITHUB_REPOSITORY" \
+            --target "$base" --prerelease --latest=false \
+            --title "CreaBIM $VERSION Windows ($(date -u +%Y-%m-%d))" \
+            --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Unzip and run creabim-app.exe.")
+          echo "Download: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Apple Silicon (M1 and later) only, built for its own cores: drawing
+  # through Metal (wgpu), the calculations compiled for apple-m1 (NEON and
+  # the rest of ARMv8.5). The app is ad-hoc signed, not notarized: the first
+  # time, right-click CreaBIM.app › Open (or System Settings › Privacy &
+  # Security › Open Anyway).
+  macos-build:
+    name: macOS app build (Apple Silicon)
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: "-C target-cpu=apple-m1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: apple-m1
+      - run: cargo build --release --target aarch64-apple-darwin -p creabim-app -p creabim-cli
+      - name: CLI runs
+        run: |
+          target/aarch64-apple-darwin/release/creabim sample house.creabim.json
+          target/aarch64-apple-darwin/release/creabim pdf house.creabim.json house.pdf
+          file target/aarch64-apple-darwin/release/creabim-app
+      - name: Disk image and zip
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # shown as George numbers it: 0.5.1 is 0.5-1, 0.6.0 is 0.6 (the bundle keeps 0.5.1)
+          SHOWN=$(echo "$VERSION" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/; s/^([0-9]+\.[0-9]+)\.([1-9][0-9]*)$/\1-\2/')
+          echo "VERSION=$SHOWN" >> "$GITHUB_ENV"
+          DATE=$(git log -1 --format=%cs)
+          name="CreaBIM-${SHOWN}-${DATE}-macos-apple-silicon"
+          bash packaging/macos/make-dmg.sh "$VERSION" "$DATE" \
+            target/aarch64-apple-darwin/release "$name.dmg" "$name.zip"
+      - name: The app starts (informational; the runner may have no GPU)
+        continue-on-error: true
+        run: |
+          app=$(mktemp -d)
+          ditto -x -k CreaBIM-*.zip "$app"
+          "$app/CreaBIM.app/Contents/MacOS/CreaBIM" & pid=$!
+          sleep 20
+          kill -0 $pid && echo "running after 20 s"
+          kill $pid || true
+          tail -n 40 ~/Library/Logs/CreaBIM/activity.log || true
+      - name: Publish the app as a pre-release
+        if: env.KEEP_MAC == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          tag="build-$(date -u +%Y%m%d-%H%M)-$VERSION-macos"
+          # GITHUB_TOKEN may not create a tag on a commit that changes
+          # .github/workflows ("Resource not accessible by integration"), so
+          # the tag goes on the newest commit of this build that does not; the
+          # notes name the commit actually built.
+          base=$(git rev-list --no-merges --max-count=100 "$SHA" | while read -r c; do
+            git diff --quiet "$c^" "$c" -- .github/workflows && { echo "$c"; break; }; done)
+          url=$(gh release create "$tag" CreaBIM-*-macos-apple-silicon.dmg CreaBIM-*-macos-apple-silicon.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$base" --prerelease --latest=false \
+            --title "CreaBIM $VERSION macOS Apple Silicon ($(date -u +%Y-%m-%d))" \
+            --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.")
+          echo "Download: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Actions artifacts count towards the 0.5 GB storage of GitHub Free (charged
+  # per GB-hour), so none are kept: app builds still stored as artifacts
+  # (made before builds went to Releases) are moved into a pre-release, every
+  # other artifact older than two hours is deleted (younger ones may belong
+  # to a run still going), and of the build pre-releases only the two newest
+  # of each platform stay (release files cost no Actions storage).
+  artifact-cleanup:
+    name: Keep only the two newest builds
+    needs: [windows-build, macos-build]
+    if: >-
+      always() && (github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'exe')
+      || contains(github.event.pull_request.labels.*.name, 'exe-mac'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Move old app artifacts into pre-releases, delete other artifacts
+        run: |
+          gh api "repos/$REPO/releases?per_page=100" --jq '.[] | .name' > releases.txt
+          : > all.tsv
+          for page in $(seq 1 50); do
+            gh api "repos/$REPO/actions/artifacts?per_page=100&page=$page" \
+              --jq '.artifacts[] | select(.expired | not) | [.id, .name, .created_at, .workflow_run.head_sha] | @tsv' > page.tsv
+            [ -s page.tsv ] || break
+            cat page.tsv >> all.tsv
+          done
+          young=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          while IFS=$'\t' read -r id name created sha; do
+            [ -n "$id" ] || continue
+            [[ "$created" < "$young" ]] || continue
+            case "$name" in
+              creabim-windows-*) platform=windows; version=${name#creabim-windows-} ;;
+              creabim-macos-apple-silicon-*) platform=macos; version=${name#creabim-macos-apple-silicon-} ;;
+              *) platform= ;;
+            esac
+            if [ -n "$platform" ]; then
+              title="CreaBIM $version $platform ($(date -u -d "$created" +%Y-%m-%d))"
+              if ! grep -qxF "$title" releases.txt; then
+                gh api "repos/$REPO/actions/artifacts/$id/zip" > "$name.zip"
+                gh release create "build-$(date -u -d "$created" +%Y%m%d-%H%M)-$version-$platform" "$name.zip" \
+                  --repo "$REPO" --target "$sha" --prerelease --latest=false --title "$title" \
+                  --notes "Build $sha, moved here from the Actions artifact $name. Unzip it." || continue
+              fi
+            fi
+            echo "delete $id $name"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" || true
+          done < all.tsv
+      - name: Keep the two newest builds of each platform
+        run: |
+          # tag_name build-<date>-<version>-<platform> sorts by date; the tag
+          # of a published release is deleted with it
+          gh api "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft or .prerelease) | select(.tag_name | test("^build-[0-9]{8}-[0-9]{4}-")) | [.tag_name, .id, .draft] | @tsv' > builds.tsv
+          for platform in windows macos; do
+            grep -P -- "-$platform\t" builds.tsv | sort -r | tail -n +3 | while IFS=$'\t' read -r tag id draft; do
+              echo "delete release $tag"
+              gh api -X DELETE "repos/$REPO/releases/$id" || continue
+              [ "$draft" = true ] || gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true
+            done
+          done

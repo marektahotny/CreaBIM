@@ -1,0 +1,1178 @@
+{
+ "popis": "CreaBIM: triedy DSS, ktoré program používa, a slovenský preklad názvov vlastností. Vlastnosti tried a povinné vlastnosti pre fázy berie program zo súboru dss.json (Datový standard staveb, dss.ardit.cz). Nový dss.json stačí nahrať do priečinka DSS pri programe; vlastnosť bez prekladu sa ukáže po česky.",
+ "verzia": "2026-12-11",
+ "skupiny": {
+  "E": "dss_templates_construction_entity",
+  "P": "dss_templates_space",
+  "S": "dss_templates_technical_system",
+  "K": "dss_templates_components"
+ },
+ "jednotky": {
+  "měsíc": "mesiac",
+  "Kč": "€"
+ },
+ "aliasy_tried": {
+  "XDC010": "XDC002"
+ },
+ "triedy": [
+  {
+   "kod": "AA01",
+   "skupina": "E",
+   "nazov": "budovy jednobytové"
+  },
+  {
+   "kod": "AAA01",
+   "skupina": "P",
+   "nazov": "izba"
+  },
+  {
+   "kod": "AAB01",
+   "skupina": "P",
+   "nazov": "obytný priestor v interiéri"
+  },
+  {
+   "kod": "ABA01",
+   "skupina": "P",
+   "nazov": "kúpeľňa"
+  },
+  {
+   "kod": "ABB01",
+   "skupina": "P",
+   "nazov": "toaleta"
+  },
+  {
+   "kod": "ABD01",
+   "skupina": "P",
+   "nazov": "šatňa"
+  },
+  {
+   "kod": "BAA01",
+   "skupina": "P",
+   "nazov": "kancelária"
+  },
+  {
+   "kod": "BAG01",
+   "skupina": "P",
+   "nazov": "práčovňa"
+  },
+  {
+   "kod": "BAH01",
+   "skupina": "P",
+   "nazov": "zákrokový priestor"
+  },
+  {
+   "kod": "BBA02",
+   "skupina": "P",
+   "nazov": "kuchynka"
+  },
+  {
+   "kod": "BEA01",
+   "skupina": "P",
+   "nazov": "jedáleň"
+  },
+  {
+   "kod": "CAG01",
+   "skupina": "P",
+   "nazov": "sklad potravín"
+  },
+  {
+   "kod": "CBD01",
+   "skupina": "P",
+   "nazov": "sklad vozidiel v interiéri"
+  },
+  {
+   "kod": "DAC01",
+   "skupina": "P",
+   "nazov": "mechanický inštalačný priestor"
+  },
+  {
+   "kod": "EAC01",
+   "skupina": "P",
+   "nazov": "chodba"
+  },
+  {
+   "kod": "EAD01",
+   "skupina": "P",
+   "nazov": "schodisko"
+  },
+  {
+   "kod": "JA01",
+   "skupina": "S",
+   "nazov": "plynovod – rozvod"
+  },
+  {
+   "kod": "JB01",
+   "skupina": "S",
+   "nazov": "vodovod – studená voda",
+   "ifc": "IfcDistributionSystemWATERSUPPLY"
+  },
+  {
+   "kod": "JB02",
+   "skupina": "S",
+   "nazov": "vodovod – teplá voda",
+   "ifc": "IfcDistributionSystemWATERSUPPLY"
+  },
+  {
+   "kod": "JB03",
+   "skupina": "S",
+   "nazov": "vodovod – cirkulačná voda",
+   "ifc": "IfcDistributionSystemWATERSUPPLY"
+  },
+  {
+   "kod": "JB06",
+   "skupina": "S",
+   "nazov": "vodovod – požiarny",
+   "ifc": "IfcDistributionSystemFIREPROTECTION"
+  },
+  {
+   "kod": "JD02",
+   "skupina": "S",
+   "nazov": "kanalizácia – gravitačná",
+   "ifc": "IfcDistributionSystemSEWAGE"
+  },
+  {
+   "kod": "JE03",
+   "skupina": "S",
+   "nazov": "spalinová cesta",
+   "ifc": "IfcDistributionSystemEXHAUST"
+  },
+  {
+   "kod": "JF01",
+   "skupina": "S",
+   "nazov": "rozvod chladu – prívod",
+   "ifc": "IfcDistributionSystemCHILLEDWATER"
+  },
+  {
+   "kod": "JF02",
+   "skupina": "S",
+   "nazov": "rozvod chladu – spiatočka",
+   "ifc": "IfcDistributionSystemCHILLEDWATER"
+  },
+  {
+   "kod": "JG01",
+   "skupina": "S",
+   "nazov": "rozvod tepla – prívod",
+   "ifc": "IfcDistributionSystemHEATING"
+  },
+  {
+   "kod": "JG02",
+   "skupina": "S",
+   "nazov": "rozvod tepla – spiatočka",
+   "ifc": "IfcDistributionSystemHEATING"
+  },
+  {
+   "kod": "JJ04",
+   "skupina": "S",
+   "nazov": "vzduchotechnika – privádzaný vzduch",
+   "ifc": "IfcDistributionSystemVENTILATION"
+  },
+  {
+   "kod": "JJ05",
+   "skupina": "S",
+   "nazov": "vzduchotechnika – odvádzaný vzduch",
+   "ifc": "IfcDistributionSystemVENTILATION"
+  },
+  {
+   "kod": "JK01",
+   "skupina": "S",
+   "nazov": "rozvod vnútornej elektroinštalácie",
+   "ifc": "IfcDistributionSystemELECTRICAL"
+  },
+  {
+   "kod": "BFA002",
+   "skupina": "K",
+   "nazov": "vodomer"
+  },
+  {
+   "kod": "BFA006",
+   "skupina": "K",
+   "nazov": "plynomer"
+  },
+  {
+   "kod": "BQF002",
+   "skupina": "K",
+   "nazov": "hlásič tuhých látok – bodový (dymový)"
+  },
+  {
+   "kod": "CLC001",
+   "skupina": "K",
+   "nazov": "sedadlo"
+  },
+  {
+   "kod": "CMA008",
+   "skupina": "K",
+   "nazov": "uzavretá vsakovacia nádrž"
+  },
+  {
+   "kod": "CMB001",
+   "skupina": "K",
+   "nazov": "skriňa"
+  },
+  {
+   "kod": "CMB003",
+   "skupina": "K",
+   "nazov": "zásobník"
+  },
+  {
+   "kod": "EAA001",
+   "skupina": "K",
+   "nazov": "svietidlo"
+  },
+  {
+   "kod": "EAA002",
+   "skupina": "K",
+   "nazov": "núdzové svietidlo s vlastnou batériou"
+  },
+  {
+   "kod": "EBA001",
+   "skupina": "K",
+   "nazov": "elektrický ohrievač kvapalín"
+  },
+  {
+   "kod": "EBA002",
+   "skupina": "K",
+   "nazov": "elektrický vykurovací zásobník"
+  },
+  {
+   "kod": "EBA003",
+   "skupina": "K",
+   "nazov": "elektrický kotol"
+  },
+  {
+   "kod": "EGA002",
+   "skupina": "K",
+   "nazov": "tepelné čerpadlo – vzduch–kvapalina"
+  },
+  {
+   "kod": "EMA004",
+   "skupina": "K",
+   "nazov": "koncový spaľovací predmet"
+  },
+  {
+   "kod": "EMB002",
+   "skupina": "K",
+   "nazov": "spaľovací kotol – plynné palivá"
+  },
+  {
+   "kod": "EPA001",
+   "skupina": "K",
+   "nazov": "vykurovacia plocha"
+  },
+  {
+   "kod": "EPC001",
+   "skupina": "K",
+   "nazov": "vykurovací panel"
+  },
+  {
+   "kod": "EQD001",
+   "skupina": "K",
+   "nazov": "chladiaca jednotka"
+  },
+  {
+   "kod": "FMA001",
+   "skupina": "K",
+   "nazov": "požiarna klapka"
+  },
+  {
+   "kod": "FQC002",
+   "skupina": "K",
+   "nazov": "madlo"
+  },
+  {
+   "kod": "FQD002",
+   "skupina": "K",
+   "nazov": "zábradlie"
+  },
+  {
+   "kod": "GQB002",
+   "skupina": "K",
+   "nazov": "mechanický ventilátor – axiálny"
+  },
+  {
+   "kod": "HQB003",
+   "skupina": "K",
+   "nazov": "filter"
+  },
+  {
+   "kod": "KHA001",
+   "skupina": "K",
+   "nazov": "regulátor kvapaliny"
+  },
+  {
+   "kod": "NAB003",
+   "skupina": "K",
+   "nazov": "deliaca priečka"
+  },
+  {
+   "kod": "NCD001",
+   "skupina": "K",
+   "nazov": "podhľad"
+  },
+  {
+   "kod": "NCE003",
+   "skupina": "K",
+   "nazov": "strešný plášť plochej strechy"
+  },
+  {
+   "kod": "NCE004",
+   "skupina": "K",
+   "nazov": "strešný plášť šikmej strechy"
+  },
+  {
+   "kod": "QQA002",
+   "skupina": "K",
+   "nazov": "okno"
+  },
+  {
+   "kod": "QQA003",
+   "skupina": "K",
+   "nazov": "svetlík"
+  },
+  {
+   "kod": "QQB002",
+   "skupina": "K",
+   "nazov": "balkónové dvere"
+  },
+  {
+   "kod": "QQC001",
+   "skupina": "K",
+   "nazov": "dvere"
+  },
+  {
+   "kod": "QQC002",
+   "skupina": "K",
+   "nazov": "otočné dvere"
+  },
+  {
+   "kod": "QQC003",
+   "skupina": "K",
+   "nazov": "posuvné dvere"
+  },
+  {
+   "kod": "RMA001",
+   "skupina": "K",
+   "nazov": "spätný ventil"
+  },
+  {
+   "kod": "RNA001",
+   "skupina": "K",
+   "nazov": "uzatváracia armatúra na kvapaliny"
+  },
+  {
+   "kod": "RNA002",
+   "skupina": "K",
+   "nazov": "regulačná armatúra na kvapaliny"
+  },
+  {
+   "kod": "RNA003",
+   "skupina": "K",
+   "nazov": "výtoková armatúra"
+  },
+  {
+   "kod": "RNA006",
+   "skupina": "K",
+   "nazov": "hydrant – vnútorné odberné miesto"
+  },
+  {
+   "kod": "RNB001",
+   "skupina": "K",
+   "nazov": "uzatváracia armatúra na plyn"
+  },
+  {
+   "kod": "RNB006",
+   "skupina": "K",
+   "nazov": "vzduchotechnická klapka – regulačná"
+  },
+  {
+   "kod": "RNB008",
+   "skupina": "K",
+   "nazov": "regulovateľná vyústka"
+  },
+  {
+   "kod": "RNB010",
+   "skupina": "K",
+   "nazov": "regulátor plynu"
+  },
+  {
+   "kod": "RNB011",
+   "skupina": "K",
+   "nazov": "bezpečnostný uzáver plynu"
+  },
+  {
+   "kod": "RQC002",
+   "skupina": "K",
+   "nazov": "tlmič hluku na potrubí"
+  },
+  {
+   "kod": "TRA001",
+   "skupina": "K",
+   "nazov": "vegetácia"
+  },
+  {
+   "kod": "TRA002",
+   "skupina": "K",
+   "nazov": "strom"
+  },
+  {
+   "kod": "UBE001",
+   "skupina": "K",
+   "nazov": "stôl"
+  },
+  {
+   "kod": "ULC011",
+   "skupina": "K",
+   "nazov": "základový pás"
+  },
+  {
+   "kod": "ULD001",
+   "skupina": "K",
+   "nazov": "stĺp nosný"
+  },
+  {
+   "kod": "ULE001",
+   "skupina": "K",
+   "nazov": "nosník"
+  },
+  {
+   "kod": "ULG004",
+   "skupina": "K",
+   "nazov": "základová pätka"
+  },
+  {
+   "kod": "ULK001",
+   "skupina": "K",
+   "nazov": "nosná doska"
+  },
+  {
+   "kod": "ULM001",
+   "skupina": "K",
+   "nazov": "stena nosná"
+  },
+  {
+   "kod": "UVA001",
+   "skupina": "K",
+   "nazov": "stolička"
+  },
+  {
+   "kod": "UVB001",
+   "skupina": "K",
+   "nazov": "posteľ"
+  },
+  {
+   "kod": "WPA001",
+   "skupina": "K",
+   "nazov": "rúra kruhová"
+  },
+  {
+   "kod": "WPB001",
+   "skupina": "K",
+   "nazov": "rúra nekruhová"
+  },
+  {
+   "kod": "XDB001",
+   "skupina": "K",
+   "nazov": "zásuvka nízkeho napätia"
+  },
+  {
+   "kod": "XDC002",
+   "skupina": "K",
+   "nazov": "rozvádzač NN vrátane výzbroje"
+  },
+  {
+   "kod": "XKA001",
+   "skupina": "K",
+   "nazov": "zariaďovací predmet"
+  },
+  {
+   "kod": "XKA003",
+   "skupina": "K",
+   "nazov": "umývadlo"
+  },
+  {
+   "kod": "XKB001",
+   "skupina": "K",
+   "nazov": "záchod"
+  },
+  {
+   "kod": "XKC001",
+   "skupina": "K",
+   "nazov": "pisoár"
+  },
+  {
+   "kod": "XKE001",
+   "skupina": "K",
+   "nazov": "vpust"
+  },
+  {
+   "kod": "XMA012",
+   "skupina": "K",
+   "nazov": "čistiaca komora, čistiaca tvarovka"
+  },
+  {
+   "kod": "XMC001",
+   "skupina": "K",
+   "nazov": "revízna šachta"
+  },
+  {
+   "kod": "XSA001",
+   "skupina": "K",
+   "nazov": "podesta"
+  },
+  {
+   "kod": "XSB001",
+   "skupina": "K",
+   "nazov": "rameno schodiska"
+  },
+  {
+   "kod": "XTB001",
+   "skupina": "K",
+   "nazov": "šachta"
+  },
+  {
+   "kod": "XZA003",
+   "skupina": "K",
+   "nazov": "zariadenie na medicinálne plyny"
+  },
+  {
+   "kod": "CPA001",
+   "skupina": "K",
+   "nazov": "teplovodný zásobník"
+  },
+  {
+   "kod": "EBF000",
+   "skupina": "K",
+   "nazov": "elektrický ohrevný predmet odovzdávajúci teplo prietokom elektrického prúdu (indukčná varná doska)"
+  },
+  {
+   "kod": "EBH000",
+   "skupina": "K",
+   "nazov": "elektrický ohrevný predmet odovzdávajúci teplo okolitými povrchmi (elektrická rúra, sporák)"
+  },
+  {
+   "kod": "ECC000",
+   "skupina": "K",
+   "nazov": "elektrický chladiaci predmet využívajúci zmenu skupenstva (chladnička, mraznička)"
+  },
+  {
+   "kod": "EPD000",
+   "skupina": "K",
+   "nazov": "vykurovací predmet s núteným prúdením vzduchu (teplovzdušná jednotka vodná, fan-coil)"
+  },
+  {
+   "kod": "GPA006",
+   "skupina": "K",
+   "nazov": "prečerpávacia stanica"
+  },
+  {
+   "kod": "HKA000",
+   "skupina": "K",
+   "nazov": "predmet povrchovej úpravy na prípravu povrchu (umývačka riadu)"
+  },
+  {
+   "kod": "HPA001",
+   "skupina": "K",
+   "nazov": "sušička"
+  },
+  {
+   "kod": "NCD002",
+   "skupina": "K",
+   "nazov": "podhľad – celistvý"
+  },
+  {
+   "kod": "NED002",
+   "skupina": "K",
+   "nazov": "strešné oplechovanie"
+  },
+  {
+   "kod": "PZB000",
+   "skupina": "K",
+   "nazov": "viacdruhový oznamovací predmet pre viac informácií (televízor)"
+  },
+  {
+   "kod": "RQA002",
+   "skupina": "K",
+   "nazov": "izolácia – tepelná"
+  },
+  {
+   "kod": "RQB002",
+   "skupina": "K",
+   "nazov": "hydroizolácia"
+  },
+  {
+   "kod": "SJA002",
+   "skupina": "K",
+   "nazov": "spínač"
+  },
+  {
+   "kod": "WMB001",
+   "skupina": "K",
+   "nazov": "žľab"
+  },
+  {
+   "kod": "XZA001",
+   "skupina": "K",
+   "nazov": "multikonektor (rozdeľovač a zberač)"
+  },
+  {
+   "kod": "UMC002",
+   "skupina": "K",
+   "nazov": "podkladová vrstva"
+  },
+  {
+   "kod": "UMB001",
+   "skupina": "K",
+   "nazov": "výstužná sieť"
+  }
+ ],
+ "vlastnosti": {
+  "DS standard": "DS štandard",
+  "Reference materiálu": "referencia materiálu",
+  "Reference výrobku": "referencia výrobku",
+  "TUDU": "TUDU",
+  "aplikace ochranných prostředků": "aplikácia ochranných prostriedkov",
+  "barva": "farba",
+  "barva kování": "farba kovania",
+  "barva křídla": "farba krídla",
+  "barva skla": "farba skla",
+  "barva zárubně": "farba zárubne",
+  "bezbariérovost": "bezbariérovosť",
+  "bezpečnostní odolnost": "bezpečnostná odolnosť",
+  "botanický druh": "botanický druh",
+  "budova je kulturní památkou": "budova je kultúrnou pamiatkou",
+  "cena – rámcová pořizovací": "cena – rámcová obstarávacia",
+  "charakter měření": "charakter merania",
+  "chemická ochrana dřeva": "chemická ochrana dreva",
+  "chladicí výkon [kW]": "chladiaci výkon [kW]",
+  "chlazení": "chladenie",
+  "datum dokončení": "dátum dokončenia",
+  "datum funkční zkoušky": "dátum funkčnej skúšky",
+  "datum instalace": "dátum inštalácie",
+  "datum konce platnosti servisu": "dátum konca platnosti servisu",
+  "datum konce platnosti záruky": "dátum konca platnosti záruky",
+  "datum koordinační funkční zkoušky": "dátum koordinačnej funkčnej skúšky",
+  "datum plánované revize": "dátum plánovanej revízie",
+  "datum poslední kontroly provozuschopnosti": "dátum poslednej kontroly prevádzkyschopnosti",
+  "datum posledního servisu": "dátum posledného servisu",
+  "datum uvedení do provozu": "dátum uvedenia do prevádzky",
+  "datum výchozí kontroly": "dátum východiskovej kontroly",
+  "datum výchozí revize": "dátum východiskovej revízie",
+  "datum výroby": "dátum výroby",
+  "datum zahájení prací": "dátum začatia prác",
+  "diferenční tlakoměr": "diferenčný tlakomer",
+  "doba trvání do": "doba trvania do",
+  "dodavatel – smluvní": "dodávateľ – zmluvný",
+  "doklad o certifikaci": "doklad o certifikácii",
+  "doklad o funkční zkoušce": "doklad o funkčnej skúške",
+  "doklad o montáži": "doklad o montáži",
+  "doklad o oprávnění osob k montáži": "doklad o oprávnení osôb na montáž",
+  "doklad potvrzující požadované vlastnosti z PBŘ": "doklad potvrdzujúci požadované vlastnosti z PBRS",
+  "dopravní výška [m]": "dopravná výška [m]",
+  "druh armatury": "druh armatúry",
+  "druh bezpečnostního uzávěru": "druh bezpečnostného uzáveru",
+  "druh dřeva": "druh dreva",
+  "druh filtrační vložky": "druh filtračnej vložky",
+  "druh filtru": "druh filtra",
+  "druh hasiva": "druh hasiva",
+  "druh konstrukce": "druh konštrukcie",
+  "druh konstrukčního systému": "druh konštrukčného systému",
+  "druh měření průtoku": "druh merania prietoku",
+  "druh nátěru": "druh náteru",
+  "druh paliva připojeného spotřebiče": "druh paliva pripojeného spotrebiča",
+  "druh provozu": "druh prevádzky",
+  "druh regulátoru": "druh regulátora",
+  "druh systému": "druh systému",
+  "druh trubky": "druh rúry",
+  "druh uzavírání filtru": "druh uzatvárania filtra",
+  "dálkový odečet": "diaľkový odpočet",
+  "dálkový přenos": "diaľkový prenos",
+  "délka": "dĺžka",
+  "délka dostřiku [m]": "dĺžka dostreku [m]",
+  "délka hadice [m]": "dĺžka hadice [m]",
+  "délka zemní soupravy [mm]": "dĺžka zemnej súpravy [mm]",
+  "emise formaldehydu": "emisie formaldehydu",
+  "emise těkavých organických látek": "emisie prchavých organických látok",
+  "emise částečně těkavých organických látek": "emisie čiastočne prchavých organických látok",
+  "etapa života": "etapa života",
+  "evidenční staničení": "evidenčné staničenie",
+  "evidenční číslo": "evidenčné číslo",
+  "faktor difuzního odporu": "faktor difúzneho odporu",
+  "faktor účinnosti zdroje chladu – neurčený ukazatel": "faktor účinnosti zdroja chladu – neurčený ukazovateľ",
+  "frekvence": "frekvencia",
+  "funkce armatury": "funkcia armatúry",
+  "fáze": "fáza",
+  "fáze projektu": "fáza projektu",
+  "hladina akustického tlaku": "hladina akustického tlaku",
+  "hloubka": "hĺbka",
+  "hloubka stavby": "hĺbka stavby",
+  "hmotnost": "hmotnosť",
+  "hmotnost na jednotku délky": "hmotnosť na jednotku dĺžky",
+  "hmotnostní vlhkost": "hmotnostná vlhkosť",
+  "hořlavé kapaliny ve stavbě": "horľavé kvapaliny v stavbe",
+  "hořlavé nebo hoření podporující plynů": "horľavé alebo horenie podporujúce plyny",
+  "index šíření plamene po povrchu": "index šírenia plameňa po povrchu",
+  "intenzita osvětlení": "intenzita osvetlenia",
+  "interval kontroly [měsíce]": "interval kontroly [mesiace]",
+  "interval kontroly provozuschopnosti [měsíce]": "interval kontroly prevádzkyschopnosti [mesiace]",
+  "interval revize [měsíce]": "interval revízie [mesiace]",
+  "jemnost síta [μm]": "jemnosť sita [μm]",
+  "jmenovitá světlost výstupu odkalení": "menovitá svetlosť výstupu odkalenia",
+  "jmenovité napětí": "menovité napätie",
+  "jmenovitý proud": "menovitý prúd",
+  "jmenovitý průměr": "menovitý priemer",
+  "jmenovitý průměr hadice": "menovitý priemer hadice",
+  "jmenovitý průměr vstupu": "menovitý priemer vstupu",
+  "jmenovitý průměr výstupu": "menovitý priemer výstupu",
+  "jmenovitý průtok": "menovitý prietok",
+  "jmenovitý příkon": "menovitý príkon",
+  "jmenovitý tlak": "menovitý tlak",
+  "jmenovitý výkon": "menovitý výkon",
+  "kapacita stavebního předmětu": "kapacita stavebného predmetu",
+  "kapacita – počet osob": "kapacita – počet osôb",
+  "kategorie plynového zařízení": "kategória plynového zariadenia",
+  "kategorie stavebního výrobku": "kategória stavebného výrobku",
+  "klasifikace typu – desky z orientovaných plochých třísek": "klasifikácia typu – dosky z orientovaných plochých triesok",
+  "klasifikační systém": "klasifikačný systém",
+  "koncový snímač": "koncový snímač",
+  "konec fáze etapy": "koniec fázy etapy",
+  "konstrukční provedení": "konštrukčné vyhotovenie",
+  "konstrukční systém": "konštrukčný systém",
+  "kotvení": "kotvenie",
+  "kouřotěsnost": "dymotesnosť",
+  "kvalita vzduchu pro osoby": "kvalita vzduchu pre osoby",
+  "manuál údržby": "manuál údržby",
+  "maximální průtok": "maximálny prietok",
+  "maximální tlaková ztráta filtru": "maximálna tlaková strata filtra",
+  "mez kluzu": "medza klzu",
+  "minimální hydrodynamický tlak při odběru požární vody": "minimálny hydrodynamický tlak pri odbere požiarnej vody",
+  "minimální průtok": "minimálny prietok",
+  "minimální průtočné množství": "minimálne prietočné množstvo",
+  "minimální tlak": "minimálny tlak",
+  "množství betonářské výztuže": "množstvo betonárskej výstuže",
+  "množství betonářské výztuže na m3": "množstvo betonárskej výstuže na m3",
+  "množství hasiva [m³]": "množstvo hasiva [m³]",
+  "množství hořlavé kapaliny ve stavbě [m³]": "množstvo horľavej kvapaliny v stavbe [m³]",
+  "množství látek s akutní toxicitou [kg]": "množstvo látok s akútnou toxicitou [kg]",
+  "množství předpínací výztuže": "množstvo predpínacej výstuže",
+  "množství střeliva ve skladu [ks]": "množstvo streliva v sklade [ks]",
+  "místo stavby": "miesto stavby",
+  "měrná tepelná kapacita": "merná tepelná kapacita",
+  "namáhání ohněm z dolní strany": "namáhanie ohňom z dolnej strany",
+  "namáhání ohněm z horní strany": "namáhanie ohňom z hornej strany",
+  "namáhání ohněm z vnitřní strany": "namáhanie ohňom z vnútornej strany",
+  "namáhání ohněm z vnější strany": "namáhanie ohňom z vonkajšej strany",
+  "napájecí napětí": "napájacie napätie",
+  "napěťová hladina elektrické soustavy": "napäťová hladina elektrickej sústavy",
+  "nebezpečné látky a ekologická zátěž": "nebezpečné látky a ekologická záťaž",
+  "noční uzávěr": "nočný uzáver",
+  "nucené větrání": "nútené vetranie",
+  "náhradní díly": "náhradné diely",
+  "násobnost výměny vzduchu": "násobnosť výmeny vzduchu",
+  "návod k obsluze": "návod na obsluhu",
+  "návrhová životnost": "návrhová životnosť",
+  "název druhu dřeva": "názov druhu dreva",
+  "název místnosti": "názov miestnosti",
+  "název stavby": "názov stavby",
+  "název stavebního objektu": "názov stavebného objektu",
+  "název stavebního předmětu": "názov stavebného predmetu",
+  "obestavěný prostor": "obstavaný priestor",
+  "objem": "objem",
+  "objem [l]": "objem [l]",
+  "objem hořlavých nebo hoření podporující plynů [l]": "objem horľavých alebo horenie podporujúcich plynov [l]",
+  "objem obsahu": "objem obsahu",
+  "objem zásobníku hořlavých nebo hoření podporujících plynů [m³]": "objem zásobníka horľavých alebo horenie podporujúcich plynov [m³]",
+  "objemová hmotnost": "objemová hmotnosť",
+  "obsah pentachlorfenolu": "obsah pentachlórfenolu",
+  "obsah, emise a/nebo uvolňování nebezpečných látek": "obsah, emisie a/alebo uvoľňovanie nebezpečných látok",
+  "obvod": "obvod",
+  "obvod kmene": "obvod kmeňa",
+  "odlučivost filtru": "odlučivosť filtra",
+  "odlučovač": "odlučovač",
+  "odolnost na zatížení větrem": "odolnosť proti zaťaženiu vetrom",
+  "odolnost proti nárazu": "odolnosť proti nárazu",
+  "odvod ZOKT": "odvod ZOTT",
+  "odůvodnění výjimky z požadavku na výstavbu": "odôvodnenie výnimky z požiadavky na výstavbu",
+  "ostatní dveřní prvky": "ostatné dverné prvky",
+  "označení": "označenie",
+  "označení podobjektu": "označenie podobjektu",
+  "označení položky": "označenie položky",
+  "označení profilu": "označenie profilu",
+  "označení rozváděče": "označenie rozvádzača",
+  "označení stavebního objektu": "označenie stavebného objektu",
+  "označení systému": "označenie systému",
+  "označení části objektu": "označenie časti objektu",
+  "označení šablony vlastností": "označenie šablóny vlastností",
+  "palivový příkon": "palivový príkon",
+  "paniková hrazda": "paniková hrazda",
+  "panikové kování": "panikové kovanie",
+  "pevnost plastu MRS": "pevnosť plastu MRS",
+  "plocha": "plocha",
+  "plocha bytů": "plocha bytov",
+  "plocha průřezu": "plocha prierezu",
+  "plocha smyček a okruhů": "plocha slučiek a okruhov",
+  "plošná hmotnost": "plošná hmotnosť",
+  "pobytové místnosti v podzemním podlaží": "pobytové miestnosti v podzemnom podlaží",
+  "podlahová plocha": "podlahová plocha",
+  "podlaží": "podlažie",
+  "podrobná specifikace": "podrobná špecifikácia",
+  "pohledovost": "pohľadovosť",
+  "pojistný ventil": "poistný ventil",
+  "poloha hrdel": "poloha hrdiel",
+  "poloha montážního umístění": "poloha montážneho umiestnenia",
+  "polohová orientace": "polohová orientácia",
+  "poloměr": "polomer",
+  "popis poklopu": "popis poklopu",
+  "popis zdicích prvků": "popis murovacích prvkov",
+  "poskytovatel servisu": "poskytovateľ servisu",
+  "povrch – vnější": "povrch – vonkajší",
+  "povrchová úprava": "povrchová úprava",
+  "povrchová úprava kování": "povrchová úprava kovania",
+  "povrchová úprava křídla": "povrchová úprava krídla",
+  "povrchová úprava křídla – vnitřní": "povrchová úprava krídla – vnútorná",
+  "povrchová úprava křídla – vnější": "povrchová úprava krídla – vonkajšia",
+  "povrchová úprava rámu": "povrchová úprava rámu",
+  "povrchová úprava rámu – vnitřní": "povrchová úprava rámu – vnútorná",
+  "povrchová úprava rámu – vnější": "povrchová úprava rámu – vonkajšia",
+  "povrchová úprava zárubně": "povrchová úprava zárubne",
+  "povrchová úprava – vnitřní": "povrchová úprava – vnútorná",
+  "povrchová úprava – vnější": "povrchová úprava – vonkajšia",
+  "pozice": "pozícia",
+  "počet": "počet",
+  "počet bytů": "počet bytov",
+  "počet bytů zvláštního určení": "počet bytov osobitného určenia",
+  "počet hrdel": "počet hrdiel",
+  "počet jistících stupňů": "počet istiacich stupňov",
+  "počet křídel": "počet krídel",
+  "počet nadzemních podlaží": "počet nadzemných podlaží",
+  "počet nadzemních podlaží z požárního hlediska": "počet nadzemných podlaží z požiarneho hľadiska",
+  "počet osob vyžadujících asistenci": "počet osôb vyžadujúcich asistenciu",
+  "počet parkovacích stání – ZTP": "počet parkovacích státí – ZŤP",
+  "počet parkovacích stání – autobusy": "počet parkovacích státí – autobusy",
+  "počet parkovacích stání – jízdní kola": "počet parkovacích státí – bicykle",
+  "počet parkovacích stání – lehká užitková vozidla": "počet parkovacích státí – ľahké úžitkové vozidlá",
+  "počet parkovacích stání – motocykly": "počet parkovacích státí – motocykle",
+  "počet parkovacích stání – osobní vozidla mimo ZTP": "počet parkovacích státí – osobné vozidlá okrem ZŤP",
+  "počet parkovacích stání – velká nákladní vozidla": "počet parkovacích státí – veľké nákladné vozidlá",
+  "počet podzemních podlaží": "počet podzemných podlaží",
+  "počet podzemních podlaží z požárního hlediska": "počet podzemných podlaží z požiarneho hľadiska",
+  "počet stupňů filtrace": "počet stupňov filtrácie",
+  "počet topných patron": "počet vykurovacích patrón",
+  "počet těles filtru": "počet telies filtra",
+  "počet ubytovaných osob": "počet ubytovaných osôb",
+  "počet uzavíracích armatur": "počet uzatváracích armatúr",
+  "počet výměníků": "počet výmenníkov",
+  "počet vývodů": "počet vývodov",
+  "počátek fáze etapy": "začiatok fázy etapy",
+  "požadavky PBŘ": "požiadavky PBRS",
+  "požadovné jištění – SIL": "požadované istenie – SIL",
+  "požární odolnost ZOKT – navržená podle EN 13501–4": "požiarna odolnosť ZOTT – navrhnutá podľa EN 13501-4",
+  "požární odolnost – deklarovaná – druh konstrukce": "požiarna odolnosť – deklarovaná – druh konštrukcie",
+  "požární odolnost – deklarovaná – kritérium": "požiarna odolnosť – deklarovaná – kritérium",
+  "požární odolnost – deklarovaná – čas": "požiarna odolnosť – deklarovaná – čas",
+  "požární odolnost – navržená – druh konstrukce": "požiarna odolnosť – navrhnutá – druh konštrukcie",
+  "požární odolnost – navržená – kritérium": "požiarna odolnosť – navrhnutá – kritérium",
+  "požární odolnost – navržená – čas": "požiarna odolnosť – navrhnutá – čas",
+  "požární odolnost – požadovaná – druh konstrukce": "požiarna odolnosť – požadovaná – druh konštrukcie",
+  "požární odolnost – požadovaná – kritérium": "požiarna odolnosť – požadovaná – kritérium",
+  "požární odolnost – požadovaná – čas": "požiarna odolnosť – požadovaná – čas",
+  "požární výška objektu": "požiarna výška objektu",
+  "požární úsek": "požiarny úsek",
+  "procento přimísení pěnidla": "percento primiešania penidla",
+  "prohlášení o shodě": "vyhlásenie o zhode",
+  "propustnost vodní páry": "priepustnosť vodnej pary",
+  "prostory pro osoby vyžadující asistenci při evakuaci": "priestory pre osoby vyžadujúce asistenciu pri evakuácii",
+  "prostory určené ke spánku": "priestory určené na spanie",
+  "prostory určené pro veřejnost": "priestory určené pre verejnosť",
+  "protikorozní ochrana": "protikorózna ochrana",
+  "provedení": "vyhotovenie",
+  "provozní hmotnost": "prevádzková hmotnosť",
+  "provozní tlak": "prevádzkový tlak",
+  "práh": "prah",
+  "průchozí výška": "priechodná výška",
+  "průchozí šířka": "priechodná šírka",
+  "průměr": "priemer",
+  "průměrná ztráta tlaku": "priemerná strata tlaku",
+  "průtok": "prietok",
+  "průtok chlazení": "prietok chladenia",
+  "průtok topení": "prietok vykurovania",
+  "průtok vzduchu": "prietok vzduchu",
+  "průtok vzduchu – odvod": "prietok vzduchu – odvod",
+  "průtok vzduchu – přívod": "prietok vzduchu – prívod",
+  "průtokový součinitel kv": "prietokový súčiniteľ kv",
+  "průvzdušnost": "prievzdušnosť",
+  "předpětí": "predpätie",
+  "přesnost": "presnosť",
+  "převodovka": "prevodovka",
+  "přiměšování pěnidla": "primiešavanie penidla",
+  "připojení – ACS": "pripojenie – ACS",
+  "připojení – EPS": "pripojenie – EPS",
+  "připojení – EZS": "pripojenie – EZS",
+  "připojení – KAN": "pripojenie – KAN",
+  "připojení – MAR": "pripojenie – MaR",
+  "připojení – PZTS": "pripojenie – PZTS",
+  "připojení – SIL": "pripojenie – SIL",
+  "připojení – SLA": "pripojenie – SLA",
+  "připojení – VZT": "pripojenie – VZT",
+  "připojení – jiný systém": "pripojenie – iný systém",
+  "přímočinnost": "priamočinnosť",
+  "příslušenství": "príslušenstvo",
+  "přívod ZOKT": "prívod ZOTT",
+  "půdorysná délka": "pôdorysná dĺžka",
+  "půdorysná šířka": "pôdorysná šírka",
+  "reference": "referencia",
+  "referencované výkresy": "referencované výkresy",
+  "referenční číslo / název": "referenčné číslo, názov",
+  "rok výroby": "rok výroby",
+  "rozměry": "rozmery",
+  "rozměry průřezu": "rozmery prierezu",
+  "rozměry šachty": "rozmery šachty",
+  "rozsah průtoku": "rozsah prietoku",
+  "rozsah teplot": "rozsah teplôt",
+  "rozsah tlaku": "rozsah tlaku",
+  "rozteč": "rozteč",
+  "rozvinutá délka": "rozvinutá dĺžka",
+  "rozvinutá plocha": "rozvinutá plocha",
+  "rozvinutá šířka": "rozvinutá šírka",
+  "rychlost uzavírání": "rýchlosť uzatvárania",
+  "samozavírač": "samozatvárač",
+  "sklad střeliva": "sklad streliva",
+  "skladba skla": "skladba skla",
+  "sklon [%]": "sklon [%]",
+  "sklon [°]": "sklon [°]",
+  "skupina elementů": "skupina elementov",
+  "skupina přesnosti": "skupina presnosti",
+  "směr hrdel": "smer hrdiel",
+  "solární faktor": "solárny faktor",
+  "součet jmenovitých chladicích výkonů zdrojů budovy": "súčet menovitých chladiacich výkonov zdrojov budovy",
+  "součinitel prostupu tepla – deklarovaný": "súčiniteľ prechodu tepla – deklarovaný",
+  "součinitel prostupu tepla – navržený": "súčiniteľ prechodu tepla – navrhnutý",
+  "součinitel prostupu tepla – požadovaný": "súčiniteľ prechodu tepla – požadovaný",
+  "součinitel tepelné vodivosti – deklarovaný": "súčiniteľ tepelnej vodivosti – deklarovaný",
+  "součinitel tepelné vodivosti – navržený": "súčiniteľ tepelnej vodivosti – navrhnutý",
+  "součást chráněné únikové cesty": "súčasť chránenej únikovej cesty",
+  "součást nechráněné únikové cesty": "súčasť nechránenej únikovej cesty",
+  "specifikace": "špecifikácia",
+  "specifikace betonu": "špecifikácia betónu",
+  "spára": "škára",
+  "standardní rozměrový poměr": "štandardný rozmerový pomer",
+  "staničení": "staničenie",
+  "staničení do": "staničenie do",
+  "staničení od": "staničenie od",
+  "stavba určena výhradně k bydlení": "stavba určená výhradne na bývanie",
+  "stavba určená k nakládání s výbušninami": "stavba určená na zaobchádzanie s výbušninami",
+  "stavba ve které se nachází stálý úkryt": "stavba, v ktorej sa nachádza stály úkryt",
+  "stavba ve které se skladují pyrotechnické výrobky": "stavba, v ktorej sa skladujú pyrotechnické výrobky",
+  "stavba ve které se vyskytují látky s akutní toxicitou": "stavba, v ktorej sa vyskytujú látky s akútnou toxicitou",
+  "stavební délka": "stavebná dĺžka",
+  "stavební postup / etapa výstavby": "stavebný postup / etapa výstavby",
+  "stavební výrobek": "stavebný výrobok",
+  "stupeň krytí IP": "stupeň krytia IP",
+  "stupeň nastavení": "stupeň nastavenia",
+  "světelný okruh": "svetelný okruh",
+  "světelný tok": "svetelný tok",
+  "světelný činitel prostupu": "svetelný činiteľ prestupu",
+  "světlá výška": "svetlá výška",
+  "systém generálního klíče": "systém generálneho kľúča",
+  "technický list": "technický list",
+  "technologie realizace": "technológia realizácie",
+  "tepelná clona": "tepelná clona",
+  "tepelná izolace": "tepelná izolácia",
+  "tepelná ztráta": "tepelná strata",
+  "tepelná zátěž": "tepelná záťaž",
+  "teplota média": "teplota média",
+  "teplota odváděného vzduchu": "teplota odvádzaného vzduchu",
+  "teplota prostorová": "teplota priestorová",
+  "teplota prostoru [°C] – chlazení": "teplota priestoru [°C] – chladenie",
+  "teplota prostoru [°C] – vytápění": "teplota priestoru [°C] – vykurovanie",
+  "teplota prostředí": "teplota prostredia",
+  "teplota přiváděného vzduchu": "teplota privádzaného vzduchu",
+  "teplotní spád": "teplotný spád",
+  "termostatická regulace": "termostatická regulácia",
+  "textura / barva": "textúra / farba",
+  "tlak provozní maximální": "tlak prevádzkový maximálny",
+  "tlaková pevnost": "pevnosť v tlaku",
+  "tlaková třída": "tlaková trieda",
+  "tlaková ztráta": "tlaková strata",
+  "tlakové poměry": "tlakové pomery",
+  "tlakový stupeň": "tlakový stupeň",
+  "tlakový stupeň plynovodu": "tlakový stupeň plynovodu",
+  "tloušťka": "hrúbka",
+  "tloušťka izolace": "hrúbka izolácie",
+  "tloušťka opláštění 1": "hrúbka opláštenia 1",
+  "tloušťka opláštění 2": "hrúbka opláštenia 2",
+  "tloušťka plechu": "hrúbka plechu",
+  "tloušťka stěny": "hrúbka steny",
+  "tloušťka stěny – nominální": "hrúbka steny – nominálna",
+  "tlumič hluku": "tlmič hluku",
+  "topné patrony": "vykurovacie patróny",
+  "topný výkon": "vykurovací výkon",
+  "trvale těsná armatura": "trvale tesná armatúra",
+  "trvanlivost proti biologickým činitelům": "trvanlivosť proti biologickým činiteľom",
+  "trvanlivost – druh dřeva": "trvanlivosť – druh dreva",
+  "tvar poklopu": "tvar poklopu",
+  "typ armatury": "typ armatúry",
+  "typ baterie": "typ batérie",
+  "typ betonářské výztuže": "typ betonárskej výstuže",
+  "typ bezpečnostního uzávěru": "typ bezpečnostného uzáveru",
+  "typ filtru": "typ filtra",
+  "typ izolace": "typ izolácie",
+  "typ kování": "typ kovania",
+  "typ křídla": "typ krídla",
+  "typ média": "typ média",
+  "typ měření průtoku": "typ merania prietoku",
+  "typ ochrany": "typ ochrany",
+  "typ opláštění 1": "typ opláštenia 1",
+  "typ opláštění 2": "typ opláštenia 2",
+  "typ otevírání": "typ otvárania",
+  "typ ovládání": "typ ovládania",
+  "typ ošetření": "typ ošetrenia",
+  "typ plynového zařízení pro přípravu pokrmu": "typ plynového zariadenia na prípravu jedál",
+  "typ pohonu": "typ pohonu",
+  "typ profilu": "typ profilu",
+  "typ průřezu": "typ prierezu",
+  "typ předpínací vyztuže": "typ predpínacej výstuže",
+  "typ připojení uzavíracích armatur": "typ pripojenia uzatváracích armatúr",
+  "typ regulátoru": "typ regulátora",
+  "typ samozavírače": "typ samozatvárača",
+  "typ spojení": "typ spojenia",
+  "typ stavebního výrobku": "typ stavebného výrobku",
+  "typ sítě": "typ siete",
+  "typ teplonosného média": "typ teplonosného média",
+  "typ teplosměnné kapaliny": "typ teplovýmennej kvapaliny",
+  "typ výplň": "typ výplne",
+  "typ zasklení": "typ zasklenia",
+  "typ zdiva": "typ muriva",
+  "typ zámku": "typ zámku",
+  "typ zárubně": "typ zárubne",
+  "typ závitu": "typ závitu",
+  "typ čistící komory": "typ čistiacej komory",
+  "typové označení": "typové označenie",
+  "třída chování při vnějším působení požáru": "trieda správania sa pri vonkajšom pôsobení požiaru",
+  "třída emise formaldehydu": "trieda emisie formaldehydu",
+  "třída energetické náročnosti budovy – neurčený ukazatel": "trieda energetickej hospodárnosti budovy – neurčený ukazovateľ",
+  "třída filtrace": "trieda filtrácie",
+  "třída následků": "trieda následkov",
+  "třída oceli": "trieda ocele",
+  "třída pevnosti (konstrukční dřevo)": "trieda pevnosti (konštrukčné drevo)",
+  "třída pevnosti malty": "trieda pevnosti malty",
+  "třída pevnosti zdicího prvku": "trieda pevnosti murovacieho prvku",
+  "třída použití": "trieda použitia",
+  "třída provozu": "trieda prevádzky",
+  "třída průvzdušnosti": "trieda prievzdušnosti",
+  "třída přesnosti": "trieda presnosti",
+  "třída reakce na oheň": "trieda reakcie na oheň",
+  "třída spolehlivosti": "trieda spoľahlivosti",
+  "třída trvanlivosti proti napadení dřevokaznými brouky": "trieda trvanlivosti proti napadnutiu drevokaznými chrobákmi",
+  "třída trvanlivosti proti napadení dřevokaznými houbami": "trieda trvanlivosti proti napadnutiu drevokaznými hubami",
+  "třída trvanlivosti proti napadení mořskými organismy": "trieda trvanlivosti proti napadnutiu morskými organizmami",
+  "třída trvanlivosti proti napadení termity": "trieda trvanlivosti proti napadnutiu termitmi",
+  "třída vlivu prostředí": "trieda vplyvu prostredia",
+  "třída vnějších vlivů": "trieda vonkajších vplyvov",
+  "třída zatížení": "trieda zaťaženia",
+  "třída čistoty dle ISO": "trieda čistoty podľa ISO",
+  "ubytovací jednotky": "ubytovacie jednotky",
+  "udržitelné využívání přírodních zdrojů": "udržateľné využívanie prírodných zdrojov",
+  "ukazatel polohy": "ukazovateľ polohy",
+  "umístění přístupu": "umiestnenie prístupu",
+  "velikost G": "veľkosť G",
+  "velikost hlavního jištění odběrného místa": "veľkosť hlavného istenia odberného miesta",
+  "velikost připojení": "veľkosť pripojenia",
+  "vlhkost přiváděného vzduchu": "vlhkosť privádzaného vzduchu",
+  "vlhkostní zisky": "vlhkostné zisky",
+  "vlhkostní úbytky": "vlhkostné úbytky",
+  "vnitřní průměr": "vnútorný priemer",
+  "vnitřní zdroje škodlivin a vlhkosti": "vnútorné zdroje škodlivín a vlhkosti",
+  "vnější průměr": "vonkajší priemer",
+  "vnější vrstva": "vonkajšia vrstva",
+  "vodotěsnost": "vodotesnosť",
+  "vstupní napětí": "vstupné napätie",
+  "vybavenost": "vybavenosť",
+  "vybudovaný prostor": "vybudovaný priestor",
+  "vyluhovatelnost toxických složek (kovů) z impregnovaného dřeva": "vylúhovateľnosť toxických zložiek (kovov) z impregnovaného dreva",
+  "vytápění": "vykurovanie",
+  "vyztuženost prvku": "vystuženosť prvku",
+  "vyztužené zdivo": "vystužené murivo",
+  "vzduchová neprůzvučnost – deklarovaná": "vzduchová nepriezvučnosť – deklarovaná",
+  "vzduchová neprůzvučnost – navržená": "vzduchová nepriezvučnosť – navrhnutá",
+  "vzduchová neprůzvučnost – požadovaná": "vzduchová nepriezvučnosť – požadovaná",
+  "vážená neprůzvučnost": "vážená nepriezvučnosť",
+  "výhřevnost": "výhrevnosť",
+  "výjimka z požadavku na výstavbu": "výnimka z požiadavky na výstavbu",
+  "výkon filtru": "výkon filtra",
+  "výrobce": "výrobca",
+  "výrobní číslo": "výrobné číslo",
+  "výstupní napětí": "výstupné napätie",
+  "výška": "výška",
+  "výška nad podlahou": "výška nad podlahou",
+  "výška parapetu": "výška parapetu",
+  "výška průřezu": "výška prierezu",
+  "výška stavby": "výška stavby",
+  "zabezpečovací prvek regulátoru": "zabezpečovací prvok regulátora",
+  "zastavěná plocha": "zastavaná plocha",
+  "zařízení pro výměnu vzduchu": "zariadenie na výmenu vzduchu",
+  "zařízení/úprava pro výměnu vzduchu": "zariadenie/úprava na výmenu vzduchu",
+  "zemní souprava": "zemná súprava",
+  "zpráva o koordinační funkční zkoušce": "správa o koordinačnej funkčnej skúške",
+  "způsob montáže": "spôsob montáže",
+  "způsob napojení hydroizolace": "spôsob napojenia hydroizolácie",
+  "způsob opláštění": "spôsob opláštenia",
+  "způsob otevírání": "spôsob otvárania",
+  "způsob spojení": "spôsob spojenia",
+  "způsob stanovení": "spôsob stanovenia",
+  "způsob uzavření": "spôsob uzavretia",
+  "způsob využití stavby": "spôsob využitia stavby",
+  "způsob využití území": "spôsob využitia územia",
+  "způsob výroby": "spôsob výroby",
+  "způsob zachycení": "spôsob zachytenia",
+  "záložní napájení": "záložné napájanie",
+  "zásobník hořlavých nebo hoření podporujících plynů": "zásobník horľavých alebo horenie podporujúcich plynov",
+  "účinnost [%]": "účinnosť [%]",
+  "účinnost chemické ochrany": "účinnosť chemickej ochrany",
+  "část stavby": "časť stavby",
+  "číslo jističe": "číslo ističa",
+  "číslo koleje": "číslo koľaje",
+  "číslo okruhu": "číslo okruhu",
+  "šířka": "šírka",
+  "šířka aktivního křídla": "šírka aktívneho krídla"
+ },
+ "aliasy": {
+  "SIL menovité napätie": "menovité napätie",
+  "SIL menovitý príkon": "menovitý príkon",
+  "celková kapacita osôb": "kapacita – počet osôb",
+  "chladiaci výkon VZT jednotky": "chladiaci výkon [kW]",
+  "doba trvania stavby do": "doba trvania do",
+  "dĺžka hadice": "dĺžka hadice [m]",
+  "etapa životného cyklu": "etapa života",
+  "kapacita": "kapacita stavebného predmetu",
+  "krytie IP": "stupeň krytia IP",
+  "menovitá svetlosť": "menovitý priemer",
+  "menovitá svetlosť napojenia": "veľkosť pripojenia",
+  "menovitá svetlosť vstupu": "menovitý priemer vstupu",
+  "menovitá svetlosť výstupu": "menovitý priemer výstupu",
+  "menovitý priemer plynovodu": "menovitý priemer",
+  "menovitý priemer vodomeru": "menovitý priemer",
+  "množstvo horľavej kvapaliny v stavbe (m3)": "množstvo horľavej kvapaliny v stavbe [m³]",
+  "množstvo látok s akútnou toxicitou (kg)": "množstvo látok s akútnou toxicitou [kg]",
+  "množstvo streliva v sklade (ks)": "množstvo streliva v sklade [ks]",
+  "namáhanie ohňom zo spodnej strany": "namáhanie ohňom z dolnej strany",
+  "napätie": "napájacie napätie",
+  "návrhový prietok": "menovitý prietok",
+  "objem horľavých alebo horenie podporujúcich plynov (l)": "objem horľavých alebo horenie podporujúcich plynov [l]",
+  "objem zásobníka horľavých alebo horenie podporujúcich plynov (m3)": "objem zásobníka horľavých alebo horenie podporujúcich plynov [m³]",
+  "označenie prvku": "označenie položky",
+  "poklop": "popis poklopu",
+  "počet podlaží – nadzemných": "počet nadzemných podlaží",
+  "počet podlaží – podzemných": "počet podzemných podlaží",
+  "požiarna odolnosť": "požiarna odolnosť – deklarovaná – čas",
+  "pripojenie VZT": "pripojenie – VZT",
+  "skupina prvkov": "skupina elementov",
+  "stupeň ochrany krytom – IP kód": "stupeň krytia IP",
+  "svetlá výška podlažia (m)": "svetlá výška",
+  "systém": "označenie systému",
+  "trieda energetickej hospodárnosti budovy": "trieda energetickej hospodárnosti budovy – neurčený ukazovateľ",
+  "typ pripojenia": "typ spojenia",
+  "typ systému": "druh systému",
+  "výška stavby – budova (m)": "výška stavby",
+  "zastavaná plocha (m2)": "zastavaná plocha",
+  "činiteľ prestupu svetla": "svetelný činiteľ prestupu"
+ }
+}

@@ -20,59 +20,7 @@ pub struct LogUi {
 /// A zip of `files` (name, bytes), stored without compression: plain to
 /// read in any unzip tool.
 pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out: Vec<u8> = vec![];
-    let mut central: Vec<u8> = vec![];
-    let le16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
-    let le32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
-    for (name, data) in files {
-        let crc = creabim_geom::raster::crc32(data);
-        let offset = out.len() as u32;
-        let n = name.as_bytes();
-        // local header
-        le32(&mut out, 0x0403_4b50);
-        le16(&mut out, 20);
-        le16(&mut out, 0x0800); // names in UTF-8
-        le16(&mut out, 0); // stored
-        le16(&mut out, 0);
-        le16(&mut out, 0x21);
-        le32(&mut out, crc);
-        le32(&mut out, data.len() as u32);
-        le32(&mut out, data.len() as u32);
-        le16(&mut out, n.len() as u16);
-        le16(&mut out, 0);
-        out.extend_from_slice(n);
-        out.extend_from_slice(data);
-        // its central directory entry
-        le32(&mut central, 0x0201_4b50);
-        le16(&mut central, 20);
-        le16(&mut central, 20);
-        le16(&mut central, 0x0800);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0x21);
-        le32(&mut central, crc);
-        le32(&mut central, data.len() as u32);
-        le32(&mut central, data.len() as u32);
-        le16(&mut central, n.len() as u16);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le16(&mut central, 0);
-        le32(&mut central, 0);
-        le32(&mut central, offset);
-        central.extend_from_slice(n);
-    }
-    let at = out.len() as u32;
-    out.extend_from_slice(&central);
-    le32(&mut out, 0x0605_4b50);
-    le16(&mut out, 0);
-    le16(&mut out, 0);
-    le16(&mut out, files.len() as u16);
-    le16(&mut out, files.len() as u16);
-    le32(&mut out, central.len() as u32);
-    le32(&mut out, at);
-    le16(&mut out, 0);
-    out
+    creabim_geom::raster::zip(files)
 }
 
 static GPU: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -175,7 +123,7 @@ impl CreaBimApp {
                 ui,
                 egui::TextEdit::singleline(&mut self.log_ui.filter)
                     .vertical_align(egui::Align::Center)
-                    .hint_text("words to find"),
+                    .hint_text(crate::i18n::t("words to find")),
             )
         });
         crate::props::check(ui, "Show", &mut self.log_ui.problems_only, "Problems only");
@@ -184,8 +132,12 @@ impl CreaBimApp {
             .iter()
             .filter(|l| crate::actlog::is_problem(l))
             .count();
-        crate::props::row(ui, "Lines", |ui| ui.label(format!("{}", lines.len())));
-        crate::props::row(ui, "Problems", |ui| ui.label(format!("{problems}")));
+        crate::props::row(ui, "Lines", |ui| {
+            ui.label(crate::i18n::tr(&format!("{}", lines.len())))
+        });
+        crate::props::row(ui, "Problems", |ui| {
+            ui.label(crate::i18n::tr(&format!("{problems}")))
+        });
         crate::props::row(ui, "System", |ui| ui.label(os_version()));
         crate::props::row(ui, "Graphics", |ui| ui.label(gpu()));
         crate::props::note(
@@ -211,7 +163,7 @@ impl CreaBimApp {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if shown.is_empty() {
-                    ui.label(egui::RichText::new("Nothing yet.").color(pal.muted));
+                    ui.label(egui::RichText::new(crate::i18n::t("Nothing yet.")).color(pal.muted));
                 }
                 for l in &shown {
                     let ink = if crate::actlog::is_problem(l) {
@@ -248,20 +200,20 @@ impl CreaBimApp {
         let pal = self.shell.theme.palette();
         egui::Modal::new(egui::Id::new("report-problem")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.heading("Report a problem");
+            ui.heading(crate::i18n::t("Report a problem"));
             ui.add_space(6.0);
-            ui.label("CreaBIM saves one file to attach to a GitHub issue or an email: what it did lately, the steps that were slow, any crash, your settings, your system and graphics card. Nothing is sent anywhere.");
+            ui.label(crate::i18n::t("CreaBIM saves one file to attach to a GitHub issue or an email: what it did lately, the steps that were slow, any crash, your settings, your system and graphics card. Nothing is sent anywhere."));
             ui.add_space(8.0);
-            ui.checkbox(&mut with_project, "Include the project as it is now");
+            ui.checkbox(&mut with_project, crate::i18n::t("Include the project as it is now"));
             ui.label(
-                egui::RichText::new("It helps rebuild the problem exactly, but it is your work: leave it off if it is private.")
+                egui::RichText::new(crate::i18n::t("It helps rebuild the problem exactly, but it is your work: leave it off if it is private."))
                     .small()
                     .color(pal.muted),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                go = ui.button("Save the report…").clicked();
-                close = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                go = ui.button(crate::i18n::t("Save the report…")).clicked();
+                close = ui.button(crate::i18n::t("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
         });
         self.report_ask = if go || close {
@@ -275,8 +227,8 @@ impl CreaBimApp {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let Some(to) = rfd::FileDialog::new()
-            .set_title("Save the problem report")
+        let Some(to) = crate::files::file_dialog()
+            .set_title(crate::i18n::tr("Save the problem report"))
             .add_filter("Zip", &["zip"])
             .set_file_name(format!("CreaBIM-report-{secs}.zip"))
             .save_file()

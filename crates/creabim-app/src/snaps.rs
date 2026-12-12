@@ -57,9 +57,30 @@ pub enum SnapKind {
     Grid,
     /// An even division of an edge: its thirds, quarters… (MU34 B1).
     Division,
+    /// Held to the drawing angle: on the line from the start point at the
+    /// nearest multiple of the status bar's angle step (see
+    /// [`current_angle`]).
+    AtAngle,
+    /// Where that held line crosses an edge.
+    AngleCross,
 }
 
 static DIVISIONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The drafted points (Bod) drawn in `view`, and where each is.
+pub fn detail_points(model: &creabim_core::Model, view: ElementId) -> Vec<(ElementId, DVec2)> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            creabim_core::ElementKind::Detail(d)
+                if d.view == view && matches!(d.kind, creabim_core::DetailKind::Point(_)) =>
+            {
+                Some((e.id, *d.points.first()?))
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 /// The parts every edge snaps at, as ArchiCAD's special snaps: 0 off, else
 /// 3, 4, 5… (halves are the midpoint snap's).
@@ -70,6 +91,35 @@ pub fn divisions() -> u8 {
 pub fn set_divisions(n: u8) {
     DIVISIONS.store(n, std::sync::atomic::Ordering::Relaxed);
 }
+
+static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The classic guide display (every temporary guide drawn faintly across
+/// the pane, angled guides through every reference, up to eight
+/// references) instead of the calm one, after Revit: only the guide a
+/// snap follows is drawn, from where it runs to the pointer, angled guides
+/// run only from the start point, and the last three references are kept.
+/// The snaps themselves are the same in both (the owner, 2026-12-02: too
+/// many helper lines with every snap on; on trial, classic kept to go back).
+pub fn classic() -> bool {
+    CLASSIC.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_classic(on: bool) {
+    CLASSIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Most references kept at once: older ones drop as new ones are picked.
+pub fn max_references() -> usize {
+    if classic() {
+        MAX_REFERENCES
+    } else {
+        CALM_REFERENCES
+    }
+}
+
+/// [`max_references`] in the calm display.
+pub const CALM_REFERENCES: usize = 3;
 
 impl SnapKind {
     pub fn label(self) -> &'static str {
@@ -94,6 +144,8 @@ impl SnapKind {
             SnapKind::UnderlayCentre => "Underlay centreline",
             SnapKind::Grid => "",
             SnapKind::Division => "Division",
+            SnapKind::AtAngle => "At angle",
+            SnapKind::AngleCross => "At angle on edge",
         }
     }
 
@@ -185,6 +237,59 @@ pub fn set_current_marks(every: f64) {
     MARKS.with(|s| s.set(every));
 }
 
+thread_local! {
+    static ANGLE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The angle steps the status bar's drawing angle offers, degrees: the
+/// angles drainage branches are laid at (George 2026-12-04).
+pub const ANGLE_STEPS: [f64; 4] = [15.0, 30.0, 45.0, 90.0];
+
+/// The drawing angle this frame, degrees, 0 when it is off or Alt is
+/// held: a line being drawn, and a grip's point dragged from its
+/// neighbour, go only at multiples of it from where they start (the
+/// status bar's "Drawing angle"). The app sets it once a frame.
+pub fn current_angle() -> f64 {
+    ANGLE.with(|s| s.get())
+}
+
+/// Use this drawing angle from now on (see [`current_angle`]).
+pub fn set_current_angle(step: f64) {
+    ANGLE.with(|s| s.set(step));
+}
+
+/// Run `f` with the drawing angle off: what is not a line from a point
+/// (a whole element dragged) goes anywhere.
+pub fn angle_free<T>(f: impl FnOnce() -> T) -> T {
+    let was = current_angle();
+    set_current_angle(0.0);
+    let out = f();
+    set_current_angle(was);
+    out
+}
+
+/// The drawing angle as the status bar says it: "15°", or "Off".
+pub fn angle_label(step: f64) -> String {
+    if step > 0.0 {
+        format!("{}°", step.round() as i64)
+    } else {
+        "Off".into()
+    }
+}
+
+/// The direction from `from` towards `to` turned to the nearest multiple
+/// of `step` degrees, with that angle (0 up to 360); none when the two
+/// are one point or the step is off.
+pub fn angle_dir(from: DVec2, to: DVec2, step: f64) -> Option<(DVec2, f64)> {
+    let v = to - from;
+    if step <= 0.0 || v.length() < 1e-9 {
+        return None;
+    }
+    let a = v.y.atan2(v.x).to_degrees();
+    let held = ((a / step).round() * step).rem_euclid(360.0);
+    Some((DVec2::from_angle(held.to_radians()), held))
+}
+
 impl Default for SnapSettings {
     fn default() -> Self {
         Self::ALL
@@ -259,6 +364,8 @@ impl SnapSettings {
                 SnapKind::Aligned | SnapKind::AlignedCross => self.tracking,
                 SnapKind::OnTempGuide | SnapKind::GuideCross => self.references,
                 SnapKind::Grid => self.increment,
+                // the drawing angle is its own switch (the status bar's)
+                SnapKind::AtAngle | SnapKind::AngleCross => true,
             }
     }
 
@@ -336,9 +443,10 @@ impl SnapSettings {
 
 /// The snap switch and a drop-down of the kinds of snap, for a toolbar.
 pub fn snap_bar(ui: &mut egui::Ui, s: &mut SnapSettings) {
-    ui.toggle_value(&mut s.on, "Snap").on_hover_text(
-        "Object snaps on or off (F3). Hold Alt while picking to suspend them for a moment.",
-    );
+    ui.toggle_value(&mut s.on, crate::i18n::t("Snap"))
+        .on_hover_text(crate::i18n::t(
+            "Object snaps on or off (F3). Hold Alt while picking to suspend them for a moment.",
+        ));
     let mut all = *s;
     let n = all.switches().iter().filter(|(_, v)| **v).count();
     let total = all.switches().len();
@@ -355,10 +463,10 @@ pub fn snap_bar(ui: &mut egui::Ui, s: &mut SnapSettings) {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("All").clicked() {
+                    if ui.button(crate::i18n::t("All")).clicked() {
                         s.switches().into_iter().for_each(|(_, v)| *v = true);
                     }
-                    if ui.button("None").clicked() {
+                    if ui.button(crate::i18n::t("None")).clicked() {
                         s.switches().into_iter().for_each(|(_, v)| *v = false);
                     }
                 });
@@ -368,7 +476,7 @@ pub fn snap_bar(ui: &mut egui::Ui, s: &mut SnapSettings) {
                 }
             })
             .response
-            .on_hover_text("Which snaps are on");
+            .on_hover_text(crate::i18n::t("Which snaps are on"));
     });
 }
 
@@ -527,6 +635,145 @@ pub struct Snapper {
     points: Vec<Point>,
     /// Distance between grid points; 0 turns the grid off.
     pub grid: f64,
+    /// Point clouds' slices shown in the plan: their points snap as end
+    /// points, looked up near the pointer rather than kept one by one.
+    clouds: Vec<CloudSnap>,
+    /// Drawings shown in the plan (DXF references, a map's cadastre): their
+    /// lines and points, put in near the pointer by [`Snapper::focus`]
+    /// rather than all at once, so a large one snaps as a small one does.
+    drawings: Vec<(std::sync::Arc<LineIndex>, ElementId)>,
+    /// How many segments and points were there before the drawings' were
+    /// put in near the pointer, and where that was.
+    focused: Option<(usize, usize, [i64; 5])>,
+}
+
+/// A drawing's lines and points where a view shows them, found by the
+/// cells of a grid they pass through.
+#[derive(Debug, Default)]
+pub struct LineIndex {
+    cell: f64,
+    segments: Vec<[DVec2; 2]>,
+    points: Vec<DVec2>,
+    /// Per cell, its segments (index) and points (index + segments).
+    cells: HashMap<(i64, i64), Vec<u32>>,
+}
+
+impl LineIndex {
+    /// The lines and points of a drawing, already where the view has them.
+    pub fn new(lines: &[Vec<DVec2>], points: &[DVec2]) -> Self {
+        let mut lo = DVec2::splat(f64::INFINITY);
+        let mut hi = DVec2::splat(f64::NEG_INFINITY);
+        let mut segments = vec![];
+        for l in lines {
+            for w in l.windows(2) {
+                if w[0].distance(w[1]) > 1e-9 {
+                    segments.push([w[0], w[1]]);
+                    lo = lo.min(w[0]).min(w[1]);
+                    hi = hi.max(w[0]).max(w[1]);
+                }
+            }
+        }
+        for p in points {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let n = (segments.len() + points.len()).max(1) as f64;
+        let size = if lo.x.is_finite() {
+            hi - lo
+        } else {
+            DVec2::ONE
+        };
+        // about four things to a cell, if they were spread evenly
+        let cell = (size.x.max(1e-3) * size.y.max(1e-3) * 4.0 / n)
+            .sqrt()
+            .clamp(0.05, 50.0);
+        let mut ix = LineIndex {
+            cell,
+            segments,
+            points: points.to_vec(),
+            cells: HashMap::new(),
+        };
+        let key = |p: DVec2| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
+        for (i, [a, b]) in ix.segments.iter().enumerate() {
+            // along it, half a cell at a time
+            let steps = ((a.distance(*b) / cell * 2.0).ceil() as usize).clamp(1, 100_000);
+            let mut last = None;
+            for k in 0..=steps {
+                let c = key(*a + (*b - *a) * (k as f64 / steps as f64));
+                if last != Some(c) {
+                    let v = ix.cells.entry(c).or_default();
+                    if v.last() != Some(&(i as u32)) {
+                        v.push(i as u32);
+                    }
+                    last = Some(c);
+                }
+            }
+        }
+        let n = ix.segments.len();
+        for (i, p) in ix.points.iter().enumerate() {
+            ix.cells.entry(key(*p)).or_default().push((n + i) as u32);
+        }
+        ix
+    }
+
+    /// The segments and points within `reach` of `at`, at most `most`.
+    pub fn near(&self, at: DVec2, reach: f64, most: usize) -> (Vec<[DVec2; 2]>, Vec<DVec2>) {
+        let (mut segs, mut pts) = (vec![], vec![]);
+        let c = self.cell;
+        let (x0, x1) = (
+            ((at.x - reach) / c).floor() as i64,
+            ((at.x + reach) / c).floor() as i64,
+        );
+        let (y0, y1) = (
+            ((at.y - reach) / c).floor() as i64,
+            ((at.y + reach) / c).floor() as i64,
+        );
+        // zoomed far out: too many cells to be worth snapping to
+        if (x1 - x0 + 1) * (y1 - y0 + 1) > 4096 {
+            return (segs, pts);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let n = self.segments.len();
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let Some(v) = self.cells.get(&(x, y)) else {
+                    continue;
+                };
+                for &i in v {
+                    if segs.len() + pts.len() >= most {
+                        return (segs, pts);
+                    }
+                    if !seen.insert(i) {
+                        continue;
+                    }
+                    let i = i as usize;
+                    if i < n {
+                        let [a, b] = self.segments[i];
+                        let q = closest_on_segment(a.extend(0.0), b.extend(0.0), at.extend(0.0));
+                        if q.truncate().distance(at) <= reach {
+                            segs.push([a, b]);
+                        }
+                    } else if self.points[i - n].distance(at) <= reach {
+                        pts.push(self.points[i - n]);
+                    }
+                }
+            }
+        }
+        (segs, pts)
+    }
+
+    /// Is a line of it within `reach` of `at`?
+    pub fn touches(&self, at: DVec2, reach: f64) -> bool {
+        let (s, p) = self.near(at, reach, 1);
+        !(s.is_empty() && p.is_empty())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CloudSnap {
+    slice: std::sync::Arc<creabim_exchange::cloud::Slice>,
+    placed: creabim_core::Reference,
+    host: ElementId,
 }
 
 /// Pixels within which a snap takes over the pointer.
@@ -833,6 +1080,100 @@ impl Snapper {
         }
     }
 
+    /// Every drafted point drawn in `view`: the middle of its cross, as an
+    /// end point, so a dimension can be put to it.
+    pub fn add_detail_points(&mut self, model: &creabim_core::Model, view: ElementId) {
+        for (id, p) in detail_points(model, view) {
+            self.point(p.extend(0.0), SnapKind::Endpoint, Source::Edge, Some(id));
+        }
+    }
+
+    /// The axis of every column standing on a plan's level or on the
+    /// level just above it, so a pad or a pile sits on the column's axis
+    /// in a foundation plan.
+    pub fn add_column_centres(&mut self, model: &creabim_core::Model, view: ElementId) {
+        let Some(creabim_core::ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+            return;
+        };
+        let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+            return;
+        };
+        let above = creabim_core::members::level_above(model, level);
+        for e in model.iter() {
+            if let creabim_core::ElementKind::Column(c) = &e.kind {
+                if c.level == level || Some(c.level) == above {
+                    self.point(
+                        c.position.extend(0.0),
+                        SnapKind::Center,
+                        Source::Edge,
+                        Some(e.id),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The axis and the ends of every pipe and duct on a plan's level, so
+    /// a pipe drawn or dragged catches the end of another (George
+    /// 2026-11-27: "prichytávať sa ku koncu iného potrubia").
+    pub fn add_pipe_ends(&mut self, model: &creabim_core::Model, view: ElementId) {
+        let Some(creabim_core::ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+            return;
+        };
+        let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+            return;
+        };
+        // only what the view shows: a plumbing plan catches no heating
+        // pipe it hides (George 2026-11-30)
+        let trade = v.trade.filter(|_| !v.coordination);
+        for e in model.iter() {
+            if let creabim_core::ElementKind::Pipe(p) = &e.kind {
+                if p.level != level || trade.is_some_and(|t| !t.shows(p.kind())) {
+                    continue;
+                }
+                let (a, b) = (p.start.truncate().extend(0.0), p.end.truncate().extend(0.0));
+                if a.distance(b) > 1e-6 {
+                    self.add_segment(a, b, Source::Edge, Some(e.id));
+                } else {
+                    self.point(a, SnapKind::Endpoint, Source::Edge, Some(e.id));
+                }
+            }
+        }
+    }
+
+    /// The connections of the fixtures and devices on a plan's level (a
+    /// heat pump's supply and return, a basin's cold and hot water), as
+    /// points a pipe drawn catches exactly, so it joins them at their
+    /// height (George 2026-11-30); in a trade's plan only its own media.
+    pub fn add_connectors(&mut self, model: &creabim_core::Model, view: ElementId) {
+        let Some(creabim_core::ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+            return;
+        };
+        let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+            return;
+        };
+        let trade = v.trade.filter(|_| !v.coordination);
+        for e in model.iter() {
+            let creabim_core::ElementKind::Object(o) = &e.kind else {
+                continue;
+            };
+            if o.level != level {
+                continue;
+            }
+            for c in creabim_core::fixture::connectors(model, e) {
+                if trade.is_some_and(|t| !t.shows(c.kind.system())) {
+                    continue;
+                }
+                self.point(
+                    c.at.truncate().extend(0.0),
+                    SnapKind::Endpoint,
+                    Source::Edge,
+                    Some(e.id),
+                );
+            }
+        }
+    }
+
     pub fn add_guides(&mut self, model: &creabim_core::Model, reach: f64) {
         for e in model.iter() {
             if let creabim_core::ElementKind::Guide(g) = &e.kind {
@@ -936,6 +1277,103 @@ impl Snapper {
         })
     }
 
+    /// A point cloud's slice as the plan shows it: its points snap.
+    pub fn add_cloud(
+        &mut self,
+        slice: std::sync::Arc<creabim_exchange::cloud::Slice>,
+        placed: &creabim_core::Reference,
+        host: ElementId,
+    ) {
+        self.clouds.push(CloudSnap {
+            slice,
+            placed: placed.clone(),
+            host,
+        });
+    }
+
+    /// A drawing's lines and points (where the view shows them) to snap
+    /// to, looked up near the pointer.
+    pub fn add_drawing(&mut self, index: std::sync::Arc<LineIndex>, host: ElementId) {
+        self.drawings.push((index, host));
+    }
+
+    /// Put in the drawings' lines and points within `reach` of `at` (the
+    /// pointer), in place of those put in for where it was before.
+    pub fn focus(&mut self, at: DVec2, reach: f64) {
+        if self.drawings.is_empty() || reach.is_nan() || reach <= 0.0 || !at.is_finite() {
+            return;
+        }
+        // the same cells as last time: nothing to change
+        let step = reach.max(1e-6);
+        let key = [
+            (at.x / step).floor() as i64,
+            (at.y / step).floor() as i64,
+            (step.log2() * 4.0).round() as i64,
+            self.drawings.len() as i64,
+            self.hide.len() as i64,
+        ];
+        let (ns, np) = match self.focused {
+            Some((_, _, k)) if k == key => return,
+            Some((ns, np, _)) => (ns, np),
+            None => (self.segments.len(), self.points.len()),
+        };
+        self.segments.truncate(ns);
+        self.points.truncate(np);
+        self.focused = Some((ns, np, key));
+        // a little more than the pointer reaches, for its next moves
+        let around = DVec2::new(key[0] as f64 + 0.5, key[1] as f64 + 0.5) * step;
+        let wide = step * 2.0;
+        let drawings = std::mem::take(&mut self.drawings);
+        for (ix, host) in &drawings {
+            let (segs, pts) = ix.near(around, wide, 4000);
+            for [a, b] in segs {
+                self.add_segment(a.extend(0.0), b.extend(0.0), Source::Underlay, Some(*host));
+            }
+            for p in pts {
+                self.add_point(p.extend(0.0), Source::Underlay, Some(*host));
+            }
+        }
+        self.drawings = drawings;
+    }
+
+    /// The cloud point nearest the pointer, with its distance in pixels.
+    fn cloud_near(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+        free: DVec3,
+    ) -> Option<(f32, Snap)> {
+        if self.clouds.is_empty() || !cfg.allows(SnapKind::Endpoint) || !cfg.takes(Source::Underlay)
+        {
+            return None;
+        }
+        // how far the pointer reaches in the model
+        let px = project(free)?.distance(project(free + DVec3::X)?) as f64;
+        if px <= 1e-9 {
+            return None;
+        }
+        let reach = TOLERANCE as f64 / px;
+        self.clouds
+            .iter()
+            .filter(|c| !self.hidden(Some(c.host)))
+            .filter_map(|c| {
+                let own = c.placed.unplace(free.truncate());
+                let q = c.slice.nearest(own, reach / c.placed.scale.max(1e-9))?;
+                let p = c.placed.place(q).extend(free.z);
+                let d = project(p)?.distance(cursor);
+                (d < TOLERANCE).then_some((
+                    d,
+                    Snap {
+                        p,
+                        kind: SnapKind::Endpoint,
+                        host: Some(c.host),
+                    },
+                ))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     /// The best snap for the pointer at `cursor`, of the kinds `cfg` allows.
     /// `from` is where the line being drawn started, for perpendicular and
     /// axis snaps; `free` is the unsnapped point under the pointer, used for
@@ -977,8 +1415,109 @@ impl Snapper {
     /// alignment snaps right after the corners and middles of things, and
     /// a point on a guide as readily as one on an alignment. Flat drawings
     /// only (guides are at z = 0).
+    ///
+    /// With the drawing angle on ([`current_angle`]) a line from `from` is
+    /// held to its steps: a corner, end, middle or crossing caught still
+    /// wins (as object snaps beat ortho in AutoCAD), otherwise the point
+    /// goes onto the held line, where it crosses an edge near the pointer
+    /// when one does (a branch laid at 45° onto the main pipe).
     #[allow(clippy::too_many_arguments)]
     pub fn snap_guided(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+        from: Option<DVec3>,
+        track: &[(DVec3, Through)],
+        guides: &[TempGuide],
+        free: Option<DVec3>,
+    ) -> Option<Guided> {
+        let hit = self.snap_unheld(cfg, cursor, project, from, track, guides, free);
+        let step = current_angle();
+        let (Some(f), Some(q)) = (from, free) else {
+            return hit;
+        };
+        if step <= 0.0 || (q.z - f.z).abs() > 1e-6 {
+            return hit;
+        }
+        if hit.as_ref().is_some_and(|h| h.snap.kind.is_point()) {
+            return hit;
+        }
+        let Some((d, _)) = angle_dir(f.truncate(), q.truncate(), step) else {
+            return hit;
+        };
+        // a snap already on the held line stays what it is: the X or Y
+        // axis from the start, a guide or an alignment crossing it
+        if let Some(h) = &hit {
+            let v = h.snap.p.truncate() - f.truncate();
+            if (h.snap.p.z - f.z).abs() < 1e-6 && v.perp_dot(d).abs() < 1e-6 && v.dot(d) > 1e-6 {
+                return hit;
+            }
+        }
+        Some(self.angle_hold(cfg, cursor, project, f, d, q))
+    }
+
+    /// The pointer's point `q` held onto the line from `f` along `d`: where
+    /// an edge near the pointer crosses it, else its foot on that line, a
+    /// round length from `f` when grid snap is on.
+    fn angle_hold(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+        f: DVec3,
+        d: DVec2,
+        q: DVec3,
+    ) -> Guided {
+        let (f2, z) = (f.truncate(), f.z);
+        let along = (q.truncate() - f2).dot(d).max(0.0);
+        let foot = f2 + d * along;
+        let at = project(foot.extend(z)).unwrap_or(cursor);
+        let mut best: Option<(f32, DVec2, Option<ElementId>)> = None;
+        if cfg.on {
+            for s in self.segments.iter().filter(|s| {
+                cfg.takes(s.src) && cfg.allows(s.src.edge_kind()) && !self.hidden(s.host)
+            }) {
+                let Some(p) = crossing(f2, f2 + d, s.a.truncate(), s.b.truncate(), true, false)
+                else {
+                    continue;
+                };
+                if (p - f2).dot(d) < 1e-6 {
+                    continue;
+                }
+                let Some(sp) = project(p.extend(z)) else {
+                    continue;
+                };
+                let dist = sp.distance(at);
+                if dist < TOLERANCE && best.is_none_or(|b| dist < b.0) {
+                    best = Some((dist, p, s.host));
+                }
+            }
+        }
+        if let Some((_, p, host)) = best {
+            return Guided::plain(
+                Snap {
+                    p: p.extend(z),
+                    kind: SnapKind::AngleCross,
+                    host,
+                },
+                None,
+            );
+        }
+        let len = grid_round(along, cfg.step(self.grid));
+        Guided::plain(
+            Snap {
+                p: (f2 + d * len).extend(z),
+                kind: SnapKind::AtAngle,
+                host: None,
+            },
+            None,
+        )
+    }
+
+    /// [`Snapper::snap_guided`] without the drawing angle.
+    #[allow(clippy::too_many_arguments)]
+    fn snap_unheld(
         &self,
         cfg: &SnapSettings,
         cursor: Pos2,
@@ -1008,6 +1547,12 @@ impl Snapper {
             .filter(|q| !self.hidden(q.host) && !self.hidden(q.host2))
             .filter_map(|q| near(q.p).map(|d| (d + rank(q.kind) * 2.0, q)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
+        // a cloud's point, where no drawn point is nearer
+        if let Some((d, snap)) = free.and_then(|f| self.cloud_near(cfg, cursor, project, f)) {
+            if best_point.as_ref().is_none_or(|(b, _)| d < *b) {
+                return Some(Guided::plain(snap, None));
+            }
+        }
         if let Some((_, q)) = best_point {
             return Some(Guided::plain(
                 Snap {
@@ -1580,7 +2125,23 @@ pub fn draw(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) {
     let Some(c) = marker(painter, snap, at, from) else {
         return;
     };
-    let label = snap.kind.label();
+    // in the interface's language: "Koncový bod"; a held angle says its
+    // degrees, as read on screen from where the line starts
+    let held = match (snap.kind, from) {
+        (SnapKind::AtAngle | SnapKind::AngleCross, Some(f)) if f.distance(at) > 1.0 => {
+            let v = at - f;
+            let a = (-v.y).atan2(v.x).to_degrees().rem_euclid(360.0);
+            Some(format!("{}°", (a.round() as i64) % 360))
+        }
+        _ => None,
+    };
+    let label = match held {
+        Some(a) if snap.kind == SnapKind::AngleCross => {
+            format!("{a} · {}", crate::i18n::t("edge"))
+        }
+        Some(a) => a,
+        None => crate::i18n::t(snap.kind.label()).to_string(),
+    };
     if !label.is_empty() {
         painter.text(
             at + egui::vec2(10.0, 10.0),
@@ -1606,6 +2167,7 @@ fn marker(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) -> Option
         SnapKind::Aligned | SnapKind::AlignedCross => TRACK,
         SnapKind::OnTempGuide | SnapKind::GuideCross => GUIDE,
         SnapKind::UnderlayFace | SnapKind::UnderlayCentre => Color32::from_rgb(20, 140, 150),
+        SnapKind::AtAngle | SnapKind::AngleCross => ANGLE_INK,
         SnapKind::Grid => return None,
     };
     let s = Stroke::new(2.0, c);
@@ -1705,10 +2267,30 @@ fn marker(painter: &Painter, snap: Snap, at: Pos2, from: Option<Pos2>) -> Option
                 s,
             );
         }
+        // the held line from where it starts, a dot on it, a ring where
+        // it crosses an edge
+        SnapKind::AtAngle | SnapKind::AngleCross => {
+            if let Some(f) = from {
+                let v = (at - f).normalized();
+                painter.add(egui::Shape::dashed_line(
+                    &[f, at + v * 24.0],
+                    Stroke::new(1.5, c),
+                    6.0,
+                    4.0,
+                ));
+            }
+            painter.circle_filled(at, 3.0, c);
+            if snap.kind == SnapKind::AngleCross {
+                painter.circle_stroke(at, r * 0.9, s);
+            }
+        }
         SnapKind::Grid => {}
     }
     Some(c)
 }
+
+/// The colour of the drawing angle's held line and its marker.
+pub const ANGLE_INK: Color32 = Color32::from_rgb(132, 64, 200);
 
 /// The colour of alignment tracking: its dashed lines, marker and label.
 const TRACK: Color32 = Color32::from_rgb(214, 96, 20);
@@ -2015,7 +2597,8 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
                 let p = p.truncate();
                 line(&mut out, p, DVec2::X, GuideKind::Horizontal, p);
                 line(&mut out, p, DVec2::Y, GuideKind::Vertical, p);
-                for a in &angles {
+                // (calm: angles only from the start point, as Revit's)
+                for a in angles.iter().filter(|_| classic()) {
                     let d = DVec2::from_angle(a.to_radians());
                     line(&mut out, p, d, GuideKind::Angle(*a), p);
                 }
@@ -2105,9 +2688,23 @@ pub fn draw_references(
     project: &dyn Fn(DVec3) -> Option<Pos2>,
     refs: &[Reference],
 ) {
-    let band = Stroke::new(5.0, GUIDE.gamma_multiply(0.35));
+    let calm = !classic();
+    let band = if calm {
+        Stroke::new(2.0, GUIDE.gamma_multiply(0.3))
+    } else {
+        Stroke::new(5.0, GUIDE.gamma_multiply(0.35))
+    };
     for r in refs {
         match *r {
+            // calm: a small plus on a point picked up, as Revit's
+            Reference::Point { p, .. } if calm => {
+                if let Some(s) = project(p) {
+                    let k = 4.0;
+                    let st = Stroke::new(1.2, GUIDE.gamma_multiply(0.8));
+                    painter.line_segment([s + egui::vec2(-k, 0.0), s + egui::vec2(k, 0.0)], st);
+                    painter.line_segment([s + egui::vec2(0.0, -k), s + egui::vec2(0.0, k)], st);
+                }
+            }
             Reference::Point { p, .. } => {
                 if let Some(s) = project(p) {
                     painter.circle_stroke(s, 7.0, Stroke::new(1.5, GUIDE));
@@ -2187,6 +2784,11 @@ pub fn draw_guides(
     guides: &[TempGuide],
     active: &[usize],
 ) {
+    // calm: no guide but those a snap follows, and draw_guided draws them
+    // from where they run to the snap
+    if !classic() {
+        return;
+    }
     let clip = painter.clip_rect();
     let reach = clip.width().max(clip.height()) * 2.0;
     for (i, g) in guides.iter().enumerate() {
@@ -2244,6 +2846,51 @@ pub fn draw_guides(
     }
 }
 
+/// The calm display's guides a snap follows: a dashed line from the point
+/// each runs from to the snap, a little past it, with a small cross on
+/// that point; a circle whole.
+fn followed(
+    painter: &Painter,
+    project: &dyn Fn(DVec3) -> Option<Pos2>,
+    hit: &Guided,
+    guides: &[TempGuide],
+    at: Pos2,
+) {
+    let stroke = Stroke::new(1.3, GUIDE);
+    for g in hit.guides.iter().filter_map(|i| guides.get(*i)) {
+        let z = g.z.unwrap_or(0.0);
+        match g.shape {
+            GuideShape::Line { .. } => {
+                let Some(a) = project(g.at.extend(z)) else {
+                    continue;
+                };
+                let d = (at - a).normalized();
+                if !d.x.is_finite() || a.distance(at) < 1.0 {
+                    continue;
+                }
+                painter.add(egui::Shape::dashed_line(
+                    &[a, at + d * 14.0],
+                    stroke,
+                    6.0,
+                    5.0,
+                ));
+                let k = 3.5;
+                painter.line_segment([a + egui::vec2(-k, -k), a + egui::vec2(k, k)], stroke);
+                painter.line_segment([a + egui::vec2(-k, k), a + egui::vec2(k, -k)], stroke);
+            }
+            GuideShape::Circle { c, r } => {
+                let pts: Vec<Pos2> = (0..=96)
+                    .filter_map(|k| {
+                        let t = k as f64 / 96.0 * std::f64::consts::TAU;
+                        project((c + DVec2::from_angle(t) * r).extend(z))
+                    })
+                    .collect();
+                dashed_clipped(painter, &pts, stroke, 6.0, 5.0);
+            }
+        }
+    }
+}
+
 /// Draw a snap on temporary guides: the marker, and a label naming the
 /// guides it is on ("Extension · Perpendicular").
 pub fn draw_guided(
@@ -2259,12 +2906,15 @@ pub fn draw_guided(
     if hit.guides.is_empty() {
         return draw_tracked(painter, project, hit.snap, hit.align, at, from);
     }
+    if !classic() {
+        followed(painter, project, hit, guides, at);
+    }
     let c = marker(painter, hit.snap, at, None).unwrap_or(GUIDE);
     let mut parts: Vec<String> = hit
         .guides
         .iter()
         .filter_map(|i| guides.get(*i))
-        .map(|g| g.kind.label())
+        .map(|g| crate::i18n::t(&g.kind.label()).to_string())
         .collect();
     if let Some(a) = hit.align {
         parts.push(a.label().to_lowercase());
@@ -2301,6 +2951,83 @@ mod tests {
     }
 
     const ALL: SnapSettings = SnapSettings::ALL;
+
+    /// A large drawing (a map's contours and cadastre: 60 000 lines, past
+    /// the 20 000 snapped to before) snaps everywhere, and so does a
+    /// small one put in after it.
+    #[test]
+    fn a_large_drawing_snaps_near_the_pointer_and_so_does_the_next() {
+        let mut big = vec![];
+        for i in 0..300 {
+            for j in 0..200 {
+                let p = DVec2::new(i as f64 * 0.5, j as f64 * 0.5);
+                big.push(vec![p, p + DVec2::new(0.4, 0.0)]);
+            }
+        }
+        let small = vec![vec![DVec2::new(500.0, 500.0), DVec2::new(510.0, 500.0)]];
+        let (a, b) = (ElementId::new(), ElementId::new());
+        let mut s = Snapper::new();
+        s.add_drawing(std::sync::Arc::new(LineIndex::new(&big, &[])), a);
+        s.add_drawing(
+            std::sync::Arc::new(LineIndex::new(&small, &[DVec2::new(505.0, 503.0)])),
+            b,
+        );
+        let snap = |s: &mut Snapper, x: f64, y: f64| {
+            s.focus(DVec2::new(x, y), 0.1);
+            s.snap(&ALL, at(x, y), &flat, None, Some(DVec3::new(x, y, 0.0)))
+        };
+        // the end of the very last line of the large one
+        let p = snap(&mut s, 149.92, 99.52).unwrap();
+        assert!(
+            p.p.distance(DVec3::new(149.9, 99.5, 0.0)) < 1e-9,
+            "{:?}",
+            p.p
+        );
+        assert_eq!(p.host, Some(a));
+        // the small one's end, and its survey point
+        let p = snap(&mut s, 510.03, 500.02).unwrap();
+        assert!(p.p.distance(DVec3::new(510.0, 500.0, 0.0)) < 1e-9);
+        assert_eq!(p.host, Some(b));
+        let p = snap(&mut s, 505.02, 503.03).unwrap();
+        assert!(p.p.distance(DVec3::new(505.0, 503.0, 0.0)) < 1e-9);
+        // only what is near the pointer is kept in
+        assert!(s.segments.len() < 100, "{}", s.segments.len());
+        // hidden while it is picked
+        s.hide(&[b]);
+        assert!(snap(&mut s, 510.03, 500.02).is_none_or(|p| p.host != Some(b)));
+    }
+
+    /// The calm guides (the default): angled guides run only from the start
+    /// point, not from every point rested on; level and plumb ones do.
+    #[test]
+    fn calm_guides_angle_only_from_the_start() {
+        assert!(!classic());
+        let refs = [Reference::Point {
+            p: DVec3::new(5.0, 5.0, 0.0),
+            kind: SnapKind::Endpoint,
+        }];
+        let g = temp_guides(&refs, Some(DVec3::ZERO), 45.0);
+        let angled: Vec<DVec2> = g
+            .iter()
+            .filter(|g| matches!(g.kind, GuideKind::Angle(_)))
+            .map(|g| g.at)
+            .collect();
+        assert!(!angled.is_empty());
+        assert!(angled.iter().all(|a| a.length() < 1e-9), "{angled:?}");
+        let level = |k: GuideKind| {
+            g.iter()
+                .any(|x| x.kind == k && x.at == DVec2::new(5.0, 5.0))
+        };
+        assert!(level(GuideKind::Horizontal) && level(GuideKind::Vertical));
+        assert_eq!(max_references(), CALM_REFERENCES);
+    }
+
+    #[test]
+    fn a_drawing_is_picked_by_its_lines() {
+        let ix = LineIndex::new(&[vec![DVec2::ZERO, DVec2::new(100.0, 0.0)]], &[]);
+        assert!(ix.touches(DVec2::new(50.0, 0.05), 0.1));
+        assert!(!ix.touches(DVec2::new(50.0, 1.0), 0.1));
+    }
 
     #[test]
     fn corners_beat_edges_and_midpoints_are_found() {
@@ -2385,6 +3112,63 @@ mod tests {
             .unwrap();
         assert_eq!(hit.kind, SnapKind::Grid);
         assert!((hit.p.x - 3.0).abs() < 1e-9 && (hit.p.y - 1.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_drawing_angle_holds_a_line_to_its_steps() {
+        // a main pipe along y = 2, a branch drawn from (0, 0)
+        let mut s = Snapper::new();
+        s.add_segment(
+            DVec3::new(-5.0, 2.0, 0.0),
+            DVec3::new(5.0, 2.0, 0.0),
+            Source::Edge,
+            None,
+        );
+        let from = DVec3::ZERO;
+        let go = |s: &Snapper, free: DVec3| {
+            s.snap(&ALL, flat(free).unwrap(), &flat, Some(from), Some(free))
+                .unwrap()
+        };
+        set_current_angle(45.0);
+        // the pointer at 40°: on the 45° line, as long as the pointer gives
+        let free = DVec3::new(40f64.to_radians().cos(), 40f64.to_radians().sin(), 0.0);
+        let hit = go(&s, free);
+        assert_eq!(hit.kind, SnapKind::AtAngle);
+        assert!((hit.p.y - hit.p.x).abs() < 1e-9, "{:?}", hit.p);
+        assert!((hit.p.length() - 5f64.to_radians().cos()).abs() < 1e-9);
+        // near the main pipe: where the 45° line crosses it
+        let hit = go(&s, DVec3::new(1.9, 2.03, 0.0));
+        assert_eq!(hit.kind, SnapKind::AngleCross);
+        assert!(
+            (hit.p - DVec3::new(2.0, 2.0, 0.0)).length() < 1e-9,
+            "{:?}",
+            hit.p
+        );
+        // level stays the X axis from the start
+        let hit = go(&s, DVec3::new(1.5, 0.02, 0.0));
+        assert_eq!(hit.kind, SnapKind::AxisX);
+        // 15°: the pointer at 33° goes to 30°
+        set_current_angle(15.0);
+        let a = 33f64.to_radians();
+        let hit = go(&s, DVec3::new(a.cos(), a.sin(), 0.0));
+        assert_eq!(hit.kind, SnapKind::AtAngle);
+        let got = hit.p.y.atan2(hit.p.x).to_degrees();
+        assert!((got - 30.0).abs() < 1e-9, "{got}");
+        // an end caught still wins
+        s.add_segment(
+            DVec3::new(1.0, 0.7, 0.0),
+            DVec3::new(1.0, 1.2, 0.0),
+            Source::Edge,
+            None,
+        );
+        let hit = go(&s, DVec3::new(1.01, 0.71, 0.0));
+        assert_eq!(hit.kind, SnapKind::Endpoint);
+        // off again: free
+        set_current_angle(0.0);
+        let hit = go(&s, DVec3::new(a.cos() * 0.5, a.sin() * 0.5, 0.0));
+        assert_ne!(hit.kind, SnapKind::AtAngle);
+        assert_eq!(angle_label(0.0), "Off");
+        assert_eq!(angle_label(15.0), "15°");
     }
 
     #[test]

@@ -13,6 +13,13 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use glam::DVec2;
 use std::collections::HashMap;
 
+impl SheetState {
+    /// Look at `centre` (mm) on a sheet at `zoom` pixels a millimetre.
+    pub fn set_camera(&mut self, sheet: ElementId, centre: DVec2, zoom: f32) {
+        self.cameras.insert(sheet, (centre, zoom));
+    }
+}
+
 #[derive(Default)]
 pub struct SheetState {
     /// Pan and zoom per sheet: centre in mm, pixels per mm.
@@ -24,6 +31,10 @@ pub struct SheetState {
     /// Crop edge being dragged: viewport, edge (left, right, bottom, top)
     /// and the crop when the drag began.
     crop_drag: Option<(ElementId, usize, [DVec2; 2])>,
+    /// A table's column edge being dragged (as PilonDesigner's legends):
+    /// the table's view, the column's heading, its width and where on
+    /// the paper the drag began.
+    col_drag: Option<(ElementId, String, f64, f64)>,
     /// A paper mark being moved: it, where it was, and the grab point.
     mark_drag: Option<(ElementId, DVec2, DVec2)>,
     /// A revision cloud's grip being dragged (MU25): the cloud as it was
@@ -43,6 +54,9 @@ pub struct SheetState {
     /// Move or G on the sheet's own notes and marks (MU23): them as they
     /// were, and the base point once picked.
     moving: Option<(Vec<creabim_core::Element>, Option<DVec2>)>,
+    /// Measure (George 2026-11-29): the first point clicked on the paper
+    /// and, once clicked, the second; nothing is added to the sheet.
+    measure: Option<(DVec2, Option<DVec2>)>,
 }
 
 /// The ruler strips a guide is dragged out of, along the sheet pane's top
@@ -254,6 +268,164 @@ fn sheet_snaps(
         corners(&mut out, v.bounds.0, v.bounds.1);
     }
     out
+}
+
+/// The corners and ends of what views draw on the sheet, in paper mm,
+/// to measure between (only within each view's extent: a crop hides the
+/// rest).
+fn drawing_snaps(views: &[PlacedView]) -> Vec<DVec2> {
+    use creabim_geom::PlanItem;
+    let mut out = vec![];
+    for v in views {
+        let (lo, hi) = (
+            v.bounds.0 - DVec2::splat(0.5),
+            v.bounds.1 + DVec2::splat(0.5),
+        );
+        let inside = |p: &DVec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+        for it in &v.drawing.items {
+            match it {
+                PlanItem::Line { a, b, .. } => {
+                    out.extend([*a, *b].iter().map(|p| v.map.to_paper(*p)).filter(inside))
+                }
+                PlanItem::Polygon { points, .. } | PlanItem::Fill { points, .. } => {
+                    out.extend(points.iter().map(|p| v.map.to_paper(*p)).filter(inside))
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// A paper length as Measure reads it: `123,4 mm`.
+pub fn paper_mm(v: f64) -> String {
+    format!("{} mm", crate::i18n::num(v, 1))
+}
+
+/// Measure on the sheet: the first click fixes a point, the pointer then
+/// shows the distance to it (Shift: level or plumb), the second click
+/// keeps the reading on screen and in the status bar until the next
+/// click starts again. Points snap to the paper's and views' corners,
+/// what the views draw and the guides.
+#[allow(clippy::too_many_arguments)]
+fn measure_input(
+    ui: &egui::Ui,
+    doc: &Document,
+    sheet: ElementId,
+    views: &[PlacedView],
+    guides: &[(bool, f64)],
+    response: &egui::Response,
+    xf: &PaperXf,
+    state: &mut SheetState,
+    plan: &mut PlanState,
+    painter: &egui::Painter,
+) {
+    let ink = interaction_ink();
+    let tol = 8.0 / xf.zoom as f64;
+    let free = state.measure.is_none_or(|(_, b)| b.is_some());
+    let here = response.hover_pos().map(|p| {
+        let raw = xf.to_paper(p);
+        let mut points = sheet_snaps(doc, sheet, views, &[]);
+        points.extend(drawing_snaps(views));
+        let (mut q, mut took) = snap_on_sheet(raw, &points, guides, tol);
+        // Shift: level or plumb from the first point
+        if let (false, Some((a, None))) = (free, state.measure) {
+            if ui.input(|i| i.modifiers.shift) {
+                let d = q - a;
+                q = if d.x.abs() >= d.y.abs() {
+                    DVec2::new(q.x, a.y)
+                } else {
+                    DVec2::new(a.x, q.y)
+                };
+                took = false;
+            }
+        }
+        if took {
+            painter.rect_stroke(
+                Rect::from_center_size(xf.to_screen(q), Vec2::splat(9.0)),
+                1.0,
+                egui::Stroke::new(1.5, ink),
+                egui::StrokeKind::Middle,
+            );
+        } else {
+            let c = xf.to_screen(q);
+            painter.line_segment(
+                [c - Vec2::new(6.0, 0.0), c + Vec2::new(6.0, 0.0)],
+                egui::Stroke::new(1.0, ink),
+            );
+            painter.line_segment(
+                [c - Vec2::new(0.0, 6.0), c + Vec2::new(0.0, 6.0)],
+                egui::Stroke::new(1.0, ink),
+            );
+        }
+        q
+    });
+    if response.clicked() {
+        if let Some(q) = here {
+            state.measure = match state.measure {
+                Some((a, None)) => Some((a, Some(q))),
+                _ => Some((q, None)),
+            };
+        }
+    }
+    let (a, b) = match state.measure {
+        Some((a, Some(b))) => (a, Some(b)),
+        Some((a, None)) => (a, here),
+        None => {
+            plan.status =
+                Some("Measure: click the first point on the sheet (1:1, paper mm).".into());
+            return;
+        }
+    };
+    let Some(b) = b else {
+        return;
+    };
+    let d = b - a;
+    let (sa, sb) = (xf.to_screen(a), xf.to_screen(b));
+    let stroke = egui::Stroke::new(1.5, ink);
+    painter.line_segment([sa, sb], stroke);
+    for s in [sa, sb] {
+        painter.circle_stroke(s, 3.5, stroke);
+    }
+    // the run across and up, dashed, when it slants
+    if d.x.abs() > 0.05 && d.y.abs() > 0.05 {
+        let corner = xf.to_screen(DVec2::new(b.x, a.y));
+        let thin = egui::Stroke::new(1.0, ink.gamma_multiply(0.6));
+        painter.extend(egui::Shape::dashed_line(&[sa, corner, sb], thin, 5.0, 4.0));
+    }
+    let text = crate::i18n::tr("{d}   (across {x}, up {y})")
+        .replace("{d}", &paper_mm(d.length()))
+        .replace("{x}", &paper_mm(d.x.abs()))
+        .replace("{y}", &paper_mm(d.y.abs()));
+    let mid = egui::pos2((sa.x + sb.x) / 2.0, (sa.y + sb.y) / 2.0) + Vec2::new(10.0, -10.0);
+    let font = egui::FontId::proportional(14.0);
+    let galley = painter.layout_no_wrap(text.clone(), font, Color32::from_gray(20));
+    // kept inside the pane, however near its edge the points are
+    let clip = painter.clip_rect().shrink(6.0);
+    let mid = egui::pos2(
+        mid.x.min(clip.right() - galley.size().x).max(clip.left()),
+        mid.y.min(clip.bottom() - galley.size().y).max(clip.top()),
+    );
+    let r = Rect::from_min_size(mid, galley.size()).expand(4.0);
+    painter.rect_filled(r, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+    painter.rect_stroke(
+        r,
+        3.0,
+        egui::Stroke::new(1.0, ink),
+        egui::StrokeKind::Outside,
+    );
+    painter.galley(mid, galley, Color32::from_gray(20));
+    let done = matches!(state.measure, Some((_, Some(_))));
+    plan.status = Some(format!(
+        "{}: {text}. {}",
+        crate::i18n::tr("Measure"),
+        crate::i18n::tr(if done {
+            "Click to measure again; Esc leaves the tool."
+        } else {
+            "Click the second point (Shift: level or plumb)."
+        })
+    ));
+    ui.ctx().request_repaint();
 }
 
 /// `p` pulled onto the nearest of `points` within `tol`, else onto the
@@ -566,10 +738,17 @@ impl Canvas for EguiCanvas<'_> {
     }
 
     fn fill_rgb(&mut self, pts: &[DVec2], rgb: [f32; 3]) {
-        let pts: Vec<Pos2> = pts.iter().map(|p| self.xf.to_screen(*p)).collect();
+        // as a mesh: egui's smoothed polygon throws spikes across the
+        // sheet from an outline thinner than a pixel (a pipe's wash)
         let c = crate::annotate::color32(rgb);
-        self.painter
-            .add(egui::Shape::convex_polygon(pts, c, egui::Stroke::NONE));
+        let mut mesh = egui::Mesh::default();
+        for p in pts {
+            mesh.colored_vertex(self.xf.to_screen(*p), c);
+        }
+        for [a, b, c] in triangulate(pts) {
+            mesh.add_triangle(a as u32, b as u32, c as u32);
+        }
+        self.painter.add(egui::Shape::mesh(mesh));
     }
 
     fn styled_text(
@@ -640,6 +819,22 @@ impl Canvas for EguiCanvas<'_> {
 
 fn interaction_ink() -> Color32 {
     crate::theme::interaction()
+}
+
+/// Draw on paper millimetres (y up) shown in `rect`, `center` in its
+/// middle at `zoom` points a millimetre, as a sheet is (the print preview).
+pub fn paint_paper(
+    painter: &egui::Painter,
+    rect: Rect,
+    center: DVec2,
+    zoom: f32,
+    draw: impl FnOnce(&mut dyn Canvas),
+) {
+    let mut canvas = EguiCanvas {
+        painter,
+        xf: PaperXf { rect, center, zoom },
+    };
+    draw(&mut canvas);
 }
 
 /// Draw `d` as it prints, as large as fits in `rect`: a type's preview.
@@ -721,7 +916,7 @@ pub fn scale_picker(ui: &mut egui::Ui, salt: ElementId, scale: f64) -> Option<f6
                     .range(1.0..=5000.0)
                     .prefix("1:"),
             )
-            .on_hover_text("Any other scale: type its denominator")
+            .on_hover_text(crate::i18n::t("Any other scale: type its denominator"))
             .changed()
         {
             out = Some(v.round().max(1.0));
@@ -856,10 +1051,19 @@ pub fn show(
         info,
     );
     for v in views {
+        // each drawing in its own ink, as it prints
+        let mut inked = paper::Inked {
+            inner: &mut canvas,
+            ink: v.ink,
+        };
         if state.active != Some(v.viewport) {
-            paper::draw_looks(&mut canvas, &v.drawing, &v.map, &v.looks);
+            paper::draw_looks(&mut inked, &v.drawing, &v.map, &v.looks);
+            // the picture again in the other labels of a title page
+            for d in creabim_geom::coverpage::copies(&s) {
+                paper::draw_looks(&mut inked, &v.drawing, &v.map.moved(d), &v.looks);
+            }
         }
-        sheet::draw_view_title(&mut canvas, v);
+        sheet::draw_view_title(&mut inked, v);
         if selection.contains(v.viewport) && state.active.is_none() {
             let (lo, hi) = v.bounds;
             painter.rect_stroke(
@@ -1155,6 +1359,7 @@ pub fn show(
         if let creabim_geom::PlanItem::Annotation { id, item } = it {
             if Some(*id) == lit {
                 let pxf = planview::Xf {
+                    turn: 0.0,
                     rect,
                     center,
                     scale: zoom,
@@ -1266,6 +1471,114 @@ pub fn show(
     }
     if response.drag_stopped() {
         state.crop_drag = None;
+    }
+
+    // a table's columns on the selected viewport (the legend of rooms and
+    // any list): drag the line between two columns to widen the one on
+    // its left, double-click it for the column's own width again
+    if let Some(v) = selected {
+        if let (Some(edges), Some((dlo, dhi))) = (
+            creabim_geom::schedule::column_edges(doc.model(), v.view),
+            v.drawing.bounds(),
+        ) {
+            let top = xf.to_screen(v.map.to_paper(DVec2::new(0.0, dhi.y))).y;
+            let bottom = xf.to_screen(v.map.to_paper(DVec2::new(0.0, dlo.y))).y;
+            let (top, bottom) = (top.min(bottom), top.max(bottom));
+            let sx = |x: f64| xf.to_screen(v.map.to_paper(DVec2::new(x, 0.0))).x;
+            let near = |p: Pos2| {
+                (p.y >= top - 4.0 && p.y <= bottom + 4.0)
+                    .then(|| {
+                        edges
+                            .iter()
+                            .enumerate()
+                            .map(|(i, e)| (i, (sx(e.1) - p.x).abs()))
+                            .filter(|(_, d)| *d < 5.0)
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .map(|(i, _)| i)
+                    })
+                    .flatten()
+            };
+            let over = response.hover_pos().and_then(near);
+            let dragging = state.col_drag.as_ref().map(|d| d.1.clone());
+            for (i, (title, x, _)) in edges.iter().enumerate() {
+                let lit = over == Some(i) || dragging.as_deref() == Some(title.as_str());
+                let at = sx(*x);
+                painter.line_segment(
+                    [Pos2::new(at, top), Pos2::new(at, bottom)],
+                    egui::Stroke::new(if lit { 2.5 } else { 1.0 }, interaction_ink()),
+                );
+                painter.rect(
+                    Rect::from_center_size(Pos2::new(at, top - 5.0), Vec2::new(6.0, 8.0)),
+                    1.0,
+                    if lit {
+                        interaction_ink()
+                    } else {
+                        Color32::WHITE
+                    },
+                    egui::Stroke::new(1.2, interaction_ink()),
+                    egui::StrokeKind::Middle,
+                );
+            }
+            if over.is_some() || state.col_drag.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if response.drag_started_by(egui::PointerButton::Primary) && state.crop_drag.is_none() {
+                let press = ui.input(|i| i.pointer.press_origin()).or(pointer);
+                if let (Some(i), Some(p)) = (press.and_then(near), press) {
+                    let (title, _, w) = &edges[i];
+                    state.col_drag = Some((v.view, title.clone(), *w, xf.to_paper(p).x));
+                }
+            }
+            if let (Some((view, title, w0, x0)), Some(p)) = (state.col_drag.clone(), pointer) {
+                if response.dragged_by(egui::PointerButton::Primary) {
+                    let w = ((w0 + xf.to_paper(p).x - x0) * 2.0).round() / 2.0;
+                    let w = w.max(creabim_geom::schedule::MIN_COLUMN);
+                    let r = doc.edit_merged(view, "Column width", |e| {
+                        if let ElementKind::View(x) = &mut e.kind {
+                            x.column_widths.insert(title.clone(), w);
+                        }
+                    });
+                    error = r.err().map(|e| e.to_string());
+                    plan.status = Some(format!("{}: {w:.1} mm", creabim_core::words::tr(&title)));
+                }
+            }
+            if response.double_clicked() {
+                if let Some(i) = response.hover_pos().and_then(near) {
+                    let title = edges[i].0.clone();
+                    let r = doc.edit(v.view, "Column width", |e| {
+                        if let ElementKind::View(x) = &mut e.kind {
+                            x.column_widths.remove(&title);
+                        }
+                    });
+                    error = r.err().map(|e| e.to_string());
+                }
+            }
+        }
+    }
+    if response.drag_stopped() {
+        state.col_drag = None;
+    }
+
+    // Measure (George 2026-11-29): two clicks on the paper, the distance
+    // between them 1:1 in paper mm; no dimension is made
+    if plan.tool != planview::Tool::Measure {
+        state.measure = None;
+    } else if state.active.is_none() {
+        let cancel = response.hovered()
+            && (response.secondary_clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    && !ui.ctx().egui_wants_keyboard_input());
+        if cancel && state.measure.is_some() {
+            state.measure = None;
+            plan.status = Some("Measure: click the first point. Esc again leaves the tool.".into());
+            return error;
+        }
+        if !cancel {
+            measure_input(
+                ui, doc, sheet_id, views, &guides, &response, &xf, state, plan, &painter,
+            );
+            return error;
+        }
     }
 
     // as everywhere (MU23): a right-click or Esc cancels what a tool has
@@ -1596,6 +1909,7 @@ pub fn show(
     // notes written on the sheet itself
     if state.active.is_none() {
         let pxf = planview::Xf {
+            turn: 0.0,
             rect,
             center,
             scale: zoom,
@@ -1684,6 +1998,7 @@ pub fn show(
                     }
                 }
                 let pxf = planview::Xf {
+                    turn: 0.0,
                     rect,
                     center,
                     scale: zoom,
@@ -1767,7 +2082,10 @@ pub fn show(
         plan.menu_at = None;
         plan.menu_request = pointer;
     }
-    if response.drag_started_by(egui::PointerButton::Primary) && state.crop_drag.is_none() {
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && state.crop_drag.is_none()
+        && state.col_drag.is_none()
+    {
         let press = ui.input(|i| i.pointer.press_origin()).or(pointer);
         let hit = press.and_then(|p| {
             let p = xf.to_paper(p);
@@ -1850,7 +2168,11 @@ pub fn show(
         let (lo, hi) = v.bounds;
         let area = xf.rect_of(lo, hi).expand(6.0).intersect(rect);
         let paper_mid = xf.to_paper(area.center());
-        let camera = (v.map.to_model(paper_mid), zoom * v.map.k() as f32);
+        // the pane works in the model's frame: a turned view's paper
+        // point turned back
+        let turn = creabim_geom::turn::view_turn(doc.model(), v.view);
+        let mid = DVec2::from_angle(-turn.to_radians()).rotate(v.map.to_model(paper_mid));
+        let camera = (mid, zoom * v.map.k() as f32);
         let kind = doc.model().get(v.view).and_then(|e| match &e.kind {
             ElementKind::View(view) => Some(planview::pane_kind(view)),
             _ => None,
@@ -1864,9 +2186,14 @@ pub fn show(
             };
             // work on the whole view, not just its cropped part
             let full;
-            let drawing = if matches!(doc.model().get(v.viewport).map(|e| &e.kind), Some(ElementKind::Viewport(vp)) if vp.crop.is_some())
+            let drawing = if turn != 0.0
+                || matches!(doc.model().get(v.viewport).map(|e| &e.kind), Some(ElementKind::Viewport(vp)) if vp.crop.is_some())
             {
-                full = creabim_geom::section::view_drawing(doc.model(), v.view).unwrap_or_default();
+                full = creabim_geom::section::for_sheet(
+                    doc.model(),
+                    v.view,
+                    creabim_geom::section::view_drawing(doc.model(), v.view).unwrap_or_default(),
+                );
                 &full
             } else {
                 &v.drawing
@@ -1886,7 +2213,8 @@ pub fn show(
             painter.text(
                 area.left_top() + Vec2::new(0.0, -6.0),
                 egui::Align2::LEFT_BOTTOM,
-                format!("Working in {}. Esc or click outside to finish.", v.title),
+                crate::i18n::tr("Working in {}. Esc or click outside to finish.")
+                    .replacen("{}", &v.title, 1),
                 egui::FontId::proportional(12.0),
                 interaction_ink(),
             );
@@ -1918,6 +2246,7 @@ mod tests {
             center: DVec2::new(100.0, 100.0),
             target: DVec2::ZERO,
             crop: None,
+            ink: Default::default(),
         };
         let mid = DVec2::new(10.0, 5.0);
         let map = |c: DVec2, s: f64| c + (mid - vp.target) * (1000.0 / s);

@@ -21,14 +21,13 @@ pub const MIN_SLOPE: f64 = 0.005;
 /// Water's kinematic viscosity at 10 °C, m²/s.
 const NU: f64 = 1.31e-6;
 
-/// The runoff coefficient by the roof's pitch (STN 75 6760): 1.0 over a
-/// fall of 5 %, else 0.8.
-pub fn runoff_coef(pitch_deg: f64) -> f64 {
-    if pitch_deg.to_radians().tan() > 0.05 {
-        1.0
-    } else {
-        0.8
-    }
+/// A roof's runoff coefficient C: 1 at every pitch for a roof with an
+/// impermeable covering (table of C by surface and fall, George
+/// 2026-12-04, as tzb-info's STN EN 12056-3 calculation); a roof with a
+/// permeable top over 100 mm takes 0,5, set on its drains. PilonDesigner's
+/// 0,8 under a fall of 5 % had no source and is gone.
+pub fn runoff_coef(_pitch_deg: f64) -> f64 {
+    1.0
 }
 
 /// A stack's capacity, l/s: Wyly-Eaton (STN EN 12056-3, equation 9),
@@ -318,7 +317,7 @@ mod tests {
         let h = fill_for(q, 100.0, 0.01, 1.0);
         assert!((h - 0.7).abs() < 1e-6);
         assert_eq!(fill_for(1e3, 100.0, 0.01, 1.0), 1.0);
-        assert_eq!((runoff_coef(2.0), runoff_coef(30.0)), (0.8, 1.0));
+        assert_eq!((runoff_coef(2.0), runoff_coef(30.0)), (1.0, 1.0));
     }
 
     fn pipe(
@@ -341,6 +340,10 @@ mod tests {
                 inner_mm: z.inner_mm,
                 height_mm: None,
                 insulation_mm: 0.0,
+                insulation_set: false,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
             }),
         )
     }

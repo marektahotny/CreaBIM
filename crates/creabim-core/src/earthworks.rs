@@ -143,6 +143,7 @@ impl Work {
             slope,
             pit,
             topsoil,
+            ..
         } = &s.form
         else {
             return None;
@@ -504,6 +505,8 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
                     pad_v += v;
                     pad_ids.push(e.id);
                 }
+                // a pile is bored, not dug out
+                FootingKind::Pile => {}
             }
         }
     }

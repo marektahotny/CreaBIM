@@ -4,7 +4,9 @@
 use crate::paper::{self, Anchor, Canvas, PaperMap, PdfWriter, Stroke, SvgCanvas};
 use crate::section::{view_drawing, Drawing};
 use creabim_core::titleblock::{fill_fields, TextAlign, TitleItem};
-use creabim_core::{ElementId, ElementKind, Model, Sheet, SheetTemplate, View, Viewport};
+use creabim_core::{
+    ElementId, ElementKind, Model, ScheduleCategory, Sheet, SheetTemplate, View, ViewKind, Viewport,
+};
 use glam::DVec2;
 use std::collections::BTreeMap;
 
@@ -36,6 +38,8 @@ pub struct PlacedView {
     pub title_look: creabim_core::SheetTitle,
     /// Its title's text style, resolved (MU28).
     pub title_text: crate::annotation::TextLook,
+    /// How it is inked: colour, shades of grey or black and white.
+    pub ink: creabim_core::Ink,
 }
 
 impl PlacedView {
@@ -77,7 +81,12 @@ pub fn today() -> String {
 pub const MARGIN: f64 = 10.0;
 /// Extra margin on the binding (left) edge.
 pub const BINDING: f64 = 20.0;
-pub const TITLE_BLOCK: DVec2 = DVec2::new(170.0, 45.0);
+pub const TITLE_BLOCK: DVec2 = DVec2::new(160.6, 54.2);
+/// The plain block a template is started from.
+const PLAIN_BLOCK: DVec2 = DVec2::new(170.0, 45.0);
+/// The office block's place: this far from the paper's right and lower
+/// edges.
+const BLOCK_EDGE: DVec2 = DVec2::new(5.0, 7.0);
 
 pub fn sheet_of(model: &Model, id: ElementId) -> Option<&Sheet> {
     match &model.get(id)?.kind {
@@ -137,6 +146,12 @@ pub fn placed_views_with(
         let (Some(view), Some(mut d)) = (view_of(model, vp.view), drawing(vp.view)) else {
             continue;
         };
+        // level heads and lines only while working, unless asked for
+        d = crate::section::for_sheet(model, vp.view, d);
+        // a turned site plan lies turned on paper
+        d = crate::turn::turned(d, view.turn);
+        // the map or plot plan it was drawn over, lies under it
+        d = crate::refs::with_references(model, vp.view, view.turn, d, vp.crop);
         // its scale and pens as its view template gives them
         let view = creabim_core::styles::resolved(model, view);
         let looks = looks(vp.view, &view);
@@ -144,7 +159,8 @@ pub fn placed_views_with(
             d = crate::crop::crop(&d, lo, hi);
         }
         let map = PaperMap {
-            model: vp.target,
+            // the target is a model point; on paper it lies turned too
+            model: DVec2::from_angle(view.turn.to_radians()).rotate(vp.target),
             paper: vp.center,
             scale: view.paper_scale(),
         };
@@ -167,6 +183,7 @@ pub fn placed_views_with(
                 l.size = view.sheet_title.size;
                 l
             },
+            ink: vp.ink,
             map,
             drawing: d,
             weights: looks.weights,
@@ -189,25 +206,63 @@ pub fn new_viewport(model: &Model, sheet: ElementId, view: ElementId, at: DVec2)
         center: at,
         target,
         crop: None,
+        ink: Default::default(),
     }
 }
 
-/// A spot on the sheet where `view` fits without covering the views
-/// already there or the title block; the middle of the sheet if none does.
-pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
+/// The spot that sets `view` in the top left corner of the sheet's frame,
+/// as the lists of windows and doors sit on their A4 (ASR_008).
+pub fn top_left_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
     let Some(s) = sheet_of(model, sheet) else {
         return DVec2::ZERO;
     };
-    let middle = DVec2::new(s.width, s.height) / 2.0;
     let (Some(v), Some((lo, hi))) = (
         view_of(model, view),
         view_drawing(model, view).and_then(|d| d.bounds()),
     ) else {
-        return middle;
+        return DVec2::new(s.width, s.height) / 2.0;
     };
-    let k = 1000.0 / v.paper_scale();
-    // half size on paper, with room for the title below
-    let half = (hi - lo) * k / 2.0 + DVec2::new(4.0, 6.0);
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    DVec2::new(
+        BINDING + LIST_INSET + half.x,
+        s.height - MARGIN - LIST_INSET - half.y,
+    )
+}
+
+/// How far a list sits in from the frame, mm.
+pub const LIST_INSET: f64 = 3.0;
+
+/// Where a site plan's legend `legend` goes on `sheet`: over the area
+/// data and the identification beside the plan, its left edge on theirs,
+/// its top under the frame (George's C00_SIT_001); where the sheet has
+/// none of those, the first free spot.
+pub fn legend_spot(model: &Model, sheet: ElementId, legend: ElementId) -> DVec2 {
+    let Some(s) = sheet_of(model, sheet) else {
+        return DVec2::ZERO;
+    };
+    let tables: Vec<(DVec2, DVec2)> = placed_views(model, sheet, &mut |v| view_drawing(model, v))
+        .iter()
+        .filter(|p| {
+            matches!(view_of(model, p.view).map(|v| &v.kind),
+                Some(ViewKind::Schedule { category, .. })
+                    if matches!(category, ScheduleCategory::BuildingFigures | ScheduleCategory::Identification))
+        })
+        .map(|p| p.bounds)
+        .collect();
+    let (Some(left), Some(v), Some((lo, hi))) = (
+        tables.iter().map(|b| b.0.x).reduce(f64::min),
+        view_of(model, legend),
+        crate::turn::paper_drawing(model, legend).and_then(|d| d.bounds()),
+    ) else {
+        return free_spot(model, sheet, legend);
+    };
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    DVec2::new(left + half.x, s.height - MARGIN - 8.0 - half.y)
+}
+
+/// What the views on `sheet` (with room for their titles) and its title
+/// block cover, on paper.
+fn taken_on(model: &Model, sheet: ElementId, s: &Sheet) -> Vec<(DVec2, DVec2)> {
     let mut taken: Vec<(DVec2, DVec2)> =
         placed_views(model, sheet, &mut |v| view_drawing(model, v))
             .iter()
@@ -219,6 +274,51 @@ pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
             })
             .collect();
     taken.push(title_block_bounds(model, s));
+    taken
+}
+
+/// The spot that sets `view` in the top right corner of the sheet's
+/// frame, where a list of reinforcement sits beside its details; None
+/// when something already covers that corner.
+pub fn top_right_spot(model: &Model, sheet: ElementId, view: ElementId) -> Option<DVec2> {
+    let s = sheet_of(model, sheet)?;
+    let v = view_of(model, view)?;
+    let (lo, hi) = crate::turn::paper_drawing(model, view).and_then(|d| d.bounds())?;
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    let c = DVec2::new(
+        s.width - MARGIN - LIST_INSET - half.x,
+        s.height - MARGIN - LIST_INSET - half.y,
+    );
+    let (a, b) = (c - half - DVec2::new(4.0, 14.0), c + half);
+    taken_on(model, sheet, s)
+        .iter()
+        .all(|(p, q)| b.x < p.x || a.x > q.x || b.y < p.y || a.y > q.y)
+        .then_some(c)
+}
+
+/// A spot on the sheet where `view` fits without covering the views
+/// already there or the title block; the middle of the sheet if none does.
+pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
+    free_spot_in(model, sheet, view).unwrap_or_else(|| {
+        sheet_of(model, sheet).map_or(DVec2::ZERO, |s| DVec2::new(s.width, s.height) / 2.0)
+    })
+}
+
+/// A spot on the sheet where `view` fits without covering the views
+/// already there or the title block; none when the sheet is full.
+pub fn free_spot_in(model: &Model, sheet: ElementId, view: ElementId) -> Option<DVec2> {
+    let s = sheet_of(model, sheet)?;
+    let middle = DVec2::new(s.width, s.height) / 2.0;
+    let (Some(v), Some((lo, hi))) = (
+        view_of(model, view),
+        crate::turn::paper_drawing(model, view).and_then(|d| d.bounds()),
+    ) else {
+        return Some(middle);
+    };
+    let k = 1000.0 / v.paper_scale();
+    // half size on paper, with room for the title below
+    let half = (hi - lo) * k / 2.0 + DVec2::new(4.0, 6.0);
+    let taken = taken_on(model, sheet, s);
     let (x0, x1) = (BINDING + half.x + 5.0, s.width - MARGIN - half.x - 5.0);
     let (y0, y1) = (MARGIN + half.y + 10.0, s.height - MARGIN - half.y - 5.0);
     let mut y = y1;
@@ -231,13 +331,13 @@ pub fn free_spot(model: &Model, sheet: ElementId, view: ElementId) -> DVec2 {
                 .iter()
                 .all(|(p, q)| b.x < p.x || a.x > q.x || b.y < p.y || a.y > q.y)
             {
-                return c;
+                return Some(c);
             }
             x += 10.0;
         }
         y -= 10.0;
     }
-    middle
+    None
 }
 
 /// The template a sheet's title block comes from, if it has one that
@@ -305,8 +405,13 @@ pub fn title_block_bounds(model: &Model, sheet: &Sheet) -> (DVec2, DVec2) {
     }) {
         return (lo, hi);
     }
-    let lo = DVec2::new(sheet.width - MARGIN - TITLE_BLOCK.x, MARGIN);
-    (lo, lo + TITLE_BLOCK)
+    if !sheet.title_block {
+        let at = DVec2::new(sheet.width - BLOCK_EDGE.x, BLOCK_EDGE.y);
+        return (at, at);
+    }
+    let lo = DVec2::new(sheet.width - BLOCK_EDGE.x - TITLE_BLOCK.x, BLOCK_EDGE.y);
+    // with the line of the project's height over it
+    (lo, lo + TITLE_BLOCK + DVec2::new(0.0, 5.0))
 }
 
 /// A template's title block on a sheet, its fields filled in.
@@ -420,12 +525,23 @@ pub fn draw_frame(
         };
         &named
     };
+    let mark = crate::coverpage::cover_of(sheet).and_then(|k| crate::coverpage::mark_of(model, k));
+    if crate::coverpage::draw(
+        c,
+        sheet,
+        &project,
+        &info.project,
+        &info.date,
+        mark.as_deref(),
+    ) {
+        return;
+    }
     match template_of(model, sheet) {
         Some(t) => {
             let values = frame_values(model, sheet, Some(t), title, scales, info);
             draw_template(c, sheet, t, &values);
         }
-        None => draw_builtin_frame(c, sheet, title, scales, info),
+        None => crate::titleblock::draw(c, sheet, &project, title, scales, info),
     }
 }
 
@@ -443,8 +559,8 @@ pub fn draw_builtin_frame(
     c.rect(lo, hi, Stroke::solid(0.5, 0.0));
 
     let thin = Stroke::solid(0.18, 0.0);
-    let tb_lo = DVec2::new(hi.x - TITLE_BLOCK.x, lo.y);
-    let tb_hi = DVec2::new(hi.x, lo.y + TITLE_BLOCK.y);
+    let tb_lo = DVec2::new(hi.x - PLAIN_BLOCK.x, lo.y);
+    let tb_hi = DVec2::new(hi.x, lo.y + PLAIN_BLOCK.y);
     c.rect(tb_lo, tb_hi, Stroke::solid(0.35, 0.0));
     // rows from the top: project, sheet title, then number / scale / date
     let row = |k: f64| tb_hi.y - k;
@@ -474,7 +590,13 @@ pub fn draw_builtin_frame(
     c.text(DVec2::new(x, row(15.5)), small, "SHEET", Anchor::Start);
     c.text(DVec2::new(x, row(21.5)), 5.0, title, Anchor::Start);
     c.text(DVec2::new(x, row(30.5)), small, "NUMBER", Anchor::Start);
-    c.text(DVec2::new(x, row(38.5)), 8.0, &sheet.number, Anchor::Start);
+    // a long number (S01_ASR_001_N01) smaller, to stay in its box
+    let size = if sheet.number.chars().count() > 8 {
+        4.5
+    } else {
+        8.0
+    };
+    c.text(DVec2::new(x, row(38.5)), size, &sheet.number, Anchor::Start);
     let x2 = split + 3.0;
     c.text(DVec2::new(x2, row(30.5)), small, "SCALE", Anchor::Start);
     c.text(DVec2::new(x2, row(35.5)), 3.0, scales, Anchor::Start);
@@ -563,8 +685,20 @@ pub fn scale_text(model: &Model, views: &[PlacedView]) -> String {
     let mut scales: Vec<i64> = views
         .iter()
         .filter_map(|v| view_of(model, v.view))
-        .filter(|v| !matches!(v.kind, creabim_core::ViewKind::Schedule { .. }))
-        .map(|v| v.scale.round() as i64)
+        .filter_map(|v| match v.kind {
+            // the drain sections are drawn at a scale of their own
+            creabim_core::ViewKind::Schedule {
+                category: creabim_core::ScheduleCategory::DrainSections,
+                ..
+            } => Some(crate::drainsections::SCALE),
+            creabim_core::ViewKind::Schedule {
+                category: creabim_core::ScheduleCategory::WaterAxonometry,
+                ..
+            } => Some(crate::wateraxo::SCALE),
+            creabim_core::ViewKind::Schedule { .. } => None,
+            _ => Some(v.scale),
+        })
+        .map(|s| s.round() as i64)
         .collect();
     scales.sort();
     scales.dedup();
@@ -636,8 +770,16 @@ pub fn draw_sheet(
     let title = model.get(sheet).map(|e| e.name.as_str()).unwrap_or("");
     draw_frame(c, model, s, title, &scale_text(model, views), info);
     for v in views {
-        paper::draw_looks(c, &v.drawing, &v.map, &v.looks);
-        draw_view_title(c, v);
+        // each drawing in its own ink
+        let mut c = paper::Inked {
+            inner: &mut *c,
+            ink: v.ink,
+        };
+        paper::draw_looks(&mut c, &v.drawing, &v.map, &v.looks);
+        draw_view_title(&mut c, v);
+        for d in crate::coverpage::copies(s) {
+            paper::draw_looks(&mut c, &v.drawing, &v.map.moved(d), &v.looks);
+        }
     }
     draw_sheet_notes(c, model, sheet);
 }
@@ -686,6 +828,9 @@ pub fn title_block_box(model: &Model, sheet: ElementId) -> Option<(DVec2, DVec2)
         }
     }
     let s = sheet_of(model, sheet)?;
+    if template_of(model, s).is_none() {
+        return Some(title_block_bounds(model, s));
+    }
     let mut c = Points(vec![]);
     let title = model.get(sheet).map(|e| e.name.as_str()).unwrap_or("");
     draw_frame(&mut c, model, s, title, "1:100", &SheetInfo::default());
@@ -735,11 +880,27 @@ pub fn draw_paper_marks(c: &mut dyn Canvas, model: &Model, sheet: ElementId) {
                 if matches!(m.kind, creabim_core::PaperMarkKind::RevisionTable) {
                     draw_revision_table(c, m, &revs);
                 } else {
-                    draw_paper_mark(c, m, north);
+                    draw_paper_mark(c, m, north + turn_near(model, sheet, m.at));
                 }
             }
         }
     }
+}
+
+/// How far the drawing nearest `at` on `sheet` is turned (a site plan
+/// lying square to its parcel), degrees: a north arrow by it turns too.
+pub fn turn_near(model: &Model, sheet: ElementId, at: DVec2) -> f64 {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.sheet == sheet => Some((
+                vp.center.distance_squared(at),
+                crate::turn::view_turn(model, vp.view),
+            )),
+            _ => None,
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(0.0, |(_, t)| t)
 }
 
 /// The revisions table: REV, DATE, DESCRIPTION, a row per revision.
@@ -836,7 +997,8 @@ pub fn draw_paper_mark(c: &mut dyn Canvas, m: &creabim_core::PaperMark, true_nor
             c.text(
                 at(DVec2::new(0.0, 0.42 * s + 3.0)),
                 3.5,
-                "N",
+                // "S" (sever) in Slovak and Czech
+                &creabim_core::words::tr("N"),
                 Anchor::Middle,
             );
         }
@@ -952,6 +1114,80 @@ pub fn sheet_svg(model: &Model, sheet: ElementId, info: &SheetInfo) -> Option<St
     let mut svg = SvgCanvas::new(DVec2::new(s.width, s.height));
     draw_sheet(&mut svg, model, sheet, &views, info);
     Some(svg.finish())
+}
+
+/// A sheet as DXF: a layout of its paper (in millimetres) with its frame,
+/// title block, view titles and notes, and on it a locked viewport for
+/// each drawing and table, at its scale, onto the model space, where each
+/// lies at its true size in millimetres (tables at 1:1), side by side.
+/// Each drawing's lines are on the layers of what they are. R12, which
+/// has no layouts, gets the sheet flat in paper millimetres.
+pub fn sheet_dxf(
+    model: &Model,
+    sheet: ElementId,
+    info: &SheetInfo,
+    version: crate::dxfout::DxfVersion,
+) -> Option<String> {
+    let s = sheet_of(model, sheet)?;
+    let views = placed_views(model, sheet, &mut |v| view_drawing(model, v));
+    let mut c = crate::dxfout::DxfCanvas::new(version, 1.0);
+    let title = model.get(sheet).map(|e| e.name.as_str()).unwrap_or("");
+    let name = if s.number.trim().is_empty() {
+        title.to_string()
+    } else {
+        format!("{} {}", s.number.trim(), title).trim().to_string()
+    };
+    if c.set_layout(&name, DVec2::new(s.width, s.height)) {
+        c.set_paper(true);
+        draw_frame(&mut c, model, s, title, &scale_text(model, &views), info);
+        // the drawings in the model, left to right, each where its
+        // lowest-left corner lands
+        let mut cursor = 0.0;
+        for v in &views {
+            draw_view_title(&mut c, v);
+            let (lo, hi) = v.bounds;
+            if hi.x - lo.x < 1e-6 || hi.y - lo.y < 1e-6 {
+                continue;
+            }
+            // paper mm to model mm: the scale; tables are paper already
+            let f = if v.map.scale == 1000.0 {
+                1.0
+            } else {
+                v.map.scale
+            };
+            let shift = DVec2::new(cursor / f, 0.0) - (lo - v.map.paper);
+            let map = PaperMap {
+                paper: shift,
+                ..v.map
+            };
+            c.set_paper(false);
+            c.set_factor(f);
+            crate::dxfout::draw_layered(&mut c, model, &v.drawing, &map, &v.looks);
+            c.set_factor(1.0);
+            c.set_paper(true);
+            // a little round the drawing, so no line lies on the frame
+            let pad = DVec2::splat(2.0);
+            let (plo, phi) = (lo - pad, hi + pad);
+            let mid = (plo + phi) / 2.0;
+            let target = (mid - v.map.paper + shift) * f;
+            for d in std::iter::once(DVec2::ZERO).chain(crate::coverpage::copies(s)) {
+                c.viewport(mid + d, phi - plo, target, (phi.y - plo.y) * f);
+            }
+            cursor += (hi.x - lo.x + 40.0) * f;
+        }
+        draw_sheet_notes(&mut c, model, sheet);
+        return Some(c.finish());
+    }
+    draw_frame(&mut c, model, s, title, &scale_text(model, &views), info);
+    for v in &views {
+        crate::dxfout::draw_layered(&mut c, model, &v.drawing, &v.map, &v.looks);
+        draw_view_title(&mut c, v);
+        for d in crate::coverpage::copies(s) {
+            crate::dxfout::draw_layered(&mut c, model, &v.drawing, &v.map.moved(d), &v.looks);
+        }
+    }
+    draw_sheet_notes(&mut c, model, sheet);
+    Some(c.finish())
 }
 
 /// All sheets as one PDF, a page per sheet in sheet-number order.
@@ -1234,7 +1470,7 @@ mod tests {
         let (sid, _) = sheets(doc.model())[0];
         let info = SheetInfo::default();
         let before = sheet_svg(doc.model(), sid, &info).unwrap();
-        assert!(before.contains("PROJECT"), "the built-in block");
+        assert!(before.contains("DRAWING NO."), "the office block");
         doc.edit(sid, "Use template", |e| {
             if let ElementKind::Sheet(s) = &mut e.kind {
                 s.template = Some(tid);
@@ -1260,6 +1496,6 @@ mod tests {
             .unwrap();
         assert!(sheet_svg(doc.model(), sid, &info)
             .unwrap()
-            .contains("PROJECT"));
+            .contains("DRAWING NO."));
     }
 }

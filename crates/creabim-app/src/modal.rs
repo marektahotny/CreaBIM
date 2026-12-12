@@ -34,6 +34,67 @@ pub struct LiveEdit {
     applied: bool,
     /// Nothing else follows: a wall end dragged free of its joins.
     free: bool,
+    /// Only a preview while it follows the pointer: the model is left as
+    /// it is (nothing else is redrawn or recounted) until [`LiveEdit::settle`]
+    /// commits it once, at the click or the release (George 2026-12-04:
+    /// inserting a point, offsetting an edge was slow on a full project).
+    deferred: bool,
+    /// What the deferred edit would commit, the last good one.
+    pending: Option<Transaction>,
+}
+
+thread_local! {
+    /// The elements a deferred [`LiveEdit`] shows: drawn as an outline in
+    /// every pane in place of a model change.
+    static PREVIEW: std::cell::RefCell<Vec<Element>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The deferred edit's version of element `id`, while one is followed.
+pub fn preview_of(id: ElementId) -> Option<Element> {
+    PREVIEW.with(|p| p.borrow().iter().find(|e| e.id == id).cloned())
+}
+
+/// The elements a deferred edit shows now (none when there is none).
+pub fn previewed() -> Vec<Element> {
+    PREVIEW.with(|p| p.borrow().clone())
+}
+
+fn set_preview(v: Vec<Element>) {
+    PREVIEW.with(|p| *p.borrow_mut() = v);
+}
+
+/// The outlines of the elements a deferred edit shows, in the accent
+/// colour: the light preview drawn while a point or an edge is dragged.
+pub fn draw_preview(
+    painter: &egui::Painter,
+    model: &creabim_core::Model,
+    project: &dyn Fn(DVec3) -> Option<Pos2>,
+) {
+    let stroke = Stroke::new(1.8, crate::theme::interaction());
+    for e in previewed() {
+        for r in crate::editmode::rings(model, &e) {
+            let pts: Option<Vec<Pos2>> = r.corners.iter().map(|p| project(*p)).collect();
+            let Some(pts) = pts else { continue };
+            if pts.len() < 2 {
+                continue;
+            }
+            if r.closed {
+                painter.add(egui::Shape::closed_line(pts, stroke));
+            } else {
+                painter.add(egui::Shape::line(pts, stroke));
+            }
+        }
+    }
+}
+
+/// Whether every one of `elements` has an outline to show as a preview
+/// (a slab's, a roof's, a shaft's...): only then can an edit of them be
+/// deferred.
+pub fn can_preview(model: &creabim_core::Model, elements: &[Element]) -> bool {
+    !elements.is_empty()
+        && elements
+            .iter()
+            .all(|e| !crate::editmode::rings(model, e).is_empty())
 }
 
 impl LiveEdit {
@@ -43,7 +104,16 @@ impl LiveEdit {
             label: label.into(),
             applied: false,
             free: false,
+            deferred: false,
+            pending: None,
         }
+    }
+
+    /// With `deferred`, the edit is only previewed while it follows the
+    /// pointer and committed once by [`LiveEdit::settle`].
+    pub fn deferred(mut self, deferred: bool) -> Self {
+        self.deferred = deferred;
+        self
     }
 
     /// With `free`, nothing joined to the edited elements follows them.
@@ -64,12 +134,17 @@ impl LiveEdit {
     /// previous frame's version.
     pub fn update(&mut self, doc: &mut Document, changed: Vec<Element>) -> Result<(), ModelError> {
         self.cancel(doc);
-        let mut changed = changed;
+        // a decentral room unit keeps to the building's outer wall, turned
+        // to it, as it is dragged (George 2026-12-06)
+        let mut changed: Vec<Element> = changed
+            .into_iter()
+            .map(|n| creabim_services::recuperation::hug(doc.model(), &n).unwrap_or(n))
+            .collect();
         // walls joined to a moved wall stretch to stay joined
-        let follow = if self.free {
-            vec![]
+        let (follow, dropped) = if self.free {
+            (vec![], vec![])
         } else {
-            creabim_core::joins::follow(doc.model(), &mut changed)
+            creabim_core::joins::follow_dropping(doc.model(), &mut changed)
         };
         let mut tx = Transaction::new(self.label.clone());
         for (o, n) in self.originals.iter().zip(changed) {
@@ -80,7 +155,25 @@ impl LiveEdit {
         for (o, n) in follow {
             tx = tx.replace(o, n);
         }
+        // a vertical piece whose ends were brought together goes
+        for id in dropped {
+            tx = tx.remove_cascade(doc.model(), id);
+        }
         if tx.ops.is_empty() {
+            return Ok(());
+        }
+        if self.deferred {
+            set_preview(
+                tx.ops
+                    .iter()
+                    .filter_map(|o| match o {
+                        creabim_core::Op::Replace { after, .. } => Some(after.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+            self.pending = Some(tx);
+            self.applied = true;
             return Ok(());
         }
         doc.commit(tx)?;
@@ -90,14 +183,37 @@ impl LiveEdit {
 
     /// Put everything back as it was.
     pub fn cancel(&mut self, doc: &mut Document) {
-        if self.applied && doc.undo_label() == Some(self.label.as_str()) {
+        if self.pending.take().is_some() {
+            set_preview(Vec::new());
+        } else if self.applied && doc.undo_label() == Some(self.label.as_str()) {
             doc.discard_last();
         }
         self.applied = false;
     }
 
+    /// Commit what a deferred edit previewed, as one undo step (nothing to
+    /// do for one that changed the model as it went).
+    pub fn settle(&mut self, doc: &mut Document) -> Result<(), ModelError> {
+        let Some(tx) = self.pending.take() else {
+            return Ok(());
+        };
+        set_preview(Vec::new());
+        let done = doc.commit(tx);
+        self.applied = done.is_ok();
+        done
+    }
+
     pub fn applied(&self) -> bool {
         self.applied
+    }
+}
+
+impl Drop for LiveEdit {
+    /// A deferred edit dropped unsettled was never made: its preview goes.
+    fn drop(&mut self) {
+        if self.pending.is_some() {
+            set_preview(Vec::new());
+        }
     }
 }
 
@@ -130,8 +246,9 @@ impl Mode {
     }
 
     /// Does it make copies by default (Ctrl keeps the original instead)?
+    /// Mirror doesn't: Mirror copy is its own command (George 2026-11-26).
     fn copies_by_default(self) -> bool {
-        matches!(self, Mode::Mirror | Mode::Offset)
+        matches!(self, Mode::Offset)
     }
 }
 
@@ -343,10 +460,23 @@ struct CopyPreview {
 }
 
 impl CopyPreview {
-    fn new(doc: &Document, originals: &[Element]) -> Option<Self> {
+    /// Copies of `originals`; `with_tags`, their tags in plans too (a
+    /// mirrored copy of a rafter comes with its mark, George 2026-11-26).
+    fn new(doc: &Document, originals: &[Element], with_tags: bool) -> Option<Self> {
         let model = doc.model();
-        let ids: Vec<ElementId> = originals.iter().map(|e| e.id).collect();
-        let set = transform::copy_set(model, &ids);
+        let ids: Vec<ElementId> = originals
+            .iter()
+            .filter(|e| !matches!(e.kind, ElementKind::Tag(_)))
+            .map(|e| e.id)
+            .collect();
+        let mut set = transform::copy_set(model, &ids);
+        if with_tags {
+            for t in transform::tags_hosted_on(model, &set) {
+                if !set.contains(&t) {
+                    set.push(t);
+                }
+            }
+        }
         let elements: Vec<Element> = set
             .iter()
             .filter_map(|id| model.get(*id))
@@ -730,6 +860,24 @@ impl Modal {
                 (m, n, _) => format!("None of the {n} selected can take a {}.", m.verb().to_lowercase()),
             });
         }
+        // a mirror turns the tags of what it mirrors over with it: a
+        // rafter's mark and a purlin's S.H. box (George 2026-11-26)
+        if mode == Mode::Mirror {
+            let hosts: Vec<ElementId> = kept.iter().map(|k| k.0.id).collect();
+            for t in transform::tags_hosted_on(model, &hosts) {
+                let (Some(e), false) = (model.get(t), hosts.contains(&t)) else {
+                    continue;
+                };
+                let ElementKind::Tag(tag) = &e.kind else {
+                    continue;
+                };
+                let at = kept
+                    .iter()
+                    .find(|k| k.0.id == tag.host)
+                    .map_or(DVec3::ZERO, |k| k.1);
+                kept.push((e.clone(), at));
+            }
+        }
         let own: Vec<DVec3> = kept.iter().map(|k| k.1).collect();
         let n = own.len() as f64;
         let median = own.iter().copied().sum::<DVec3>() / n;
@@ -747,18 +895,19 @@ impl Modal {
             format!("{} elements", kept.len())
         };
         let individual = pivot == Pivot::Individual && kept.len() > 1;
+        let kept: Vec<Element> = kept.into_iter().map(|k| k.0).collect();
+        // an outline offset in place is only previewed while it follows
+        // the pointer, committed at the click (George 2026-12-04)
+        let deferred = mode == Mode::Offset && can_preview(model, &kept);
         let mut m = blank(
             center,
             own,
-            LiveEdit::new(
-                format!("{} {what}", mode.verb()),
-                kept.into_iter().map(|k| k.0).collect(),
-            ),
+            LiveEdit::new(format!("{} {what}", mode.verb()), kept).deferred(deferred),
         );
         m.individual = individual;
         m.skipped = skipped;
         if mode.copies_by_default() {
-            m.copies = CopyPreview::new(doc, m.edit.originals());
+            m.copies = CopyPreview::new(doc, m.edit.originals(), false);
             m.copy = m.copies.is_some();
         }
         Ok(m)
@@ -778,6 +927,11 @@ impl Modal {
 
     pub fn stage(&self) -> Stage {
         self.stage
+    }
+
+    /// Is it making copies (the originals kept)?
+    pub fn copying(&self) -> bool {
+        self.copy
     }
 
     /// The workplane it works on, in 3D.
@@ -911,7 +1065,7 @@ impl Modal {
         let ev = Events::read(ctx, pointer, click, right, &mut before);
         self.ctrl_before = before;
         let out = self.step(doc, &ev, map);
-        self.draw(painter, map);
+        self.draw(painter, map, doc.model());
         out
     }
 
@@ -921,6 +1075,17 @@ impl Modal {
     /// is taken away instead (MU24).
     pub fn step(&mut self, doc: &mut Document, ev: &Events, map: &PaneMap) -> Outcome {
         let out = self.step_inner(doc, ev, map);
+        // a previewed edit is made now, once, as one undo step
+        let out = match out {
+            Outcome::Done(s) => match self.edit.settle(doc) {
+                Ok(()) => Outcome::Done(s),
+                Err(e) => {
+                    self.cancel(doc);
+                    Outcome::Cancelled(format!("Can't do that: {e}"))
+                }
+            },
+            o => o,
+        };
         if let Outcome::Done(_) = &out {
             if self.duplicated
                 && self.mode == Mode::Move
@@ -1297,8 +1462,12 @@ impl Modal {
                 let a1 = target.map_or(a0, |t| self.flat(t - base));
                 let mut deg = a0.angle_to(a1).to_degrees();
                 if !snap.is_some_and(|s| s.kind.is_point()) {
-                    let step = if ev.ctrl { 15.0 } else { 1.0 };
-                    deg = (deg / step).round() * step;
+                    // smoothly with the pointer, Ctrl by 15°: whole
+                    // degrees made a long site line jump (George
+                    // 2026-12-11)
+                    if ev.ctrl {
+                        deg = (deg / 15.0).round() * 15.0;
+                    }
                 }
                 if still || !deg.is_finite() {
                     deg = 0.0;
@@ -1390,7 +1559,8 @@ impl Modal {
                     c.applied = false;
                     self.placed += 1;
                     // the next copy has ids of its own
-                    self.copies = CopyPreview::new(doc, self.edit.originals());
+                    self.copies =
+                        CopyPreview::new(doc, self.edit.originals(), self.mode == Mode::Mirror);
                     self.typed.clear();
                     return Outcome::Running(format!(
                         "{} placed. Click to place another, Esc to finish. Ctrl+Z undoes one at a time.",
@@ -1472,7 +1642,8 @@ impl Modal {
         if on {
             self.edit.cancel(doc);
             if self.copies.is_none() {
-                self.copies = CopyPreview::new(doc, self.edit.originals());
+                self.copies =
+                    CopyPreview::new(doc, self.edit.originals(), self.mode == Mode::Mirror);
             }
             self.copy = self.copies.is_some();
         } else {
@@ -1589,7 +1760,9 @@ impl Modal {
                 .data_mut(|m| m.insert_persisted(key, egui::Vec2::ZERO));
         }
         grip.on_hover_cursor(egui::CursorIcon::Grab)
-            .on_hover_text("Drag to move the bar; double-click puts it back");
+            .on_hover_text(crate::i18n::t(
+                "Drag to move the bar; double-click puts it back",
+            ));
         let icon = match self.mode {
             Mode::Move => "move",
             Mode::Rotate => "rotate-cw",
@@ -1601,7 +1774,11 @@ impl Modal {
         let (ir, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
         crate::svgicon::paint(ui.painter(), ir, icon, p.accent);
         if !compact {
-            ui.label(egui::RichText::new(self.mode.verb()).strong());
+            let verb = match (self.mode, self.copy) {
+                (Mode::Mirror, true) => "Mirror copy",
+                (m, _) => m.verb(),
+            };
+            ui.label(egui::RichText::new(crate::i18n::t(verb)).strong());
         }
         let muted = p.muted;
         let border = p.border;
@@ -1619,12 +1796,12 @@ impl Modal {
                     _ => ui.visuals().text_color(),
                 };
                 ui.add(
-                    egui::Button::new(egui::RichText::new(text).color(ink))
+                    egui::Button::new(egui::RichText::new(crate::i18n::t(text)).color(ink))
                         .fill(fill)
                         .corner_radius(9.0)
                         .min_size(egui::vec2(24.0, 20.0)),
                 )
-                .on_hover_text(tip)
+                .on_hover_text(crate::i18n::t(tip))
                 .clicked()
             };
         let icon_chip = |ui: &mut egui::Ui, on: bool, icon: &str, tip: &str| {
@@ -1639,7 +1816,7 @@ impl Modal {
             let ink = if on { egui::Color32::WHITE } else { muted };
             let ir = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0));
             crate::svgicon::paint(ui.painter(), ir, icon, ink);
-            resp.on_hover_text(tip).clicked()
+            resp.on_hover_text(crate::i18n::t(tip)).clicked()
         };
         let sep = |ui: &mut egui::Ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(7.0, 18.0), egui::Sense::hover());
@@ -1701,7 +1878,9 @@ impl Modal {
             Mode::Rotate | Mode::Mirror => "Angle",
             Mode::Scale => "Factor",
         };
-        let letter = &what[..1];
+        // the badge's letter in the interface's language: V(zdialenosť),
+        // U(hol), K(oeficient) in Slovak
+        let letter: String = crate::i18n::t(what).chars().take(1).collect();
         // a help mark, not a button: it lights as the ? marks do (MU39)
         let (br, badge) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
         let lit = badge.hovered();
@@ -1715,22 +1894,26 @@ impl Modal {
         ui.painter().text(
             br.center(),
             egui::Align2::CENTER_CENTER,
-            letter,
+            &letter,
             egui::FontId::proportional(10.5),
             ink,
         );
-        badge.on_hover_text(match self.mode {
+        badge.on_hover_text(crate::i18n::t(match self.mode {
             Mode::Move | Mode::Offset | Mode::Grip => "Distance: type how far, then Enter",
             Mode::Rotate | Mode::Mirror => "Angle: type how far it turns, then Enter",
             Mode::Scale => "Factor: type how much bigger (2) or smaller (0.5), then Enter",
-        });
+        }));
         ui.add(
             egui::TextEdit::singleline(&mut self.typed)
                 .vertical_align(egui::Align::Center)
                 .desired_width(56.0)
-                .hint_text("type"),
+                .hint_text(crate::i18n::t("type a value")),
         )
-        .on_hover_text(format!("{what}: type it and press Enter"));
+        .on_hover_text(crate::i18n::t(match self.mode {
+            Mode::Move | Mode::Offset | Mode::Grip => "Distance: type it and press Enter",
+            Mode::Rotate | Mode::Mirror => "Angle: type it and press Enter",
+            Mode::Scale => "Factor: type it and press Enter",
+        }));
         if self.copies_allowed() {
             let tip = match self.mode {
                 Mode::Move => "Copy (Ctrl): leave copies behind, each click places one",
@@ -1751,7 +1934,11 @@ impl Modal {
         ui.painter().rect_filled(r, 9.0, fill);
         let ir = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0));
         crate::svgicon::paint(ui.painter(), ir, "check", egui::Color32::WHITE);
-        if resp.on_hover_text("Finish (Enter)").clicked() && ready {
+        if resp
+            .on_hover_text(crate::i18n::t("Finish (Enter)"))
+            .clicked()
+            && ready
+        {
             self.ask = Some(true);
         }
         if icon_chip(ui, false, "x", "Cancel (Esc)") {
@@ -1894,7 +2081,11 @@ impl Modal {
                             Some(a) if a.dot(-map.look) < 0.0 => -1.0,
                             _ => 1.0,
                         };
-                        snap(d, if ctrl { 15.0 } else { 1.0 }) * toward
+                        // smoothly with the pointer, Ctrl by 15°: whole
+                        // degrees jumped a long site line far round (George
+                        // 2026-12-11, "ide to po skokoch")
+                        let d = if ctrl { snap(d, 15.0) } else { d };
+                        d * toward
                     }
                 };
                 match turn {
@@ -2249,7 +2440,10 @@ impl Modal {
             _ => "Move the new corner of",
         };
         self.mode = Mode::Grip;
-        self.edit = LiveEdit::new(format!("{what} {name}"), originals);
+        // only previewed while it follows the pointer, committed at the
+        // click: nothing else is redrawn until then (George 2026-12-04)
+        let deferred = can_preview(model, &originals);
+        self.edit = LiveEdit::new(format!("{what} {name}"), originals).deferred(deferred);
         self.copy = false;
         self.copies = None;
         self.base = Some(h.at);
@@ -2365,10 +2559,10 @@ impl Modal {
         ))
     }
 
-    fn draw(&self, painter: &egui::Painter, map: &PaneMap) {
+    fn draw(&self, painter: &egui::Painter, map: &PaneMap, model: &creabim_core::Model) {
         let accent = crate::theme::interaction();
         if self.uses_points() {
-            return self.draw_points(painter, map);
+            return self.draw_points(painter, map, model);
         }
         let Some(ps) = (map.project)(self.pivot) else {
             return;
@@ -2395,7 +2589,7 @@ impl Modal {
 
     /// The base point, the rubber band to where it goes, and the snap
     /// marker under the pointer.
-    fn draw_points(&self, painter: &egui::Painter, map: &PaneMap) {
+    fn draw_points(&self, painter: &egui::Painter, map: &PaneMap, model: &creabim_core::Model) {
         let accent = crate::theme::interaction();
         let stroke = Stroke::new(1.5, accent);
         let marker = |s: Snap, from: Option<Pos2>| {
@@ -2442,6 +2636,8 @@ impl Modal {
                 }
             }
             Stage::Follow => {
+                // a deferred edit's outline, where it goes
+                draw_preview(painter, model, map.project);
                 let to = self.target.and_then(|t| (map.project)(t));
                 if let (Mode::Mirror, Some(b), Some(t)) = (self.mode, self.base, self.target) {
                     // the mirror line, drawn on well past both points
@@ -2731,7 +2927,7 @@ mod tests {
     }
 
     #[test]
-    fn mirror_makes_a_mirrored_copy_across_two_clicked_points() {
+    fn mirror_turns_the_selection_over_in_place_across_two_clicked_points() {
         let mut doc = Document::from_model(sample_house());
         let (id, _) = first_wall(&doc);
         let ElementKind::Wall(w0) = doc.model().get(id).unwrap().kind.clone() else {
@@ -2739,6 +2935,30 @@ mod tests {
         };
         let n = doc.model().len();
         let mut m = tool(&doc, Mode::Mirror, id);
+        assert!(!m.copying());
+        with_map(&[], |map| {
+            m.step(&mut doc, &click(at(20.0, 0.0)), map);
+            m.step(&mut doc, &pointer(at(20.0, 5.0)), map);
+            let out = m.step(&mut doc, &click(at(20.0, 5.0)), map);
+            assert!(matches!(out, Outcome::Done(_)));
+        });
+        // nothing new: the wall itself is across the line
+        assert_eq!(doc.model().len(), n);
+        assert!(wall_start(&doc, id).distance(DVec2::new(40.0 - w0.start.x, w0.start.y)) < 1e-9);
+    }
+
+    #[test]
+    fn mirror_copy_makes_a_mirrored_copy_across_two_clicked_points() {
+        let mut doc = Document::from_model(sample_house());
+        let (id, _) = first_wall(&doc);
+        let ElementKind::Wall(w0) = doc.model().get(id).unwrap().kind.clone() else {
+            unreachable!()
+        };
+        let n = doc.model().len();
+        let mut m = tool(&doc, Mode::Mirror, id);
+        // as Mirror copy starts it (George 2026-11-26)
+        m.set_copy(&mut doc, true);
+        assert!(m.copying());
         assert_eq!(m.stage(), Stage::Base);
         // the mirror line: x = 20, up the plan
         with_map(&[], |map| {
@@ -2918,6 +3138,66 @@ mod tests {
         });
         let moved = slab(&doc, id).boundary[1];
         assert!(moved.distance(c + out * 0.5) < 1e-6, "{moved:?} from {c:?}");
+    }
+
+    #[test]
+    fn an_offset_edge_is_only_previewed_until_the_click_then_one_undo_step() {
+        use crate::handles::{HandleKind, Ring};
+        let mut doc = Document::from_model(sample_house());
+        let (id, s0) = first_slab(&doc);
+        let (mid, _, out) = edge_out(&s0, 0);
+        let rev = doc.model().revision();
+        let steps = doc.undo_steps().len();
+        let mut m = tool(&doc, Mode::Grip, id)
+            .with_grip(
+                &doc,
+                HandleKind::Edge {
+                    ring: Ring::Outline,
+                    i: 0,
+                },
+            )
+            .unwrap();
+        for k in 1..=5 {
+            let p = mid + out * (0.4 * k as f64);
+            with_map(&[], |map| {
+                m.step(&mut doc, &pointer(at(p.x, p.y)), map);
+            });
+            // the model stays as it was: nothing else is redrawn
+            assert_eq!(doc.model().revision(), rev, "frame {k}");
+            let shown = preview_of(id).expect("a preview while it follows");
+            let ElementKind::Slab(s) = shown.kind else {
+                panic!()
+            };
+            assert!(s.area() > s0.area(), "the preview grows");
+        }
+        let p = mid + out * 2.0;
+        with_map(&[], |map| {
+            assert!(matches!(
+                m.step(&mut doc, &click(at(p.x, p.y)), map),
+                Outcome::Done(_)
+            ));
+        });
+        assert!(preview_of(id).is_none(), "the preview goes at the click");
+        assert_eq!(doc.undo_steps().len(), steps + 1, "one undo step");
+        assert!(slab(&doc, id).area() > s0.area());
+        doc.undo();
+        assert_eq!(slab(&doc, id), s0);
+        // Esc: nothing made, nothing left to show
+        let mut m = tool(&doc, Mode::Grip, id)
+            .with_grip(
+                &doc,
+                HandleKind::Edge {
+                    ring: Ring::Outline,
+                    i: 0,
+                },
+            )
+            .unwrap();
+        with_map(&[], |map| {
+            m.step(&mut doc, &pointer(at(p.x, p.y)), map);
+        });
+        m.cancel(&mut doc);
+        assert!(preview_of(id).is_none());
+        assert_eq!(slab(&doc, id), s0);
     }
 
     #[test]

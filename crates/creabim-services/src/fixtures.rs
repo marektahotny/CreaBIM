@@ -35,6 +35,16 @@ pub struct FixtureRule {
     /// Simultaneity φ, STN 73 6655 outside dwellings.
     #[serde(rename = "Fi")]
     pub phi: f64,
+    /// Its row of STN 73 6655 table 1 (QA, pmin,Fl) in the user's norm
+    /// tables ([`crate::waternorm::QA`]); empty for none.
+    #[serde(rename = "STN736655_Tab1")]
+    pub norm_qa: String,
+    /// Its row of STN 73 6655 table 3 (φ) ([`crate::waternorm::PHI`]).
+    #[serde(rename = "STN736655_Tab3")]
+    pub norm_phi: String,
+    /// A hose is put on it: table 1, footnote a).
+    #[serde(rename = "NaHadicu")]
+    pub hose: bool,
 }
 
 impl Default for FixtureRule {
@@ -49,6 +59,9 @@ impl Default for FixtureRule {
             drain_dn: 50.0,
             is_wc: false,
             phi: 1.0,
+            norm_qa: String::new(),
+            norm_phi: String::new(),
+            hose: false,
         }
     }
 }
@@ -68,6 +81,8 @@ pub struct FixtureData {
     pub phi: f64,
     /// Its own connection, DN; no pipe to it is sized smaller.
     pub connector_nominal_mm: f64,
+    /// A pressure flusher of a WC pan (STN 73 6655 table 2).
+    pub wc_flusher: bool,
 }
 
 impl FixtureData {
@@ -88,6 +103,7 @@ impl FixtureData {
             is_wc: r.is_wc,
             phi: r.phi,
             connector_nominal_mm: 0.0,
+            wc_flusher: r.norm_qa.starts_with("wc_tlakovy"),
         }
     }
 }
@@ -158,123 +174,180 @@ fn rule(
         drain_dn: drain,
         is_wc: wc,
         phi,
+        ..FixtureRule::default()
     }
 }
 
-/// The fixtures PilonHydraulika knows, in the order they are matched.
+/// `r` with its rows of STN 73 6655 tables 1 and 3.
+fn stn(mut r: FixtureRule, qa: &str, phi: &str) -> FixtureRule {
+    r.norm_qa = qa.into();
+    r.norm_phi = phi.into();
+    r
+}
+
+/// The fixtures PilonHydraulika knows, in the order they are matched,
+/// with their rows of STN 73 6655 tables 1 and 3 (the values in those
+/// rows come from the user's norm tables, [`crate::waternorm`]; the
+/// numbers here are PilonHydraulika's, used only without them). A slop
+/// sink is in table 1 by its sink mixer, a garden tap by a DN 15 tap
+/// with a hose (footnote a).
 pub fn default_rules() -> Vec<FixtureRule> {
     vec![
-        rule(
-            "Umývačka riadu",
-            0.2,
-            &["umyvack", "dishwash", "mycka"],
-            2.0,
-            0.15,
-            0.8,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule(
+                "Umývačka riadu",
+                0.2,
+                &["umyvack", "dishwash", "mycka"],
+                2.0,
+                0.15,
+                0.8,
+                100.0,
+                50.0,
+                false,
+            ),
+            "umyvacka_riadu",
+            "",
         ),
-        rule(
-            "Práčka",
-            0.2,
-            &["pracka", "prack", "washing machine", "washer", "pracky"],
-            2.0,
-            0.2,
-            0.8,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule(
+                "Práčka",
+                0.2,
+                &["pracka", "prack", "washing machine", "washer", "pracky"],
+                2.0,
+                0.2,
+                0.8,
+                100.0,
+                50.0,
+                false,
+            ),
+            "pracka",
+            "",
         ),
-        rule(
-            "Výlevka",
-            0.2,
-            &["vylevk", "slop"],
-            2.0,
-            0.3,
-            2.0,
-            100.0,
-            100.0,
-            true,
+        stn(
+            rule(
+                "Výlevka",
+                0.2,
+                &["vylevk", "slop"],
+                2.0,
+                0.3,
+                2.0,
+                100.0,
+                100.0,
+                true,
+            ),
+            "bateria_drez",
+            "vylevka",
         ),
-        rule(
-            "Pisoár",
-            0.3,
-            &["pisoar", "urinal"],
-            3.0,
-            0.1,
-            0.5,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule(
+                "Pisoár",
+                0.3,
+                &["pisoar", "urinal"],
+                3.0,
+                0.1,
+                0.5,
+                100.0,
+                50.0,
+                false,
+            ),
+            "pisoar_tlakovy",
+            "pisoar_tlakovy",
         ),
-        rule(
-            "WC s nádržkou",
-            0.3,
-            &["wc", "zachod", "toilet", "closet", "klozet"],
-            1.0,
-            0.1,
-            2.0,
-            50.0,
-            100.0,
-            true,
+        stn(
+            rule(
+                "WC s nádržkou",
+                0.3,
+                &["wc", "zachod", "toilet", "closet", "klozet"],
+                1.0,
+                0.1,
+                2.0,
+                50.0,
+                100.0,
+                true,
+            ),
+            "nadrzkovy_splachovac",
+            "nadrzkovy_splachovac",
         ),
-        rule("Bidet", 0.3, &["bidet"], 1.0, 0.1, 0.5, 100.0, 40.0, false),
-        rule(
-            "Sprcha",
-            1.0,
-            &["sprch", "shower"],
-            2.0,
-            0.2,
-            0.6,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule("Bidet", 0.3, &["bidet"], 1.0, 0.1, 0.5, 100.0, 40.0, false),
+            "bidet",
+            "bidet",
         ),
-        rule(
-            "Vaňa",
-            0.5,
-            &["vana", "bath", "tub"],
-            4.0,
-            0.3,
-            0.8,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule(
+                "Sprcha",
+                1.0,
+                &["sprch", "shower"],
+                2.0,
+                0.2,
+                0.6,
+                100.0,
+                50.0,
+                false,
+            ),
+            "bateria_sprcha",
+            "sprcha",
         ),
-        rule(
-            "Kuchynský drez",
-            0.3,
-            &["drez", "kuchyn", "kitchen", "sink"],
-            2.0,
-            0.2,
-            0.8,
-            100.0,
-            50.0,
-            false,
+        stn(
+            rule(
+                "Vaňa",
+                0.5,
+                &["vana", "bath", "tub"],
+                4.0,
+                0.3,
+                0.8,
+                100.0,
+                50.0,
+                false,
+            ),
+            "bateria_vana",
+            "vana",
         ),
-        rule(
-            "Umývadlo",
-            0.8,
-            &["umyvad", "umyvatk", "basin", "lavator", "washbasin"],
-            1.0,
-            0.2,
-            0.5,
-            100.0,
-            40.0,
-            false,
+        stn(
+            rule(
+                "Kuchynský drez",
+                0.3,
+                &["drez", "kuchyn", "kitchen", "sink"],
+                2.0,
+                0.2,
+                0.8,
+                100.0,
+                50.0,
+                false,
+            ),
+            "bateria_drez",
+            "drez",
         ),
-        rule(
-            "Výtokový ventil (záhrada, garáž)",
-            0.2,
-            &["vytok", "zahrad", "garden", "hose", "kohut"],
-            5.0,
-            0.4,
-            0.0,
-            100.0,
-            0.0,
-            false,
+        stn(
+            rule(
+                "Umývadlo",
+                0.8,
+                &["umyvad", "umyvatk", "basin", "lavator", "washbasin"],
+                1.0,
+                0.2,
+                0.5,
+                100.0,
+                40.0,
+                false,
+            ),
+            "bateria_umyvadlo",
+            "umyvadlo",
         ),
+        hose(stn(
+            rule(
+                "Výtokový ventil (záhrada, garáž)",
+                0.2,
+                &["vytok", "zahrad", "garden", "hose", "kohut"],
+                5.0,
+                0.4,
+                0.0,
+                100.0,
+                0.0,
+                false,
+            ),
+            "vytokovy_ventil_15",
+            "",
+        )),
         rule(
             "Podlahová vpusť",
             0.0,
@@ -287,6 +360,12 @@ pub fn default_rules() -> Vec<FixtureRule> {
             false,
         ),
     ]
+}
+
+/// `r` with a hose put on it.
+fn hose(mut r: FixtureRule) -> FixtureRule {
+    r.hose = true;
+    r
 }
 
 /// The unknown fixture's values.

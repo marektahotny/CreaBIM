@@ -87,6 +87,9 @@ pub enum ConnKind {
     C,
     /// Fuel gas.
     P,
+    /// A split heat pump's refrigerant set: its liquid and gas pipes and
+    /// the communication cable, one outlet (George 2026-11-29).
+    CH,
 }
 
 impl ConnKind {
@@ -103,6 +106,7 @@ impl ConnKind {
             ConnKind::O2 | ConnKind::AIR | ConnKind::VAC | ConnKind::N2O => SystemKind::MedGas,
             ConnKind::C => SystemKind::Circulation,
             ConnKind::P => SystemKind::Gas,
+            ConnKind::CH => SystemKind::Refrigerant,
         }
     }
 
@@ -122,6 +126,28 @@ impl ConnKind {
             ConnKind::N2O => "N2O",
             ConnKind::C => "C",
             ConnKind::P => "P",
+            ConnKind::CH => "CH",
+        }
+    }
+
+    /// How a drawing labels it by trade and medium (George 2026-11-23):
+    /// ZTI-SV, ZTI-TV, ZTI-K, UK-P, UK-S...
+    pub fn label(self) -> &'static str {
+        match self {
+            ConnKind::SV => "ZTI-SV",
+            ConnKind::TV => "ZTI-TV",
+            ConnKind::C => "ZTI-C",
+            ConnKind::K => "ZTI-K",
+            ConnKind::UKP => "UK-P",
+            ConnKind::UKS => "UK-S",
+            ConnKind::CHP => "CH-P",
+            ConnKind::CHS => "CH-S",
+            ConnKind::P => "PLYN",
+            ConnKind::O2 => "MPL-O2",
+            ConnKind::AIR => "MPL-AIR",
+            ConnKind::VAC => "MPL-VAC",
+            ConnKind::N2O => "MPL-N2O",
+            ConnKind::CH => "UK-CH",
         }
     }
 
@@ -141,6 +167,7 @@ impl ConnKind {
             ConnKind::N2O => "nitrous oxide",
             ConnKind::C => "circulation",
             ConnKind::P => "gas",
+            ConnKind::CH => "refrigerant set (liquid, gas, communication cable)",
         }
     }
 }
@@ -602,11 +629,16 @@ pub fn family_of_type(t: &ObjectType) -> Option<&'static str> {
         "washbasin" | "pd-basin" => Some("Umývadlo"),
         "wc" | "pd-wc" => Some("WC s nádržkou"),
         "bathtub" | "bath" => Some("Vaňa"),
+        k if k.starts_with("bathtub-") => Some("Vaňa"),
         "shower" => Some("Sprcha"),
         "sink-unit" | "sink-unit-1000" | "sink" => Some("Kuchynský drez"),
         "floor-drain" => Some("Podlahová vpusť"),
         "outside-tap" => Some("Výtokový ventil"),
         "radiator" => Some("Doskové vykurovacie teleso"),
+        k if k.starts_with("ufh-manifold") => Some(crate::catalogue::ufhmanifold::FAMILY),
+        k if k.starts_with("koralux-klcm-") => Some("Kúpeľňový rebrík"),
+        k if k.starts_with("jika-basin") => Some("Umývadlo"),
+        k if k.starts_with("jika-wc") => Some("Závesné WC s podomietkovou nádržkou"),
         _ => None,
     };
     if by_key.is_some() {
@@ -690,7 +722,8 @@ fn length_of(family: &str, t: &ObjectType) -> Option<f64> {
 /// boiler's or a cylinder's pipes): each at the middle of its part's
 /// top, in the object's own axes; Cu 12 × 1 where no size is said.
 pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
-    t.parts
+    let mut all: Vec<LocalConn> = t
+        .parts
         .iter()
         .filter_map(|p| {
             let mut words = p.name.strip_prefix("Connection ")?.split(' ');
@@ -706,6 +739,7 @@ pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
                 "UKP" => ConnKind::UKP,
                 "UKS" => ConnKind::UKS,
                 "P" => ConnKind::P,
+                "CH" => ConnKind::CH,
                 _ => return None,
             };
             // medical gases join in Cu 12 × 1; others say their size
@@ -726,8 +760,44 @@ pub fn part_connectors(t: &ObjectType) -> Vec<LocalConn> {
                 dn,
             })
         })
-        .collect()
+        .collect();
+    // a split heat pump's liquid and gas pipes are one outlet: the set
+    // runs to them as one pipe (George 2026-11-29), its size the liquid
+    // pipe's, the smaller
+    let ch: Vec<LocalConn> = all
+        .iter()
+        .filter(|c| c.kind == ConnKind::CH)
+        .copied()
+        .collect();
+    if ch.len() > 1 {
+        let n = ch.len() as f64;
+        let at = ch.iter().fold(DVec3::ZERO, |s, c| s + c.at) / n;
+        let dn = ch.iter().map(|c| c.dn).fold(f64::INFINITY, f64::min);
+        all.retain(|c| c.kind != ConnKind::CH);
+        all.push(LocalConn {
+            kind: ConnKind::CH,
+            at,
+            dn,
+        });
+    }
+    // a manifold's supply and return come in at its bars' ends, one over
+    // the other (HERZ 1 8532: bars 200 mm apart), so in plan they would
+    // be one point and only the supply could be drawn to: the return's
+    // point goes one outlet pitch (50 mm) further out, so both can be
+    // picked (George 2026-11-30)
+    let sup = all.iter().find(|c| c.kind == ConnKind::UKP).copied();
+    if let (Some(s), Some(r)) = (sup, all.iter_mut().find(|c| c.kind == ConnKind::UKS)) {
+        if s.at.truncate().distance(r.at.truncate()) < 0.01 {
+            let out = if s.at.x < 0.0 { -1.0 } else { 1.0 };
+            r.at.x = s.at.x + out * MANIFOLD_PLAN_STEP;
+        }
+    }
+    all
 }
+
+/// How far apart a manifold's supply and return points lie in plan, m:
+/// the HERZ and Wavin manifolds' outlet pitch.
+pub const MANIFOLD_PLAN_STEP: f64 = 0.05;
 
 /// A placed object's connectors: in plan, and the height above its level.
 /// Heights are PilonDesigner's above the floor, moved with an object
@@ -755,6 +825,18 @@ pub fn connectors(model: &Model, e: &Element) -> Vec<Connector> {
             .collect();
     }
     let Some(family) = family_of_type(t) else {
+        // a gas cooker: its gas tap behind it, at the side, under the
+        // worktop
+        if crate::objects::Supply::of(t).is_some_and(|s| s.gas_kw.is_some()) {
+            let (lo, hi) = t.bounds();
+            let base = crate::objects::base_z_of(model, o, t) - floor;
+            let at = DVec2::new(hi.x - 0.1, hi.y - 0.03);
+            return vec![Connector {
+                kind: ConnKind::P,
+                at: o.to_plan(at).extend(base + (lo.z + 0.5).min(hi.z)),
+                dn: 15.0,
+            }];
+        }
         return vec![];
     };
     let len = length_of(family, t);
@@ -815,6 +897,25 @@ mod tests {
         assert_eq!(fc[0].kind, ConnKind::CHP);
         assert!((fc[0].at.z - 2.5).abs() < 1e-12);
         assert_eq!(shape("Fan-coil kazetový (strop)", None).label, Some("FCK"));
+    }
+
+    #[test]
+    fn a_manifolds_supply_and_return_are_two_points_in_plan() {
+        use crate::catalogue::ufhmanifold::{manifold, ManifoldConfig};
+        for right in [false, true] {
+            let o = manifold(&ManifoldConfig {
+                right,
+                ..Default::default()
+            });
+            let c = part_connectors(&o.object);
+            let s = c.iter().find(|c| c.kind == ConnKind::UKP).unwrap();
+            let r = c.iter().find(|c| c.kind == ConnKind::UKS).unwrap();
+            let d = s.at.truncate().distance(r.at.truncate());
+            assert!((d - MANIFOLD_PLAN_STEP).abs() < 1e-9);
+            // the return further out, on the side they come in on
+            assert_eq!(r.at.x > s.at.x, right);
+            assert!(s.at.z > r.at.z);
+        }
     }
 
     #[test]

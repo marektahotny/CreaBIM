@@ -57,6 +57,7 @@ impl SlabMode {
             (Tool::Room, SlabMode::FillRoom) => "Click inside walls: the room fills the space to their inner faces and follows them when they move.",
             (Tool::Room, SlabMode::FromSketch) => "Click inside a closed sketch lying flat: it becomes a room with its outline, and the sketch is used up.",
             (Tool::Ceiling, SlabMode::FillRoom) => "Click inside a room: the ceiling goes over it and follows it.",
+            (Tool::Slab, SlabMode::FillRoom) => "Click inside a room: the slab fills it to the outer face of the outer walls' load-bearing layer and to the centre lines of the inner walls.",
             (Tool::Ceiling, SlabMode::FromSketch) => "Click inside a closed sketch lying flat: it becomes a ceiling with its outline, and the sketch is used up.",
             _ => self.hint(),
         }
@@ -172,8 +173,10 @@ pub fn controls(
                             // A5-3: a sure way to close, whatever the pointer is on
                             let can = state.outline.as_ref().is_some_and(|o| o.points.len() >= 3);
                             if ui
-                                .add_enabled(can, egui::Button::new("Close (C)"))
-                                .on_hover_text("Close the outline back to its first point")
+                                .add_enabled(can, egui::Button::new(crate::i18n::t("Close (C)")))
+                                .on_hover_text(crate::i18n::t(
+                                    "Close the outline back to its first point",
+                                ))
                                 .clicked()
                             {
                                 state.close_outline = true;
@@ -299,6 +302,18 @@ pub fn click(
     state: &mut PlanState,
     selection: &mut Selection,
 ) -> Result<(), creabim_core::ModelError> {
+    // an edge zone is only a line or a polyline (George 2026-11-28)
+    if state.tool == crate::planview::Tool::UfhZone
+        && matches!(
+            state.ufh_zone,
+            crate::roomtool::UfhZone::Edge
+                | crate::roomtool::UfhZone::Route
+                | crate::roomtool::UfhZone::AirRoute
+        )
+    {
+        state.slab_mode = SlabMode::Polygon;
+        state.pending = None;
+    }
     match state.slab_mode {
         SlabMode::Polygon => {
             let mut o = crate::outline::Outline::new_slab(doc.model(), level, p);
@@ -306,7 +321,8 @@ pub fn click(
                 o.roof = Some((state.members.roof_shape, state.members.roof_pitch));
             }
             o.shaft = state.tool == crate::planview::Tool::Shaft;
-            o.space = crate::roomtool::Space::of(state.tool);
+            o.space = crate::roomtool::Space::of_state(state);
+            o.place = state.members.place;
             let cat = if o.roof.is_some() {
                 creabim_core::TypeCategory::Roof
             } else {
@@ -341,12 +357,18 @@ pub fn click(
                     return Ok(());
                 }
                 let rect = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
-                if let Some(space) = crate::roomtool::Space::of(state.tool) {
-                    state.status =
-                        Some(crate::roomtool::drawn(doc, space, level, rect, selection)?);
+                if let Some(space) = crate::roomtool::Space::of_state(state) {
+                    state.status = Some(crate::roomtool::drawn(
+                        doc,
+                        space,
+                        level,
+                        rect,
+                        &{ state.members.place },
+                        selection,
+                    )?);
                     return Ok(());
                 }
-                let (e, label) = crate::memberstool::outline_element(
+                let (e, label) = crate::memberstool::placed_outline_element(
                     doc.model(),
                     state,
                     Slab::new(
@@ -361,11 +383,25 @@ pub fn click(
             }
         },
         SlabMode::FillRoom => {
-            if let Some(space) = crate::roomtool::Space::of(state.tool) {
-                state.status = Some(crate::roomtool::fill(doc, space, level, p, selection)?);
+            if let Some(space) = crate::roomtool::Space::of_state(state) {
+                state.status = Some(crate::roomtool::fill(
+                    doc,
+                    space,
+                    level,
+                    p,
+                    &{ state.members.place },
+                    selection,
+                )?);
                 return Ok(());
             }
-            let Some(outline) = creabim_core::room_outline(doc.model(), level, p) else {
+            // a slab with its floor on it reaches the outer walls' cores
+            let slab = state.tool == crate::planview::Tool::Slab;
+            let found = if slab {
+                creabim_core::room_outline_to_core(doc.model(), level, p)
+            } else {
+                creabim_core::room_outline(doc.model(), level, p)
+            };
+            let Some(outline) = found else {
                 state.status = Some(
                     "Not closed: the walls here leave a gap (shown in red), so there's no room to fill. Close it, or draw the outline (1 Polygon, 2 Rectangle, 4 From sketch).".into(),
                 );
@@ -377,16 +413,23 @@ pub fn click(
                 state.status = Some(msg);
                 return Ok(());
             }
-            let (e, label) = crate::memberstool::outline_element(
+            let (e, label) = crate::memberstool::placed_outline_element(
                 doc.model(),
                 state,
                 Slab::new(level, outline, NEW_SLAB_THICKNESS),
             );
             selection.only(e.id);
-            state.status = Some(format!(
-                "{} added over the room, to the walls' centre lines.",
-                e.name
-            ));
+            state.status = Some(if slab {
+                format!(
+                    "{} added over the room: to the outer face of the outer walls' load-bearing layer, to the centre lines of the inner walls.",
+                    e.name
+                )
+            } else {
+                format!(
+                    "{} added over the room, to the walls' centre lines.",
+                    e.name
+                )
+            });
             doc.commit(Transaction::new(label).insert(e))
         }
         SlabMode::FromSketch => {
@@ -419,7 +462,7 @@ pub fn click(
                 }
                 return doc.commit(tx);
             }
-            if let Some(space) = crate::roomtool::Space::of(state.tool) {
+            if let Some(space) = crate::roomtool::Space::of_state(state) {
                 let Some(ElementKind::Sketch(sk)) = doc.model().get(id).map(|e| &e.kind) else {
                     return Ok(());
                 };
@@ -430,6 +473,7 @@ pub fn click(
                             space,
                             slab.level,
                             slab.outline(),
+                            &{ state.members.place },
                             selection,
                         )?);
                     }
@@ -465,4 +509,121 @@ pub fn click(
             Ok(())
         }
     }
+}
+
+/// The sloped-slab rows of a slab's Properties (šikmá doska, George
+/// 2026-12-10: "nevytváraj nový nástroj, len nastavenie"): on or off, the
+/// slope in per cent, the edge whose top stays at the top offset (the
+/// slope runs square to it) and, the same slope another way, how much the
+/// top rises from that edge to the far side. True when the slab changed.
+pub fn slope_rows(ui: &mut egui::Ui, s: &mut Slab) -> bool {
+    let mut changed = false;
+    let mut on = s.slope.is_some();
+    if crate::props::switch(ui, &mut on, "Sloped slab")
+        .on_hover_text(crate::i18n::t(
+            "The top tilts: it stays at the top offset along the fixed edge and rises (or falls, for a negative slope) square to it. The thickness is square to the slope; the sides stay plumb. Plans, sections, 3D, the take-off and walls attached to it follow.",
+        ))
+        .changed()
+    {
+        if on {
+            // a start the designer then sets: 2 % up from the first edge
+            s.slope_from_edge(0, 2.0);
+        } else {
+            s.slope = None;
+        }
+        changed = true;
+    }
+    let Some(sl) = s.slope else {
+        return changed;
+    };
+    let (edge, pct) = s.slope_edge().unwrap_or((0, sl.percent()));
+    let mut p = pct;
+    let typed = crate::props::row(ui, "Slab slope", |ui| {
+        crate::props::fill(
+            ui,
+            egui::DragValue::new(&mut p)
+                .speed(0.1)
+                .range(-1000.0..=1000.0)
+                .suffix(" %")
+                .update_while_editing(false)
+                // a decimal comma, as the rest of the app writes numbers
+                .custom_formatter(|v, _| crate::i18n::num(v, 2))
+                .custom_parser(|t| t.trim().replace(',', ".").parse().ok()),
+        )
+    })
+    .on_hover_text(crate::i18n::t(
+        "Rise of the top per 100 m in plan, square to the fixed edge: positive rises from the edge into the slab, negative falls.",
+    ));
+    if typed.changed() && (p - pct).abs() > 1e-12 {
+        s.slope_from_edge(edge, p);
+        changed = true;
+    }
+    // the edge that keeps the top offset, by number and length
+    let n = s.boundary.len();
+    let edge_text = |i: usize| {
+        format!(
+            "{} ({})",
+            i + 1,
+            crate::units::len(s.boundary[i].distance(s.boundary[(i + 1) % n]))
+        )
+    };
+    let mut pick = None;
+    crate::props::row(ui, "Fixed edge", |ui| {
+        egui::ComboBox::from_id_salt("slab.slope_edge")
+            .icon(crate::props::combo_icon)
+            .selected_text(edge_text(edge))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for i in 0..n {
+                    if ui.selectable_label(i == edge, edge_text(i)).clicked() && i != edge {
+                        pick = Some(i);
+                    }
+                }
+            })
+    })
+    .response
+    .on_hover_text(crate::i18n::t(
+        "The edge along which the top stays at the top offset; edges are numbered from the slab's first corner, as drawn. The slope runs square to it.",
+    ));
+    if let Some(i) = pick {
+        s.slope_from_edge(i, p);
+        changed = true;
+    }
+    // the same slope as a height: from the fixed edge to the far side
+    if let Some(sl) = s.slope {
+        let dir = sl.g.normalize_or_zero();
+        let across = s
+            .outline()
+            .iter()
+            .map(|q| (*q - sl.at).dot(dir).abs())
+            .fold(0.0, f64::max);
+        let (_, pct) = s.slope_edge().unwrap_or((edge, sl.percent()));
+        let mut rise = pct / 100.0 * across;
+        let before = rise;
+        if across > 1e-6
+            && crate::props::row(ui, "Rise across", |ui| {
+                crate::props::fill(ui, crate::units::drag(&mut rise).range(-100.0..=100.0))
+            })
+            .on_hover_text(crate::i18n::t(
+                "How much higher the top lies at the slab's far side than at the fixed edge (negative: lower); typing it sets the slope.",
+            ))
+            .changed()
+            && (rise - before).abs() > 1e-9
+        {
+            s.slope_from_edge(edge, rise / across * 100.0);
+            changed = true;
+        }
+        if let Some(sl) = s.slope {
+            crate::props::note(
+                ui,
+                format!(
+                    "Slope {} %, that is {}°, across {}.",
+                    crate::i18n::num(sl.percent(), 2),
+                    crate::i18n::num(sl.degrees(), 2),
+                    crate::units::len(across)
+                ),
+            );
+        }
+    }
+    changed
 }

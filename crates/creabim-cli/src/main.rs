@@ -44,18 +44,34 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim ifc <model> <out.ifc>        export a model to IFC4
   creabim import-ifc <in.ifc> <out>    import an IFC2X3, IFC4 or IFC4X3 file
   creabim ifcx <model> <out.ifcx>      export to IFC5 IFCX JSON (experimental)
+  creabim fragment <model> <out.json>  export the heated envelope as an ISOVER
+                                       Fragment project (docs/fragment-export.md)
   creabim import-ifcx <in.ifcx> <out>  import an IFC5 IFCX file (experimental)
   creabim plan <model> <level-name> <out.svg>
                                        draw a level's plan at 1:100
   creabim view <model> <view-name> <out.svg>
                                        draw any view (plan, section, elevation)
   creabim views <model>                list the model's views
+  creabim drawing-set <model> <out>    add the views and sheets still missing
+                                       from the drawing set and save
   creabim label-clashes <model>        list labels, tags and notes that still
                                        overlap in each plan
   creabim sheets <model>               list the model's sheets
   creabim sheet <model> <number> <out.svg>
                                        draw one sheet
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
+  creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
+  creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+  creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
+  creabim steel-frame <model|sample> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300 g=0,2 s=1,0]
+                                       the steel frame as a space frame: forces,
+                                       deflections, the feet's forces for the anchors
+  creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
+                                       a report for Word (A list of documents,
+                                       B summary, ZTI and VYK technical reports,
+                                       E fire safety); with all, <out> is a
+                                       folder and the files are named per
+                                       annex 24 of decree 60/2025
   creabim apply-style <model> <pack> [--out <model>] [--pdf <out.pdf>]
                                        load a style pack (a .json file, or a
                                        shipped one by name: Standard, Light
@@ -72,14 +88,49 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        by hand into a gap or an overlap at a
                                        join; fails if there are any
   creabim rooms-from-notes <model> <out>
+  creabim dimension-openings <model> <plan view> <out>
                                        turn room labels written as notes
                                        (a name over an area) into rooms
   creabim glb <model> <out.glb>        export glTF for Blender, with element ids
+  creabim fbx <model> <out.fbx>        export the model in 3D as FBX for visualisation
+  creabim gbxml <model> <out.xml>      export the energy model (rooms, envelope) as gbXML
   creabim fcstd <model> <out.FCStd>    export a FreeCAD document
   creabim link <model> <file.blend|file.FCStd> <out-model>
                                        bring in (or reload) a linked file's objects";
 
 fn main() -> ExitCode {
+    // the element library's objects, where CREABIM_LIBRARY names folders
+    creabim_core::catalogue::set_library(creabim_services::extlib::library_objects);
+    creabim_core::catalogue::radiators::set_library(creabim_services::extlib::library_radiators);
+    creabim_core::catalogue::towels::set_library(creabim_services::extlib::library_towels);
+    creabim_core::catalogue::ufhmanifold::set_library(creabim_services::extlib::library_manifolds);
+    creabim_core::skbase::set_library(creabim_services::extlib::library_base);
+    creabim_services::libtables::set_providers();
+    // the data standard (DSS): a newer dss.json in the folder DSS beside
+    // the program wins over the built-in one (George 2026-12-11)
+    creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
+    creabim_core::mep::set_library(creabim_services::extlib::library_systems);
+    creabim_core::takeoff::set_rebar_lines(creabim_geom::rebardetail::takeoff_lines);
+    // the norms' tables (the private pbs folder) where CREABIM_TABLES
+    // names a folder of them: sheets drawn as the program draws them
+    if let Some(dir) = std::env::var_os("CREABIM_TABLES") {
+        let mut app = vec![];
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for f in files
+                .iter()
+                .filter(|f| f.extension().is_some_and(|x| x == "tsv"))
+            {
+                if let Ok(t) = std::fs::read_to_string(f) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+        }
+        if !app.is_empty() {
+            creabim_core::fireparams::set_app_tables(app);
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args
         .iter()
@@ -164,6 +215,26 @@ fn main() -> ExitCode {
                 }
                 Ok(())
             }),
+        ["library-export", dir] => library_export(std::path::Path::new(dir)),
+        ["library-write", dir] => {
+            let dir = std::path::Path::new(dir);
+            creabim_services::extlib::write_built_in(dir, "")
+                .map(|w| {
+                    println!(
+                        "{} built-in items in {}: {} written, {} changed by hand kept, {} removed, {} failed",
+                        w.items,
+                        dir.display(),
+                        w.written,
+                        w.kept,
+                        w.removed,
+                        w.failed
+                    )
+                })
+                .map_err(|e| format!("{}: {e}", dir.display()))
+        }
+        ["library-check", dirs @ ..] if !dirs.is_empty() => {
+            library_check(dirs.iter().map(std::path::PathBuf::from).collect())
+        }
         ["sample", out] => creabim_store::save(out, &Document::from_model(starter_house()))
             .map_err(|e| format!("{out}: {e}")),
         ["build", "--check", spec] | ["build", spec, "--check"] => build_spec(spec, None),
@@ -200,6 +271,17 @@ fn main() -> ExitCode {
         ["glb", input, out] => load(input).and_then(|m| {
             std::fs::write(out, creabim_exchange::gltf::export_glb(&m)).map_err(|e| e.to_string())
         }),
+        ["fbx", input, out] => load(input).and_then(|m| {
+            let title = project_name(input);
+            std::fs::write(out, creabim_exchange::fbx::export_fbx(&m, &title)).map_err(|e| e.to_string())
+        }),
+        ["gbxml", input, out] => load(input).and_then(|m| {
+            let (text, warnings) = creabim_geom::gbxml::export(&m);
+            for w in &warnings {
+                eprintln!("{w}");
+            }
+            std::fs::write(out, text).map_err(|e| e.to_string())
+        }),
         ["fcstd", input, out] => load(input).and_then(|m| {
             let label = std::path::Path::new(out)
                 .file_stem()
@@ -235,7 +317,9 @@ fn main() -> ExitCode {
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }
         }),
-        ["ifc", input, out] => load(input).and_then(|m| {
+        ["ifc", input, out] => load(input).and_then(|mut m| {
+            // the underfloor heating's pipes and valves as its design lays them
+            let _ = creabim_geom::ufhpipes::bring_up_to_date(&m).apply(&mut m);
             let name = std::path::Path::new(out)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -256,13 +340,28 @@ fn main() -> ExitCode {
                 .iter()
                 .find(|e| e.name == *name && matches!(e.kind, creabim_core::ElementKind::View(_)))
                 .ok_or_else(|| format!("no view named {name:?}"))?;
-            let scale = match &e.kind {
-                creabim_core::ElementKind::View(v) => v.paper_scale(),
-                _ => 100.0,
+            let creabim_core::ElementKind::View(v) = &e.kind else {
+                unreachable!("found as a view")
             };
+            let scale = v.paper_scale();
             let d = creabim_geom::section::view_drawing(&m, e.id).expect("is a view");
-            std::fs::write(out, d.to_svg(scale)).map_err(|e| e.to_string())
+            // as a sheet prints it: the view's styles and overrides
+            let v = creabim_core::styles::resolved(&m, v);
+            let looks = creabim_geom::looks::Looks::for_view(&m, e.id, &v);
+            std::fs::write(out, d.to_svg_looks(scale, &looks)).map_err(|e| e.to_string())
         }),
+        ["drawing-set", input, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                match creabim_geom::docset::drawing_set(doc.model()) {
+                    Some((tx, made)) => {
+                        doc.commit(tx).map_err(|e| e.to_string())?;
+                        println!("{} views, {} sheets made", made.views, made.sheets);
+                    }
+                    None => println!("nothing missing"),
+                }
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         ["views", input] => load(input).map(|m| {
             for e in m.iter() {
                 if let creabim_core::ElementKind::View(v) = &e.kind {
@@ -312,11 +411,229 @@ fn main() -> ExitCode {
             let svg = sheet_svg(&m, id, &info(input)).expect("is a sheet");
             std::fs::write(out, svg).map_err(|e| e.to_string())
         }),
+        // the data standard's check of a model: what has no class and
+        // which required properties lack a value, by property
+        ["dss", input] => load(input).map(|m| {
+            let c = creabim_core::dss::check(&m);
+            println!("{}", creabim_core::dss::source());
+            println!(
+                "classified {}, without a class {}, with missing values {}",
+                c.classified,
+                c.unclassified.len(),
+                c.missing.len()
+            );
+            let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
+            for (_, miss) in &c.missing {
+                for n in miss {
+                    *by.entry(n).or_default() += 1;
+                }
+            }
+            for (n, k) in by {
+                println!("  {k:4}  {n}");
+            }
+        }),
         ["pdf", input, out] => load(input).and_then(|m| {
             if sheets(&m).is_empty() {
                 return Err("the model has no sheets".into());
             }
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
+        }),
+        // the roof trusses laid out on each roof (and saved), and their
+        // reactions as the statics finds them
+        ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        // the take-down's lintels, beams, columns and footings, with the
+        // norms' table files given (George 2026-12-10)
+        ["statics", input, rest @ ..] => load(input).map(|m| {
+            let mut app = vec![];
+            for p in rest.iter() {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
+            }
+            print_statics(&m)
+        }),
+        // each ceiling's and roof's build-up: R and U, with the timber
+        // set into its insulation (STN EN ISO 6946, 6.7.2)
+        ["thermal", input] => load(input).map(|m| print_thermal(&m)),
+        // the ceilings' metal substructure as the take-off lists it
+        ["ceiling-grid", input] => load(input).map(|m| {
+            for l in creabim_core::takeoff::grid_lines(&m) {
+                println!(
+                    "{:<10} {}",
+                    if l.quantity.count > 0 {
+                        format!("{} ks", l.quantity.count)
+                    } else if l.quantity.length > 0.0 {
+                        format!("{:.1} m", l.quantity.length)
+                    } else {
+                        String::new()
+                    },
+                    l.label.unwrap_or_default()
+                );
+            }
+        }),
+        // with the norm tables from files and a wind zone and terrain
+        // category set (to check the wind on a project without them)
+        ["trusses", input, "wind", zone, terrain, files @ ..] => load(input).map(|m| {
+            let mut t = String::new();
+            for f in files {
+                t.push_str(&std::fs::read_to_string(f).unwrap_or_default());
+                t.push('\n');
+            }
+            creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            print_trusses(&m, Some((zone.to_string(), terrain.to_string())))
+        }),
+        ["trusses", input, "layout", spacing, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                let s = creabim_core::truss::LayoutSettings {
+                    spacing: spacing.replace(',', ".").parse().map_err(|_| "spacing?")?,
+                    ..Default::default()
+                };
+                let roofs: Vec<_> = doc
+                    .model()
+                    .iter()
+                    .filter(|e| matches!(e.kind, creabim_core::ElementKind::Roof(_)))
+                    .map(|e| e.id)
+                    .collect();
+                for r in roofs {
+                    match creabim_core::truss::place(doc.model(), r, &s) {
+                        Ok((tx, p)) => {
+                            doc.commit(tx).map_err(|e| e.to_string())?;
+                            println!(
+                                "roof: {} common, {} girders, {} jacks, bearing {:.3} m, roof raised {:.0} mm",
+                                p.common, p.girders, p.jacks, p.bearing, p.raised * 1000.0
+                            );
+                        }
+                        Err(e) => println!("roof: {e}"),
+                    }
+                }
+                print_trusses(doc.model(), None);
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
+        ["report-docx", input, which, out] => load(input).and_then(|m| {
+            use creabim_geom::reports::Report;
+            slovak_words();
+            if *which == "all" {
+                std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+                for r in Report::ALL {
+                    let path = std::path::Path::new(out).join(format!("{}.docx", r.number()));
+                    std::fs::write(&path, r.docx(&m)).map_err(|e| e.to_string())?;
+                    println!("{}", path.display());
+                }
+                return Ok(());
+            }
+            let r = Report::of_key(which)
+                .ok_or_else(|| format!("no report {which:?}: list, summary, zti, vyk, fire or all"))?;
+            std::fs::write(out, r.docx(&m)).map_err(|e| e.to_string())
+        }),
+        ["steel-frame", input, out, rest @ ..] => {
+            let m = if *input == "sample" {
+                Ok(creabim_services::steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2))
+            } else if *input == "bosaniho" {
+                Ok(creabim_services::steelframe::bosaniho_shelter())
+            } else {
+                load(input)
+            };
+            m.and_then(|m| steel_frame(&m, out, rest))
+        }
+        ["roof-check", input, out, rest @ ..] => load(input).and_then(|m| {
+            use creabim_core::results;
+            use creabim_services::{roofcheck, statics};
+            // the norms' tables kept in the application, as the app reads them
+            // table files, then statics settings to try: wind=2 terrain=III
+            // snow=2 alt=300
+            let mut app = vec![];
+            for p in rest.iter().filter(|p| !p.contains('=')) {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
+            }
+            let mut tables = m
+                .project_info()
+                .map(|(_, p)| creabim_core::fireparams::effective(&p.fire_params))
+                .unwrap_or_else(|| creabim_core::fireparams::app_tables().to_vec());
+            for t in statics::template() {
+                if !tables.iter().any(|x| x.id == t.id) {
+                    tables.push(t);
+                }
+            }
+            let s: roofcheck::Settings = results::settings_of(&m, roofcheck::CALC).unwrap_or_default();
+            let mut ss: statics::Settings =
+                results::settings_of(&m, "statics").unwrap_or_default();
+            for a in rest.iter().filter_map(|a| a.split_once('=')) {
+                match a {
+                    ("wind", v) => ss.wind_zone = v.into(),
+                    ("terrain", v) => ss.terrain = v.into(),
+                    ("snow", v) => ss.snow_zone = v.into(),
+                    ("alt", v) => ss.altitude = v.replace(',', ".").parse().ok(),
+                    _ => {}
+                }
+            }
+            let rc = roofcheck::check(&m, &ss, &s, &tables);
+            for c in &rc.checks {
+                println!(
+                    "{} | {} {} {} | N {:.1} V {:.1} M {:.2} | {} | {}",
+                    c.frame,
+                    c.mark,
+                    c.role,
+                    c.sect,
+                    c.n,
+                    c.v,
+                    c.m,
+                    c.util.map_or("waits".into(), |u| format!("{u:.2}")),
+                    c.combo
+                );
+                for w in &c.waits {
+                    println!("    waits: {w}");
+                }
+            }
+            for r in &rc.reactions {
+                println!("{} | {} | Rz,d {:?} min {:?} kN", r.frame, r.what, r.rz_d, r.rz_min);
+            }
+            if std::env::var_os("CREABIM_ROOF_DEBUG").is_some() {
+                for f in &rc.frames {
+                    println!("{} combos {} supports {:?}", f.name, f.combos.len(), f.supports.iter().map(|s| (s.node, s.holds_x)).collect::<Vec<_>>());
+                    for (i, n) in f.fe.nodes.iter().enumerate() {
+                        println!("  node {i} {:.3} {:.3} {:?}", n.x, n.z, n.fix);
+                    }
+                    for (i, m) in f.fe.members.iter().enumerate() {
+                        println!("  fe {i} {}-{} {:?} owner {}", m.a, m.b, m.hinge, f.members[f.owner[i]].label());
+                    }
+                }
+            }
+            for w in rc.notes.iter().chain(&rc.waits).chain(&rc.left_out) {
+                println!("- {w}");
+            }
+            let name = m
+                .project_info()
+                .map(|(_, p)| p.name.clone())
+                .unwrap_or_default();
+            std::fs::write(out, creabim_geom::roofreport::pdf(&rc, &s, &tables, &name))
+                .map_err(|e| e.to_string())
+        }),
+        ["fire-check", input, rest @ ..] => load(input).map(|m| {
+            slovak_words();
+            // the norms' tables kept in the application, as the app reads them
+            if let Some(t) = rest.first().and_then(|p| std::fs::read_to_string(p).ok()) {
+                creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
+            }
+            for f in creabim_geom::firecheck::check(&m) {
+                println!(
+                    "{} | {} | {} | {} | {} | {}",
+                    creabim_core::words::tr(f.step.label()),
+                    creabim_core::words::tr(f.verdict.label()),
+                    f.what,
+                    f.need,
+                    f.have,
+                    f.article
+                );
+            }
         }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {
@@ -356,6 +673,13 @@ fn main() -> ExitCode {
             .and_then(|r| save_import(r, out)),
         ["ifcx", input, out] => load(input)
             .and_then(|m| std::fs::write(out, export_ifcx(&m)).map_err(|e| e.to_string())),
+        ["fragment", input, out] => load(input).and_then(|m| {
+            let (text, warnings) = creabim_geom::fragment::export(&m);
+            for w in &warnings {
+                eprintln!("{w}");
+            }
+            std::fs::write(out, text).map_err(|e| e.to_string())
+        }),
         ["import-ifcx", input, out] => read_text(input)
             .and_then(|text| import_ifcx(&text).map_err(|e| format!("{input}: {e}")))
             .and_then(|r| save_import(r, out)),
@@ -393,6 +717,22 @@ fn main() -> ExitCode {
         ["rooms-from-notes", input, out] => creabim_store::load(input)
             .map_err(|e| format!("{input}: {e}"))
             .and_then(|mut doc| rooms_from_notes(&mut doc, out)),
+        ["dimension-openings", input, view, out] => creabim_store::load(input)
+            .map_err(|e| format!("{input}: {e}"))
+            .and_then(|mut doc| {
+                let id = doc
+                    .model()
+                    .iter()
+                    .find(|e| {
+                        e.name == *view && matches!(e.kind, creabim_core::ElementKind::View(_))
+                    })
+                    .map(|e| e.id)
+                    .ok_or_else(|| format!("no view named {view:?}"))?;
+                let (tx, n) = creabim_geom::autodims::dimension_openings(doc.model(), id);
+                doc.commit(tx).map_err(|e| e.to_string())?;
+                println!("{n} dimension chains added");
+                creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
+            }),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -572,6 +912,256 @@ fn is_json(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".json")
 }
 
+/// The trusses' reactions, one line a support.
+fn print_thermal(m: &Model) {
+    use creabim_core::thermal;
+    for e in m.iter() {
+        let creabim_core::ElementKind::Assembly(a) = &e.kind else {
+            continue;
+        };
+        let (timbers, on) = thermal::timbers_of_assembly(m, e.id);
+        if on.is_empty() {
+            continue;
+        }
+        let th = thermal::of_assembly(m, a, None);
+        println!(
+            "{}: R {:.3} RT {:.3} U {} (Rsi {:.2} Rse {:.2}), {} prvkov, požadované R {}",
+            e.name,
+            th.r,
+            th.r_total,
+            th.u.map_or("—".into(), |u| format!("{u:.4}")),
+            th.rsi,
+            th.rse,
+            on.len(),
+            a.r_required.map_or("—".into(), |r| format!("{r:.2}"))
+        );
+        for t in &timbers {
+            println!(
+                "    {:?} {} ×{} {} λ {} hĺbka {:.0}–{:.0} mm podiel {:.2} %{}",
+                t.role,
+                t.section,
+                t.count,
+                t.material,
+                t.lambda.map_or("—".into(), |l| format!("{l}")),
+                t.from * 1000.0,
+                t.to * 1000.0,
+                t.fraction * 100.0,
+                if t.assumed {
+                    " (prvok bez materiálu)"
+                } else {
+                    ""
+                }
+            );
+        }
+        if let Some(b) = thermal::bridged(&th, &timbers) {
+            println!(
+                "    s drevom: R'T {:.3} R''T {:.3} RT {:.3} R {:.3} U {:.4} e {:.1} %",
+                b.r_upper,
+                b.r_lower,
+                b.r_total,
+                b.r,
+                b.u,
+                b.error * 100.0
+            );
+        }
+    }
+}
+
+fn print_statics(m: &Model) {
+    use creabim_services::statics;
+    let mut s = creabim_geom::statics::settings(m);
+    // a soil to try the footings' check with (`CREABIM_SOIL=<json>`)
+    if let Some(soil) = std::env::var("CREABIM_SOIL")
+        .ok()
+        .and_then(|j| serde_json::from_str(&j).ok())
+    {
+        s.soil = soil;
+    }
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for (title, rows) in [
+        ("Preklady", &td.lintels),
+        ("Prievlaky", &td.beams),
+        ("Základové pásy", &td.footings),
+    ] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | L {:.2} | g {:.2} q {} s {} kN/m | b {:.2} | {}",
+                r.name,
+                r.storey,
+                r.length,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                r.width,
+                r.notes.join("; ")
+            );
+        }
+    }
+    for (title, rows) in [("Stĺpy", &td.columns), ("Základové pätky", &td.pads)] {
+        println!("== {title}");
+        for r in rows {
+            println!(
+                "{} | {} | {} | zhora G {:.2} | vl. {:.2} | G {:.2} Q {} S {} kN | σ {} | {}",
+                r.name,
+                r.storey,
+                r.size,
+                r.top.g,
+                r.own,
+                r.base.g,
+                o(r.base.q),
+                o(r.base.s),
+                o(r.sigma()),
+                r.notes.join("; ")
+            );
+        }
+    }
+    let fc = creabim_services::foundation::check(m, &td, &t, &s);
+    println!("== Základy (STN 73 1001), {}. GK", fc.category);
+    for r in &fc.rows {
+        println!("{}: {}", r.name, r.verdict);
+        for (k, v) in &r.lines {
+            println!("   {k}: {v}");
+        }
+    }
+    for (k, v) in &fc.summary {
+        println!("{k}: {v}");
+    }
+    for x in &fc.missing {
+        println!("  chýba: {x}");
+    }
+    for x in &fc.notes {
+        println!("  · {x}");
+    }
+    let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
+    if !cc.missing.is_empty() {
+        println!("== ŽB stĺpy: chýba {}", cc.missing.join(", "));
+    }
+    println!("== Rám ŽB prievlakov");
+    for b in &cc.beams {
+        println!(
+            "{} | L {:.2} | konce: {} / {}",
+            b.name, b.length, b.ends[0], b.ends[1]
+        );
+        for (model, mp, mn, v) in &b.cases {
+            println!("   {model}: M+ {mp:.2} kNm, M− {mn:.2} kNm, V {v:.2} kN");
+        }
+        match &b.check {
+            Some(Ok(c)) => {
+                println!(
+                    "   výstuž: {} | využitie {:.2}",
+                    c.reinforcement(),
+                    c.utilisation()
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+            Some(Err(e)) => println!("   chyba: {e}"),
+            None => {}
+        }
+    }
+    println!("== ŽB stĺpy");
+    for (_, c) in &cc.columns {
+        match c {
+            Err(e) => println!("  chyba: {e}"),
+            Ok(c) => {
+                println!(
+                    "{} | {} | l {:.2} l0 {:.2} | {} | využitie {:.2} | {}",
+                    c.name,
+                    c.shape.label(),
+                    c.l,
+                    c.l0,
+                    c.reinforcement(),
+                    c.utilisation(),
+                    if c.braced { "stužený" } else { "nestužený" }
+                );
+                for i in &c.items {
+                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                }
+                for n in &c.notes {
+                    println!("   · {n}");
+                }
+            }
+        }
+    }
+    for n in &cc.notes {
+        println!("· {n}");
+    }
+    for w in &td.warnings {
+        println!("! {w}");
+    }
+}
+
+fn print_trusses(m: &Model, wind: Option<(String, String)>) {
+    use creabim_services::statics;
+    let mut s = creabim_geom::statics::settings(m);
+    if let Some((zone, terrain)) = wind {
+        s.wind_zone = zone;
+        s.terrain = terrain;
+    }
+    let t = creabim_geom::statics::tables(m);
+    let td = statics::take_down(m, &s, &t);
+    let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
+    for tr in &td.trusses {
+        println!(
+            "{} {:?}{} L={:.2} h={:.2} A={:.2} m² own={} ({}) G={:.2} S={} kN",
+            tr.name,
+            tr.kind,
+            if tr.plies > 1 {
+                format!(" {}×", tr.plies)
+            } else {
+                String::new()
+            },
+            tr.length,
+            tr.height,
+            tr.area,
+            o(tr.own),
+            tr.own_source,
+            tr.total.g,
+            o(tr.total.s)
+        );
+        for r in &tr.reactions {
+            println!(
+                "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}  W {}",
+                r.t,
+                r.onto_name,
+                r.r.g,
+                o(r.r.s),
+                r.wind.map_or("—".to_string(), |w| format!(
+                    "+{:.2} / {:.2}{}",
+                    w.push,
+                    w.lift,
+                    w.uplift_ed
+                        .map_or(String::new(), |u| format!("  Fd,up {u:.2}"))
+                ))
+            );
+        }
+        for n in &tr.notes {
+            println!("    ! {n}");
+        }
+    }
+    for w in &td.wind {
+        println!(
+            "vietor {}: {}, ze {:.2} m, qp {:.3} kN/m², e {:.2} m, {} prípadov",
+            w.roof,
+            w.form,
+            w.ze,
+            w.qp,
+            w.e,
+            w.cases.len()
+        );
+    }
+    for w in &td.warnings {
+        println!("! {w}");
+    }
+}
+
 /// Read a project in either format; the history is not needed here.
 fn load(path: &str) -> Result<Model, String> {
     creabim_store::load(path)
@@ -594,6 +1184,198 @@ fn project_name(file: &str) -> String {
         "" => "CreaBIM project".to_string(),
         name => name.to_string(),
     }
+}
+
+/// The reports are Slovak: the names the model keeps in English are
+/// looked up in the app's Slovak words.
+fn slovak_words() {
+    static WORDS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../creabim-app/i18n/sk.json")).unwrap_or_default()
+    });
+    fn sk(english: &str) -> String {
+        WORDS
+            .get()
+            .and_then(|w| w.get(english).cloned())
+            .unwrap_or_else(|| english.to_string())
+    }
+    creabim_core::words::set_slovak(sk);
+}
+
+/// Write the built-in library items into `dir` as the library holds them
+/// (`potrubia/<code>.json`, `objekty/<name>.json`), as a pattern to copy
+/// and change.
+fn library_export(dir: &std::path::Path) -> Result<(), String> {
+    use creabim_services::{extlib, pipe_types};
+    let n = pipe_types::write_pattern(dir).map_err(|e| e.to_string())?;
+    println!(
+        "{n} pipe types → {}",
+        dir.join(extlib::PIPE_TYPES).display()
+    );
+    let n = extlib::write_object_pattern(dir).map_err(|e| e.to_string())?;
+    println!("{n} objects → {}", dir.join(extlib::OBJECTS).display());
+    let n = extlib::write_device_patterns(dir).map_err(|e| e.to_string())?;
+    println!(
+        "{n} devices (systems, radiator and towel radiator ranges, valves, pumps, fans, extract valves, outlets, heat recovery)"
+    );
+    Ok(())
+}
+
+/// Read the library in `dirs` as the program does when it starts and
+/// tell what each file and item gives; an error when any is left out.
+fn library_check(dirs: Vec<std::path::PathBuf>) -> Result<(), String> {
+    use creabim_core::catalogue;
+    use creabim_services::{extlib, pipe_types};
+    extlib::set_dirs(dirs);
+    let ms = |t0: std::time::Instant| t0.elapsed().as_secs_f64() * 1000.0;
+    let t0 = std::time::Instant::now();
+    pipe_types::built_in();
+    let ms_pipes_built_in = ms(t0);
+    let t0 = std::time::Instant::now();
+    let pipes = pipe_types::all().len();
+    let ms_pipes = ms(t0);
+    let t0 = std::time::Instant::now();
+    catalogue::built_in_starters();
+    let ms_objects_built_in = ms(t0);
+    let t0 = std::time::Instant::now();
+    let objects = catalogue::all_starters().len();
+    let ms_objects = ms(t0);
+    let t0 = std::time::Instant::now();
+    let devices = extlib::device_counts();
+    let ms_devices = ms(t0);
+    let mut bad = 0;
+    for note in &extlib::notes() {
+        let what = match &note.outcome {
+            extlib::Outcome::Added => "added".to_string(),
+            extlib::Outcome::Replaced => "replaces the built-in one".to_string(),
+            extlib::Outcome::Same => "same as built-in".to_string(),
+            extlib::Outcome::Rejected(why) => {
+                bad += 1;
+                format!("LEFT OUT: {why}")
+            }
+        };
+        println!("{}  {}  {}  {what}", note.category, note.id, note.from);
+    }
+    println!(
+        "{pipes} pipe types ({} built in, read in {ms_pipes_built_in:.1} ms), library read in {ms_pipes:.1} ms",
+        pipe_types::built_in().len()
+    );
+    println!(
+        "{objects} objects ({} built in, made in {ms_objects_built_in:.1} ms), library read in {ms_objects:.1} ms",
+        catalogue::built_in_starters().len()
+    );
+    for (cat, what, built, all) in &devices {
+        println!("{all} {what} ({built} built in) [{cat}]");
+    }
+    println!("devices: library read in {ms_devices:.1} ms");
+    if bad > 0 {
+        Err(format!("{bad} left out"))
+    } else {
+        Ok(())
+    }
+}
+
+/// `creabim steel-frame`: the steel frame's space calculation, printed and
+/// saved as its PDF protocol.
+fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), String> {
+    use creabim_core::results;
+    use creabim_services::{statics, steelframe};
+    let mut app = vec![];
+    for p in rest.iter().filter(|p| !p.contains('=') && **p != "nowind") {
+        if let Ok(t) = std::fs::read_to_string(p) {
+            app.extend(creabim_core::fireparams::parse(&t));
+        }
+    }
+    if !app.is_empty() {
+        creabim_core::fireparams::set_app_tables(app);
+    }
+    let mut tables = m
+        .project_info()
+        .map(|(_, p)| creabim_core::fireparams::effective(&p.fire_params))
+        .unwrap_or_else(|| creabim_core::fireparams::app_tables().to_vec());
+    for t in statics::template() {
+        if !tables.iter().any(|x| x.id == t.id) {
+            tables.push(t);
+        }
+    }
+    let mut s: steelframe::Settings = results::settings_of(m, steelframe::CALC).unwrap_or_default();
+    let mut ss: statics::Settings = results::settings_of(m, "statics").unwrap_or_default();
+    let num = |v: &str| v.replace(',', ".").parse::<f64>().ok();
+    for a in rest.iter().filter_map(|a| a.split_once('=')) {
+        match a {
+            ("wind", v) => ss.wind_zone = v.into(),
+            ("terrain", v) => ss.terrain = v.into(),
+            ("snow", v) => ss.snow_zone = v.into(),
+            ("alt", v) => ss.altitude = num(v),
+            ("g", v) => s.roof_g = num(v),
+            ("s", v) => s.snow = num(v),
+            _ => {}
+        }
+    }
+    if rest.contains(&"nowind") {
+        s.wind = false;
+    }
+    let r = steelframe::calc(m, &ss, &s, &tables);
+    println!(
+        "{} members, {} nodes, {} supports, {} cases, {} combinations; {:.2} kg",
+        r.bars.len(),
+        r.fe.nodes.len(),
+        r.supports.len(),
+        r.cases.len(),
+        r.combos.len(),
+        r.mass()
+    );
+    for c in &r.cases {
+        println!("  {} {}: ΣFz {:.2} kN", c.mark, c.name, c.total.z);
+    }
+    for (bi, b) in r.bars.iter().enumerate() {
+        if let Some(e) = r.env.get(bi) {
+            println!(
+                "{} {} | N {:.2}/{:.2} | My {:.2}/{:.2} | Mz {:.2}/{:.2} | w {:.1} mm on {:.2} m",
+                b.mark,
+                b.section.name,
+                e.max[0].v,
+                e.min[0].v,
+                e.max[4].v,
+                e.min[4].v,
+                e.max[5].v,
+                e.min[5].v,
+                e.w * 1000.0,
+                e.span
+            );
+        }
+    }
+    for (k, sp) in r.supports.iter().enumerate() {
+        let Some(f) = r.feet.get(k) else { continue };
+        let show = |f: Option<steelframe::FootForce>| {
+            f.map_or("—".into(), |f| {
+                format!(
+                    "N {:.2} Vx {:.2} Vy {:.2} (k{})",
+                    f.n,
+                    f.vx,
+                    f.vy,
+                    f.combo + 1
+                )
+            })
+        };
+        println!(
+            "{} | ťah {} | tlak {} | šmyk {}",
+            sp.name,
+            show(f.tension),
+            show(f.compression),
+            show(f.shear)
+        );
+    }
+    for w in r.notes.iter().chain(&r.waits).chain(r.error.iter()) {
+        println!("- {w}");
+    }
+    let project = m
+        .project_info()
+        .map(|(_, p)| p.name.clone())
+        .unwrap_or_default();
+    let bytes = creabim_geom::steelreport::pdf(&r, &s, &tables, &project);
+    std::fs::write(out, bytes).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
