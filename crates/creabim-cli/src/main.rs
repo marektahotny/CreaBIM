@@ -969,7 +969,14 @@ fn print_thermal(m: &Model) {
 
 fn print_statics(m: &Model) {
     use creabim_services::statics;
-    let s = creabim_geom::statics::settings(m);
+    let mut s = creabim_geom::statics::settings(m);
+    // a soil to try the footings' check with (`CREABIM_SOIL=<json>`)
+    if let Some(soil) = std::env::var("CREABIM_SOIL")
+        .ok()
+        .and_then(|j| serde_json::from_str(&j).ok())
+    {
+        s.soil = soil;
+    }
     let t = creabim_geom::statics::tables(m);
     let td = statics::take_down(m, &s, &t);
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
@@ -1010,6 +1017,23 @@ fn print_statics(m: &Model) {
                 r.notes.join("; ")
             );
         }
+    }
+    let fc = creabim_services::foundation::check(m, &td, &t, &s);
+    println!("== Základy (STN 73 1001), {}. GK", fc.category);
+    for r in &fc.rows {
+        println!("{}: {}", r.name, r.verdict);
+        for (k, v) in &r.lines {
+            println!("   {k}: {v}");
+        }
+    }
+    for (k, v) in &fc.summary {
+        println!("{k}: {v}");
+    }
+    for x in &fc.missing {
+        println!("  chýba: {x}");
+    }
+    for x in &fc.notes {
+        println!("  · {x}");
     }
     let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
     if !cc.missing.is_empty() {

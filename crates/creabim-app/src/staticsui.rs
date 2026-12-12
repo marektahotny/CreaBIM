@@ -868,6 +868,7 @@ fn inputs(
                 }
             });
             ui.end_row();
+            soil_rows(ui, &mut s.soil, tables);
             ui.label(t("Grid of the load areas"));
             ui.add(
                 egui::DragValue::new(&mut s.step)
@@ -1155,6 +1156,136 @@ fn points(
     );
 }
 
+/// An optional value: a box to give it, then its field.
+fn opt_value(
+    ui: &mut egui::Ui,
+    v: &mut Option<f64>,
+    range: std::ops::RangeInclusive<f64>,
+    speed: f64,
+    suffix: &str,
+    start: f64,
+) {
+    let mut on = v.is_some();
+    if ui.checkbox(&mut on, "").changed() {
+        *v = on.then_some(start);
+    }
+    if let Some(x) = v {
+        ui.add(
+            egui::DragValue::new(x)
+                .range(range)
+                .speed(speed)
+                .suffix(suffix),
+        );
+    }
+}
+
+/// The ground under the footings from the geological survey (STN 73
+/// 1001), rows of the settings' grid.
+fn soil_rows(
+    ui: &mut egui::Ui,
+    soil: &mut creabim_services::foundation::Soil,
+    tables: &[ParamTable],
+) {
+    use creabim_services::foundation;
+    let t = crate::i18n::tr;
+    let tip = t("From the engineering-geological survey; the footings are checked by STN 73 1001");
+    ui.label(t("Soil under the footings (STN 72 1001 class)"))
+        .on_hover_text(tip.clone());
+    choose(
+        ui,
+        "statics.soil",
+        &mut soil.class,
+        &foundation::classes(tables),
+        Some("not set"),
+    );
+    ui.end_row();
+    ui.label(t("Soil's description from the survey"));
+    ui.add(egui::TextEdit::singleline(&mut soil.description).desired_width(320.0));
+    ui.end_row();
+    ui.label(t("Unit weight of the soil γ"));
+    ui.horizontal(|ui| opt_value(ui, &mut soil.gamma, 10.0..=25.0, 0.1, " kN/m³", 19.0));
+    ui.end_row();
+    if soil.is_rock() {
+        ui.label(t("Rock strength σc / density of its joints"));
+        ui.horizontal(|ui| {
+            opt_value(ui, &mut soil.sigma_c, 0.1..=300.0, 0.1, " MPa", 5.0);
+            choose(
+                ui,
+                "statics.joints",
+                &mut soil.joints,
+                &statics::keys(tables, foundation::T_ROCK_P),
+                Some("not set"),
+            );
+        });
+        ui.end_row();
+    } else {
+        ui.label(t("Angle of internal friction φk / cohesion ck"));
+        ui.horizontal(|ui| {
+            opt_value(ui, &mut soil.phi, 0.0..=45.0, 0.1, " °", 20.0);
+            opt_value(ui, &mut soil.c, 0.0..=200.0, 0.5, " kPa", 0.0);
+        });
+        ui.end_row();
+        ui.label(t("Undrained shear strength cu")).on_hover_text(t(
+            "Given, the undrained bearing (9) is checked too and the smaller Rd governs",
+        ));
+        ui.horizontal(|ui| opt_value(ui, &mut soil.cu, 0.0..=500.0, 0.5, " kPa", 50.0));
+        ui.end_row();
+        ui.label(t("Deformation modulus Edef / Poisson's ratio ν"))
+            .on_hover_text(t("For the settlement (STN 73 1001, 4.2.2)"));
+        ui.horizontal(|ui| {
+            opt_value(ui, &mut soil.edef, 0.5..=500.0, 0.1, " MPa", 5.0);
+            opt_value(ui, &mut soil.nu, 0.1..=0.49, 0.005, "", 0.35);
+        });
+        ui.end_row();
+        if soil.class.trim().starts_with('F') {
+            ui.label(t("Not overconsolidated, of soft or stiff consistency"))
+                .on_hover_text(t(
+                    "With Edef under 4 MPa the factor m is 0,1 (STN 73 1001, tab. 1)",
+                ));
+            ui.checkbox(&mut soil.soft, "");
+            ui.end_row();
+        }
+    }
+    ui.label(t("Groundwater level"))
+        .on_hover_text(t("Against ±0,000; none: out of the footings' reach"));
+    ui.horizontal(|ui| opt_value(ui, &mut soil.water, -30.0..=10.0, 0.01, " m", -2.0));
+    ui.end_row();
+    ui.label(t("Adjusted terrain where the model has none"))
+        .on_hover_text(t(
+            "Against ±0,000; the depth of the footings is measured from it",
+        ));
+    ui.horizontal(|ui| opt_value(ui, &mut soil.terrain, -10.0..=10.0, 0.01, " m", -0.15));
+    ui.end_row();
+    ui.label(t("Original terrain (for the settlement)"))
+        .on_hover_text(t("Against ±0,000; none: the adjusted terrain"));
+    ui.horizontal(|ui| opt_value(ui, &mut soil.original, -10.0..=10.0, 0.01, " m", -0.15));
+    ui.end_row();
+    ui.label(t("Least depth of the footings"));
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut soil.frost_protected, t("ground protected from frost"));
+        ui.checkbox(&mut soil.unstable, t("volume-unstable soil"));
+    });
+    ui.end_row();
+    ui.label(t("Kind of building for the limit settlement"));
+    choose(
+        ui,
+        "statics.building",
+        &mut soil.building,
+        &statics::keys(tables, foundation::T_SETTLE_LIM),
+        Some("not set"),
+    );
+    ui.end_row();
+    ui.label(t("Geotechnical category"))
+        .on_hover_text(t("1st: simple ground and loads up to 250 kN a column, 100 kN/m a wall – the settlement is not checked (STN 73 1001, 3.2, 4.2.2(2))"));
+    egui::ComboBox::from_id_salt("statics.gk")
+        .selected_text(format!("{}.", soil.category))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut soil.category, 1, "1.");
+            ui.selectable_value(&mut soil.category, 2, "2.");
+        });
+    ui.end_row();
+}
+
 fn footing_note(ui: &mut egui::Ui, td: &TakeDown, s: &Settings) {
     let t = crate::i18n::tr;
     ui.add_space(6.0);
@@ -1168,7 +1299,7 @@ fn footing_note(ui: &mut egui::Ui, td: &TakeDown, s: &Settings) {
                     f.name,
                     f2(sigma),
                     f2(rd),
-                    t("the check waits for STN EN 1997-1")
+                    t("given by the survey")
                 ),
                 _ => format!("{}: σ = {} kPa (charakt.)", f.name, f2(sigma)),
             };
@@ -1183,7 +1314,7 @@ fn footing_note(ui: &mut egui::Ui, td: &TakeDown, s: &Settings) {
                 p.name,
                 f2(sigma),
                 f2(rd),
-                t("the check waits for STN EN 1997-1")
+                t("given by the survey")
             ),
             _ => format!("{}: σ = {} kPa (charakt.)", p.name, f2(sigma)),
         };
@@ -1255,6 +1386,9 @@ fn checks_page(
                 }
                 for w in &c.waiting {
                     ui.colored_label(warn, format!("{}: {w}", t("Waits for")));
+                }
+                for n in &c.notes {
+                    ui.weak(n);
                 }
             });
     }

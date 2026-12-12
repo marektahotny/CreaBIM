@@ -34,6 +34,7 @@ pub mod fixtures;
 pub mod fixturespec;
 pub mod floorheat;
 pub mod fluid;
+pub mod foundation;
 pub mod frame2d;
 pub mod frame3d;
 pub mod gas;

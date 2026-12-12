@@ -102,6 +102,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
             creabim_services::statics::TABLES.to_vec(),
         ),
         (
+            "Foundations (STN 73 1001, STN EN 1997-1/NA)",
+            creabim_services::foundation::TABLES.to_vec(),
+        ),
+        (
             "Stairs (STN 73 4130, STN 73 4301)",
             staircheck::TABLES.to_vec(),
         ),
