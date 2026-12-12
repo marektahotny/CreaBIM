@@ -815,6 +815,7 @@ impl CreaBimApp {
                     || self.auto_valves_action(head, arg)
                     || self.route_check_action(head, arg)
                     || self.rail_check_action(head, arg)
+                    || self.chimney_check_action(head, arg)
                     || self.fire_check_action(head, arg)
                     || self.norm_tables_action(head, arg)
                     || self.library_action(head, arg)

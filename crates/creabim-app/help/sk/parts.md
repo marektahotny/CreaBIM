@@ -47,6 +47,12 @@ Obrys a prieduch majú rozmery výrobcu podľa dátových listov Schiedel Sloven
 
 Listy výrobcu udávajú vonkajší rozmer tvárnice a jej šachtu, nie polohu prieduchov a šachty v nej: každý prieduch je v strede štvorcovej bunky šírky tvárnice na jej konci, šachta v strede zvyšku.
 
+### Výška ústia {#outlet-height}
+
+Vlastnosti sa pýtajú aj na **Palivo** a **Príkon, kW** (menovitý tepelný príkon) pripojených spotrebičov a pod nimi ukazujú, ako vysoko je ústie (vrch komína) oproti tomu, kam musí siahať. **Architektúra › Kontrola výšky komínov** rovnako vypíše všetky komíny.
+
+Výšky sú podľa vyhlášky MŽP SR 248/2023 Z. z., prílohy č. 9: najmenej 4 m nad terénom pri plyne, 6 m pri tuhom a kvapalnom palive (bod 4 a)); pri streche so sklonom nad 20° najmenej 0,6 m nad miestom, kde sa strecha stretá s komínom najvyššie, pri príkone pod 0,3 MW, pri väčšom 1 m alebo 3 m nad hrebeňom (bod 5.2.2); pri plochej streche alebo so sklonom 20° a menej od 0,3 MW o 0,5 m viac (bod 5.2.3), merané od strechy alebo jej atiky (bod 5.2.4). Pri príkone pod 0,3 MW na plochej streche vyhláška odkazuje na STN EN 15287-1; kým nemáme jej prílohu D, platia obrázky Schiedel k nej: 1,0 m nad strechou alebo atikou a 1,0 m nad časťou stavby na streche bližšou ako 1,5 × jej výška. Príkon ponechaný na 0 sa posúdi ako pod 0,3 MW a kontrola to uvedie. Hodnoty sú v tabuľke chimney_outlet (Správa › Tabuľky noriem).
+
 ## Dutiny {#voids}
 
 **Dutina** reže každú stenu, dosku, strechu, terén, spevnenú plochu a plné vytiahnutie či ťahanie, ktoré stretne. Použite ju na ohnisko v komíne, otvor cez dosku alebo nik v stene.
