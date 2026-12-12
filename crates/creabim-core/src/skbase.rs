@@ -60,6 +60,17 @@ pub struct BaseMaterial {
     /// name it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    /// A masonry unit's data for STN EN 1996-1-2 annex B, as its maker's
+    /// documents give them (`data/sk-masonry.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masonry: Option<crate::masonryfire::MasonryUnit>,
+    /// A suitable finish by STN EN 1996-1-2 4.2(1).
+    #[serde(
+        default,
+        rename = "fireFinish",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub fire_finish: bool,
 }
 
 /// A build-up of the base, as the element library's file holds it too
@@ -143,6 +154,28 @@ struct FireMaterial {
     #[serde(default)]
     reaction: Option<String>,
     source: String,
+}
+
+/// Masonry units' data for the tables of STN EN 1996-1-2 and the
+/// suitable finishes, by material id, each with its maker's document
+/// (George 2026-12-12: "vyplň všetky materiály, ktoré máme").
+#[derive(Deserialize)]
+struct MasonryData {
+    materials: std::collections::HashMap<String, MasonryMaterial>,
+}
+
+#[derive(Deserialize)]
+struct MasonryMaterial {
+    #[serde(default)]
+    masonry: Option<crate::masonryfire::MasonryUnit>,
+    #[serde(default, rename = "fireFinish")]
+    fire_finish: bool,
+    #[serde(default)]
+    source: String,
+}
+
+fn masonry_data() -> MasonryData {
+    serde_json::from_str(include_str!("../data/sk-masonry.json")).expect("sk-masonry.json")
 }
 
 fn fire_data() -> FireData {
@@ -234,6 +267,21 @@ fn base() -> Base {
                 }
             }
             None => m.fire_res.clear(),
+        }
+    }
+    let masonry = masonry_data();
+    for m in &mut b.materials {
+        if let Some(x) = masonry.materials.get(&m.id) {
+            m.masonry = x.masonry.clone();
+            m.fire_finish = x.fire_finish;
+            if x.masonry.is_none() && !x.source.is_empty() && !m.note.contains(&x.source) {
+                m.note = [m.note.as_str(), x.source.as_str()]
+                    .iter()
+                    .filter(|t| !t.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ");
+            }
         }
     }
     b
@@ -616,6 +664,8 @@ fn material(m: &BaseMaterial) -> Material {
         lambda: Some(m.lambda),
         density: m.density,
         fire: m.fire.clone(),
+        masonry: m.masonry.clone(),
+        fire_finish: m.fire_finish,
         ..Material::default()
     }
 }
@@ -685,7 +735,30 @@ pub fn add_base(model: &Model) -> Transaction {
         let (category, _) = kind_of(m);
         let screed = m.id.starts_with("poter");
         let id = match have.iter().find(|(n, _)| *n == m.name) {
-            Some((_, id)) => *id,
+            Some((_, id)) => {
+                // one made before takes the masonry unit's data and the
+                // finish from the makers' documents, unless the designer
+                // has given their own
+                if let Some(before) = model.get(*id) {
+                    if let ElementKind::Material(x) = &before.kind {
+                        let unit = x.masonry.is_none() && m.masonry.is_some();
+                        let finish = !x.fire_finish && m.fire_finish;
+                        if unit || finish {
+                            let mut after = before.clone();
+                            if let ElementKind::Material(y) = &mut after.kind {
+                                if unit {
+                                    y.masonry = m.masonry.clone();
+                                }
+                                if finish {
+                                    y.fire_finish = true;
+                                }
+                            }
+                            tx = tx.replace(before.clone(), after);
+                        }
+                    }
+                }
+                *id
+            }
             None => {
                 let e = Element::new(m.name.as_str(), ElementKind::Material(material(m)));
                 let id = e.id;
@@ -1169,5 +1242,51 @@ mod fire_tests {
             .find(|m| m.id == "porfix-aku-248")
             .unwrap();
         assert!(aku.fire_res.is_empty());
+    }
+    /// George 2026-12-12: the masonry units' data from the makers'
+    /// documents in the base, and taken by a project made before.
+    #[test]
+    fn porfix_blocks_carry_their_masonry_data() {
+        let base = base();
+        let get = |id: &str| base.materials.iter().find(|m| m.id == id).unwrap();
+        let u = get("porfix-p2-440-300").masonry.clone().unwrap();
+        assert_eq!(u.kind, crate::masonryfire::UnitKind::Aac);
+        assert_eq!(u.fb, Some(2.6));
+        assert_eq!(u.mortar, crate::masonryfire::Mortar::ThinLayer);
+        assert!(get("porfix-p2-500-125")
+            .masonry
+            .as_ref()
+            .unwrap()
+            .fb
+            .is_none());
+        assert!(get("omietka-sadra").fire_finish);
+        assert!(!get("omietka-vc").fire_finish);
+        // no maker, no data
+        assert!(get("tvarnica-300").masonry.is_none());
+
+        let mut m = crate::starter::starter_house();
+        add_base(&m).apply(&mut m).unwrap();
+        let find = |m: &Model| {
+            m.iter()
+                .find_map(|e| match &e.kind {
+                    ElementKind::Material(x) if e.name == "PORFIX P2-440 300" => {
+                        Some((e.clone(), x.clone()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (before, x) = find(&m);
+        assert!(x.masonry.is_some());
+        let mut after = before.clone();
+        if let ElementKind::Material(y) = &mut after.kind {
+            y.masonry = None;
+        }
+        Transaction::new("old")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        add_base(&m).apply(&mut m).unwrap();
+        assert_eq!(find(&m).1.masonry.and_then(|u| u.fb), Some(2.6));
     }
 }

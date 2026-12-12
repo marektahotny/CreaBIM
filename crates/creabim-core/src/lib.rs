@@ -48,6 +48,7 @@ pub mod lock;
 pub mod mapgroup;
 pub mod marks;
 pub mod masonry;
+pub mod masonryfire;
 pub mod members;
 pub mod mep;
 pub mod model;
