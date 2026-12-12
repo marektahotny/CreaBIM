@@ -224,6 +224,28 @@ impl Document {
                 tx.ops.extend(extra.ops);
             }
         }
+        // a joined wall end sits exactly on the wall it joins (George
+        // 2026-12-12): the walls edited and those joined to them
+        if levels {
+            let touched: std::collections::HashSet<ElementId> = tx
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    crate::Op::Insert(e) | crate::Op::Replace { after: e, .. }
+                        if matches!(e.kind, crate::ElementKind::Wall(_)) =>
+                    {
+                        Some(e.id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !touched.is_empty() {
+                let extra = crate::joins::ends_onto_joins(&self.model, Some(&touched));
+                if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+                    tx.ops.extend(extra.ops);
+                }
+            }
+        }
         // instances mark what they now set for themselves (see crate::types)
         if crate::types::touches_instances(tx) {
             let extra = crate::types::settle(&self.model, tx);

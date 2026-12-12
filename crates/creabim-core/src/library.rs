@@ -158,6 +158,8 @@ impl LibraryEntry {
             fire: String::new(),
             mu: None,
             sd: None,
+            masonry: None,
+            fire_finish: false,
         }
     }
 

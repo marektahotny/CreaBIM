@@ -362,10 +362,11 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         let stated =
             crate::firegrade::wall_rating(model, o.wall).map_or("neuvedená".to_string(), |r| {
                 format!(
-                    "{} {}{}",
+                    "{} {}{}{}",
                     r.class,
                     num(r.minutes, 0),
-                    r.kind.map_or(String::new(), |k| format!("/D{k}"))
+                    r.kind.map_or(String::new(), |k| format!("/D{k}")),
+                    r.source.map_or(String::new(), |s| format!(" ({s})"))
                 )
             });
         use crate::firegrade::WallVerdict as V;

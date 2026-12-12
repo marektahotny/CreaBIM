@@ -57,6 +57,7 @@ pub mod labels;
 pub mod looks;
 pub mod markers;
 pub mod masonry;
+pub mod masonryfirereport;
 pub mod matlegend;
 pub mod members;
 pub mod mep;

@@ -171,6 +171,8 @@ fn material(name: &str, category: &str, hatch: Hatch, color: [f32; 3], lambda: f
         fire: String::new(),
         mu: None,
         sd: None,
+        masonry: None,
+        fire_finish: false,
     };
     Element::new(name, ElementKind::Material(m))
 }

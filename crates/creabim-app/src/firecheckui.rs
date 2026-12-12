@@ -28,6 +28,25 @@ impl CreaBimApp {
         }
     }
 
+    /// The protocol of the masonry walls' fire resistance by STN EN
+    /// 1996-1-2 as a PDF.
+    pub(super) fn masonry_fire_pdf(&mut self) {
+        let t = crate::i18n::tr;
+        let project = self
+            .doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.name.clone())
+            .unwrap_or_default();
+        let bytes = creabim_geom::masonryfirereport::pdf(self.doc.model(), &project);
+        let default = super::with_extension(&self.path, "pozarna-odolnost-muriva.pdf");
+        let Some(out) = self.export_to(default) else {
+            return;
+        };
+        let res = std::fs::write(&out, bytes);
+        self.report(res, format!("{} {out}", t("Saved")));
+    }
+
     pub(super) fn fire_check_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.fire_check else {
             return;
@@ -36,6 +55,7 @@ impl CreaBimApp {
         let mut open = true;
         let mut show: Option<creabim_core::ElementId> = None;
         let mut settings = false;
+        let mut protocol = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         // worked out again only when the model changed, not every frame
         let found = self.memo.get("fire_check", self.doc.model(), (), || {
@@ -68,6 +88,13 @@ impl CreaBimApp {
                     ui.label(format!("{} {ok}", t("Complies:")));
                     ui.separator();
                     ui.checkbox(&mut st.all, t("Show what complies too"));
+                    if ui
+                        .button(t("Masonry fire resistance protocol (PDF)…"))
+                        .on_hover_text(t("The fire resistance of the masonry walls worked out by the tables of STN EN 1996-1-2 annex B (Slovak tables N.B, NA.2.8): each build-up with its unit's data, faces, table rows and result, citing the clauses, for the fire inspector"))
+                        .clicked()
+                    {
+                        protocol = true;
+                    }
                     if ui
                         .button(t("Fire safety setup…"))
                         .on_hover_text(t("New building or change, kind of building, EPS, fixed extinguishing and voice alarm: in Project information, Fire safety"))
@@ -146,6 +173,9 @@ impl CreaBimApp {
         }
         if settings {
             self.project_open = true;
+        }
+        if protocol {
+            self.masonry_fire_pdf();
         }
         if !open {
             self.memo.forget("fire_check");
