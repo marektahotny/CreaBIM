@@ -11528,42 +11528,54 @@
     "innerMm": 103.6,
     "nominalMm": 100,
     "dn": 100,
-    "kgm": 1.503
+    "kgm": 1.503,
+    "socketMm": 76.0,
+    "socketOuterMm": 125.0
    },
    {
     "outerMm": 125,
     "innerMm": 118.6,
     "nominalMm": 125,
     "dn": 125,
-    "kgm": 1.714
+    "kgm": 1.714,
+    "socketMm": 82.0,
+    "socketOuterMm": 142.0
    },
    {
     "outerMm": 160,
     "innerMm": 152,
     "nominalMm": 150,
     "dn": 150,
-    "kgm": 2.744
+    "kgm": 2.744,
+    "socketMm": 100.0,
+    "socketOuterMm": 180.0
    },
    {
     "outerMm": 200,
     "innerMm": 190.2,
     "nominalMm": 200,
     "dn": 200,
-    "kgm": 4.205
+    "kgm": 4.205,
+    "socketMm": 120.0,
+    "socketOuterMm": 223.0
    },
    {
     "outerMm": 250,
     "innerMm": 237.6,
     "nominalMm": 250,
     "dn": 250,
-    "kgm": 6.648
+    "kgm": 6.648,
+    "socketMm": 140.0,
+    "socketOuterMm": 282.0
    },
    {
     "outerMm": 315,
     "innerMm": 299.6,
     "nominalMm": 300,
     "dn": 300,
-    "kgm": 10.407
+    "kgm": 10.407,
+    "socketMm": 160.0,
+    "socketOuterMm": 350.0
    },
    {
     "outerMm": 400,
@@ -11593,140 +11605,220 @@
     "name": "Wavin KG Koleno KGB 15°",
     "code": "SF650000W",
     "d1": 110.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     9.0,
+     14.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 30°",
     "code": "SF650100W",
     "d1": 110.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     17.0,
+     21.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 45°",
     "code": "SF650200W",
     "d1": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     25.0,
+     29.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 67°",
     "code": "SF650300W",
     "d1": 110.0,
-    "angle": 67.0
+    "angle": 67.0,
+    "z": [
+     41.0,
+     47.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 87°",
     "code": "SF650400W",
     "d1": 110.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     57.0,
+     61.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 15°",
     "code": "SF651000W",
     "d1": 125.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     10.0,
+     15.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 30°",
     "code": "SF651100W",
     "d1": 125.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     19.0,
+     23.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 45°",
     "code": "SF651200W",
     "d1": 125.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     28.0,
+     33.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 67°",
     "code": "SF651300W",
     "d1": 125.0,
-    "angle": 67.0
+    "angle": 67.0,
+    "z": [
+     46.0,
+     52.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 87°",
     "code": "SF651400W",
     "d1": 125.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     65.0,
+     70.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 15°",
     "code": "SF652000W",
     "d1": 160.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     13.0,
+     19.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 30°",
     "code": "SF652100W",
     "d1": 160.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     24.0,
+     30.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 45°",
     "code": "SF652200W",
     "d1": 160.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     36.0,
+     42.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 67°",
     "code": "SF652300W",
     "d1": 160.0,
-    "angle": 67.0
+    "angle": 67.0,
+    "z": [
+     59.0,
+     66.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 87°",
     "code": "SF652400W",
     "d1": 160.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     83.0,
+     89.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 15°",
     "code": "SF653000W",
     "d1": 200.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     15.0,
+     23.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 30°",
     "code": "SF653100W",
     "d1": 200.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     30.0,
+     38.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 45°",
     "code": "SF653200W",
     "d1": 200.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     46.0,
+     54.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 67°",
     "code": "SF653300W",
     "d1": 200.0,
-    "angle": 67.0
+    "angle": 67.0,
+    "z": [
+     73.0,
+     82.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin KG Koleno KGB 87°",
     "code": "SF653400W",
     "d1": 200.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     105.0,
+     113.0
+    ]
    },
    {
     "kind": "Elbow",
@@ -11839,7 +11931,12 @@
     "code": "SF660000W",
     "d1": 110.0,
     "d2": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     26.0,
+     134.0,
+     134.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11847,7 +11944,12 @@
     "code": "SF661000W",
     "d1": 125.0,
     "d2": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     18.0,
+     144.0,
+     141.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11855,7 +11957,12 @@
     "code": "SF661100W",
     "d1": 125.0,
     "d2": 125.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     29.0,
+     152.0,
+     152.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11863,7 +11970,12 @@
     "code": "SF662000W",
     "d1": 160.0,
     "d2": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     2.0,
+     168.0,
+     159.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11871,7 +11983,12 @@
     "code": "SF662100W",
     "d1": 160.0,
     "d2": 125.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     13.0,
+     176.0,
+     169.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11879,7 +11996,12 @@
     "code": "SF662200W",
     "d1": 160.0,
     "d2": 160.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     37.0,
+     194.0,
+     194.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11887,7 +12009,12 @@
     "code": "SF663000W",
     "d1": 200.0,
     "d2": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     -16.0,
+     195.0,
+     179.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11895,7 +12022,12 @@
     "code": "SF663100W",
     "d1": 200.0,
     "d2": 125.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     -5.0,
+     203.0,
+     190.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11903,7 +12035,12 @@
     "code": "SF663200W",
     "d1": 200.0,
     "d2": 160.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     18.0,
+     221.0,
+     215.0
+    ]
    },
    {
     "kind": "Tee",
@@ -11911,7 +12048,12 @@
     "code": "SF663300W",
     "d1": 200.0,
     "d2": 200.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     45.0,
+     242.0,
+     242.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12111,7 +12253,12 @@
     "code": "SF670000W",
     "d1": 110.0,
     "d2": 110.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     57.0,
+     61.0,
+     61.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12119,7 +12266,12 @@
     "code": "SF671000W",
     "d1": 125.0,
     "d2": 110.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     57.0,
+     68.0,
+     62.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12127,7 +12279,12 @@
     "code": "SF671100W",
     "d1": 125.0,
     "d2": 125.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     65.0,
+     69.0,
+     69.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12135,7 +12292,12 @@
     "code": "SF672000W",
     "d1": 160.0,
     "d2": 110.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     59.0,
+     83.0,
+     63.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12143,7 +12305,12 @@
     "code": "SF672100W",
     "d1": 160.0,
     "d2": 125.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     66.0,
+     86.0,
+     71.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12151,7 +12318,12 @@
     "code": "SF672200W",
     "d1": 160.0,
     "d2": 160.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     83.0,
+     88.0,
+     88.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12159,7 +12331,12 @@
     "code": "SF673000W",
     "d1": 200.0,
     "d2": 110.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     60.0,
+     103.0,
+     65.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12167,7 +12344,12 @@
     "code": "SF673100W",
     "d1": 200.0,
     "d2": 125.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     67.0,
+     104.0,
+     72.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12175,7 +12357,12 @@
     "code": "SF673200W",
     "d1": 200.0,
     "d2": 160.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     84.0,
+     107.0,
+     91.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12183,7 +12370,12 @@
     "code": "SF673300W",
     "d1": 200.0,
     "d2": 200.0,
-    "angle": 87.0
+    "angle": 87.0,
+    "z": [
+     103.0,
+     110.0,
+     110.0
+    ]
    },
    {
     "kind": "Tee",
@@ -12366,42 +12558,60 @@
     "name": "Wavin KG Redukcia KGR",
     "code": "SF720100W",
     "d1": 125.0,
-    "d2": 110.0
+    "d2": 110.0,
+    "z": [
+     15.0
+    ]
    },
    {
     "kind": "Reducer",
     "name": "Wavin KG Redukcia KGR",
     "code": "SF720200W",
     "d1": 160.0,
-    "d2": 110.0
+    "d2": 110.0,
+    "z": [
+     34.0
+    ]
    },
    {
     "kind": "Reducer",
     "name": "Wavin KG Redukcia KGR",
     "code": "SF721200W",
     "d1": 160.0,
-    "d2": 125.0
+    "d2": 125.0,
+    "z": [
+     27.0
+    ]
    },
    {
     "kind": "Reducer",
     "name": "Wavin KG Redukcia KGR",
     "code": "SF722300W",
     "d1": 200.0,
-    "d2": 160.0
+    "d2": 160.0,
+    "z": [
+     31.0
+    ]
    },
    {
     "kind": "Reducer",
     "name": "Wavin KG Redukcia KGR",
     "code": "SF723400W",
     "d1": 250.0,
-    "d2": 200.0
+    "d2": 200.0,
+    "z": [
+     38.0
+    ]
    },
    {
     "kind": "Reducer",
     "name": "Wavin KG Redukcia KGR",
     "code": "DF724500W",
     "d1": 315.0,
-    "d2": 250.0
+    "d2": 250.0,
+    "z": [
+     50.0
+    ]
    },
    {
     "kind": "Reducer",
@@ -12417,7 +12627,8 @@
     "d1": 500.0,
     "d2": 400.0
    }
-  ]
+  ],
+  "zSpigotOutOfSocket": true
  },
  {
   "id": "WAS",
@@ -12433,7 +12644,9 @@
     "nominalMm": 50,
     "dn": 50,
     "kgm": 0.784,
-    "segment": "50 x 3"
+    "segment": "50 x 3",
+    "socketMm": 46.0,
+    "socketOuterMm": 56
    },
    {
     "outerMm": 75,
@@ -12441,7 +12654,9 @@
     "nominalMm": 70,
     "dn": 70,
     "kgm": 1.415,
-    "segment": "75 x 3,5"
+    "segment": "75 x 3,5",
+    "socketMm": 51.0,
+    "socketOuterMm": 82.0
    },
    {
     "outerMm": 90,
@@ -12449,7 +12664,9 @@
     "nominalMm": 90,
     "dn": 90,
     "kgm": 2.247,
-    "segment": "90 x 4,6"
+    "segment": "90 x 4,6",
+    "socketMm": 55.0,
+    "socketOuterMm": 99.2
    },
    {
     "outerMm": 110,
@@ -12457,7 +12674,9 @@
     "nominalMm": 100,
     "dn": 100,
     "kgm": 3.207,
-    "segment": "110 x 5,3"
+    "segment": "110 x 5,3",
+    "socketMm": 59.0,
+    "socketOuterMm": 120.6
    },
    {
     "outerMm": 125,
@@ -12465,7 +12684,9 @@
     "nominalMm": 125,
     "dn": 125,
     "kgm": 3.667,
-    "segment": "125 x 5,3"
+    "segment": "125 x 5,3",
+    "socketMm": 63.0,
+    "socketOuterMm": 135.6
    },
    {
     "outerMm": 160,
@@ -12473,7 +12694,9 @@
     "nominalMm": 150,
     "dn": 150,
     "kgm": 5.021,
-    "segment": "160 x 5,6"
+    "segment": "160 x 5,6",
+    "socketMm": 71.0,
+    "socketOuterMm": 171.2
    },
    {
     "outerMm": 200,
@@ -12481,7 +12704,9 @@
     "nominalMm": 200,
     "dn": 200,
     "kgm": 6.927,
-    "segment": "200 x 6"
+    "segment": "200 x 6",
+    "socketMm": 86.0,
+    "socketOuterMm": 212
    }
   ],
   "media": [
@@ -13993,7 +14218,9 @@
     "nominalMm": 30,
     "dn": 30,
     "kgm": 0.245,
-    "segment": "32 x 2,0"
+    "segment": "32 x 2,0",
+    "socketMm": 43.0,
+    "socketOuterMm": 36.0
    },
    {
     "outerMm": 40,
@@ -14001,7 +14228,9 @@
     "nominalMm": 40,
     "dn": 40,
     "kgm": 0.31,
-    "segment": "40 x 2,0"
+    "segment": "40 x 2,0",
+    "socketMm": 45.0,
+    "socketOuterMm": 44.0
    },
    {
     "outerMm": 50,
@@ -14009,7 +14238,9 @@
     "nominalMm": 50,
     "dn": 50,
     "kgm": 0.411,
-    "segment": "50 x 2,1"
+    "segment": "50 x 2,1",
+    "socketMm": 47.0,
+    "socketOuterMm": 54.2
    },
    {
     "outerMm": 75,
@@ -14017,7 +14248,9 @@
     "nominalMm": 70,
     "dn": 70,
     "kgm": 0.769,
-    "segment": "75 x 2,6"
+    "segment": "75 x 2,6",
+    "socketMm": 53.0,
+    "socketOuterMm": 80.2
    },
    {
     "outerMm": 90,
@@ -14033,7 +14266,9 @@
     "nominalMm": 100,
     "dn": 100,
     "kgm": 1.564,
-    "segment": "110 x 3,6"
+    "segment": "110 x 3,6",
+    "socketMm": 64.0,
+    "socketOuterMm": 117.2
    },
    {
     "outerMm": 125,
@@ -14254,140 +14489,220 @@
     "name": "Wavin SiTech+ Koleno 15°",
     "code": "HF201011W",
     "d1": 32.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     49.0,
+     8.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 30°",
     "code": "HF201012W",
     "d1": 32.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     51.0,
+     10.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 45°",
     "code": "HF201013W",
     "d1": 32.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     54.0,
+     13.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 67,5°",
     "code": "HF201014W",
     "d1": 32.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     58.0,
+     17.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 87,5°",
     "code": "HF201015W",
     "d1": 32.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     62.0,
+     21.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 15°",
     "code": "HF201021W",
     "d1": 40.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     52.0,
+     8.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 30°",
     "code": "HF201022W",
     "d1": 40.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     55.0,
+     11.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 45°",
     "code": "HF201023W",
     "d1": 40.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     56.0,
+     15.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 67,5°",
     "code": "HF201024W",
     "d1": 40.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     63.0,
+     20.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 87,5°",
     "code": "HF201025W",
     "d1": 40.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     68.0,
+     26.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 15°",
     "code": "HF201031W",
     "d1": 50.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     55.0,
+     9.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 30°",
     "code": "HF201032W",
     "d1": 50.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     58.0,
+     13.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 45°",
     "code": "HF201033W",
     "d1": 50.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     65.0,
+     17.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 67,5°",
     "code": "HF201034W",
     "d1": 50.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     70.0,
+     21.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 87,5°",
     "code": "HF201035W",
     "d1": 50.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     78.0,
+     31.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 15°",
     "code": "HF201041W",
     "d1": 75.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     63.0,
+     13.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 30°",
     "code": "HF201042W",
     "d1": 75.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     68.0,
+     18.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 45°",
     "code": "HF201043W",
     "d1": 75.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     75.0,
+     22.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 67,5°",
     "code": "HF201044W",
     "d1": 75.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     84.0,
+     34.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 87,5°",
     "code": "HF201045W",
     "d1": 75.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     95.0,
+     45.0
+    ]
    },
    {
     "kind": "Elbow",
@@ -14429,35 +14744,55 @@
     "name": "Wavin SiTech+ Koleno 15°",
     "code": "HF201061W",
     "d1": 110.0,
-    "angle": 15.0
+    "angle": 15.0,
+    "z": [
+     79.0,
+     16.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 30°",
     "code": "HF201062W",
     "d1": 110.0,
-    "angle": 30.0
+    "angle": 30.0,
+    "z": [
+     88.0,
+     24.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 45°",
     "code": "HF201063W",
     "d1": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     96.0,
+     33.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 67,5°",
     "code": "HF201064W",
     "d1": 110.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     108.0,
+     47.0
+    ]
    },
    {
     "kind": "Elbow",
     "name": "Wavin SiTech+ Koleno 87,5°",
     "code": "HF201065W",
     "d1": 110.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     128.0,
+     64.0
+    ]
    },
    {
     "kind": "Elbow",
@@ -14528,7 +14863,12 @@
     "code": "HF203010W",
     "d1": 32.0,
     "d2": 32.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     54.0,
+     42.0,
+     42.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14536,7 +14876,12 @@
     "code": "HF203020W",
     "d1": 40.0,
     "d2": 32.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     58.0,
+     81.0,
+     52.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14544,7 +14889,12 @@
     "code": "HF203021W",
     "d1": 40.0,
     "d2": 40.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     58.0,
+     52.0,
+     52.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14552,7 +14902,12 @@
     "code": "HF205021W",
     "d1": 40.0,
     "d2": 40.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     69.0,
+     28.0,
+     28.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14560,7 +14915,12 @@
     "code": "HF203031W",
     "d1": 50.0,
     "d2": 40.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     55.0,
+     59.0,
+     57.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14568,7 +14928,12 @@
     "code": "HF205031W",
     "d1": 50.0,
     "d2": 40.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     71.0,
+     33.0,
+     28.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14576,7 +14941,12 @@
     "code": "HF203032W",
     "d1": 50.0,
     "d2": 50.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     64.0,
+     71.0,
+     71.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14584,7 +14954,12 @@
     "code": "HF204032W",
     "d1": 50.0,
     "d2": 50.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     69.0,
+     40.0,
+     40.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14592,7 +14967,12 @@
     "code": "HF205032W",
     "d1": 50.0,
     "d2": 50.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     82.0,
+     35.0,
+     36.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14600,7 +14980,12 @@
     "code": "HF203042W",
     "d1": 75.0,
     "d2": 50.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     56.0,
+     82.0,
+     77.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14608,7 +14993,12 @@
     "code": "HF204042W",
     "d1": 75.0,
     "d2": 50.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     70.0,
+     55.0,
+     46.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14616,7 +15006,12 @@
     "code": "HF205042W",
     "d1": 75.0,
     "d2": 50.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     82.0,
+     45.0,
+     35.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14624,7 +15019,12 @@
     "code": "HF203043W",
     "d1": 75.0,
     "d2": 75.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     74.0,
+     96.0,
+     96.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14632,7 +15032,12 @@
     "code": "HF205043W",
     "d1": 75.0,
     "d2": 75.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     95.0,
+     49.0,
+     49.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14696,7 +15101,12 @@
     "code": "HF203062W",
     "d1": 110.0,
     "d2": 50.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     63.0,
+     105.0,
+     93.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14704,7 +15114,12 @@
     "code": "HF204062W",
     "d1": 110.0,
     "d2": 50.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     77.0,
+     76.0,
+     54.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14712,7 +15127,12 @@
     "code": "HF205062W",
     "d1": 110.0,
     "d2": 50.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     96.0,
+     63.0,
+     37.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14720,7 +15140,12 @@
     "code": "HF203063W",
     "d1": 110.0,
     "d2": 75.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     71.0,
+     122.0,
+     113.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14728,7 +15153,12 @@
     "code": "HF204063W",
     "d1": 110.0,
     "d2": 75.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     101.0,
+     147.0,
+     96.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14736,7 +15166,12 @@
     "code": "HF205063W",
     "d1": 110.0,
     "d2": 75.0,
-    "angle": 87.5
+    "angle": 87.5,
+    "z": [
+     135.0,
+     66.0,
+     52.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14752,7 +15187,12 @@
     "code": "HF203065W",
     "d1": 110.0,
     "d2": 110.0,
-    "angle": 45.0
+    "angle": 45.0,
+    "z": [
+     108.0,
+     138.0,
+     138.0
+    ]
    },
    {
     "kind": "Tee",
@@ -14760,7 +15200,12 @@
     "code": "HF204065W",
     "d1": 110.0,
     "d2": 110.0,
-    "angle": 67.5
+    "angle": 67.5,
+    "z": [
+     87.0,
+     87.0,
+     68.0
+    ]
    },
    {
     "kind": "Tee",

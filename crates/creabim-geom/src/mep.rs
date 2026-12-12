@@ -457,6 +457,19 @@ pub fn socket(p: &Pipe) -> Option<(f64, f64)> {
     Some((r / 1000.0, l / 1000.0))
 }
 
+/// A bare drain pipe's socket as its maker's catalogue sizes it: its
+/// radius and depth, m.
+fn drain_socket(p: &Pipe) -> Option<(f64, f64)> {
+    if !creabim_services::fittings::is_drain(p.kind()) || p.insulation_mm > 0.0 {
+        return None;
+    }
+    let s = creabim_services::pipe_types::by_id(&p.pipe_type)?
+        .sizes
+        .iter()
+        .find(|s| (s.outer_mm - p.outer_mm).abs() < 0.6)?;
+    Some((s.socket_outer_mm? / 2000.0, s.socket_mm? / 1000.0))
+}
+
 /// Does this end of the pipe sit in a fitting (an elbow, a tee, a
 /// branch, a cross)?
 fn fitted(j: &Joint) -> bool {
@@ -469,9 +482,59 @@ fn taper_len(big: f64, small: f64) -> f64 {
     ((big - small) * 1.5).max(30.0) / 1000.0
 }
 
+/// The model's drain nodes and their pieces, worked out once for each
+/// revision: every drain pipe's solid asks for the ones at its ends.
+fn drain_nodes_kept(model: &Model) -> std::rc::Rc<Vec<creabim_services::fittings::DrainNode>> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    thread_local! {
+        static KEPT: RefCell<Option<(u64, Rc<Vec<creabim_services::fittings::DrainNode>>)>> =
+            const { RefCell::new(None) };
+    }
+    let work = || Rc::new(creabim_services::fittings::drain_nodes_over(model, 0.0));
+    let rev = model.revision();
+    if rev == 0 {
+        return work();
+    }
+    KEPT.with(|k| {
+        if let Some((r, v)) = &*k.borrow() {
+            if *r == rev {
+                return v.clone();
+            }
+        }
+        let v = work();
+        *k.borrow_mut() = Some((rev, v.clone()));
+        v
+    })
+}
+
+/// How the drain fitting at a pipe's end sits on it (see
+/// [`creabim_services::fittings::arm_look`]): `node` the end, `out` the
+/// way along the pipe from it.
+fn drain_look(
+    model: &Model,
+    p: &Pipe,
+    node: DVec3,
+    out: DVec3,
+) -> Option<creabim_services::fittings::ArmLook> {
+    if !creabim_services::fittings::is_drain(p.kind()) || p.insulation_mm > 0.0 {
+        return None;
+    }
+    let nodes = drain_nodes_kept(model);
+    let k = key(node);
+    let n = nodes.iter().find(|n| key(n.pos) == k)?;
+    let i = n
+        .arms
+        .iter()
+        .position(|a| a.dir.dot(out) > 0.999 && (a.outer - p.outer_mm).abs() < 0.6)?;
+    creabim_services::fittings::arm_look(model, n, i)
+}
+
 /// The pipe's solid, insulation included, with what joins it to the
 /// pipes at its ends: the arc it is bent in, or a ball where it is
-/// fitted to them.
+/// fitted to them. A drain's fittings in their maker's sizes: their
+/// body out to the laying lengths, the sockets where the catalogue puts
+/// them, a reducer as long as it is (George 2026-12-12).
 pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
     let (mut a, mut b) = ends(model, p);
     let mut m = TriMesh::default();
@@ -483,6 +546,16 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
     let round = p.height_mm.is_none();
     let air = p.kind().is_air();
     let js = joints(model, p);
+    // a drain's fittings of the maker's sizes at its ends
+    let looks = if round {
+        let along = (b - a).normalize_or_zero();
+        [
+            drain_look(model, p, a, along),
+            drain_look(model, p, b, -along),
+        ]
+    } else {
+        [None, None]
+    };
     if round {
         let r = w / 2.0 + ins;
         // narrower than the largest pipe at an end: a cone from its size
@@ -494,7 +567,11 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
             };
             let (node, out) = if i == 0 { (a, along) } else { (b, -along) };
             let rb = big / 2000.0 + ins;
-            let l = taper_len(*big, p.outer_mm).min(a.distance(b) / 2.0);
+            let l = looks[i]
+                .and_then(|l| l.reducer)
+                .filter(|l| *l > 0.005)
+                .unwrap_or_else(|| taper_len(*big, p.outer_mm))
+                .min(a.distance(b) / 2.0);
             taper(&mut m, &[(node, rb), (node + out * l, r)]);
         }
         for (i, j) in js.iter().enumerate() {
@@ -512,7 +589,13 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                 }
                 // a duct has no ball: its elbows are mitred, its tees
                 // open into the main (George 2026-12-05)
-                Joint::Elbow { owner: true, .. } | Joint::Node { owner: true } if !air => {
+                // a drain's fitting of known sizes: its body as round as
+                // the pipe, its sockets apart
+                // mitred to the other (an elbow) or ending in the run it
+                // branches off (a tee): no ball
+                Joint::Elbow { owner: true, .. } | Joint::Node { owner: true }
+                    if !air && looks[i].is_none() =>
+                {
                     ball(&mut m, node, socket(p).map_or(r, |s| s.0))
                 }
                 _ => {}
@@ -524,10 +607,39 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
             let along = (b - a).normalize_or_zero();
             let ls = ls.min(a.distance(b) / 2.0);
             for (i, j) in js.iter().enumerate() {
+                let (node, out) = if i == 0 { (a, along) } else { (b, -along) };
+                if let Some(l) = looks[i] {
+                    // the catalogue's socket where it is along the arm
+                    let half = a.distance(b) / 2.0;
+                    let (lo, hi) = (l.from.min(half), l.to.min(half));
+                    let rs = l.socket_d / 2.0;
+                    if hi - lo > 1e-3 {
+                        let (s0, s1) = (node + out * lo, node + out * hi);
+                        taper(
+                            &mut m,
+                            &[
+                                (s0 - out * 1e-4, r),
+                                (s0, rs),
+                                (s1, rs),
+                                (s1 + out * 1e-4, r),
+                            ],
+                        );
+                    }
+                    continue;
+                }
                 if !fitted(j) || red[i].is_some() {
                     continue;
                 }
-                let (node, out) = if i == 0 { (a, along) } else { (b, -along) };
+                // a drain joined plainly: the socket of the pipe the water
+                // goes on in, in its catalogue's size
+                if let Some((cd, cl)) = drain_socket(p) {
+                    if out.z > 1e-4 {
+                        continue;
+                    }
+                    let tip = node + out * cl.min(a.distance(b) / 2.0);
+                    taper(&mut m, &[(node, cd), (tip, cd), (tip + out * 1e-4, r)]);
+                    continue;
+                }
                 let tip = node + out * ls;
                 taper(&mut m, &[(node, rs), (tip, rs), (tip + out * 1e-4, r)]);
             }
@@ -569,7 +681,7 @@ pub fn pipe_mesh(model: &Model, p: &Pipe) -> TriMesh {
                 .collect();
             // a duct's elbow: each piece cut square to the bisector of the
             // two, so they meet in one plane (a mitre)
-            let mitre = |i: usize| match (&js[i], air) {
+            let mitre = |i: usize| match (&js[i], air || looks[i].is_some()) {
                 (Joint::Elbow { to, .. }, true) => {
                     let ua = if i == 0 { d } else { -d };
                     let n = (ua - *to).try_normalize()?;
@@ -1694,6 +1806,106 @@ fn led_away(model: &Model, at: DVec2) -> bool {
 /// and fixtures' marks in.
 pub const LABEL_GREEN: [f32; 3] = [0.0, 0.6, 0.32];
 
+/// Where a lying pipe runs about its floor, as its label says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Bed {
+    /// In the floor's build-up, over its slab's load-bearing layer.
+    Floor,
+    /// In the slab's load-bearing layer.
+    Slab,
+    /// Under the lowest storey's slab, in the ground.
+    UnderSlab,
+    /// In the ground out of the building.
+    Ground,
+    /// Hung under the slab over a storey.
+    Ceiling,
+}
+
+impl Bed {
+    fn text(self) -> &'static str {
+        match self {
+            Bed::Floor => "in the floor",
+            Bed::Slab => "in the slab",
+            Bed::UnderSlab => "in the ground under the slab",
+            Bed::Ground => "in the ground",
+            Bed::Ceiling => "under the ceiling",
+        }
+    }
+}
+
+/// How far under a slab a pipe still hangs from it, m.
+const UNDER_CEILING: f64 = 0.5;
+
+/// Where a lying pipe `z` over level `level` runs at `p` in plan, by its
+/// height against the slab over it there and that slab's layers (its
+/// build-up over the first load-bearing layer): `floors` the storeys'
+/// elevations, the lowest first. None where it runs free in a room.
+fn bed(
+    model: &Model,
+    floors: &[f64],
+    level: creabim_core::ElementId,
+    p: DVec2,
+    z: f64,
+) -> Option<Bed> {
+    use creabim_core::ElementKind;
+    let elev = |l| model.level(l).map_or(0.0, |x| x.elevation);
+    let zw = elev(level) + z;
+    let lowest = floors.first().copied().unwrap_or(0.0);
+    // the slab over it (or the one it lies in): its top, build-up, depth
+    let mut over: Option<(f64, f64, f64)> = None;
+    for e in model.iter() {
+        let ElementKind::Slab(s) = &e.kind else {
+            continue;
+        };
+        if s.slope.is_some()
+            || s.boundary.len() < 3
+            || !creabim_core::polygon::contains(&s.boundary, p)
+            || s.holes
+                .iter()
+                .any(|h| h.len() > 2 && creabim_core::polygon::contains(h, p))
+        {
+            continue;
+        }
+        let top = elev(s.level) + s.top_offset;
+        if top < zw - 0.1 || over.is_some_and(|o| o.0 <= top) {
+            continue;
+        }
+        let build = match creabim_core::assembly::assembly_of(model, e) {
+            Some((_, a))
+                if a.layers
+                    .iter()
+                    .any(|l| l.function == creabim_core::assembly::LayerFunction::Structure) =>
+            {
+                a.spans(s.thickness)[a.core().0].0
+            }
+            // a slab of no layers: all of it the floor
+            _ => s.thickness,
+        };
+        over = Some((top, build, s.thickness));
+    }
+    let Some((top, build, depth)) = over else {
+        return if zw < lowest - 0.05 {
+            Some(Bed::Ground)
+        } else if z < 0.1 {
+            Some(Bed::Floor)
+        } else {
+            None
+        };
+    };
+    let ground = top <= lowest + 0.3;
+    if zw >= top - build - 1e-3 {
+        Some(Bed::Floor)
+    } else if zw >= top - depth - 1e-3 {
+        Some(Bed::Slab)
+    } else if ground {
+        Some(Bed::UnderSlab)
+    } else if zw >= top - depth - UNDER_CEILING {
+        Some(Bed::Ceiling)
+    } else {
+        None
+    }
+}
+
 /// The labels of a services plan's pipes: pipes running side by side
 /// share one, a line each in their order across, turned along them and
 /// set beside the bundle, with where they run (in the floor, in a wall)
@@ -1735,6 +1947,8 @@ pub fn pipe_labels(
         /// half its width with the insulation, m: a duct's label stands
         /// clear of its outline
         half: f64,
+        /// a duct: "in the floor" only, low as it was
+        air: bool,
     }
     let mut out = vec![];
     let mut runs: Vec<Run> = vec![];
@@ -1802,6 +2016,7 @@ pub fn pipe_labels(
             } else {
                 0.0
             },
+            air: p.kind().is_air(),
         });
     }
     for (mark, id, a, sizes, moved) in stacks {
@@ -1837,6 +2052,19 @@ pub fn pipe_labels(
             _ => false,
         })
     };
+    let floors = creabim_services::drainnorm::storey_floors(model);
+    // a plan of the foundations, under the lowest storey: all there lies
+    // in the ground, no need to say so (George 2026-12-12: "nedávaj mi
+    // tu ten popis vôbec v základoch")
+    let foundations = view
+        .and_then(|v| match &model.get(v)?.kind {
+            ElementKind::View(v) => match &v.kind {
+                creabim_core::ViewKind::Plan { level, .. } => model.level(*level),
+                _ => None,
+            },
+            _ => None,
+        })
+        .is_some_and(|l| l.elevation < floors.first().copied().unwrap_or(0.0) - 0.05);
     let mut used = vec![false; runs.len()];
     let mut placed: Vec<(String, DVec2)> = vec![];
     for i in 0..runs.len() {
@@ -1877,14 +2105,28 @@ pub fn pipe_labels(
             }
         }
         let mid = seed.a + u * (lo + hi) / 2.0;
-        let floor = members.iter().all(|(_, j)| runs[*j].z < 0.1);
+        // where they run by their real height against the floor's build-up
+        // and slab (George 2026-12-12: drawn on the ground floor at -0,6 m,
+        // they lie under the slab, not in the floor)
+        let beds: Vec<Option<Bed>> = members
+            .iter()
+            .map(|(c, j)| {
+                let r = &runs[*j];
+                if r.air {
+                    (r.z < 0.1).then_some(Bed::Floor)
+                } else {
+                    bed(model, &floors, r.level, mid + n * *c, r.z)
+                }
+            })
+            .collect();
         let wall = members
             .iter()
             .all(|(c, _)| in_wall(seed.level, mid + n * *c));
         if wall {
             lines.push(creabim_core::words::tr("in the wall"));
-        } else if floor {
-            lines.push(creabim_core::words::tr("in the floor"));
+        } else if foundations {
+        } else if let Some(Some(b)) = beds.first().filter(|f| beds.iter().all(|x| x == *f)) {
+            lines.push(creabim_core::words::tr(b.text()));
         }
         let text = lines.join("\n");
         if placed
@@ -3063,6 +3305,154 @@ mod tests {
         // every mark written is one of the legend's
         assert!(!all.is_empty());
         assert!(all.iter().all(|m| rows.iter().any(|r| r.spec.mark == *m)));
+    }
+
+    #[test]
+    fn a_pipe_is_labelled_where_it_really_runs() {
+        // George 2026-12-12: a drain drawn on the ground floor at -0,6 m
+        // lies in the ground under the slab, not "in the floor"
+        let m = creabim_core::sample::sample_house();
+        let floors = creabim_services::drainnorm::storey_floors(&m);
+        let (level, l) = m
+            .levels()
+            .find(|(_, l)| (l.elevation - floors[0]).abs() < 1e-6)
+            .unwrap();
+        let s = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Slab(s)
+                    if (m.level(s.level).unwrap().elevation + s.top_offset - l.elevation).abs()
+                        < 0.3 =>
+                {
+                    Some(s.clone())
+                }
+                _ => None,
+            })
+            .expect("a ground floor slab");
+        let p = s.boundary.iter().fold(DVec2::ZERO, |a, b| a + *b) / s.boundary.len() as f64;
+        let top = m.level(s.level).unwrap().elevation + s.top_offset - l.elevation;
+        let at = |z: f64| bed(&m, &floors, level.id, p, z);
+        assert_eq!(at(top - 0.01), Some(Bed::Floor));
+        assert_eq!(at(top - s.thickness - 0.25), Some(Bed::UnderSlab));
+        assert_eq!(at(top + 1.2), None);
+        // out of the building, under the ground floor's level
+        assert_eq!(
+            bed(&m, &floors, level.id, p + DVec2::splat(100.0), -0.6),
+            Some(Bed::Ground)
+        );
+        // the label says so in the storey's plan, but not in the
+        // foundations' (George 2026-12-12: "nedávaj mi tu ten popis vôbec
+        // v základoch")
+        let mut m = m.clone();
+        let mut d = pipe(level.id, None);
+        d.system = "K".into();
+        (d.outer_mm, d.inner_mm, d.nominal_mm) = (110.0, 103.6, 100.0);
+        let z = top - s.thickness - 0.25;
+        d.start = (p - DVec2::X).extend(z);
+        d.end = (p + DVec2::X).extend(z - 0.04);
+        let e = Element::new("Drain", ElementKind::Pipe(d));
+        let base = Element::new(
+            "Foundations",
+            ElementKind::Level(creabim_core::Level {
+                elevation: floors[0] - 1.3,
+                height: 0.9,
+            }),
+        );
+        let storey = Element::new(
+            "Plan",
+            ElementKind::View(creabim_core::View::plan(level.id)),
+        );
+        let under = Element::new("Plan", ElementKind::View(creabim_core::View::plan(base.id)));
+        // the storeys are the levels with rooms
+        let room = Element::new(
+            "Room",
+            ElementKind::Room(creabim_core::Room {
+                level: level.id,
+                at: p,
+                ..Default::default()
+            }),
+        );
+        creabim_core::Transaction::new("t")
+            .insert(e.clone())
+            .insert(room)
+            .insert(base)
+            .insert(storey.clone())
+            .insert(under.clone())
+            .apply(&mut m)
+            .unwrap();
+        let said = |view| {
+            pipe_labels(&m, &[&e], 0.05, Some(view)).iter().any(|l| {
+                matches!(l, PlanItem::Annotation { item, .. }
+                    if item.text.contains(&creabim_core::words::tr("in the ground under the slab")))
+            })
+        };
+        assert!(said(storey.id));
+        assert!(!said(under.id));
+    }
+
+    #[test]
+    fn a_drain_elbow_is_drawn_in_its_makers_sizes() {
+        // George 2026-12-12: "trošku reálnejšie by to chcelo kresliť tie
+        // tvarovky". Wavin KG KGB 45° 110 (SF650200W): z1 25, z2 29, socket
+        // depth t 76, socket outside 125 mm (Wavin KG katalóg pp. 178, 181)
+        let mut m = creabim_core::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let kg = |a: [f64; 3], b: [f64; 3]| {
+            let mut p = pipe(level, None);
+            p.system = "K".into();
+            p.pipe_type = "KG".into();
+            (p.outer_mm, p.inner_mm, p.nominal_mm) = (110.0, 103.6, 100.0);
+            p.start = DVec3::from(a);
+            p.end = DVec3::from(b);
+            p
+        };
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let up = kg([0.0, 0.0, -0.50], [1.0, 0.0, -0.52]);
+        let down = kg([1.0, 0.0, -0.52], [1.0 + s, s, -0.54]);
+        let (eu, ed) = (
+            Element::new("K", ElementKind::Pipe(up.clone())),
+            Element::new("K", ElementKind::Pipe(down.clone())),
+        );
+        creabim_core::Transaction::new("t")
+            .insert(eu)
+            .insert(ed)
+            .apply(&mut m)
+            .unwrap();
+        let node = DVec3::new(1.0, 0.0, -0.52);
+        // where its widest part runs along each pipe from the node
+        let socket = |p: &Pipe, out: DVec3| {
+            let mesh = pipe_mesh(&m, p);
+            let (a, _) = ends(&m, p);
+            let lift = a - p.start;
+            let (mut lo, mut hi, mut r) = (f64::MAX, f64::MIN, 0.0_f64);
+            for v in &mesh.positions {
+                let q = DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64) - lift - node;
+                let t = q.dot(out);
+                let rad = (q - out * t).length();
+                r = r.max(rad);
+                if rad > 0.06 {
+                    lo = lo.min(t);
+                    hi = hi.max(t);
+                }
+            }
+            (r, lo, hi)
+        };
+        let back = (up.start - up.end).normalize();
+        let on = (down.end - down.start).normalize();
+        // the water comes in by the elbow's socket: 29 to 105 mm
+        let (r, lo, hi) = socket(&up, back);
+        assert!((r - 0.0625).abs() < 1e-3, "{r}");
+        assert!(
+            (lo - 0.029).abs() < 2e-3 && (hi - 0.105).abs() < 2e-3,
+            "{lo} {hi}"
+        );
+        // leaves by its spigot into the next pipe's socket: KG's z1 stops
+        // where that socket begins, 25 to 101 mm
+        let (_, lo, hi) = socket(&down, on);
+        assert!(
+            (lo - 0.025).abs() < 2e-3 && (hi - 0.101).abs() < 2e-3,
+            "{lo} {hi}"
+        );
     }
 
     #[test]

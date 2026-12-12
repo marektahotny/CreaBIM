@@ -1894,6 +1894,74 @@ fn reach(n: &DrainNode, i: usize, types: &[&PipeType]) -> Option<f64> {
     Some(at)
 }
 
+/// How a drain node's pieces sit on its arm `i`, as a section or the 3D
+/// model draws them (George 2026-12-12: "trošku reálnejšie by to chcelo
+/// kresliť tie tvarovky"): out to `reach` m from the node the fittings'
+/// own body (their laying lengths, the maker's z), then the joint's
+/// socket `socket` m deep, `socket_d` m across, `from`..`to` m along the
+/// arm. A reducer on the arm is `reducer` m long. None where the maker
+/// publishes no laying lengths or socket for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArmLook {
+    pub reach: f64,
+    pub from: f64,
+    pub to: f64,
+    pub socket_d: f64,
+    pub reducer: Option<f64>,
+}
+
+pub fn arm_look(model: &Model, n: &DrainNode, i: usize) -> Option<ArmLook> {
+    if n.arms.len() < 2 {
+        return None;
+    }
+    let pipe_of = |id: ElementId| match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Pipe(p)) => Some(p),
+        _ => None,
+    };
+    let mut types: Vec<&'static PipeType> = vec![];
+    for a in &n.arms {
+        if let Some(t) = pipe_of(a.pipe).and_then(|p| pipe_types::by_id(&p.pipe_type)) {
+            if !types.iter().any(|x| x.id == t.id) {
+                types.push(t);
+            }
+        }
+    }
+    let arm = n.arms.get(i)?;
+    let t = pipe_types::by_id(&pipe_of(arm.pipe)?.pipe_type)?;
+    let size = t
+        .sizes
+        .iter()
+        .find(|s| (s.outer_mm - arm.outer).abs() < 0.6)?;
+    let (depth, across) = (size.socket_mm? / 1000.0, size.socket_outer_mm? / 1000.0);
+    let reach = reach(n, i, &types)?;
+    // the water leaves by the spigot, into the next pipe's socket round
+    // it; it comes in by the fitting's own socket
+    let (from, to) = if !arm.out || t.z_spigot_out_of_socket {
+        (reach, reach + depth)
+    } else {
+        (reach - depth, reach)
+    };
+    let reducer = n
+        .parts
+        .iter()
+        .find(|p| p.kind == FittingKind::Reducer && p.arm == Some(i))
+        .and_then(|p| {
+            types
+                .iter()
+                .flat_map(|t| t.fittings.iter())
+                .find(|f| f.code == p.code)
+        })
+        .and_then(|f| f.z.first().copied())
+        .map(|z| z / 1000.0);
+    Some(ArmLook {
+        reach,
+        from: from.max(0.0),
+        to,
+        socket_d: across,
+        reducer,
+    })
+}
+
 /// Where a too short piece between the nodes `n` (its arm `i`) and `m`
 /// (arm `j`) is put right by moving one of them `short` on, keeping what
 /// each is put together from: along a lying run the downstream node on
@@ -1994,7 +2062,9 @@ pub fn short_pieces(model: &Model) -> Vec<DrainCheck> {
         let mut v: Vec<&'static PipeType> = vec![];
         for a in &n.arms {
             if let Some(t) = pipe_of(a.pipe).and_then(|p| pipe_types::by_id(&p.pipe_type)) {
-                if !v.iter().any(|x| x.id == t.id) {
+                // KG's laying lengths count otherwise (to where the next
+                // socket begins): not checked yet
+                if !t.z_spigot_out_of_socket && !v.iter().any(|x| x.id == t.id) {
                     v.push(t);
                 }
             }
