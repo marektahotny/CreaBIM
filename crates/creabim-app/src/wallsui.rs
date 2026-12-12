@@ -653,7 +653,53 @@ pub(super) const PVC_PICK: &str = "door.pvc_pick";
 /// The colour a door made plastic starts in.
 const PVC_WHITE: &str = "PVC, RAL 9016 white";
 
-pub(super) fn opening_fields(ui: &mut egui::Ui, model: &Model, o: &mut Opening) -> &'static str {
+/// Whose a penetration is: the profession whose drawings show it (with
+/// the architect's), or the architect's alone (George 2026-12-12: "v ZTI
+/// nechcem vidieť prestup z VZT a ASR"). `name` is the element's, the
+/// heat recovery's holes being the ventilation's unless set.
+pub(super) fn penetration_trade_field(
+    ui: &mut egui::Ui,
+    salt: ElementId,
+    name: &str,
+    p: &mut creabim_core::Penetration,
+) -> bool {
+    use creabim_core::viewmodes::Trade;
+    let mut now = creabim_core::viewmodes::penetration_trade(Some(p), name);
+    let says = |t: Option<Trade>| t.map_or("Architecture (ASR)", Trade::label);
+    let mut changed = false;
+    crate::props::row(ui, "Profession", |ui| {
+        egui::ComboBox::from_id_salt(("penetration.trade", salt))
+            .icon(crate::props::combo_icon)
+            .selected_text(crate::i18n::tr(says(now)))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for t in std::iter::once(None).chain(Trade::ALL.into_iter().map(Some)) {
+                    if ui
+                        .selectable_value(&mut now, t, crate::i18n::tr(says(t)))
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                }
+            })
+            .response
+            .on_hover_text(crate::i18n::t(
+                "The drawings of this profession and the architect's show the penetration; the other professions' do not",
+            ));
+    });
+    if changed {
+        p.trade = now;
+    }
+    changed
+}
+
+pub(super) fn opening_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    id: ElementId,
+    name: &str,
+    o: &mut Opening,
+) -> &'static str {
     let mut label = "";
     let host = match model.get(o.host).map(|e| &e.kind) {
         Some(ElementKind::Wall(w)) => w.clone(),
@@ -744,6 +790,10 @@ pub(super) fn opening_fields(ui: &mut egui::Ui, model: &Model, o: &mut Opening) 
                 p.hole_only = !shown;
                 changed = true;
                 label = "In plan";
+            }
+            if shown && penetration_trade_field(ui, id, name, &mut p) {
+                changed = true;
+                label = "Profession";
             }
             if shown {
                 let mut tag = p.tag.clone().unwrap_or_default();

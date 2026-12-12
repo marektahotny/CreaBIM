@@ -2031,6 +2031,13 @@ pub struct Penetration {
     pub size: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub rot: f64,
+    /// The profession whose penetration it is, the one it was drawn in:
+    /// that trade's drawings show it, and the architect's, no other
+    /// trade's. Left out, it is the architect's, which no trade's drawing
+    /// shows (George 2026-12-12: "v ZTI nechcem vidieť prestup z VZT a
+    /// ASR"); see [`crate::viewmodes::belongs`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trade: Option<crate::viewmodes::Trade>,
 }
 
 impl Penetration {

@@ -11015,7 +11015,7 @@ crate::props::row(ui, "File names", |ui| {
                     ) {
                         label = "Material";
                     }
-                    let l = wallsui::opening_fields(ui, self.doc.model(), o);
+                    let l = wallsui::opening_fields(ui, self.doc.model(), id, &edited.name, o);
                     if !l.is_empty() {
                         label = l;
                     }
@@ -12283,6 +12283,10 @@ crate::props::row(ui, "File names", |ui| {
                         p.hole_only = !shown;
                         changed = true;
                         label = "In plan";
+                    }
+                    if shown && wallsui::penetration_trade_field(ui, id, &edited.name, &mut p) {
+                        changed = true;
+                        label = "Profession";
                     }
                     if shown {
                         let mut primary = !p.secondary;
