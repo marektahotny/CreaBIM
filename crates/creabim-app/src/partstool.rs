@@ -1023,11 +1023,19 @@ fn chimney_use_fields(ui: &mut egui::Ui, p: &mut Part) -> Option<&'static str> {
     label
 }
 
+/// The last chimney judged in Properties: the model's revision, the
+/// application's tables, the chimney, and what was found.
+type HeightMemo = Option<(
+    u64,
+    usize,
+    Part,
+    std::rc::Rc<Option<creabim_core::chimneycheck::Finding>>,
+)>;
+
 thread_local! {
     /// The last chimney judged in Properties: worked out again only when
     /// the model, the tables or the chimney changed, not every frame.
-    static HEIGHT_MEMO: std::cell::RefCell<Option<(u64, usize, Part, std::rc::Rc<Option<creabim_core::chimneycheck::Finding>>)>> =
-        const { std::cell::RefCell::new(None) };
+    static HEIGHT_MEMO: std::cell::RefCell<HeightMemo> = const { std::cell::RefCell::new(None) };
 }
 
 /// How high the chimney's outlet stands against what it must reach, under
