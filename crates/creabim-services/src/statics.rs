@@ -609,8 +609,12 @@ pub struct Settings {
     /// Concrete class of RC lintels and footings, a key of [`T_CONCRETE`].
     pub concrete: String,
     /// The ground's design bearing resistance from the geological survey,
-    /// kPa (kN/m²); none until the survey gives it.
+    /// kPa (kN/m²): given, it stands in for the one STN 73 1001 computes
+    /// from the soil's parameters.
     pub ground_rd: Option<f64>,
+    /// The ground under the footings, from the geological survey (STN 73
+    /// 1001, George 2026-12-12).
+    pub soil: crate::foundation::Soil,
     /// The stirrups' diameter of RC lintels, mm (George 2026-12-08: most
     /// often Ø8).
     pub stirrup: f64,
@@ -663,6 +667,7 @@ impl Default for Settings {
             concrete_exposure: "XC1".into(),
             concrete: "C20/25".into(),
             ground_rd: None,
+            soil: crate::foundation::Soil::default(),
             stirrup: 8.0,
             bar_min: 8.0,
             aggregate: 16.0,
@@ -3742,6 +3747,8 @@ pub struct CheckPrep {
     pub results: Vec<String>,
     /// The check is computed: its items carry the results.
     pub done: bool,
+    /// What the check assumes, shown under it.
+    pub notes: Vec<String>,
 }
 
 fn table_waits(tables: &[ParamTable], ids: &[&str]) -> Vec<String> {
@@ -3766,11 +3773,6 @@ fn f2(v: f64) -> String {
 fn load_text(l: &Load) -> String {
     let o = |v: Option<f64>| v.map_or("—".to_string(), f2);
     format!("g {} | q {} | s {} kN/m", f2(l.g), o(l.q), o(l.s))
-}
-
-fn load_text_kn(l: &Load) -> String {
-    let o = |v: Option<f64>| v.map_or("—".to_string(), f2);
-    format!("G {} | Q {} | S {} kN", f2(l.g), o(l.q), o(l.s))
 }
 
 /// The checks prepared: timber roof (STN EN 1995-1-1), RC lintels (STN EN
@@ -3850,6 +3852,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             "reakcie na pomúrnice, väznice a vence".into(),
         ],
         done: false,
+        notes: vec![],
     });
     // RC lintels (STN EN 1992-1-1, crate::rclintel) and system lintels
     let rc = crate::rclintel::check_all(model, t, tables, s);
@@ -4135,6 +4138,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 "l/d (priehyb)".into(),
             ]
         },
+        notes: vec![],
     });
     // RC columns and the frame of the RC beams on them (George
     // 2026-12-10, crate::rccolumn)
@@ -4257,64 +4261,52 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                     "výstuž stĺpov a prievlakov".into(),
                 ]
             },
+            notes: vec![],
         });
     }
-    // footings
-    let mut items = vec![];
-    for f in &t.footings {
-        let sum = f.base.g + f.base.q.unwrap_or(0.0) + f.base.s.unwrap_or(0.0);
-        let sigma = if f.width > 0.0 { sum / f.width } else { 0.0 };
-        items.push((
-            f.name.clone(),
-            vec![
-                ("Šírka".into(), format!("{} m", f2(f.width))),
-                ("Zaťaženie v základovej škáre".into(), load_text(&f.base)),
-                (
-                    "Kontaktné napätie (charakt.)".into(),
-                    format!("{} kPa", f2(sigma)),
-                ),
-                (
-                    "Rd zo zemín".into(),
-                    s.ground_rd
-                        .map_or("z inžinierskogeologického prieskumu".into(), |r| {
-                            format!("{} kPa", f2(r))
-                        }),
-                ),
-            ],
-        ));
-    }
-    for p in &t.pads {
-        items.push((
-            p.name.clone(),
-            vec![
-                ("Rozmer".into(), p.size.clone()),
-                ("Zaťaženie v základovej škáre".into(), load_text_kn(&p.base)),
-                (
-                    "Kontaktné napätie (charakt.)".into(),
-                    format!("{} kPa", f2(p.sigma().unwrap_or(0.0))),
-                ),
-                (
-                    "Rd zo zemín".into(),
-                    s.ground_rd
-                        .map_or("z inžinierskogeologického prieskumu".into(), |r| {
-                            format!("{} kPa", f2(r))
-                        }),
-                ),
-            ],
-        ));
+    // footings (STN 73 1001, STN EN 1997-1/NA)
+    let fc = crate::foundation::check(model, t, tables, s);
+    let mut items: Vec<(String, Vec<(String, String)>)> = fc
+        .rows
+        .iter()
+        .map(|r| {
+            let mut v = vec![("Posudok".to_string(), r.verdict.clone())];
+            v.extend(r.lines.iter().cloned());
+            (r.name.clone(), v)
+        })
+        .collect();
+    if !fc.summary.is_empty() {
+        let mut v = fc.summary.clone();
+        let bad = v.iter().any(|x| x.1.contains("NEVYHOVUJE"));
+        v.insert(
+            0,
+            (
+                "Posudok".into(),
+                if fc.category == 1 {
+                    "informatívne – 1. geotechnická kategória".into()
+                } else if bad {
+                    "NEVYHOVUJE".into()
+                } else {
+                    "VYHOVUJE".into()
+                },
+            ),
+        );
+        items.push(("Sadanie stavby (STN 73 1001, tab. 2)".into(), v));
     }
     let mut waiting = table_waits(tables, &[T_COMBINATION, T_PSI]);
-    if s.ground_rd.is_none() {
-        waiting.push("Rd: zadá sa z inžinierskogeologického prieskumu".into());
-    }
-    waiting.push("STN EN 1997-1 (návrhový prístup) – norma nie je zakúpená".into());
+    waiting.extend(fc.missing.iter().cloned());
+    let done = !items.is_empty() && waiting.is_empty();
     out.push(CheckPrep {
         title: "Posudok základových pásov a pätiek".into(),
-        norm: "STN EN 1997-1 + NA".into(),
+        norm: format!(
+            "STN 73 1001 (4.2.1, 4.2.2) + STN EN 1997-1/NA (návrhový prístup 2), {}. geotechnická kategória",
+            fc.category
+        ),
         items,
         waiting,
-        results: vec!["σd / Rd".into(), "šírka pásu potrebná".into()],
-        done: false,
+        results: vec![],
+        done,
+        notes: fc.notes.clone(),
     });
     out
 }
