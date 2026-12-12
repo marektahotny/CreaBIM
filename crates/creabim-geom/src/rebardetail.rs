@@ -423,8 +423,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 continue;
             };
             let (z0, z1) = c.span(model);
-            let (footing, footing_width) =
-                rcbars::footing_under(model, c).unwrap_or((0.0, 0.0));
+            let (footing, footing_width) = rcbars::footing_under(model, c).unwrap_or((0.0, 0.0));
             here.push(Detail {
                 ids: vec![*id],
                 mark: p.mark.clone(),
@@ -1184,13 +1183,7 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
 /// footing lapped with them, the links and their spacings; its levels;
 /// beside it each bar drawn out upright with its length and mark; its
 /// section with the bars and the link, and the link drawn out.
-fn column_drawing(
-    p: &mut Pen2,
-    d: &Detail,
-    c: &ColumnPart,
-    k: f64,
-    num: &dyn Fn(&Bar) -> usize,
-) {
+fn column_drawing(p: &mut Pen2, d: &Detail, c: &ColumnPart, k: f64, num: &dyn Fn(&Bar) -> usize) {
     let title = format!("{} – {} ks", d.title(), d.pieces());
     p.text(DVec2::ZERO, &title, TITLE, Anchor::Start);
     p.text(
@@ -1215,7 +1208,11 @@ fn column_drawing(
     if fd > 1e-6 {
         let fw = (c.footing_width * 1000.0 * k).max(b + 8.0);
         let fx = x0 + b / 2.0 - fw / 2.0;
-        p.rect(DVec2::new(fx, foot - fd), DVec2::new(fx + fw, foot), Pen::Projection);
+        p.rect(
+            DVec2::new(fx, foot - fd),
+            DVec2::new(fx + fw, foot),
+            Pen::Projection,
+        );
     }
     // the levels: top, foot, the footing's underside
     // on the right, clear of the links' spacings on the left
@@ -1300,7 +1297,12 @@ fn column_drawing(
             } else {
                 format!("{:.0}", to - from)
             };
-            p.dim_text(DVec2::new(xd, foot + to * k), DVec2::new(xd, foot + from * k), 0.0, text);
+            p.dim_text(
+                DVec2::new(xd, foot + to * k),
+                DVec2::new(xd, foot + from * k),
+                0.0,
+                text,
+            );
             from = to;
             i = j + 1;
         }
@@ -1339,7 +1341,11 @@ fn column_drawing(
             (DVec2::new(x, y1), DVec2::new(x, y0))
         };
         p.bar(vec![s0, s1, DVec2::new(x + leg * k, corner)]);
-        p.vtext(DVec2::new(x - 2.5, (y0 + y1) / 2.0), &format!("{:.0}", a), TEXT);
+        p.vtext(
+            DVec2::new(x - 2.5, (y0 + y1) / 2.0),
+            &format!("{:.0}", a),
+            TEXT,
+        );
         p.text(
             DVec2::new(x + leg * k / 2.0, corner + if at_top { 1.5 } else { -3.5 }),
             &format!("{:.0}", leg),
@@ -1347,17 +1353,30 @@ fn column_drawing(
             Anchor::Middle,
         );
         let lines = mark_lines(d, bar);
-        p.mark(DVec2::new(x + 4.0 + BUBBLE, (y0 + y1) / 2.0), num(bar), &lines);
+        p.mark(
+            DVec2::new(x + 4.0 + BUBBLE, (y0 + y1) / 2.0),
+            num(bar),
+            &lines,
+        );
         x += 62.0;
     }
     // the section beside, the link drawn out under it
     let xs = x + 4.0;
     p.rect(DVec2::new(xs, top - h), DVec2::new(xs + b, top), Pen::Cut);
     if let Some(l) = links.first() {
-        if let Shape::Stirrup { width, height: hh, .. } = l.shape {
+        if let Shape::Stirrup {
+            width, height: hh, ..
+        } = l.shape
+        {
             let lo = DVec2::new(xs + (b - width * k) / 2.0, top - h + (h - hh * k) / 2.0);
             let hi = lo + DVec2::new(width * k, hh * k);
-            p.bar(vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y), lo]);
+            p.bar(vec![
+                lo,
+                DVec2::new(hi.x, lo.y),
+                hi,
+                DVec2::new(lo.x, hi.y),
+                lo,
+            ]);
         }
         p.text(
             DVec2::new(xs + b + 2.0, top - h / 2.0),
@@ -1372,7 +1391,13 @@ fn column_drawing(
         let (nx, ny) = c.along;
         let (x1, x2) = (xs + i, xs + b - i);
         let (y1, y2) = (top - h + i, top - i);
-        let at = |t: usize, n: usize| if n <= 1 { 0.5 } else { t as f64 / (n - 1) as f64 };
+        let at = |t: usize, n: usize| {
+            if n <= 1 {
+                0.5
+            } else {
+                t as f64 / (n - 1) as f64
+            }
+        };
         for t in 0..nx.max(1) {
             let xx = x1 + (x2 - x1) * at(t, nx);
             p.dot(DVec2::new(xx, y1), r);
@@ -1391,7 +1416,12 @@ fn column_drawing(
         );
     }
     let y = top - h - 6.0;
-    p.dim(DVec2::new(xs, y), DVec2::new(xs + b, y), 0.0, d.width * 1000.0);
+    p.dim(
+        DVec2::new(xs, y),
+        DVec2::new(xs + b, y),
+        0.0,
+        d.width * 1000.0,
+    );
     p.dim(
         DVec2::new(xs + b + 6.0, top - h),
         DVec2::new(xs + b + 6.0, top),

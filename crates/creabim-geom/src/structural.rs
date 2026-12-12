@@ -360,9 +360,8 @@ pub fn sta_lines(model: &Model, level: ElementId, items: &mut Vec<PlanItem>) {
     let ring = |id: ElementId| {
         model.get(id).is_some_and(|e| {
             structural::is_ring_beam(e)
-                || creabim_core::wrap::piece_of(e).is_some_and(|p| {
-                    model.get(p.host).is_some_and(structural::is_ring_beam)
-                })
+                || creabim_core::wrap::piece_of(e)
+                    .is_some_and(|p| model.get(p.host).is_some_and(structural::is_ring_beam))
         })
     };
     if !faces.is_empty() {

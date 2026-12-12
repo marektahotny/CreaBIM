@@ -237,6 +237,25 @@ impl CreaBimApp {
             NetCalc::Gas(_, s) => Some((**s).clone()),
             _ => None,
         };
+        // the rules of STN 73 6760 the drains break, kept till the model
+        // or the sizes change (George 2026-12-11)
+        let norm_checks = match calc {
+            NetCalc::Drain(Some(r), _) => {
+                let key: Vec<(ElementId, u64, u64)> = r
+                    .pipes
+                    .iter()
+                    .map(|p| (p.id, p.proposed_inner_mm.to_bits(), p.slope.to_bits()))
+                    .collect();
+                Some(self.memo.get("drain.norm", model, key, || {
+                    let n = creabim_services::drainnorm::DrainNorm::of(model);
+                    (
+                        creabim_services::drainnorm::checks(model, r, &n),
+                        creabim_services::drainnorm::outdoor_condensate(model),
+                    )
+                }))
+            }
+            _ => None,
+        };
         // the foul drains' junctions to put right, kept till the model
         // changes (never worked out on every frame)
         let drain_checks = match calc {
@@ -317,6 +336,8 @@ impl CreaBimApp {
                                 model,
                                 r,
                                 drain_checks.as_deref().map_or(&[], |v| v.as_slice()),
+                                norm_checks.as_deref().map_or(&[], |v| v.0.as_slice()),
+                                norm_checks.as_deref().map_or(&[], |v| v.1.as_slice()),
                                 &mut select,
                                 &mut place_valves,
                                 &mut place_funnels,
@@ -1552,6 +1573,8 @@ fn drain_body(
     model: &Model,
     r: &sanitary::DrainResult,
     checks: &[creabim_services::fittings::DrainCheck],
+    norm_checks: &[creabim_services::drainnorm::NormCheck],
+    outdoor: &[creabim_services::drainnorm::OutdoorCondensate],
     select: &mut Option<ElementId>,
     place: &mut bool,
     funnels: &mut bool,
@@ -1617,13 +1640,12 @@ fn drain_body(
     }
     let n = r.pipes.iter().filter(|p| p.too_flat).count();
     if n > 0 {
-        warn(
-            ui,
-            format!(
-                "{}: {n}",
-                t("Horizontal pipes flatter than the least fall (1 %, connecting 2 %)")
-            ),
-        );
+        let what = if r.norm {
+            t("Horizontal pipes flatter than STN 73 6760 allows (collectors čl. 6.5.2.2; connecting pipes tab. 6: under the recommended fall only at the least velocity; condensate čl. 9.4)")
+        } else {
+            t("Horizontal pipes flatter than the least fall (1 %, connecting 2 %)")
+        };
+        warn(ui, format!("{what}: {n}"));
     }
     let n = r.pipes.iter().filter(|p| p.uphill).count();
     if n > 0 {
@@ -1682,10 +1704,20 @@ fn drain_body(
                 if p.offset_wider {
                     shown.on_hover_text(t("Under a bend of the stack more than 45° from the upright: one DN wider, from just above its highest bend (STN 73 6760, Peráčková 2018)."));
                 }
-                ui.label(num(p.sum_du, 1));
-                ui.label(num(p.flow_ls, 2));
+                if p.condensate {
+                    // a condensate has no DU: checked by STN 73 6760
+                    // čl. 9.4 (George 2026-12-11: "su tam nejako nuly")
+                    ui.label("–");
+                    ui.label(t("condensate")).on_hover_text(t("A condensate (HL21 drip funnel) has no DU in STN EN 12056-2: its pipe is checked for its least DN and fall by STN 73 6760 čl. 9.4."));
+                } else {
+                    ui.label(num(p.sum_du, 1));
+                    ui.label(num(p.flow_ls, 2));
+                }
                 if p.vent {
                     ui.label(t("main vent"));
+                    ui.label("–");
+                } else if p.drop {
+                    ui.label(t("drop")).on_hover_text(t("An upright piece of a fixture's connecting pipe, its fall H (STN 73 6760 tab. 6): no stack, the connecting pipe's DN."));
                     ui.label("–");
                 } else if p.stack {
                     ui.label(t("stack"));
@@ -1700,10 +1732,19 @@ fn drain_body(
                     } else {
                         ui.label(s);
                     }
-                    ui.label(num(p.fill, 2));
+                    if p.condensate {
+                        ui.label("–");
+                    } else {
+                        ui.label(num(p.fill, 2));
+                    }
                 }
                 let v = num(p.velocity_ms, 2);
-                if p.slow {
+                if p.condensate {
+                    ui.label("–");
+                } else if p.fast {
+                    ui.colored_label(ui.visuals().error_fg_color, v)
+                        .on_hover_text(t("Faster than STN 73 6760 čl. 6.5.1.3 allows a collector."));
+                } else if p.slow {
                     ui.colored_label(ui.visuals().warn_fg_color, v);
                 } else {
                     ui.label(v);
@@ -2033,6 +2074,26 @@ fn drain_body(
             }
         });
     }
+    // the rules of STN 73 6760 (George 2026-12-11: "oprav a dopln
+    // kontroly a zasady z normy")
+    norm_lines(ui, model, r, norm_checks, select);
+    // the heat pumps' outdoor units: their condensate in frost (George
+    // 2026-12-11: "dopln to, aby sa nato myslelo")
+    for u in outdoor {
+        ui.horizontal_wrapped(|ui| {
+            let what = match (u.piped, u.midea) {
+                (true, true) => t("Condensate of the outdoor unit led away by a pipe: heat its pipe with a heating cable outside and down to frost-free depth (Midea installation manual, 6.3: a heating belt where the water cannot drain away in frost)."),
+                (false, true) => t("Condensate of the outdoor unit drips free: a gravel bed and a drainage channel round its foundation (Midea installation manual, 5.1); a heating belt where the water cannot drain away in frost (6.3)."),
+                (true, false) => t("Condensate of the outdoor unit led away by a pipe: keep it from freezing outside as its maker's manual asks (a heating cable)."),
+                (false, false) => t("Condensate of the outdoor unit drips free: a gravel bed and a drainage channel round its foundation, as its maker's manual asks."),
+            };
+            ui.colored_label(ui.visuals().warn_fg_color, what);
+            let name = model.get(u.unit).map_or(String::new(), |e| e.name.clone());
+            if ui.link(t(&name)).clicked() {
+                *select = Some(u.unit);
+            }
+        });
+    }
     // the fixtures no pipe takes the waste of, in one line
     let open: Vec<ElementId> = checks
         .iter()
@@ -2070,6 +2131,134 @@ fn drain_body(
         ui.weak(t("* A stack bent more than 45° from the upright (at most 88.5°): from just above its highest bend down one DN wider than its flow asks, its lying part at 2 % at least; above a bend with more than 30 m of stack its bypass also at 2 % (STN 73 6760, after Peráčková, TZB-info 2018)."));
     }
     ui.weak("STN EN 12056-2 · STN 73 6760");
+}
+
+/// The lines of what the drains break of STN 73 6760, each with its pipe.
+fn norm_lines(
+    ui: &mut egui::Ui,
+    model: &Model,
+    r: &sanitary::DrainResult,
+    checks: &[creabim_services::drainnorm::NormCheck],
+    select: &mut Option<ElementId>,
+) {
+    use creabim_services::drainnorm::{BranchLimit, NormCheck};
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    if !r.norm {
+        ui.weak(t("The checks of STN 73 6760 (connecting pipes, collectors, vents, cleanouts) need its tables: Manage › Norm tables."));
+        return;
+    }
+    if checks.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.strong(t("STN 73 6760"));
+    for c in checks {
+        ui.horizontal_wrapped(|ui| {
+            let what = match c {
+                NormCheck::Branch {
+                    what,
+                    value,
+                    limit,
+                    over,
+                    ..
+                } => {
+                    let (name, v, l) = match what {
+                        BranchLimit::Length => (
+                            t("Connecting pipe longer than"),
+                            format!("{} m", num(*value, 2)),
+                            format!("{} m", num(*limit, 1)),
+                        ),
+                        BranchLimit::Bends => (
+                            t("Connecting pipe with more bends over 67° than"),
+                            num(*value, 0),
+                            num(*limit, 0),
+                        ),
+                        BranchLimit::Drop => (
+                            t("Connecting pipe falling more (H) than"),
+                            format!("{} m", num(*value, 2)),
+                            format!("{} m", num(*limit, 1)),
+                        ),
+                    };
+                    let kind = if *over {
+                        t("allowed")
+                    } else {
+                        t("recommended")
+                    };
+                    format!("{name} {kind} {l}: {v} (tab. 6)")
+                }
+                NormCheck::BranchCleanout { fixtures, .. } => format!(
+                    "{} ({fixtures}) {}",
+                    t("A connecting pipe from several fixtures"),
+                    t("joins the collector straight: it needs a cleanout (čl. 6.2.2.3), not in a kitchen")
+                ),
+                NormCheck::Wcs { wcs, allowed, dn, .. } => format!(
+                    "{} DN {}: {wcs} WC, {} {} (tab. 8)",
+                    t("Stack"),
+                    num(*dn, 0),
+                    t("allowed with a main vent"),
+                    num(*allowed, 0)
+                ),
+                NormCheck::FarStackUnvented { distance, .. } => format!(
+                    "{} ({} m): {}",
+                    t("The stack farthest from where the collector leaves the building"),
+                    num(*distance, 1),
+                    t("it must be vented over the roof, or a vent pipe at the collector's farthest point (čl. 6.4.2.1)")
+                ),
+                NormCheck::VentNearOpening {
+                    distance, over_top, ..
+                } => format!(
+                    "{} {} m {} {} m (čl. 6.4.3.4)",
+                    t("A vent's mouth"),
+                    num(*distance, 2),
+                    t("from a window or door, over its top"),
+                    num(*over_top, 2)
+                ),
+                NormCheck::CleanoutSpacing { length, limit, .. } => format!(
+                    "{} {} m, {} {} m (tab. 14)",
+                    t("Collector without a cleanout over"),
+                    num(*length, 1),
+                    t("at most"),
+                    num(*limit, 0)
+                ),
+                NormCheck::Condensate {
+                    dn,
+                    slope,
+                    min_dn,
+                    min_slope,
+                    ..
+                } => format!(
+                    "{}: DN {} / {} %, {} DN {} / {} % (čl. 9.4)",
+                    t("Condensate pipe"),
+                    num(*dn, 0),
+                    num(slope * 100.0, 1),
+                    t("at least"),
+                    num(*min_dn, 0),
+                    num(min_slope * 100.0, 1)
+                ),
+                NormCheck::CollectorBend { angle, limit, .. } => format!(
+                    "{} {}° (čl. 6.5.2.3: {} {}°)",
+                    t("A collector's elbow turns"),
+                    num(*angle, 0),
+                    t("at most"),
+                    num(*limit, 0)
+                ),
+            };
+            let color = if c.error() {
+                ui.visuals().error_fg_color
+            } else {
+                ui.visuals().warn_fg_color
+            };
+            ui.colored_label(color, what);
+            let id = c.pipe();
+            let name = model.get(id).map_or(String::new(), |e| e.name.clone());
+            let name = if name.is_empty() { t("Pipe") } else { name };
+            if ui.link(name).clicked() {
+                *select = Some(id);
+            }
+        });
+    }
+    ui.weak(t("Connecting pipes as unvented (tab. 6), from the farthest fixture to the stack or collector; its notes a)–f) are not applied. The outlet into a cesspit or a manhole counts as a cleanout; a stack's cleanout opens the collector under it."));
 }
 
 fn circ_body(

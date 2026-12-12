@@ -335,6 +335,54 @@ pub struct PipeResult {
     /// gives one DN for "odpadní potrubí a hlavní větrací potrubí", after
     /// Ondroušek, VVI 4/2002).
     pub vent: bool,
+    /// An upright piece of a fixture's connecting pipe, its fall H (STN
+    /// 73 6760 tab. 6), no stack ([`crate::drainnorm::drops`]).
+    pub drop: bool,
+    /// A collector (zvodové potrubie): from the stacks' feet on, or in
+    /// the ground; sized by STN 73 6760 tab. 13 where its table is there.
+    pub collector: bool,
+    /// Faster than the norm allows a collector (čl. 6.5.1.3).
+    pub fast: bool,
+    /// The WCs it takes.
+    pub wcs: usize,
+    /// The proposed size's inner diameter, mm.
+    pub proposed_inner_mm: f64,
+    /// It carries only a condensate (from an HL21 drip funnel): no DU,
+    /// checked by STN 73 6760 čl. 9.4 (George 2026-12-11: its rows read
+    /// all zeros).
+    pub condensate: bool,
+}
+
+/// A fixture's connecting pipe (pripájacie potrubie) from its trap to the
+/// stack or the collector it joins: what STN 73 6760 tab. 6 limits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BranchRun {
+    /// The farthest fixture on it.
+    pub fixture: Option<ElementId>,
+    /// Its pipes, the last the one joining the stack or collector.
+    pub pipes: Vec<ElementId>,
+    pub last: ElementId,
+    /// Its developed length, its fall down upright pieces (H) and its
+    /// bends of more than 67°, m and count.
+    pub length: f64,
+    pub drop: f64,
+    pub bends: usize,
+    /// The fixtures it takes, the traps among them (a dishwasher by the
+    /// sink drains by its hose into the sink's), and it joins a
+    /// collector, not a stack.
+    pub fixtures: usize,
+    pub traps: usize,
+    pub into_collector: bool,
+}
+
+/// A piece of a collector, for the spacing of its cleanouts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollectorPiece {
+    pub pipe: ElementId,
+    pub down: [f64; 3],
+    pub up: [f64; 3],
+    pub length: f64,
+    pub dn: f64,
 }
 
 /// The installation noise of a Wavin stack at a flow, dB(A): with the
@@ -369,12 +417,50 @@ pub struct DrainResult {
     pub open_ends: usize,
     /// What the traps resist, Pa.
     pub trap_pa: f64,
+    /// The connecting pipes (STN 73 6760 tab. 6).
+    pub branches: Vec<BranchRun>,
+    /// Each stack (by [`PipeResult::stack_of`]) and how far its foot is
+    /// from the outlet along the pipes, m (čl. 6.4.2.1).
+    pub stack_distance: Vec<(usize, f64)>,
+    /// The collectors' pieces: pipe, downstream and upstream end (m in
+    /// the model), length, DN (tab. 14).
+    pub collector_pieces: Vec<CollectorPiece>,
+    /// The stacks standing on the collectors: their pipes and their
+    /// foot (a cleanout on the stack opens the collector, čl. 6.3.1.2.2).
+    pub collector_feet: Vec<(Vec<ElementId>, [f64; 3])>,
+    /// Where the drain leaves into its outlet (a cesspit, a manhole, the
+    /// sewer): the network's root, m.
+    pub outlet_at: Option<[f64; 3]>,
+    /// Where a collector turns in an elbow: the pipe after it and the
+    /// angle, degrees (čl. 6.5.2.3).
+    pub collector_bends: Vec<(ElementId, f64)>,
+    /// The norm's tables were there: collectors and connecting pipes as
+    /// STN 73 6760 has them.
+    pub norm: bool,
 }
 
 /// Foul drainage `code` of the model, calculated.
 pub fn run(model: &Model, code: &str, fx: &Settings, s: &DrainSettings) -> Option<DrainResult> {
     let m = model::build(model, code, fx)?;
-    Some(calc(&m, s))
+    let ctx = Context {
+        drops: crate::drainnorm::drops(model),
+        ground: crate::drainnorm::in_ground(model),
+        condensate: crate::drainnorm::condensate_pipes(model),
+        norm: crate::drainnorm::DrainNorm::of(model),
+    };
+    Some(calc(&m, s, &ctx))
+}
+
+/// What the calculation takes from the model besides its network.
+#[derive(Default)]
+struct Context {
+    /// The fixtures' drops ([`crate::drainnorm::drops`]).
+    drops: Vec<ElementId>,
+    /// The pipes in the ground ([`crate::drainnorm::in_ground`]).
+    ground: Vec<ElementId>,
+    /// The pipes condensate drains into ([`crate::drainnorm::condensate_pipes`]).
+    condensate: Vec<ElementId>,
+    norm: crate::drainnorm::DrainNorm,
 }
 
 fn slope_of(p1: [f64; 3], p2: [f64; 3]) -> f64 {
@@ -386,7 +472,7 @@ fn slope_of(p1: [f64; 3], p2: [f64; 3]) -> f64 {
     }
 }
 
-fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
+fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
     let swept = s.fitting().swept();
     let net = &m.net;
     let n = net.nodes.len();
@@ -403,6 +489,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
     let mut max_dn = vec![0.0f64; n];
     let mut wc = vec![false; n];
     let mut count = vec![0usize; n];
+    let mut wcs = vec![0usize; n];
     for i in net.post_order() {
         let node = &net.nodes[i];
         if let Some(f) = &node.fixture {
@@ -410,6 +497,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             max_du[i] = f.du;
             max_dn[i] = f.drain_dn.max(f.connector_nominal_mm);
             wc[i] = f.is_wc;
+            wcs[i] = usize::from(f.is_wc);
             count[i] = 1;
             if !f.matched {
                 out.unmatched.push(node.name.clone());
@@ -421,8 +509,54 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             max_dn[i] = max_dn[i].max(max_dn[c]);
             wc[i] |= wc[c];
             count[i] += count[c];
+            wcs[i] += wcs[c];
         }
     }
+    // the stacks, the fixtures' drops (STN 73 6760: part of the
+    // connecting pipe, its fall H) and the collectors: from the stacks'
+    // feet on, or in the ground
+    let norm = &ctx.norm;
+    let elem = |i: usize| m.pipes.get(i).copied().flatten();
+    let dropv: Vec<bool> = (0..n)
+        .map(|i| net.nodes[i].is_vertical() && elem(i).is_some_and(|id| ctx.drops.contains(&id)))
+        .collect();
+    let stackv: Vec<bool> = (0..n)
+        .map(|i| net.nodes[i].is_vertical() && !dropv[i])
+        .collect();
+    let mut stack_up = vec![false; n];
+    for i in net.post_order() {
+        for &c in &net.nodes[i].children {
+            stack_up[i] |= stack_up[c] || stackv[c];
+        }
+    }
+    let mut stack_down = vec![false; n];
+    for i in net.pre_order() {
+        if let Some(p) = net.nodes[i].parent {
+            stack_down[i] = stack_down[p] || stackv[p];
+        }
+    }
+    let ground = |i: usize| elem(i).is_some_and(|id| ctx.ground.contains(&id));
+    let collector: Vec<bool> = (0..n)
+        .map(|i| {
+            let node = &net.nodes[i];
+            node.kind == NodeKind::Pipe
+                && !node.is_vertical()
+                && !stack_down[i]
+                && (stack_up[i] || ground(i))
+        })
+        .collect();
+    // a connecting pipe: neither a collector nor carrying a stack
+    let branch = |i: usize| !collector[i] && !stack_up[i] && !net.nodes[i].is_vertical();
+    let v_min = norm.collector_v.map_or(s.min_velocity, |v| v.0);
+    // the pipes carrying only a condensate
+    let mut cond = vec![false; n];
+    for i in net.post_order() {
+        cond[i] = elem(i).is_some_and(|id| ctx.condensate.contains(&id));
+        for &c in &net.nodes[i].children {
+            cond[i] |= cond[c];
+        }
+    }
+    let condensate: Vec<bool> = (0..n).map(|i| cond[i] && count[i] == 0).collect();
     let q: Vec<f64> = (0..n)
         .map(|i| {
             let qww = if du[i] > 0.0 { s.k * du[i].sqrt() } else { 0.0 };
@@ -453,6 +587,16 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
         let fits_rule = |z: &PipeSize| dn_of_inner(z.inner_mm) + 1e-6 >= rule;
         if node.is_vertical() {
             slope[i] = 1.0;
+            if dropv[i] {
+                // a fixture's drop: its connecting pipe's DN
+                need[i] = rule;
+                pick[i] = sizes
+                    .iter()
+                    .copied()
+                    .find(fits_rule)
+                    .or(sizes.last().copied());
+                continue;
+            }
             let cap_dn = if count[i] <= 1 {
                 0.0
             } else {
@@ -464,7 +608,13 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
                         200.0
                     })
             };
-            need[i] = rule.max(cap_dn);
+            // tab. 7: a stack taking fixtures no narrower than the norm's
+            let least = if count[i] > 0 {
+                norm.stack_min_dn.unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            need[i] = rule.max(cap_dn).max(least);
             pick[i] = sizes
                 .iter()
                 .copied()
@@ -472,15 +622,21 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
                 .or(sizes.last().copied());
             continue;
         }
-        let connecting = count[i] <= 1;
+        let col = collector[i];
+        let connecting = !col && count[i] <= 1;
         // the network's pipes run from the outlet up: `p1` the end the
         // water leaves by
         uphill[i] = node.p2[2] + 0.001 < node.p1[2];
         let mut sl = slope_of(node.p1, node.p2);
-        let least = if connecting {
-            s.min_slope_branch
-        } else {
-            s.min_slope
+        // STN 73 6760: a collector's least fall (čl. 6.5.2.2), a
+        // connecting pipe's (tab. 6, the least; under the recommended
+        // one checked by its velocity below)
+        let least = match (col, norm.branch_slope) {
+            _ if condensate[i] => norm.condensate_min_slope.unwrap_or(s.min_slope_branch),
+            (true, _) => norm.collector_min_slope.unwrap_or(s.min_slope),
+            (false, Some((_, min))) if branch(i) => min,
+            _ if connecting => s.min_slope_branch,
+            _ => s.min_slope,
         };
         if sl < 1e-4 {
             no_slope[i] = true;
@@ -490,11 +646,41 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
         }
         slope[i] = sl;
         need[i] = rule;
+        if col {
+            // čl. 6.5.1.3: a collector DN 70 at least, in the ground
+            // DN 100, carrying its flow filled 70 % (tab. 13)
+            let floor = if ground(i) {
+                norm.collector_min_dn_ground.or(norm.collector_min_dn)
+            } else {
+                norm.collector_min_dn
+            };
+            need[i] = rule.max(floor.unwrap_or(0.0));
+            if let Some(flattest) = norm.capacity.first().map(|c| c.0) {
+                let at = sl.max(flattest);
+                pick[i] = sizes
+                    .iter()
+                    .copied()
+                    .find(|z| {
+                        let dn = dn_of_inner(z.inner_mm);
+                        dn + 1e-6 >= need[i]
+                            && norm
+                                .collector_capacity(dn, at)
+                                .is_some_and(|c| c.0 + 1e-9 >= q[i])
+                    })
+                    .or_else(|| {
+                        over[i] = !sizes.is_empty();
+                        sizes.last().copied()
+                    });
+                continue;
+            }
+        }
+        let floor = need[i];
         pick[i] = sizes
             .iter()
             .copied()
             .find(|z| {
                 fits_rule(z)
+                    && dn_of_inner(z.inner_mm) + 1e-6 >= floor
                     && (connecting || partial_flow(z.inner_mm, s.fill, sl, s.kb_mm).0 >= q[i])
             })
             .or_else(|| {
@@ -702,7 +888,12 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             let v = crate::hydraulics::velocity(q[i], di / 1000.0);
             res[i] = Some((cap, 0.0, v));
         } else {
-            let cap = partial_flow(di, s.fill, slope[i], s.kb_mm).0;
+            let table = norm
+                .capacity
+                .first()
+                .filter(|_| collector[i])
+                .and_then(|c| norm.collector_capacity(dn_of_inner(di), slope[i].max(c.0)));
+            let cap = table.map_or_else(|| partial_flow(di, s.fill, slope[i], s.kb_mm).0, |t| t.0);
             let f = fill_for(q[i], di, slope[i], s.kb_mm);
             let v = if q[i] > 0.0 {
                 partial_flow(di, f.min(0.94), slope[i], s.kb_mm).1
@@ -710,6 +901,22 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
                 0.0
             };
             res[i] = Some((cap, f, v));
+        }
+    }
+    // tab. 6 f): a connecting pipe under the recommended fall only where
+    // its velocity is 0,7 m/s at least, the least fall only for a WC's
+    // DN 90
+    if let Some((rec, _)) = norm.branch_slope {
+        for i in 0..n {
+            if net.nodes[i].kind != NodeKind::Pipe || !branch(i) || slope[i] + 1e-6 >= rec {
+                continue;
+            }
+            let dn = pick[i].map_or(0.0, |z| dn_of_inner(z.inner_mm));
+            let wc90 = wc[i] && (dn - 90.0).abs() < 1e-6;
+            let v = res[i].map_or(0.0, |r| r.2);
+            if !wc90 && q[i] > 0.0 && v + 1e-9 < v_min {
+                too_flat[i] = true;
+            }
         }
     }
     // stacks: each vertical run with the vertical runs it hangs on or
@@ -724,7 +931,7 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
         r
     }
     for i in 0..n {
-        if !net.nodes[i].is_vertical() {
+        if !stackv[i] {
             continue;
         }
         // through fittings to the next pipe up the tree
@@ -735,17 +942,14 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             }
             up = net.nodes[u].parent;
         }
-        if let Some(u) = up.filter(|&u| net.nodes[u].is_vertical()) {
+        if let Some(u) = up.filter(|&u| stackv[u]) {
             let (a, b) = (root(&mut chain, i), root(&mut chain, u));
             chain[a] = b;
         }
     }
     let mut height = vec![0.0; n];
     let mut branch_d = vec![0.0f64; n];
-    for i in 0..n {
-        if !net.nodes[i].is_vertical() {
-            continue;
-        }
+    for (i, _) in stackv.iter().enumerate().filter(|(_, &v)| v) {
         let r = root(&mut chain, i);
         height[r] += (net.nodes[i].p2[2] - net.nodes[i].p1[2]).abs();
         let mut below: Vec<usize> = net.nodes[i].children.clone();
@@ -794,7 +998,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             (label(z.nominal_mm), z.nominal_mm)
         });
         let (cap, fill, v) = res[big].unwrap_or_default();
-        let stack = node.is_vertical();
+        let stack = stackv[big];
+        let col = parts.iter().any(|&p| collector[p]);
+        let v_max = norm.collector_v.map(|v| v.1);
         out.pipes.push(PipeResult {
             id,
             flow_ls: q[big],
@@ -812,7 +1018,10 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             fill,
             velocity_ms: v,
             capacity_ls: cap,
-            slow: !stack && count[big] > 1 && q[big] > 0.0 && v < s.min_velocity,
+            slow: !node.is_vertical()
+                && count[big] > 1
+                && q[big] > 0.0
+                && v < if col { v_min } else { s.min_velocity },
             over: parts.iter().any(|&p| over[p]),
             fitting_warn: (stack && count[big] > 1)
                 .then(|| fitting_warning(s.fitting(), q[big], max_dn[big]))
@@ -827,11 +1036,174 @@ fn calc(m: &ModelNetwork, s: &DrainSettings) -> DrainResult {
             stack_of: stack.then(|| root(&mut chain, big)),
             offset_wider: parts.iter().any(|&p| bent[p]),
             vent: parts.iter().all(|&p| vent[p]),
+            drop: dropv[big],
+            collector: col,
+            fast: col && v_max.is_some_and(|m| v > m + 1e-9),
+            wcs: wcs[big],
+            proposed_inner_mm: pick[big].map_or(node.inner_diameter_m * 1000.0, |z| z.inner_mm),
+            condensate: parts.iter().all(|&p| condensate[p]),
         });
+    }
+    out.norm = norm.known();
+    // the connecting pipes, each from its farthest fixture to the stack
+    // or collector it joins (tab. 6): its length, its fall down upright
+    // pieces, its bends over 67° (the fixture's own elbow not counted)
+    let flow_dir = |i: usize| {
+        let (a, b) = (net.nodes[i].p1, net.nodes[i].p2);
+        glam::DVec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).normalize_or_zero()
+    };
+    let turn = |a: glam::DVec3, b: glam::DVec3| a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+    let mut trap_at: Vec<(ElementId, [f64; 3])> = vec![];
+    for f in 0..n {
+        if net.nodes[f].fixture.is_none() {
+            continue;
+        }
+        let mut run: Vec<usize> = vec![];
+        let (mut length, mut fall, mut bends) = (0.0, 0.0, 0usize);
+        let mut prev: Option<glam::DVec3> = None;
+        let mut into = false;
+        let mut x = down(f);
+        while let Some(i) = x {
+            if stackv[i] || collector[i] || stack_up[i] {
+                into = collector[i];
+                break;
+            }
+            run.push(i);
+            let node = &net.nodes[i];
+            length += node.length_m;
+            if node.is_vertical() {
+                fall += (node.p2[2] - node.p1[2]).abs();
+            }
+            let d = flow_dir(i);
+            if prev.is_some_and(|p| turn(p, d) > 67.0) {
+                bends += 1;
+            }
+            prev = Some(d);
+            x = down(i);
+        }
+        let Some(&last) = run.last() else {
+            continue;
+        };
+        let Some(last_id) = elem(last) else {
+            continue;
+        };
+        let mut pipes: Vec<ElementId> = run.iter().filter_map(|&i| elem(i)).collect();
+        pipes.dedup();
+        let fixture = m.fixtures.get(f).copied().flatten();
+        let here = net.nodes[f].p1;
+        let new_trap = !trap_at.iter().any(|(l, q): &(ElementId, [f64; 3])| {
+            *l == last_id
+                && (q[0] - here[0]).hypot(q[1] - here[1]) < 0.03
+                && (q[2] - here[2]).abs() < 0.5
+        });
+        if new_trap {
+            trap_at.push((last_id, here));
+        }
+        match out.branches.iter_mut().find(|b| b.last == last_id) {
+            Some(b) => {
+                b.traps += usize::from(new_trap);
+                if length > b.length {
+                    b.length = length;
+                    b.fixture = fixture;
+                }
+                b.drop = b.drop.max(fall);
+                b.bends = b.bends.max(bends);
+                for p in pipes {
+                    if !b.pipes.contains(&p) {
+                        b.pipes.push(p);
+                    }
+                }
+            }
+            None => out.branches.push(BranchRun {
+                fixture,
+                pipes,
+                last: last_id,
+                length,
+                drop: fall,
+                bends,
+                fixtures: count[last],
+                traps: 1,
+                into_collector: into,
+            }),
+        }
+    }
+    // how far each stack's foot is from the outlet along the pipes
+    let mut dist = vec![0.0; n];
+    for i in net.pre_order() {
+        let up = net.nodes[i].parent.map_or(0.0, |p| dist[p]);
+        dist[i] = up
+            + if net.nodes[i].kind == NodeKind::Pipe {
+                net.nodes[i].length_m
+            } else {
+                0.0
+            };
+    }
+    for i in 0..n {
+        if !stackv[i] || count[i] == 0 {
+            continue;
+        }
+        let r = root(&mut chain, i);
+        let foot = dist[i] - net.nodes[i].length_m;
+        match out.stack_distance.iter_mut().find(|x| x.0 == r) {
+            Some(x) => x.1 = x.1.min(foot),
+            None => out.stack_distance.push((r, foot)),
+        }
+    }
+    // the collectors from the outlet up to each of their ends, with the
+    // stacks standing on them (tab. 14), and their elbows (čl. 6.5.2.3)
+    let pipes_up = |i: usize| -> Vec<usize> {
+        let mut out = vec![];
+        let mut todo: Vec<usize> = net.nodes[i].children.clone();
+        while let Some(c) = todo.pop() {
+            if net.nodes[c].kind == NodeKind::Pipe {
+                out.push(c);
+            } else {
+                todo.extend(net.nodes[c].children.iter().copied());
+            }
+        }
+        out
+    };
+    for i in (0..n).filter(|&i| collector[i]) {
+        let Some(id) = elem(i) else {
+            continue;
+        };
+        let node = &net.nodes[i];
+        out.collector_pieces.push(CollectorPiece {
+            pipe: id,
+            down: node.p1,
+            up: node.p2,
+            length: node.length_m,
+            // as drawn: its cleanouts are where it lies
+            dn: dn_of_inner(node.inner_diameter_m * 1000.0),
+        });
+        for c in pipes_up(i) {
+            if !stackv[c] {
+                continue;
+            }
+            let r = root(&mut chain, c);
+            let ids: Vec<ElementId> = (0..n)
+                .filter(|&j| stackv[j] && root(&mut chain, j) == r)
+                .filter_map(elem)
+                .collect();
+            out.collector_feet.push((ids, net.nodes[c].p1));
+        }
+    }
+    out.outlet_at = net.nodes.first().map(|r| r.p1);
+    for i in (0..n).filter(|&i| collector[i]) {
+        let ups = pipes_up(i);
+        if ups.len() != 1 || !collector[ups[0]] {
+            continue;
+        }
+        let a = turn(flow_dir(ups[0]), flow_dir(i));
+        if a > 1.0 {
+            if let Some(id) = elem(ups[0]) {
+                out.collector_bends.push((id, a));
+            }
+        }
     }
     // the stacks: upright runs one on the other, each counted once
     let mut roots: Vec<usize> = (0..n)
-        .filter(|&i| net.nodes[i].kind == NodeKind::Pipe && net.nodes[i].is_vertical())
+        .filter(|&i| net.nodes[i].kind == NodeKind::Pipe && stackv[i])
         .map(|i| root(&mut chain, i))
         .collect();
     roots.sort_unstable();
@@ -1014,6 +1386,86 @@ mod tests {
         assert!(sp.air > 0.0 && sp.air < 5.0, "{}", sp.air);
         assert_eq!(sp.against_traps(), dp);
         assert!(st.fitting_warn.is_some(), "a WC on a square 88,5°");
+    }
+
+    #[test]
+    fn a_fixtures_drop_through_the_floor_is_no_stack() {
+        // George 2026-12-11: two washbasins' D50 dropping 1 m through the
+        // floor into the collector got a stack's DN 75 and a stack mark
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut ids = vec![];
+        for (key, x) in [("starter/washbasin", 1.0), ("starter/washbasin", 2.0)] {
+            let o = creabim_core::catalogue::starter(key).unwrap();
+            let (tx, id) =
+                creabim_core::objects::place(doc.model(), &o, level, DVec2::new(x, 3.0), 0.0);
+            doc.commit(tx).unwrap();
+            ids.push(id);
+        }
+        let conn = |id| {
+            let e = doc.model().get(id).unwrap();
+            creabim_core::fixture::connectors(doc.model(), e)
+                .into_iter()
+                .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+                .unwrap()
+                .at
+        };
+        let (b1, b2) = (conn(ids[0]), conn(ids[1]));
+        let ty = crate::pipe_types::by_id("PPHT").unwrap();
+        let z = ty.sizes[0].clone();
+        let pipe = |a: DVec3, b: DVec3| {
+            Element::new(
+                "pipe",
+                ElementKind::Pipe(Pipe {
+                    level,
+                    system: "K".into(),
+                    start: a,
+                    end: b,
+                    pipe_type: ty.id.clone(),
+                    nominal_mm: z.nominal_mm,
+                    outer_mm: z.outer_mm,
+                    inner_mm: z.inner_mm,
+                    height_mm: None,
+                    insulation_mm: 0.0,
+                    insulation_set: false,
+                    mark: None,
+                    marks: Vec::new(),
+                    turn45: None,
+                }),
+            )
+        };
+        let y = 3.6;
+        let at = |x: f64| DVec3::new(x, y, 0.3 - 0.03 * (x - 1.0));
+        let j = at(3.0);
+        let foot = j - DVec3::Z * 1.0;
+        let drop = pipe(j, foot);
+        let drop_id = drop.id;
+        let tx = Transaction::new("waste")
+            .insert(pipe(b1, DVec3::new(b1.x, y, b1.z)))
+            .insert(pipe(DVec3::new(b1.x, y, b1.z), at(b1.x)))
+            .insert(pipe(at(b1.x), at(b2.x)))
+            .insert(pipe(b2, DVec3::new(b2.x, y, b2.z)))
+            .insert(pipe(DVec3::new(b2.x, y, b2.z), at(b2.x)))
+            .insert(pipe(at(b2.x), j))
+            .insert(drop)
+            .insert(pipe(foot, foot + DVec3::new(3.0, 0.0, -0.06)));
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        assert!(crate::drainnorm::drops(m).contains(&drop_id));
+        let r = run(m, "K", &Settings::default(), &DrainSettings::default()).expect("waste");
+        assert_eq!(r.fixtures, 2, "{r:#?}");
+        let d = r.pipes.iter().find(|p| p.id == drop_id).unwrap();
+        assert!(d.drop && !d.stack && d.negative_pa.is_none(), "{d:?}");
+        // the connecting pipe's DN, not a stack's by its capacity
+        assert!(d.proposed_mm < 70.0, "{d:?}");
+        assert_eq!(r.stacks, 0);
+        // the connecting pipe from both basins, its fall H the drop and
+        // the basins' own
+        let b = r.branches.iter().find(|b| b.last == drop_id).unwrap();
+        assert!(
+            b.drop >= 1.0 - 1e-6 && b.traps == 2 && b.into_collector,
+            "{b:?}"
+        );
     }
 
     #[test]
