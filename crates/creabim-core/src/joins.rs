@@ -1592,9 +1592,6 @@ fn keep_falls(
             }
         }
     }
-    if moved.is_empty() {
-        return;
-    }
     let mut touched: HashSet<usize> = HashSet::new();
     // raise or drop the end of pipe `k` at `at` by `dz`
     fn shift(now: &mut [(ElementId, Pipe, Pipe)], k: usize, start: bool, dz: f64) {
@@ -1649,6 +1646,52 @@ fn keep_falls(
     let levels: HashMap<ElementId, f64> =
         before.levels().map(|(e, l)| (e.id, l.elevation)).collect();
     let lift_id = |level: ElementId| DVec3::Z * levels.get(&level).copied().unwrap_or(0.0);
+    // a route moved up or down whole (George 2026-12-12: "posunúť
+    // výškovo ... aby zostalo všetko napojené"): the lying pipes draining
+    // into it keep their fall, rising or dropping whole on up to the
+    // stacks, whose upright pipes take it up; the pipe it drains into
+    // stretches, as before
+    let selected: HashSet<ElementId> = changed.iter().map(|c| c.id).collect();
+    let mut lifted: Vec<(DVec3, f64)> = vec![];
+    for (id, old, cur) in &now {
+        if !selected.contains(id) {
+            continue;
+        }
+        let (a, b) = (world(old), world(cur));
+        let (da, db) = (b[0] - a[0], b[1] - a[1]);
+        if da.truncate().length() > 1e-6 || da.distance(db) > 1e-6 || da.z.abs() < 1e-9 {
+            continue;
+        }
+        for q in b {
+            if !lifted.iter().any(|l| l.0.distance(q) < NEAR) {
+                lifted.push((q, da.z));
+            }
+        }
+    }
+    for (here, dz) in lifted {
+        let was = here - DVec3::Z * dz;
+        let mut seen: HashSet<usize> = (0..now.len())
+            .filter(|&k| selected.contains(&now[k].0))
+            .collect();
+        for k in 0..now.len() {
+            if seen.contains(&k) || upright(&now[k].1) || fall(&now[k].1).is_none() {
+                continue;
+            }
+            let w = world(&now[k].2);
+            let Some(i) = w.iter().position(|q| q.distance(here) < NEAR) else {
+                continue;
+            };
+            let far = w[1 - i];
+            // the water comes from it: its other end higher
+            if far.z < was.z - 1e-9 {
+                continue;
+            }
+            seen.insert(k);
+            touched.insert(k);
+            shift(&mut now, k, i == 1, dz);
+            upstream(&mut now, &lift_id, far, dz, &mut seen, &mut touched);
+        }
+    }
     for (was, here) in moved {
         // the pipes at the point now: (index, which end, its far end now)
         let at: Vec<(usize, bool, DVec3)> = (0..now.len())
@@ -2271,6 +2314,25 @@ mod tests {
         let pa = get(&after, &changed, a.id).unwrap();
         assert!((slope(&pa) - 0.02).abs() < 1e-9, "{pa:?}");
         assert!((pa.end.z - 0.69).abs() < 1e-9, "{pa:?}");
+        // the 4 m run moved up and down whole (George 2026-12-12): the
+        // pipe into it goes along whole, keeping 2 %, the stack's foot
+        // takes it up; the pipe out of it stretches
+        for dz in [0.1, -0.1] {
+            let mut moved = b.clone();
+            if let ElementKind::Pipe(p) = &mut moved.kind {
+                p.start.z += dz;
+                p.end.z += dz;
+            }
+            let mut changed = [moved];
+            let after = follow(&m, &mut changed);
+            let pa = get(&after, &changed, a.id).unwrap();
+            assert!((slope(&pa) - 0.02).abs() < 1e-9, "{dz} {pa:?}");
+            assert!((pa.end.z - (0.69 + dz)).abs() < 1e-9, "{dz} {pa:?}");
+            let ps = get(&after, &changed, stack.id).unwrap();
+            assert!((ps.end.z - (0.7 + dz)).abs() < 1e-9 && (ps.start.z - 1.5).abs() < 1e-9);
+            let pt = get(&after, &changed, tail.id).unwrap();
+            assert!((pt.start.z - (0.65 + dz)).abs() < 1e-9 && (pt.end.z - 0.55).abs() < 1e-9);
+        }
         // water pipes keep their heights
         let mut w = m.clone();
         let mut t = Transaction::new("w");
