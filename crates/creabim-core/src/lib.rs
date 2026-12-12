@@ -11,6 +11,7 @@ pub mod catalogue;
 pub mod ceilinggrid;
 pub mod checks;
 pub mod chimney;
+pub mod chimneycheck;
 pub mod constraint;
 pub mod cropbox;
 pub mod csg;
