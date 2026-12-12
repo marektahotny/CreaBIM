@@ -67,6 +67,9 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        the steel frame as a space frame: forces,
                                        deflections, the feet's forces for the anchors
   creabim fire-check <model> [tables.tsv]   the fire safety check's rows (Kontrola PBS)
+  creabim masonry-fire <model> <out.pdf> [norm tables .tsv…]
+                                       the masonry walls' fire resistance by
+                                       STN EN 1996-1-2 annex B as a protocol
                                        a report for Word (A list of documents,
                                        B summary, ZTI and VYK technical reports,
                                        E fire safety); with all, <out> is a
@@ -634,6 +637,41 @@ fn main() -> ExitCode {
                     f.article
                 );
             }
+        }),
+        ["masonry-fire", input, out, rest @ ..] => load(input).and_then(|m| {
+            slovak_words();
+            let mut app = vec![];
+            for p in rest {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            creabim_core::fireparams::set_app_tables(app);
+            let name = m
+                .project_info()
+                .map(|(_, p)| p.name.clone())
+                .unwrap_or_default();
+            for it in creabim_geom::masonryfirereport::items(&m) {
+                let r = &it.result;
+                println!(
+                    "{} | {} | {} | {} | {}",
+                    it.name,
+                    if r.bearing { "nosná" } else { "nenosná" },
+                    r.rating().unwrap_or_else(|| "–".into()),
+                    r.rows.iter().map(|x| format!("{} {}: {}", x.tab, x.row, x.how)).collect::<Vec<_>>().join("; "),
+                    r.problems.join("; ")
+                );
+            }
+            // a font with the Slovak letters, as the app's drawing font
+            if let Some(f) = std::env::var("CREABIM_FONT")
+                .ok()
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(creabim_geom::font::DrawingFont::parse)
+            {
+                creabim_geom::font::set_setup(Some(std::sync::Arc::new(f)), 1.0);
+            }
+            std::fs::write(out, creabim_geom::masonryfirereport::pdf(&m, &name))
+                .map_err(|e| e.to_string())
         }),
         ["apply-style", input, pack, rest @ ..] => apply_style(input, pack, rest),
         ["style-packs"] => {

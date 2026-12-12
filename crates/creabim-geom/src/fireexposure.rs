@@ -353,10 +353,11 @@ pub fn failing_walls(model: &Model) -> Vec<FailingWall<'_>> {
             let stated = firegrade::wall_rating(model, wall)
                 .map(|r| {
                     format!(
-                        "{} {}{}",
+                        "{} {}{}{}",
                         r.class,
                         r.minutes.round(),
-                        r.kind.map_or(String::new(), |k| format!("/D{k}"))
+                        r.kind.map_or(String::new(), |k| format!("/D{k}")),
+                        r.source.map_or(String::new(), |s| format!(" ({s})"))
                     )
                 })
                 .unwrap_or_default();

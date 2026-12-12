@@ -786,6 +786,16 @@ pub struct Material {
     /// empty when unknown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fire: String,
+    /// A masonry unit's data for its fire resistance by the tables of
+    /// STN EN 1996-1-2 annex B, as its maker declares them; none for any
+    /// other material (and a unit whose data are not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masonry: Option<crate::masonryfire::MasonryUnit>,
+    /// A plaster that STN EN 1996-1-2 4.2(1) counts as a suitable finish:
+    /// gypsum plaster by EN 13279-1, lightweight (LW) or thermal (T)
+    /// plaster by EN 998-1. A sand-cement render is not (annex B note 1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fire_finish: bool,
 }
 
 /// The roughness of a material that doesn't say: matte, like most
@@ -825,6 +835,8 @@ impl Default for Material {
             mu: None,
             sd: None,
             fire: String::new(),
+            masonry: None,
+            fire_finish: false,
         }
     }
 }

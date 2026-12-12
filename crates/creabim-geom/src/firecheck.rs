@@ -1056,14 +1056,65 @@ fn room_name(r: &creabim_core::Room, name: &str) -> String {
     }
 }
 
+/// The outer walls whose fire resistance the program worked out of
+/// their masonry (STN EN 1996-1-2 annex B), one row a build-up: what
+/// the calculation rests on, for the fire inspector.
+fn masonry_rows(model: &Model, out: &mut Vec<Finding>) {
+    let mut seen: Vec<ElementId> = vec![];
+    for w in crate::firezones::outer_walls(model) {
+        let Some(id) = w.wall.assembly else { continue };
+        if seen.contains(&id) || crate::firegrade::wall_stated(model, w.wall) {
+            continue;
+        }
+        let Some(a) = crate::firegrade::wall_assessment(model, w.wall) else {
+            continue;
+        };
+        seen.push(id);
+        let Some(rating) = a.rating() else { continue };
+        let rows: Vec<String> = a
+            .rows
+            .iter()
+            .map(|r| format!("{} {}: {}", r.tab, r.row, r.how))
+            .collect();
+        out.push(
+            Finding::new(
+                Step::Walls,
+                Verdict::Info,
+                tr("Fire resistance by calculation"),
+            )
+            .at(w.id)
+            .have(format!(
+                "{}: {rating}; {} {} mm; {}",
+                model.get(id).map_or(String::new(), |e| e.name.clone()),
+                a.unit_name,
+                a.thickness.round(),
+                rows.join("; ")
+            ))
+            .article(
+                "vyhl. 94/2004 § 8 ods. 1 písm. b); STN EN 1996-1-2 + AC + NA (NA.2.8), príloha B",
+            ),
+        );
+    }
+}
+
 fn walls(model: &Model, out: &mut Vec<Finding>) {
+    masonry_rows(model, out);
     use crate::firegrade::WallVerdict as V;
     for w in crate::fireexposure::failing_walls(model) {
         let (verdict, have) = match &w.verdict {
             V::Meets => continue,
             V::Unstated => (
                 Verdict::NeedsInput,
-                tr("no fire resistance stated in its assembly"),
+                match crate::firegrade::wall_assessment(model, w.wall) {
+                    // a masonry wall: why its calculation gives nothing
+                    Some(a) if !a.problems.is_empty() => format!(
+                        "{}; {}: {}",
+                        tr("no fire resistance stated in its assembly"),
+                        tr("calculation by STN EN 1996-1-2"),
+                        a.problems.join("; ")
+                    ),
+                    _ => tr("no fire resistance stated in its assembly"),
+                },
             ),
             V::KindUnstated => (
                 Verdict::NeedsInput,

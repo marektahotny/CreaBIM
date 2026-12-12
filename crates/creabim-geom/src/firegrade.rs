@@ -238,16 +238,66 @@ pub fn outer_wall_minutes(model: &Model, grade: u32) -> Option<f64> {
 }
 
 /// The rating a wall's assembly states: its own field first, else its
-/// description.
+/// description (a maker's test or the designer's value); where neither
+/// states one, its masonry's by the tables of STN EN 1996-1-2 annex B
+/// ([`wall_assessment`]).
 pub fn wall_rating(model: &Model, wall: &creabim_core::Wall) -> Option<Rating> {
     let ElementKind::Assembly(a) = &model.get(wall.assembly?)?.kind else {
         return None;
     };
-    let mut r = rating(&a.fire_resistance).or_else(|| rating(&a.description))?;
+    let mut r = rating(&a.fire_resistance)
+        .or_else(|| rating(&a.description))
+        .or_else(|| {
+            let s = wall_assessment(model, wall)?;
+            let row = s
+                .rows
+                .iter()
+                .filter(|r| r.minutes == s.minutes)
+                .map(|r| r.row.as_str())
+                .next()
+                .unwrap_or("");
+            Some(Rating {
+                class: s.class.to_string(),
+                minutes: s.minutes? as f64,
+                kind: None,
+                source: Some(format!(
+                    "výpočtom podľa STN EN 1996-1-2 + AC + NA, tab. {} riadok {row}",
+                    s.table
+                )),
+            })
+        })?;
     if r.kind.is_none() {
         r.kind = layers_kind(model, a);
     }
     Some(r)
+}
+
+/// A wall's masonry fire resistance by STN EN 1996-1-2 annex B: by its
+/// bearing the table, its height for h/t (see
+/// [`creabim_core::masonryfire::assess`]); none for a wall without
+/// masonry.
+pub fn wall_assessment(
+    model: &Model,
+    wall: &creabim_core::Wall,
+) -> Option<creabim_core::masonryfire::Assessment> {
+    let ElementKind::Assembly(a) = &model.get(wall.assembly?)?.kind else {
+        return None;
+    };
+    let bearing =
+        creabim_core::masonry::is_bearing(model, wall, &creabim_core::masonry::rules(model));
+    let h = creabim_core::walls::constrained_height(model, wall).unwrap_or(wall.height);
+    creabim_core::masonryfire::assess(model, a, bearing, Some(h))
+}
+
+/// Whether a wall's assembly states its fire resistance itself (a
+/// maker's test, the designer's value), so no calculation stands in.
+pub fn wall_stated(model: &Model, wall: &creabim_core::Wall) -> bool {
+    wall.assembly
+        .and_then(|id| match &model.get(id)?.kind {
+            ElementKind::Assembly(a) => Some(stated(a).is_some()),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// The kind an assembly's layers tell where its rating names none
@@ -312,6 +362,9 @@ pub struct Rating {
     pub class: String,
     pub minutes: f64,
     pub kind: Option<u8>,
+    /// Where it comes from when not stated: the calculation's table and
+    /// row.
+    pub source: Option<String>,
 }
 
 impl Rating {
@@ -375,6 +428,7 @@ pub fn rating(text: &str) -> Option<Rating> {
         class,
         minutes,
         kind,
+        source: None,
     })
 }
 

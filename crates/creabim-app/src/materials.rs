@@ -7,6 +7,7 @@
 use super::*;
 use crate::ui_model::Item;
 use creabim_core::library::{self, CATEGORIES, LIBRARY};
+use creabim_core::masonryfire::{self, MasonryUnit, Mortar, UnitKind};
 use creabim_core::takeoff::{Rate, RateUnit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -426,6 +427,112 @@ pub(super) fn material_fields(
             }
             ui.end_row();
 
+            // the masonry unit's data for its fire resistance by STN EN
+            // 1996-1-2 annex B, from the maker's declaration of performance
+            ui.label(crate::i18n::tr("Masonry unit"));
+            ui.vertical(|ui| {
+                let mut on = m.masonry.is_some();
+                if ui
+                    .checkbox(&mut on, crate::i18n::t("Fire resistance by STN EN 1996-1-2"))
+                    .on_hover_text(crate::i18n::t(
+                        "The unit's data from its maker's declaration of performance (EN 771): the fire resistance of a wall of it is worked out by the tables N.B of STN EN 1996-1-2 where its build-up states none",
+                    ))
+                    .changed()
+                {
+                    m.masonry = on.then(MasonryUnit::default);
+                    label = "Material masonry unit";
+                }
+                if let Some(u) = m.masonry.as_mut() {
+                    egui::ComboBox::from_id_salt("mat_unit_kind")
+                        .icon(crate::props::combo_icon)
+                        .selected_text(crate::i18n::tw(u.kind.label()))
+                        .show_ui(ui, |ui| {
+                            for k in UnitKind::ALL {
+                                if ui.selectable_label(u.kind == k, crate::i18n::tw(k.label())).clicked() {
+                                    u.kind = k;
+                                    label = "Material masonry unit";
+                                }
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("Group"));
+                        egui::ComboBox::from_id_salt("mat_unit_group")
+                            .icon(crate::props::combo_icon)
+                            .selected_text(if u.group.is_empty() { "–" } else { u.group.as_str() })
+                            .width(50.0)
+                            .show_ui(ui, |ui| {
+                                for g in masonryfire::GROUPS {
+                                    if ui.selectable_label(u.group == g, g).clicked() {
+                                        u.group = g.to_string();
+                                        label = "Material masonry unit";
+                                    }
+                                }
+                            });
+                        if ui
+                            .checkbox(&mut u.filled, crate::i18n::t("Holes filled"))
+                            .on_hover_text(crate::i18n::t("Its holes filled with mortar or concrete"))
+                            .changed()
+                        {
+                            label = "Material masonry unit";
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("fb");
+                        let mut fb = u.fb.unwrap_or(0.0);
+                        if ui
+                            .add(egui::DragValue::new(&mut fb).range(0.0..=100.0).speed(0.1).max_decimals(1).suffix(" N/mm²"))
+                            .on_hover_text(crate::i18n::t("Normalised compressive strength fb by the declaration of performance; 0 is not given"))
+                            .changed()
+                        {
+                            u.fb = (fb > 0.0).then_some(fb);
+                            label = "Material masonry unit";
+                        }
+                        ui.label("ct");
+                        let mut ct = u.ct.unwrap_or(0.0);
+                        if ui
+                            .add(egui::DragValue::new(&mut ct).range(0.0..=100.0).speed(0.5).max_decimals(0).suffix(" %"))
+                            .on_hover_text(crate::i18n::t("Combined thickness of webs and shells, % of the unit's width (groups 2 and 3); 0 is not given"))
+                            .changed()
+                        {
+                            u.ct = (ct > 0.0).then_some(ct);
+                            label = "Material masonry unit";
+                        }
+                    });
+                    egui::ComboBox::from_id_salt("mat_unit_mortar")
+                        .icon(crate::props::combo_icon)
+                        .selected_text(crate::i18n::tw(u.mortar.label()))
+                        .show_ui(ui, |ui| {
+                            for k in Mortar::ALL {
+                                if ui.selectable_label(u.mortar == k, crate::i18n::tw(k.label())).clicked() {
+                                    u.mortar = k;
+                                    label = "Material masonry unit";
+                                }
+                            }
+                        });
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut u.source)
+                                .hint_text(crate::i18n::t("Source: declaration of performance, number, date"))
+                                .desired_width(260.0),
+                        )
+                        .changed()
+                    {
+                        label = "Material masonry unit";
+                    }
+                    ui.weak(crate::i18n::t("The density ρ is the material's Density above (dry)."));
+                }
+                if ui
+                    .checkbox(&mut m.fire_finish, crate::i18n::t("Suitable finish by STN EN 1996-1-2 4.2(1)"))
+                    .on_hover_text(crate::i18n::t(
+                        "Gypsum plaster (EN 13279-1), lightweight LW or thermal T plaster (EN 998-1): at least 10 mm on both faces of a masonry wall gives the bracketed values of the tables. A sand-cement render does not",
+                    ))
+                    .changed()
+                {
+                    label = "Material masonry unit";
+                }
+            });
+            ui.end_row();
+
             ui.label(crate::i18n::t("Rate"));
             crate::props::flow(ui, |ui| {
                 let per = m.rate.map_or(RateUnit::Area, |r| r.per);
@@ -485,7 +592,7 @@ enum Ask {
     Replacement(ElementId, Option<ElementId>),
     ConfirmDelete(ElementId, Option<ElementId>),
     Rename(ElementId, String),
-    Edit(ElementId, &'static str, Material),
+    Edit(ElementId, &'static str, Box<Material>),
     SelectUsers(ElementId),
     Assign(Option<ElementId>),
     AddLibrary(Vec<usize>),
@@ -950,7 +1057,7 @@ impl CreaBimApp {
                     }
                 }
                 if !label.is_empty() {
-                    asks.push(Ask::Edit(id, label, edited));
+                    asks.push(Ask::Edit(id, label, Box::new(edited)));
                 }
                 if let Some((del, replacement)) = self.mat.delete.filter(|(d, _)| *d == id) {
                     ui.add_space(10.0);
@@ -1142,7 +1249,7 @@ impl CreaBimApp {
             }
             Ask::Edit(id, label, m) => {
                 let r = self.doc.edit_merged(id, label, |e| {
-                    e.kind = ElementKind::Material(m.clone());
+                    e.kind = ElementKind::Material((*m).clone());
                 });
                 self.report(r, format!("{label}."));
             }
