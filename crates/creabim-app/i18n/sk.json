@@ -3242,7 +3242,6 @@
  "In the application: {n} tables": "V aplikácii: {n} tabuliek",
  "In the door list": "Vo výpise dverí",
  "In the file": "V súbore",
- "In the site plan, click a side of the place drawn on the map (a rectangle's edge) near the corner the building's corner goes to. Esc leaves it.": "V situácii kliknite na stranu miesta nakresleného na mape (hranu obdĺžnika) blízko rohu, kam má prísť roh stavby. Esc zruší.",
  "In the site plan, click the side boundary the building runs along. Esc leaves it.": "V situácii kliknite na bočnú hranicu, pozdĺž ktorej má ísť stavba. Esc zruší.",
  "In the theme's own accent colour": "Vo zvýrazňujúcej farbe témy",
  "In the title block": "V rozpiske",
@@ -3484,7 +3483,6 @@
  "Layers: a grip at each layer's ends (and, on walls, its bottom and top). Drag one to run that layer on or hold it back; right-click to reset.": "Vrstvy: úchyt na koncoch každej vrstvy (a pri stenách aj dole a hore). Ťahaním vrstvu predĺžite alebo skrátite; pravým tlačidlom ju vrátite.",
  "Layers: drag a layer's edge to push it out past the edge or pull it in. Shift+Tab: back to the element's grips.": "Vrstvy: ťahaním hrany vrstvy ju vysuniete za hranu alebo zasuniete. Shift+Tab: späť na úchopy prvku.",
  "Layers: drag a layer's end to run it on or hold it back. Shift+Tab: back to the element's grips.": "Vrstvy: ťahaním konca vrstvy ju predĺžite alebo skrátite. Shift+Tab: späť na úchopy prvku.",
- "Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn": "Osadí stavbu na situáciu: kliknite na stranu miesta nakresleného na mape blízko jeho rohu, potom na zodpovedajúcu stranu stavby blízko jej rohu. Mapa, terén a čo je na nich nakreslené sa posunú a otočia spolu; stavba a pôdorysy ostávajú, ako boli nakreslené",
  "Lead under it": "Viesť popod",
  "Leader": "Odkazová čiara",
  "Leader back to the centre": "Odkazová čiara späť do stredu",
@@ -11716,5 +11714,9 @@
  "the maker publishes no laying lengths": "výrobca nezverejňuje stavebné dĺžky tvaroviek, uprav ručne",
  "Couldn't do that": "Nepodarilo sa",
  "Its own branch fitting: moved down (or up, where the pipe still falls) until it is the maker's laying lengths away from the other branches. Shared: at the height of the branch next to it, one double or corner branch fitting, where the maker has one.": "Samostatná odbočka: posunie sa nižšie (alebo vyššie, ak potrubie stále padá), kým nie je od ostatných odbočiek aspoň o stavebné dĺžky tvaroviek výrobcu. Spoločná: vo výške vedľajšej prípojky jedna dvojitá alebo rohová odbočka, ak ju výrobca má.",
- "Nothing to change on the stack.": "Na stúpačke nie je čo meniť."
+ "Nothing to change on the stack.": "Na stúpačke nie je čo meniť.",
+ "In the site plan, click a side of the place drawn on the map (a rectangle's edge) near the corner the building's corner goes to; with no building drawn yet, that click alone turns the site square to the floor plans. Esc leaves it.": "V situácii kliknite na stranu miesta nakresleného na mape (hranu obdĺžnika) blízko rohu, kam má prísť roh stavby; ak stavba ešte nie je nakreslená, už toto kliknutie natočí situáciu kolmo na pôdorysy. Esc zruší.",
+ "Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn. With no building drawn yet, the click on the place's side alone turns the site so that side lies level in the floor plans; the site plan stays as it looks": "Osadí stavbu na situáciu: kliknite na stranu miesta nakresleného na mape blízko jeho rohu, potom na zodpovedajúcu stranu stavby blízko jej rohu. Mapa, terén a čo je na nich nakreslené sa posunú a otočia spolu; stavba a pôdorysy ostávajú, ako boli nakreslené. Ak stavba ešte nie je nakreslená, už kliknutie na stranu miesta natočí situáciu tak, že táto strana leží v pôdorysoch vodorovne; situácia vyzerá ďalej rovnako",
+ "This side lies square to the floor plans already: draw the building along it.": "Táto strana už leží v pôdorysoch vodorovne alebo zvisle: nakreslite stavbu pozdĺž nej.",
+ "The site turned square to the floor plans: this side lies level or upright in them, the site plan looks as before. Draw the building along it. Ctrl+Z to undo.": "Situácia sa natočila kolmo na pôdorysy: táto strana v nich leží vodorovne alebo zvisle, situácia vyzerá ako predtým. Nakreslite stavbu pozdĺž nej. Ctrl+Z vráti späť."
 }

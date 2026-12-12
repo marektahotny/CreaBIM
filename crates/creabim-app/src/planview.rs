@@ -3007,6 +3007,37 @@ fn show_pane(
             } else {
                 (b, a)
             };
+            // no building drawn yet: the place's side alone turns the
+            // ground square to the floor plans, the site plans staying as
+            // they look (George 2026-12-11)
+            let no_building = !doc
+                .model()
+                .iter()
+                .any(|e| matches!(e.kind, ElementKind::Wall(_)));
+            if state.place_pick == Some(None) && no_building {
+                state.place_pick = None;
+                let r = creabim_core::mapgroup::square_to_plans(side.0, side.1);
+                if r.degrees.abs() < 1e-9 {
+                    state.status = Some(crate::i18n::tr(
+                        "This side lies square to the floor plans already: draw the building along it.",
+                    ));
+                    return None;
+                }
+                let tx = creabim_core::mapgroup::turn_ground_keep_site_plans(doc.model(), &r);
+                if tx.ops.is_empty() {
+                    state.status = Some(crate::i18n::tr(
+                        "There is no map to move: download or import the site's map first.",
+                    ));
+                    return None;
+                }
+                if let Err(e) = doc.commit(tx) {
+                    return Some(e.to_string());
+                }
+                state.status = Some(crate::i18n::tr(
+                    "The site turned square to the floor plans: this side lies level or upright in them, the site plan looks as before. Draw the building along it. Ctrl+Z to undo.",
+                ));
+                return None;
+            }
             match state.place_pick {
                 Some(None) => {
                     state.place_pick = Some(Some(side));
