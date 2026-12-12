@@ -1513,6 +1513,20 @@ pub fn originals(
                 }
             }
         }
+        // a corner whose centrelines don't meet at one point (walls drawn
+        // on a face or core face, George 2026-12-12): the wall at the
+        // corner goes along all the same, so its end stays on this one
+        if joined.is_empty() && models.is_some() {
+            if let Some(o) = creabim_core::joins::corner_partner(model, id, end) {
+                if let Some((other, ElementKind::Wall(ow))) = model.get(o).map(|x| (x, &x.kind)) {
+                    let oe = ow.end.distance(p) < ow.start.distance(p);
+                    if !ow.disallow_join[usize::from(oe)] {
+                        out.push(other.clone());
+                        joined.push((out.len() - 1, oe));
+                    }
+                }
+            }
+        }
     }
     // a pipe's end takes along the pipes joined to it, and what a riser
     // among them is joined to at its other end
@@ -1676,8 +1690,9 @@ pub fn apply(
             if a.distance(b) < 0.05 {
                 return Err("a wall needs some length".into());
             }
+            let was = if end { w.end } else { w.start };
             walls::set_location_line(model, w, a, b);
-            moved_end = Some(if end { w.end } else { w.start });
+            moved_end = Some((if end { w.end } else { w.start }) - was);
         }
         (ElementKind::Wall(w), HandleKind::LayerEnd { layer, end }) => {
             // out past the end is more, back along the wall less
@@ -2084,13 +2099,15 @@ pub fn apply(
     if !opening_ok {
         return Err("taller than its wall".into());
     }
-    if let Some(p) = moved_end {
+    // the joined ends go as far: onto the end where they met it, or as
+    // far from it as they were at a corner of face-drawn walls
+    if let Some(by) = moved_end {
         for &(i, oe) in joined {
             if let ElementKind::Wall(o) = &mut out[i].kind {
                 if oe {
-                    o.end = p;
+                    o.end += by;
                 } else {
-                    o.start = p;
+                    o.start += by;
                 }
             }
         }

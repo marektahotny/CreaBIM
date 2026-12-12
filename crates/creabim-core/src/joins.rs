@@ -2002,6 +2002,177 @@ fn slide_onto(
     (u > TOL && u < host_new.length() - TOL && s.abs() < 50.0).then_some(q)
 }
 
+/// Where each joined wall end should sit (George 2026-12-12: a wall's end
+/// point sometimes lay a few millimetres off the wall it joins, the join
+/// hiding it, and the length, temporary dimensions and grips read wrong):
+/// at an L corner, where the two walls' location lines cross; at a T, on
+/// the line of the wall met that is nearest (a face, a core face, a layer
+/// boundary or the centreline), moved along the wall's own direction. The
+/// walls keep their direction and what the joins draw does not change; the
+/// doors, windows and dimension points on a wall whose start or end moved
+/// stay where they were. With `only`, just the walls named and the walls
+/// joined to them are looked at.
+pub fn ends_onto_joins(model: &Model, only: Option<&HashSet<ElementId>>) -> crate::Transaction {
+    let mut tx = crate::Transaction::new("Wall ends onto the walls they join");
+    let walls = joinables(model);
+    let rules = rules(model);
+    let wanted = |a: ElementId, b: ElementId| only.is_none_or(|o| o.contains(&a) || o.contains(&b));
+    let loc = |w: &Wall| crate::walls::location_line(model, w);
+    // the new location-line end points, (start, end)
+    let mut moved: Vec<(ElementId, [Option<DVec2>; 2])> = vec![];
+    for me in &walls {
+        let w = me.wall;
+        if w.is_arc() {
+            continue;
+        }
+        let d = w.direction();
+        let (la, lb) = loc(w);
+        let mut ends = [None, None];
+        for at_end in [false, true] {
+            if w.disallow_join[usize::from(at_end)] {
+                continue;
+            }
+            let (p, other) = if at_end {
+                (w.end, w.start)
+            } else {
+                (w.start, w.end)
+            };
+            let d_in = (p - other).normalize();
+            let here = if at_end { lb } else { la };
+            let target = match meeting(&walls, me, p, d_in).as_slice() {
+                [(o, _)] => {
+                    if o.wall.is_arc() || !wanted(me.id, o.id) {
+                        continue;
+                    }
+                    let rule = rules.iter().find(|r| r.joins(me.id, o.id));
+                    if rule.is_some_and(|r| !r.cleanup) {
+                        continue;
+                    }
+                    if rule.is_none()
+                        && (continues_past(&walls, me, o, p, d_in)
+                            || steps_on(&walls, me, o, p, d_in).is_some())
+                    {
+                        continue;
+                    }
+                    // where the two location lines cross
+                    let (oa, ob) = loc(o.wall);
+                    let Some(t) = meet(here, d, oa, ob - oa) else {
+                        continue;
+                    };
+                    let x = here + d * t;
+                    let reach = w.thickness.max(o.wall.thickness);
+                    if x.distance(here) > reach {
+                        continue;
+                    }
+                    x
+                }
+                [] => {
+                    let Some(o) = walls
+                        .iter()
+                        .filter(|o| o.id != me.id && o.wall.level == w.level && !o.wall.is_arc())
+                        .filter_map(|o| tee(p, d_in, me, o).map(|(_, off)| (o, off)))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(o, _)| o)
+                    else {
+                        continue;
+                    };
+                    if !wanted(me.id, o.id) {
+                        continue;
+                    }
+                    let n = o.wall.direction().perp();
+                    let k = d.dot(n);
+                    if k.abs() < 1e-6 {
+                        continue;
+                    }
+                    // across the wall met, from its centreline
+                    let s = (here - o.wall.start).dot(n);
+                    let Some(line) = crate::walls::dimension_lines(model, o.wall)
+                        .into_iter()
+                        .map(|(_, off)| off)
+                        .min_by(|a, b| (a - s).abs().total_cmp(&(b - s).abs()))
+                    else {
+                        continue;
+                    };
+                    here + d * ((line - s) / k)
+                }
+                _ => continue,
+            };
+            if target.distance(here) > 1e-9 {
+                ends[usize::from(at_end)] = Some(target);
+            }
+        }
+        if ends.iter().any(Option::is_some) {
+            moved.push((me.id, ends));
+        }
+    }
+    // (id, how far its start and its end moved along it)
+    let mut shifts: Vec<(ElementId, f64, f64)> = vec![];
+    for (id, [s, e]) in moved {
+        let Some(el) = model.get(id) else { continue };
+        let ElementKind::Wall(w) = &el.kind else {
+            continue;
+        };
+        // a locked wall stays as it is (crate::lock)
+        if el.locked {
+            continue;
+        }
+        let (la, lb) = loc(w);
+        let (a, b) = (s.unwrap_or(la), e.unwrap_or(lb));
+        let d = w.direction();
+        // never turned round nor left without length
+        if (b - a).dot(d) < 0.05 {
+            continue;
+        }
+        let mut now = el.clone();
+        if let ElementKind::Wall(nw) = &mut now.kind {
+            crate::walls::set_location_line(model, nw, a, b);
+            shifts.push((id, (a - la).dot(d), (b - lb).dot(d)));
+        }
+        tx = tx.replace(el.clone(), now);
+    }
+    if shifts.is_empty() {
+        return tx;
+    }
+    // what is placed along a wall from its start (or end) stays put
+    let shift_of = |h: Option<ElementId>| h.and_then(|h| shifts.iter().find(|x| x.0 == h));
+    for e in model.iter() {
+        let mut now = e.clone();
+        match &mut now.kind {
+            ElementKind::Opening(o) => {
+                if let Some(&(_, ds, _)) = shift_of(Some(o.host)) {
+                    o.offset -= ds;
+                }
+            }
+            ElementKind::Dimension(dim) => {
+                for p in dim.points_mut() {
+                    let Some(&(_, ds, de)) = shift_of(p.host) else {
+                        continue;
+                    };
+                    if let Some(b) = &mut p.body {
+                        b.x -= ds;
+                    } else {
+                        p.local.x -= if p.from_end { de } else { ds };
+                    }
+                }
+                if let Some(p) = dim.center.as_mut() {
+                    if let Some(&(_, ds, de)) = shift_of(p.host) {
+                        if let Some(b) = &mut p.body {
+                            b.x -= ds;
+                        } else {
+                            p.local.x -= if p.from_end { de } else { ds };
+                        }
+                    }
+                }
+            }
+            _ => continue,
+        }
+        if now != *e {
+            tx = tx.replace(e.clone(), now);
+        }
+    }
+    tx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2727,7 +2898,10 @@ mod tests {
         ]);
         let j = wall_joins(&m);
         assert!(j[&ids[1]].gaps.is_empty() && j[&ids[0]].gaps.is_empty());
-        assert!((j[&ids[1]].end[0] + 0.25).abs() < 1e-9);
+        // trimmed to the near face, y = -0.1, wherever its end point sits
+        // (put on the far face since George 2026-12-12)
+        let w = wall(&m, ids[1]);
+        assert!((w.end.y + j[&ids[1]].end[0] + 0.1).abs() < 1e-9);
     }
 
     #[test]

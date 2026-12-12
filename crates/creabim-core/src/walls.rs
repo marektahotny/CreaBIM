@@ -1405,6 +1405,87 @@ mod widen_tests {
     }
 
     #[test]
+    fn joined_wall_ends_go_exactly_onto_the_walls_they_join() {
+        // George 2026-12-12: an end a few millimetres off the wall it
+        // joins (the join hid it); the door in the wall stays where it was
+        let (m, host, o) = wall_and_door(1.0);
+        let mut doc = crate::Document::from_model(m);
+        let ids: Vec<(ElementId, Wall)> = doc
+            .model()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Wall(w) => Some((e.id, w.clone())),
+                _ => None,
+            })
+            .collect();
+        let b = ids.iter().find(|x| x.0 != host).unwrap().0;
+        let level = ids[0].1.level;
+        let door = Element::new("D", ElementKind::Opening(o));
+        let door_id = door.id;
+        doc.commit(crate::Transaction::new("door").insert(door))
+            .unwrap();
+        let world = |doc: &crate::Document| {
+            let Some(ElementKind::Opening(o)) = doc.model().get(door_id).map(|e| &e.kind) else {
+                panic!()
+            };
+            let Some(ElementKind::Wall(w)) = doc.model().get(o.host).map(|e| &e.kind) else {
+                panic!()
+            };
+            w.start + w.direction() * o.offset
+        };
+        let before = world(&doc);
+        // A starts 3 mm short of the corner with C; B stops 4 mm short of
+        // A's face
+        let a0 = doc.model().get(host).unwrap().clone();
+        let mut a1 = a0.clone();
+        if let ElementKind::Wall(w) = &mut a1.kind {
+            w.start = DVec2::new(0.003, 0.0);
+        }
+        let b0 = doc.model().get(b).unwrap().clone();
+        let mut b1 = b0.clone();
+        if let ElementKind::Wall(w) = &mut b1.kind {
+            w.start = DVec2::new(4.0, 0.104);
+        }
+        let c = Element::new(
+            "C",
+            ElementKind::Wall(Wall::new(
+                level,
+                DVec2::new(0.0, 3.0),
+                DVec2::ZERO,
+                0.2,
+                2.7,
+            )),
+        );
+        doc.commit(
+            crate::Transaction::new("off")
+                .replace(a0, a1)
+                .replace(b0, b1)
+                .insert(c),
+        )
+        .unwrap();
+        let wall = |id| match &doc.model().get(id).unwrap().kind {
+            ElementKind::Wall(w) => w.clone(),
+            _ => panic!(),
+        };
+        assert!(
+            wall(host).start.distance(DVec2::ZERO) < 1e-9,
+            "{}",
+            wall(host).start
+        );
+        assert!(
+            wall(b).start.distance(DVec2::new(4.0, 0.1)) < 1e-9,
+            "{}",
+            wall(b).start
+        );
+        // (the edit itself moved it 3 mm with A's start; the fix keeps that)
+        assert!(world(&doc).distance(before + DVec2::new(0.003, 0.0)) < 1e-9);
+        // nothing left to do
+        assert!(crate::joins::ends_onto_joins(doc.model(), None)
+            .ops
+            .is_empty());
+    }
+
+    #[test]
     fn a_door_widens_about_its_centre_or_from_the_jamb_by_a_corner() {
         let (m, _, mut o) = wall_and_door(1.5);
         o.width = 1.2;

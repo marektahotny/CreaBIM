@@ -2260,15 +2260,16 @@ mod tests {
         let top = wall(DVec2::new(0.0, 9.68), DVec2::new(5.0, 9.68));
         let foot = wall(DVec2::new(5.0, 0.0), DVec2::new(0.0, 0.0));
         let sid = side.id;
-        let mut doc = Document::new();
-        doc.commit(
-            Transaction::new("set up")
-                .insert(level)
-                .insert(side)
-                .insert(top)
-                .insert(foot),
-        )
-        .unwrap();
+        // as an old file has it: not yet put onto the corner
+        let mut m = creabim_core::Model::default();
+        Transaction::new("set up")
+            .insert(level)
+            .insert(side)
+            .insert(top)
+            .insert(foot)
+            .apply(&mut m)
+            .unwrap();
+        let mut doc = Document::from_model(m);
         let dims = find(
             doc.model(),
             lid,
@@ -2288,11 +2289,10 @@ mod tests {
         let ElementKind::Wall(w) = &doc.model().get(sid).unwrap().kind else {
             panic!()
         };
-        assert!(
-            (w.length() - (9.67766 + 0.02)).abs() < 1e-6,
-            "{}",
-            w.length()
-        );
+        // corner to corner 9 700 (the end itself now exactly at the corner)
+        let (u0, u1) = walls::corner_span(doc.model(), sid, w);
+        assert!((u1 - u0 - 9.70).abs() < 1e-6, "{} {}", u1 - u0, w.length());
+        assert!((w.length() - 9.70).abs() < 1e-6, "{}", w.length());
     }
 
     #[test]

@@ -1077,6 +1077,17 @@ impl CreaBimApp {
                         ));
                     }
                 }
+                // wall ends a hair off the wall they join (the join hid
+                // it), put exactly on it (George 2026-12-12)
+                let tx = creabim_core::joins::ends_onto_joins(self.doc.model(), None);
+                if !tx.ops.is_empty() {
+                    let n = tx.ops.len();
+                    if self.doc.commit(tx).is_ok() {
+                        crate::actlog::line(format!(
+                            "open: {n} wall ends (and what sits on them) put onto the walls they join in {path}"
+                        ));
+                    }
+                }
                 // sewer shafts placed by their axis now (George
                 // 2026-12-12): those placed before stay where they stood
                 let tx = creabim_core::catalogue::site::shafts_on_their_axis(self.doc.model());
