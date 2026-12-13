@@ -374,7 +374,12 @@ pub fn drain(r: &sanitary::DrainResult) -> ResultSet {
     s.put_system(
         "K",
         vec![
-            V::num(key::FLOW, "Odtok Qww", r.flow_ls, Unit::Ls),
+            V::num(
+                key::FLOW,
+                "Výpočtový prietok Q (čl. 6.3.4)",
+                r.flow_ls,
+                Unit::Ls,
+            ),
             V::num(
                 "sum_du",
                 "Súčet výpočtových odtokov ΣDU",
@@ -392,7 +397,12 @@ pub fn drain(r: &sanitary::DrainResult) -> ResultSet {
     );
     for p in &r.pipes {
         let mut v = vec![
-            V::num(key::FLOW, "Odtok Qww", p.flow_ls, Unit::Ls),
+            V::num(
+                key::FLOW,
+                "Výpočtový prietok Q (čl. 6.3.4)",
+                p.flow_ls,
+                Unit::Ls,
+            ),
             V::num(
                 "sum_du",
                 "Súčet výpočtových odtokov ΣDU",

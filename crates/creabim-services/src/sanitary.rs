@@ -289,7 +289,13 @@ pub fn stack_capacity(dn: f64, swept: bool) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PipeResult {
     pub id: ElementId,
+    /// The flow it is sized for: Qww, no less than the largest DU of a
+    /// fixture draining through it (STN EN 12056-2 čl. 6.3.4 b), l/s.
     pub flow_ls: f64,
+    /// Qww = K·√ΣDU alone (čl. 6.3.1), l/s.
+    pub qww_ls: f64,
+    /// The largest DU of a fixture draining through it, l/s.
+    pub max_du: f64,
     pub sum_du: f64,
     pub fixtures: usize,
     pub stack: bool,
@@ -406,8 +412,15 @@ pub struct DrainResult {
     pub pipes: Vec<PipeResult>,
     pub sum_du: f64,
     pub fixtures: usize,
-    /// Qww at the outlet, l/s.
+    /// The flow at the outlet the pipes are sized for: Qww, no less than
+    /// the largest DU (STN EN 12056-2 čl. 6.3.4 b), l/s.
     pub flow_ls: f64,
+    /// Qww = K·√ΣDU at the outlet (čl. 6.3.1; George's PDF of the norm
+    /// 2026-12-13: Qww is the formula alone), and the largest DU, l/s.
+    pub qww_ls: f64,
+    pub max_du: f64,
+    /// The frequency factor K it was calculated with.
+    pub k_used: f64,
     /// The outlet pipe (the network's last piece, where the drain leaves
     /// into its outlet) at the DN the calculation proposes: DN, filling
     /// h/d and velocity at Qww.
@@ -617,12 +630,12 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
         }
     }
     let condensate: Vec<bool> = (0..n).map(|i| cond[i] && count[i] == 0).collect();
-    let q: Vec<f64> = (0..n)
-        .map(|i| {
-            let qww = if du[i] > 0.0 { s.k * du[i].sqrt() } else { 0.0 };
-            qww.max(max_du[i])
-        })
+    // Qww = K·√ΣDU (čl. 6.3.1); a pipe carries at least the largest
+    // fixture's DU (čl. 6.3.4 b)
+    let qww: Vec<f64> = (0..n)
+        .map(|i| if du[i] > 0.0 { s.k * du[i].sqrt() } else { 0.0 })
         .collect();
+    let q: Vec<f64> = (0..n).map(|i| qww[i].max(max_du[i])).collect();
     // sizes, upstream first
     let mut pick: Vec<Option<PipeSize>> = vec![None; n];
     let mut over = vec![false; n];
@@ -1068,6 +1081,8 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
         out.pipes.push(PipeResult {
             id,
             flow_ls: q[big],
+            qww_ls: qww[big],
+            max_du: max_du[big],
             sum_du: du[big],
             fixtures: count[big],
             stack,
@@ -1284,6 +1299,9 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
     out.sum_du = du[root];
     out.fixtures = count[root];
     out.flow_ls = q[root];
+    out.qww_ls = qww[root];
+    out.k_used = s.k;
+    out.max_du = max_du[root];
     let outlet = if net.nodes.first().is_some_and(|r| r.kind == NodeKind::Pipe) {
         Some(root)
     } else {

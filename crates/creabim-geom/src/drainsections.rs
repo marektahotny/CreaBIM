@@ -70,10 +70,13 @@ pub struct Section {
     /// a fixture is drawn as it stands along its pipe, so fixtures apart
     /// in plan stay apart in the section.
     pub fixture_ways: Vec<(DVec3, Option<DVec2>)>,
-    /// The stack's DN, its waste water flow Qww and its capacity Qmax,
-    /// l/s.
+    /// The stack's DN, its waste water flow Qww = K·√ΣDU (STN EN
+    /// 12056-2 čl. 6.3.1), the largest DU draining down it (its capacity
+    /// must take the larger of the two, čl. 6.3.4) and its capacity Qmax
+    /// (tab. 11), l/s.
     pub dn: f64,
     pub qww: f64,
+    pub max_du: f64,
     pub qmax: f64,
     /// The pipes its branch flows on into, left out of it: a fitting
     /// whose only missing arm is one of them is still written.
@@ -170,6 +173,7 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 fixture_ways: vec![],
                 dn: 0.0,
                 qww: 0.0,
+                max_du: 0.0,
                 qmax: 0.0,
                 out: vec![],
             };
@@ -271,10 +275,11 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 if let Some((id, p)) = pipe_of(i) {
                     sec.dn = sanitary::dn_of_inner(p.inner_mm);
                     sec.qmax = sanitary::stack_capacity(sec.dn, false);
-                    sec.qww = calc
+                    let r = calc
                         .as_ref()
-                        .and_then(|c| c.pipes.iter().find(|r| r.id == id))
-                        .map_or(0.0, |r| r.flow_ls);
+                        .and_then(|c| c.pipes.iter().find(|r| r.id == id));
+                    sec.qww = r.map_or(0.0, |r| r.qww_ls);
+                    sec.max_du = r.map_or(0.0, |r| r.max_du);
                 }
             }
             out.push(sec);
@@ -1091,10 +1096,13 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             rgb: Some([0.55, 0.1, 0.1]),
             bold: false,
         });
-        let lines = [
-            format!("Qww = {} l/s", num(s.qww, 3)),
-            format!("Qmax = {} l/s (DN {:.0})", num(s.qmax, 1), s.dn),
-        ];
+        // Qww by the formula; where a fixture's DU is more, that is
+        // what the stack must take (čl. 6.3.4 b)
+        let mut lines = vec![format!("Qww = {} l/s", num(s.qww, 3))];
+        if s.max_du > s.qww + 1e-9 {
+            lines.push(format!("DUmax = {} l/s", num(s.max_du, 3)));
+        }
+        lines.push(format!("Qmax = {} l/s (DN {:.0})", num(s.qmax, 1), s.dn));
         for (j, l) in lines.iter().enumerate() {
             text(
                 &mut items,
@@ -1125,6 +1133,7 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
         col("Stack", 16.0, false),
         col("DN", 14.0, true),
         col("Qww l/s", 18.0, true),
+        col("DUmax l/s", 18.0, true),
         col("Qmax l/s", 18.0, true),
         col("Fixtures", 60.0, false),
     ];
@@ -1150,6 +1159,7 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
                     s.mark,
                     format!("{:.0}", s.dn),
                     num(s.qww, 3),
+                    num(s.max_du, 1),
                     num(s.qmax, 1),
                     fx,
                 ],
@@ -1255,8 +1265,10 @@ mod tests {
         assert_eq!(s.mark, "K1");
         assert_eq!(s.fixtures.len(), 2);
         assert_eq!(s.dn, 100.0);
-        // STN EN 12056-2: Qww = 0,5·√2,5 = 0,79, no less than the WC's 2,0
-        assert!((s.qww - 2.0).abs() < 1e-9, "{s:?}");
+        // STN EN 12056-2 čl. 6.3.1: Qww = 0,5·√2,5 = 0,79; the stack
+        // must take the WC's DU 2,0 (čl. 6.3.4 b)
+        assert!((s.qww - 0.5 * 2.5f64.sqrt()).abs() < 1e-9, "{s:?}");
+        assert!((s.max_du - 2.0).abs() < 1e-9, "{s:?}");
         assert_eq!(s.qmax, 4.0);
         // the stack upright on 0, the basin's pipe laid out to its side
         assert!(s
@@ -1277,7 +1289,8 @@ mod tests {
             })
             .collect();
         assert!(texts.contains(&"K1"), "{texts:?}");
-        assert!(texts.contains(&"Qww = 2,000 l/s"), "{texts:?}");
+        assert!(texts.contains(&"Qww = 0,791 l/s"), "{texts:?}");
+        assert!(texts.contains(&"DUmax = 2,000 l/s"), "{texts:?}");
         assert!(
             // the maker's branch by its run and branch, as George's
             // sample writes it ("110/50-87°")
