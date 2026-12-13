@@ -1268,7 +1268,8 @@ fn loads(
             let cos = pitch.to_radians().cos().max(0.05);
             acc[0][mi].z -= g_roof / cos * da;
             if let Some(h) = statics::roof_h(tables, pitch).filter(|h| *h > 0.0) {
-                acc_h[mi].z -= h / cos * da;
+                // per m² of plan, as the snow (STN EN 1991-1-1, 6.3.4.2(1))
+                acc_h[mi].z -= h * da;
                 has_h = true;
             }
             if let Some(s0) = s0 {
@@ -3404,11 +3405,11 @@ mod tests {
             .position(|c| c.kind == Kind::Imposed)
             .expect("H");
         let sn = r.cases.iter().position(|c| c.kind == Kind::Snow).unwrap();
-        // 6 × 4 m of plan at under 20°: 0,6 per m² of the slope
-        let cos = r.roof.pitch.to_radians().cos();
+        // 6 × 4 m of plan at under 20°: 0,6 per m² of plan (STN EN
+        // 1991-1-1, 6.3.4.2(1))
         assert!(r.roof.pitch < 20.0);
         assert!(
-            (r.cases[h].total.z + 0.6 * 24.0 / cos).abs() < 0.05,
+            (r.cases[h].total.z + 0.6 * 24.0).abs() < 0.05,
             "{:?}",
             r.cases[h].total
         );

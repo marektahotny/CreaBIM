@@ -361,7 +361,8 @@ pub struct LoadTable {
     pub g: f64,
     pub s: Option<f64>,
     pub s_note: String,
-    /// The imposed load of category H, kN/m² of the slope, when known.
+    /// The imposed load of category H, kN/m² of the roof's plan, when
+    /// known.
     pub h: Option<f64>,
 }
 
@@ -654,7 +655,7 @@ struct Ctx<'a> {
     unit_weight: Option<f64>,
     g_roof: f64,
     snow: Option<f64>,
-    /// The imposed load of category H, kN/m² of the slope.
+    /// The imposed load of category H, kN/m² of the roof's plan.
     imposed: Option<f64>,
     drift: Option<f64>,
     /// The wind on the frame's roof.
@@ -1062,13 +1063,14 @@ fn cross_cases(f: &Frame, cx: &Ctx) -> Vec<Case> {
                 qx: 0.0,
                 qz: -cx.g_roof * f.width,
             });
-            // the imposed load H per m² of the slope, as the roof's
-            // build-up (SK NA tab. 6.10)
+            // the imposed load H per m² of the roof's plan, as the snow
+            // (STN EN 1991-1-1, 6.3.4.2(1): "related to the projected
+            // area of the roof"; values SK NA tab. 6.10)
             if let Some(h) = cx.imposed.filter(|h| *h > 0.0) {
                 cases[H].lines.push(LineLoad {
                     member: i,
                     qx: 0.0,
-                    qz: -h * f.width,
+                    qz: -h * f.width * cos,
                 });
             }
             if let Some(sn) = cx.snow {
@@ -2104,7 +2106,7 @@ pub fn check(
             out.roof.h = statics::roof_h(tables, pitch);
             if let Some(h) = out.roof.h {
                 out.roof.s_note += &format!(
-                    "; úžitkové zaťaženie strechy kategórie H qk = {} kN/m² strechy (STN EN 1991-1-1/NA, tab. 6.10) – samostatný prípad, nikdy so snehom ani vetrom (3.3.2(1))",
+                    "; úžitkové zaťaženie strechy kategórie H qk = {} kN/m² pôdorysu strechy (STN EN 1991-1-1, 6.3.4.2(1) a NA, tab. 6.10) – samostatný prípad, nikdy so snehom ani vetrom (3.3.2(1))",
                     f2(h)
                 );
             }

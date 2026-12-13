@@ -849,7 +849,7 @@ pub fn pdf_with(
     if let Some(h) = rc.roof.h {
         d.pair(
             "Úžitkové zaťaženie strechy kat. H qk:",
-            &format!("{} kN/m² strechy", num(h, 3)),
+            &format!("{} kN/m² pôdorysu", num(h, 3)),
         );
     }
     if !rc.roof.s_note.is_empty() {
