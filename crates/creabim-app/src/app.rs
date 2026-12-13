@@ -1489,7 +1489,9 @@ impl CreaBimApp {
         let mut beside: Vec<(ElementId, ElementId)> = model
             .iter()
             .filter_map(|e| match &e.kind {
-                ElementKind::Viewport(vp) if sheets.contains(&vp.sheet) => Some((vp.sheet, vp.view)),
+                ElementKind::Viewport(vp) if sheets.contains(&vp.sheet) => {
+                    Some((vp.sheet, vp.view))
+                }
                 _ => None,
             })
             .collect();

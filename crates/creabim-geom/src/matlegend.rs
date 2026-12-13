@@ -1367,7 +1367,9 @@ mod renovation {
         );
         let legend = Element::new(
             "Legend",
-            ElementKind::View(View::schedule(creabim_core::ScheduleCategory::MaterialLegend)),
+            ElementKind::View(View::schedule(
+                creabim_core::ScheduleCategory::MaterialLegend,
+            )),
         );
         let (sid, lid) = (section.id, legend.id);
         Transaction::new("t")
@@ -1389,7 +1391,12 @@ mod renovation {
             .iter()
             .filter(|e| matches!(e.kind, ElementKind::Slab(_)))
             .filter_map(|e| creabim_core::assembly_of(&m, e))
-            .flat_map(|(_, a)| a.layers.iter().filter_map(|l| l.material).collect::<Vec<_>>())
+            .flat_map(|(_, a)| {
+                a.layers
+                    .iter()
+                    .filter_map(|l| l.material)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         assert!(rows.iter().any(|r| floor_layers.contains(&r.material)));
     }

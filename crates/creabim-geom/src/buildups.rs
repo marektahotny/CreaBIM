@@ -23,7 +23,10 @@ pub struct BuildUp {
 fn listed(e: &creabim_core::Element) -> bool {
     matches!(
         e.kind,
-        ElementKind::Slab(_) | ElementKind::Roof(_) | ElementKind::Ceiling(_) | ElementKind::Soffit(_)
+        ElementKind::Slab(_)
+            | ElementKind::Roof(_)
+            | ElementKind::Ceiling(_)
+            | ElementKind::Soffit(_)
     ) || e.mark.as_deref().is_some_and(|m| !m.trim().is_empty())
 }
 
@@ -193,7 +196,9 @@ mod tests {
         let all = build_ups(&m, None);
         let one = m
             .iter()
-            .find(|e| matches!(e.kind, ElementKind::Slab(_)) && creabim_core::assembly_of(&m, e).is_some())
+            .find(|e| {
+                matches!(e.kind, ElementKind::Slab(_)) && creabim_core::assembly_of(&m, e).is_some()
+            })
             .expect("a slab with a build-up");
         let some = build_ups(&m, Some(&[one.id]));
         assert_eq!(some.len(), 1);

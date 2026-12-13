@@ -1313,8 +1313,8 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
     // the sections carry the legend of materials too, as the office's
     // ASR_006 does: of what they cut, and the build-ups of what they cut
     // (George 2026-12-12)
-    let materials = (frame || !crate::matlegend::rows(model).is_empty())
-        .then(|| sections_legend(&mut b));
+    let materials =
+        (frame || !crate::matlegend::rows(model).is_empty()).then(|| sections_legend(&mut b));
     let build_ups = (frame || !crate::buildups::build_ups(model, None).is_empty())
         .then(|| build_ups_table(&mut b));
     b.sheet(
@@ -1767,11 +1767,10 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
 /// The legend of materials of the sections: one of every storey that
 /// stands beside no plan, made when there is none.
 fn sections_legend(b: &mut Builder) -> ElementId {
-    let found = b
-        .m
-        .iter()
-        .find(|e| is_sections_legend(&b.m, e))
-        .map(|e| e.id);
+    let found =
+        b.m.iter()
+            .find(|e| is_sections_legend(&b.m, e))
+            .map(|e| e.id);
     found.unwrap_or_else(|| {
         b.view(
             tr("Legend of materials of the sections"),
@@ -1793,7 +1792,13 @@ fn is_sections_legend(m: &Model, e: &Element) -> bool {
 /// The table of build-ups, made when there is none.
 fn build_ups_table(b: &mut Builder) -> ElementId {
     b.find(|_, v| {
-        matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::BuildUpLegend, .. })
+        matches!(
+            v.kind,
+            ViewKind::Schedule {
+                category: ScheduleCategory::BuildUpLegend,
+                ..
+            }
+        )
     })
     .unwrap_or_else(|| {
         b.view(
@@ -1856,7 +1861,9 @@ pub fn section_sheet_legends(model: &Model) -> Option<Transaction> {
             ElementKind::Viewport(vp) => {
                 section_sheets.contains(&vp.sheet)
                     && is_legend(model, vp.view)
-                    && !model.get(vp.view).is_some_and(|x| is_sections_legend(model, x))
+                    && !model
+                        .get(vp.view)
+                        .is_some_and(|x| is_sections_legend(model, x))
             }
             _ => false,
         })

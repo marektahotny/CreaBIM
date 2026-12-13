@@ -1225,8 +1225,8 @@ pub fn schedule_drawing(view: ElementId, title: &str, s: &Schedule) -> PlanView 
     let totals_top = tops[s.rows.len()];
     // the rows of sums: those over the totals, then the totals
     // (a table of build-ups sums nothing: no empty row under it)
-    let no_sums = s.category == ScheduleCategory::BuildUpLegend
-        && s.totals.iter().all(|t| t.is_empty());
+    let no_sums =
+        s.category == ScheduleCategory::BuildUpLegend && s.totals.iter().all(|t| t.is_empty());
     let sums: Vec<&Vec<String>> = s
         .above_totals
         .iter()
