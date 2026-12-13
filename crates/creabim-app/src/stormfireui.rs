@@ -1596,23 +1596,87 @@ fn drain_body(
         "ΣDU / fixtures",
         format!("{} l/s / {}", num(r.sum_du, 1), r.fixtures),
     );
+    // Qww by the formula (STN EN 12056-2 čl. 6.3.1), and the flow the
+    // pipes are sized for: no less than the largest DU (čl. 6.3.4 b)
     row(
         ui,
         "Waste flow at the outlet Qww",
-        format!("{} l/s", num(r.flow_ls, 2)),
+        format!(
+            "{} l/s (= {} · √{})",
+            num(r.qww_ls, 2),
+            num(r.k_used, 1),
+            num(r.sum_du, 1)
+        ),
+    );
+    row(
+        ui,
+        "Design flow Q (STN EN 12056-2 čl. 6.3.4)",
+        if r.max_du > r.qww_ls + 1e-9 {
+            format!(
+                "{} l/s ({} {} l/s)",
+                num(r.flow_ls, 2),
+                t("the largest DU of a fixture,"),
+                num(r.max_du, 1)
+            )
+        } else {
+            format!("{} l/s (= Qww)", num(r.flow_ls, 2))
+        },
     );
     if r.outlet_dn > 0.0 {
-        row(
-            ui,
-            "Outlet pipe",
-            format!(
-                "DN {}, {} {} %, v = {} m/s",
-                num(r.outlet_dn, 0),
-                t("filled"),
-                num(r.outlet_fill * 100.0, 0),
-                num(r.outlet_velocity, 2)
-            ),
-        );
+        // the pipe as drawn, where it leaves into, and what the
+        // calculation would size it to (George 2026-12-13: "ktoré je tam
+        // myslené výstupné potrubie?")
+        let into = r
+            .outlet_into
+            .and_then(|id| model.get(id))
+            .map(|e| format!(", {} {}", t("drains into"), e.name))
+            .unwrap_or_default();
+        let drawn = r.outlet_drawn_dn > 0.0;
+        crate::props::row_wrapped(ui, "Outlet pipe (last piece, into the outlet)", |ui| {
+            ui.vertical(|ui| {
+                let dn = if drawn {
+                    r.outlet_drawn_dn
+                } else {
+                    r.outlet_dn
+                };
+                if ui.link(format!("DN {}{into}", num(dn, 0))).clicked() {
+                    *select = r.outlet_pipe;
+                }
+                if drawn {
+                    let cap = r.outlet_capacity.map_or(String::new(), |c| {
+                        format!(
+                            "; Qmax {} l/s ({})",
+                            num(c, 1),
+                            t("STN 73 6760 tab. 13, filled 70 %")
+                        )
+                    });
+                    ui.add(
+                        egui::Label::new(format!(
+                            "{} {} %: {} {} %, v = {} m/s{cap}",
+                            t("slope"),
+                            num(r.outlet_slope * 100.0, 1),
+                            t("filled"),
+                            num(r.outlet_drawn_fill * 100.0, 0),
+                            num(r.outlet_drawn_velocity, 2)
+                        ))
+                        .wrap(),
+                    );
+                }
+                if !drawn || (r.outlet_dn - r.outlet_drawn_dn).abs() > 1e-6 {
+                    ui.add(
+                        egui::Label::new(format!(
+                            "{} DN {}: {} {} %, v = {} m/s",
+                            t("Enough by the calculation:"),
+                            num(r.outlet_dn, 0),
+                            t("filled"),
+                            num(r.outlet_fill * 100.0, 0),
+                            num(r.outlet_velocity, 2)
+                        ))
+                        .wrap(),
+                    );
+                }
+            });
+        });
     }
     row(ui, "Stacks", r.stacks.to_string());
     if r.fixtures == 0 {
@@ -2126,7 +2190,7 @@ fn drain_body(
         *funnels = true;
     }
     ui.add_space(6.0);
-    ui.weak(t("Qww = K·√ΣDU, no less than the largest fixture's DU. Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
+    ui.weak(t("Qww = K·√ΣDU; every pipe takes at least the largest fixture's DU (STN EN 12056-2 čl. 6.3.4). Horizontal pipes half full (h/d 0.5, kb 1 mm), connecting pipes the fixture's DN, stacks by their capacity (square or swept entries by the branch fitting chosen), DN 100 downstream of a WC. Yellow: under the least fall, or slower than 0.7 m/s."));
     if r.pipes.iter().any(|p| p.offset_wider) {
         ui.weak(t("* A stack bent more than 45° from the upright (at most 88.5°): from just above its highest bend down one DN wider than its flow asks, its lying part at 2 % at least; above a bend with more than 30 m of stack its bypass also at 2 % (STN 73 6760, after Peráčková, TZB-info 2018)."));
     }
