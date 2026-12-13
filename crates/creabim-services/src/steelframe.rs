@@ -27,7 +27,7 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use crate::frame3d::{self, Case, Forces, LineLoad, Member, Node, NodeLoad, Solution};
+use crate::frame3d::{self, Case, Forces, LineLoad, Member, Node, NodeLoad, PointLoad, Solution};
 use crate::statics::{self, value, T_COMBINATION, T_PSI};
 use crate::wind::{self, RoofWind};
 use creabim_core::fireparams::ParamTable;
@@ -1347,6 +1347,7 @@ fn loads(
                     m: DVec3::ZERO,
                 })
                 .collect(),
+            points: vec![],
         }
     };
     let mk = |name: &str, mark: &str, kind: Kind, a: &[DVec3]| {
@@ -1886,6 +1887,120 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
     (out_c, waits)
 }
 
+/// The roof's point load Qk of category H (SK NA tab. 6.10), each a case
+/// of its own leading alone like H (never with qk, the snow or the wind:
+/// STN EN 1991-1-1, 6.3.4.2(3)P, 3.3.2(1)): down in the middle of each
+/// member carrying the roofing and at a free end; only the places worst
+/// for some member (its largest |M|) are kept.
+fn point_cases(
+    out: &SteelFrame,
+    tables: &[ParamTable],
+    solver: &mut frame3d::Solver,
+) -> Vec<LoadCase> {
+    if !out.cases.iter().any(|c| c.kind == Kind::Imposed) {
+        return vec![];
+    }
+    let Some(qk) = statics::roof_h_point(tables, out.roof.pitch).filter(|q| *q > 0.0) else {
+        return vec![];
+    };
+    let fe = &out.fe;
+    let degree = |n: usize| fe.members.iter().filter(|m| m.a == n || m.b == n).count();
+    let held = |n: usize| out.supports.iter().any(|s| s.node == n);
+    let down = DVec3::new(0.0, 0.0, -qk);
+    let mut places: Vec<(Case, String)> = vec![];
+    for b in out.bars.iter().filter(|b| b.carries) {
+        let len = b.length();
+        // the middle of the member (a quarter or three quarters govern
+        // no bending more)
+        {
+            let x = 0.5 * len;
+            let k = b.at.iter().rposition(|a| *a <= x + 1e-9).unwrap_or(0);
+            let Some(&mi) = b.elems.get(k) else { continue };
+            // on a tenth of its member: where the checks look
+            let le = fe.length(&fe.members[mi]).max(1e-9);
+            let at = ((x - b.at[k]) / le * 10.0).round().clamp(0.0, 10.0) * le / 10.0;
+            let x = b.at[k] + at;
+            places.push((
+                Case {
+                    points: vec![PointLoad {
+                        member: mi,
+                        at,
+                        f: down,
+                    }],
+                    ..Default::default()
+                },
+                format!("{} {} m", b.mark, num(x, 2)),
+            ));
+        }
+        // a free end (an overhang's tip)
+        let ends = [
+            b.elems.first().map(|&e| (fe.members[e].a, 0.0)),
+            b.elems.last().map(|&e| (fe.members[e].b, len)),
+        ];
+        for (n, x) in ends.into_iter().flatten() {
+            if degree(n) == 1 && !held(n) {
+                places.push((
+                    Case {
+                        nodes: vec![NodeLoad {
+                            node: n,
+                            f: down,
+                            m: DVec3::ZERO,
+                        }],
+                        ..Default::default()
+                    },
+                    format!("{} {} m", b.mark, num(x, 2)),
+                ));
+            }
+        }
+    }
+    let solved: Vec<(usize, Solution)> = places
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Some((i, solver.solve(&p.0).ok()?)))
+        .collect();
+    let mut keep = vec![false; places.len()];
+    let peak = |sol: &Solution, m: usize| -> f64 {
+        let l = fe.length(&fe.members[m]);
+        (0..=10)
+            .map(|st| {
+                let f = sol.forces(m, l * st as f64 / 10.0);
+                f.my.abs().max(f.mz.abs())
+            })
+            .fold(0.0, f64::max)
+    };
+    for m in 0..fe.members.len() {
+        {
+            let best = solved
+                .iter()
+                .map(|(i, sol)| (*i, peak(sol, m)))
+                .filter(|x| x.1 > 1e-9)
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, _)) = best {
+                keep[i] = true;
+            }
+        }
+    }
+    places
+        .iter()
+        .zip(keep)
+        .filter(|x| x.1)
+        .enumerate()
+        .map(|(k, ((case, at), _))| {
+            let case = case.clone();
+            LoadCase {
+                name: format!(
+                    "Úžitkové – bodové Qk = {} kN strechy kategórie H ({at})",
+                    num(qk, 2)
+                ),
+                mark: format!("Qk{}", k + 1),
+                kind: Kind::Imposed,
+                total: case.total(fe),
+                case,
+            }
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------ main
 
 /// The calculation.
@@ -1968,10 +2083,13 @@ pub fn calc(
         return out;
     }
     loads(model, &mut out, ss, s, tables);
+    let mut solver = out.fe.solver();
+    // the roof's point load Qk on its own (STN EN 1991-1-1, 6.3.4.2(3)P)
+    let more = point_cases(&out, tables, &mut solver);
+    out.cases.extend(more);
     let altitude = statics::site_altitude(model, ss);
     let (list, waits) = combos(&out, tables, altitude);
     out.waits.extend(waits);
-    let mut solver = out.fe.solver();
     // each case alone (characteristic reactions)
     let mut per_case: Vec<Option<Solution>> = vec![];
     for c in &out.cases {
@@ -3418,6 +3536,20 @@ mod tests {
             .combos
             .iter()
             .all(|c| c.factors[h] == 0.0 || c.factors[sn] == 0.0));
+        // the point load Qk 1 kN, each place a case leading alone
+        let qk: Vec<usize> = (0..r.cases.len())
+            .filter(|&i| r.cases[i].mark.starts_with("Qk"))
+            .collect();
+        assert!(!qk.is_empty());
+        for &i in &qk {
+            assert!((r.cases[i].total.z + 1.0).abs() < 1e-9);
+            for c in r.combos.iter().filter(|c| c.factors[i] != 0.0) {
+                let others = (0..r.cases.len())
+                    .filter(|&j| j != i && c.factors[j] != 0.0)
+                    .all(|j| matches!(r.cases[j].kind, Kind::SelfWeight | Kind::Permanent));
+                assert!(others, "{}", c.name);
+            }
+        }
     }
 
     #[test]

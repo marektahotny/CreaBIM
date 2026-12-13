@@ -1040,8 +1040,25 @@ impl PointRow {
 }
 
 /// The imposed load of a roof not accessible (category H) at `pitch`°,
-/// kN/m² of its slope: SK NA tab. 6.10, under 20° and over 40° as given,
-/// between them straight between the two (pozn. 2).
+/// kN/m² of the roof's plan (STN EN 1991-1-1, 6.3.4.2(1)): SK NA tab.
+/// 6.10, under 20° and over 40° as given, between them straight between
+/// the two (pozn. 2).
+/// The point load Qk of a roof not accessible (category H) at `pitch`°,
+/// kN (SK NA tab. 6.10; between 20° and 40° the larger of the two): it
+/// is checked on its own, never with qk (STN EN 1991-1-1, 6.3.4.2(3)P),
+/// the snow or the wind (3.3.2(1)).
+pub fn roof_h_point(tables: &[ParamTable], pitch: f64) -> Option<f64> {
+    let flat = value(tables, T_IMPOSED, "H_flat", "Qk");
+    let steep = value(tables, T_IMPOSED, "H_steep", "Qk");
+    if pitch <= 20.0 {
+        flat
+    } else if pitch >= 40.0 {
+        steep
+    } else {
+        Some(flat?.max(steep?))
+    }
+}
+
 pub fn roof_h(tables: &[ParamTable], pitch: f64) -> Option<f64> {
     let flat = value(tables, T_IMPOSED, "H_flat", "qk")?;
     let steep = value(tables, T_IMPOSED, "H_steep", "qk")?;

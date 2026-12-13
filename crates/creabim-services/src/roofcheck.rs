@@ -25,7 +25,8 @@
 
 #![allow(clippy::needless_range_loop)] // index loops over matrices and dofs
 
-use crate::frame2d::{self, Case, LineLoad, Member, Node, NodeLoad, Solution};
+use crate::frame2d::DIVISIONS;
+use crate::frame2d::{self, Case, LineLoad, Member, Node, NodeLoad, PointLoad, Solution};
 use crate::statics::{self, value, T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION};
 use crate::statics::{T_TIMBER_DURATION, T_TIMBER_GAMMA, T_TIMBER_KDEF, T_TIMBER_KMOD};
 use crate::wind::{self, RoofWind};
@@ -364,6 +365,8 @@ pub struct LoadTable {
     /// The imposed load of category H, kN/m² of the roof's plan, when
     /// known.
     pub h: Option<f64>,
+    /// Its point load Qk, kN, checked on its own.
+    pub h_point: Option<f64>,
 }
 
 /// A check of one member: the governing point and every criterion.
@@ -1347,6 +1350,159 @@ fn combos(
     (out, waits)
 }
 
+/// The point load Qk of a roof of category H checked on its own (STN EN
+/// 1991-1-1, 6.3.4.2(3)P): γG·G + γQ·Qk at each place given (a case
+/// with the force and where it stands), never with qk, the snow or the
+/// wind (3.3.2(1)); by 6.10ab the 6.10b form (ξ·γG), its 6.10a has ψ0 of
+/// H = 0 and is the permanent load's own.
+fn point_combos(
+    fe: &frame2d::Frame,
+    cases: &[Option<Solution>],
+    places: &[(Case, String)],
+    tables: &[ParamTable],
+    service: u8,
+) -> Vec<Combo> {
+    let c = |k: &str| value(tables, T_COMBINATION, k, "value");
+    let expr = tables
+        .iter()
+        .find(|t| t.id == T_COMBINATION)
+        .map(|t| t.cell("expression", "value").trim().to_string())
+        .unwrap_or_default();
+    let (Some(gs), Some(gq)) = (c("gamma_G_sup"), c("gamma_Q")) else {
+        return vec![];
+    };
+    let kg = if expr == "6.10ab" {
+        match c("xi") {
+            Some(xi) => xi * gs,
+            None => return vec![],
+        }
+    } else {
+        gs
+    };
+    let (km, class) = kmod(tables, service, "Q");
+    let mut g = Solution::default();
+    for i in 0..2 {
+        if let Some(sol) = &cases[i] {
+            g.add_scaled(sol, kg);
+        }
+    }
+    let mut f = [0.0; NC];
+    f[0] = kg;
+    f[1] = kg;
+    // only the places worst for some member (its |M| largest): the
+    // others govern nothing
+    let solved: Vec<(Solution, &String)> = places
+        .iter()
+        .filter_map(|(case, at)| Some((fe.solve(case)?, at)))
+        .collect();
+    let peak = |q: &Solution, i: usize| -> f64 {
+        q.stations[i]
+            .iter()
+            .map(|st| st.m.abs())
+            .fold(0.0, f64::max)
+    };
+    let mut keep = vec![false; solved.len()];
+    for i in 0..fe.members.len() {
+        {
+            let best = (0..solved.len())
+                .map(|k| (k, peak(&solved[k].0, i)))
+                .filter(|x| x.1 > 1e-9)
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((k, _)) = best {
+                keep[k] = true;
+            }
+        }
+    }
+    let mut out = vec![];
+    for (q, at) in solved.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0) {
+        let mut sol = g.clone();
+        sol.add_scaled(&q, gq);
+        out.push(Combo {
+            name: format!("{:.2}·G1 + {:.2}·G2 + {:.2}·Qk ({at})", kg, kg, gq).replace('.', ","),
+            factors: f,
+            uls: true,
+            kmod: km,
+            kmod_class: class.clone(),
+            sol,
+        });
+    }
+    out
+}
+
+/// Where Qk stands on a cross frame: the middle of each span of the
+/// members carrying the roof, and the free end of an overhang.
+fn point_places(f: &Frame, qk: f64) -> Vec<(Case, String)> {
+    let mut out = vec![];
+    let (lo, hi) =
+        f.fe.nodes
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |a, n| {
+                (a.0.min(n.x), a.1.max(n.x))
+            });
+    let centre = (lo + hi) / 2.0;
+    let attached = |n: usize| {
+        let by = f.fe.members.iter().filter(|m| m.a == n || m.b == n).count();
+        let held = f.fe.nodes[n].fix.iter().any(|x| *x) || f.supports.iter().any(|s| s.node == n);
+        by > 1 || held
+    };
+    for (i, m) in f.fe.members.iter().enumerate() {
+        let fm = &f.members[f.owner[i]];
+        if !matches!(fm.role, Role::Rafter | Role::Sprocket) {
+            continue;
+        }
+        let (fa, fb) = (attached(m.a), attached(m.b));
+        let ks: Vec<usize> = match (fa, fb) {
+            (true, true) => vec![DIVISIONS / 2],
+            (false, true) => vec![0],
+            (true, false) => vec![DIVISIONS],
+            (false, false) => continue,
+        };
+        // where along the member as drawn
+        let start: f64 = fm
+            .fe
+            .iter()
+            .take_while(|&&j| j != i)
+            .map(|&j| seg_length(f, j))
+            .sum();
+        let len = seg_length(f, i);
+        // a rafter pair has one mark: which side
+        let mid_x = (f.fe.nodes[m.a].x + f.fe.nodes[m.b].x) / 2.0;
+        let twin = f
+            .members
+            .iter()
+            .filter(|o| o.mark == fm.mark && o.role == fm.role)
+            .count()
+            > 1;
+        let side = match (twin, mid_x < centre) {
+            (false, _) => "",
+            (true, true) => " vľavo",
+            (true, false) => " vpravo",
+        };
+        for k in ks {
+            let x = start + len * k as f64 / DIVISIONS as f64;
+            out.push((
+                Case {
+                    points: vec![PointLoad {
+                        member: i,
+                        k,
+                        fx: 0.0,
+                        fz: -qk,
+                    }],
+                    ..Default::default()
+                },
+                format!("{}{side} {} m", fm.mark, f2(x)),
+            ));
+        }
+    }
+    out
+}
+
+fn seg_length(f: &Frame, i: usize) -> f64 {
+    let m = f.fe.members[i];
+    let (p, q) = (f.fe.nodes[m.a], f.fe.nodes[m.b]);
+    ((q.x - p.x).powi(2) + (q.z - p.z).powi(2)).sqrt()
+}
+
 // ---------------------------------------------------------------- checks
 
 struct Strength {
@@ -2110,6 +2266,13 @@ pub fn check(
                     f2(h)
                 );
             }
+            out.roof.h_point = statics::roof_h_point(tables, pitch);
+            if let Some(q) = out.roof.h_point {
+                out.roof.s_note += &format!(
+                    "; bodové Qk = {} kN zvisle na krokve (v strede každého poľa a na konci previsu) a na väznice nad krokvou, posúdené samostatne – nie spolu s qk, snehom ani vetrom (6.3.4.2(3)P)",
+                    f2(q)
+                );
+            }
         }
         let g_roof = s.roof_g.unwrap_or_else(|| {
             roof.map(|r| roof_table(model, Some(r.0), ss, s, tables, (None, String::new()), gg).g)
@@ -2177,6 +2340,12 @@ pub fn check(
             }
         }
         f.combos = cs;
+        // the roof's point load Qk on its own (6.3.4.2(3)P)
+        if let Some(qk) = statics::roof_h_point(tables, pitch).filter(|q| *q > 0.0) {
+            let places = point_places(&f, qk);
+            let more = point_combos(&f.fe, &sols, &places, tables, ss.service_class);
+            f.combos.extend(more);
+        }
         frames.push(f);
     }
     // frames alike stand as one: the one worst off (the wind differs at
@@ -2307,6 +2476,7 @@ pub fn check(
             g: s.ceiling,
             s: None,
             h: None,
+            h_point: None,
             s_note: String::new(),
         };
     }
@@ -2542,6 +2712,36 @@ fn purlins(
         let drift = sols[3].is_some();
         let (cs, _) = combos(&sols, tables, ss.service_class, drift, snow_key);
         f.combos = cs;
+        // the roof's point load Qk on a rafter right over the purlin
+        // gives it whole: at each rafter on its own (6.3.4.2(3)P)
+        let pitch = cross.iter().map(|c| c.pitch).fold(0.0, f64::max);
+        if let Some(qk) = statics::roof_h_point(tables, pitch).filter(|q| *q > 0.0) {
+            let x0 = f.fe.nodes.iter().map(|n| n.x).fold(f64::INFINITY, f64::min);
+            let places: Vec<(Case, String)> = pts
+                .iter()
+                .filter_map(|(q, _)| {
+                    let node =
+                        f.fe.nodes
+                            .iter()
+                            .position(|nd| DVec2::new(nd.x, nd.z).distance(*q) < 0.02)?;
+                    let at = f2(f.fe.nodes[node].x - x0);
+                    Some((
+                        Case {
+                            nodes: vec![NodeLoad {
+                                node,
+                                fx: 0.0,
+                                fz: -qk,
+                                m: 0.0,
+                            }],
+                            ..Default::default()
+                        },
+                        format!("nad krokvou {at} m"),
+                    ))
+                })
+                .collect();
+            let more = point_combos(&f.fe, &sols, &places, tables, ss.service_class);
+            f.combos.extend(more);
+        }
         f.alike = 1;
         out.push(f);
     }
@@ -2854,6 +3054,40 @@ mod sample {
         assert!((24.0..29.0).contains(&collar.n), "{}", collar.n);
     }
 
+    /// A Qk combination = γG·G + γQ·(the force alone): its moments less
+    /// the permanent part are 1,5 × those of 1 kN at that place.
+    #[test]
+    fn a_point_load_combination_is_the_force_times_gamma_q() {
+        let Some(tables) = tables() else {
+            eprintln!("CREABIM_ROOF_TSV not set: the check skipped");
+            return;
+        };
+        let m = sample_roof(1, 0.9);
+        let s = Settings {
+            roof_g: Some(0.70),
+            snow: Some(0.20),
+            ..Default::default()
+        };
+        let r = check(&m, &statics::Settings::default(), &s, &tables);
+        let f = r.frames.iter().find(|f| f.cross).unwrap();
+        let g = f
+            .combos
+            .iter()
+            .find(|c| c.uls && c.name == "1,35·G1 + 1,35·G2")
+            .unwrap();
+        let places = point_places(f, 1.0);
+        let q = f.combos.iter().find(|c| c.name.contains("Qk")).unwrap();
+        let at = q.name.split('(').nth(1).unwrap().trim_end_matches(')');
+        let (case, _) = places.iter().find(|p| p.1 == at).unwrap();
+        let one = f.fe.solve(case).unwrap();
+        for (i, st) in q.sol.stations.iter().enumerate() {
+            for (k, x) in st.iter().enumerate() {
+                let want = g.sol.stations[i][k].m + 1.5 * one.stations[i][k].m;
+                assert!((x.m - want).abs() < 1e-9, "{} {}", x.m, want);
+            }
+        }
+    }
+
     /// Little snow on the sample roof: the roof's imposed load H (SK NA
     /// tab. 6.10) governs the rafter, alone, never with the snow or wind.
     #[test]
@@ -2879,6 +3113,21 @@ mod sample {
         for f in &r.frames {
             for c in &f.combos {
                 assert!(c.factors[H] == 0.0 || c.factors[2..H].iter().all(|v| *v == 0.0));
+            }
+        }
+        // the point load Qk 1,0 kN on its own (6.3.4.2(3)P): only the
+        // permanent load with it, on the cross frames and the purlins
+        assert_eq!(r.roof.h_point, Some(1.0));
+        for f in &r.frames {
+            let qk: Vec<_> = f.combos.iter().filter(|c| c.name.contains("Qk")).collect();
+            assert!(!qk.is_empty(), "{}", f.name);
+            for c in qk {
+                assert!(
+                    c.uls && c.factors[2..].iter().all(|v| *v == 0.0),
+                    "{}",
+                    c.name
+                );
+                assert!(c.factors[0] > 1.0);
             }
         }
         // much snow: the snow governs as before
