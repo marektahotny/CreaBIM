@@ -846,6 +846,12 @@ pub fn pdf_with(
             &format!("{} kN/m² pôdorysu", num(sv, 3)),
         );
     }
+    if let Some(h) = rc.roof.h {
+        d.pair(
+            "Úžitkové zaťaženie strechy kat. H qk:",
+            &format!("{} kN/m² strechy", num(h, 3)),
+        );
+    }
     if !rc.roof.s_note.is_empty() {
         d.para(&rc.roof.s_note, 2.5);
     }
@@ -898,7 +904,7 @@ pub fn pdf_with(
         d.subheading("Kombinácie");
         d.para(
             "G1 vlastná tiaž, G2 stále, S sneh, Sľ sneh vľavo odľahčený, Sp sneh vpravo odľahčený, \
-             W1… vietor (smer a oblasti v zozname zaťažovacích stavov).",
+             H úžitkové zaťaženie strechy kategórie H (nikdy so snehom ani vetrom), W1… vietor (smer a oblasti v zozname zaťažovacích stavov).",
             2.4,
         );
         let rows: Vec<Vec<String>> = fr

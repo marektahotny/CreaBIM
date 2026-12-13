@@ -1269,6 +1269,27 @@ pub fn roof_wind(
     })
 }
 
+/// The site's altitude for the snow, m n. m.: the one typed in the
+/// statics, else the project's ±0,000.
+pub fn site_altitude(model: &Model, s: &Settings) -> f64 {
+    s.altitude.unwrap_or_else(|| {
+        model
+            .project_info()
+            .map(|(_, p)| p.elevation)
+            .unwrap_or(0.0)
+    })
+}
+
+/// The row of ψ for the snow by the site's altitude (STN EN 1990 + NA1,
+/// tab. A1.1: H ≤ 1000 m n. m. or above).
+pub fn snow_psi_key(altitude: f64) -> &'static str {
+    if altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    }
+}
+
 /// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
 pub fn ground_snow(tables: &[ParamTable], zone: &str, altitude: f64) -> Option<f64> {
     if zone.trim().is_empty() {
@@ -1725,12 +1746,7 @@ fn nearest_truss(
 /// The loads of the model, run down from the roof to the footings.
 pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
     let mut out = TakeDown::default();
-    let altitude = s.altitude.unwrap_or_else(|| {
-        model
-            .project_info()
-            .map(|(_, p)| p.elevation)
-            .unwrap_or(0.0)
-    });
+    let altitude = site_altitude(model, s);
     out.altitude = altitude;
     out.sk = ground_snow(tables, &s.snow_zone, altitude);
     let (walls, beams) = supports(model);
@@ -3636,11 +3652,7 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         "STN EN 1990, STN EN 1991 (hodnoty z noriem doplní projektant)",
     );
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
-    let snow = if t.altitude > 1000.0 {
-        "snow_above_1000"
-    } else {
-        "snow_up_to_1000"
-    };
+    let snow = snow_psi_key(t.altitude);
     for a in &t.areas {
         let mut v = vec![
             V::num("area", "Plocha (pôdorys)", a.area, Unit::M2),
