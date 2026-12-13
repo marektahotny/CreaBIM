@@ -2230,7 +2230,9 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                                                            // never taken with the snow (STN EN 1991-1-1, 3.3.2(1)): the
                                                            // larger of the two goes down (George 2026-12-10: "prečo je qk
                                                            // všade nulové?")
-        let roof_q = roof_h(tables, pitch).map(|h| h / cos);
+                                                           // per m² of the roof's plan, as the snow (STN EN 1991-1-1,
+                                                           // 6.3.4.2(1): "related to the projected area of the roof")
+        let roof_q = roof_h(tables, pitch);
         let (q_roof, s_roof) = match (roof_q, roof_s) {
             (Some(h), Some(sn)) if h > sn + 1e-9 => {
                 row.qk = Some(h);
