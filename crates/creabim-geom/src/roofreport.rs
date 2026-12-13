@@ -953,6 +953,7 @@ pub fn pdf_with(
         for r in rc.reactions.iter().filter(|r| r.frame == fr.name) {
             let mut row = vec![r.what.clone()];
             row.extend(r.rz.iter().take(3).map(|v| num(*v, 2)));
+            row.push(num(r.rz[roofcheck::H], 2));
             row.push(opt(r.rz_d, 2));
             row.push(opt(r.rz_min, 2));
             row.push(opt(r.rx_d, 2));
@@ -961,19 +962,21 @@ pub fn pdf_with(
         }
         d.table(
             &[
-                ("Podpera", 36.0, false),
-                ("Rz G1", 16.0, true),
-                ("Rz G2", 16.0, true),
-                ("Rz S", 16.0, true),
-                ("Rz,d kN", 20.0, true),
-                ("Rz,d min", 20.0, true),
-                ("Rx,d kN", 20.0, true),
-                ("Rz,d kN/m", 24.0, true),
+                ("Podpera", 34.0, false),
+                ("Rz G1", 14.0, true),
+                ("Rz G2", 14.0, true),
+                ("Rz S", 14.0, true),
+                ("Rz H", 14.0, true),
+                ("Rz,d kN", 18.0, true),
+                ("Rz,d min", 18.0, true),
+                ("Rx,d kN", 18.0, true),
+                ("Rz,d kN/m", 20.0, true),
             ],
             &rows,
         );
         d.para(
-            "Rz charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh), \
+            "Rz charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh, H úžitkové \
+             zaťaženie strechy), \
              Rz,d a Rx,d najnepriaznivejšie z kombinácií únosnosti, Rz,d min najmenšia, kladné \
              nahor; záporná = podpera sa dvíha, kotviť.",
             2.4,
