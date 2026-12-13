@@ -64,11 +64,23 @@ pub struct NodeLoad {
     pub m: f64,
 }
 
+/// A force at a point of a member, global components; the point is one
+/// of the member's stations (`k` of [`DIVISIONS`] from its start), so the
+/// stations of every case line up and a peak under it is never missed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointLoad {
+    pub member: usize,
+    pub k: usize,
+    pub fx: f64,
+    pub fz: f64,
+}
+
 /// One load case.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Case {
     pub lines: Vec<LineLoad>,
     pub nodes: Vec<NodeLoad>,
+    pub points: Vec<PointLoad>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -187,6 +199,20 @@ fn fef(px: f64, pw: f64, l: f64) -> [f64; 6] {
         -px * l / 2.0,
         -pw * l / 2.0,
         pw * l * l / 12.0,
+    ]
+}
+
+/// Fixed-end forces as [`fef`] for a force px along and pw square to the
+/// member at `a` from its start.
+fn fef_point(px: f64, pw: f64, a: f64, l: f64) -> [f64; 6] {
+    let b = l - a;
+    [
+        -px * b / l,
+        -pw * b * b * (3.0 * a + b) / l.powi(3),
+        -pw * a * b * b / (l * l),
+        -px * a / l,
+        -pw * a * a * (a + 3.0 * b) / l.powi(3),
+        pw * a * a * b / (l * l),
     ]
 }
 
@@ -334,11 +360,36 @@ impl Frame {
                 loads_local[ll.member].1 += pw;
             }
         }
+        // point loads, local: (a, along, square)
+        let mut points_local: Vec<Vec<(f64, f64, f64)>> = vec![vec![]; self.members.len()];
+        for pl in &case.points {
+            if let Some(m) = self.members.get(pl.member) {
+                let lc = self.local(m);
+                let ll = LineLoad {
+                    member: pl.member,
+                    qx: pl.fx,
+                    qz: pl.fz,
+                };
+                let (px, pw) = self.local_load(&lc, &ll);
+                let a = lc.l * pl.k.min(DIVISIONS) as f64 / DIVISIONS as f64;
+                points_local[pl.member].push((a, px, pw));
+            }
+        }
+        let fe_of = |i: usize, l: f64| -> [f64; 6] {
+            let (px, pw) = loads_local[i];
+            let mut fe = fef(px, pw, l);
+            for &(a, qx, qw) in &points_local[i] {
+                let p = fef_point(qx, qw, a, l);
+                for j in 0..6 {
+                    fe[j] += p[j];
+                }
+            }
+            fe
+        };
         let mut kc_all = vec![];
         for (i, m) in self.members.iter().enumerate() {
             let lc = self.local(m);
-            let (px, pw) = loads_local[i];
-            let fe = fef(px, pw, lc.l);
+            let fe = fe_of(i, lc.l);
             let (kc, fc) = condense(&lc.k, &fe, &released(m));
             fixed_end[i] = fc;
             // T: local = T · global
@@ -428,7 +479,7 @@ impl Frame {
             let r = released(m);
             let (px, pw) = loads_local[i];
             if !r.is_empty() {
-                let fe = fef(px, pw, lc.l);
+                let fe = fe_of(i, lc.l);
                 let k = &lc.k;
                 let c: Vec<usize> = (0..6).filter(|j| !r.contains(j)).collect();
                 let rhs: Vec<f64> = r
@@ -456,9 +507,32 @@ impl Frame {
             let mut st = vec![];
             for k in 0..=DIVISIONS {
                 let s = l * k as f64 / DIVISIONS as f64;
-                let n = -(fl[0] + px * s);
-                let v = fl[1] + pw * s;
-                let mm = -fl[2] + fl[1] * s + pw * s * s / 2.0;
+                let mut n = -(fl[0] + px * s);
+                let mut v = fl[1] + pw * s;
+                let mut mm = -fl[2] + fl[1] * s + pw * s * s / 2.0;
+                // the point loads: past one its force is in; at it the
+                // side towards the end is taken (the larger shear there)
+                let mut w_p = 0.0;
+                let mut u_p = 0.0;
+                for &(a, qx, qw) in &points_local[i] {
+                    let b = l - a;
+                    if s >= a - 1e-9 {
+                        n -= qx;
+                        v += qw;
+                        mm += qw * (s - a);
+                    }
+                    // the fixed-ended member's own displacement under it
+                    if s <= a {
+                        w_p += qw * b * b * s * s * (3.0 * a * l - (3.0 * a + b) * s)
+                            / (6.0 * ei * l.powi(3));
+                        u_p += qx * b * s / (l * ea);
+                    } else {
+                        let t = l - s;
+                        w_p += qw * a * a * t * t * (3.0 * b * l - (3.0 * b + a) * t)
+                            / (6.0 * ei * l.powi(3));
+                        u_p += qx * a * t / (l * ea);
+                    }
+                }
                 // displacement: Hermite of the end values + the load's own
                 let xi = s / l;
                 let h1 = 1.0 - 3.0 * xi * xi + 2.0 * xi.powi(3);
@@ -469,8 +543,9 @@ impl Frame {
                     + h2 * ul[2]
                     + h3 * ul[4]
                     + h4 * ul[5]
-                    + pw * s * s * (l - s) * (l - s) / (24.0 * ei);
-                let ua = ul[0] * (1.0 - xi) + ul[3] * xi + px * s * (l - s) / (2.0 * ea);
+                    + pw * s * s * (l - s) * (l - s) / (24.0 * ei)
+                    + w_p;
+                let ua = ul[0] * (1.0 - xi) + ul[3] * xi + px * s * (l - s) / (2.0 * ea) + u_p;
                 st.push(Station {
                     s,
                     n,
@@ -579,6 +654,7 @@ mod tests {
                 qz: -q,
             }],
             nodes: vec![],
+            points: vec![],
         };
         let s = fr.solve(&case).unwrap();
         let mid = s.stations[0][DIVISIONS / 2];
@@ -594,6 +670,139 @@ mod tests {
             (s.stations[0][0].v - (-q * l / 2.0)).abs() < 1e-9
                 || (s.stations[0][0].v - q * l / 2.0).abs() < 1e-9
         );
+    }
+
+    /// A force anywhere in a span: P a b / L under it, the reactions
+    /// P b / L and P a / L, and P L³ / 48 EI under it at mid-span.
+    #[test]
+    fn a_point_load_in_a_span_gives_pab_over_l() {
+        let (l, p, ei) = (5.0, 1.0, 800.0);
+        let beam = |hinged: bool| Frame {
+            nodes: if hinged {
+                // fixed ends, the member hinged at both: still simple
+                vec![
+                    Node {
+                        x: 0.0,
+                        z: 0.0,
+                        fix: [true; 3],
+                        spring: [0.0; 3],
+                    },
+                    Node {
+                        x: l,
+                        z: 0.0,
+                        fix: [false, true, true],
+                        spring: [0.0; 3],
+                    },
+                ]
+            } else {
+                vec![pinned(0.0, 0.0), roller(l, 0.0)]
+            },
+            members: vec![Member {
+                a: 0,
+                b: 1,
+                ea: 1e6,
+                ei,
+                hinge: [hinged; 2],
+            }],
+        };
+        for hinged in [false, true] {
+            let fr = beam(hinged);
+            for k in [4, DIVISIONS / 2, 15] {
+                let a = l * k as f64 / DIVISIONS as f64;
+                let b = l - a;
+                let case = Case {
+                    points: vec![PointLoad {
+                        member: 0,
+                        k,
+                        fx: 0.0,
+                        fz: -p,
+                    }],
+                    ..Default::default()
+                };
+                let s = fr.solve(&case).unwrap();
+                let at = s.stations[0][k];
+                assert!((at.m - p * a * b / l).abs() < 1e-9, "{} {}", at.m, k);
+                assert!((s.reactions[0][1] - p * b / l).abs() < 1e-9);
+                assert!((s.reactions[1][1] - p * a / l).abs() < 1e-9);
+                // the moment is linear on either side, nought at the ends
+                assert!(s.stations[0][0].m.abs() < 1e-9);
+                assert!(s.stations[0][DIVISIONS].m.abs() < 1e-9);
+                if k == DIVISIONS / 2 {
+                    let w = p * l.powi(3) / (48.0 * ei);
+                    assert!((at.uz + w).abs() < 1e-9, "{} {}", at.uz, w);
+                }
+            }
+        }
+    }
+
+    /// A force on a sloping member as on the same member cut there with
+    /// a node under the force.
+    #[test]
+    fn a_point_load_on_a_slope_matches_a_node_there() {
+        let (dx, dz) = (4.0, 2.0);
+        let k = 6;
+        let t = k as f64 / DIVISIONS as f64;
+        let whole = Frame {
+            nodes: vec![pinned(0.0, 0.0), pinned(dx, dz)],
+            members: vec![Member {
+                a: 0,
+                b: 1,
+                ea: 5e5,
+                ei: 900.0,
+                hinge: [false; 2],
+            }],
+        };
+        let cut = Frame {
+            nodes: vec![pinned(0.0, 0.0), Node::free(dx * t, dz * t), pinned(dx, dz)],
+            members: vec![
+                Member {
+                    a: 0,
+                    b: 1,
+                    ea: 5e5,
+                    ei: 900.0,
+                    hinge: [false; 2],
+                },
+                Member {
+                    a: 1,
+                    b: 2,
+                    ea: 5e5,
+                    ei: 900.0,
+                    hinge: [false; 2],
+                },
+            ],
+        };
+        let s1 = whole
+            .solve(&Case {
+                points: vec![PointLoad {
+                    member: 0,
+                    k,
+                    fx: 0.3,
+                    fz: -1.0,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let s2 = cut
+            .solve(&Case {
+                nodes: vec![NodeLoad {
+                    node: 1,
+                    fx: 0.3,
+                    fz: -1.0,
+                    m: 0.0,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        for i in [0, 2] {
+            let j = if i == 0 { 0 } else { 1 };
+            for d in 0..2 {
+                assert!((s1.reactions[j][d] - s2.reactions[i][d]).abs() < 1e-9);
+            }
+        }
+        let (a, b) = (s1.stations[0][k], s2.stations[0][DIVISIONS]);
+        assert!((a.m - b.m).abs() < 1e-9, "{} {}", a.m, b.m);
+        assert!((a.uz - b.uz).abs() < 1e-9, "{} {}", a.uz, b.uz);
+        assert!((a.ux - b.ux).abs() < 1e-9, "{} {}", a.ux, b.ux);
     }
 
     #[test]
@@ -625,6 +834,7 @@ mod tests {
                 fz: -p,
                 m: 0.0,
             }],
+            points: vec![],
         };
         let s = fr.solve(&case).unwrap();
         assert!((s.stations[0][0].m + p * l).abs() < 1e-9);
@@ -653,6 +863,7 @@ mod tests {
                 fz: -10.0,
                 m: 0.0,
             }],
+            points: vec![],
         };
         let s = fr.solve(&case).unwrap();
         // H = P l / 4 f = 10 · 8 / (4 · 2) = 10

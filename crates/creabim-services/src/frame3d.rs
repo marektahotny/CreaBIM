@@ -72,11 +72,20 @@ pub struct NodeLoad {
     pub m: DVec3,
 }
 
+/// A force at a point of a member, `at` m from its start, global.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointLoad {
+    pub member: usize,
+    pub at: f64,
+    pub f: DVec3,
+}
+
 /// One load case (or a combination's loads, factored).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Case {
     pub lines: Vec<LineLoad>,
     pub nodes: Vec<NodeLoad>,
+    pub points: Vec<PointLoad>,
 }
 
 impl Case {
@@ -94,6 +103,8 @@ impl Case {
             f: n.f * k,
             m: n.m * k,
         }));
+        self.points
+            .extend(o.points.iter().map(|p| PointLoad { f: p.f * k, ..*p }));
     }
 
     /// The loads' resultant force, global.
@@ -106,6 +117,9 @@ impl Case {
         }
         for n in &self.nodes {
             t += n.f;
+        }
+        for p in &self.points {
+            t += p.f;
         }
         t
     }
@@ -147,6 +161,9 @@ pub struct Solution {
     pub local: Vec<[f64; 12]>,
     /// Each member's uniform load in its own axes.
     pub q: Vec<DVec3>,
+    /// Each member's point loads in its own axes: where (m from its
+    /// start) and the force.
+    pub points: Vec<Vec<(f64, DVec3)>>,
     /// The members that carry (a tension-only rod pressed is out).
     pub active: Vec<bool>,
     /// Rotations no member holds (every member at the node hinged there):
@@ -246,6 +263,25 @@ fn fixed_end(q: DVec3, l: f64) -> [f64; 12] {
     f[8] = -q.z * l / 2.0;
     f[4] = q.z * l * l / 12.0;
     f[10] = -q.z * l * l / 12.0;
+    f
+}
+
+/// As [`fixed_end`] for a force `p` (own axes) at `a` from the start.
+fn fixed_end_point(p: DVec3, a: f64, l: f64) -> [f64; 12] {
+    let a = a.clamp(0.0, l);
+    let b = l - a;
+    let (l2, l3) = (l * l, l.powi(3));
+    let mut f = [0.0; 12];
+    f[0] = -p.x * b / l;
+    f[6] = -p.x * a / l;
+    f[1] = -p.y * b * b * (3.0 * a + b) / l3;
+    f[7] = -p.y * a * a * (a + 3.0 * b) / l3;
+    f[5] = -p.y * a * b * b / l2;
+    f[11] = p.y * a * a * b / l2;
+    f[2] = -p.z * b * b * (3.0 * a + b) / l3;
+    f[8] = -p.z * a * a * (a + 3.0 * b) / l3;
+    f[4] = p.z * a * b * b / l2;
+    f[10] = -p.z * a * a * b / l2;
     f
 }
 
@@ -374,9 +410,10 @@ impl Condensed {
         small_solve(krr, rhs).unwrap_or(vec![0.0; self.rel.len()])
     }
 
-    /// The fixed-end forces of a uniform local load, condensed.
-    fn fixed(&self, q: DVec3) -> [f64; 12] {
-        let f0 = fixed_end(q, self.l);
+    /// The fixed-end forces of a uniform local load and point loads,
+    /// condensed.
+    fn fixed(&self, q: DVec3, pts: &[(f64, DVec3)]) -> [f64; 12] {
+        let f0 = self.fixed_full(q, pts);
         if self.rel.is_empty() {
             return f0;
         }
@@ -451,12 +488,24 @@ impl Condensed {
         out
     }
 
+    /// Both ends fixed: the uniform load's and the point loads'.
+    fn fixed_full(&self, q: DVec3, pts: &[(f64, DVec3)]) -> [f64; 12] {
+        let mut f0 = fixed_end(q, self.l);
+        for (a, p) in pts {
+            let fp = fixed_end_point(*p, *a, self.l);
+            for i in 0..12 {
+                f0[i] += fp[i];
+            }
+        }
+        f0
+    }
+
     /// The released rotations from the kept displacements and the load.
-    fn recover(&self, u: &mut [f64; 12], q: DVec3) {
+    fn recover(&self, u: &mut [f64; 12], q: DVec3, pts: &[(f64, DVec3)]) {
         if self.rel.is_empty() {
             return;
         }
-        let f0 = fixed_end(q, self.l);
+        let f0 = self.fixed_full(q, pts);
         let rhs: Vec<f64> = self
             .rel
             .iter()
@@ -664,16 +713,24 @@ impl Solver<'_> {
                 q[ll.member] += DVec3::new(c.r[0].dot(ll.q), c.r[1].dot(ll.q), c.r[2].dot(ll.q));
             }
         }
+        let mut pts: Vec<Vec<(f64, DVec3)>> = vec![vec![]; fr.members.len()];
+        for pl in &case.points {
+            if pl.member < q.len() {
+                let c = &self.cond[pl.member];
+                let f = DVec3::new(c.r[0].dot(pl.f), c.r[1].dot(pl.f), c.r[2].dot(pl.f));
+                pts[pl.member].push((pl.at.clamp(0.0, c.l), f));
+            }
+        }
         // a member out still hands its load to its ends (a rod's own
         // weight), as on a simply supported span
         let mut f0s = vec![[0.0; 12]; fr.members.len()];
         for (mi, m) in fr.members.iter().enumerate() {
-            if q[mi] == DVec3::ZERO {
+            if q[mi] == DVec3::ZERO && pts[mi].is_empty() {
                 continue;
             }
             let c = &self.cond[mi];
             let f0 = if active[mi] {
-                c.fixed(q[mi])
+                c.fixed(q[mi], &pts[mi])
             } else {
                 let mut f = [0.0; 12];
                 f[0] = -q[mi].x * c.l / 2.0;
@@ -682,6 +739,13 @@ impl Solver<'_> {
                 f[7] = f[1];
                 f[2] = -q[mi].z * c.l / 2.0;
                 f[8] = f[2];
+                for (a, p) in &pts[mi] {
+                    let b = c.l - a;
+                    for (i, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                        f[i] -= v * b / c.l;
+                        f[6 + i] -= v * a / c.l;
+                    }
+                }
                 f
             };
             f0s[mi] = f0;
@@ -720,7 +784,7 @@ impl Solver<'_> {
                 fl[i] += k * (0..12).map(|j| c.k[i][j] * ul[j]).sum::<f64>();
             }
             if active[mi] {
-                c.recover(&mut ul, q[mi]);
+                c.recover(&mut ul, q[mi], &pts[mi]);
             }
             ends[mi] = fl;
             local[mi] = ul;
@@ -750,6 +814,7 @@ impl Solver<'_> {
             ends,
             local,
             q,
+            points: pts,
             active: active.to_vec(),
             loose: f.loose.clone(),
             unsettled: false,
@@ -963,9 +1028,16 @@ impl Solution {
         let m = DVec3::new(fa[3], fa[4], fa[5]);
         // the part after the point on the part before: R = −F − q·s, its
         // moment about the point −(M + (−s,0,0)×F + (−s²/2,0,0)×q)
-        let r = -f - q * s;
-        let mr =
+        let mut r = -f - q * s;
+        let mut mr =
             -(m + DVec3::new(-s, 0.0, 0.0).cross(f) + DVec3::new(-s * s / 2.0, 0.0, 0.0).cross(q));
+        // the point loads before it (at it: taken, the side towards the end)
+        for (a, p) in self.points.get(i).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if s >= a - 1e-9 {
+                r -= *p;
+                mr -= DVec3::new(a - s, 0.0, 0.0).cross(*p);
+            }
+        }
         Forces {
             n: r.x,
             vy: -r.y,
@@ -996,9 +1068,27 @@ impl Solution {
                 0.0
             }
         };
+        // a point load's own, both ends fixed
+        let point = |pv: f64, a: f64, ei: f64| {
+            if ei <= 0.0 {
+                return 0.0;
+            }
+            let b = l - a;
+            if s <= a {
+                pv * b * b * s * s * (3.0 * a * l - (3.0 * a + b) * s) / (6.0 * ei * l.powi(3))
+            } else {
+                let t = l - s;
+                pv * a * a * t * t * (3.0 * b * l - (3.0 * b + a) * t) / (6.0 * ei * l.powi(3))
+            }
+        };
+        let (mut pv, mut pw) = (0.0, 0.0);
+        for (a, p) in self.points.get(i).map(|v| v.as_slice()).unwrap_or(&[]) {
+            pv += point(p.y, *a, m.eiz);
+            pw += point(p.z, *a, m.eiy);
+        }
         // v with φz = v', w with φy = −w'; the chord's part taken off
-        let v = n2 * u[5] + n4 * u[11] + part(q.y, m.eiz);
-        let w = -n2 * u[4] - n4 * u[10] + part(q.z, m.eiy);
+        let v = n2 * u[5] + n4 * u[11] + part(q.y, m.eiz) + pv;
+        let w = -n2 * u[4] - n4 * u[10] + part(q.z, m.eiy) + pw;
         if !self.active.get(i).copied().unwrap_or(true) {
             return (0.0, 0.0);
         }
@@ -1059,6 +1149,7 @@ mod tests {
                 f: DVec3::new(0.0, 0.0, -10.0),
                 m: DVec3::ZERO,
             }],
+            points: vec![],
         };
         let mut sv = f.solver();
         let s = sv.solve(&case).unwrap();
@@ -1073,6 +1164,7 @@ mod tests {
                 f: DVec3::new(0.0, 0.0, 10.0),
                 m: DVec3::ZERO,
             }],
+            points: vec![],
         };
         let s = sv.solve(&up).unwrap();
         assert!(sv.alpha_cr(&s).is_none());
@@ -1132,6 +1224,7 @@ mod tests {
                     m: DVec3::ZERO,
                 },
             ],
+            points: vec![],
         };
         let mut sv = f.solver();
         let s = sv.solve(&case).unwrap();
@@ -1139,6 +1232,57 @@ mod tests {
         // the cantilever's own P–δ lowers it a little below the chord value
         let chord = 3.0 * ei / h.powi(3) * h / (2.0 * p);
         assert!(a < chord * 1.001 && a > chord * 0.9, "{a} {chord}");
+    }
+
+    /// A force in a span, both ways: PL/4 and PL³/48EI under it at
+    /// mid-span, P a b / L off it, the reactions, and the same as the
+    /// member cut there with a node under the force.
+    #[test]
+    fn a_point_load_in_a_span_by_hand() {
+        let l = 4.0;
+        for hinged in [false, true] {
+            let mut f = beam(l, [hinged; 2]);
+            f.nodes[0].fix = [true, true, true, true, hinged, hinged];
+            f.nodes[1].fix = [false, true, true, false, hinged, hinged];
+            for (at, dir) in [
+                (2.0, DVec3::new(0.0, 0.0, -1.0)),
+                (1.0, DVec3::new(0.0, -1.0, 0.0)),
+            ] {
+                let case = Case {
+                    points: vec![PointLoad {
+                        member: 0,
+                        at,
+                        f: dir,
+                    }],
+                    ..Default::default()
+                };
+                let s = f.solve(&case).unwrap();
+                let b = l - at;
+                assert!(
+                    (s.reactions[0][2] + s.reactions[0][1] - b / l).abs() < 1e-9,
+                    "{:?}",
+                    s.reactions[0]
+                );
+                assert!((s.reactions[1][2] + s.reactions[1][1] - at / l).abs() < 1e-9);
+                let m = s.forces(0, at);
+                let want = at * b / l;
+                if dir.z != 0.0 {
+                    assert!((m.my - want).abs() < 1e-9, "{m:?}");
+                    let (_, w) = s.deflection(&f, 0, at);
+                    let exact = -l.powi(3) / (48.0 * 1000.0);
+                    assert!((w - exact).abs() < 1e-9, "{w} {exact}");
+                } else {
+                    assert!((m.mz.abs() - want).abs() < 1e-9, "{m:?}");
+                    // P a² b² / (3 EIz L) under it
+                    let (v, _) = s.deflection(&f, 0, at);
+                    let exact = at * at * b * b / (3.0 * 500.0 * l);
+                    assert!((v.abs() - exact).abs() < 1e-9, "{v} {exact}");
+                }
+                // nought at the ends, linear either side
+                assert!(s.forces(0, 0.0).my.abs() < 1e-9);
+                assert!(s.forces(0, l).my.abs() < 1e-9);
+            }
+        }
     }
 
     #[test]
@@ -1153,6 +1297,7 @@ mod tests {
                 q: DVec3::new(0.0, 0.0, -2.0),
             }],
             nodes: vec![],
+            points: vec![],
         };
         let s = f.solve(&case).unwrap();
         assert!(
@@ -1187,6 +1332,7 @@ mod tests {
                 f: DVec3::new(0.0, 1.5, 0.0),
                 m: DVec3::ZERO,
             }],
+            points: vec![],
         };
         let s = f.solve(&case).unwrap();
         assert!((s.disp[1][1] - 1.5 * 27.0 / (3.0 * 500.0)).abs() < 1e-9);
@@ -1211,6 +1357,7 @@ mod tests {
                 q: DVec3::new(0.0, 0.0, -1.0),
             }],
             nodes: vec![],
+            points: vec![],
         };
         let s = f.solve(&case).unwrap();
         assert!(
@@ -1270,6 +1417,7 @@ mod tests {
                 f: DVec3::new(10.0, 0.0, 0.0),
                 m: DVec3::ZERO,
             }],
+            points: vec![],
         };
         // both rods: each takes half the shear
         let f = braced(false);
@@ -1300,6 +1448,7 @@ mod tests {
                 f: DVec3::new(1.0, 0.0, 0.0),
                 m: DVec3::ZERO,
             }],
+            points: vec![],
         };
         assert!(matches!(f.solve(&push), Err(Error::Mechanism { .. })));
     }

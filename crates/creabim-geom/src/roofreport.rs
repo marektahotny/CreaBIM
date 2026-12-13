@@ -852,6 +852,12 @@ pub fn pdf_with(
             &format!("{} kN/m² pôdorysu", num(h, 3)),
         );
     }
+    if let Some(q) = rc.roof.h_point {
+        d.pair(
+            "Bodové zaťaženie strechy kat. H Qk:",
+            &format!("{} kN, samostatne (nie s qk, snehom ani vetrom)", num(q, 2)),
+        );
+    }
     if !rc.roof.s_note.is_empty() {
         d.para(&rc.roof.s_note, 2.5);
     }
@@ -904,7 +910,8 @@ pub fn pdf_with(
         d.subheading("Kombinácie");
         d.para(
             "G1 vlastná tiaž, G2 stále, S sneh, Sľ sneh vľavo odľahčený, Sp sneh vpravo odľahčený, \
-             H úžitkové zaťaženie strechy kategórie H (nikdy so snehom ani vetrom), W1… vietor (smer a oblasti v zozname zaťažovacích stavov).",
+             H úžitkové zaťaženie strechy kategórie H (nikdy so snehom ani vetrom), Qk bodové zaťaženie strechy kategórie H \
+             (samostatne, v zátvorke prút a miesto; uvedené len miesta, ktoré sú pre niektorý prút najhoršie), W1… vietor (smer a oblasti v zozname zaťažovacích stavov).",
             2.4,
         );
         let rows: Vec<Vec<String>> = fr
