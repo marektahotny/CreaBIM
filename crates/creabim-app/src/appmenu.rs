@@ -2579,7 +2579,14 @@ mod tests {
         // and its excavation plan (George 2026-12-04)
         let added = usize::from(!takeoff(&model))
             + usize::from(creabim_geom::docset::excavation_view(&model).is_some())
-            + creabim_geom::krovplan::view_with_marks(&model).map_or(0, |m| m.len());
+            + creabim_geom::krovplan::view_with_marks(&model).map_or(0, |m| m.len())
+            // and the legend of the sections' materials and the table of
+            // build-ups to place (George 2026-12-12)
+            + creabim_geom::docset::section_sheet_legends(&model).map_or(0, |t| {
+                let mut m = model.clone();
+                t.apply(&mut m).unwrap();
+                m.len() - model.len()
+            });
         assert_eq!(app.doc.model().len(), model.len() + added);
     }
 }
