@@ -11871,5 +11871,11 @@
  "Sources": "Zdroje",
  "does not comply": "nevyhovuje",
  "connecting pipe joining by": "pripájacie potrubie, napojené cez",
- "is in the project once; it is open. Place it on a sheet with Place view…": "je v projekte raz a je otvorený. Na výkres ho dáte cez Umiestniť pohľad…"
+ "is in the project once; it is open. Place it on a sheet with Place view…": "je v projekte raz a je otvorený. Na výkres ho dáte cez Umiestniť pohľad…",
+ "sea or coast – not used in Slovakia": "more alebo pobrežie – na Slovensku sa nepoužíva",
+ "lakes and flat horizontal land without obstacles": "jazerá a ploché vodorovné plochy bez prekážok",
+ "land with low vegetation and isolated obstacles": "plochy s nízkou vegetáciou a izolovanými prekážkami",
+ "land covered with vegetation or buildings (villages, forest, suburbs)": "plochy pokryté vegetáciou alebo budovami (dediny, les, predmestia)",
+ "land with at least 15 % covered by buildings higher than 15 m": "plochy, kde aspoň 15 % zastavujú budovy vyššie ako 15 m",
+ "STN EN 1991-1-4, tab. 4.1: the terrain on the windward side decides; a lower category means more wind.": "STN EN 1991-1-4, tab. 4.1: rozhoduje terén na náveternej strane; nižšia kategória = väčší vietor."
 }
