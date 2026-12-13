@@ -408,9 +408,25 @@ pub struct DrainResult {
     pub fixtures: usize,
     /// Qww at the outlet, l/s.
     pub flow_ls: f64,
+    /// The outlet pipe (the network's last piece, where the drain leaves
+    /// into its outlet) at the DN the calculation proposes: DN, filling
+    /// h/d and velocity at Qww.
     pub outlet_dn: f64,
     pub outlet_fill: f64,
     pub outlet_velocity: f64,
+    /// The same pipe as drawn (George 2026-12-13: the window wrote the
+    /// proposed DN 100 of a drawn DN 150 and said not which pipe): its
+    /// element, DN, fall, filling and velocity at Qww and its capacity
+    /// Qmax at 70 % (STN 73 6760 tab. 13; none off the table).
+    pub outlet_pipe: Option<ElementId>,
+    pub outlet_drawn_dn: f64,
+    pub outlet_slope: f64,
+    pub outlet_drawn_fill: f64,
+    pub outlet_drawn_velocity: f64,
+    pub outlet_capacity: Option<f64>,
+    /// What it leaves into: the object whose connection is at its end
+    /// (a cesspit, a manhole), if any.
+    pub outlet_into: Option<ElementId>,
     pub stacks: usize,
     pub unmatched: Vec<String>,
     pub unreached: usize,
@@ -454,8 +470,25 @@ pub fn run(model: &Model, code: &str, fx: &Settings, s: &DrainSettings) -> Optio
             .filter_map(|&id| Some((id, crate::drainnorm::branch_key(model, model.get(id)?))))
             .collect(),
     };
-    Some(calc(&m, s, &ctx))
+    let mut out = calc(&m, s, &ctx);
+    // what the drain leaves into: an object with a connection at the
+    // outlet's end, in plan
+    if let Some(at) = out.outlet_at {
+        out.outlet_into = model
+            .iter()
+            .find(|e| {
+                creabim_core::fixture::connectors(model, e)
+                    .iter()
+                    .any(|c| (c.at.x - at[0]).hypot(c.at.y - at[1]) <= OUTLET_REACH)
+            })
+            .map(|e| e.id);
+    }
+    Some(out)
 }
+
+/// How near in plan an object's connection must be to the outlet's end
+/// to be what the drain leaves into, m.
+const OUTLET_REACH: f64 = 0.3;
 
 /// What the calculation takes from the model besides its network.
 #[derive(Default)]
@@ -1262,6 +1295,23 @@ fn calc(m: &ModelNetwork, s: &DrainSettings, ctx: &Context) -> DrainResult {
         if let Some((_, f, v)) = res[o] {
             out.outlet_fill = f;
             out.outlet_velocity = v;
+        }
+        // as drawn
+        let drawn = net.nodes[o].inner_diameter_m * 1000.0;
+        out.outlet_pipe = elem(o);
+        out.outlet_drawn_dn = dn_of_inner(drawn);
+        out.outlet_slope = slope[o];
+        if !net.nodes[o].is_vertical() && drawn > 0.0 {
+            let f = fill_for(q[o], drawn, slope[o], s.kb_mm);
+            out.outlet_drawn_fill = f;
+            out.outlet_drawn_velocity = if q[o] > 0.0 {
+                partial_flow(drawn, f.min(0.94), slope[o], s.kb_mm).1
+            } else {
+                0.0
+            };
+            out.outlet_capacity = norm
+                .collector_capacity(out.outlet_drawn_dn, slope[o])
+                .map(|c| c.0);
         }
     }
     out
