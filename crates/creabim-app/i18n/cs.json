@@ -9966,6 +9966,7 @@
  "the check waits for STN EN 1997-1": "posudek čeká na ČSN EN 1997-1",
  "the project's ±0,000": "±0,000 projektu",
  "values empty": "prázdných hodnot",
+ "The roof's imposed load H is larger than the snow on it: H goes down in Qk and the snow is not taken with it (STN EN 1991-1-1, 3.3.2(1))": "Zatížení střechy kategorie H je větší než sníh na ní: H jde do Qk a sníh se s ním nekombinuje (STN EN 1991-1-1, 3.3.2(1))",
  "Truss reactions (statics)": "Reakce vazníků (statika)",
  "Write each roof truss's support reactions beside its supports on walls and beams: Gk, Qk, Sk and the wind Wk in kN as the table of truss reactions has them, uplift marked kotviť. For the statics engineer; sheets show them too. Drag one to move it": "U podpor na stěnách a průvlacích vypíše reakce každého příhradového vazníku: Gk, Qk, Sk a vítr Wk v kN jako v tabulce reakcí vazníků, nadzvednutí označené „kotviť“. Podklad pro statika; zobrazí se i na výkresech. Popis posunete tažením",
  "Show truss reactions": "Zobrazit reakce vazníků",

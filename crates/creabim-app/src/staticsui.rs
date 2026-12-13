@@ -1651,7 +1651,17 @@ fn truss_page(
                     row.text(f2(r.t));
                     row.text(f2(r.r.g));
                     row.text(opt(r.r.q));
-                    row.text(opt(r.r.s));
+                    // the roof's H went down instead of the snow
+                    // (STN EN 1991-1-1, 3.3.2(1); George 2026-12-13)
+                    if tr.h_not_snow {
+                        row.cell(|ui| {
+                            ui.label("— (H)").on_hover_text(t(
+                                "The roof's imposed load H is larger than the snow on it: H goes down in Qk and the snow is not taken with it (STN EN 1991-1-1, 3.3.2(1))",
+                            ));
+                        });
+                    } else {
+                        row.text(opt(r.r.s));
+                    }
                     row.cell(|ui| match r.wind {
                         Some(w) => {
                             ui.label(format!("+{} / {}", f2(w.push), f2(w.lift)))
