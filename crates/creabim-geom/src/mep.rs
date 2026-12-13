@@ -1770,6 +1770,149 @@ pub fn passes_ceiling(model: &Model, lo: f64, hi: f64) -> bool {
         .any(|f| lo < f - CEILING && hi > f - 1e-6)
 }
 
+/// Which way a riser goes on out of the storey whose plan stands at
+/// `floor` (absolute, m): up through its ceiling into the storey over it,
+/// down through its floor into the storey under it. The riser is taken
+/// with the vertical pipes of its system standing in its place and
+/// joining it, so a stack drawn a piece a storey is one. The storeys are
+/// those with rooms (a plan of the foundations is none: a stack's foot
+/// going down into the ground is no way down), the top one's ceiling
+/// counting (a vent through the roof goes up). A rise or a drop within
+/// the storey goes neither way (George 2026-12-12).
+pub fn stack_ways(model: &Model, p: &Pipe, floor: f64) -> (bool, bool) {
+    use creabim_core::ElementKind;
+    let at = p.start.truncate();
+    if at.distance(p.end.truncate()) > 1e-6 {
+        return (false, false);
+    }
+    let abs = |o: &Pipe| {
+        let z = model.level(o.level).map_or(0.0, |l| l.elevation);
+        (z + o.start.z.min(o.end.z), z + o.start.z.max(o.end.z))
+    };
+    let upright: Vec<(f64, f64)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(o)
+                if o.kind() == p.kind()
+                    && o.start.truncate().distance(o.end.truncate()) < 1e-6
+                    && o.start.truncate().distance(at) < 0.01 =>
+            {
+                Some(abs(o))
+            }
+            _ => None,
+        })
+        .collect();
+    // grown by the pieces it meets, up and down
+    let (mut lo, mut hi) = abs(p);
+    loop {
+        let (l0, h0) = (lo, hi);
+        for (a, b) in &upright {
+            if *a <= hi + 0.02 && *b >= lo - 0.02 {
+                lo = lo.min(*a);
+                hi = hi.max(*b);
+            }
+        }
+        if (l0, h0) == (lo, hi) {
+            break;
+        }
+    }
+    let floors = creabim_services::drainnorm::storey_floors(model);
+    let top = model
+        .levels()
+        .filter(|(_, l)| floors.iter().any(|f| (f - l.elevation).abs() < 1e-6))
+        .map(|(_, l)| l.elevation + l.height)
+        .fold(f64::MIN, f64::max);
+    let through = |f: f64| lo < f - CEILING && hi > f - 1e-6;
+    // the ceiling over this plan: the next storey's floor, or the top's
+    let ceiling = floors
+        .iter()
+        .copied()
+        .find(|f| *f > floor + 1e-6)
+        .or((top > floor + 1e-6).then_some(top));
+    // under the lowest storey (the foundations' plan) the stack's foot
+    // lies in the ground just under the floor: up all the same
+    let up = ceiling.is_some_and(|f| {
+        through(f) || floors.first() == Some(&f) && lo < f - 0.05 && hi > f + 0.05
+    });
+    // its floor, with a storey under it
+    let down = floors
+        .iter()
+        .skip(1)
+        .any(|f| (f - floor).abs() < 1e-6 && through(*f));
+    (up, down)
+}
+
+/// The arrows a stack's circle is drawn with in a plan of the storey at
+/// `floor` (absolute, m), as the office's drawings show it (George
+/// 2026-12-12, his samples): a thin line at 45° out of the circle, up and
+/// to the right with an open head where the stack goes up into the
+/// storey over it, down and to the left where it goes down into the one
+/// under it, both through the circle where it passes on. Solid, in the
+/// pipe's colour; none where it only rises or drops within the storey.
+/// `mm` is plan units per paper mm.
+pub fn stack_arrows(
+    model: &Model,
+    e: &Element,
+    p: &Pipe,
+    floor: f64,
+    spatial: bool,
+    mm: f64,
+) -> Vec<PlanItem> {
+    let (up, down) = stack_ways(model, p, floor);
+    if !up && !down {
+        return vec![];
+    }
+    // of a system whose stacks are marked, only a marked stack: a
+    // fixture's drop through the floor is none (George 2026-12-11)
+    if stack_letter(p.kind()).is_some() && stack_mark(model, p).is_none() {
+        return vec![];
+    }
+    let a = p.start.truncate();
+    // the circle it starts from, as wide as it is drawn
+    let (w, h) = p.section_m();
+    let r = if p.kind().is_air() || spatial {
+        w.max(h) / 2.0 + p.insulation_mm / 1000.0
+    } else if creabim_services::fittings::is_drain(p.kind()) && p.outer_mm > 0.0 {
+        p.outer_mm / 2000.0
+    } else {
+        RISER_MARK
+    }
+    .max(RISER_MARK);
+    let pen = Pen::Drafted(creabim_core::LineLook {
+        pen: creabim_core::LinePen::Thick,
+        kind: creabim_core::LineType::Solid,
+    });
+    let line = |a: DVec2, b: DVec2| PlanItem::Line {
+        id: e.id,
+        pen,
+        a,
+        b,
+    };
+    // 8 mm out of the circle on paper, a narrow open head 2 mm long
+    let (len, head, spread) = (8.0 * mm, 2.0 * mm, 17f64.to_radians());
+    let mut out = vec![];
+    let ne = DVec2::new(1.0, 1.0).normalize();
+    for (on, d) in [(up, ne), (down, -ne)] {
+        if !on {
+            continue;
+        }
+        let tip = a + d * (r + len);
+        // passing on: one line through the circle, a head at each end
+        let from = if up && down {
+            a - d * (r + len)
+        } else {
+            a + d * r
+        };
+        if !(up && down && d == -ne) {
+            out.push(line(from, tip));
+        }
+        for s in [spread, -spread] {
+            out.push(line(tip, tip - DVec2::from_angle(s).rotate(d) * head));
+        }
+    }
+    out
+}
+
 /// As far under a storey's floor as its ceiling below may reach, m: a
 /// pipe that only dips into the floor stays above it.
 pub const CEILING: f64 = 0.5;
@@ -2021,7 +2164,10 @@ pub fn pipe_labels(
     }
     for (mark, id, a, sizes, moved) in stacks {
         // the line starts at the riser; the circle goes where it was put
-        let at = a + moved.unwrap_or(DVec2::new(5.0, 5.0) * mm);
+        // down and to the right of it: up and to the right goes the arrow
+        // of a stack going up, down and to the left of one going down
+        // (George 2026-12-12)
+        let at = a + moved.unwrap_or(DVec2::new(5.0, -5.0) * mm);
         out.push(PlanItem::Tag {
             id,
             anchor: a,
@@ -3135,6 +3281,83 @@ mod tests {
     }
 
     #[test]
+    fn a_stack_gets_its_arrows_by_where_it_goes_on_from_each_storey() {
+        // George 2026-12-12: up = it goes on into the storey over it,
+        // down = into the one under it, both = it passes on; a rise or a
+        // drop within the storey keeps its circle alone
+        let mut m = Model::new();
+        let lv = |n: &str, z: f64| {
+            Element::new(
+                n,
+                ElementKind::Level(Level {
+                    elevation: z,
+                    height: 3.0,
+                }),
+            )
+        };
+        let (l1, l2, l3) = (lv("1. NP", 0.0), lv("2. NP", 3.0), lv("3. NP", 6.0));
+        let riser = |level, x: f64, z0: f64, z1: f64, system: &str| {
+            let mut p = pipe(level, None);
+            p.system = system.into();
+            p.start = DVec3::new(x, 0.0, z0);
+            p.end = DVec3::new(x, 0.0, z1);
+            p
+        };
+        // a water stack drawn a piece a storey, from the ground floor up
+        // into the top one; a heating offset within the middle storey
+        let pieces = [
+            riser(l1.id, 0.0, 0.3, 3.0, "SV"),
+            riser(l2.id, 0.0, 0.0, 3.0, "SV"),
+            riser(l3.id, 0.0, 0.0, 1.0, "SV"),
+            riser(l2.id, 5.0, 0.3, 2.5, "UKP"),
+        ];
+        let mut tx = Transaction::new("stack")
+            .insert(l1.clone())
+            .insert(l2.clone())
+            .insert(l3.clone());
+        let mut els = vec![];
+        for p in pieces {
+            let e = Element::new("Pipe", ElementKind::Pipe(p));
+            els.push(e.clone());
+            tx = tx.insert(e);
+        }
+        tx.apply(&mut m).unwrap();
+        let p = |i: usize| match &els[i].kind {
+            ElementKind::Pipe(p) => p.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(stack_ways(&m, &p(0), 0.0), (true, false));
+        assert_eq!(stack_ways(&m, &p(1), 3.0), (true, true));
+        assert_eq!(stack_ways(&m, &p(2), 6.0), (false, true));
+        assert_eq!(stack_ways(&m, &p(3), 3.0), (false, false));
+        // drawn: one line out of the circle and its head's two strokes;
+        // passing on, one line through it and two heads
+        let mm = 0.05;
+        let up = stack_arrows(&m, &els[0], &p(0), 0.0, false, mm);
+        assert_eq!(up.len(), 3);
+        let both = stack_arrows(&m, &els[1], &p(1), 3.0, false, mm);
+        assert_eq!(both.len(), 5);
+        let down = stack_arrows(&m, &els[2], &p(2), 6.0, false, mm);
+        assert_eq!(down.len(), 3);
+        // up and to the right, down and to the left, solid in its pipe's
+        // pen
+        let tip = |items: &[PlanItem]| match items[0] {
+            PlanItem::Line {
+                pen: Pen::Drafted(l),
+                b,
+                ..
+            } => {
+                assert_eq!(l.kind, creabim_core::LineType::Solid);
+                b
+            }
+            _ => panic!(),
+        };
+        assert!(tip(&up).x > 0.3 && tip(&up).y > 0.3);
+        assert!(tip(&down).x < -0.3 && tip(&down).y < -0.3);
+        assert!(stack_arrows(&m, &els[3], &p(3), 3.0, false, mm).is_empty());
+    }
+
+    #[test]
     fn a_pipe_shows_in_the_storey_its_height_lies_in_a_riser_in_both() {
         // George 2026-11-30: foundations −1,30 (0,88 high), ground floor
         // ±0,000; the service pipe drawn in the foundations rises to 500
@@ -3766,12 +3989,16 @@ mod tests {
         // the line and its label
         assert_eq!(items.len(), 2);
         assert!(matches!(items[1], PlanItem::Annotation { .. }));
-        // a riser is its small circle, with its stack's mark and its
-        // size beside it
+        // a riser is its small circle, its arrow up into the storey over
+        // it (a line and its head's two strokes), with its stack's mark
+        // and its size beside it
         assert!(matches!(
             of(m, riser_id)[..],
             [
                 PlanItem::Polygon { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. },
                 PlanItem::Tag { .. },
                 PlanItem::Annotation { .. }
             ]
