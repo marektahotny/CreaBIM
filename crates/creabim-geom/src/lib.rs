@@ -42,6 +42,7 @@ pub mod firerisk;
 pub mod firezones;
 pub mod flashing;
 pub mod flashingtable;
+pub mod buildups;
 pub mod floorbuildup;
 pub mod font;
 pub mod fragment;

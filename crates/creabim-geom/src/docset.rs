@@ -1311,20 +1311,12 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
         }
     }
     // the sections carry the legend of materials too, as the office's
-    // ASR_006 does: of all the storeys
-    let materials = (frame || !crate::matlegend::rows(model).is_empty()).then(|| {
-        b.find(|_, v| {
-            matches!(v.kind, ViewKind::Schedule { category, .. }
-                if category == ScheduleCategory::MaterialLegend)
-                && v.of_level.is_none()
-        })
-        .unwrap_or_else(|| {
-            b.view(
-                tr("Legend of materials"),
-                View::schedule(ScheduleCategory::MaterialLegend),
-            )
-        })
-    });
+    // ASR_006 does: of what they cut, and the build-ups of what they cut
+    // (George 2026-12-12)
+    let materials = (frame || !crate::matlegend::rows(model).is_empty())
+        .then(|| sections_legend(&mut b));
+    let build_ups = (frame || !crate::buildups::build_ups(model, None).is_empty())
+        .then(|| build_ups_table(&mut b));
     b.sheet(
         number(asr, "REZ", &mut n),
         tr("Sections"),
@@ -1332,6 +1324,7 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
             .iter()
             .copied()
             .chain(materials)
+            .chain(build_ups)
             .collect::<Vec<_>>(),
     );
     let mut elevations: Vec<ElementId> =
@@ -1769,6 +1762,149 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
     let list = schedule(&mut b, ScheduleCategory::Documents, "List of documentation");
     b.sheet("A00_TXT_001".into(), tr("List of documentation"), &[list]);
     (b.made != Made::default() || b.fixed).then_some((b.tx, b.made))
+}
+
+/// The legend of materials of the sections: one of every storey that
+/// stands beside no plan, made when there is none.
+fn sections_legend(b: &mut Builder) -> ElementId {
+    let found = b
+        .m
+        .iter()
+        .find(|e| is_sections_legend(&b.m, e))
+        .map(|e| e.id);
+    found.unwrap_or_else(|| {
+        b.view(
+            tr("Legend of materials of the sections"),
+            View::schedule(ScheduleCategory::MaterialLegend),
+        )
+    })
+}
+
+/// Is `e` a legend of materials for sections: of every storey, standing
+/// beside no plan?
+fn is_sections_legend(m: &Model, e: &Element) -> bool {
+    matches!(&e.kind, ElementKind::View(v)
+        if v.callout.is_none()
+            && v.of_level.is_none()
+            && matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::MaterialLegend, .. }))
+        && crate::matlegend::beside(m, e.id).is_empty()
+}
+
+/// The table of build-ups, made when there is none.
+fn build_ups_table(b: &mut Builder) -> ElementId {
+    b.find(|_, v| {
+        matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::BuildUpLegend, .. })
+    })
+    .unwrap_or_else(|| {
+        b.view(
+            tr("Build-ups of constructions"),
+            View::schedule(ScheduleCategory::BuildUpLegend),
+        )
+    })
+}
+
+/// A sheet of sections gets the legend of materials of what its sections
+/// cut, and the table of build-ups is there to place (George
+/// 2026-12-12): a legend of a storey on a sheet of sections without a
+/// plan, or one shared with a plan's sheet (so drawn as that plan's),
+/// gives way to the legend of the sections; the legend of the sections
+/// and the table of build-ups are made when the model has a cut section
+/// and none of them. None when all is so already.
+pub fn section_sheet_legends(model: &Model) -> Option<Transaction> {
+    let has_section = model.iter().any(|e| {
+        matches!(&e.kind, ElementKind::View(v) if v.callout.is_none())
+            && crate::section::is_cut_section(model, e.id)
+    });
+    if !has_section {
+        return None;
+    }
+    let mut b = Builder {
+        m: model.clone(),
+        tx: Transaction::new("Legend of materials of the sections"),
+        made: Made::default(),
+        fixed: false,
+    };
+    let is_plan = |m: &Model, id: ElementId| {
+        matches!(m.get(id).map(|e| &e.kind), Some(ElementKind::View(v))
+            if matches!(v.kind, ViewKind::Plan { .. })
+                && !v.ceiling_plan
+                && v.graphics.range.is_storey())
+    };
+    let is_legend = |m: &Model, id: ElementId| {
+        matches!(m.get(id).map(|e| &e.kind), Some(ElementKind::View(v))
+            if matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::MaterialLegend, .. }))
+    };
+    // the sheets of sections: a cut section on them, no plan
+    let mut section_sheets: Vec<ElementId> = vec![];
+    for e in model.iter() {
+        let ElementKind::Viewport(vp) = &e.kind else {
+            continue;
+        };
+        if crate::section::is_cut_section(model, vp.view) && !section_sheets.contains(&vp.sheet) {
+            section_sheets.push(vp.sheet);
+        }
+    }
+    section_sheets.retain(|s| {
+        !model.iter().any(|e| {
+            matches!(&e.kind, ElementKind::Viewport(vp) if vp.sheet == *s && is_plan(model, vp.view))
+        })
+    });
+    // their legends drawn as a storey's or a plan's: repointed
+    let wrong: Vec<Element> = model
+        .iter()
+        .filter(|e| match &e.kind {
+            ElementKind::Viewport(vp) => {
+                section_sheets.contains(&vp.sheet)
+                    && is_legend(model, vp.view)
+                    && !model.get(vp.view).is_some_and(|x| is_sections_legend(model, x))
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect();
+    let mut fixed = false;
+    if !wrong.is_empty() {
+        // a legend of the sections not shared with a plan's sheet
+        let found = model
+            .iter()
+            .find(|e| is_sections_legend(model, e))
+            .map(|e| e.id);
+        let legend = found.unwrap_or_else(|| {
+            let mut v = View::schedule(ScheduleCategory::MaterialLegend);
+            // the widths the old one was set to on the sheet
+            if let Some(ElementKind::Viewport(vp)) = wrong.first().map(|e| &e.kind) {
+                if let Some(ElementKind::View(was)) = model.get(vp.view).map(|e| &e.kind) {
+                    v.column_widths = was.column_widths.clone();
+                }
+            }
+            b.view(tr("Legend of materials of the sections"), v)
+        });
+        for old in wrong {
+            let mut now = old.clone();
+            if let ElementKind::Viewport(x) = &mut now.kind {
+                x.view = legend;
+            }
+            b.tx = std::mem::replace(&mut b.tx, Transaction::new("")).replace(old, now);
+        }
+        fixed = true;
+    }
+    // to place: the legend of the sections and the table of build-ups
+    if !fixed && !b.m.iter().any(|e| is_sections_legend(&b.m, e)) {
+        b.view(
+            tr("Legend of materials of the sections"),
+            View::schedule(ScheduleCategory::MaterialLegend),
+        );
+    }
+    if !b.m.iter().any(|e| {
+        matches!(&e.kind, ElementKind::View(v)
+            if matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::BuildUpLegend, .. }))
+    }) {
+        b.view(
+            tr("Build-ups of constructions"),
+            View::schedule(ScheduleCategory::BuildUpLegend),
+        );
+    }
+    (!b.tx.ops.is_empty()).then_some(b.tx)
 }
 
 /// A legend of materials for every storey once shared by the plans'

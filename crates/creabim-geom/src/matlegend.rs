@@ -104,6 +104,13 @@ pub fn rows_of_view(model: &Model, view: ElementId) -> Vec<Row> {
         return rows(model);
     };
     match storeys(model, view) {
+        // beside sections: what they cut, as they draw it (George
+        // 2026-12-12: every material the sections really show)
+        None if !sections_of(model, view).is_empty() => {
+            let mut all = rows_cut_by(model, &sections_of(model, view));
+            all.retain(|r| !v.left_out.contains(&r.material));
+            all
+        }
         None => rows_of(model, None, &v.left_out),
         Some(levels) => {
             let mut out: Vec<Row> = vec![];
@@ -194,6 +201,75 @@ fn system_makers_cut(model: &Model, view: ElementId) -> Vec<&'static str> {
     out
 }
 
+/// The sheets `view` is placed on.
+fn sheets_of(model: &Model, view: ElementId) -> Vec<ElementId> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if vp.view == view => Some(vp.sheet),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cut sections a legend of every storey lists the materials of:
+/// those on the sheets it is placed on; when it stands on none, every
+/// section of the architecture (not a trade's, not a detail); none when
+/// it lists a storey or stands beside a plan.
+pub fn sections_of(model: &Model, view: ElementId) -> Vec<ElementId> {
+    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+        return vec![];
+    };
+    if v.of_level.is_some() || !beside(model, view).is_empty() {
+        return vec![];
+    }
+    let sheets = sheets_of(model, view);
+    let mut out = vec![];
+    if sheets.is_empty() {
+        for e in model.iter() {
+            if let ElementKind::View(s) = &e.kind {
+                if s.callout.is_none()
+                    && s.trade.is_none()
+                    && !s.structural
+                    && crate::section::is_cut_section(model, e.id)
+                {
+                    out.push(e.id);
+                }
+            }
+        }
+        return out;
+    }
+    for e in model.iter() {
+        let ElementKind::Viewport(vp) = &e.kind else {
+            continue;
+        };
+        if sheets.contains(&vp.sheet)
+            && !out.contains(&vp.view)
+            && crate::section::is_cut_section(model, vp.view)
+        {
+            out.push(vp.view);
+        }
+    }
+    out
+}
+
+/// The materials the cut `sections` show filled, each once for a
+/// thickness, as the legend of the plans lists them: of each element its
+/// layers whose hatch its cut shows (a floor's screed and tiles too when
+/// they are hatched), walls with their λ or Rw, the thickest first.
+pub fn rows_cut_by(model: &Model, sections: &[ElementId]) -> Vec<Row> {
+    let mut shown: std::collections::HashMap<ElementId, Vec<Hatch>> = Default::default();
+    for s in sections {
+        for (id, h) in crate::section::cut_fills(model, *s).iter() {
+            let hs = shown.entry(*id).or_default();
+            if !hs.contains(h) {
+                hs.push(*h);
+            }
+        }
+    }
+    cut_in(model, Scope::Shown(&shown))
+}
+
 /// The storeys a legend lists: its own, else those of the plans it
 /// stands beside; none for every storey (beside sections, or not placed).
 pub fn storeys(model: &Model, view: ElementId) -> Option<Vec<ElementId>> {
@@ -242,6 +318,20 @@ pub fn reno_of_view(model: &Model, view: ElementId) -> Vec<creabim_core::reno::R
     out
 }
 
+/// Every material the legend `view` can list, before any is left out:
+/// what the sections beside it cut, else what its storey's plan cuts.
+pub fn candidates(model: &Model, view: ElementId) -> Vec<Row> {
+    let sections = sections_of(model, view);
+    if !sections.is_empty() {
+        return rows_cut_by(model, &sections);
+    }
+    let level = match model.get(view).map(|e| &e.kind) {
+        Some(ElementKind::View(v)) => v.of_level,
+        _ => None,
+    };
+    rows_of(model, level, &[])
+}
+
 /// The materials the plan of `level` cuts (every plan's when none),
 /// less those `left_out`.
 pub fn rows_of(model: &Model, level: Option<ElementId>, left_out: &[ElementId]) -> Vec<Row> {
@@ -276,16 +366,54 @@ pub fn plain_description(description: &str) -> String {
         .join("; ")
 }
 
+/// What a legend lists the materials of: a storey's plan (every
+/// storey's when none), or what sections show filled.
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    Storey(Option<ElementId>),
+    Shown(&'a std::collections::HashMap<ElementId, Vec<Hatch>>),
+}
+
 fn cut(model: &Model, level: Option<ElementId>) -> Vec<Row> {
+    cut_in(model, Scope::Storey(level))
+}
+
+fn cut_in(model: &Model, scope: Scope) -> Vec<Row> {
+    let level = match scope {
+        Scope::Storey(l) => l,
+        Scope::Shown(_) => None,
+    };
+    let shown = match scope {
+        Scope::Shown(s) => Some(s),
+        Scope::Storey(_) => None,
+    };
     // what a plan of the storey cuts: its walls and those rising through
-    // it from below, its columns
+    // it from below, its columns; what sections fill
     let on = |e: &creabim_core::Element| match (&e.kind, level) {
+        _ if shown.is_some() => shown.is_some_and(|s| s.contains_key(&e.id)),
         (_, None) => true,
         (ElementKind::Wall(w), Some(l)) => crate::plan::wall_rise(model, w, l, 1.2).is_some(),
         // of the members only columns are cut; beams, footings and the
         // slabs are seen, not cut, so their materials show no hatch
         (k @ ElementKind::Column(_), Some(l)) => creabim_core::members::level_of(k) == Some(l),
         (_, Some(_)) => false,
+    };
+    // a layer of an element listed: beside sections, each layer the cut
+    // shows by its hatch; else what the element is built of
+    let hatch_of = |m: Option<ElementId>| match m.and_then(|m| model.get(m)).map(|e| &e.kind) {
+        Some(ElementKind::Material(mat)) => Some(mat.hatch),
+        _ => None,
+    };
+    // (a finish filled solid, a plaster, tile adhesive or a foil, is a
+    // black line in the section that no swatch explains: the table of
+    // build-ups lists it)
+    let layer_listed = |e: &creabim_core::Element, l: &creabim_core::Layer, one: bool| match shown {
+        Some(s) => hatch_of(l.material).is_some_and(|h| {
+            h != Hatch::Empty
+                && (h != Hatch::Solid || one || built_of(model, l))
+                && s.get(&e.id).is_some_and(|hs| hs.contains(&h))
+        }),
+        None => one || built_of(model, l),
     };
     let mut out: Vec<Row> = vec![];
     // what each row adds after its thickness: λ for an outer wall's
@@ -344,7 +472,7 @@ fn cut(model: &Model, level: Option<ElementId>) -> Vec<Row> {
             Some((ae, a)) => {
                 // what the wall is built of, not its plasters and foils;
                 // a waterproofing strip as the ASR legend lists it
-                let built = |l: &&creabim_core::Layer| a.layers.len() == 1 || built_of(model, l);
+                let built = |l: &&creabim_core::Layer| layer_listed(e, l, a.layers.len() == 1);
                 for l in a.layers.iter().filter(built) {
                     if let Some(m) = l.material {
                         made.extend(add(m, Some(l.thickness)));
@@ -384,16 +512,46 @@ fn cut(model: &Model, level: Option<ElementId>) -> Vec<Row> {
     // waterproofing, as the legend of the ASR sections lists them; a
     // storey's plan cuts no slab (the floor lies under its cut, the
     // ceiling over it), so its legend leaves them out
-    for e in model.iter().filter(|_| level.is_none()) {
-        if !matches!(e.kind, ElementKind::Slab(_) | ElementKind::Roof(_)) {
+    for e in model.iter().filter(|e| level.is_none() && on(e)) {
+        if matches!(e.kind, ElementKind::Wall(_)) || creabim_core::members::is_member(&e.kind) {
             continue;
         }
-        if let Some((_, a)) = creabim_core::assembly_of(model, e) {
-            for l in a.layers.iter().filter(|l| built_of(model, l)) {
-                if let Some(m) = l.material {
-                    add(m, Some(l.thickness));
+        let horizontal = matches!(e.kind, ElementKind::Slab(_) | ElementKind::Roof(_));
+        if !horizontal && shown.is_none() {
+            continue;
+        }
+        match creabim_core::assembly_of(model, e) {
+            Some((_, a)) => {
+                for l in a.layers.iter().filter(|l| layer_listed(e, l, false)) {
+                    if let Some(m) = l.material {
+                        add(m, Some(l.thickness));
+                    }
                 }
             }
+            // beside sections, the other constructions they fill of one
+            // material: a footing, the ground, a stair (not the windows'
+            // and doors' frames)
+            None if shown.is_some()
+                && matches!(
+                    e.kind,
+                    ElementKind::Footing(_)
+                        | ElementKind::Site(_)
+                        | ElementKind::Slab(_)
+                        | ElementKind::Roof(_)
+                        | ElementKind::Ceiling(_)
+                        | ElementKind::Soffit(_)
+                        | ElementKind::Stair(_)
+                ) =>
+            {
+                if let Some((m, _)) = creabim_core::material_of(model, e) {
+                    let t = match &e.kind {
+                        ElementKind::Slab(s) if horizontal => Some(s.thickness),
+                        _ => None,
+                    };
+                    add(m.id, t);
+                }
+            }
+            None => {}
         }
     }
     for e in model.iter().filter(|e| on(e)) {
@@ -806,7 +964,18 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         Some(ElementKind::View(v)) => (v.of_level, Some(v.graphics.clone())),
         _ => (None, None),
     };
-    let placed = beside(model, view).first().map(|p| p.graphics.clone());
+    let placed = beside(model, view)
+        .first()
+        .map(|p| p.graphics.clone())
+        // beside sections, the first section's
+        .or_else(|| {
+            sections_of(model, view)
+                .first()
+                .and_then(|s| match model.get(*s).map(|e| &e.kind) {
+                    Some(ElementKind::View(sv)) => Some(sv.graphics.clone()),
+                    _ => None,
+                })
+        });
     let plan = placed.or_else(|| {
         level.and_then(|l| {
             model.iter().find_map(|x| match &x.kind {
@@ -1168,5 +1337,60 @@ mod renovation {
         tx.apply(&mut m).unwrap();
         assert_eq!(reno_of_view(&m, id), [Reno::Existing, Reno::Demolished]);
         assert_eq!(storeys(&m, id), Some(vec![level]));
+    }
+
+    /// A legend of every storey beside no plan lists what the sections
+    /// cut, as they fill it: the walls' and the floors' layers, nothing
+    /// a section doesn't show (George 2026-12-12).
+    #[test]
+    fn a_sections_legend_lists_what_the_sections_fill() {
+        use creabim_core::{Element, Transaction, View};
+        let mut m = creabim_core::starter::starter_house();
+        let (mut lo, mut hi) = (DVec2::MAX, DVec2::MIN);
+        for e in m.iter() {
+            if let ElementKind::Wall(w) = &e.kind {
+                for p in [w.start, w.end] {
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+            }
+        }
+        let mid = (lo + hi) / 2.0;
+        let section = Element::new(
+            "Section",
+            ElementKind::View(View::section(
+                DVec2::new(mid.x + 0.1, lo.y - 2.0),
+                DVec2::new(mid.x + 0.1, hi.y + 2.0),
+                30.0,
+                true,
+            )),
+        );
+        let legend = Element::new(
+            "Legend",
+            ElementKind::View(View::schedule(creabim_core::ScheduleCategory::MaterialLegend)),
+        );
+        let (sid, lid) = (section.id, legend.id);
+        Transaction::new("t")
+            .insert(section)
+            .insert(legend)
+            .apply(&mut m)
+            .unwrap();
+        // not placed: every section of the architecture
+        assert_eq!(sections_of(&m, lid), vec![sid]);
+        let rows = rows_of_view(&m, lid);
+        assert!(!rows.is_empty());
+        let fills = crate::section::cut_fills(&m, sid);
+        for r in &rows {
+            // each row's hatch is one the section shows
+            assert!(fills.iter().any(|(_, h)| *h == r.hatch), "{}", r.text);
+        }
+        // a floor's layer is among them: the section cuts the floors
+        let floor_layers: Vec<ElementId> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Slab(_)))
+            .filter_map(|e| creabim_core::assembly_of(&m, e))
+            .flat_map(|(_, a)| a.layers.iter().filter_map(|l| l.material).collect::<Vec<_>>())
+            .collect();
+        assert!(rows.iter().any(|r| floor_layers.contains(&r.material)));
     }
 }

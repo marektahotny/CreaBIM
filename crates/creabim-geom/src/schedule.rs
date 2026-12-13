@@ -187,6 +187,7 @@ pub fn view_table(model: &Model, view: ElementId) -> Option<Schedule> {
     }
     let mut s = match category {
         ScheduleCategory::PipeList if v.trade.is_some() => crate::tradelists::pipes(model, v.trade),
+        ScheduleCategory::BuildUpLegend => crate::buildups::schedule(model, Some(view)),
         ScheduleCategory::RoomLegend => {
             let mut s = crate::roomlegend::schedule(model, v.of_level);
             if v.no_living_area {
@@ -385,6 +386,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     }
     if category == ScheduleCategory::FloorBuildUps {
         return crate::floorbuildup::schedule(model);
+    }
+    if category == ScheduleCategory::BuildUpLegend {
+        return crate::buildups::schedule(model, None);
     }
     if category == ScheduleCategory::KariList {
         return crate::framing::kari_schedule(model);
@@ -847,6 +851,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::RebarDetail
         | ScheduleCategory::RebarList
         | ScheduleCategory::CesspitDetail
+        | ScheduleCategory::BuildUpLegend
         | ScheduleCategory::GasList => {
             unreachable!("the take-offs and the list of documentation are built on their own")
         }
@@ -1219,7 +1224,14 @@ pub fn schedule_drawing(view: ElementId, title: &str, s: &Schedule) -> PlanView 
     }
     let totals_top = tops[s.rows.len()];
     // the rows of sums: those over the totals, then the totals
-    let sums: Vec<&Vec<String>> = s.above_totals.iter().chain([&s.totals]).collect();
+    // (a table of build-ups sums nothing: no empty row under it)
+    let no_sums = s.category == ScheduleCategory::BuildUpLegend
+        && s.totals.iter().all(|t| t.is_empty());
+    let sums: Vec<&Vec<String>> = s
+        .above_totals
+        .iter()
+        .chain((!no_sums).then_some(&s.totals))
+        .collect();
     let bottom = totals_top - ROW * sums.len() as f64;
     let mut x = 0.0;
     let cell = |c: &Column, x: f64| match c.alignment() {
