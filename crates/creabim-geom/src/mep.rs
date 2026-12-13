@@ -1770,21 +1770,24 @@ pub fn passes_ceiling(model: &Model, lo: f64, hi: f64) -> bool {
         .any(|f| lo < f - CEILING && hi > f - 1e-6)
 }
 
-/// Which way a riser goes on out of the storey whose plan stands at
-/// `floor` (absolute, m): up through its ceiling into the storey over it,
-/// down through its floor into the storey under it. The riser is taken
-/// with the vertical pipes of its system standing in its place and
-/// joining it, so a stack drawn a piece a storey is one. The storeys are
-/// those with rooms (a plan of the foundations is none: a stack's foot
-/// going down into the ground is no way down), the top one's ceiling
-/// counting (a vent through the roof goes up). A rise or a drop within
-/// the storey goes neither way (George 2026-12-12).
-pub fn stack_ways(model: &Model, p: &Pipe, floor: f64) -> (bool, bool) {
+/// Which way a riser goes on out of the storey of plan `level`: up into
+/// a level over it, down into one under it: into another level's height,
+/// from the top of the level under that one, by more than 5 cm. The
+/// riser is taken with the vertical pipes of its system standing in its
+/// place and joining it, so a stack drawn a piece a storey is one. Every
+/// level counts, the foundations' too (George 2026-12-13: the stacks and
+/// the D50 drops going down from the ground floor into the ground get
+/// their arrow down there, up in the foundations' plan). A rise or a drop
+/// within the storey goes neither way.
+pub fn stack_ways(model: &Model, storeys: &Storeys, p: &Pipe, level: ElementId) -> (bool, bool) {
     use creabim_core::ElementKind;
     let at = p.start.truncate();
     if at.distance(p.end.truncate()) > 1e-6 {
         return (false, false);
     }
+    let Some(&(_, e0, _, _)) = storeys.get(level) else {
+        return (false, false);
+    };
     let abs = |o: &Pipe| {
         let z = model.level(o.level).map_or(0.0, |l| l.elevation);
         (z + o.start.z.min(o.end.z), z + o.start.z.max(o.end.z))
@@ -1816,55 +1819,84 @@ pub fn stack_ways(model: &Model, p: &Pipe, floor: f64) -> (bool, bool) {
             break;
         }
     }
-    let floors = creabim_services::drainnorm::storey_floors(model);
-    let top = model
-        .levels()
-        .filter(|(_, l)| floors.iter().any(|f| (f - l.elevation).abs() < 1e-6))
-        .map(|(_, l)| l.elevation + l.height)
-        .fold(f64::MIN, f64::max);
-    let through = |f: f64| lo < f - CEILING && hi > f - 1e-6;
-    // the ceiling over this plan: the next storey's floor, or the top's
-    let ceiling = floors
+    let (mut up, mut down) = (false, false);
+    for s in &storeys.0 {
+        if s.0 == level || (s.1 - e0).abs() < 1e-6 || !storeys.first_at(s.0) {
+            continue;
+        }
+        // its height as its plan shows pipes: from the top of the level
+        // under it (George 2026-12-13: a shower's drop up to the floor
+        // goes up out of the foundations)
+        if hi.min(s.1 + s.2) - lo.max(storeys.floor_of(s.1)) > 0.05 {
+            if s.1 > e0 {
+                up = true;
+            } else {
+                down = true;
+            }
+        }
+    }
+    // out over the highest level's top, through the roof: up as well
+    let top = storeys
+        .0
         .iter()
-        .copied()
-        .find(|f| *f > floor + 1e-6)
-        .or((top > floor + 1e-6).then_some(top));
-    // under the lowest storey (the foundations' plan) the stack's foot
-    // lies in the ground just under the floor: up all the same
-    let up = ceiling.is_some_and(|f| {
-        through(f) || floors.first() == Some(&f) && lo < f - 0.05 && hi > f + 0.05
-    });
-    // its floor, with a storey under it
-    let down = floors
-        .iter()
-        .skip(1)
-        .any(|f| (f - floor).abs() < 1e-6 && through(*f));
+        .map(|s| s.1 + s.2)
+        .fold(f64::NEG_INFINITY, f64::max);
+    up |= hi > top + 0.05;
     (up, down)
 }
 
-/// The arrows a stack's circle is drawn with in a plan of the storey at
-/// `floor` (absolute, m), as the office's drawings show it (George
-/// 2026-12-12, his samples): a thin line at 45° out of the circle, up and
-/// to the right with an open head where the stack goes up into the
-/// storey over it, down and to the left where it goes down into the one
-/// under it, both through the circle where it passes on. Solid, in the
-/// pipe's colour; none where it only rises or drops within the storey.
+/// Whether a point of a plan lies on one of its labels' texts or tags'
+/// bubbles (with a little margin): what a riser's arrow keeps clear of.
 /// `mm` is plan units per paper mm.
+pub fn on_label(labels: &[PlanItem], q: DVec2, mm: f64) -> bool {
+    use crate::paper::Anchor;
+    labels.iter().any(|it| match it {
+        PlanItem::Tag { at, text, look, .. } => {
+            q.distance(*at) < (look.width(text) / 2.0 + 1.2) * mm
+        }
+        PlanItem::Annotation { item, .. } => {
+            // set on their middle: half a letter up and down
+            let h = item.look.size * 0.45 * mm;
+            item.marks(mm).texts.iter().any(|t| {
+                let w = item.look.width(&t.text) * mm;
+                let x0 = match t.anchor {
+                    Anchor::Middle => -w / 2.0,
+                    Anchor::End => -w,
+                    _ => 0.0,
+                };
+                // into the text's own frame
+                let l = DVec2::from_angle(-t.angle).rotate(q - t.at);
+                let pad = 0.4 * mm;
+                l.x > x0 - pad && l.x < x0 + w + pad && l.y.abs() < h + pad
+            })
+        }
+        _ => false,
+    })
+}
+
+/// The arrows a riser's circle is drawn with in the plan of `level`, as
+/// the office's drawings show it (George 2026-12-12, his samples): a thin
+/// line out of the circle, up and to the right with an open head where it
+/// goes up into a level over it, down and to the left where it goes down
+/// into one under it, both through the circle where it passes on. Solid,
+/// in the pipe's colour; none where it only rises or drops within the
+/// storey ([`stack_ways`]). `along` are the ways the plan's lying pipes
+/// leave its place: the arrow is turned off them, never drawn along one
+/// (George 2026-12-13). `mm` is plan units per paper mm.
+#[allow(clippy::too_many_arguments)]
 pub fn stack_arrows(
     model: &Model,
+    storeys: &Storeys,
     e: &Element,
     p: &Pipe,
-    floor: f64,
+    level: ElementId,
+    along: &[DVec2],
+    labels: &[PlanItem],
     spatial: bool,
     mm: f64,
 ) -> Vec<PlanItem> {
-    let (up, down) = stack_ways(model, p, floor);
+    let (up, down) = stack_ways(model, storeys, p, level);
     if !up && !down {
-        return vec![];
-    }
-    // of a system whose stacks are marked, only a marked stack: a
-    // fixture's drop through the floor is none (George 2026-12-11)
-    if stack_letter(p.kind()).is_some() && stack_mark(model, p).is_none() {
         return vec![];
     }
     let a = p.start.truncate();
@@ -1890,8 +1922,32 @@ pub fn stack_arrows(
     };
     // 8 mm out of the circle on paper, a narrow open head 2 mm long
     let (len, head, spread) = (8.0 * mm, 2.0 * mm, 17f64.to_radians());
+    // its slant: 45° unless a pipe leaves the circle that way or a label
+    // stands across it, then the nearest that stays clear of them (of
+    // the pipes at least), up and to the left only where nothing to the
+    // right is clear; drawn over the labels
+    let off_pipes = |d: DVec2| along.iter().all(|o| d.dot(*o) < 18f64.to_radians().cos());
+    // how much of it a label covers: points along it on a label
+    let covered = |d: DVec2| {
+        (1..=8)
+            .filter(|k| on_label(labels, a + d * (r + len * *k as f64 / 8.0), mm))
+            .count()
+    };
+    let slants: Vec<DVec2> = [45.0, 60.0, 30.0, 70.0, 135.0, 120.0, 150.0, 20.0]
+        .iter()
+        .map(|deg: &f64| DVec2::from_angle(deg.to_radians()))
+        .collect();
+    let fits = |d: DVec2| (!up || off_pipes(d)) && (!down || off_pipes(-d));
+    let cover = |d: DVec2| (if up { covered(d) } else { 0 }) + if down { covered(-d) } else { 0 };
+    // the first clear of both, else the least covered of those clear of
+    // the pipes
+    let ne = slants
+        .iter()
+        .copied()
+        .filter(|d| fits(*d))
+        .min_by_key(|d| cover(*d))
+        .unwrap_or(slants[0]);
     let mut out = vec![];
-    let ne = DVec2::new(1.0, 1.0).normalize();
     for (on, d) in [(up, ne), (down, -ne)] {
         if !on {
             continue;
@@ -3326,18 +3382,19 @@ mod tests {
             ElementKind::Pipe(p) => p.clone(),
             _ => unreachable!(),
         };
-        assert_eq!(stack_ways(&m, &p(0), 0.0), (true, false));
-        assert_eq!(stack_ways(&m, &p(1), 3.0), (true, true));
-        assert_eq!(stack_ways(&m, &p(2), 6.0), (false, true));
-        assert_eq!(stack_ways(&m, &p(3), 3.0), (false, false));
+        let st = Storeys::new(&m);
+        assert_eq!(stack_ways(&m, &st, &p(0), l1.id), (true, false));
+        assert_eq!(stack_ways(&m, &st, &p(1), l2.id), (true, true));
+        assert_eq!(stack_ways(&m, &st, &p(2), l3.id), (false, true));
+        assert_eq!(stack_ways(&m, &st, &p(3), l2.id), (false, false));
         // drawn: one line out of the circle and its head's two strokes;
         // passing on, one line through it and two heads
         let mm = 0.05;
-        let up = stack_arrows(&m, &els[0], &p(0), 0.0, false, mm);
+        let up = stack_arrows(&m, &st, &els[0], &p(0), l1.id, &[], &[], false, mm);
         assert_eq!(up.len(), 3);
-        let both = stack_arrows(&m, &els[1], &p(1), 3.0, false, mm);
+        let both = stack_arrows(&m, &st, &els[1], &p(1), l2.id, &[], &[], false, mm);
         assert_eq!(both.len(), 5);
-        let down = stack_arrows(&m, &els[2], &p(2), 6.0, false, mm);
+        let down = stack_arrows(&m, &st, &els[2], &p(2), l3.id, &[], &[], false, mm);
         assert_eq!(down.len(), 3);
         // up and to the right, down and to the left, solid in its pipe's
         // pen
@@ -3354,7 +3411,13 @@ mod tests {
         };
         assert!(tip(&up).x > 0.3 && tip(&up).y > 0.3);
         assert!(tip(&down).x < -0.3 && tip(&down).y < -0.3);
-        assert!(stack_arrows(&m, &els[3], &p(3), 3.0, false, mm).is_empty());
+        assert!(stack_arrows(&m, &st, &els[3], &p(3), l2.id, &[], &[], false, mm).is_empty());
+        // a pipe leaving the circle up and to the right: the arrow turned
+        // off it, still up and to the right
+        let ne = DVec2::new(1.0, 1.0).normalize();
+        let turned = stack_arrows(&m, &st, &els[0], &p(0), l1.id, &[ne], &[], false, mm);
+        let d = tip(&turned).normalize();
+        assert!(d.dot(ne) < 18f64.to_radians().cos() && d.x > 0.0 && d.y > 0.0);
     }
 
     #[test]
@@ -3989,18 +4052,18 @@ mod tests {
         // the line and its label
         assert_eq!(items.len(), 2);
         assert!(matches!(items[1], PlanItem::Annotation { .. }));
-        // a riser is its small circle, its arrow up into the storey over
-        // it (a line and its head's two strokes), with its stack's mark
-        // and its size beside it
+        // a riser is its small circle, with its stack's mark and its size
+        // beside it, and over them its arrow up out through the roof (a
+        // line and its head's two strokes)
         assert!(matches!(
             of(m, riser_id)[..],
             [
                 PlanItem::Polygon { .. },
-                PlanItem::Line { .. },
-                PlanItem::Line { .. },
-                PlanItem::Line { .. },
                 PlanItem::Tag { .. },
-                PlanItem::Annotation { .. }
+                PlanItem::Annotation { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. },
+                PlanItem::Line { .. }
             ]
         ));
         // drawn in cold water's blue, dash and dot
