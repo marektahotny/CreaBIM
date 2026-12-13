@@ -400,6 +400,21 @@ const HELP_WIND_ZONE: &str = "Wind zone (CSS 01/2026 III-5.3): 1 = vb,0 24 m/s a
 const HELP_CE: &str = "Exposure coefficient Ce (STN EN 1991-1-3, tab. 5.1). Windswept 0,8: flat open land exposed on all sides, with little or no shelter from terrain, buildings or trees. Normal 1,0: the wind does not blow the snow off the roof much, because of the terrain, other buildings or trees. Sheltered 1,2: the building is much lower than the terrain around it or surrounded by high trees or higher buildings.";
 const HELP_TERRAIN: &str = "Terrain category (STN EN 1991-1-4, tab. 4.1; R. Hlinka, ŽU): 0 sea or coast – not used in Slovakia; I lakes and flat horizontal land without obstacles; II land with low vegetation and isolated obstacles; III land covered with vegetation or buildings (villages, forest, suburbs); IV land with at least 15 % covered by buildings higher than 15 m. The terrain on the windward side decides.";
 
+/// What a terrain category of STN EN 1991-1-4, tab. 4.1 means (the
+/// wording of [`HELP_TERRAIN`], one category each).
+fn terrain_meaning(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "0" => "sea or coast – not used in Slovakia",
+        "I" => "lakes and flat horizontal land without obstacles",
+        "II" => "land with low vegetation and isolated obstacles",
+        "III" => "land covered with vegetation or buildings (villages, forest, suburbs)",
+        "IV" => "land with at least 15 % covered by buildings higher than 15 m",
+        _ => return None,
+    })
+}
+
+const TERRAIN_NOTE: &str = "STN EN 1991-1-4, tab. 4.1: the terrain on the windward side decides; a lower category means more wind.";
+
 /// The zone maps as read, or why not.
 type ReadMaps = std::sync::Arc<Result<zonemap::ZoneMaps, String>>;
 
@@ -646,13 +661,19 @@ fn inputs(
             ui.end_row();
             ui.label(t("Terrain category (wind)"))
                 .on_hover_text(t(HELP_TERRAIN));
-            choose(
-                ui,
-                "statics.terrain",
-                &mut s.terrain,
-                &statics::keys(tables, statics::T_WIND_TERRAIN),
-                Some("not set"),
-            );
+            // each category with what it means, so the norm needn't be
+            // looked up (George 2026-12-13)
+            let terrain: Vec<_> = statics::keys(tables, statics::T_WIND_TERRAIN)
+                .into_iter()
+                .map(|(k, text)| match terrain_meaning(&k) {
+                    Some(m) => (k, t(m).to_string()),
+                    None => (k, text),
+                })
+                .collect();
+            ui.vertical(|ui| {
+                choose(ui, "statics.terrain", &mut s.terrain, &terrain, Some("not set"));
+                ui.add(egui::Label::new(egui::RichText::new(t(TERRAIN_NOTE)).weak()).wrap());
+            });
             ui.end_row();
             ui.label(t("Roofing not in the roof's build-up"));
             let roofing: Vec<(String, String)> = tables
@@ -1651,7 +1672,17 @@ fn truss_page(
                     row.text(f2(r.t));
                     row.text(f2(r.r.g));
                     row.text(opt(r.r.q));
-                    row.text(opt(r.r.s));
+                    // the roof's H went down instead of the snow
+                    // (STN EN 1991-1-1, 3.3.2(1); George 2026-12-13)
+                    if tr.h_not_snow {
+                        row.cell(|ui| {
+                            ui.label("— (H)").on_hover_text(t(
+                                "The roof's imposed load H is larger than the snow on it: H goes down in Qk and the snow is not taken with it (STN EN 1991-1-1, 3.3.2(1))",
+                            ));
+                        });
+                    } else {
+                        row.text(opt(r.r.s));
+                    }
                     row.cell(|ui| match r.wind {
                         Some(w) => {
                             ui.label(format!("+{} / {}", f2(w.push), f2(w.lift)))

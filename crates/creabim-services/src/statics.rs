@@ -1155,6 +1155,10 @@ pub struct TrussRow {
     pub ceilings: Vec<String>,
     pub reactions: Vec<Reaction>,
     pub notes: Vec<String>,
+    /// Its roof's imposed load H is larger than the snow on it, so H goes
+    /// down in Qk and the snow not with it: Sk 0 (STN EN 1991-1-1,
+    /// 3.3.2(1); George 2026-12-13 "prečo je Sk všade nulové?").
+    pub h_not_snow: bool,
 }
 
 /// The building's loads as they run down.
@@ -1267,6 +1271,27 @@ pub fn roof_wind(
             false => t,
         }
     })
+}
+
+/// The site's altitude for the snow, m n. m.: the one typed in the
+/// statics, else the project's ±0,000.
+pub fn site_altitude(model: &Model, s: &Settings) -> f64 {
+    s.altitude.unwrap_or_else(|| {
+        model
+            .project_info()
+            .map(|(_, p)| p.elevation)
+            .unwrap_or(0.0)
+    })
+}
+
+/// The row of ψ for the snow by the site's altitude (STN EN 1990 + NA1,
+/// tab. A1.1: H ≤ 1000 m n. m. or above).
+pub fn snow_psi_key(altitude: f64) -> &'static str {
+    if altitude > 1000.0 {
+        "snow_above_1000"
+    } else {
+        "snow_up_to_1000"
+    }
 }
 
 /// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
@@ -1725,12 +1750,7 @@ fn nearest_truss(
 /// The loads of the model, run down from the roof to the footings.
 pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
     let mut out = TakeDown::default();
-    let altitude = s.altitude.unwrap_or_else(|| {
-        model
-            .project_info()
-            .map(|(_, p)| p.elevation)
-            .unwrap_or(0.0)
-    });
+    let altitude = site_altitude(model, s);
     out.altitude = altitude;
     out.sk = ground_snow(tables, &s.snow_zone, altitude);
     let (walls, beams) = supports(model);
@@ -2051,6 +2071,9 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
     } else {
         None
     };
+    // the roofs whose imposed load H goes down instead of the snow: H
+    // and the snow on them, kN/m² of plan
+    let mut h_over_snow: Vec<(ElementId, f64, f64)> = vec![];
     for e in model.iter() {
         let ElementKind::Roof(r) = &e.kind else {
             continue;
@@ -2211,6 +2234,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         let (q_roof, s_roof) = match (roof_q, roof_s) {
             (Some(h), Some(sn)) if h > sn + 1e-9 => {
                 row.qk = Some(h);
+                h_over_snow.push((e.id, h, sn));
                 out.warnings.push(format!(
                     "{}: zaťaženie strechy kategórie H qk = {} kN/m² pôdorysu je väčšie ako sneh s = {} kN/m² – rozhoduje H, sneh sa s ním nekombinuje (STN EN 1991-1-1, 3.3.2(1)).",
                     e.name,
@@ -2421,7 +2445,17 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             ceilings: tin.ceilings.clone(),
             reactions: vec![],
             notes: vec![],
+            h_not_snow: false,
         };
+        // its roof's H instead of the snow: why Sk is nought
+        if let Some((_, h, sn)) = h_over_snow.iter().find(|x| Some(x.0) == tin.roof) {
+            row.h_not_snow = true;
+            row.notes.push(format!(
+                "sneh na streche s = {} kN/m² < zaťaženie strechy kategórie H qk = {} kN/m² pôdorysu: rozhoduje H (je v Qk), sneh sa s ním nekombinuje, preto Sk = 0 (STN EN 1991-1-1, 3.3.2(1))",
+                f2(*sn),
+                f2(*h)
+            ));
+        }
         // its own weight: the maker's, else its timber and nail plates
         let tr = truss::of(e).cloned().unwrap_or_default();
         let own = match tr.mass.filter(|m| *m > 0.0) {
@@ -2587,7 +2621,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             _ => crate::beamcalc::hinged(0.0, tin.len, &at, &as4)
                 .map(|rs| rs.iter().map(|r| [r[0], r[1], snow(r)]).collect::<Vec<_>>()),
         };
-        if let Some(k) = drift {
+        if let Some(k) = drift.filter(|_| !row.h_not_snow) {
             row.notes.push(format!(
                 "sneh: najnepriaznivejšie z rozložení μ1|μ1, {k}·μ1|μ1, μ1|{k}·μ1 (STN EN 1991-1-3, 5.3.3)",
                 k = f2(k)
@@ -3636,11 +3670,7 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         "STN EN 1990, STN EN 1991 (hodnoty z noriem doplní projektant)",
     );
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
-    let snow = if t.altitude > 1000.0 {
-        "snow_above_1000"
-    } else {
-        "snow_up_to_1000"
-    };
+    let snow = snow_psi_key(t.altitude);
     for a in &t.areas {
         let mut v = vec![
             V::num("area", "Plocha (pôdorys)", a.area, Unit::M2),
@@ -3715,9 +3745,15 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
                 &format!("r{k}"),
                 &format!("Reakcia {k} ({})", r.onto_name),
                 format!(
-                    "Gk {} | Sk {} | Wk {} kN",
+                    "Gk {} | Qk {} | Sk {} | Wk {} kN",
                     f2(r.r.g),
-                    r.r.s.map_or("doplní sa z normy".into(), f2),
+                    r.r.q.map_or("—".into(), f2),
+                    // the roof's H went down in Qk instead of the snow
+                    if tr.h_not_snow {
+                        "— (rozhoduje H)".into()
+                    } else {
+                        r.r.s.map_or("doplní sa z normy".into(), f2)
+                    },
                     r.wind.map_or("doplní sa z normy".into(), |w| format!(
                         "+{} / {}",
                         f2(w.push),
