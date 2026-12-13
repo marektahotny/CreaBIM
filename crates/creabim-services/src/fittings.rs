@@ -1561,6 +1561,15 @@ pub fn free_ends(model: &Model) -> FreeEnds {
                     }
                 }
             }
+            // a downpipe's foot: the rainwater pipe drawn on from it
+            // takes the downpipe there, no plug (George 2026-12-13)
+            ElementKind::Flashing(f) => {
+                if let creabim_core::flashing::FlashingItem::Downpipe(d) = &f.item {
+                    if let Some(foot) = creabim_core::flashing::downpipe_path(model, d).last() {
+                        connections.push(*foot);
+                    }
+                }
+            }
             _ => {}
         }
     }
