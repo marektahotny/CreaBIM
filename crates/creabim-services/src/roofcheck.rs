@@ -256,22 +256,27 @@ pub struct Support {
 }
 
 /// The load cases besides the wind's.
-pub const CASES: [&str; 5] = [
+pub const CASES: [&str; 6] = [
     "Vlastná tiaž",
     "Stále",
     "Sneh",
     "Sneh – vľavo odľahčený",
     "Sneh – vpravo odľahčený",
+    "Úžitkové – strecha kategórie H",
 ];
 
-/// Every load case: the five of [`CASES`], then the wind's (one each
+/// The roof's imposed load of category H (not accessible, maintenance
+/// only): never with the snow or the wind (STN EN 1991-1-1, 3.3.2(1)).
+pub const H: usize = 5;
+
+/// Every load case: the six of [`CASES`], then the wind's (one each
 /// wind direction and its zones' pressure or suction, [`wind::CASES`]).
-pub const NC: usize = 5 + wind::CASES;
+pub const NC: usize = 6 + wind::CASES;
 
 /// The first wind case.
-pub const W0: usize = 5;
+pub const W0: usize = 6;
 
-/// Factors of the cases, the first five given, the wind's none.
+/// Factors of the cases, the first five given, H's and the wind's none.
 pub fn factors(f: [f64; 5]) -> [f64; NC] {
     let mut out = [0.0; NC];
     out[..5].copy_from_slice(&f);
@@ -290,10 +295,10 @@ pub fn case_name(f: &Frame, i: usize) -> String {
     }
 }
 
-/// A case's short mark in a combination: G1, G2, S, Sľ, Sp, W1…
+/// A case's short mark in a combination: G1, G2, S, Sľ, Sp, H, W1…
 pub fn case_mark(i: usize) -> String {
     match i {
-        i if i < W0 => ["G1", "G2", "S", "Sľ", "Sp"][i].to_string(),
+        i if i < W0 => ["G1", "G2", "S", "Sľ", "Sp", "H"][i].to_string(),
         i => format!("W{}", i - W0 + 1),
     }
 }
@@ -356,6 +361,8 @@ pub struct LoadTable {
     pub g: f64,
     pub s: Option<f64>,
     pub s_note: String,
+    /// The imposed load of category H, kN/m² of the slope, when known.
+    pub h: Option<f64>,
 }
 
 /// A check of one member: the governing point and every criterion.
@@ -539,14 +546,11 @@ fn snow_on_roof(
     if let Some(v) = s.snow {
         return (Some(v), "zadané v posúdení".into());
     }
-    let altitude = ss.altitude.unwrap_or_else(|| {
-        model
-            .project_info()
-            .map(|(_, p)| p.elevation)
-            .unwrap_or(0.0)
-    });
+    let altitude = statics::site_altitude(model, ss);
     let sk = statics::ground_snow(tables, &ss.snow_zone, altitude);
-    let mu = statics::mu1(tables, pitch);
+    // snow guards keep the snow on the slope: μ1 as on a flat roof (as
+    // the take-down and the steel frame)
+    let mu = statics::mu1(tables, if ss.snow_guards { 0.0 } else { pitch });
     let ce = value(tables, statics::T_SNOW_EXPOSURE, &ss.exposure, "value");
     let ct = value(tables, statics::T_SNOW_EXPOSURE, "Ct", "value");
     match (sk, mu, ce, ct) {
@@ -650,6 +654,8 @@ struct Ctx<'a> {
     unit_weight: Option<f64>,
     g_roof: f64,
     snow: Option<f64>,
+    /// The imposed load of category H, kN/m² of the slope.
+    imposed: Option<f64>,
     drift: Option<f64>,
     /// The wind on the frame's roof.
     wind: Option<&'a RoofWind>,
@@ -1056,6 +1062,15 @@ fn cross_cases(f: &Frame, cx: &Ctx) -> Vec<Case> {
                 qx: 0.0,
                 qz: -cx.g_roof * f.width,
             });
+            // the imposed load H per m² of the slope, as the roof's
+            // build-up (SK NA tab. 6.10)
+            if let Some(h) = cx.imposed.filter(|h| *h > 0.0) {
+                cases[H].lines.push(LineLoad {
+                    member: i,
+                    qx: 0.0,
+                    qz: -h * f.width,
+                });
+            }
             if let Some(sn) = cx.snow {
                 let q = -sn * f.width * cos;
                 cases[2].lines.push(LineLoad {
@@ -1145,6 +1160,7 @@ fn combos(
     tables: &[ParamTable],
     service: u8,
     drift: bool,
+    snow_key: &str,
 ) -> (Vec<Combo>, Vec<String>) {
     let mut waits = vec![];
     let c = |k: &str| value(tables, T_COMBINATION, k, "value");
@@ -1157,6 +1173,7 @@ fn combos(
     let (km_g, cl_g) = kmod(tables, service, "G");
     let (km_s, cl_s) = kmod(tables, service, "S");
     let (km_w, cl_w) = kmod(tables, service, "W");
+    let (km_q, cl_q) = kmod(tables, service, "Q");
     let mut out = vec![];
     let sol = |f: &[f64; NC]| -> Option<Solution> {
         let mut s = Solution::default();
@@ -1186,8 +1203,11 @@ fn combos(
                 best = k;
             }
         };
-        if f[2..W0].iter().any(|v| *v != 0.0) {
+        if f[2..H].iter().any(|v| *v != 0.0) {
             take((km_s, cl_s.clone()));
+        }
+        if f[H] != 0.0 {
+            take((km_q, cl_q.clone()));
         }
         if f[W0..].iter().any(|v| *v != 0.0) {
             take((km_w, cl_w.clone()));
@@ -1198,7 +1218,7 @@ fn combos(
     let snows: Vec<usize> = snows.into_iter().filter(|&i| cases[i].is_some()).collect();
     let winds: Vec<usize> = (W0..NC).filter(|&i| cases[i].is_some()).collect();
     let psi0 = |k: &str| value(tables, T_PSI, k, "psi0");
-    let (p0s, p0w) = (psi0("snow_up_to_1000"), psi0("wind"));
+    let (p0s, p0w) = (psi0(snow_key), psi0("wind"));
     if !snows.is_empty() && !winds.is_empty() && (p0s.is_none() || p0w.is_none()) {
         waits.push(format!("ψ0 snehu a vetra ({})", source(tables, T_PSI)));
     }
@@ -1241,6 +1261,12 @@ fn combos(
                     }
                 }
             }
+            // H leads alone: never with the snow or the wind (STN EN
+            // 1991-1-1, 3.3.2(1)), nothing with it by ψ0
+            let has_h = cases[H].is_some();
+            if has_h {
+                leads.push((H, psi0("H"), vec![]));
+            }
             for (lead, p0, acc) in &leads {
                 if expr == "6.10ab" {
                     // 6.10a with every ψ0 and 6.10b with ξ: both checked
@@ -1265,7 +1291,7 @@ fn combos(
                     push(f);
                 }
                 // the permanent load favourable (lifting wind, one side)
-                if let (Some(gi), true) = (gi, acc.is_empty()) {
+                if let (Some(gi), true) = (gi, acc.is_empty() && *lead != H) {
                     let mut f = g(gi);
                     f[*lead] = gq;
                     push(f);
@@ -1280,6 +1306,12 @@ fn combos(
     if expr.is_empty() && gs.is_some() {
         waits.push("výraz kombinácie 6.10 / 6.10ab (STN EN 1990 + NA)".into());
     }
+    if cases[H].is_some() && km_q.is_none() {
+        waits.push(format!(
+            "trieda trvania úžitkového zaťaženia Q a jej kmod ({})",
+            source(tables, T_TIMBER_DURATION)
+        ));
+    }
     if !winds.is_empty() && km_w.is_none() {
         waits.push(format!(
             "trieda trvania zaťaženia vetra W a jej kmod ({})",
@@ -1287,13 +1319,16 @@ fn combos(
         ));
     }
     // serviceability: characteristic
-    for f in [
-        [1.0, 1.0, 0.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0, 0.0],
+    for (f, h) in [
+        ([1.0, 1.0, 0.0, 0.0, 0.0], 0.0),
+        ([1.0, 1.0, 1.0, 0.0, 0.0], 0.0),
+        ([0.0, 0.0, 1.0, 0.0, 0.0], 0.0),
+        ([1.0, 1.0, 0.0, 0.0, 0.0], 1.0),
+        ([0.0, 0.0, 0.0, 0.0, 0.0], 1.0),
     ] {
-        let f = factors(f);
-        if cases[2].is_none() && f[2] != 0.0 {
+        let mut f = factors(f);
+        f[H] = h;
+        if (cases[2].is_none() && f[2] != 0.0) || (cases[H].is_none() && h != 0.0) {
             continue;
         }
         if let Some(s) = sol(&f) {
@@ -1606,6 +1641,7 @@ fn deflection(
     k: usize,
     tables: &[ParamTable],
     service: u8,
+    snow_key: &str,
 ) -> Vec<(String, Option<f64>, String, String)> {
     let m = &f.members[k];
     let mut out = vec![];
@@ -1617,7 +1653,7 @@ fn deflection(
     }
     let e = e_mean(tables, &m.grade);
     let kdef = value(tables, T_TIMBER_KDEF, &format!("solid_{service}"), "value");
-    let psi2 = value(tables, T_PSI, "snow_up_to_1000", "psi2");
+    let psi2 = value(tables, T_PSI, snow_key, "psi2");
     // SK NA tab. 7.2: "prvky krovov – väznice, krokvy" (roof_member);
     // a table without that row falls back to the plain beam
     let lim = |col: &str| {
@@ -1651,10 +1687,15 @@ fn deflection(
         ));
         return out;
     };
-    let find = |f0: [f64; 5]| f.combos.iter().find(|c| !c.uls && c.factors == factors(f0));
-    let (Some(g), sn) = (
-        find([1.0, 1.0, 0.0, 0.0, 0.0]),
-        find([0.0, 0.0, 1.0, 0.0, 0.0]),
+    let find = |f0: [f64; 5], h: f64| {
+        let mut want = factors(f0);
+        want[H] = h;
+        f.combos.iter().find(|c| !c.uls && c.factors == want)
+    };
+    let (Some(g), sn, hn) = (
+        find([1.0, 1.0, 0.0, 0.0, 0.0], 0.0),
+        find([0.0, 0.0, 1.0, 0.0, 0.0], 0.0),
+        find([0.0, 0.0, 0.0, 0.0, 0.0], 1.0),
     ) else {
         return out;
     };
@@ -1691,11 +1732,15 @@ fn deflection(
     };
     let (wg, l) = span_w(&g.sol);
     let (ws, _) = sn.map(|s| span_w(&s.sol)).unwrap_or((0.0, l));
+    // the imposed load H instead of the snow when larger (never both;
+    // its ψ2 by STN EN 1990 tab. A1.1)
+    let (wh, _) = hn.map(|s| span_w(&s.sol)).unwrap_or((0.0, l));
+    let psi2_h = value(tables, T_PSI, "H", "psi2").unwrap_or(0.0);
     if l <= 0.0 {
         return out;
     }
-    let w_inst = wg + ws;
-    let w_fin = wg * (1.0 + kdef) + ws * (1.0 + psi2 * kdef);
+    let w_inst = wg + ws.max(wh);
+    let w_fin = wg * (1.0 + kdef) + (ws * (1.0 + psi2 * kdef)).max(wh * (1.0 + psi2_h * kdef));
     out.push((
         format!("Priehyb w_inst = {} mm", f2(w_inst * 1000.0)),
         Some(w_inst / (l / li)),
@@ -1790,6 +1835,8 @@ pub fn check(
     }
     let gg = value(tables, T_COMBINATION, "gamma_G_sup", "value");
     let gq = value(tables, T_COMBINATION, "gamma_Q", "value");
+    // the snow's ψ by the site's altitude (STN EN 1990 + NA1, tab. A1.1)
+    let snow_key = statics::snow_psi_key(statics::site_altitude(model, ss));
     // the planes of the rafters
     let rafters: Vec<usize> = (0..all.len())
         .filter(|&i| all[i].role == Role::Rafter)
@@ -2054,6 +2101,13 @@ pub fn check(
         if snow_note.is_empty() {
             snow_note = note.clone();
             out.roof = roof_table(model, roof.map(|r| r.0), ss, s, tables, (snow, note), gg);
+            out.roof.h = statics::roof_h(tables, pitch);
+            if let Some(h) = out.roof.h {
+                out.roof.s_note += &format!(
+                    "; úžitkové zaťaženie strechy kategórie H qk = {} kN/m² strechy (STN EN 1991-1-1/NA, tab. 6.10) – samostatný prípad, nikdy so snehom ani vetrom (3.3.2(1))",
+                    f2(h)
+                );
+            }
         }
         let g_roof = s.roof_g.unwrap_or_else(|| {
             roof.map(|r| roof_table(model, Some(r.0), ss, s, tables, (None, String::new()), gg).g)
@@ -2066,6 +2120,7 @@ pub fn check(
             unit_weight: rho.map(|r| r * statics::GRAVITY / 1000.0),
             g_roof,
             snow,
+            imposed: statics::roof_h(tables, pitch),
             drift: coef(tables, "snow_drift"),
             wind: rw.and_then(|w| w.1.as_ref().ok()),
         };
@@ -2093,7 +2148,8 @@ pub fn check(
                         .iter()
                         .any(|o| !o.lines.is_empty() && o.lines == c.lines);
                 if (i == 2 && cx.snow.is_none())
-                    || ((3..W0).contains(&i) && cx.drift.is_none())
+                    || ((3..H).contains(&i) && cx.drift.is_none())
+                    || (i == H && c.lines.is_empty())
                     || (wind && (c.lines.is_empty() || same))
                 {
                     None
@@ -2106,7 +2162,13 @@ pub fn check(
             f.notes
                 .push("Rám je pohyblivý (mechanizmus): skontroluj kĺby a podpery.".into());
         }
-        let (cs, waits) = combos(&sols, tables, ss.service_class, cx.drift.is_some());
+        let (cs, waits) = combos(
+            &sols,
+            tables,
+            ss.service_class,
+            cx.drift.is_some(),
+            snow_key,
+        );
         for w in waits {
             if !out.waits.contains(&w) {
                 out.waits.push(w);
@@ -2141,7 +2203,7 @@ pub fn check(
         f.name = format!("Väzba V{}", i + 1);
     }
     // the purlins on their posts, loaded by the rafters
-    let mut purlin_frames = purlins(&all, &each, &mut used, tables, ss, s, rho);
+    let mut purlin_frames = purlins(&all, &each, &mut used, tables, ss, s, rho, snow_key);
     for (i, f) in purlin_frames.iter_mut().enumerate() {
         f.name = format!("Väznica P{} – {}", i + 1, f.name);
     }
@@ -2155,7 +2217,7 @@ pub fn check(
                 continue;
             }
             let mut c = check_member(f, k, tables, s, ss.service_class);
-            let d = deflection(f, k, tables, ss.service_class);
+            let d = deflection(f, k, tables, ss.service_class, snow_key);
             for l in d {
                 if let Some(r) = l.1 {
                     c.util = Some(c.util.map_or(r, |u| u.max(r)));
@@ -2242,6 +2304,7 @@ pub fn check(
             }],
             g: s.ceiling,
             s: None,
+            h: None,
             s_note: String::new(),
         };
     }
@@ -2252,6 +2315,7 @@ pub fn check(
 
 /// Each middle purlin (and a carrying ridge purlin) as a beam on the
 /// posts under it, with the knee braces in its plane.
+#[allow(clippy::too_many_arguments)]
 fn purlins(
     all: &[Drawn],
     cross: &[Frame],
@@ -2260,6 +2324,7 @@ fn purlins(
     ss: &statics::Settings,
     s: &Settings,
     rho: Option<f64>,
+    snow_key: &str,
 ) -> Vec<Frame> {
     let mut out = vec![];
     for (pi, p) in all.iter().enumerate() {
@@ -2400,6 +2465,7 @@ fn purlins(
             unit_weight: rho.map(|r| r * statics::GRAVITY / 1000.0),
             g_roof: 0.0,
             snow: None,
+            imposed: None,
             drift: None,
             wind: None,
         };
@@ -2472,7 +2538,7 @@ fn purlins(
             .map(|c| c.wind_names.clone())
             .unwrap_or_default();
         let drift = sols[3].is_some();
-        let (cs, _) = combos(&sols, tables, ss.service_class, drift);
+        let (cs, _) = combos(&sols, tables, ss.service_class, drift, snow_key);
         f.combos = cs;
         f.alike = 1;
         out.push(f);
@@ -2528,6 +2594,41 @@ pub fn results(r: &RoofCheck, s: &Settings) -> ResultSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Made-up snow tables: sk 1,0 in zone "X", μ1 0,9 up to 40° then
+    /// down to 0 at 60°.
+    fn snow_tables() -> Vec<ParamTable> {
+        creabim_core::fireparams::parse(
+            "#table snow_zones\n#columns zone\ta\tb\nX\t1,0\t1000\n\
+             #table stat_snow_shape\n#columns key\talpha_from\talpha_to\tmu1_from\tmu1_to\n\
+             1\t0\t40\t0,9\t0,9\n2\t40\t60\t0,9\t0\n\
+             #table stat_snow_exposure\n#columns key\tvalue\nCe_normal\t1,0\nCt\t1,0\n",
+        )
+    }
+
+    #[test]
+    fn snow_guards_keep_the_snow_of_a_flat_roof_on_a_steep_one() {
+        let t = snow_tables();
+        let m = Model::default();
+        let mut ss = statics::Settings {
+            snow_zone: "X".into(),
+            altitude: Some(0.0),
+            ..Default::default()
+        };
+        let s = Settings::default();
+        let (free, _) = snow_on_roof(&m, &ss, &s, &t, 50.0);
+        assert!((free.unwrap() - 0.45).abs() < 1e-9, "{free:?}");
+        ss.snow_guards = true;
+        let (held, _) = snow_on_roof(&m, &ss, &s, &t, 50.0);
+        assert!((held.unwrap() - 0.9).abs() < 1e-9, "{held:?}");
+    }
+
+    #[test]
+    fn the_snows_psi_follows_the_sites_altitude() {
+        assert_eq!(statics::snow_psi_key(999.0), "snow_up_to_1000");
+        assert_eq!(statics::snow_psi_key(1000.0), "snow_up_to_1000");
+        assert_eq!(statics::snow_psi_key(1000.5), "snow_above_1000");
+    }
 
     #[test]
     fn a_pair_of_boards_is_one_section_with_the_gap() {
@@ -2749,5 +2850,39 @@ mod sample {
         let u = collar.util.unwrap();
         assert!((0.16..0.23).contains(&u), "{u}");
         assert!((24.0..29.0).contains(&collar.n), "{}", collar.n);
+    }
+
+    /// Little snow on the sample roof: the roof's imposed load H (SK NA
+    /// tab. 6.10) governs the rafter, alone, never with the snow or wind.
+    #[test]
+    fn the_roofs_imposed_load_governs_over_little_snow() {
+        let Some(tables) = tables() else {
+            eprintln!("CREABIM_ROOF_TSV not set: the check skipped");
+            return;
+        };
+        let m = sample_roof(3, 0.9);
+        let mut s = Settings {
+            roof_g: Some(0.70),
+            snow: Some(0.20),
+            ceiling: 0.40,
+            ..Default::default()
+        };
+        let ss = statics::Settings::default();
+        let r = check(&m, &ss, &s, &tables);
+        let rafter = r.checks.iter().find(|c| c.role == "krokva").unwrap();
+        assert!(rafter.combo.contains('H'), "{}", rafter.combo);
+        assert!(!rafter.combo.contains('S'), "{}", rafter.combo);
+        assert!(r.roof.h.is_some_and(|h| h > 0.2));
+        // no combination takes H with the snow
+        for f in &r.frames {
+            for c in &f.combos {
+                assert!(c.factors[H] == 0.0 || c.factors[2..H].iter().all(|v| *v == 0.0));
+            }
+        }
+        // much snow: the snow governs as before
+        s.snow = Some(1.05);
+        let r = check(&m, &ss, &s, &tables);
+        let rafter = r.checks.iter().find(|c| c.role == "krokva").unwrap();
+        assert!(rafter.combo.contains('S'), "{}", rafter.combo);
     }
 }

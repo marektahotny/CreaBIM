@@ -11015,7 +11015,7 @@
   "Combination": "Kombinácia",
   "waits": "čaká",
   "governing point": "rozhodujúci rez",
-  "Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width.": "Charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh) a najnepriaznivejšie z kombinácií únosnosti, kladné nahor; najmenšia pod 0 dvíha podperu (kotviť); na m: na zaťažovaciu šírku väzby.",
+  "Characteristic by load case (G1 self-weight, G2 permanent, S snow, H roof imposed load) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width.": "Charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh, H úžitkové zaťaženie strechy) a najnepriaznivejšie z kombinácií únosnosti, kladné nahor; najmenšia pod 0 dvíha podperu (kotviť); na m: na zaťažovaciu šírku väzby.",
   "Where the values come from": "Odkiaľ sú hodnoty",
   "Members in no frame": "Prvky mimo väzieb",
   "Waits for the norm values": "Čaká na hodnoty z noriem",
@@ -11871,5 +11871,11 @@
  "Sources": "Zdroje",
  "does not comply": "nevyhovuje",
  "connecting pipe joining by": "pripájacie potrubie, napojené cez",
- "is in the project once; it is open. Place it on a sheet with Place view…": "je v projekte raz a je otvorený. Na výkres ho dáte cez Umiestniť pohľad…"
+ "is in the project once; it is open. Place it on a sheet with Place view…": "je v projekte raz a je otvorený. Na výkres ho dáte cez Umiestniť pohľad…",
+ "sea or coast – not used in Slovakia": "more alebo pobrežie – na Slovensku sa nepoužíva",
+ "lakes and flat horizontal land without obstacles": "jazerá a ploché vodorovné plochy bez prekážok",
+ "land with low vegetation and isolated obstacles": "plochy s nízkou vegetáciou a izolovanými prekážkami",
+ "land covered with vegetation or buildings (villages, forest, suburbs)": "plochy pokryté vegetáciou alebo budovami (dediny, les, predmestia)",
+ "land with at least 15 % covered by buildings higher than 15 m": "plochy, kde aspoň 15 % zastavujú budovy vyššie ako 15 m",
+ "STN EN 1991-1-4, tab. 4.1: the terrain on the windward side decides; a lower category means more wind.": "STN EN 1991-1-4, tab. 4.1: rozhoduje terén na náveternej strane; nižšia kategória = väčší vietor."
 }

@@ -199,6 +199,9 @@ pub enum Kind {
     SelfWeight,
     Permanent,
     Snow,
+    /// The roof's imposed load of category H: never with the snow or the
+    /// wind (STN EN 1991-1-1, 3.3.2(1)).
+    Imposed,
     Wind,
 }
 
@@ -983,12 +986,7 @@ fn snow_at(
     if let Some(v) = s.snow {
         return (Some(v), "zadané".into());
     }
-    let altitude = ss.altitude.unwrap_or_else(|| {
-        model
-            .project_info()
-            .map(|(_, p)| p.elevation)
-            .unwrap_or(0.0)
-    });
+    let altitude = statics::site_altitude(model, ss);
     let sk = statics::ground_snow(tables, &ss.snow_zone, altitude);
     let mu = statics::mu1(tables, if ss.snow_guards { 0.0 } else { pitch });
     let ce = value(tables, statics::T_SNOW_EXPOSURE, &ss.exposure, "value");
@@ -1211,6 +1209,10 @@ fn loads(
     // a slot per finite member (its line load), then per node (the roof
     // past a carrier's end: on that end's node)
     let mut acc = vec![vec![DVec3::ZERO; nm + fe.nodes.len()]; nc];
+    // the roof's imposed load of category H (SK NA tab. 6.10, per m² of
+    // the slope by its pitch), a case of its own
+    let mut acc_h = vec![DVec3::ZERO; nm + fe.nodes.len()];
+    let mut has_h = false;
     let (lo, hi) = area_poly.iter().fold(
         (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
@@ -1265,6 +1267,10 @@ fn loads(
             let pitch = f.map_or(out.roof.pitch, |f| f.g.length().atan().to_degrees());
             let cos = pitch.to_radians().cos().max(0.05);
             acc[0][mi].z -= g_roof / cos * da;
+            if let Some(h) = statics::roof_h(tables, pitch).filter(|h| *h > 0.0) {
+                acc_h[mi].z -= h / cos * da;
+                has_h = true;
+            }
             if let Some(s0) = s0 {
                 let sp = if s.snow.is_some() {
                     s0
@@ -1373,6 +1379,14 @@ fn loads(
             "Sp",
             Kind::Snow,
             &acc[3],
+        ));
+    }
+    if has_h {
+        cases.push(mk(
+            "Úžitkové – strecha kategórie H",
+            "H",
+            Kind::Imposed,
+            &acc_h,
         ));
     }
     if let Some(w) = &rw {
@@ -1760,11 +1774,10 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
     let winds: Vec<usize> = (0..nc)
         .filter(|&i| out.cases[i].kind == Kind::Wind)
         .collect();
-    let snow_key = if altitude > 1000.0 {
-        "snow_above_1000"
-    } else {
-        "snow_up_to_1000"
-    };
+    let imposed: Vec<usize> = (0..nc)
+        .filter(|&i| out.cases[i].kind == Kind::Imposed)
+        .collect();
+    let snow_key = statics::snow_psi_key(altitude);
     let psi0 = |k: &str| value(tables, T_PSI, k, "psi0");
     let (p0s, p0w) = (psi0(snow_key), psi0("wind"));
     if !snows.is_empty() && !winds.is_empty() && (p0s.is_none() || p0w.is_none()) {
@@ -1808,6 +1821,10 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
             }
         }
     }
+    // H leads alone, nothing with it (STN EN 1991-1-1, 3.3.2(1))
+    for &h in &imposed {
+        leads.push((h, psi0("H"), vec![]));
+    }
     let mut out_c: Vec<(String, Vec<f64>, bool)> = vec![];
     let mut push = |f: Vec<f64>, uls: bool| {
         if !out_c.iter().any(|o| o.1 == f && o.2 == uls) {
@@ -1840,7 +1857,7 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
                     push(f, true);
                 }
                 // the permanent load favourable (a lifting wind)
-                if let (Some(gi), true) = (gi, acc.is_empty()) {
+                if let (Some(gi), true) = (gi, acc.is_empty() && !imposed.contains(lead)) {
                     let mut f = g(gi);
                     f[*lead] = gq;
                     push(f, true);
@@ -1950,12 +1967,7 @@ pub fn calc(
         return out;
     }
     loads(model, &mut out, ss, s, tables);
-    let altitude = ss.altitude.unwrap_or_else(|| {
-        model
-            .project_info()
-            .map(|(_, p)| p.elevation)
-            .unwrap_or(0.0)
-    });
+    let altitude = statics::site_altitude(model, ss);
     let (list, waits) = combos(&out, tables, altitude);
     out.waits.extend(waits);
     let mut solver = out.fe.solver();
@@ -3365,6 +3377,46 @@ mod tests {
         let text = "#table stat_steel_material\n#columns key\tvalue\ttext\nE\t210000\t\nG\t81000\t\n\
 #table stat_combination\n#columns key\tvalue\ttext\ngamma_G_sup\t1,35\t\ngamma_G_inf\t1,0\t\ngamma_Q\t1,5\t\nexpression\t6.10\t\n";
         creabim_core::fireparams::parse(text)
+    }
+
+    /// The roof's imposed load of category H (made-up qk, not the
+    /// norm's): its own case per m² of the slope, leading alone, never
+    /// with the snow (STN EN 1991-1-1, 3.3.2(1)).
+    #[test]
+    fn the_roofs_imposed_load_is_a_case_never_with_the_snow() {
+        let m = sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        let s = Settings {
+            roof_g: Some(0.20),
+            snow: Some(0.3),
+            wind: false,
+            ..Default::default()
+        };
+        let mut t = tables();
+        t.extend(creabim_core::fireparams::parse(
+            "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nH_flat\t0,6\t1\tH\t\nH_steep\t0,2\t1\tH\t\n\
+#table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\ttext\nH\t0\t0\t0\t\nsnow_up_to_1000\t0,5\t0,2\t0\t\nwind\t0,6\t0,2\t0\t\n",
+        ));
+        let r = calc(&m, &statics::Settings::default(), &s, &t);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let h = r
+            .cases
+            .iter()
+            .position(|c| c.kind == Kind::Imposed)
+            .expect("H");
+        let sn = r.cases.iter().position(|c| c.kind == Kind::Snow).unwrap();
+        // 6 × 4 m of plan at under 20°: 0,6 per m² of the slope
+        let cos = r.roof.pitch.to_radians().cos();
+        assert!(r.roof.pitch < 20.0);
+        assert!(
+            (r.cases[h].total.z + 0.6 * 24.0 / cos).abs() < 0.05,
+            "{:?}",
+            r.cases[h].total
+        );
+        assert!(r.combos.iter().any(|c| c.uls && c.factors[h] == 1.5));
+        assert!(r
+            .combos
+            .iter()
+            .all(|c| c.factors[h] == 0.0 || c.factors[sn] == 0.0));
     }
 
     #[test]

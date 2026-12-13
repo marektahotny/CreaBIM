@@ -406,6 +406,7 @@ pub fn pdf_with(
                 match c.kind {
                     Kind::SelfWeight | Kind::Permanent => "stále".into(),
                     Kind::Snow => "premenné – sneh".into(),
+                    Kind::Imposed => "premenné – úžitkové H".into(),
                     Kind::Wind => "premenné – vietor".into(),
                 },
                 num(c.total.z, 2),

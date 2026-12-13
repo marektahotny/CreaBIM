@@ -763,7 +763,9 @@ pub fn check_lintel(
         .as_ref()
         .ok_or_else(|| "zaťaženie prekladu chýba".to_string())?;
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
-    let snow = "snow_up_to_1000";
+    // the snow's ψ row by the site's altitude (STN EN 1990 + NA1, tab.
+    // A1.1); check_all sets it from the take-down
+    let snow = statics::snow_psi_key(s.altitude.unwrap_or(0.0));
     let ln = row.length;
     let ai = (h / 2.0).min(bearing / 2.0);
     let leff = ln + 2.0 * ai;
@@ -1428,6 +1430,11 @@ pub struct Checks {
 }
 
 pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) -> Checks {
+    // the site's altitude as the take-down found it: the snow's ψ by it
+    let s = &Settings {
+        altitude: Some(td.altitude),
+        ..s.clone()
+    };
     let norm = match Norm::of(tables, &s.concrete, &s.concrete_exposure) {
         Ok(n) => n,
         Err(m) => {

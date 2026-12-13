@@ -1148,11 +1148,7 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
         }
     };
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
-    let snow = if td.altitude > 1000.0 {
-        "snow_above_1000"
-    } else {
-        "snow_up_to_1000"
-    };
+    let snow = crate::statics::snow_psi_key(td.altitude);
     let Some((sets, qp)) = combos(tables, &cat, snow) else {
         out.missing
             .push("γ, ψ (STN EN 1990) chýbajú v tabuľkách".into());

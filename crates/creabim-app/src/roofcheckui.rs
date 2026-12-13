@@ -564,6 +564,7 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
         Col::num("Rz G1", "kN"),
         Col::num("Rz G2", "kN"),
         Col::num("Rz S", "kN"),
+        Col::num("Rz H", "kN"),
         Col::num("Rz,d", "kN"),
         Col::num("Rz,d min", "kN"),
         Col::num("Rx,d", "kN"),
@@ -581,6 +582,7 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
             for v in r.rz.iter().take(3) {
                 row.text(f2(*v));
             }
+            row.text(f2(r.rz[roofcheck::H]));
             row.text(r.rz_d.map_or("—".into(), f2));
             row.text(r.rz_min.map_or("—".into(), f2));
             row.text(r.rx_d.map_or("—".into(), f2));
@@ -588,7 +590,7 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
         },
         None,
     );
-    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width."));
+    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow, H roof imposed load) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width."));
 }
 
 fn sources_page(ui: &mut egui::Ui, rc: &RoofCheck) {
