@@ -35,10 +35,16 @@ pub enum DimensionKind {
     /// `offset` to its left, pointing down the slope, and the slope over
     /// it as `pattern` says (see [`slope_text`]).
     Slope,
+    /// The heights of the top and bottom edges of what `a` is on (a
+    /// footing, a wall, a slab, a beam…) in a plan: a dot on it, a leader
+    /// to `b`, where a small box reads "H.H.= -0,650" over "S.H.=
+    /// -1,450" (George 2026-12-12, "Kóta spodnej/hornej hrany").
+    /// `pattern` says which rows and from what (see [`EdgeMark`]).
+    Edges,
 }
 
 impl DimensionKind {
-    pub const ALL: [DimensionKind; 7] = [
+    pub const ALL: [DimensionKind; 8] = [
         DimensionKind::Linear,
         DimensionKind::Angular,
         DimensionKind::Radius,
@@ -46,6 +52,7 @@ impl DimensionKind {
         DimensionKind::ArcLength,
         DimensionKind::Spot,
         DimensionKind::Slope,
+        DimensionKind::Edges,
     ];
 
     pub fn label(self) -> &'static str {
@@ -57,6 +64,7 @@ impl DimensionKind {
             DimensionKind::ArcLength => "Arc length",
             DimensionKind::Spot => "Spot level",
             DimensionKind::Slope => "Slope",
+            DimensionKind::Edges => "Top/bottom edge level",
         }
     }
 
@@ -64,7 +72,10 @@ impl DimensionKind {
     pub fn has_center(self) -> bool {
         !matches!(
             self,
-            DimensionKind::Linear | DimensionKind::Spot | DimensionKind::Slope
+            DimensionKind::Linear
+                | DimensionKind::Spot
+                | DimensionKind::Slope
+                | DimensionKind::Edges
         )
     }
 
@@ -584,6 +595,123 @@ pub fn bpv(model: &Model, z: f64) -> String {
     format!("{:.3}", base + z).replace('.', ",")
 }
 
+/// What a top/bottom edge level ([`DimensionKind::Edges`]) writes:
+/// the top edge (H.H., horná hrana), the bottom edge (S.H., spodná
+/// hrana) or both, from the project's ±0,000 or above sea level (Bpv).
+/// Kept in the dimension's `pattern` as words (`top`, `bottom`, `bpv`);
+/// none is both from ±0,000.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeMark {
+    pub top: bool,
+    pub bottom: bool,
+    pub bpv: bool,
+}
+
+impl Default for EdgeMark {
+    fn default() -> Self {
+        Self {
+            top: true,
+            bottom: true,
+            bpv: false,
+        }
+    }
+}
+
+impl EdgeMark {
+    /// What `pattern` asks for; a pattern naming neither edge writes both.
+    pub fn of(pattern: Option<&str>) -> Self {
+        let words: Vec<&str> = pattern
+            .unwrap_or("")
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let has = |w: &str| words.iter().any(|x| x.eq_ignore_ascii_case(w));
+        let (top, bottom) = (has("top"), has("bottom"));
+        Self {
+            top: top || !bottom,
+            bottom: bottom || !top,
+            bpv: has("bpv"),
+        }
+    }
+
+    /// The pattern that keeps it: none for the default.
+    pub fn pattern(self) -> Option<String> {
+        if self == Self::default() {
+            return None;
+        }
+        let mut words = vec![];
+        if self.top && !self.bottom {
+            words.push("top");
+        }
+        if self.bottom && !self.top {
+            words.push("bottom");
+        }
+        if self.bpv {
+            words.push("bpv");
+        }
+        Some(words.join(","))
+    }
+
+    /// Which rows: 0 both, 1 the top edge only, 2 the bottom edge only.
+    pub fn rows(self) -> usize {
+        match (self.top, self.bottom) {
+            (true, false) => 1,
+            (false, true) => 2,
+            _ => 0,
+        }
+    }
+
+    pub fn with_rows(self, rows: usize) -> Self {
+        Self {
+            top: rows != 2,
+            bottom: rows != 1,
+            ..self
+        }
+    }
+}
+
+/// The label of the top edge's row: H.H. (horná hrana), as George's
+/// foundation plans write it.
+pub const TOP_EDGE: &str = "H.H.=";
+/// The label of the bottom edge's row: S.H. (spodná hrana).
+pub const BOTTOM_EDGE: &str = "S.H.=";
+
+/// A height from ±0,000 with its sign, to three places after a decimal
+/// comma, as foundation plans write it: `-0,650`, `+0,350`, `±0,000`.
+pub fn signed_level(z: f64) -> String {
+    let t = format!("{:.3}", z.abs()).replace('.', ",");
+    if t == "0,000" {
+        format!("±{t}")
+    } else if z < 0.0 {
+        format!("-{t}")
+    } else {
+        format!("+{t}")
+    }
+}
+
+/// A top/bottom edge level's text: a row per edge `mark` asks for, its
+/// label and its height (`top`, `bottom` from ±0,000), each row
+/// "label value" split by a tab: "H.H.=\t-0,650\nS.H.=\t-1,450". In Bpv the
+/// heights above sea level (`245,350`).
+pub fn edges_text(model: &Model, mark: EdgeMark, top: f64, bottom: f64) -> String {
+    let value = |z: f64| {
+        if mark.bpv {
+            bpv(model, z)
+        } else {
+            signed_level(z)
+        }
+    };
+    let mut rows = vec![];
+    if mark.top {
+        rows.push(format!("{TOP_EDGE}\t{}", value(top)));
+    }
+    if mark.bottom {
+        rows.push(format!("{BOTTOM_EDGE}\t{}", value(bottom)));
+    }
+    rows.join("\n")
+}
+
 /// The style an annotation refers to, or the default when it refers to
 /// none (or to one since deleted), with the annotation's own colour on top.
 pub fn text_style(model: &Model, style: Option<ElementId>, color: Option<[f32; 3]>) -> TextStyle {
@@ -688,6 +816,35 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_level_keeps_its_rows_and_datum_in_its_pattern() {
+        assert_eq!(EdgeMark::of(None), EdgeMark::default());
+        assert_eq!(EdgeMark::default().pattern(), None);
+        for rows in 0..3 {
+            for bpv in [false, true] {
+                let m = EdgeMark {
+                    bpv,
+                    ..EdgeMark::default().with_rows(rows)
+                };
+                assert_eq!(EdgeMark::of(m.pattern().as_deref()), m);
+                assert_eq!(m.rows(), rows);
+            }
+        }
+        let m = crate::sample::sample_house();
+        assert_eq!(
+            edges_text(&m, EdgeMark::default(), -0.65, -1.45),
+            "H.H.=\t-0,650\nS.H.=\t-1,450"
+        );
+        assert_eq!(
+            edges_text(&m, EdgeMark::of(Some("top")), 0.0004, -1.0),
+            "H.H.=\t±0,000"
+        );
+        assert_eq!(
+            edges_text(&m, EdgeMark::of(Some("bottom")), 0.35, 0.35),
+            "S.H.=\t+0,350"
+        );
+    }
 
     #[test]
     fn a_typed_slope_value_still_asks_for_its_format() {

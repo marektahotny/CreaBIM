@@ -151,6 +151,7 @@ window.ICONS = {
 "snap-quadrant": "<path d=\"M12 4.5 19.5 12 12 19.5 4.5 12z\" />",
 "angle-step": "<path d=\"M3 20h18\" /><path d=\"M3 20 17.7 11.5\" /><path d=\"M3 20 11 6.1\" stroke-dasharray=\"2.2 1.8\" /><path d=\"M10 20a7 7 0 0 0-.94-3.5\" />",
 "snap-axis": "<path d=\"M3 12h18M12 3v18\" stroke-dasharray=\"2.5 2.5\" />",
+"edge-level": "<circle cx=\"3.5\" cy=\"20.5\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\" /> <path d=\"M4.6 19.4 9 12\" /> <rect x=\"9\" y=\"3\" width=\"13.5\" height=\"18\" /> <path d=\"M9 12h13.5\" /> <path d=\"M11.5 7.5h3M17 7.5h3M11.5 16.5h3M17 16.5h3\" stroke-width=\"1.5\" />",
 "spot-level": "<path d=\"M3 19h18\"></path><path d=\"M7 19l5-7 5 7\"></path><path d=\"M12 12V4h7\"></path>",
 "level": "<path d=\"M2 7h13\"></path><circle cx=\"19\" cy=\"7\" r=\"3\"></circle><path d=\"M19 4v6M16 7h6\"></path><path d=\"M2 17h13\"></path><circle cx=\"19\" cy=\"17\" r=\"3\"></circle><path d=\"M19 14v6M16 17h6\"></path>",
 "plus": "<path d=\"M5 12h14M12 5v14\" />",

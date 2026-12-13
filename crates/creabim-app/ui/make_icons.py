@@ -113,6 +113,9 @@ CUSTOM={
  "snap-centre": '<circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="1" />',
  "snap-quadrant": '<path d="M12 4.5 19.5 12 12 19.5 4.5 12z" />',
  "snap-axis": '<path d="M3 12h18M12 3v18" stroke-dasharray="2.5 2.5" />',
+ # top/bottom edge level (Kóta hornej/spodnej hrany, George 2026-12-12):
+ # a dot on the element, a leader to a box of two rows (H.H., S.H.)
+ "edge-level": '<circle cx="3.5" cy="20.5" r="1.6" fill="currentColor" stroke="none" /> <path d="M4.6 19.4 9 12" /> <rect x="9" y="3" width="13.5" height="18" /> <path d="M9 12h13.5" /> <path d="M11.5 7.5h3M17 7.5h3M11.5 16.5h3M17 16.5h3" stroke-width="1.5" />',
  # the Level tool and the project browser's group buttons
  "spot-level": '<path d="M8 16l-3.5-5h7z" fill="currentColor" stroke="none" /> <path d="M2 16h20" /> <path d="M8 11L13 6h9" /> <path d="M15 3.5h2" />',
  "level": '<path d="M2 14h12" stroke-dasharray="3 2" /> <circle cx="18" cy="14" r="3.5" /> <path d="M18 10.5V14h3.5M18 14v3.5h-3.5" /> <path d="M3 7h9" />',

@@ -26,3 +26,12 @@ Select it and type a pattern in **Reads** in *Properties*. These words in braces
 ## Moving and styling
 
 With the Select tool, drag its text to move it. A spot level takes a [style](styles) like a dimension. Spot levels are dimensions for [visibility](visibility): a view that hides dimensions hides them too.
+
+## Top and bottom edge levels
+
+**Top/bottom edge level** (Annotate tab) writes the heights of an element's top edge and bottom edge in a small box on a leader, as foundation plans do: `H.H.= -0,650` over `S.H.= -1,450`.
+
+1. In a plan, click a footing, wall, slab, beam, column or pipe. A dot sits on it.
+2. Click where the box goes. The leader meets the box halfway up.
+
+The heights are read from the element where the dot sits and follow every change: lower the footing and the box reads the new heights. In the top bar, or later in *Properties*, pick **Both edges**, **Top edge** or **Bottom edge**, and whether the heights are from the project's ±0,000 or above sea level (Bpv, from the ±0,000 in Bpv in Project information). Drag the box to move it; the dot stays on the element. **Leader line** off leaves out the leader and its dot: only the box. **Text background** covers what is drawn under the box.

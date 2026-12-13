@@ -164,6 +164,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Text => "text-tool",
         Tool::Measure => "ruler",
         Tool::SpotLevel => "spot-level",
+        Tool::EdgeLevel => "edge-level",
         Tool::Sketch => "pen-tool",
         Tool::Guide => "guide",
         Tool::Grid => "grid-lines",
@@ -2931,6 +2932,7 @@ impl CreaBimApp {
                 | Tool::Diameter
                 | Tool::ArcLength
                 | Tool::SpotLevel
+                | Tool::EdgeLevel
                 | Tool::Tag
                 | Tool::Detail
                 | Tool::Line

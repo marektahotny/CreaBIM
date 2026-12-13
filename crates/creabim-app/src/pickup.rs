@@ -79,6 +79,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
                 K::ArcLength => Tool::ArcLength,
                 K::Spot => Tool::SpotLevel,
                 K::Slope => Tool::Slope,
+                K::Edges => Tool::EdgeLevel,
             }
         }
         ElementKind::Tag(_) => Tool::Tag,

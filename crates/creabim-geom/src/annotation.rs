@@ -351,7 +351,7 @@ pub fn measure(units: &Units, kind: DimensionKind, center: DVec2, a: DVec2, b: D
         DimensionKind::Diameter => format!("Ø{}", l(2.0 * center.distance(a))),
         DimensionKind::ArcLength => l(center.distance(a) * sweep(center, a, b)),
         // its height comes from the model, not its points
-        DimensionKind::Spot => String::new(),
+        DimensionKind::Spot | DimensionKind::Edges => String::new(),
         DimensionKind::Slope => creabim_core::annotation::slope_text(b - a, None),
     }
 }
@@ -421,6 +421,17 @@ pub enum Shape {
         offset: f64,
         plan: bool,
     },
+    /// A top/bottom edge level (George 2026-12-12): a dot on the
+    /// element at `at`, a leader to `text_at` on the near side of a small
+    /// box, its rows ("H.H.=\t-0,650") one under another, the leader
+    /// meeting the box halfway up.
+    Edges {
+        at: DVec2,
+        text_at: DVec2,
+        /// The leader and its dot drawn; off, only the box (George
+        /// 2026-12-13: "vynášacia čiara by sa mala dať aj vypnúť").
+        leader: bool,
+    },
     /// Lines of text centred on `at`, reading along `angle` (radians):
     /// a pipe's label, turned along its pipe.
     Along { at: DVec2, angle: f64 },
@@ -435,6 +446,12 @@ pub enum Shape {
         line_end: Option<DVec2>,
     },
 }
+
+/// A top/bottom edge level's box corners and its rows (label, value).
+pub type EdgeBox = ([DVec2; 4], Vec<(String, String)>);
+
+/// A top/bottom edge level box's row height over its letter height.
+pub const EDGE_ROW: f64 = 1.8;
 
 /// Radius of a level head's target symbol, paper mm.
 pub const LEVEL_HEAD: f64 = 1.5;
@@ -791,6 +808,53 @@ impl Annotation {
                     });
                 }
             }
+            Shape::Edges {
+                at,
+                text_at,
+                leader,
+            } => {
+                let Some((corners, rows)) = self.edges_box(mm) else {
+                    return out;
+                };
+                if leader {
+                    if at.distance(text_at) > 0.5 * mm {
+                        out.lines.push(vec![at, text_at]);
+                    }
+                    out.ends.extend(end_marks(
+                        Terminator::Dot,
+                        at,
+                        at - text_at,
+                        look.end_size,
+                        mm,
+                    ));
+                }
+                let mut frame = corners.to_vec();
+                frame.push(corners[0]);
+                out.lines.push(frame);
+                // corners: bottom left, bottom right, top right, top left
+                let (lo, hi) = (corners[0], corners[2]);
+                let h = (hi.y - lo.y) / rows.len() as f64;
+                for (i, (label, value)) in rows.iter().enumerate() {
+                    let y = hi.y - h * i as f64;
+                    if i > 0 {
+                        out.lines
+                            .push(vec![DVec2::new(lo.x, y), DVec2::new(hi.x, y)]);
+                    }
+                    let mid = y - h / 2.0;
+                    out.texts.push(MarkText {
+                        at: DVec2::new(lo.x + TEXT_GAP * mm, mid),
+                        text: label.clone(),
+                        angle: 0.0,
+                        anchor: Anchor::Start,
+                    });
+                    out.texts.push(MarkText {
+                        at: DVec2::new(hi.x - TEXT_GAP * mm, mid),
+                        text: value.clone(),
+                        angle: 0.0,
+                        anchor: Anchor::End,
+                    });
+                }
+            }
             Shape::Level {
                 at,
                 ref elevation,
@@ -882,6 +946,49 @@ impl Annotation {
         out
     }
 
+    /// A top/bottom edge level's box (bottom left, bottom right, top
+    /// right, top left) and its rows (label, value), at `mm` drawing
+    /// units per paper mm: on the side of `text_at` away from the dot,
+    /// halfway up at `text_at`, as wide as its longest label and value.
+    pub fn edges_box(&self, mm: f64) -> Option<EdgeBox> {
+        let Shape::Edges { at, text_at, .. } = self.shape else {
+            return None;
+        };
+        let rows: Vec<(String, String)> = self
+            .text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| match l.split_once('\t') {
+                Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
+                None => (l.trim().to_string(), String::new()),
+            })
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let look = &self.look;
+        let widest = |f: &dyn Fn(&(String, String)) -> &str| {
+            rows.iter().map(|r| look.width(f(r))).fold(0.0, f64::max)
+        };
+        let (lw, vw) = (widest(&|r| &r.0), widest(&|r| &r.1));
+        let w = (2.0 * TEXT_GAP + lw + vw + if vw > 0.0 { 2.5 } else { 0.0 }) * mm;
+        let h = look.size * EDGE_ROW * mm * rows.len() as f64;
+        // with no leader the box sits centred where it was put
+        let x0 = match self.shape {
+            Shape::Edges { leader: false, .. } => text_at.x - w / 2.0,
+            _ if text_at.x >= at.x => text_at.x,
+            _ => text_at.x - w,
+        };
+        let (lo, hi) = (
+            DVec2::new(x0, text_at.y - h / 2.0),
+            DVec2::new(x0 + w, text_at.y + h / 2.0),
+        );
+        Some((
+            [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)],
+            rows,
+        ))
+    }
+
     /// Corners of what it covers, at its own view's scale.
     pub fn extent(&self) -> Vec<DVec2> {
         let mm = self.mm;
@@ -910,6 +1017,12 @@ impl Annotation {
 
     /// Is `p` on its linework or text, within `tol`?
     pub fn hit(&self, p: DVec2, tol: f64, mm: f64) -> bool {
+        // anywhere in an edge level's box
+        if let Some(([lo, _, hi, _], _)) = self.edges_box(mm) {
+            if p.x >= lo.x - tol && p.x <= hi.x + tol && p.y >= lo.y - tol && p.y <= hi.y + tol {
+                return true;
+            }
+        }
         let m = self.marks(mm);
         let near = m
             .lines
@@ -975,6 +1088,13 @@ impl Annotation {
     pub fn back_patches(&self, marks: &Marks, mm: f64) -> Vec<[DVec2; 4]> {
         if !self.look.back {
             return vec![];
+        }
+        // an edge level's box covers what is under it as one patch, inside
+        // its frame so the frame's lines stay whole
+        if let Some(([lo, _, hi, _], _)) = self.edges_box(mm) {
+            let k = DVec2::splat(0.2 * mm);
+            let (lo, hi) = (lo + k, hi - k);
+            return vec![[lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]];
         }
         marks
             .texts

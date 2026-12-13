@@ -381,6 +381,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         Tool::Tag => "tags",
         Tool::Note | Tool::Text | Tool::PipeSizes => "notes",
         Tool::SpotLevel => "spot-levels",
+        Tool::EdgeLevel => "spot-levels#top-and-bottom-edge-levels",
         Tool::Sketch => "sketches",
         Tool::Guide => "guides",
         Tool::Grid => "grids",
