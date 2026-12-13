@@ -3733,9 +3733,15 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
                 &format!("r{k}"),
                 &format!("Reakcia {k} ({})", r.onto_name),
                 format!(
-                    "Gk {} | Sk {} | Wk {} kN",
+                    "Gk {} | Qk {} | Sk {} | Wk {} kN",
                     f2(r.r.g),
-                    r.r.s.map_or("doplní sa z normy".into(), f2),
+                    r.r.q.map_or("—".into(), f2),
+                    // the roof's H went down in Qk instead of the snow
+                    if tr.h_not_snow {
+                        "— (rozhoduje H)".into()
+                    } else {
+                        r.r.s.map_or("doplní sa z normy".into(), f2)
+                    },
                     r.wind.map_or("doplní sa z normy".into(), |w| format!(
                         "+{} / {}",
                         f2(w.push),
