@@ -187,7 +187,14 @@ pub fn truss_schedule(model: &Model) -> Schedule {
                     r.map_or(String::new(), |r| comma(r.t, 2)),
                     r.map_or("—".into(), |r| comma(r.r.g, 2)),
                     r.map_or("—".into(), |r| o(r.r.q)),
-                    r.map_or("—".into(), |r| o(r.r.s)),
+                    // the roof's H went down instead (STN EN 1991-1-1, 3.3.2(1))
+                    r.map_or("—".into(), |r| {
+                        if tr.h_not_snow {
+                            "— (H)".into()
+                        } else {
+                            o(r.r.s)
+                        }
+                    }),
                     r.and_then(|r| r.wind).map_or_else(
                         || "doplní sa z normy".to_string(),
                         |w| format!("+{} / {}", comma(w.push, 2), comma(w.lift, 2)),
@@ -325,14 +332,20 @@ pub const REACTION_SIZE: f64 = 2.0;
 /// characteristic kN as the table "Reakcie priehradových väzníkov" has
 /// them; the wind's push and lift, "kotviť" where it lifts; and what goes
 /// down into the support when the continuous beam's reaction is not it.
-pub fn reaction_lines(mark: &str, r: &statics::Reaction) -> Vec<String> {
+/// With `h_not_snow` the roof's imposed load H went down instead of the
+/// snow (STN EN 1991-1-1, 3.3.2(1)): Sk says so instead of a bare 0.
+pub fn reaction_lines(mark: &str, r: &statics::Reaction, h_not_snow: bool) -> Vec<String> {
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| comma(x, 2));
     let cases = |l: &statics::Load| {
         let mut s = format!("Gk {}", comma(l.g, 2));
         if let Some(q) = l.q {
             s.push_str(&format!(" · Qk {}", comma(q, 2)));
         }
-        s.push_str(&format!(" · Sk {} kN", o(l.s)));
+        if h_not_snow {
+            s.push_str(" kN · Sk: rozhoduje H");
+        } else {
+            s.push_str(&format!(" · Sk {} kN", o(l.s)));
+        }
         s
     };
     let mut lines = vec![format!("{mark}: {}", cases(&r.r))];
@@ -467,7 +480,7 @@ pub fn reaction_items(
                 continue;
             }
             k += 1;
-            let lines = reaction_lines(&tr.name, r);
+            let lines = reaction_lines(&tr.name, r, tr.h_not_snow);
             let w = lines.iter().map(|l| look.width(l)).fold(0.0, f64::max) * mm;
             let h = (lines.len() as f64 - 1.0) * step + 2.0 * half;
             let inward = if r.t <= len / 2.0 { dir } else { -dir };
@@ -689,7 +702,7 @@ mod tests {
     #[test]
     fn a_reaction_reads_as_the_table_has_it() {
         // George 2026-12-12: the statics engineer's input in the drawing
-        let l = reaction_lines("V-01", &reaction(5.99, 5.99, None));
+        let l = reaction_lines("V-01", &reaction(5.99, 5.99, None), false);
         assert_eq!(
             l,
             vec![
@@ -699,9 +712,12 @@ mod tests {
         );
         // lifted by the wind: anchored; the continuous beam's reaction
         // not what goes down: that too
-        let l = reaction_lines("V-01", &reaction(-10.73, 2.11, Some(-11.06)));
+        let l = reaction_lines("V-01", &reaction(-10.73, 2.11, Some(-11.06)), false);
         assert_eq!(l[1], "Wk +0,67 / -4,01 kN · kotviť Fd -11,06 kN");
         assert_eq!(l[2], "do podpory Gk 2,11 · Qk 4,20 · Sk — kN");
+        // the roof's H larger than its snow (George 2026-12-13): said so
+        let l = reaction_lines("V-01", &reaction(5.99, 5.99, None), true);
+        assert_eq!(l[0], "V-01: Gk 5,99 · Qk 4,20 kN · Sk: rozhoduje H");
     }
 
     #[test]
