@@ -168,11 +168,11 @@ pub fn schedule(model: &Model, view: Option<ElementId>) -> Schedule {
 mod tests {
     use super::*;
 
-    /// Every floor of the sample house is listed once by its build-up,
+    /// Every floor of the starter house is listed once by its build-up,
     /// its layers top down with their thicknesses.
     #[test]
     fn each_build_up_is_listed_once_with_its_layers() {
-        let m = creabim_core::sample::sample_house();
+        let m = creabim_core::starter::starter_house();
         let all = build_ups(&m, None);
         assert!(!all.is_empty());
         for (i, b) in all.iter().enumerate() {
@@ -189,7 +189,7 @@ mod tests {
     /// section cuts, only theirs.
     #[test]
     fn only_what_the_sections_cut() {
-        let m = creabim_core::sample::sample_house();
+        let m = creabim_core::starter::starter_house();
         let all = build_ups(&m, None);
         let one = m
             .iter()

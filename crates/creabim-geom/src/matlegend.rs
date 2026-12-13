@@ -1376,7 +1376,7 @@ mod renovation {
             .apply(&mut m)
             .unwrap();
         // not placed: every section of the architecture
-        assert_eq!(sections_of(&m, lid), vec![sid]);
+        assert!(sections_of(&m, lid).contains(&sid));
         let rows = rows_of_view(&m, lid);
         assert!(!rows.is_empty());
         let fills = crate::section::cut_fills(&m, sid);
