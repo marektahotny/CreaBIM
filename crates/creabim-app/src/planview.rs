@@ -6715,6 +6715,7 @@ fn refresh_snaps(
         s.add_column_centres(model, view);
         s.add_pipe_ends(model, view);
         s.add_connectors(model, view);
+        s.add_downpipe_feet(model, view);
         add_reference_snaps(&mut s, state, model, view);
         if let Some(under) = underlay_view(model, view) {
             add_reference_snaps(&mut s, state, model, under);
@@ -7734,6 +7735,17 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
                 }) {
                     out.entry(e.id).or_default().thin = true;
                 }
+            }
+        }
+        // a downpipe in a plumbing drawing is its rainwater stack, drawn
+        // in full (George 2026-12-13)
+        if v.trade
+            .is_none_or(|t| t.shows(creabim_core::mep::SystemKind::Storm))
+        {
+            for e in model.iter().filter(|e| creabim_geom::looks::is_downpipe(e)) {
+                let r = out.entry(e.id).or_default();
+                r.fade = 0.0;
+                r.thin = false;
             }
         }
     }
@@ -9876,6 +9888,10 @@ fn column_mark(model: &creabim_core::Model, id: ElementId) -> bool {
 /// A pipe's size label, a fixture's or device's mark or a tiling's
 /// mark at `w`.
 fn on_mark(model: &creabim_core::Model, items: &[PlanItem], w: DVec2, mm: f64) -> bool {
+    // a downpipe's mark "D3-110" in a ZTI plan (George 2026-12-13)
+    if creabim_geom::rainplan::label_hit(model, items, w, mm).is_some() {
+        return true;
+    }
     // a truss's reactions (George 2026-12-12)
     if creabim_geom::statics::reaction_labels(model, items)
         .iter()
@@ -10372,6 +10388,16 @@ fn drag_fitting_label(
             }
             _ => None,
         });
+        // a downpipe's mark "D3-110" in a ZTI plan (George 2026-12-13)
+        if hit.is_none() {
+            if let Some(id) = creabim_geom::rainplan::label_hit(doc.model(), &drawing.items, w, mm)
+            {
+                state.anno_drag = Some((id, w, moved(doc, id, 0), Some(0)));
+                state.fitting_drag = true;
+                state.drag_owner = Some(response.id);
+                selection.only(id);
+            }
+        }
         if let Some((id, at)) = hit {
             // which of the pipe's labels: the one whose own place, moved
             // as the view keeps it, is where this one is

@@ -1505,7 +1505,9 @@ pub fn drain_valve_home(at: DVec2, mm: f64) -> DVec2 {
 /// The label a plan writes at a drain accessory, as the office's drawings
 /// do ("HL600-DN100" under a rainwater stack, George 2026-12-09): its
 /// product, dragged where the view keeps it (`moves`, its number 0) with
-/// a leader back when far, on an opaque patch with `back`.
+/// a leader back when far, on an opaque patch with `back`; with
+/// `under_mark` (a roof plan) a line under its stack's mark and size.
+#[allow(clippy::too_many_arguments)]
 pub fn drain_valve_label(
     model: &Model,
     e: &Element,
@@ -1513,6 +1515,7 @@ pub fn drain_valve_label(
     moves: &[creabim_core::LabelMove],
     mm: f64,
     back: bool,
+    under_mark: bool,
 ) -> Option<PlanItem> {
     use crate::annotation::{Annotation, Shape, TextLook};
     let Some(creabim_core::ElementKind::Pipe(p)) = model.get(x.pipe).map(|h| &h.kind) else {
@@ -1550,7 +1553,19 @@ pub fn drain_valve_label(
         })
         .filter(|o| o.0 > me.0 + 1e-6 || (o.0 - me.0).abs() <= 1e-6 && o.1 < me.1)
         .count();
-    let at = drain_valve_home(node, mm) + by * mm - DVec2::Y * (3.2 * mm * above as f64);
+    // in the roof plan a vent head's under its stack's mark and size, a
+    // line lower ("K1.110 / HL810-DN100", George's ZTI roof sample
+    // 2026-12-13), not over the size
+    let lower = if under_mark
+        && p.start.truncate().distance(p.end.truncate()) < 1e-6
+        && stack_mark(model, p).is_some()
+    {
+        4.7
+    } else {
+        0.0
+    };
+    let at =
+        drain_valve_home(node, mm) + by * mm - DVec2::Y * (3.2 * mm * above as f64 + lower * mm);
     Some(PlanItem::Annotation {
         id: e.id,
         item: Box::new(Annotation {
@@ -1696,14 +1711,24 @@ pub fn stack_letter(k: creabim_core::mep::SystemKind) -> Option<&'static str> {
 /// plan, so a stack has one mark on every floor. None for the other
 /// systems' risers.
 pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
+    stack_mark_at(model, p.kind(), p.start.truncate())
+}
+
+/// The mark of the stack of system kind `kind` standing at `at` in plan
+/// ([`stack_mark`]); a downpipe's foot is a rainwater stack's place.
+pub fn stack_mark_at(
+    model: &Model,
+    kind: creabim_core::mep::SystemKind,
+    at: DVec2,
+) -> Option<String> {
     use creabim_core::ElementKind;
     let letter = stack_letter;
-    let l = letter(p.kind())?;
+    let l = letter(kind)?;
     // a foul fixture's drop through the floor into the collector is part
     // of its connecting pipe, no stack (STN 73 6760 tab. 6; George
     // 2026-12-11: the sink's and the washing machine's D50 drops got K
     // marks)
-    let drops = if p.kind() == creabim_core::mep::SystemKind::Sanitary {
+    let drops = if kind == creabim_core::mep::SystemKind::Sanitary {
         creabim_services::drainnorm::drops(model)
     } else {
         vec![]
@@ -1745,6 +1770,18 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
     places.sort();
     places.dedup();
     places.retain(|c| through(*c));
+    // the downpipes drawn on the facades are the rainwater stacks too, a
+    // D mark each in the ZTI plans, numbered with the others (George
+    // 2026-12-13: "D3-110")
+    if l == "D" {
+        places.extend(
+            crate::rainplan::feet_places(model)
+                .into_iter()
+                .map(|(_, q)| cell(q)),
+        );
+        places.sort();
+        places.dedup();
+    }
     let near = if matches!(l, "V" | "S" | "M") { 30 } else { 0 };
     let mut stacks: Vec<(i64, i64)> = vec![];
     for q in places {
@@ -1755,7 +1792,7 @@ pub fn stack_mark(model: &Model, p: &Pipe) -> Option<String> {
             stacks.push(q);
         }
     }
-    let me = cell(p.start.truncate());
+    let me = cell(at);
     let i = stacks
         .iter()
         .position(|s| (s.0 - me.0).abs() <= near && (s.1 - me.1).abs() <= near)?;
@@ -1870,6 +1907,29 @@ pub fn on_label(labels: &[PlanItem], q: DVec2, mm: f64) -> bool {
                 l.x > x0 - pad && l.x < x0 + w + pad && l.y.abs() < h + pad
             })
         }
+        // a text set on its middle (a downpipe's mark, crate::rainplan)
+        PlanItem::Text {
+            at,
+            text,
+            size,
+            align,
+            ..
+        } => {
+            let w = crate::annotation::TextLook {
+                size: *size,
+                ..Default::default()
+            }
+            .width(text)
+                * mm;
+            let x0 = match align {
+                Anchor::Middle => -w / 2.0,
+                Anchor::End => -w,
+                _ => 0.0,
+            };
+            let l = q - *at;
+            let pad = 0.4 * mm;
+            l.x > x0 - pad && l.x < x0 + w + pad && l.y.abs() < 0.5 * size * mm + pad
+        }
         _ => false,
     })
 }
@@ -1914,12 +1974,37 @@ pub fn stack_arrows(
         pen: creabim_core::LinePen::Thick,
         kind: creabim_core::LineType::Solid,
     });
-    let line = |a: DVec2, b: DVec2| PlanItem::Line {
-        id: e.id,
-        pen,
-        a,
-        b,
-    };
+    riser_arrow_lines(a, r, up, down, along, labels, mm)
+        .into_iter()
+        .map(|(a, b)| PlanItem::Line {
+            id: e.id,
+            pen,
+            a,
+            b,
+        })
+        .collect()
+}
+
+/// The lines of a riser's arrows out of its circle (centre `a`, radius
+/// `r`): up and to the right into the level over it, down and to the
+/// left into the one under it, one line with a head at each end passing
+/// on ([`stack_arrows`]); turned off the pipes leaving it (`along`) and
+/// the labels written about it. Also a downpipe's in the ZTI plans
+/// (George 2026-12-13).
+#[allow(clippy::too_many_arguments)]
+pub fn riser_arrow_lines(
+    a: DVec2,
+    r: f64,
+    up: bool,
+    down: bool,
+    along: &[DVec2],
+    labels: &[PlanItem],
+    mm: f64,
+) -> Vec<(DVec2, DVec2)> {
+    if !up && !down {
+        return vec![];
+    }
+    let line = |a: DVec2, b: DVec2| (a, b);
     // 8 mm out of the circle on paper, a narrow open head 2 mm long
     let (len, head, spread) = (8.0 * mm, 2.0 * mm, 17f64.to_radians());
     // its slant: 45° unless a pipe leaves the circle that way or a label
@@ -1990,7 +2075,7 @@ fn floors_between(model: &Model) -> Vec<f64> {
 
 /// Does a rainwater pipe lead on from the stack standing at `at`: one
 /// that is no riser, with an end at the stack?
-fn led_away(model: &Model, at: DVec2) -> bool {
+pub(crate) fn led_away(model: &Model, at: DVec2) -> bool {
     use creabim_core::mep::SystemKind as K;
     model.iter().any(|e| match &e.kind {
         creabim_core::ElementKind::Pipe(o) if o.kind() == K::Storm => {
@@ -2218,7 +2303,21 @@ pub fn pipe_labels(
             air: p.kind().is_air(),
         });
     }
+    // a rainwater riser at a downpipe's foot is that downpipe's stack: its
+    // label "D3-110" says it (crate::rainplan)
+    let feet = if stacks.iter().any(|s| s.0.starts_with('D')) {
+        crate::rainplan::feet_places(model)
+    } else {
+        vec![]
+    };
     for (mark, id, a, sizes, moved) in stacks {
+        if mark.starts_with('D')
+            && feet
+                .iter()
+                .any(|(_, q)| q.distance(a) < crate::rainplan::REACH)
+        {
+            continue;
+        }
         // the line starts at the riser; the circle goes where it was put
         // down and to the right of it: up and to the right goes the arrow
         // of a stack going up, down and to the left of one going down
@@ -2819,6 +2918,11 @@ impl Storeys {
         // the highest first, the one with more walls first at one height
         v.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.3.cmp(&a.3)));
         Storeys(v)
+    }
+
+    /// Every level: its id, elevation, height and walls, the highest first.
+    pub fn levels(&self) -> &[(ElementId, f64, f64, usize)] {
+        &self.0
     }
 
     /// The storey `z` (absolute) lies in: the highest level at or under

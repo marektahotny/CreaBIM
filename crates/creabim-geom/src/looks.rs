@@ -59,6 +59,19 @@ pub fn is_gutter_or_downpipe(e: &creabim_core::Element) -> bool {
     )
 }
 
+/// A downpipe: in a drawing of the plumbing, its rainwater stack
+/// ([`crate::rainplan`]).
+pub fn is_downpipe(e: &creabim_core::Element) -> bool {
+    use creabim_core::flashing::{Flashing, FlashingItem};
+    matches!(
+        &e.kind,
+        ElementKind::Flashing(Flashing {
+            item: FlashingItem::Downpipe(_),
+            ..
+        })
+    )
+}
+
 /// The pens and styles a drawing is drawn with.
 #[derive(Clone, Debug)]
 pub struct Looks {
@@ -229,6 +242,17 @@ impl Looks {
             if is_section && !weighted && is_gutter_or_downpipe(e) {
                 l.thin = Some(creabim_core::viewmodes::THIN);
                 l.dashes = Some(None);
+            }
+            // a downpipe in a plumbing drawing is its rainwater stack,
+            // drawn as its own in full (George 2026-12-13), not halftoned
+            // with the building
+            if services
+                && is_downpipe(e)
+                && v.trade
+                    .is_none_or(|t| t.shows(creabim_core::mep::SystemKind::Storm))
+            {
+                l.fade = 0.0;
+                l.thin = None;
             }
             // a coordination drawing tells the trades apart: each in one
             // colour, its pipes, what is on them and its devices

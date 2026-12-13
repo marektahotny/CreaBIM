@@ -1909,7 +1909,30 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             });
             // their way to the facade from the whole model: a roof plan
             // that hides the walls still draws a downpipe's offset to them
-            d.items.extend(crate::flashing::roof_plan(full, v.scale));
+            if creabim_core::viewmodes::DisplayMode::of(v)
+                == creabim_core::viewmodes::DisplayMode::Services
+            {
+                // a trade's roof: the sheet metal's outlines without the
+                // architect's marks (K-2) and fall arrows; the downpipes
+                // a plumbing drawing draws as its rainwater stacks
+                // (George 2026-12-13, his ZTI roof sample)
+                let rain = v
+                    .trade
+                    .is_none_or(|t| t.shows(creabim_core::mep::SystemKind::Storm));
+                for e in full.iter() {
+                    if let ElementKind::Flashing(f) = &e.kind {
+                        if rain
+                            && matches!(f.item, creabim_core::flashing::FlashingItem::Downpipe(_))
+                        {
+                            continue;
+                        }
+                        d.items
+                            .extend(crate::flashing::plan_items(full, e, f, f64::INFINITY));
+                    }
+                }
+            } else {
+                d.items.extend(crate::flashing::roof_plan(full, v.scale));
+            }
         }
     }
     // the roof framing drawing: a blind plan with the krov or the trusses
@@ -2025,6 +2048,33 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // a trade's roof plan: the other trades' pipes and hoods standing out
     // of the roof too (George 2026-12-05: the exhaust hood in the ZTI
     // roof)
+    // a trade's roof plan shows of its own pipes only those standing out
+    // of the roof (the vent stacks with their heads), not the storeys'
+    // under it (George 2026-12-13: the ZTI roof drew every pipe of the
+    // ground floor)
+    if services && !site && !v.coordination && v.graphics.range.from_above {
+        if let (creabim_core::ViewKind::Plan { .. }, Some(_)) = (kind, v.trade) {
+            let out: HashSet<ElementId> = model
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Pipe(p)
+                        if p.start.truncate().distance(p.end.truncate()) < 1e-6 =>
+                    {
+                        let z = model.level(p.level).map_or(0.0, |l| l.elevation);
+                        let top = p.start.truncate().extend(z + p.start.z.max(p.end.z));
+                        creabim_core::roofmetal::over_roof(full, top).then_some(e.id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            d.items
+                .retain(|it| match model.get(it.id()).map(|e| &e.kind) {
+                    Some(ElementKind::Pipe(_)) => out.contains(&it.id()),
+                    Some(ElementKind::Valve(x)) => out.contains(&x.pipe),
+                    _ => true,
+                });
+        }
+    }
     if services && !site && !v.coordination && v.graphics.range.from_above {
         if let (creabim_core::ViewKind::Plan { .. }, Some(trade)) = (kind, v.trade) {
             d.items.extend(crate::tradepen::roof_items(
@@ -2098,6 +2148,17 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         let plumbing = v
             .trade
             .is_none_or(|t| t == creabim_core::viewmodes::Trade::Plumbing);
+        // the downpipes are drawn as the plumbing's rainwater stacks
+        // (below), not as the architect's sheet metal
+        if plumbing {
+            d.items.retain(|it| {
+                !matches!(
+                    model.get(it.id()).map(|e| &e.kind),
+                    Some(ElementKind::Flashing(f))
+                        if matches!(f.item, creabim_core::flashing::FlashingItem::Downpipe(_))
+                )
+            });
+        }
         let mut seen = std::collections::HashSet::new();
         let mut lines = vec![];
         let mut pipes = vec![];
@@ -2217,6 +2278,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                                 &v.label_moves,
                                 v.scale / 1000.0,
                                 !v.fitting_bare,
+                                v.graphics.range.from_above,
                             ));
                         }
                         if spatial {
@@ -2302,8 +2364,59 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         // drawn over the labels, so a label never hides one
         let mut stack_arrows: Vec<PlanItem> = vec![];
         written.extend(size_labels.iter().cloned());
+        let mut rain_items: Vec<PlanItem> = vec![];
         if let creabim_core::ViewKind::Plan { level, .. } = kind {
             let storeys = crate::mep::Storeys::new(model);
+            // the downpipes as the rainwater stacks, their marks "D3-110"
+            // (George 2026-12-13)
+            let feet = if plumbing && !spatial {
+                crate::rainplan::feet(model)
+            } else {
+                vec![]
+            };
+            let mm = v.scale / 1000.0;
+            let rgb = crate::rainplan::colour();
+            for f in &feet {
+                match crate::rainplan::role(model, &storeys, *level, v.graphics.range.from_above, f)
+                {
+                    Some(crate::rainplan::Role::Roof) => rain_items.extend(
+                        crate::rainplan::roof_items(f, &written, &v.label_moves, rgb, mm),
+                    ),
+                    Some(role) => {
+                        // the ways the rainwater pipes leave its foot
+                        let along: Vec<DVec2> = pipes
+                            .iter()
+                            .filter_map(|e| match &e.kind {
+                                ElementKind::Pipe(p)
+                                    if p.kind() == creabim_core::mep::SystemKind::Storm =>
+                                {
+                                    let (a, b) = (p.start.truncate(), p.end.truncate());
+                                    if a.distance(b) < 1e-6 {
+                                        None
+                                    } else if a.distance(f.foot) < crate::rainplan::REACH {
+                                        Some((b - a).normalize())
+                                    } else if b.distance(f.foot) < crate::rainplan::REACH {
+                                        Some((a - b).normalize())
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        rain_items.extend(crate::rainplan::storey_items(
+                            f,
+                            role,
+                            &along,
+                            &written,
+                            &v.label_moves,
+                            rgb,
+                            mm,
+                        ));
+                    }
+                    None => {}
+                }
+            }
             // the lying pipes of the plan, flat
             let lying: Vec<(DVec2, DVec2)> = pipes
                 .iter()
@@ -2315,7 +2428,12 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                     _ => None,
                 })
                 .collect();
-            let mut done: Vec<(creabim_core::mep::SystemKind, DVec2)> = vec![];
+            // a rainwater riser drawn at a downpipe's foot: its arrows are
+            // the downpipe's
+            let mut done: Vec<(creabim_core::mep::SystemKind, DVec2)> = feet
+                .iter()
+                .map(|f| (creabim_core::mep::SystemKind::Storm, f.foot))
+                .collect();
             for e in &pipes {
                 let ElementKind::Pipe(p) = &e.kind else {
                     continue;
@@ -2371,6 +2489,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         d.items.extend(size_labels);
         d.items.extend(fitting_labels);
         d.items.extend(stack_arrows);
+        d.items.extend(rain_items);
         // and the sanitary fixtures' marks beside them, as its legend
         // lists them (WC, U, S...), unless a fixture is tagged already
         let mm = v.scale / 1000.0;

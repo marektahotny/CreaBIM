@@ -73,6 +73,7 @@ pub mod plan;
 pub mod plinthtakeoff;
 pub mod printing;
 pub mod prio;
+pub mod rainplan;
 pub mod ranges;
 pub mod raster;
 pub mod rebardetail;

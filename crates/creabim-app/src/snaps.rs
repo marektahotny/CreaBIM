@@ -1174,6 +1174,24 @@ impl Snapper {
         }
     }
 
+    /// The feet of the downpipes on the facades, in a plan whose trade
+    /// draws rainwater: a rainwater pipe drawn there catches one exactly
+    /// and leads its water on, to soakaway blocks (George 2026-12-13).
+    pub fn add_downpipe_feet(&mut self, model: &creabim_core::Model, view: ElementId) {
+        let Some(creabim_core::ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+            return;
+        };
+        if !matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+            || v.trade
+                .is_some_and(|t| !v.coordination && !t.shows(creabim_core::mep::SystemKind::Storm))
+        {
+            return;
+        }
+        for (id, at) in creabim_geom::rainplan::feet_places(model) {
+            self.point(at.extend(0.0), SnapKind::Endpoint, Source::Edge, Some(id));
+        }
+    }
+
     pub fn add_guides(&mut self, model: &creabim_core::Model, reach: f64) {
         for e in model.iter() {
             if let creabim_core::ElementKind::Guide(g) = &e.kind {
