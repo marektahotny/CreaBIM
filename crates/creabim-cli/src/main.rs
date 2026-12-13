@@ -400,6 +400,22 @@ fn main() -> ExitCode {
                 }
             }
         }),
+        // the rows a legend of materials lists, as on its sheet
+        ["legend", input, name] => load(input).map(|m| {
+            for e in m.iter() {
+                if e.name == *name && matches!(e.kind, creabim_core::ElementKind::View(_)) {
+                    let sections = creabim_geom::matlegend::sections_of(&m, e.id);
+                    let names: Vec<&str> = sections
+                        .iter()
+                        .filter_map(|s| m.get(*s).map(|x| x.name.as_str()))
+                        .collect();
+                    println!("{} beside sections {names:?}", e.name);
+                    for r in creabim_geom::matlegend::rows_of_view(&m, e.id) {
+                        println!("  {:?}  {}", r.hatch, r.text);
+                    }
+                }
+            }
+        }),
         ["sheets", input] => load(input).map(|m| {
             for (id, s) in sheets(&m) {
                 let name = m.get(id).map(|e| e.name.as_str()).unwrap_or("");
@@ -1250,9 +1266,15 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
 
 /// Read a project in either format; the history is not needed here.
 fn load(path: &str) -> Result<Model, String> {
-    creabim_store::load(path)
+    let mut m = creabim_store::load(path)
         .map(|doc| doc.into_parts().0)
-        .map_err(|e| format!("{path}: {e}"))
+        .map_err(|e| format!("{path}: {e}"))?;
+    // as the app opens it: a sheet of sections with the legend of what
+    // its sections cut (George 2026-12-12)
+    if let Some(tx) = creabim_geom::docset::section_sheet_legends(&m) {
+        let _ = tx.apply(&mut m);
+    }
+    Ok(m)
 }
 
 /// A project file's name without its ending (`.creabim`, `.creabim.json`

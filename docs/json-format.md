@@ -897,6 +897,7 @@ What a schedule lists.
 - `"steel_list"`
 - `"kari_list"`
 - `"floor_build_ups"`
+- `"build_up_legend"`
 - `"load_list"`
 - `"heating_scheme"`
 - `"truss_reactions"`

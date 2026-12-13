@@ -296,6 +296,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::RebarDetail => "beam",
         ScheduleCategory::RebarList => "steel-list",
         ScheduleCategory::FloorBuildUps => "layers",
+        ScheduleCategory::BuildUpLegend => "layers",
         ScheduleCategory::VentilationHrv => "wind",
         ScheduleCategory::HeaterList => "flame",
         ScheduleCategory::BuildingFigures => "table-2",

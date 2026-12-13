@@ -10,7 +10,7 @@
 
 use crate::plan::{Pen, PlanItem, PlanView};
 use crate::SceneItem;
-use creabim_core::{ElementId, ElementKind, Model, ViewStyle};
+use creabim_core::{ElementId, ElementKind, Hatch, Model, ViewStyle};
 use glam::{DVec2, DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 
@@ -1298,6 +1298,80 @@ pub fn view_drawing(model: &Model, view: ElementId) -> Option<Drawing> {
 /// elements whether or not the view shows it: for a view seen in X-ray
 /// while working, which its sheets don't follow.
 pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<Drawing> {
+    let d = view_drawing_built(model, view, xray)?;
+    // a cut section's fills noted for the legends of materials beside it
+    // (George 2026-12-12), so a legend never draws the section again
+    if !xray && is_cut_section(model, view) {
+        note_cut_fills(model, view, &d);
+    }
+    Some(d)
+}
+
+/// Is `view` a section that cuts (or a detail called out from one)?
+pub fn is_cut_section(model: &Model, view: ElementId) -> bool {
+    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+        return false;
+    };
+    let kind = v
+        .callout
+        .and_then(|c| match model.get(c.parent).map(|p| &p.kind) {
+            Some(ElementKind::View(p)) => Some(&p.kind),
+            _ => None,
+        })
+        .unwrap_or(&v.kind);
+    matches!(kind, creabim_core::ViewKind::Section { cut: true, .. })
+}
+
+/// What a cut section fills: each element's id with the hatches its cut
+/// shows, as the section is drawn (its hidden elements, its height
+/// limits, a structural section's bearing layers only).
+pub type CutFills = std::sync::Arc<Vec<(ElementId, Hatch)>>;
+
+/// The cut fills of the sections drawn lately: by the model's drawing
+/// revision and the view.
+static CUT_FILLS: std::sync::Mutex<Vec<((u64, ElementId), CutFills)>> =
+    std::sync::Mutex::new(Vec::new());
+const CUT_FILLS_KEPT: usize = 64;
+
+fn note_cut_fills(model: &Model, view: ElementId, d: &Drawing) -> CutFills {
+    let mut out: Vec<(ElementId, Hatch)> = vec![];
+    for it in &d.items {
+        if let PlanItem::Fill { id, hatch, .. } = it {
+            if *hatch != Hatch::Empty && !out.contains(&(*id, *hatch)) {
+                out.push((*id, *hatch));
+            }
+        }
+    }
+    let fills = std::sync::Arc::new(out);
+    let rev = model.drawing_revision();
+    if rev != 0 {
+        let mut cache = CUT_FILLS.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|(k, _)| *k != (rev, view));
+        if cache.len() >= CUT_FILLS_KEPT {
+            cache.remove(0);
+        }
+        cache.push(((rev, view), fills.clone()));
+    }
+    fills
+}
+
+/// What the cut section `view` fills ([`CutFills`]): as drawn last for
+/// this revision of the model, else drawn now.
+pub fn cut_fills(model: &Model, view: ElementId) -> CutFills {
+    let rev = model.drawing_revision();
+    if rev != 0 {
+        let cache = CUT_FILLS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, f)) = cache.iter().find(|(k, _)| *k == (rev, view)) {
+            return f.clone();
+        }
+    }
+    match view_drawing_built(model, view, false) {
+        Some(d) => note_cut_fills(model, view, &d),
+        None => std::sync::Arc::new(vec![]),
+    }
+}
+
+fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Drawing> {
     let e = model.get(view)?;
     let ElementKind::View(v) = &e.kind else {
         return None;

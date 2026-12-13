@@ -3249,10 +3249,14 @@ pub enum ScheduleCategory {
     /// [`View::detail_of`]; drawn at the view's scale. Not offered as a
     /// new schedule: the cesspit's Properties place one.
     CesspitDetail,
+    /// The build-ups of the constructions the sections on its sheet cut
+    /// (skladby konštrukcií, George 2026-12-12): each build-up's mark
+    /// (P-2, S-1) and under it its layers, each with its thickness.
+    BuildUpLegend,
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 41] = [
+    pub const ALL: [ScheduleCategory; 42] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3294,6 +3298,7 @@ impl ScheduleCategory {
         ScheduleCategory::HeatingScheme,
         ScheduleCategory::TrussReactions,
         ScheduleCategory::RebarList,
+        ScheduleCategory::BuildUpLegend,
     ];
 
     /// The name of a new schedule of it: "Door Schedule".
@@ -3342,6 +3347,7 @@ impl ScheduleCategory {
             ScheduleCategory::RebarDetail => return "Reinforcement detail".into(),
             ScheduleCategory::RebarList => return "List of reinforcement".into(),
             ScheduleCategory::CesspitDetail => return "Cesspit drawing".into(),
+            ScheduleCategory::BuildUpLegend => return "Build-ups of constructions".into(),
         };
         format!("{one} Schedule")
     }
@@ -3415,6 +3421,7 @@ impl ScheduleCategory {
             ScheduleCategory::RebarDetail => "Reinforcement detail",
             ScheduleCategory::RebarList => "List of reinforcement",
             ScheduleCategory::CesspitDetail => "Cesspit drawing",
+            ScheduleCategory::BuildUpLegend => "Build-ups of constructions",
         }
     }
 

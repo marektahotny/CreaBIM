@@ -265,6 +265,10 @@ pub struct CreaBimApp {
     looks: HashMap<ElementId, (u64, std::sync::Arc<creabim_geom::looks::Looks>)>,
     /// The same for views seen in X-ray, which their sheets don't follow.
     xray_drawings: HashMap<ElementId, (u64, Drawing)>,
+    /// What stands beside each legend drawn last (the views on its
+    /// sheets): placing or taking away a section or plan there redraws
+    /// it, though only paper changed.
+    beside_keys: HashMap<ElementId, u64>,
     /// The theme the 3D view's wires were last drawn for (MU31).
     dark_3d: bool,
     /// The Divide window (MU34 B2).
@@ -725,6 +729,7 @@ impl CreaBimApp {
             builds: Default::default(),
             looks: HashMap::new(),
             xray_drawings: HashMap::new(),
+            beside_keys: HashMap::new(),
             dark_3d: true,
             divide: Default::default(),
             profiles: Default::default(),
@@ -1457,8 +1462,54 @@ impl CreaBimApp {
         }
     }
 
+    /// A legend of materials or table of build-ups lists what the views
+    /// on its sheets show: when those changed, its drawing is dropped.
+    fn forget_if_neighbours_changed(&mut self, id: ElementId) {
+        let model = self.doc.model();
+        let legend = matches!(
+            model.get(id).map(|e| &e.kind),
+            Some(ElementKind::View(View {
+                kind: ViewKind::Schedule {
+                    category: ScheduleCategory::MaterialLegend | ScheduleCategory::BuildUpLegend,
+                    ..
+                },
+                ..
+            }))
+        );
+        if !legend {
+            return;
+        }
+        let sheets: Vec<ElementId> = model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Viewport(vp) if vp.view == id => Some(vp.sheet),
+                _ => None,
+            })
+            .collect();
+        let mut beside: Vec<(ElementId, ElementId)> = model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Viewport(vp) if sheets.contains(&vp.sheet) => {
+                    Some((vp.sheet, vp.view))
+                }
+                _ => None,
+            })
+            .collect();
+        beside.sort();
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        beside.hash(&mut h);
+        let key = h.finish();
+        if self.beside_keys.get(&id) != Some(&key) {
+            self.beside_keys.insert(id, key);
+            self.drawings.remove(&id);
+            self.xray_drawings.remove(&id);
+        }
+    }
+
     /// The drawing of a view, regenerated only when the model has changed.
     fn drawing(&mut self, id: ElementId) -> Option<Drawing> {
+        self.forget_if_neighbours_changed(id);
         let revision = self.doc.model().drawing_revision();
         let xray = self.plan.xray.contains(&id);
         let cache = if xray {
@@ -1501,6 +1552,7 @@ impl CreaBimApp {
                 _ => {}
             }
         }
+        self.forget_if_neighbours_changed(id);
         let revision = self.doc.model().drawing_revision();
         let xray = self.plan.xray.contains(&id);
         let key = (id, xray);
@@ -11302,8 +11354,7 @@ crate::props::row(ui, "File names", |ui| {
                         if category == C::MaterialLegend {
                             // what the storey's plan cuts, each to keep or
                             // leave out
-                            let all =
-                                creabim_geom::matlegend::rows_of(self.doc.model(), v.of_level, &[]);
+                            let all = creabim_geom::matlegend::candidates(self.doc.model(), id);
                             crate::props::section(ui, "Materials in the legend");
                             let mut seen = vec![];
                             for r in &all {
@@ -16364,6 +16415,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     // ring beams on the load-bearing core, nothing round them (George
     // 2026-11-24)
     if let Some(t) = creabim_core::masonry::mend_ring_beams(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // a sheet of sections with the legend of what its sections cut, and
+    // the table of build-ups to place (George 2026-12-12)
+    if let Some(t) = creabim_geom::docset::section_sheet_legends(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }
