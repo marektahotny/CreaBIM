@@ -17,7 +17,7 @@ use crate::plan::{Pen, PlanItem, PlanView};
 use creabim_core::mep::{systems, Pipe, SystemKind};
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, Model};
-use creabim_services::network::NodeKind;
+use creabim_services::network::{Network, NodeId, NodeKind};
 use creabim_services::{fittings, model as netmodel, sanitary, Settings};
 use glam::{DVec2, DVec3};
 
@@ -75,6 +75,9 @@ pub struct Section {
     pub dn: f64,
     pub qww: f64,
     pub qmax: f64,
+    /// The pipes its branch flows on into, left out of it: a fitting
+    /// whose only missing arm is one of them is still written.
+    pub out: Vec<ElementId>,
 }
 
 impl Section {
@@ -150,7 +153,9 @@ pub fn sections(model: &Model) -> Vec<Section> {
         marks.dedup();
         let v3 = |p: [f64; 3]| DVec3::new(p[0], p[1], p[2]);
         let order = net.pre_order();
-        for k in marks {
+        let (mark_ix, owners) = owners(net, &mark, &marks);
+        for (ki, k) in marks.iter().enumerate() {
+            let k = k.clone();
             // each node's place along the drawing at its two ends, and
             // the side of the stack its branch is laid to (0: on it)
             let mut x: Vec<Option<(f64, f64)>> = vec![None; n];
@@ -166,12 +171,28 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 dn: 0.0,
                 qww: 0.0,
                 qmax: 0.0,
+                out: vec![],
             };
+            // the stack's branch below its foot (George 2026-12-13)
+            let walk = foot_branch(net, &owners, &mark_ix, ki);
+            for &(i, at, s) in &walk.laid {
+                x[i] = Some(at);
+                side[i] = s;
+            }
+            sec.out = walk.out.iter().filter_map(|&i| m.pipes[i]).collect();
             let mut lowest: Option<(f64, usize)> = None;
             for &i in &order {
                 let node = &net.nodes[i];
                 let mine = mark[i].as_deref() == Some(k.as_str());
-                if mine {
+                if !mine && mark[i].is_none() && walk.laid.iter().any(|w| w.0 == i) {
+                    // on the way down from its foot, laid already
+                    let (a, b) = x[i].expect("laid");
+                    let far = a.abs().max(b.abs());
+                    if side[i] != 0.0 {
+                        let k = usize::from(side[i] < 0.0);
+                        reach[k] = reach[k].max(far);
+                    }
+                } else if mine {
                     x[i] = Some((0.0, 0.0));
                     let z = node.p1[2].min(node.p2[2]);
                     if lowest.is_none_or(|l| z < l.0) {
@@ -257,6 +278,144 @@ pub fn sections(model: &Model) -> Vec<Section> {
                 }
             }
             out.push(sec);
+        }
+    }
+    out
+}
+
+/// Which stacks drain through a node: none, one (its index in the
+/// marks) or more.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Owner {
+    None,
+    One(usize),
+    Many,
+}
+
+/// Every node's stack (its index in the marks) and its [`Owner`]: the
+/// stacks upstream of it, itself included.
+fn owners(
+    net: &Network,
+    mark: &[Option<String>],
+    marks: &[String],
+) -> (Vec<Option<usize>>, Vec<Owner>) {
+    let ix: Vec<Option<usize>> = mark
+        .iter()
+        .map(|m| m.as_ref().and_then(|m| marks.iter().position(|k| k == m)))
+        .collect();
+    let mut own = vec![Owner::None; net.nodes.len()];
+    for i in net.post_order() {
+        let mut o = ix[i].map_or(Owner::None, Owner::One);
+        for &c in &net.nodes[i].children {
+            o = match (o, own[c]) {
+                (a, Owner::None) => a,
+                (Owner::None, b) => b,
+                (Owner::One(a), Owner::One(b)) if a == b => Owner::One(a),
+                _ => Owner::Many,
+            };
+        }
+        own[i] = o;
+    }
+    (ix, own)
+}
+
+/// What a stack's section takes in below its foot: the nodes laid there
+/// (where along the drawing at their two ends, and the side their
+/// branches go to), and the pipes its branch flows on into, left out.
+#[derive(Default)]
+struct FootBranch {
+    laid: Vec<(NodeId, (f64, f64), f64)>,
+    out: Vec<NodeId>,
+}
+
+/// The branch of stack `k` below its foot (George 2026-12-13: K4 must
+/// show the shower and the washbasin of its branch, as a rule): from the
+/// foot down the collector to where another stack's water joins it,
+/// with everything that drains into that piece and no stack of its own
+/// (fixtures joined below the floor, their pipes and fittings). The
+/// collector is unrolled straight under the stack: the pipe from the
+/// foot to the first junction seen along its length (a point), what
+/// comes to that junction from upstream laid to the left, the collector
+/// on downstream to the right with whatever joins it there; nothing
+/// past the last junction that takes some of it.
+fn foot_branch(net: &Network, own: &[Owner], mark: &[Option<usize>], k: usize) -> FootBranch {
+    let mut out = FootBranch::default();
+    let n = net.nodes.len();
+    // a node's subtree has a pipe or a fixture to draw
+    let mut drawn = vec![false; n];
+    for i in net.post_order() {
+        let node = &net.nodes[i];
+        drawn[i] = node.is_pipe() || node.kind == NodeKind::Fixture;
+        for &c in &node.children {
+            drawn[i] |= drawn[c];
+        }
+    }
+    // its feet: its pipes standing on none of its own (a fitting
+    // between two of its pieces is no foot: the lowest one is)
+    let feet = (0..n)
+        .filter(|&i| mark[i] == Some(k) && net.nodes[i].parent.is_none_or(|p| mark[p] != Some(k)));
+    for foot in feet {
+        // down from the foot while only this stack's water flows there:
+        // each node and the branches joining it (none, one or more)
+        let mut walk: Vec<(NodeId, Vec<NodeId>)> = vec![];
+        let (mut prev, mut j) = (foot, net.nodes[foot].parent);
+        let mut lowest = true;
+        while let Some(at) = j {
+            if own[at] != Owner::One(k) {
+                break;
+            }
+            // more of the stack below: that is its foot
+            if mark[at] == Some(k) {
+                lowest = false;
+                break;
+            }
+            let joins: Vec<NodeId> = net.nodes[at]
+                .children
+                .iter()
+                .copied()
+                .filter(|&c| c != prev && own[c] == Owner::None && drawn[c])
+                .collect();
+            walk.push((at, joins));
+            prev = at;
+            j = net.nodes[at].parent;
+        }
+        let Some(last) = walk
+            .iter()
+            .rposition(|w| !w.1.is_empty())
+            .filter(|_| lowest)
+        else {
+            continue;
+        };
+        let first = walk.iter().position(|w| !w.1.is_empty()).unwrap_or(last);
+        // the pipe the branch flows on into
+        let mut after = walk
+            .get(last + 1)
+            .map(|w| w.0)
+            .or(net.nodes[walk[last].0].parent);
+        while let Some(a) = after {
+            if net.nodes[a].is_pipe() {
+                out.out.push(a);
+                break;
+            }
+            after = net.nodes[a].parent;
+        }
+        let mut x = 0.0;
+        for (w, (i, _)) in walk.iter().enumerate().take(last + 1) {
+            let node = &net.nodes[*i];
+            let run = if node.is_pipe() && w > first {
+                DVec2::new(node.p2[0] - node.p1[0], node.p2[1] - node.p1[1]).length()
+            } else {
+                0.0
+            };
+            // the junction's upstream branches to the left, the
+            // collector on to the right
+            let s = match w.cmp(&first) {
+                std::cmp::Ordering::Less => 0.0,
+                std::cmp::Ordering::Equal => -1.0,
+                std::cmp::Ordering::Greater => 1.0,
+            };
+            out.laid.push((*i, (x + run, x), s));
+            x += run;
         }
     }
     out
@@ -676,9 +835,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         let laid: Vec<(&fittings::DrainNode, DVec2, Vec<Option<DVec2>>)> = nodes
             .iter()
             .filter(|n| {
-                n.arms
-                    .iter()
-                    .all(|a| s.pipes.iter().any(|q| q.pipe == a.pipe))
+                let has = |a: &fittings::DrainArm| s.pipes.iter().any(|q| q.pipe == a.pipe);
+                n.arms.iter().all(|a| has(a) || s.out.contains(&a.pipe))
+                    && n.arms.iter().filter(|a| has(a)).count() >= 2
             })
             .filter_map(|n| {
                 let here = at(s.lay(n.pos)?);
@@ -737,10 +896,14 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                     green,
                 );
             } else {
+                // not over another pipe's size (two branches laid
+                // side by side under the floor)
+                let half = size.chars().count() as f64 * SMALL * 0.3;
+                let at_ = free_spot(&items, mid + p(-half, 1.2), &size, SMALL);
                 labels.write(
                     &mut items,
                     q.pipe,
-                    mid + p(0.0, 1.2),
+                    at_ + p(half, 0.0),
                     &size,
                     SMALL,
                     Anchor::Middle,
@@ -1152,6 +1315,68 @@ mod tests {
                 assert!(!clash, "{a:?} {b:?} {texts:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_fixture_joined_below_the_stack_foot_is_in_its_section() {
+        // George 2026-12-13 (K4 of RD Baláž): a basin draining into the
+        // collector under the floor, a piece downstream of the stack's
+        // foot, is part of the stack's branch and is drawn with it
+        let mut doc = house();
+        let level = doc.model().levels().next().unwrap().0.id;
+        let o = creabim_core::catalogue::starter("starter/washbasin").unwrap();
+        let (tx, basin) =
+            creabim_core::objects::place(doc.model(), &o, level, DVec2::new(1.0, 6.0), 0.0);
+        doc.commit(tx).unwrap();
+        let e = doc.model().get(basin).unwrap();
+        let c = creabim_core::fixture::connectors(doc.model(), e)
+            .into_iter()
+            .find(|c| c.kind == creabim_core::fixture::ConnKind::K)
+            .unwrap()
+            .at;
+        // the collector cut in two where the basin's pipe joins it
+        let model = doc.model();
+        let (old, start, end) = model
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.end.z < -1.05 => Some((e.clone(), p.start, p.end)),
+                _ => None,
+            })
+            .unwrap();
+        let mid = start.lerp(end, 0.5);
+        let ElementKind::Pipe(p) = &old.kind else {
+            unreachable!()
+        };
+        let mut first = old.clone();
+        if let ElementKind::Pipe(q) = &mut first.kind {
+            q.end = mid;
+        }
+        let mut second = Element::new("", ElementKind::Pipe(p.clone()));
+        if let ElementKind::Pipe(q) = &mut second.kind {
+            q.start = mid;
+        }
+        let piece = |a: DVec3, b: DVec3| {
+            let mut q = p.clone();
+            (q.start, q.end, q.outer_mm, q.inner_mm, q.nominal_mm) = (a, b, 50.0, 46.4, 50.0);
+            Element::new("", ElementKind::Pipe(q))
+        };
+        let low = DVec3::new(c.x, c.y, mid.z + 0.04);
+        let tx = Transaction::new("basin below")
+            .replace(old.clone(), first)
+            .insert(second)
+            .insert(piece(c, low))
+            .insert(piece(low, mid));
+        doc.commit(tx).unwrap();
+        let secs = sections(doc.model());
+        assert_eq!(secs.len(), 1, "{secs:#?}");
+        let s = &secs[0];
+        assert_eq!(s.fixtures.len(), 3, "{s:#?}");
+        assert!(s.fixtures.iter().any(|f| f.0 == basin));
+        // the collector piece out of it is not drawn, its fitting is
+        assert_eq!(s.out.len(), 1, "{s:#?}");
+        // its pipe is laid at its length to the left of the stack
+        let far = s.pipes.iter().map(|q| q.b.x).fold(0.0, f64::min);
+        assert!(far < -1.0, "{far}");
     }
 
     #[test]

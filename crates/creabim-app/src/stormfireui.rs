@@ -1602,17 +1602,60 @@ fn drain_body(
         format!("{} l/s", num(r.flow_ls, 2)),
     );
     if r.outlet_dn > 0.0 {
-        row(
-            ui,
-            "Outlet pipe",
-            format!(
-                "DN {}, {} {} %, v = {} m/s",
-                num(r.outlet_dn, 0),
-                t("filled"),
-                num(r.outlet_fill * 100.0, 0),
-                num(r.outlet_velocity, 2)
-            ),
-        );
+        // the pipe as drawn, where it leaves into, and what the
+        // calculation would size it to (George 2026-12-13: "ktoré je tam
+        // myslené výstupné potrubie?")
+        let into = r
+            .outlet_into
+            .and_then(|id| model.get(id))
+            .map(|e| format!(", {} {}", t("drains into"), e.name))
+            .unwrap_or_default();
+        let drawn = r.outlet_drawn_dn > 0.0;
+        crate::props::row_wrapped(ui, "Outlet pipe (last piece, into the outlet)", |ui| {
+            ui.vertical(|ui| {
+                let dn = if drawn {
+                    r.outlet_drawn_dn
+                } else {
+                    r.outlet_dn
+                };
+                if ui.link(format!("DN {}{into}", num(dn, 0))).clicked() {
+                    *select = r.outlet_pipe;
+                }
+                if drawn {
+                    let cap = r.outlet_capacity.map_or(String::new(), |c| {
+                        format!(
+                            "; Qmax {} l/s ({})",
+                            num(c, 1),
+                            t("STN 73 6760 tab. 13, filled 70 %")
+                        )
+                    });
+                    ui.add(
+                        egui::Label::new(format!(
+                            "{} {} %: {} {} %, v = {} m/s{cap}",
+                            t("slope"),
+                            num(r.outlet_slope * 100.0, 1),
+                            t("filled"),
+                            num(r.outlet_drawn_fill * 100.0, 0),
+                            num(r.outlet_drawn_velocity, 2)
+                        ))
+                        .wrap(),
+                    );
+                }
+                if !drawn || (r.outlet_dn - r.outlet_drawn_dn).abs() > 1e-6 {
+                    ui.add(
+                        egui::Label::new(format!(
+                            "{} DN {}: {} {} %, v = {} m/s",
+                            t("Enough by the calculation:"),
+                            num(r.outlet_dn, 0),
+                            t("filled"),
+                            num(r.outlet_fill * 100.0, 0),
+                            num(r.outlet_velocity, 2)
+                        ))
+                        .wrap(),
+                    );
+                }
+            });
+        });
     }
     row(ui, "Stacks", r.stacks.to_string());
     if r.fixtures == 0 {
