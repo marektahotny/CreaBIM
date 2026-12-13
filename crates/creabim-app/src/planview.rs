@@ -519,7 +519,8 @@ pub struct PlanState {
     /// dimension that is dragged, not its line.
     anno_drag: Option<(ElementId, DVec2, DVec2, Option<usize>)>,
     /// `anno_drag` is a drain fitting's label (R125/160, O160/125, 45°),
-    /// kept in the view by its number among its pipe's.
+    /// kept in the view by its number among its pipe's, or a roof truss's
+    /// reactions, by their number among the truss's.
     fitting_drag: bool,
     /// An underfloor heating zone picked in the plan, and its drag.
     pub ufh_zone_pick: crate::ufhzonedit::Picked,
@@ -9807,6 +9808,16 @@ fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(
     let sections = creabim_geom::markers::section_texts(model, items)
         .into_iter()
         .map(|(_, _, lo, hi)| (lo - pad, hi + pad));
+    // a truss's reactions, line by line (George 2026-12-12)
+    let reactions: Vec<(DVec2, DVec2)> = creabim_geom::statics::reaction_labels(model, items)
+        .into_iter()
+        .flat_map(|(_, _, p)| p)
+        .map(|q| {
+            let lo = q.iter().copied().fold(q[0], DVec2::min);
+            let hi = q.iter().copied().fold(q[0], DVec2::max);
+            (lo, hi)
+        })
+        .collect();
     items
         .iter()
         .filter_map(|it| match it {
@@ -9838,6 +9849,7 @@ fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(
             _ => None,
         })
         .chain(sections)
+        .chain(reactions)
         .collect()
 }
 
@@ -9864,6 +9876,13 @@ fn column_mark(model: &creabim_core::Model, id: ElementId) -> bool {
 /// A pipe's size label, a fixture's or device's mark or a tiling's
 /// mark at `w`.
 fn on_mark(model: &creabim_core::Model, items: &[PlanItem], w: DVec2, mm: f64) -> bool {
+    // a truss's reactions (George 2026-12-12)
+    if creabim_geom::statics::reaction_labels(model, items)
+        .iter()
+        .any(|(_, _, p)| creabim_geom::statics::in_patches(p, w, mm * 0.5))
+    {
+        return true;
+    }
     let pad = DVec2::splat(mm * 0.8);
     if creabim_geom::markers::section_texts(model, items)
         .iter()
@@ -9919,6 +9938,14 @@ fn drag_annotation(
     // the labels of the water axonometry and the drain sections
     if creabim_geom::labels::movable(doc.model(), view) {
         return drag_drawn_label(doc, view, drawing, xf, response, state, selection);
+    }
+    // a truss's reactions in the roof framing drawing (George 2026-12-12)
+    drag_reaction_label(doc, view, drawing, xf, response, state, selection, mm);
+    if state.fitting_drag {
+        if let Some(r) = drag_fitting_label(doc, view, drawing, xf, response, state, selection, mm)
+        {
+            return Some(r);
+        }
     }
     // a section mark's text (3-3') in a plan
     if let Some(r) = drag_section_text(doc, view, drawing, xf, response, state, selection, mm) {
@@ -10395,6 +10422,55 @@ fn drag_fitting_label(
         }
     });
     Some(r.err().map(|e| e.to_string()))
+}
+
+/// Starts dragging a roof truss's reactions written in a plan (George
+/// 2026-12-12): kept in the view by the truss and its number among the
+/// truss's reactions, paper mm, as a drain fitting's label is; the drag
+/// then goes on in [`drag_fitting_label`].
+#[allow(clippy::too_many_arguments)]
+fn drag_reaction_label(
+    doc: &Document,
+    view: ElementId,
+    drawing: &Drawing,
+    xf: &Xf,
+    response: &egui::Response,
+    state: &mut PlanState,
+    selection: &mut Selection,
+    mm: f64,
+) {
+    if state.fitting_drag || !response.drag_started_by(egui::PointerButton::Primary) {
+        return;
+    }
+    let Some(ElementKind::View(v)) = doc.model().get(view).map(|e| &e.kind) else {
+        return;
+    };
+    if !v.truss_reactions {
+        return;
+    }
+    let Some(p) = response
+        .ctx
+        .input(|i| i.pointer.press_origin())
+        .or(response.interact_pointer_pos())
+    else {
+        return;
+    };
+    let w = xf.to_world(p);
+    let hit = creabim_geom::statics::reaction_labels(doc.model(), &drawing.items)
+        .into_iter()
+        .rev()
+        .find(|(_, _, q)| creabim_geom::statics::in_patches(q, w, mm * 0.5));
+    if let Some((id, n, _)) = hit {
+        let by = v
+            .label_moves
+            .iter()
+            .find(|m| m.of == id && m.n == n)
+            .map_or(DVec2::ZERO, |m| m.by);
+        state.anno_drag = Some((id, w, by, Some(n as usize)));
+        state.fitting_drag = true;
+        state.drag_owner = Some(response.id);
+        selection.only(id);
+    }
 }
 
 /// Drags a label of a drawn schedule (a pipe's size, a fixture's or a

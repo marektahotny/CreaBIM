@@ -2722,6 +2722,12 @@ pub struct View {
     /// which part of each goes to which wall or beam (George 2026-12-03).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub load_areas: bool,
+    /// A plan (the roof framing drawing) writing each roof truss's
+    /// support reactions beside the support: Gk, Qk, Sk and the wind Wk,
+    /// kN, uplift marked "kotviť" – the statics engineer's input (George
+    /// 2026-12-12). Each label can be dragged ([`View::label_moves`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truss_reactions: bool,
     /// A plan seen looking up from the cut (a reflected ceiling plan): the
     /// ceilings over the level and what hangs from them, with walls cut but
     /// without the furniture and floors below.
@@ -2847,7 +2853,8 @@ pub struct View {
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub turn: f64,
     /// The labels of a drawn schedule (the axonometry of the water
-    /// supply, the drain sections) dragged from where they fall by
+    /// supply, the drain sections), or of a plan (a drain fitting's, a
+    /// roof truss's reactions), dragged from where they fall by
     /// themselves: what each is of, and by how much, paper mm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_moves: Vec<LabelMove>,
@@ -3488,6 +3495,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3545,6 +3553,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3599,6 +3608,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3654,6 +3664,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3714,6 +3725,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: parent.ceiling_plan,
             graphics: parent.graphics.clone(),
             callout: Some(Callout::new(parent_id, a, b)),

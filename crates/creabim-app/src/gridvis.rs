@@ -100,6 +100,9 @@ fn quick_hint(key: &str) -> &'static str {
     }
 }
 
+/// The hint of the switch of the trusses' reactions.
+const REACTIONS_HINT: &str = "Write each roof truss's support reactions beside its supports on walls and beams: Gk, Qk, Sk and the wind Wk in kN as the table of truss reactions has them, uplift marked kotviť. For the statics engineer; sheets show them too. Drag one to move it";
+
 /// How far a grid bubble sits past the end of its line in 3D, metres.
 const BUBBLE_OUT_3D: f64 = 1.0;
 /// A grid bubble's radius in the 3D view, points, for one or two characters.
@@ -269,6 +272,46 @@ impl CreaBimApp {
         );
     }
 
+    /// Does the plan `id` write the roof trusses' support reactions?
+    pub(super) fn shows_truss_reactions(&self, id: ElementId) -> bool {
+        matches!(self.view(id), Some(v) if v.truss_reactions)
+    }
+
+    /// Is there a plan of the trusses' reactions to switch: `id` a plan,
+    /// and the model with roof trusses?
+    pub(super) fn can_show_truss_reactions(&self, id: ElementId) -> bool {
+        matches!(self.view(id), Some(v) if matches!(v.kind, creabim_core::ViewKind::Plan { .. }))
+            && self
+                .doc
+                .model()
+                .iter()
+                .any(|e| creabim_core::truss::of(e).is_some())
+    }
+
+    /// Write the roof trusses' support reactions in the plan `id`, or stop
+    /// (George 2026-12-12: the statics engineer's input, on the sheets too).
+    pub(super) fn toggle_truss_reactions(&mut self, id: ElementId) {
+        let on = !self.shows_truss_reactions(id);
+        let label = if on {
+            "Show truss reactions"
+        } else {
+            "Hide truss reactions"
+        };
+        let r = self.doc.edit(id, label, |e| {
+            if let ElementKind::View(v) = &mut e.kind {
+                v.truss_reactions = on;
+            }
+        });
+        self.report(
+            r,
+            if on {
+                "Each truss's reactions on its supports (Gk, Qk, Sk, Wk kN; uplift: kotviť) are written beside them, in this view and on its sheets. Drag one to move it."
+            } else {
+                "The truss reactions are no longer written in this view."
+            },
+        );
+    }
+
     /// Show, or stop showing, what is inside walls, slabs and roofs in the
     /// 3D view in its colours, faintly through what hides it.
     pub(super) fn set_hidden_colour_3d(&mut self, on: bool) {
@@ -403,6 +446,21 @@ impl CreaBimApp {
                     .keep_open()
                     .hint(quick_hint(key)),
             );
+        }
+        // the trusses' reactions, beside the roof framing's switch
+        if let VisTarget::View(id) = t {
+            if self.can_show_truss_reactions(id) {
+                items.push(
+                    Item::new(
+                        format!("vis.reactions:{}", id.0),
+                        "Truss reactions (statics)",
+                    )
+                    .checked(self.shows_truss_reactions(id))
+                    .icon("roof-truss")
+                    .keep_open()
+                    .hint(REACTIONS_HINT),
+                );
+            }
         }
         if in_3d {
             let s = &self.shell.settings;
@@ -747,6 +805,11 @@ impl CreaBimApp {
                             self.toggle_hidden_colour(v);
                         }
                     }
+                    "reactions" => {
+                        if let Some(v) = id {
+                            self.toggle_truss_reactions(v);
+                        }
+                    }
                     "xray" => {
                         if let Some(v) = id {
                             self.toggle_view_xray(v);
@@ -972,6 +1035,7 @@ impl CreaBimApp {
         let mut reveal = None;
         let mut colour_of = None;
         let mut xray_of = None;
+        let mut reactions_of = None;
         let head = heading.unwrap_or("Visibility");
         let title = if h.is_empty() {
             head.to_string()
@@ -1011,6 +1075,17 @@ impl CreaBimApp {
                                     }
                                 }),
                             ));
+                        }
+                    }
+                    if let VisTarget::View(id) = t {
+                        if self.can_show_truss_reactions(id) {
+                            let mut on = self.shows_truss_reactions(id);
+                            if crate::props::check(ui, "", &mut on, "Truss reactions (statics)")
+                                .on_hover_text(crate::i18n::t(REACTIONS_HINT))
+                                .changed()
+                            {
+                                reactions_of = Some(id);
+                            }
                         }
                     }
                 }
@@ -1160,6 +1235,9 @@ impl CreaBimApp {
         }
         if let Some(id) = xray_of {
             self.toggle_view_xray(id);
+        }
+        if let Some(id) = reactions_of {
+            self.toggle_truss_reactions(id);
         }
         match extra {
             Some("guides.toggle") => self.set_guides_hidden(!self.shell.settings.guides_hidden),
