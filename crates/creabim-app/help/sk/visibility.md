@@ -12,6 +12,8 @@ Nastavíte ho ponukou *Viditeľnosť* v hlavičke oblasti alebo vo *Vlastnostiac
 
 Ak chcete v pohľade ponechať len niekoľko prvkov, vyberte ich, kliknite pravým tlačidlom a zvoľte **V tomto pohľade zobraziť len výber**: pohľad a každý list, na ktorom je, ich zobrazuje samotné, kým znova nezobrazíte ostatné.
 
+V pôdoryse s priehradovými väzníkmi (výkres krovu) je pod prepínačom *Krov* aj **Reakcie väzníkov (statika)**: pri každej podpere väzníka na stene alebo prievlaku vypíše jeho reakcie Gk, Qk, Sk a vietor Wk v kN, tak ako ich má tabuľka *Reakcie priehradových väzníkov*; kde vietor nadvihuje, pribudne „kotviť Fd“. Popisy majú na papieri písmo 2 mm (čitateľné v mierke 1:50), ležia pozdĺž väzníka a neprekrývajú sa; popis sa dá posunúť ťahaním, odkazová čiara ho spojí s podperou. Podklad pre statika.
+
 Toto sa ukladá s pohľadom a vracia sa ako každá úprava. Listy zobrazujú každý pohľad tak, ako je nastavený, takže čokoľvek pohľad skrýva, je skryté na každom liste, na ktorom je.
 
 ## 3D pohľad {#the-3d-view}

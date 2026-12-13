@@ -2407,10 +2407,21 @@ pub fn view_drawing_with(model: &Model, view: ElementId, xray: bool) -> Option<D
     }
     // the statics' load areas, and the share of each support
     if let (true, creabim_core::ViewKind::Plan { level, .. }) = (v.load_areas, kind) {
-        d.items
-            .extend(crate::statics::plan_items(full, *level, v.scale / 1000.0));
+        d.items.extend(crate::statics::plan_items(
+            full,
+            *level,
+            v.scale / 1000.0,
+            !v.truss_reactions,
+        ));
     }
     d.items.extend(crate::annotate::annotations(model, view, v));
+    // the roof trusses' support reactions, for the statics engineer
+    // (George 2026-12-12), clear of the
+    // annotations' texts
+    if v.truss_reactions && matches!(kind, creabim_core::ViewKind::Plan { .. }) {
+        let r = crate::statics::reaction_items(full, view, v.scale / 1000.0, &d.items);
+        d.items.extend(r);
+    }
     if !hidden.is_empty() {
         // a dimension to a penetration's centre is kept on its pipe, which
         // the architect's plan hides: drawn from the whole model
