@@ -164,6 +164,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Text => "text-tool",
         Tool::Measure => "ruler",
         Tool::SpotLevel => "spot-level",
+        Tool::EdgeLevel => "edge-level",
         Tool::Sketch => "pen-tool",
         Tool::Guide => "guide",
         Tool::Grid => "grid-lines",
@@ -1043,15 +1044,6 @@ impl CreaBimApp {
                 let Some(sheet) = self.active_view.filter(|id| self.is_sheet(*id)) else {
                     return vec![];
                 };
-                let placed: Vec<ElementId> = self
-                    .doc
-                    .model()
-                    .iter()
-                    .filter_map(|e| match &e.kind {
-                        ElementKind::Viewport(vp) if vp.sheet == sheet => Some(vp.view),
-                        _ => None,
-                    })
-                    .collect();
                 // the sheet's part's views only, by kind, alphabetically
                 // (George 2026-11-30)
                 let (groups, part, others) = self.place_view_groups(sheet);
@@ -1067,11 +1059,7 @@ impl CreaBimApp {
                 for (g, rows) in groups {
                     items.push(Item::Header(g.title().into()));
                     for (id, name) in rows {
-                        let label = if placed.contains(&id) {
-                            format!("{name} (placed)")
-                        } else {
-                            name
-                        };
+                        let label = self.place_view_label(sheet, id, &name);
                         items.push(Item::new(format!("place:{}", id.0), label));
                     }
                 }
@@ -2945,6 +2933,7 @@ impl CreaBimApp {
                 | Tool::Diameter
                 | Tool::ArcLength
                 | Tool::SpotLevel
+                | Tool::EdgeLevel
                 | Tool::Tag
                 | Tool::Detail
                 | Tool::Line

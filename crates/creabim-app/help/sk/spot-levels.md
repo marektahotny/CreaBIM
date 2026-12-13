@@ -26,3 +26,12 @@ Vyberte ju a vo *Vlastnostiach* zadajte vzor do poľa **Číta**. Tieto slová v
 ## Presun a štýl {#moving-and-styling}
 
 Nástrojom Výber potiahnutím textu ju presuniete. Výšková kóta má [štýl](styles) ako kóta. Výškové kóty sú z hľadiska [viditeľnosti](visibility) kóty: pohľad, ktorý skrýva kóty, skrýva aj ich.
+
+## Kóta hornej a spodnej hrany {#top-and-bottom-edge-levels}
+
+**Kóta hornej/spodnej hrany** (karta Anotácie) zapíše výšky hornej a spodnej hrany prvku do rámčeka na odkazovej čiare, ako na výkrese základov: `H.H.= -0,650` nad `S.H.= -1,450`.
+
+1. V pôdoryse kliknite na základ, stenu, dosku, nosník, stĺp alebo potrubie. Na prvku zostane bodka.
+2. Kliknite, kam patrí rámček. Odkazová čiara ho pretne v polovici výšky.
+
+Výšky sa čítajú z prvku v mieste bodky a menia sa s každou jeho zmenou: znížite základ a rámček ukáže nové výšky. V hornej lište alebo neskôr vo *Vlastnostiach* vyberte **Obe hrany**, **Horná hrana** alebo **Spodná hrana** a či sú výšky od ±0,000 projektu alebo nadmorské (Bpv, z ±0,000 v Bpv v Údajoch o stavbe). Rámček presuniete potiahnutím, bodka ostane na prvku. Vypnutá **Vynášacia čiara** vynechá odkazovú čiaru aj bodku, ostane len rámček. **Pozadie textu** zakryje, čo je pod rámčekom.

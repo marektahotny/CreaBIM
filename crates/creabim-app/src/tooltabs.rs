@@ -571,6 +571,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             T(Tool::Diameter),
             T(Tool::ArcLength),
             T(Tool::SpotLevel),
+            T(Tool::EdgeLevel),
             T(Tool::Measure),
             Sep,
             T(Tool::Tag),

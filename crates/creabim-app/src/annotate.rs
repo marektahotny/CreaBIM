@@ -226,6 +226,7 @@ pub fn is_tool(t: Tool) -> bool {
             | Tool::Note
             | Tool::Text
             | Tool::SpotLevel
+            | Tool::EdgeLevel
             | Tool::PipeSizes
     )
 }
@@ -283,6 +284,14 @@ enum Ready {
         /// Bpv
         z: Option<f64>,
     },
+    /// The point on an element a top/bottom edge level reads, what it
+    /// writes and, for the preview, the element's top and bottom there.
+    Edges {
+        point: Picked,
+        mark: creabim_core::annotation::EdgeMark,
+        heights: Option<(f64, f64)>,
+        leader: bool,
+    },
 }
 
 /// What a drag in the Select tool holds.
@@ -302,6 +311,11 @@ pub enum Grab {
     TagElbow(ElementId, DVec2),
     /// A level's head in a section: the level, and its datum line's end.
     LevelHead(ElementId, DVec2),
+    /// A top/bottom edge level's box: where the drag began and where the
+    /// leader met the box then.
+    EdgeBox(ElementId, DVec2, DVec2),
+    /// A top/bottom edge level's dot, slid along its element.
+    EdgeDot(ElementId),
 }
 
 /// Where the elbow grip of a leader running `from` → `to` sits: its
@@ -345,6 +359,18 @@ fn grips(model: &Model, it: &PlanItem, mm: f64) -> Vec<(DVec2, Grab)> {
                     DVec2::new(text_at.x, at.y)
                 };
                 vec![(g, Grab::Shape(*id))]
+            }
+            // a top/bottom edge level: its box, and its dot on the element
+            Shape::Edges {
+                at,
+                text_at,
+                leader,
+            } => {
+                let mut g = vec![(*text_at, Grab::EdgeBox(*id, *text_at, *text_at))];
+                if *leader {
+                    g.push((*at, Grab::EdgeDot(*id)));
+                }
+                g
             }
             _ => vec![],
         },
@@ -406,6 +432,13 @@ pub struct Draft {
     /// The spot level tool writes heights above sea level (Bpv), from the
     /// project's ±0,000 in Bpv, instead of from ±0,000.
     pub spot_bpv: bool,
+    /// What new top/bottom edge levels write: 0 both edges, 1 the top
+    /// edge, 2 the bottom edge.
+    pub edge_rows: usize,
+    /// New top/bottom edge levels write heights above sea level (Bpv).
+    pub edge_bpv: bool,
+    /// New top/bottom edge levels have no leader, only the box.
+    pub edge_no_leader: bool,
     /// How new slope dimensions read: an index into
     /// [`creabim_core::annotation::SLOPE_FORMATS`].
     pub slope_fmt: usize,
@@ -430,6 +463,9 @@ impl Default for Draft {
             tag_material: false,
             spot_coords: false,
             spot_bpv: false,
+            edge_rows: 0,
+            edge_bpv: false,
+            edge_no_leader: false,
             slope_fmt: 0,
             slope_value: 2.0,
         }
@@ -722,6 +758,53 @@ pub fn click(
             });
             Ok("Now click where its text goes.".into())
         }
+        Tool::EdgeLevel => {
+            let creabim_core::ViewKind::Plan { .. } = view.kind else {
+                return Ok("Top/bottom edge levels go in plans.".into());
+            };
+            // what is under the point: the first element a line down from
+            // the plan's cut meets (in a foundation plan the footing, not
+            // the wall or column standing on it, whose lines it snaps to),
+            // else what was snapped to (a pipe over the cut)
+            let reads = |h: &ElementId| {
+                model
+                    .get(*h)
+                    .is_some_and(|e| creabim_geom::annotate::edge_reads(&e.kind))
+            };
+            let at = if snapped { p } else { raw };
+            let host = creabim_geom::annotate::spot_from(model, view)
+                .and_then(|(below, _)| creabim_geom::annotate::edge_host_under(model, at, below))
+                .or(hp.host.filter(reads));
+            let Some(host) = host else {
+                return Ok("Click a footing, wall, slab, beam, column or pipe.".into());
+            };
+            let mut point = attach(model, view, Some(host), at);
+            if point.host.is_none() {
+                // kept on it though it has no frame to follow
+                point = HostPoint {
+                    host: Some(host),
+                    ..HostPoint::free(at)
+                };
+            }
+            let mark = creabim_core::annotation::EdgeMark {
+                bpv: d.edge_bpv,
+                ..creabim_core::annotation::EdgeMark::default().with_rows(d.edge_rows)
+            };
+            d.ready = Some(Ready::Edges {
+                point: (point, at),
+                mark,
+                leader: !d.edge_no_leader,
+                heights: creabim_geom::annotate::edge_heights(model, host, at).map(|(t, b)| {
+                    let base = if d.edge_bpv {
+                        model.project_info().map_or(0.0, |(_, i)| i.elevation)
+                    } else {
+                        0.0
+                    };
+                    (base + t, base + b)
+                }),
+            });
+            Ok("Now click where its box goes.".into())
+        }
         Tool::Slope => {
             let plan = matches!(view.kind, creabim_core::ViewKind::Plan { .. });
             let (fmt, value) = (d.slope_fmt, d.slope_value);
@@ -1000,6 +1083,8 @@ fn added(tool: Tool, d: &mut Draft) -> String {
     } else if tool == Tool::Text {
         d.focus_text = true;
         "Text added. Type it in Properties, where its size and angle are too; drag it to move it, R turns it.".into()
+    } else if tool == Tool::EdgeLevel {
+        "Top/bottom edge level added. Both edges, top or bottom only and Bpv are in Properties; drag its box to move it.".into()
     } else if tool == Tool::SpotLevel {
         "Spot level added. Its text pattern is in Properties; drag its text to move it.".into()
     } else {
@@ -1083,6 +1168,23 @@ fn place(
                     bpv.then(|| creabim_core::annotation::BPV_PATTERN.to_string())
                 },
             )),
+        ),
+        Ready::Edges {
+            point,
+            mark,
+            leader,
+            ..
+        } => Element::new(
+            "Top/bottom edge level",
+            ElementKind::Dimension(Dimension {
+                short: !leader,
+                ..Dimension::edges(
+                    view_id,
+                    point.0,
+                    attach(model, view, point.0.host, at),
+                    mark.pattern(),
+                )
+            }),
         ),
         Ready::Arc { center, a, b } => {
             let offset = at.distance(center.1) - center.1.distance(a.1);
@@ -1236,6 +1338,48 @@ fn shape_of(ready: Ready, at: DVec2) -> (Shape, String) {
                 "Y = …\nX = …".into()
             } else {
                 spot_preview(z, bpv)
+            },
+        ),
+        Ready::Edges {
+            point,
+            mark,
+            heights,
+            leader,
+        } => (
+            Shape::Edges {
+                at: point.1,
+                text_at: at,
+                leader,
+            },
+            match heights {
+                Some((top, bottom)) => {
+                    // the heights from ±0,000 or in Bpv (already added
+                    // on at the click), as it will write
+                    let v = |z: f64| {
+                        if mark.bpv {
+                            format!("{z:.3}").replace('.', ",")
+                        } else {
+                            creabim_core::annotation::signed_level(z)
+                        }
+                    };
+                    let mut rows = vec![];
+                    if mark.top {
+                        rows.push(format!(
+                            "{}\t{}",
+                            creabim_core::annotation::TOP_EDGE,
+                            v(top)
+                        ));
+                    }
+                    if mark.bottom {
+                        rows.push(format!(
+                            "{}\t{}",
+                            creabim_core::annotation::BOTTOM_EDGE,
+                            v(bottom)
+                        ));
+                    }
+                    rows.join("\n")
+                }
+                None => "H.H.=\t?".into(),
             },
         ),
         Ready::Angle { vertex, a, b } => {
@@ -1440,6 +1584,7 @@ pub fn drag(
                 }
                 Some(match (&item.shape, model.get(*id).map(|e| &e.kind)) {
                     (Shape::Note { at, .. }, _) => Grab::Note(*id, w, *at),
+                    (Shape::Edges { text_at, .. }, _) => Grab::EdgeBox(*id, w, *text_at),
                     // a size line's text: the note's own point moves
                     (_, Some(ElementKind::Note(n))) => Grab::Note(*id, w, n.at),
                     _ => Grab::Shape(*id),
@@ -1454,7 +1599,9 @@ pub fn drag(
                 | Grab::Elbow(id)
                 | Grab::TagEnd(id, _)
                 | Grab::TagElbow(id, _)
-                | Grab::LevelHead(id, _),
+                | Grab::LevelHead(id, _)
+                | Grab::EdgeBox(id, ..)
+                | Grab::EdgeDot(id),
             ) => selection.only(id),
             None => {}
         }
@@ -1513,8 +1660,52 @@ pub fn drag(
                     Shape::Slope { a, b, .. } => dim.offset = slope_offset(a, b, p),
                     // a spot level's text moves, staying with what it is on
                     Shape::Spot { .. } => dim.b = attach(&model, view, dim.a.host, p),
-                    Shape::Note { .. } | Shape::Level { .. } | Shape::Along { .. } => {}
+                    Shape::Note { .. }
+                    | Shape::Level { .. }
+                    | Shape::Along { .. }
+                    | Shape::Edges { .. } => {}
                 }
+            })
+        }
+        // a top/bottom edge level's box moves alone, its dot stays on the
+        // element (George: the leader's start sticks to the object)
+        Grab::EdgeBox(id, from, start) => {
+            let Some(view) = view else {
+                return Some(None);
+            };
+            let model = doc.model().clone();
+            doc.edit_merged(id, "Move edge level box", |e| {
+                if let ElementKind::Dimension(dim) = &mut e.kind {
+                    dim.b = attach(&model, view, dim.a.host, start + p - from);
+                }
+            })
+        }
+        // its dot slides on its element; off it, it stays where it was
+        Grab::EdgeDot(id) => {
+            let Some(view) = view else {
+                return Some(None);
+            };
+            let model = doc.model().clone();
+            let at = snapped.map_or(p, |s| s.1);
+            doc.edit_merged(id, "Move edge level dot", |e| {
+                let ElementKind::Dimension(dim) = &mut e.kind else {
+                    return;
+                };
+                let Some(host) = dim.a.host else {
+                    return;
+                };
+                if creabim_geom::annotate::surface_height(&model, host, at).is_none() {
+                    return;
+                }
+                let hp = attach(&model, view, Some(host), at);
+                dim.a = if hp.host.is_some() {
+                    hp
+                } else {
+                    HostPoint {
+                        host: Some(host),
+                        ..HostPoint::free(at)
+                    }
+                };
             })
         }
         Grab::Elbow(id) => doc.edit_merged(id, "Move leader elbow", |e| {
@@ -2173,6 +2364,7 @@ pub fn offset_label(kind: DimensionKind) -> &'static str {
         DimensionKind::ArcLength => "Line offset",
         DimensionKind::Spot => "Offset",
         DimensionKind::Slope => "Arrow offset",
+        DimensionKind::Edges => "Offset",
     }
 }
 

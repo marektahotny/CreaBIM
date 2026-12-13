@@ -12,6 +12,8 @@ Set it with the *Visibility* menu in the area's header, or in *Properties* (the 
 
 To keep a view to a few elements, select them, right-click and pick **Show only the selection in this view**: the view, and every sheet it is on, shows them alone until you show the rest again.
 
+In a plan with roof trusses (the roof framing drawing), **Truss reactions (statics)** under *Roof framing* writes each truss's reactions beside its supports on walls and beams: Gk, Qk, Sk and the wind Wk in kN, as the table *Roof truss reactions* has them, with "kotviť Fd" where the wind lifts it. The labels are 2 mm on paper (legible at 1:50), lie along the truss and keep off each other; drag one to move it, a leader joins it to its support. The statics engineer's input.
+
 This is saved with the view and undoes like any edit. Sheets show each view the way it is set, so whatever a view hides is hidden on every sheet it is on.
 
 ## The 3D view

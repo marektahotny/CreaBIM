@@ -7936,16 +7936,44 @@ impl CreaBimApp {
         (groups, part, others)
     }
 
+    /// The Place view… label of view `id` for `sheet`: "(placed)" when it
+    /// is on it, "(na výkrese S01_STA_001)" when it is on another sheet,
+    /// so that a list placed elsewhere is not taken for a second one
+    /// (George 2026-12-12).
+    pub(super) fn place_view_label(&self, sheet: ElementId, id: ElementId, name: &str) -> String {
+        let model = self.doc.model();
+        let mut here = false;
+        let mut elsewhere: Vec<String> = vec![];
+        for e in model.iter() {
+            let ElementKind::Viewport(vp) = &e.kind else {
+                continue;
+            };
+            if vp.view != id {
+                continue;
+            }
+            if vp.sheet == sheet {
+                here = true;
+            } else if let Some(ElementKind::Sheet(s)) = model.get(vp.sheet).map(|x| &x.kind) {
+                if !elsewhere.contains(&s.number) {
+                    elsewhere.push(s.number.clone());
+                }
+            }
+        }
+        let name = crate::i18n::tr(name);
+        if here {
+            format!("{name} ({})", crate::i18n::tr("placed"))
+        } else if !elsewhere.is_empty() {
+            format!(
+                "{name} ({} {})",
+                crate::i18n::tr("on the drawing"),
+                elsewhere.join(", ")
+            )
+        } else {
+            name
+        }
+    }
+
     fn place_view_combo(&mut self, ui: &mut egui::Ui, sheet: ElementId) {
-        let placed: Vec<ElementId> = self
-            .doc
-            .model()
-            .iter()
-            .filter_map(|e| match &e.kind {
-                ElementKind::Viewport(vp) if vp.sheet == sheet => Some(vp.view),
-                _ => None,
-            })
-            .collect();
         let mut every = PLACE_ALL.load(std::sync::atomic::Ordering::Relaxed);
         let (groups, part, others) = self.place_view_groups(sheet);
         let mut chosen = None;
@@ -7968,12 +7996,7 @@ impl CreaBimApp {
                 for (g, rows) in &groups {
                     ui.label(egui::RichText::new(crate::i18n::tr(g.title())).strong());
                     for (id, name) in rows {
-                        let name = crate::i18n::tr(name);
-                        let label = if placed.contains(id) {
-                            format!("{name} ({})", crate::i18n::tr("placed"))
-                        } else {
-                            name
-                        };
+                        let label = self.place_view_label(sheet, *id, name);
                         if ui.selectable_label(false, format!("    {label}")).clicked() {
                             chosen = Some(*id);
                         }
@@ -8132,6 +8155,29 @@ impl CreaBimApp {
 
     fn new_schedule(&mut self, category: ScheduleCategory) {
         let label = category.label();
+        // a list of the whole project is there once: open the one there is
+        // (George 2026-12-12: two "Výkaz zaťažení", two "Výpis prekladov")
+        if category.one_per_project() {
+            let there = self.doc.model().iter().find_map(|e| match &e.kind {
+                ElementKind::View(v)
+                    if matches!(v.kind, ViewKind::Schedule { category: c, .. } if c == category) =>
+                {
+                    Some((e.id, e.name.clone()))
+                }
+                _ => None,
+            });
+            if let Some((id, name)) = there {
+                self.active_view = Some(id);
+                self.status = format!(
+                    "{} {}",
+                    crate::i18n::tr(&name),
+                    crate::i18n::tr(
+                        "is in the project once; it is open. Place it on a sheet with Place view…"
+                    )
+                );
+                return;
+            }
+        }
         let e = Element::new(
             crate::i18n::tr(&category.schedule_name()),
             ElementKind::View(View::schedule(category)),
@@ -12640,6 +12686,49 @@ crate::props::row(ui, "File names", |ui| {
                                 }
                             });
                         }
+                    } else if d.kind == creabim_core::DimensionKind::Edges {
+                        // which edges it writes, and from what (George
+                        // 2026-12-12): both by default
+                        use creabim_core::annotation::EdgeMark;
+                        let mark = EdgeMark::of(d.pattern.as_deref());
+                        let mut rows = mark.rows();
+                        // wrapping, so no choice is cut
+                        crate::props::flow(ui, |ui| {
+                            ui.label(crate::i18n::t("Writes"));
+                            ui.selectable_value(&mut rows, 0, crate::i18n::t("Both edges"));
+                            ui.selectable_value(&mut rows, 1, crate::i18n::t("Top edge"));
+                            ui.selectable_value(&mut rows, 2, crate::i18n::t("Bottom edge"));
+                        });
+                        let mut bpv = mark.bpv;
+                        crate::props::row(ui, "Height from", |ui| {
+                            ui.selectable_value(&mut bpv, false, "±0,000")
+                                .on_hover_text(crate::i18n::t(
+                                    "The height from the project's ±0,000",
+                                ));
+                            ui.selectable_value(&mut bpv, true, "Bpv").on_hover_text(
+                                crate::i18n::t("The height above sea level (Bpv): the project's ±0,000 in Bpv (Project information) plus the height"),
+                            );
+                        });
+                        let now = EdgeMark {
+                            bpv,
+                            ..mark.with_rows(rows)
+                        };
+                        if now != mark {
+                            d.pattern = now.pattern();
+                            label = "Edge level text";
+                        }
+                        // its leader and dot can be left out (George
+                        // 2026-12-13)
+                        let mut leader = !d.short;
+                        if crate::props::switch(ui, &mut leader, "Leader line")
+                            .on_hover_text(crate::i18n::t(
+                                "A leader with a dot from the element to the box; off, only the box",
+                            ))
+                            .changed()
+                        {
+                            d.short = !leader;
+                            label = "Edge level leader";
+                        }
                     } else {
                         let what = crate::annotate::offset_label(d.kind);
                         if num(ui, what, &mut d.offset, -100.0, 100.0) {
@@ -12722,7 +12811,9 @@ crate::props::row(ui, "File names", |ui| {
                     // its own number format over the style pack's (A5-2)
                     if !matches!(
                         d.kind,
-                        creabim_core::DimensionKind::Spot | creabim_core::DimensionKind::Slope
+                        creabim_core::DimensionKind::Spot
+                            | creabim_core::DimensionKind::Slope
+                            | creabim_core::DimensionKind::Edges
                     ) && crate::props::subsection(ui, "dim.format", "Number format", false)
                     {
                         let mut own = d.format.is_some();
@@ -16333,6 +16424,13 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     }
     // footings named in Slovak, not "Strip footing" (George 2026-12-10)
     if let Some(t) = creabim_core::footing::mend_names(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // reinforcement details named by their positions' marks now, one list
+    // where there were copies, none left over from a deleted drawing
+    // (George 2026-12-12)
+    if let Some(t) = creabim_core::structural::mend_views(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }

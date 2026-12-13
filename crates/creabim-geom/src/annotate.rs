@@ -2311,7 +2311,10 @@ fn measured(
         return None;
     }
     let shape = match d.kind {
-        DimensionKind::Linear | DimensionKind::Spot | DimensionKind::Slope => return None,
+        DimensionKind::Linear
+        | DimensionKind::Spot
+        | DimensionKind::Slope
+        | DimensionKind::Edges => return None,
         DimensionKind::Angular => {
             if c.distance(b) < 1e-6 {
                 return None;
@@ -2708,6 +2711,102 @@ pub fn spot(
     })
 }
 
+/// The heights of `host`'s top and bottom edges at plan point `p`
+/// (metres from ±0,000): where a line down from above first meets it and
+/// where a line up from below does; off its outline (a point snapped
+/// onto its rim) the top and bottom of the whole element.
+pub fn edge_heights(model: &Model, host: ElementId, p: DVec2) -> Option<(f64, f64)> {
+    let scene = crate::scene::shared_scene(model);
+    let own = |i: &crate::SceneItem| i.id == host && !i.ghost && !i.is_lining();
+    let (lo, hi) = scene
+        .iter()
+        .filter(|i| own(i))
+        .filter_map(|i| i.mesh.bounds())
+        .map(|(a, b)| (a.z as f64, b.z as f64))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
+    let top = around(p)
+        .filter_map(|q| hit_down(&scene, q, hi + 1.0, &own))
+        .map(|(_, z)| z)
+        .reduce(f64::max);
+    let bottom = around(p)
+        .filter_map(|q| {
+            let origin = glam::Vec3::new(q.x as f32, q.y as f32, (lo - 1.0) as f32);
+            crate::pick::pick_items(&scene, origin, glam::Vec3::Z, &own)
+                .map(|h| lo - 1.0 + h.t as f64)
+        })
+        .reduce(f64::min);
+    match (top, bottom) {
+        (Some(t), Some(b)) if t >= b => Some((t, b)),
+        _ => Some((hi, lo)),
+    }
+}
+
+/// Whether a top/bottom edge level can be put on an element of this
+/// kind: a construction or a pipe with a body.
+pub fn edge_reads(kind: &ElementKind) -> bool {
+    matches!(
+        kind,
+        ElementKind::Footing(_)
+            | ElementKind::Wall(_)
+            | ElementKind::Slab(_)
+            | ElementKind::Beam(_)
+            | ElementKind::Column(_)
+            | ElementKind::Roof(_)
+            | ElementKind::Stair(_)
+            | ElementKind::Pipe(_)
+            | ElementKind::Shaft(_)
+            | ElementKind::Ceiling(_)
+            | ElementKind::Object(_)
+            | ElementKind::FreeMesh(_)
+    )
+}
+
+/// The element a plan's top/bottom edge level clicked at `p` goes on:
+/// the first one [`edge_reads`] takes that a line down from `below` (the
+/// plan's cut, or the top of a roof or site plan's range) meets, a wall
+/// cut by the plan included.
+pub fn edge_host_under(model: &Model, p: DVec2, below: f64) -> Option<ElementId> {
+    let scene = crate::scene::shared_scene(model);
+    let keep = |i: &crate::SceneItem| {
+        !i.ghost && !i.is_lining() && model.get(i.id).is_some_and(|e| edge_reads(&e.kind))
+    };
+    around(p).find_map(|q| {
+        let origin = glam::Vec3::new(q.x as f32, q.y as f32, (below + 1e-3) as f32);
+        crate::pick::pick_items(&scene, origin, -glam::Vec3::Z, &keep).map(|h| h.id)
+    })
+}
+
+/// A top/bottom edge level as a drawing item: the edges of what it is
+/// on, read live where its dot sits (George 2026-12-12). Plans only.
+pub fn edges(
+    model: &Model,
+    view: &View,
+    id: ElementId,
+    d: &creabim_core::Dimension,
+) -> Option<PlanItem> {
+    if !matches!(view.kind, ViewKind::Plan { .. }) {
+        return None;
+    }
+    let at = resolve(model, view, &d.a)?;
+    let text_at = resolve(model, view, &d.b)?;
+    let host = d.a.host.filter(|h| model.get(*h).is_some())?;
+    let (top, bottom) = edge_heights(model, host, at)?;
+    let mark = creabim_core::annotation::EdgeMark::of(d.pattern.as_deref());
+    Some(PlanItem::Annotation {
+        id,
+        item: Box::new(Annotation {
+            shape: Shape::Edges {
+                at,
+                text_at,
+                leader: !d.short,
+            },
+            text: creabim_core::annotation::edges_text(model, mark, top, bottom),
+            look: dim_look(model, d),
+            mm: view.scale / 1000.0,
+        }),
+    })
+}
+
 /// A note as a drawing item; `leader` resolves its leader point.
 pub fn note_item(
     model: &Model,
@@ -2926,6 +3025,9 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
             }
             ElementKind::Dimension(d) if d.view == view_id && d.kind == DimensionKind::Spot => {
                 out.extend(spot(model, view, e.id, d));
+            }
+            ElementKind::Dimension(d) if d.view == view_id && d.kind == DimensionKind::Edges => {
+                out.extend(edges(model, view, e.id, d));
             }
             ElementKind::Dimension(d) if d.view == view_id && d.kind == DimensionKind::Slope => {
                 out.extend(slope(model, view, e.id, d));
@@ -3686,6 +3788,89 @@ pub fn tag_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_level_reads_its_footing_live() {
+        use creabim_core::{Element, Transaction};
+        let mut m = creabim_core::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let z0 = m.level(level).unwrap().elevation;
+        let mut f = creabim_core::footing::Footing::strip(
+            level,
+            DVec2::new(20.0, 0.0),
+            DVec2::new(24.0, 0.0),
+        );
+        f.thickness = 0.7;
+        let fe = Element::new("Strip footing", ElementKind::Footing(f.clone()));
+        let fid = fe.id;
+        Transaction::new("f").insert(fe).apply(&mut m).unwrap();
+        let (view_id, view) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v) if matches!(v.kind, ViewKind::Plan { level: l, .. } if l == level) => {
+                    Some((e.id, v.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        // the footing is what a click on it finds, from the plan's cut
+        let p = DVec2::new(22.0, 0.1);
+        let (below, _) = spot_from(&m, &view).unwrap();
+        assert_eq!(edge_host_under(&m, p, below), Some(fid));
+        let (top, bottom) = edge_heights(&m, fid, p).unwrap();
+        assert!((top - (z0 - f.below)).abs() < 1e-3, "{top}");
+        assert!((bottom - (top - 0.7)).abs() < 1e-3, "{bottom}");
+        let hp = attach(&m, &view, Some(fid), p);
+        assert_eq!(hp.host, Some(fid));
+        let b = attach(&m, &view, Some(fid), p + DVec2::new(1.0, 1.0));
+        let d = creabim_core::Dimension::edges(view_id, hp, b, None);
+        let de = Element::new("Edges", ElementKind::Dimension(d.clone()));
+        let did = de.id;
+        Transaction::new("d").insert(de).apply(&mut m).unwrap();
+        let text = |m: &Model| match edges(m, &view, did, &d) {
+            Some(PlanItem::Annotation { item, .. }) => item.text.clone(),
+            _ => String::new(),
+        };
+        let want = creabim_core::annotation::edges_text(&m, Default::default(), top, bottom);
+        assert_eq!(text(&m), want);
+        assert!(
+            want.starts_with("H.H.=\t") && want.contains("\nS.H.=\t"),
+            "{want}"
+        );
+        // a deeper footing reads deeper, with no redrawing
+        let mut e = m.get(fid).unwrap().clone();
+        if let ElementKind::Footing(f) = &mut e.kind {
+            f.thickness = 0.9;
+        }
+        let before = m.get(fid).unwrap().clone();
+        Transaction::new("t")
+            .replace(before, e)
+            .apply(&mut m)
+            .unwrap();
+        let (_, b2) = edge_heights(&m, fid, p).unwrap();
+        assert!((b2 - (top - 0.9)).abs() < 1e-3, "{b2}");
+        assert!(text(&m).ends_with(&creabim_core::annotation::signed_level(b2)));
+        // the box: two rows, the leader meeting it halfway up, a dot on
+        // the footing; off, only the box
+        let Some(PlanItem::Annotation { item, .. }) = edges(&m, &view, did, &d) else {
+            panic!()
+        };
+        let mm = view.scale / 1000.0;
+        let marks = item.marks(mm);
+        assert_eq!(marks.texts.len(), 4);
+        assert!(!marks.ends.fills.is_empty());
+        let (corners, _) = item.edges_box(mm).unwrap();
+        let at = resolve(&m, &view, &d.b).unwrap();
+        assert!((corners[0].y + corners[2].y) / 2.0 - at.y < 1e-9);
+        let mut bare = d.clone();
+        bare.short = true;
+        let Some(PlanItem::Annotation { item, .. }) = edges(&m, &view, did, &bare) else {
+            panic!()
+        };
+        let marks = item.marks(mm);
+        assert!(marks.ends.fills.is_empty());
+        assert_eq!(marks.lines.len(), 2, "the frame and the line between rows");
+    }
 
     #[test]
     fn thousands_stand_apart() {

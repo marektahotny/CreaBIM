@@ -113,6 +113,49 @@ impl CreaBimApp {
                 ),
             ]));
         }
+        if tool == Tool::EdgeLevel {
+            let rows = self.plan.anno.edge_rows;
+            out.push(seg(vec![
+                opt(
+                    "edge.rows:0".into(),
+                    "Both edges",
+                    rows == 0,
+                    "The box writes the top edge (H.H.) and the bottom edge (S.H.) of what you click",
+                ),
+                opt(
+                    "edge.rows:1".into(),
+                    "Top edge",
+                    rows == 1,
+                    "The box writes only the top edge (H.H.)",
+                ),
+                opt(
+                    "edge.rows:2".into(),
+                    "Bottom edge",
+                    rows == 2,
+                    "The box writes only the bottom edge (S.H.)",
+                ),
+            ]));
+            out.push(seg(vec![
+                opt(
+                    "edge.from:0".into(),
+                    "±0,000",
+                    !self.plan.anno.edge_bpv,
+                    "The heights from the project's ±0,000",
+                ),
+                opt(
+                    "edge.from:1".into(),
+                    "Bpv",
+                    self.plan.anno.edge_bpv,
+                    "The heights above sea level (Bpv): the project's ±0,000 in Bpv (Project information) plus the height",
+                ),
+            ]));
+            out.push(seg(vec![opt(
+                "edge.leader".into(),
+                "Leader line",
+                !self.plan.anno.edge_no_leader,
+                "A leader with a dot from the element to the box; off, only the box",
+            )]));
+        }
         if tool == Tool::Tag {
             out.push(seg(vec![
                 opt(
@@ -136,7 +179,8 @@ impl CreaBimApp {
             | Tool::Radius
             | Tool::Diameter
             | Tool::ArcLength
-            | Tool::SpotLevel => Some(("dimstyle", self.plan.anno.dim_style)),
+            | Tool::SpotLevel
+            | Tool::EdgeLevel => Some(("dimstyle", self.plan.anno.dim_style)),
             Tool::Note | Tool::Text => Some(("notestyle", self.plan.anno.note_style)),
             Tool::Tag => Some(("tagstyle", self.plan.anno.tag_style)),
             _ => None,
@@ -277,6 +321,9 @@ impl CreaBimApp {
                 };
             }
             "tag.reads" => self.plan.anno.tag_material = index == Some(1),
+            "edge.rows" => self.plan.anno.edge_rows = index.unwrap_or(0).min(2),
+            "edge.from" => self.plan.anno.edge_bpv = index == Some(1),
+            "edge.leader" => self.plan.anno.edge_no_leader = !self.plan.anno.edge_no_leader,
             "spot.reads" => {
                 self.plan.anno.spot_coords = index == Some(1);
                 self.plan.anno.spot_bpv = index == Some(2);

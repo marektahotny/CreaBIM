@@ -1055,6 +1055,18 @@ impl Dimension {
         }
     }
 
+    /// The top and bottom edge levels of what `a` is on, in a box at `b`
+    /// (see [`crate::annotation::EdgeMark`] for `pattern`). Its `short`
+    /// leaves out the leader and its dot: only the box.
+    pub fn edges(view: ElementId, a: HostPoint, b: HostPoint, pattern: Option<String>) -> Self {
+        Self {
+            kind: DimensionKind::Edges,
+            pattern,
+            back: true,
+            ..Self::linear(view, a, b, 0.0)
+        }
+    }
+
     /// The slope of the line from `a` to `b`, written `offset` to its left
     /// as `pattern` says (see [`crate::annotation::slope_text`]).
     pub fn slope(
@@ -2710,6 +2722,12 @@ pub struct View {
     /// which part of each goes to which wall or beam (George 2026-12-03).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub load_areas: bool,
+    /// A plan (the roof framing drawing) writing each roof truss's
+    /// support reactions beside the support: Gk, Qk, Sk and the wind Wk,
+    /// kN, uplift marked "kotviť" – the statics engineer's input (George
+    /// 2026-12-12). Each label can be dragged ([`View::label_moves`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truss_reactions: bool,
     /// A plan seen looking up from the cut (a reflected ceiling plan): the
     /// ceilings over the level and what hangs from them, with walls cut but
     /// without the furniture and floors below.
@@ -2835,7 +2853,8 @@ pub struct View {
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub turn: f64,
     /// The labels of a drawn schedule (the axonometry of the water
-    /// supply, the drain sections) dragged from where they fall by
+    /// supply, the drain sections), or of a plan (a drain fitting's, a
+    /// roof truss's reactions), dragged from where they fall by
     /// themselves: what each is of, and by how much, paper mm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_moves: Vec<LabelMove>,
@@ -3333,6 +3352,22 @@ impl ScheduleCategory {
         format!("{one} Schedule")
     }
 
+    /// Does it list the whole project, whatever view shows it, so that a
+    /// second one would only repeat the first (George 2026-12-12: "ani
+    /// neviem, čo mám vložiť na výkres")? The statics' lists. A new one
+    /// of these opens the one there is.
+    pub fn one_per_project(self) -> bool {
+        matches!(
+            self,
+            ScheduleCategory::LintelPositions
+                | ScheduleCategory::LintelList
+                | ScheduleCategory::RingBeamList
+                | ScheduleCategory::KariList
+                | ScheduleCategory::LoadList
+                | ScheduleCategory::TrussReactions
+        )
+    }
+
     /// Does it list placed objects, counted by type?
     pub fn is_objects(self) -> bool {
         matches!(
@@ -3467,6 +3502,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3524,6 +3560,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3578,6 +3615,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3633,6 +3671,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: false,
             graphics: Default::default(),
             callout: None,
@@ -3693,6 +3732,7 @@ impl View {
             fire_zones: false,
             fire_distances: false,
             load_areas: false,
+            truss_reactions: false,
             ceiling_plan: parent.ceiling_plan,
             graphics: parent.graphics.clone(),
             callout: Some(Callout::new(parent_id, a, b)),

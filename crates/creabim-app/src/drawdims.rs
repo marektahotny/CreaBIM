@@ -177,6 +177,7 @@ pub fn shows(tool: Tool) -> bool {
             | Tool::Note
             | Tool::Text
             | Tool::SpotLevel
+            | Tool::EdgeLevel
             | Tool::Measure
             | Tool::Trim
             | Tool::Align

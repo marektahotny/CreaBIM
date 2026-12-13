@@ -2291,6 +2291,32 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             !v.valve_bare,
             &conns,
         ));
+        // a stack's way on out of this storey: an arrow up, down or both
+        // through its circle, one for each system's stack in its place
+        // (George 2026-12-12)
+        if let creabim_core::ViewKind::Plan { level, .. } = kind {
+            let floor = model.level(*level).map_or(0.0, |l| l.elevation);
+            let mut done: Vec<(creabim_core::mep::SystemKind, DVec2)> = vec![];
+            for e in &pipes {
+                let ElementKind::Pipe(p) = &e.kind else {
+                    continue;
+                };
+                let at = p.start.truncate();
+                if at.distance(p.end.truncate()) > 1e-6
+                    || done
+                        .iter()
+                        .any(|(k, q)| *k == p.kind() && q.distance(at) < 0.01)
+                {
+                    continue;
+                }
+                let arrows =
+                    crate::mep::stack_arrows(model, e, p, floor, spatial, v.scale / 1000.0);
+                if !arrows.is_empty() {
+                    done.push((p.kind(), at));
+                    lines.extend(arrows);
+                }
+            }
+        }
         d.items.extend(lines);
         let (marks, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
             .into_iter()
@@ -2481,10 +2507,21 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     }
     // the statics' load areas, and the share of each support
     if let (true, creabim_core::ViewKind::Plan { level, .. }) = (v.load_areas, kind) {
-        d.items
-            .extend(crate::statics::plan_items(full, *level, v.scale / 1000.0));
+        d.items.extend(crate::statics::plan_items(
+            full,
+            *level,
+            v.scale / 1000.0,
+            !v.truss_reactions,
+        ));
     }
     d.items.extend(crate::annotate::annotations(model, view, v));
+    // the roof trusses' support reactions, for the statics engineer
+    // (George 2026-12-12), clear of the
+    // annotations' texts
+    if v.truss_reactions && matches!(kind, creabim_core::ViewKind::Plan { .. }) {
+        let r = crate::statics::reaction_items(full, view, v.scale / 1000.0, &d.items);
+        d.items.extend(r);
+    }
     if !hidden.is_empty() {
         // a dimension to a penetration's centre is kept on its pipe, which
         // the architect's plan hides: drawn from the whole model

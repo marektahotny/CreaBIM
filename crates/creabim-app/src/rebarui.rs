@@ -322,9 +322,15 @@ impl super::CreaBimApp {
         if arg == "rebar-all" {
             use creabim_geom::rebardetail;
             let model = self.doc.model();
+            // (a view placed nowhere, its drawing deleted, goes on again)
+            let on_sheet = |v: &creabim_core::ElementId| {
+                model
+                    .iter()
+                    .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == *v))
+            };
             let ids: Vec<creabim_core::ElementId> = rebardetail::details(model)
                 .iter()
-                .filter(|d| rebardetail::views_of(model, d.ids[0]).is_empty())
+                .filter(|d| !rebardetail::views_of(model, d.ids[0]).iter().any(on_sheet))
                 .map(|d| d.ids[0])
                 .collect();
             self.place_rebar_details(&mut st, &ids);

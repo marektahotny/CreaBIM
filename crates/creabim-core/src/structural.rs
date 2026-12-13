@@ -309,6 +309,183 @@ pub fn draws(model: &Model, e: &Element, rules: &masonry::MasonryRules) -> bool 
     }
 }
 
+/// The title of each cast element's reinforcement detail, as its
+/// position is marked now: "PREKLAD P1", "PRIEVLAK P3", "VENIEC V1",
+/// "STĹP S1" (the words of the detail drawing's title).
+pub fn detail_titles(model: &Model) -> std::collections::HashMap<ElementId, String> {
+    let mut out = std::collections::HashMap::new();
+    for p in lintel_positions(model) {
+        for id in p.groups.iter().flatten() {
+            let word = if model.get(*id).is_some_and(|e| is_rc_beam(model, e)) {
+                "PRIEVLAK"
+            } else {
+                "PREKLAD"
+            };
+            out.insert(*id, format!("{word} {}", p.mark));
+        }
+    }
+    for p in ring_positions(model) {
+        for id in &p.beams {
+            out.insert(*id, format!("VENIEC {}", p.mark));
+        }
+    }
+    for p in column_positions(model) {
+        for id in &p.columns {
+            out.insert(*id, format!("STĹP {}", p.mark));
+        }
+    }
+    out
+}
+
+/// Is `name` a reinforcement detail's own title ("PREKLAD P6"), not one
+/// typed by hand?
+fn is_detail_title(name: &str) -> bool {
+    let Some((word, mark)) = name.split_once(' ') else {
+        return false;
+    };
+    matches!(word, "PREKLAD" | "PRIEVLAK" | "VENIEC" | "STĹP")
+        && mark.starts_with(|c: char| c.is_ascii_uppercase())
+        && mark
+            .trim_start_matches(|c: char| c.is_ascii_uppercase())
+            .parse::<u32>()
+            .is_ok()
+}
+
+/// Keeps the statics' views in order (George 2026-12-12: "prečo je tu
+/// toľko výkazov výstuže? a prečo je tam preklad P6 a P7?"):
+/// - a reinforcement detail is named by its position as marked now (a
+///   lintel P6 before the system lintels were marked K is P1 now), unless
+///   it was renamed by hand;
+/// - of the lists that list the whole project (výkaz zaťažení, výpis
+///   prekladov…) one is enough: the ones placed on a sheet stay, those
+///   placed nowhere go while another one is there;
+/// - a list of reinforcement belongs to its sheet: one placed nowhere
+///   goes while another one is there (a deleted reinforcement drawing
+///   left its list behind);
+/// - a reinforcement detail placed nowhere goes when its element is gone
+///   or another view shows the same element.
+///
+/// Nothing placed on a sheet is ever removed.
+pub fn mend_views(model: &Model) -> Option<crate::Transaction> {
+    use crate::{ScheduleCategory, ViewKind};
+    let sheets: std::collections::HashSet<ElementId> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Sheet(_)))
+        .map(|e| e.id)
+        .collect();
+    let placed: std::collections::HashSet<ElementId> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Viewport(vp) if sheets.contains(&vp.sheet) => Some(vp.view),
+            _ => None,
+        })
+        .collect();
+    let category = |e: &Element| match &e.kind {
+        ElementKind::View(v) => match v.kind {
+            ViewKind::Schedule { category, .. } => Some((category, v.detail_of)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut tx = crate::Transaction::new("Tidy the statics' views");
+    let mut gone: Vec<ElementId> = vec![];
+    // (category or the detail's element) → its views in model order
+    let mut lists: Vec<(ScheduleCategory, Vec<ElementId>)> = vec![];
+    let mut details: Vec<(ElementId, Vec<ElementId>)> = vec![];
+    let mut titles = None;
+    for e in model.iter() {
+        let Some((c, of)) = category(e) else { continue };
+        if c.one_per_project() || c == ScheduleCategory::RebarList {
+            match lists.iter_mut().find(|x| x.0 == c) {
+                Some(x) => x.1.push(e.id),
+                None => lists.push((c, vec![e.id])),
+            }
+        }
+        if c != ScheduleCategory::RebarDetail {
+            continue;
+        }
+        let Some(of) = of.filter(|id| model.get(*id).is_some()) else {
+            if !placed.contains(&e.id) {
+                gone.push(e.id);
+            }
+            continue;
+        };
+        match details.iter_mut().find(|x| x.0 == of) {
+            Some(x) => x.1.push(e.id),
+            None => details.push((of, vec![e.id])),
+        }
+        // its title as the position is marked now
+        if is_detail_title(&e.name) {
+            let titles = titles.get_or_insert_with(|| detail_titles(model));
+            if let Some(t) = titles.get(&of).filter(|t| **t != e.name) {
+                let mut after = e.clone();
+                after.name = t.clone();
+                tx = tx.replace(e.clone(), after);
+            }
+        }
+    }
+    for ids in lists
+        .into_iter()
+        .map(|x| x.1)
+        .chain(details.into_iter().map(|x| x.1))
+    {
+        if ids.len() < 2 {
+            continue;
+        }
+        // the placed ones stay; none placed, the first one
+        let keep: Vec<ElementId> = match ids.iter().filter(|id| placed.contains(id)).count() {
+            0 => vec![ids[0]],
+            _ => ids
+                .iter()
+                .copied()
+                .filter(|id| placed.contains(id))
+                .collect(),
+        };
+        gone.extend(ids.into_iter().filter(|id| !keep.contains(id)));
+    }
+    // a renamed view that goes is not renamed
+    tx.ops.retain(|op| match op {
+        crate::Op::Replace { after, .. } => !gone.contains(&after.id),
+        _ => true,
+    });
+    if !gone.is_empty() {
+        tx = tx.remove_all_cascade(model, &gone);
+    }
+    (!tx.ops.is_empty()).then_some(tx)
+}
+
+/// After an edit: the reinforcement details renamed when the edit moved
+/// a position's mark, and what a deleted sheet or view left behind tidied
+/// ([`mend_views`]). Nothing when the edit touched none of that.
+pub fn settle_views(model: &Model, tx: &crate::Transaction) -> Option<crate::Transaction> {
+    let touches = tx.ops.iter().any(|op| {
+        let e = match op {
+            crate::Op::Insert(e) | crate::Op::Remove(e) => e,
+            crate::Op::Replace { after, .. } => after,
+        };
+        match &e.kind {
+            ElementKind::Beam(_) | ElementKind::Column(_) | ElementKind::Level(_) => true,
+            ElementKind::Sheet(_) | ElementKind::Viewport(_) | ElementKind::View(_) => {
+                matches!(op, crate::Op::Remove(_))
+            }
+            _ => false,
+        }
+    });
+    // a model without reinforcement details or statics lists: nothing to do
+    if !touches
+        || !model.iter().any(|e| match &e.kind {
+            ElementKind::View(v) => matches!(v.kind, crate::ViewKind::Schedule { category, .. }
+                if category.one_per_project()
+                    || category == crate::ScheduleCategory::RebarList
+                    || category == crate::ScheduleCategory::RebarDetail),
+            _ => false,
+        })
+    {
+        return None;
+    }
+    mend_views(model)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +521,94 @@ mod tests {
         assert_eq!((p[0].mark.as_str(), p[0].width), ("V1", 0.3));
         assert!((p[0].length - 16.0).abs() < 1e-9);
         assert_eq!((p[1].mark.as_str(), p[1].beams.len()), ("V2", 1));
+    }
+
+    /// George 2026-12-12: two "Výkaz zaťažení", three "Výkaz výstuže" (two
+    /// left by deleted reinforcement drawings) and lintel details still
+    /// called P6/P7 after the system lintels took K marks. The copies
+    /// placed nowhere go, the placed ones stay, the details take their
+    /// marks; deleting a sheet takes its list with it.
+    #[test]
+    fn statics_views_have_no_copies_and_their_marks_now() {
+        use crate::{ScheduleCategory, Sheet, View, Viewport};
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mut b = Beam::new(l, DVec2::ZERO, DVec2::new(10.0, 0.0));
+        b.width = 0.3;
+        b.depth = 0.25;
+        let ring = Element::new(RING_BEAM, ElementKind::Beam(b));
+        let schedule = |c: ScheduleCategory, name: &str| {
+            Element::new(name, ElementKind::View(View::schedule(c)))
+        };
+        let mut d = View::schedule(ScheduleCategory::RebarDetail);
+        d.detail_of = Some(ring.id);
+        let detail = Element::new("VENIEC V7", ElementKind::View(d.clone()));
+        let mut hand = d.clone();
+        hand.detail_of = Some(ring.id);
+        let named = Element::new("Môj veniec", ElementKind::View(hand));
+        let loads1 = schedule(ScheduleCategory::LoadList, "Výkaz zaťažení");
+        let loads2 = schedule(ScheduleCategory::LoadList, "Výkaz zaťažení");
+        let list1 = schedule(ScheduleCategory::RebarList, "Výkaz výstuže");
+        let list2 = schedule(ScheduleCategory::RebarList, "Výkaz výstuže");
+        let list3 = schedule(ScheduleCategory::RebarList, "Výkaz výstuže");
+        let sheet = Element::new("STA", ElementKind::Sheet(Sheet::a("S01_STA_002", "A2")));
+        let other = Element::new("STA 3", ElementKind::Sheet(Sheet::a("S01_STA_003", "A2")));
+        let vp = |sheet: ElementId, view: ElementId| {
+            Element::new(
+                "Viewport",
+                ElementKind::Viewport(Viewport {
+                    sheet,
+                    view,
+                    center: DVec2::ZERO,
+                    target: DVec2::ZERO,
+                    crop: None,
+                    ink: Default::default(),
+                }),
+            )
+        };
+        Transaction::new("t")
+            .insert(lv)
+            .insert(ring.clone())
+            .insert(detail.clone())
+            .insert(named.clone())
+            .insert(loads1.clone())
+            .insert(loads2.clone())
+            .insert(list1.clone())
+            .insert(list2.clone())
+            .insert(list3.clone())
+            .insert(sheet.clone())
+            .insert(other.clone())
+            .insert(vp(sheet.id, list3.id))
+            .insert(vp(other.id, list1.id))
+            .insert(vp(sheet.id, detail.id))
+            .insert(vp(sheet.id, named.id))
+            .apply(&mut m)
+            .unwrap();
+        let tx = mend_views(&m).expect("something to tidy");
+        tx.apply(&mut m).unwrap();
+        // the details: the auto title follows the mark, one typed stays
+        assert_eq!(m.get(detail.id).unwrap().name, "VENIEC V1");
+        assert_eq!(m.get(named.id).unwrap().name, "Môj veniec");
+        // one list of loads, both placed lists of reinforcement
+        assert!(m.get(loads1.id).is_some() && m.get(loads2.id).is_none());
+        assert!(m.get(list1.id).is_some() && m.get(list3.id).is_some());
+        assert!(m.get(list2.id).is_none());
+        assert!(mend_views(&m).is_none(), "tidy once");
+        // a deleted reinforcement drawing takes its list with it
+        let mut doc = crate::Document::from_model(m);
+        doc.commit(Transaction::new("Delete").remove_cascade(doc.model(), other.id))
+            .unwrap();
+        assert!(doc.model().get(list1.id).is_none());
+        assert!(doc.model().get(list3.id).is_some());
+        // and undo brings both back
+        assert!(doc.undo());
+        assert!(doc.model().get(list1.id).is_some() && doc.model().get(other.id).is_some());
     }
 }
