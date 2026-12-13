@@ -2315,6 +2315,7 @@ pub fn check(
 
 /// Each middle purlin (and a carrying ridge purlin) as a beam on the
 /// posts under it, with the knee braces in its plane.
+#[allow(clippy::too_many_arguments)]
 fn purlins(
     all: &[Drawn],
     cross: &[Frame],
