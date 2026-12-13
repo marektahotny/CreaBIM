@@ -2291,11 +2291,30 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             !v.valve_bare,
             &conns,
         ));
-        // a stack's way on out of this storey: an arrow up, down or both
-        // through its circle, one for each system's stack in its place
-        // (George 2026-12-12)
+        // a riser's way on out of this storey into another level: an
+        // arrow up, down or both through its circle, one for each
+        // system's riser in its place, turned off the pipes leaving it
+        // (George 2026-12-12/13)
+        // the sizes written at the pipes, worked out here so the arrows
+        // keep clear of them
+        let size_labels = crate::mep::pipe_labels(model, &pipes, v.scale / 1000.0, Some(view));
+        let mut written: Vec<PlanItem> = fitting_labels.clone();
+        // drawn over the labels, so a label never hides one
+        let mut stack_arrows: Vec<PlanItem> = vec![];
+        written.extend(size_labels.iter().cloned());
         if let creabim_core::ViewKind::Plan { level, .. } = kind {
-            let floor = model.level(*level).map_or(0.0, |l| l.elevation);
+            let storeys = crate::mep::Storeys::new(model);
+            // the lying pipes of the plan, flat
+            let lying: Vec<(DVec2, DVec2)> = pipes
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Pipe(p) => {
+                        let (a, b) = (p.start.truncate(), p.end.truncate());
+                        (a.distance(b) > 1e-6).then_some((a, b))
+                    }
+                    _ => None,
+                })
+                .collect();
             let mut done: Vec<(creabim_core::mep::SystemKind, DVec2)> = vec![];
             for e in &pipes {
                 let ElementKind::Pipe(p) = &e.kind else {
@@ -2309,11 +2328,36 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 {
                     continue;
                 }
-                let arrows =
-                    crate::mep::stack_arrows(model, e, p, floor, spatial, v.scale / 1000.0);
+                // the ways the lying pipes leave its place
+                let near = 0.03 + p.outer_mm / 2000.0;
+                let mut along = vec![];
+                for (a, b) in &lying {
+                    let d = (*b - *a).normalize();
+                    let t = (at - *a).dot(d).clamp(0.0, a.distance(*b));
+                    if (*a + d * t).distance(at) > near {
+                        continue;
+                    }
+                    if at.distance(*a) > near {
+                        along.push(-d);
+                    }
+                    if at.distance(*b) > near {
+                        along.push(d);
+                    }
+                }
+                let arrows = crate::mep::stack_arrows(
+                    model,
+                    &storeys,
+                    e,
+                    p,
+                    *level,
+                    &along,
+                    &written,
+                    spatial,
+                    v.scale / 1000.0,
+                );
                 if !arrows.is_empty() {
                     done.push((p.kind(), at));
-                    lines.extend(arrows);
+                    stack_arrows.extend(arrows);
                 }
             }
         }
@@ -2324,13 +2368,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         d.items = rest;
         d.items.extend(marks);
         // and writes their sizes at them
-        d.items.extend(crate::mep::pipe_labels(
-            model,
-            &pipes,
-            v.scale / 1000.0,
-            Some(view),
-        ));
+        d.items.extend(size_labels);
         d.items.extend(fitting_labels);
+        d.items.extend(stack_arrows);
         // and the sanitary fixtures' marks beside them, as its legend
         // lists them (WC, U, S...), unless a fixture is tagged already
         let mm = v.scale / 1000.0;
