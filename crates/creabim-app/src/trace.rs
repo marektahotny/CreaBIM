@@ -13,7 +13,7 @@ use creabim_core::{ElementId, Model};
 use creabim_geom::plan::PlanItem;
 use creabim_geom::raster::Raster;
 use eframe::egui::{self, Color32, Pos2, Stroke};
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -111,6 +111,9 @@ pub struct RefCache {
     slices: HashMap<(ElementId, ElementId), (String, Arc<creabim_exchange::cloud::Slice>)>,
     /// The points 3D shows of a cloud, by source key.
     samples: HashMap<String, Arc<Vec<u32>>>,
+    /// What a section or an elevation shows of a 3D drawing, by reference
+    /// and view, with what it was cut by.
+    cuts: HashMap<(ElementId, ElementId), (String, Arc<DrawingCut>)>,
     /// A drawing's lines where the views show it, indexed to snap to and
     /// pick by, with the reference as it was when they were put there.
     indexes: HashMap<ElementId, (String, Arc<crate::snaps::LineIndex>)>,
@@ -410,6 +413,57 @@ impl RefCache {
         Some(s)
     }
 
+    /// What the section or elevation `view` shows of the 3D drawing
+    /// reference `id` (a DXF with heights, placed in a plan): the lines its
+    /// plane cuts and the lines seen in front of it within its depth, in the
+    /// view's own coordinates (along the line, height). Read once per
+    /// placement and view; a drag of either keeps the last one.
+    pub fn drawing_section(
+        &mut self,
+        model: &Model,
+        id: ElementId,
+        r: &Reference,
+        view: ElementId,
+    ) -> Option<Arc<DrawingCut>> {
+        if !matches!(r.source, RefSource::Dxf { .. }) {
+            return None;
+        }
+        let creabim_core::ElementKind::View(v) = &model.get(view)?.kind else {
+            return None;
+        };
+        let creabim_core::ViewKind::Section {
+            start,
+            end,
+            depth,
+            cut,
+        } = v.kind
+        else {
+            return None;
+        };
+        let elevation = model.project_info().map_or(0.0, |(_, i)| i.elevation);
+        let flat = crate::handles::ref_world(model, r, DVec2::ZERO).z;
+        let k = format!(
+            "{}|{start}:{end}:{depth}:{cut}:{}|{}:{}:{}|{elevation}:{flat}",
+            ref_key(r),
+            in_map(model, id),
+            r.at,
+            r.rotation,
+            r.scale
+        );
+        if let Some((kk, s)) = self.cuts.get(&(id, view)) {
+            if *kk == k || HOLD.load(std::sync::atomic::Ordering::Relaxed) {
+                return Some(s.clone());
+            }
+        }
+        let d = self.drawing(&r.source).ok()??;
+        let s = Arc::new(match drawing_world(model, r, &d) {
+            Some(w) => section_of(&w, start, end, depth, cut, !in_map(model, id)),
+            None => DrawingCut::default(),
+        });
+        self.cuts.insert((id, view), (k, s.clone()));
+        Some(s)
+    }
+
     /// The points 3D shows of a cloud.
     pub fn sample(&mut self, path: &str) -> Option<Arc<Vec<u32>>> {
         let path = &creabim_core::refpath::resolved(path);
@@ -481,6 +535,7 @@ impl RefCache {
             self.samples.remove(&k);
         }
         self.slices.retain(|(r, _), _| *r != id);
+        self.cuts.retain(|(r, _), _| *r != id);
         self.indexes.remove(&id);
     }
 }
@@ -784,6 +839,16 @@ pub fn draw_view(
             dots.paint(painter);
         }
     }
+    // a 3D drawing (a DXF with heights) too: what the line cuts and what
+    // stands in front of it (George 2026-12-14)
+    for (id, r) in drawings_in_section(model, view) {
+        if r.over != over || r.opacity <= 0.0 {
+            continue;
+        }
+        if let Some(s) = cache.drawing_section(model, id, r, view) {
+            draw_drawing_cut(painter, r, &s, to_screen);
+        }
+    }
     for (id, r) in creabim_core::reference::in_view(model, view) {
         if r.hidden || r.over != over || r.opacity <= 0.0 {
             continue;
@@ -827,6 +892,264 @@ pub fn clouds_in_section(model: &Model, view: ElementId) -> Vec<(ElementId, &Ref
             _ => None,
         })
         .collect()
+}
+
+/// A 3D drawing in the model: its lines as segments (pairs of points) at
+/// their heights less ±0,000 (a survey's sea levels taken to the
+/// project's), its flat lines on its plan's level, and its faces.
+#[derive(Clone, Debug, Default)]
+pub struct DrawingWorld {
+    pub segments: Vec<DVec3>,
+    pub faces: Vec<Vec<DVec3>>,
+}
+
+/// Where a 3D drawing reference stands in the model; none for a flat
+/// drawing or one shown in a section (it stands on the section's plane).
+pub fn drawing_world(
+    model: &Model,
+    r: &Reference,
+    d: &creabim_exchange::dxf::DxfImport,
+) -> Option<DrawingWorld> {
+    if !d.has3d || crate::handles::ref_plane(model, r).is_some() {
+        return None;
+    }
+    let (lo, _) = d.z_range()?;
+    let z0 = crate::app::terrainimport::datum(model, lo);
+    let flat = crate::handles::ref_world(model, r, DVec2::ZERO).z;
+    let on = |l: &str| !r.layers_off.iter().any(|x| x == l);
+    let inside = |p: DVec2| {
+        r.clip
+            .is_none_or(|[a, b]| p.cmpge(a).all() && p.cmple(b).all())
+    };
+    let at = |p: DVec2, z: Option<f64>| r.place(p).extend(z.map_or(flat, |z| z - z0));
+    let mut out = DrawingWorld::default();
+    let mut ring = |pts: &[DVec2], zs: Option<&Vec<f64>>, closed: bool| {
+        let n = pts.len();
+        for i in 0..n.saturating_sub(usize::from(!closed)) {
+            let j = (i + 1) % n;
+            if i == j || !inside(pts[i]) || !inside(pts[j]) {
+                continue;
+            }
+            out.segments.push(at(pts[i], zs.map(|z| z[i])));
+            out.segments.push(at(pts[j], zs.map(|z| z[j])));
+        }
+    };
+    for p in d.polys.iter().filter(|p| on(&p.layer)) {
+        ring(&p.pts, p.z.as_ref(), p.closed);
+    }
+    for f in d.faces.iter().filter(|f| on(&f.layer)) {
+        let pts: Vec<DVec2> = f.pts.iter().map(|q| q.truncate()).collect();
+        let zs: Vec<f64> = f.pts.iter().map(|q| q.z).collect();
+        ring(&pts, Some(&zs), true);
+    }
+    // its survey points, each as a pair of the same point
+    for m in d.points.iter().filter(|m| on(&m.layer) && inside(m.p)) {
+        let p = at(m.p, m.z);
+        out.segments.extend([p, p]);
+    }
+    out.faces = d
+        .faces
+        .iter()
+        .filter(|f| on(&f.layer) && f.pts.iter().all(|q| inside(q.truncate())))
+        .map(|f| {
+            f.pts
+                .iter()
+                .map(|q| r.place(q.truncate()).extend(q.z - z0))
+                .collect()
+        })
+        .collect();
+    Some(out)
+}
+
+/// What a section or an elevation shows of a 3D drawing, in its own
+/// coordinates (along its line, height): the lines its plane cuts (its
+/// faces cut, a 3D line's crossing as a point) and the lines in front of
+/// it within its depth, seen.
+#[derive(Clone, Debug, Default)]
+pub struct DrawingCut {
+    pub cut: Vec<[DVec2; 2]>,
+    pub points: Vec<DVec2>,
+    pub seen: Vec<[DVec2; 2]>,
+}
+
+/// Most seen lines a section shows of a drawing: a huge terrain mesh is
+/// cut short rather than slowing the view.
+pub const SECTION_LINES: usize = 200_000;
+
+/// What the section from `start` to `end`, looking `depth` to its left,
+/// shows of a drawing standing in the model; `cut` off: an elevation,
+/// nothing cut, all seen; `seen` off: only what its plane cuts.
+pub fn section_of(
+    w: &DrawingWorld,
+    start: DVec2,
+    end: DVec2,
+    depth: f64,
+    cut: bool,
+    seen: bool,
+) -> DrawingCut {
+    let along = (end - start).normalize_or_zero();
+    if along == DVec2::ZERO {
+        return DrawingCut::default();
+    }
+    let look = along.perp();
+    let depth = depth.max(0.0);
+    // its distance in front of the line, and where it is in the view
+    let dist = |p: DVec3| (p.truncate() - start).dot(look);
+    let flat = |p: DVec3| DVec2::new((p.truncate() - start).dot(along), p.z);
+    let mut out = DrawingCut::default();
+    // the same line of two faces (a TIN's edges) is drawn once
+    let mut seen_once = std::collections::HashSet::new();
+    let round = |p: DVec2| ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64);
+    for [a, b] in w.segments.as_chunks::<2>().0 {
+        let (a, b) = (*a, *b);
+        let (da, db) = (dist(a), dist(b));
+        if cut && a != b && (da < 0.0) != (db < 0.0) {
+            let t = da / (da - db);
+            out.points.push(flat(a.lerp(b, t)));
+        }
+        if !seen || out.seen.len() >= SECTION_LINES {
+            continue;
+        }
+        // its piece within the view's depth
+        let (lo, hi) = (0.0, depth);
+        let mut t0 = 0.0f64;
+        let mut t1 = 1.0f64;
+        let dd = db - da;
+        if dd.abs() < 1e-12 {
+            if da < lo || da > hi {
+                continue;
+            }
+        } else {
+            let (ta, tb) = ((lo - da) / dd, (hi - da) / dd);
+            t0 = t0.max(ta.min(tb));
+            t1 = t1.min(ta.max(tb));
+            if t0 > t1 {
+                continue;
+            }
+        }
+        let (p, q) = (flat(a.lerp(b, t0)), flat(a.lerp(b, t1)));
+        if p.distance(q) < 1e-3 {
+            continue;
+        }
+        let (kp, kq) = (round(p), round(q));
+        if seen_once.insert(if kp <= kq { (kp, kq) } else { (kq, kp) }) {
+            out.seen.push([p, q]);
+        }
+    }
+    if cut {
+        for f in &w.faces {
+            let n = f.len();
+            let mut hits: Vec<DVec2> = vec![];
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                let (da, db) = (dist(a), dist(b));
+                if (da < 0.0) != (db < 0.0) {
+                    hits.push(flat(a.lerp(b, da / (da - db))));
+                }
+            }
+            // a face's crossings in order along the cut, paired
+            hits.sort_by(|p, q| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)));
+            for [p, q] in hits.as_chunks::<2>().0 {
+                if p.distance(*q) > 1e-4 {
+                    out.cut.push([*p, *q]);
+                }
+            }
+        }
+        // a cut face's crossings are its lines' too: points only where no
+        // face is cut (a 3D line, a contour of a survey)
+        if !out.cut.is_empty() {
+            let ends: std::collections::HashSet<(i64, i64)> = out
+                .cut
+                .iter()
+                .flat_map(|[a, b]| [round(*a), round(*b)])
+                .collect();
+            out.points.retain(|p| !ends.contains(&round(*p)));
+        }
+    }
+    out
+}
+
+/// Is reference `id` part of the site's map (the cadastre map with its
+/// contours, a survey laid on it)? A section shows only what its line cuts
+/// of it, the terrain where the section passes, not every contour behind.
+fn in_map(model: &Model, id: ElementId) -> bool {
+    creabim_core::mapgroup::group(model).0.contains(&id)
+}
+
+/// The 3D drawings a section or an elevation `view` shows: every DXF
+/// reference with heights not hidden and not kept to a profile or shown
+/// in a section (a 3D drawing placed in a plan stands in the model; a
+/// section cuts it where it stands, as it does a cloud).
+pub fn drawings_in_section(model: &Model, view: ElementId) -> Vec<(ElementId, &Reference)> {
+    let is_section = matches!(
+        model.get(view).map(|e| &e.kind),
+        Some(creabim_core::ElementKind::View(v)) if matches!(v.kind, creabim_core::ViewKind::Section { .. })
+    );
+    if !is_section {
+        return vec![];
+    }
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            creabim_core::ElementKind::Reference(r)
+                if !r.hidden
+                    && !r.only_profile
+                    && matches!(r.source, RefSource::Dxf { .. })
+                    && crate::handles::ref_plane(model, r).is_none() =>
+            {
+                Some((e.id, r))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Draw what a section shows of a 3D drawing: its cut lines strong, the
+/// crossings of its 3D lines as dots, what is seen thin.
+pub fn draw_drawing_cut(
+    painter: &egui::Painter,
+    r: &Reference,
+    s: &DrawingCut,
+    to_screen: &dyn Fn(DVec2) -> Pos2,
+) {
+    let a = r.opacity.clamp(0.0, 1.0);
+    let ink = colour(r).unwrap_or(Color32::from_gray(70));
+    let clip = painter.clip_rect().expand(2.0);
+    let out = |p: Pos2, q: Pos2| {
+        (p.x < clip.left() && q.x < clip.left())
+            || (p.x > clip.right() && q.x > clip.right())
+            || (p.y < clip.top() && q.y < clip.top())
+            || (p.y > clip.bottom() && q.y > clip.bottom())
+    };
+    // seen as the drawing in a plan, cut stronger
+    let seen = Stroke::new(1.0, ink.gamma_multiply(a));
+    let mut shapes = vec![];
+    for [p, q] in &s.seen {
+        let (p, q) = (to_screen(*p), to_screen(*q));
+        // what falls on one pixel or off the pane is not drawn
+        if out(p, q) || (p - q).length_sq() < 0.25 {
+            continue;
+        }
+        shapes.push(egui::Shape::line_segment([p, q], seen));
+    }
+    let strong = Stroke::new(2.5, ink.gamma_multiply((a * 1.6).min(1.0)));
+    for [p, q] in &s.cut {
+        let (p, q) = (to_screen(*p), to_screen(*q));
+        if !out(p, q) {
+            shapes.push(egui::Shape::line_segment([p, q], strong));
+        }
+    }
+    for p in &s.points {
+        let p = to_screen(*p);
+        if clip.contains(p) {
+            shapes.push(egui::Shape::circle_filled(
+                p,
+                2.5,
+                ink.gamma_multiply((a * 1.6).min(1.0)),
+            ));
+        }
+    }
+    painter.extend(shapes);
 }
 
 /// A cloud point's own colour, or grey where its file has none.
@@ -1337,6 +1660,84 @@ pub fn sheet_items(model: &Model, view: ElementId, over: bool) -> Vec<PlanItem> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box of faces 2 m high, x 0..4, y 1..3: a section along y = 2
+    /// looking north cuts its sides and sees its back; one only cutting
+    /// shows no back; an elevation cuts nothing (George 2026-12-14: a 3D
+    /// DXF in the plan was not in the section).
+    #[test]
+    fn a_section_cuts_and_sees_a_3d_drawing() {
+        let q = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let face = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| vec![a, b, c, d];
+        let faces = vec![
+            // front y = 1, back y = 3, sides x = 0 and x = 4, top
+            face(q(0., 1., 0.), q(4., 1., 0.), q(4., 1., 2.), q(0., 1., 2.)),
+            face(q(0., 3., 0.), q(4., 3., 0.), q(4., 3., 2.), q(0., 3., 2.)),
+            face(q(0., 1., 0.), q(0., 3., 0.), q(0., 3., 2.), q(0., 1., 2.)),
+            face(q(4., 1., 0.), q(4., 3., 0.), q(4., 3., 2.), q(4., 1., 2.)),
+            face(q(0., 1., 2.), q(4., 1., 2.), q(4., 3., 2.), q(0., 3., 2.)),
+        ];
+        let mut segments = vec![];
+        for f in &faces {
+            for i in 0..f.len() {
+                segments.extend([f[i], f[(i + 1) % f.len()]]);
+            }
+        }
+        let w = DrawingWorld { segments, faces };
+        let (a, b) = (DVec2::new(-1.0, 2.0), DVec2::new(6.0, 2.0));
+        let s = section_of(&w, a, b, 10.0, true, true);
+        // its two sides cut upright, its top cut flat, at 1 and 5 along
+        let near = |p: DVec2, x: f64, y: f64| p.distance(DVec2::new(x, y)) < 1e-9;
+        assert_eq!(s.cut.len(), 3, "{:?}", s.cut);
+        assert!(s
+            .cut
+            .iter()
+            .any(|[p, q]| (near(*p, 1., 0.) && near(*q, 1., 2.))
+                || (near(*q, 1., 0.) && near(*p, 1., 2.))));
+        assert!(s
+            .cut
+            .iter()
+            .any(|[p, q]| near(*p, 1., 2.) && near(*q, 5., 2.)));
+        // its lines crossing the plane are on the cut faces: no loose dots
+        assert!(s.points.is_empty(), "{:?}", s.points);
+        // the back wall's bottom edge seen behind, once
+        let back = s
+            .seen
+            .iter()
+            .filter(|[p, q]| {
+                (near(*p, 1., 0.) && near(*q, 5., 0.)) || (near(*q, 1., 0.) && near(*p, 5., 0.))
+            })
+            .count();
+        assert_eq!(back, 1);
+        // the front (behind the viewer) is not seen
+        assert!(s
+            .seen
+            .iter()
+            .all(|[p, q]| p.x >= 1.0 - 1e-9 && q.x >= 1.0 - 1e-9));
+        // only what is cut (a map's contours)
+        let only = section_of(&w, a, b, 10.0, true, false);
+        assert_eq!(only.cut.len(), 3);
+        assert!(only.seen.is_empty());
+        // an elevation in front of it: nothing cut, all seen
+        let e = section_of(
+            &w,
+            DVec2::new(-1.0, 0.0),
+            DVec2::new(6.0, 0.0),
+            10.0,
+            false,
+            true,
+        );
+        assert!(e.cut.is_empty() && e.points.is_empty());
+        assert!(!e.seen.is_empty());
+        // a 3D line (a contour) crossing the cut: a dot at its height
+        let line = DrawingWorld {
+            segments: vec![q(2., 0., 1.5), q(2., 4., 2.5)],
+            faces: vec![],
+        };
+        let l = section_of(&line, a, b, 10.0, true, false);
+        assert_eq!(l.points.len(), 1);
+        assert!(near(l.points[0], 3.0, 2.0), "{:?}", l.points);
+    }
 
     #[test]
     fn a_scans_resolution_is_read_from_its_file() {
