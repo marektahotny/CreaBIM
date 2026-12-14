@@ -190,3 +190,125 @@ fn a_new_door_is_drawn_red_in_the_new_state() {
     let (m, v, _, door) = house(Some(RenoView::Existing));
     assert!(curves(&m, v, door).is_empty());
 }
+
+/// The sample house, all existing, with one existing door taken down; its
+/// plan shows `stage`. Gives the model, the view, the door and its wall.
+fn walled_up(stage: RenoView) -> (Model, ElementId, ElementId, ElementId) {
+    let (mut m, v, gone_wall, _) = house(Some(stage));
+    let door = m
+        .iter()
+        .find(|e| {
+            matches!(&e.kind, ElementKind::Opening(o) if o.kind == OpeningKind::Door
+                && o.host != gone_wall)
+                && e.reno == Some(Reno::Existing)
+        })
+        .cloned()
+        .expect("an existing door");
+    let ElementKind::Opening(o) = &door.kind else {
+        unreachable!()
+    };
+    let wall = o.host;
+    let mut gone = door.clone();
+    gone.reno = Some(Reno::Demolished);
+    Transaction::new("Demolish")
+        .replace(door.clone(), gone)
+        .apply(&mut m)
+        .unwrap();
+    (m, v, door.id, wall)
+}
+
+#[test]
+fn a_door_taken_down_is_walled_up_red_in_the_new_state() {
+    // George 2026-12-14: "v novom stave sa musí objaviť červeným to, že sa
+    // to miesto domurovalo, čiže materiál steny, len červeným"
+    let (m, v, door, wall) = walled_up(RenoView::New);
+    let ElementKind::Opening(o) = &m.get(door).unwrap().kind else {
+        unreachable!()
+    };
+    let ElementKind::Wall(w) = &m.get(wall).unwrap().kind else {
+        unreachable!()
+    };
+    // the door is gone, the wall whole with its hatch through the place
+    assert!(!shown(&m, v, door));
+    let mid = w.start + w.direction() * (o.offset + o.width / 2.0);
+    let d = view_drawing(&m, v).unwrap();
+    let red = d.items.iter().any(|i| match i {
+        PlanItem::Tint { id, points, rgb } if *id == wall && *rgb == reno::NEW => {
+            let (lo, hi) = points.iter().fold(
+                (glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)),
+                |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+            );
+            mid.cmpge(lo - 1e-6).all() && mid.cmple(hi + 1e-6).all()
+        }
+        _ => false,
+    });
+    assert!(red, "the walled-up place is red");
+    // with its joints to the old wall in red
+    assert!(curves(&m, v, wall).contains(&reno::NEW));
+    // not in the other stages
+    for stage in [RenoView::Existing, RenoView::Demolition, RenoView::All] {
+        let (m, v, _, wall) = walled_up(stage);
+        assert!(curves(&m, v, wall).is_empty(), "{stage:?}");
+    }
+}
+
+#[test]
+fn a_new_door_in_the_place_of_an_old_one_is_not_walled_up() {
+    let (mut m, v, door, wall) = walled_up(RenoView::New);
+    // the same door put in again, new
+    let mut again = m.get(door).unwrap().clone();
+    again.id = ElementId::new();
+    again.reno = Some(Reno::New);
+    again.mark = None;
+    Transaction::new("Again")
+        .insert(again)
+        .apply(&mut m)
+        .unwrap();
+    assert!(creabim_geom::infill::infills(&m).is_empty());
+    assert!(curves(&m, v, wall).is_empty());
+}
+
+#[test]
+fn a_walled_up_door_is_red_in_a_section_and_an_elevation_too() {
+    let (mut m, _, door, wall) = walled_up(RenoView::New);
+    let ElementKind::Opening(o) = &m.get(door).unwrap().kind else {
+        unreachable!()
+    };
+    let ElementKind::Wall(w) = &m.get(wall).unwrap().kind else {
+        unreachable!()
+    };
+    let (d, n) = (w.direction(), w.direction().perp());
+    let mid = w.start + d * (o.offset + o.width / 2.0);
+    let t = w.thickness;
+    // a section across the wall through the place, and an elevation
+    // 0.3 m in front of its face looking at it
+    let mut views = vec![];
+    for (a, b, cut) in [
+        (mid - n * 1.0 + d * 0.0, mid + n * 1.0, true),
+        (
+            mid + n * (t / 2.0 + 0.3) + d * 1.5,
+            mid + n * (t / 2.0 + 0.3) - d * 1.5,
+            false,
+        ),
+    ] {
+        // the viewer looks to the left of the line: turn it so it looks at
+        // the place
+        let (a, b) = if (b - a).perp().dot(mid - a) < 0.0 {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        let mut v = View::section(a, b, 2.0, cut);
+        v.reno = Some(RenoView::New);
+        let e = Element::new("S", ElementKind::View(v));
+        views.push(e.id);
+        Transaction::new("Section").insert(e).apply(&mut m).unwrap();
+    }
+    for v in views {
+        assert!(
+            tints(&m, v, wall).contains(&reno::NEW),
+            "{:?}",
+            m.get(v).map(|e| &e.kind)
+        );
+    }
+}

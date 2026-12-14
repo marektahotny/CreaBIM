@@ -1422,6 +1422,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // a renovation stage: drawn from the model as it stands then, without
     // what is not there (doors not yet cut leave no hole)
     let staged;
+    // (the whole model: what the new state walls up, see crate::infill)
+    let whole = model;
     let model = match v.reno {
         Some(stage) => {
             staged = creabim_core::reno::staged(model, stage);
@@ -1606,6 +1608,20 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 reveal,
                 &v.line.stretches(start.distance(*end)),
             );
+            // the openings taken down, walled up red (George 2026-12-14)
+            if v.reno == Some(creabim_core::reno::RenoView::New) {
+                let infills = crate::infill::drawn(whole, &d.items);
+                d.items.extend(crate::infill::section_items(
+                    model,
+                    &infills,
+                    &items,
+                    *start,
+                    *end,
+                    *depth,
+                    *cut,
+                    &v.line.stretches(start.distance(*end)),
+                ));
+            }
             if services_view {
                 // drawn last: over the walls' and slabs' cut fills
                 let (pipes, rest): (Vec<PlanItem>, Vec<PlanItem>) = std::mem::take(&mut d.items)
@@ -1886,6 +1902,20 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     }
     if let Some(stage) = v.reno {
         reno_colours(model, stage, &mut d.items);
+        // the openings taken down, walled up red (George 2026-12-14)
+        if let (
+            creabim_core::reno::RenoView::New,
+            creabim_core::ViewKind::Plan { level, cut_height },
+        ) = (stage, &kind)
+        {
+            let infills = crate::infill::drawn(whole, &d.items);
+            d.items.extend(crate::infill::plan_items(
+                model,
+                &infills,
+                *level,
+                *cut_height,
+            ));
+        }
     }
     // a site plan: the building as its outer walls only, filled grey
     if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
