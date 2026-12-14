@@ -21,22 +21,22 @@ use creabim_core::{
 use glam::DVec2;
 
 /// Letter heights, paper mm: the title, the headings, the texts.
-const TITLE: f64 = 5.0;
-const HEAD: f64 = 3.5;
-const TEXT: f64 = 2.5;
+pub(crate) const TITLE: f64 = 5.0;
+pub(crate) const HEAD: f64 = 3.5;
+pub(crate) const TEXT: f64 = 2.5;
 
-const fn pen(pen: LinePen, kind: LineType) -> Pen {
+pub(crate) const fn pen(pen: LinePen, kind: LineType) -> Pen {
     Pen::Drafted(LineLook { pen, kind })
 }
 /// What is cut: the concrete's outline.
-const CUT: Pen = pen(LinePen::VeryThick, LineType::Solid);
+pub(crate) const CUT: Pen = pen(LinePen::VeryThick, LineType::Solid);
 /// Pipes, the cover, the ground.
-const EDGE: Pen = pen(LinePen::Thick, LineType::Solid);
-const THIN: Pen = pen(LinePen::Thin, LineType::Solid);
+pub(crate) const EDGE: Pen = pen(LinePen::Thick, LineType::Solid);
+pub(crate) const THIN: Pen = pen(LinePen::Thin, LineType::Solid);
 /// What lies above the plan's cut: the opening, the cover.
-const ABOVE: Pen = pen(LinePen::Thin, LineType::Dashed);
+pub(crate) const ABOVE: Pen = pen(LinePen::Thin, LineType::Dashed);
 /// The sewer going on outside the drawing, the section line.
-const AXIS: Pen = pen(LinePen::Thin, LineType::DashDot);
+pub(crate) const AXIS: Pen = pen(LinePen::Thin, LineType::DashDot);
 
 /// The scale of a new drawing: 1:25 as the maker's, 1:50 for the long
 /// ones (over 4 m).
@@ -177,13 +177,13 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
     }
 }
 
-struct Pen2<'a> {
-    items: &'a mut Vec<PlanItem>,
-    id: ElementId,
+pub(crate) struct Pen2<'a> {
+    pub(crate) items: &'a mut Vec<PlanItem>,
+    pub(crate) id: ElementId,
 }
 
 impl Pen2<'_> {
-    fn line(&mut self, a: DVec2, b: DVec2, pen: Pen) {
+    pub(crate) fn line(&mut self, a: DVec2, b: DVec2, pen: Pen) {
         self.items.push(PlanItem::Line {
             id: self.id,
             pen,
@@ -192,13 +192,13 @@ impl Pen2<'_> {
         });
     }
 
-    fn lines(&mut self, pts: &[DVec2], pen: Pen) {
+    pub(crate) fn lines(&mut self, pts: &[DVec2], pen: Pen) {
         for w in pts.windows(2) {
             self.line(w[0], w[1], pen);
         }
     }
 
-    fn fill(&mut self, points: Vec<DVec2>, hatch: Hatch, rgb: Option<[f32; 3]>) {
+    pub(crate) fn fill(&mut self, points: Vec<DVec2>, hatch: Hatch, rgb: Option<[f32; 3]>) {
         self.items.push(PlanItem::Fill {
             id: self.id,
             points,
@@ -207,12 +207,12 @@ impl Pen2<'_> {
         });
     }
 
-    fn rect(&mut self, lo: DVec2, hi: DVec2, pen: Pen) {
+    pub(crate) fn rect(&mut self, lo: DVec2, hi: DVec2, pen: Pen) {
         let c = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y), lo];
         self.lines(&c, pen);
     }
 
-    fn circle(&mut self, c: DVec2, r: f64, pen: Pen) {
+    pub(crate) fn circle(&mut self, c: DVec2, r: f64, pen: Pen) {
         self.items.push(PlanItem::Arc {
             id: self.id,
             pen,
@@ -223,7 +223,7 @@ impl Pen2<'_> {
         });
     }
 
-    fn text(&mut self, at: DVec2, text: &str, size: f64, align: Anchor) {
+    pub(crate) fn text(&mut self, at: DVec2, text: &str, size: f64, align: Anchor) {
         self.items.push(PlanItem::Text {
             id: self.id,
             at,
@@ -238,7 +238,7 @@ impl Pen2<'_> {
 
     /// A dimension from `a` to `b` with its text, its line `offset` to
     /// their left.
-    fn dim(&mut self, a: DVec2, b: DVec2, offset: f64, text: String) {
+    pub(crate) fn dim(&mut self, a: DVec2, b: DVec2, offset: f64, text: String) {
         self.items.push(PlanItem::Dimension {
             id: self.id,
             a,
@@ -261,7 +261,7 @@ impl Pen2<'_> {
     /// text longer than its stretch goes out along the line on a leader:
     /// the first one's before the chain, the others' past its end, one
     /// after another.
-    fn chain(&mut self, pts: &[(DVec2, String)], offset: f64) {
+    pub(crate) fn chain(&mut self, pts: &[(DVec2, String)], offset: f64) {
         let n = pts.len().saturating_sub(1);
         let mut carry = 0.0;
         for (i, w) in pts.windows(2).enumerate() {
@@ -287,7 +287,7 @@ impl Pen2<'_> {
     }
 
     /// [`Pen2::dim`] with its text moved by `shift` on a leader.
-    fn dim_placed(&mut self, a: DVec2, b: DVec2, offset: f64, text: String, shift: DVec2) {
+    pub(crate) fn dim_placed(&mut self, a: DVec2, b: DVec2, offset: f64, text: String, shift: DVec2) {
         self.items.push(PlanItem::Dimension {
             id: self.id,
             a,
@@ -313,7 +313,7 @@ impl Pen2<'_> {
 
     /// A height mark at `at`: its triangle on the line, the line out to
     /// `len` (left when negative) and the height over it.
-    fn level(&mut self, at: DVec2, len: f64, z: f64) {
+    pub(crate) fn level(&mut self, at: DVec2, len: f64, z: f64) {
         let end = at + DVec2::new(len, 0.0);
         self.line(at, end, THIN);
         let tip = at + DVec2::new(len.signum() * 4.0, 0.0);
@@ -337,7 +337,7 @@ impl Pen2<'_> {
 }
 
 /// A height as the drawings write it: "+0,150", "-2,070", "±0,000".
-fn level_text(z: f64) -> String {
+pub(crate) fn level_text(z: f64) -> String {
     let s = format!("{:.3}", z.abs()).replace('.', ",");
     if z.abs() < 5e-4 {
         format!("±{s}")
@@ -349,7 +349,7 @@ fn level_text(z: f64) -> String {
 }
 
 /// Metres as whole millimetres.
-fn mm(m: f64) -> String {
+pub(crate) fn mm(m: f64) -> String {
     format!("{}", (m * 1000.0).round())
 }
 

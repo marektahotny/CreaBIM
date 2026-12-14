@@ -3259,6 +3259,27 @@ pub enum ScheduleCategory {
     /// [`View::detail_of`]; drawn at the view's scale. Not offered as a
     /// new schedule: the cesspit's Properties place one.
     CesspitDetail,
+    /// The drawing of a water meter shaft (George 2026-12-14, "nemáme
+    /// ... vodomernú šachtu"): its section A-A´ and plan read off the
+    /// placed shaft's parts, dimensioned, its meter assembly numbered and
+    /// listed, its levels and TP BVS 07/2025's conditions. The shaft is
+    /// the view's [`View::detail_of`]. Not offered as a new schedule: the
+    /// drawing set and the shaft's Properties place one.
+    ShaftDetail,
+    /// How the pipes are laid in the ground (George 2026-12-14): a
+    /// trench cross-section for the water service pipe of PE and the
+    /// sewer of PVC-U KG, as the office's sample. Made by the drawing set
+    /// when the model lays such pipes.
+    PipeBedding,
+    /// The long profiles of the water and sewer connections (George
+    /// 2026-12-14: "nemáme pozdĺžny profil prípojky vody", "aj pozdĺžny
+    /// profil kanalizačnej prípojky"), their heights above sea level from
+    /// the public mains' depths.
+    ConnectionProfile,
+    /// A sewer inspection chamber Wavin Tegra 425 drawn in section as
+    /// the office's sample (George 2026-12-14: "aj schéma kanalizačnej
+    /// šachty chýba"), its sizes Wavin's.
+    ChamberDetail,
     /// The build-ups of the constructions the sections on its sheet cut
     /// (skladby konštrukcií, George 2026-12-12): each build-up's mark
     /// (P-2, S-1) and under it its layers, each with its thickness.
@@ -3357,6 +3378,12 @@ impl ScheduleCategory {
             ScheduleCategory::RebarDetail => return "Reinforcement detail".into(),
             ScheduleCategory::RebarList => return "List of reinforcement".into(),
             ScheduleCategory::CesspitDetail => return "Cesspit drawing".into(),
+            ScheduleCategory::ShaftDetail => return "Shaft drawing".into(),
+            ScheduleCategory::PipeBedding => return "Pipes laid in the ground".into(),
+            ScheduleCategory::ConnectionProfile => {
+                return "Long profiles of the connections".into()
+            }
+            ScheduleCategory::ChamberDetail => return "Inspection chamber drawing".into(),
             ScheduleCategory::BuildUpLegend => return "Build-ups of constructions".into(),
         };
         format!("{one} Schedule")
@@ -3431,6 +3458,10 @@ impl ScheduleCategory {
             ScheduleCategory::RebarDetail => "Reinforcement detail",
             ScheduleCategory::RebarList => "List of reinforcement",
             ScheduleCategory::CesspitDetail => "Cesspit drawing",
+            ScheduleCategory::ShaftDetail => "Shaft drawing",
+            ScheduleCategory::PipeBedding => "Pipes laid in the ground",
+            ScheduleCategory::ConnectionProfile => "Long profiles of the connections",
+            ScheduleCategory::ChamberDetail => "Inspection chamber drawing",
             ScheduleCategory::BuildUpLegend => "Build-ups of constructions",
         }
     }
@@ -3452,6 +3483,10 @@ impl ScheduleCategory {
                     | ScheduleCategory::RebarDetail
                     | ScheduleCategory::RebarList
                     | ScheduleCategory::CesspitDetail
+                    | ScheduleCategory::ShaftDetail
+                    | ScheduleCategory::PipeBedding
+                    | ScheduleCategory::ConnectionProfile
+                    | ScheduleCategory::ChamberDetail
             )
     }
 

@@ -1819,6 +1819,10 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::RebarDetail => core::ScheduleCategory::RebarDetail,
                 f::ScheduleCategory::RebarList => core::ScheduleCategory::RebarList,
                 f::ScheduleCategory::CesspitDetail => core::ScheduleCategory::CesspitDetail,
+                f::ScheduleCategory::ShaftDetail => core::ScheduleCategory::ShaftDetail,
+                f::ScheduleCategory::PipeBedding => core::ScheduleCategory::PipeBedding,
+                f::ScheduleCategory::ConnectionProfile => core::ScheduleCategory::ConnectionProfile,
+                f::ScheduleCategory::ChamberDetail => core::ScheduleCategory::ChamberDetail,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {

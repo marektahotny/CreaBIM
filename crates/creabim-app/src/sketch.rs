@@ -1188,6 +1188,20 @@ pub fn network_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str
             label = Some("Utility network");
         }
     });
+    if n.takes_depth() {
+        let mut d = n.depth.unwrap_or(0.0);
+        crate::props::row(ui, "Depth of the pipe's bottom", |ui| {
+            if crate::props::fill(ui, crate::units::drag(&mut d).range(0.0..=20.0))
+                .on_hover_text(t(
+                    "How deep the bottom of the public pipe lies under the ground where the connection joins it, m: the long profile of the connection computes its heights above sea level (Bpv) from it and from the project's ±0,000. 0 = not entered.",
+                ))
+                .changed()
+            {
+                n.depth = (d > 1e-6).then_some(d);
+                label = Some("Utility network");
+            }
+        });
+    }
     label
 }
 

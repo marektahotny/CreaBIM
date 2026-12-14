@@ -1782,6 +1782,18 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             if *category == creabim_core::ScheduleCategory::CesspitDetail {
                 return Some(crate::cesspitdetail::drawing(view, model));
             }
+            if *category == creabim_core::ScheduleCategory::ShaftDetail {
+                return Some(crate::shaftdetail::drawing(view, model));
+            }
+            if *category == creabim_core::ScheduleCategory::ChamberDetail {
+                return Some(crate::tegradetail::drawing(view, model));
+            }
+            if *category == creabim_core::ScheduleCategory::ConnectionProfile {
+                return Some(crate::profiledetail::drawing(view, model));
+            }
+            if *category == creabim_core::ScheduleCategory::PipeBedding {
+                return Some(crate::beddingdetail::drawing(view, model));
+            }
             if *category == creabim_core::ScheduleCategory::RebarList {
                 return Some(crate::rebardetail::list_drawing(view, model));
             }

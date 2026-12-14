@@ -94,6 +94,7 @@ impl CreaBimApp {
                             kind: k,
                             state,
                             note: String::new(),
+                            depth: None,
                         };
                         ui.horizontal(|ui| {
                             let (r, _) = ui

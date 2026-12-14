@@ -833,6 +833,12 @@ pub struct UtilityLine {
     /// Written after the code: "DN 32", "PE 40".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// How deep the bottom of its pipe lies under the ground, m: the
+    /// public main's depth the designer enters where the connection
+    /// joins it (George 2026-12-14: "zadám hĺbku potrubia v zemi verejnej
+    /// siete a treba dopočítať výšky"), for the connection's long profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<f64>,
 }
 
 impl UtilityLine {
@@ -859,6 +865,15 @@ impl UtilityLine {
         } else {
             format!("{} {}", self.kind.code(), self.note.trim())
         }
+    }
+
+    /// Whether a long profile of a connection reads its depth: a water
+    /// main or a sewer.
+    pub fn takes_depth(&self) -> bool {
+        matches!(
+            self.kind.family(),
+            NetFamily::Water | NetFamily::Foul | NetFamily::Storm | NetFamily::OtherSewer
+        )
     }
 
     pub fn flows(&self) -> bool {

@@ -268,7 +268,14 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::TrussReactions
             | S::RebarDetail
             | S::RebarList => Some("STA"),
-            S::DrainSections | S::WaterAxonometry | S::GasList | S::CesspitDetail => Some("ZTI"),
+            S::DrainSections
+            | S::WaterAxonometry
+            | S::GasList
+            | S::CesspitDetail
+            | S::ShaftDetail
+            | S::PipeBedding
+            | S::ConnectionProfile
+            | S::ChamberDetail => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps | S::HeatingScheme => Some("VYK"),
             S::VentilationHrv => Some("VZT"),
             S::ElectricalList | S::BoardDiagram => Some("ELI"),
@@ -727,10 +734,77 @@ pub fn heating_scheme_sheet(model: &Model) -> Option<(Option<Transaction>, Eleme
 /// None when `id` is no cesspit.
 pub fn cesspit_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction>, ElementId)> {
     use crate::cesspitdetail as cd;
+    detail_sheet(
+        model,
+        id,
+        Detail {
+            label: "Cesspit drawing",
+            suffix: "ZUM",
+            views_of: cd::views_of,
+            new_view: cd::new_view,
+            keep_scale: cd::keep_scale,
+        },
+    )
+}
+
+/// Water meter shaft `id` drawn and dimensioned on a sheet of the
+/// plumbing's part numbered `S01_ZTI_00n_VS` as the office's ZTI.006_VS
+/// (George 2026-12-14), made when it has none; and the sheet it stands
+/// on. None when `id` is no water meter shaft.
+pub fn shaft_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction>, ElementId)> {
+    use crate::shaftdetail as sd;
+    detail_sheet(
+        model,
+        id,
+        Detail {
+            label: "Shaft drawing",
+            suffix: "VS",
+            views_of: sd::views_of,
+            new_view: sd::new_view,
+            keep_scale: sd::keep_scale,
+        },
+    )
+}
+
+/// The sheet of inspection chamber `id`'s drawing (Wavin Tegra 425), as
+/// [`cesspit_sheet`].
+pub fn chamber_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction>, ElementId)> {
+    use crate::tegradetail as td;
+    detail_sheet(
+        model,
+        id,
+        Detail {
+            label: "Inspection chamber drawing",
+            suffix: "RS",
+            views_of: td::views_of,
+            new_view: td::new_view,
+            keep_scale: td::keep_scale,
+        },
+    )
+}
+
+/// How a site object's own drawing is found and made (the cesspit's,
+/// the water meter shaft's).
+struct Detail {
+    label: &'static str,
+    /// The sheet number's ending: ZUM, VS.
+    suffix: &'static str,
+    views_of: fn(&Model, ElementId) -> Vec<ElementId>,
+    new_view: fn(&Model, ElementId) -> Option<Element>,
+    keep_scale: fn(&Model) -> Option<Transaction>,
+}
+
+/// Object `id`'s drawing on a sheet of the plumbing's part of its own,
+/// made when it has none; and that sheet.
+fn detail_sheet(
+    model: &Model,
+    id: ElementId,
+    d: Detail,
+) -> Option<(Option<Transaction>, ElementId)> {
     // its scale as its size wants, first
     let mut m = model.clone();
-    let mut tx = Transaction::new("Cesspit drawing");
-    if let Some(f) = cd::keep_scale(&m) {
+    let mut tx = Transaction::new(d.label);
+    if let Some(f) = (d.keep_scale)(&m) {
         if f.apply(&mut m).is_ok() {
             tx.ops.extend(f.ops);
         }
@@ -744,7 +818,7 @@ pub fn cesspit_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction
         fit_paper(m, v, like, points)
     };
     // drawn already: its sheet, on the paper it fits now
-    for v in cd::views_of(&m, id) {
+    for v in (d.views_of)(&m, id) {
         let on = m.iter().find_map(|e| match &e.kind {
             ElementKind::Viewport(vp) if vp.view == v => Some((e.id, vp.sheet)),
             _ => None,
@@ -756,10 +830,10 @@ pub fn cesspit_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction
             return Some(((!tx.ops.is_empty()).then_some(tx), sheet));
         }
     }
-    let view = match cd::views_of(&m, id).first() {
+    let view = match (d.views_of)(&m, id).first() {
         Some(v) => *v,
         None => {
-            let view = cd::new_view(&m, id)?;
+            let view = (d.new_view)(&m, id)?;
             let vid = view.id;
             let one = Transaction::new("view").insert(view.clone());
             one.apply(&mut m).ok()?;
@@ -785,7 +859,7 @@ pub fn cesspit_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction
             .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.starts_with(&key)))
     };
     let k = (1..1000).find(|k| !taken(*k)).unwrap_or(999);
-    let number = format!("{part}_{k:03}_ZUM");
+    let number = format!("{part}_{k:03}_{}", d.suffix);
     let (size, at) = paper(&m, view, &Sheet::a(number.clone(), "A3"))?;
     let sheet = Element::new(name, ElementKind::Sheet(Sheet::a(number, size)));
     let sid = sheet.id;
@@ -1657,6 +1731,52 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 b.made.views += 1;
                 let d = b.add(view);
                 b.sheet(number(&part, "ZUM", &mut n), name, &[d]);
+            }
+            // and each water meter shaft (George 2026-12-14), as the
+            // office's ZTI.006_VS
+            for id in crate::shaftdetail::shafts(&b.m) {
+                if !crate::shaftdetail::views_of(&b.m, id).is_empty() {
+                    continue;
+                }
+                let Some(view) = crate::shaftdetail::new_view(&b.m, id) else {
+                    continue;
+                };
+                let name = view.name.clone();
+                b.made.views += 1;
+                let d = b.add(view);
+                b.sheet(number(&part, "VS", &mut n), name, &[d]);
+            }
+            // and each Wavin Tegra 425 inspection chamber, as the office's
+            // ZTI-2
+            for id in crate::tegradetail::chambers(&b.m) {
+                if !crate::tegradetail::views_of(&b.m, id).is_empty() {
+                    continue;
+                }
+                let Some(view) = crate::tegradetail::new_view(&b.m, id) else {
+                    continue;
+                };
+                let name = view.name.clone();
+                b.made.views += 1;
+                let d = b.add(view);
+                b.sheet(number(&part, "RS", &mut n), name, &[d]);
+            }
+            // how its pipes are laid in the ground (George 2026-12-14)
+            if crate::beddingdetail::view(&b.m).is_none() {
+                if let Some(view) = crate::beddingdetail::new_view(&b.m) {
+                    let name = view.name.clone();
+                    b.made.views += 1;
+                    let d = b.add(view);
+                    b.sheet(number(&part, "ULO", &mut n), name, &[d]);
+                }
+            }
+            // the long profiles of the water and sewer connections
+            if crate::profiledetail::view(&b.m).is_none() {
+                if let Some(view) = crate::profiledetail::new_view(&b.m) {
+                    let name = view.name.clone();
+                    b.made.views += 1;
+                    let d = b.add(view);
+                    b.sheet(number(&part, "PP", &mut n), name, &[d]);
+                }
             }
         }
         // the electrician's board diagram on a sheet of its own

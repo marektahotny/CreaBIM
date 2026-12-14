@@ -285,6 +285,40 @@ impl CreaBimApp {
         }
     }
 
+    /// The drawing of water meter shaft `id` on its ZTI sheet, made when
+    /// it has none, and opened.
+    pub(super) fn chamber_drawing(&mut self, id: ElementId) {
+        match creabim_geom::docset::chamber_sheet(self.doc.model(), id) {
+            None => self.status = "Pick a placed Wavin Tegra 425 inspection chamber.".into(),
+            Some((tx, sheet)) => {
+                if let Some(tx) = tx {
+                    let r = self.doc.commit(tx);
+                    self.report(
+                        r,
+                        "Inspection chamber drawing: its sheet made under Drawings to print. It redraws itself when the chamber or its pipe changes.",
+                    );
+                }
+                self.active_view = Some(sheet);
+            }
+        }
+    }
+
+    pub(super) fn shaft_drawing(&mut self, id: ElementId) {
+        match creabim_geom::docset::shaft_sheet(self.doc.model(), id) {
+            None => self.status = "Pick a placed water meter shaft.".into(),
+            Some((tx, sheet)) => {
+                if let Some(tx) = tx {
+                    let r = self.doc.commit(tx);
+                    self.report(
+                        r,
+                        "Shaft drawing: its sheet made under Drawings to print. It redraws itself when the shaft changes.",
+                    );
+                }
+                self.active_view = Some(sheet);
+            }
+        }
+    }
+
     /// The drawing of cesspit `id` on its ZTI sheet, made when it has
     /// none, and opened.
     pub(super) fn cesspit_drawing(&mut self, id: ElementId) {
@@ -302,6 +336,42 @@ impl CreaBimApp {
             }
         }
     }
+}
+
+/// A placed water meter shaft's button for its drawing on its own ZTI
+/// sheet (George 2026-12-14): pressed or not. None for other objects.
+pub(super) fn shaft_drawing_button(ui: &mut egui::Ui, model: &Model, e: &Element) -> bool {
+    if !creabim_geom::shaftdetail::shafts(model).contains(&e.id) {
+        return false;
+    }
+    let t = crate::i18n::t;
+    let drawn = !creabim_geom::shaftdetail::views_of(model, e.id).is_empty();
+    let label = if drawn {
+        "Open the shaft drawing"
+    } else {
+        "Shaft drawing for ZTI"
+    };
+    ui.button(t(label))
+        .on_hover_text(t("Section A-A´ and plan of the water meter shaft read off its parts, dimensioned, its meter assembly numbered and listed, with its levels and the conditions of TP BVS 07/2025, on a sheet of its own under Drawings to print. The drawing set makes it too."))
+        .clicked()
+}
+
+/// The button that puts a placed Wavin Tegra 425's drawing on a ZTI
+/// sheet of its own, or opens it.
+pub(super) fn chamber_drawing_button(ui: &mut egui::Ui, model: &Model, e: &Element) -> bool {
+    if !creabim_geom::tegradetail::chambers(model).contains(&e.id) {
+        return false;
+    }
+    let t = crate::i18n::t;
+    let drawn = !creabim_geom::tegradetail::views_of(model, e.id).is_empty();
+    let label = if drawn {
+        "Open the inspection chamber drawing"
+    } else {
+        "Inspection chamber drawing for ZTI"
+    };
+    ui.button(t(label))
+        .on_hover_text(t("Section of the Wavin Tegra 425 with the concrete cover on the concrete cone, the riser cut to length, the base for its KG pipe, the heights H, H1, H2, H3, its levels and Wavin's table of the bases, on a sheet of its own under Drawings to print. The drawing set makes it too."))
+        .clicked()
 }
 
 /// Where a cover class lies (STN EN 124).
