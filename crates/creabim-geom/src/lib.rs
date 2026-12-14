@@ -52,6 +52,7 @@ pub mod framing;
 pub mod gbxml;
 pub mod heatplan;
 pub mod heatscheme;
+pub mod infill;
 pub mod joinerylist;
 pub mod krovplan;
 pub mod labels;
