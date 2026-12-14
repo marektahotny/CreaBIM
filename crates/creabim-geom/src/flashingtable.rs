@@ -563,10 +563,7 @@ fn offset(pts: &[DVec2], by: f64) -> Vec<DVec2> {
         .collect()
 }
 
-/// An outer sill's folds, mm: turned up under the window's frame and
-/// down over the facade, together [`creabim_core::flashing::SILL_EDGES`].
-pub const SILL_UP: f64 = 20.0;
-pub const SILL_DOWN: f64 = creabim_core::flashing::SILL_EDGES - SILL_UP;
+use creabim_core::flashing::{SILL_NOSE as SILL_DOWN, SILL_UP};
 
 /// The drawn sign of a row's item, in an oblique view like the signs of
 /// George's sample (2026-12-14: "nevieš spraviť krajší 3D pohľad?"),
@@ -681,26 +678,31 @@ fn sign(items: &mut Vec<PlanItem>, id: ElementId, row: &Row, c: DVec2, w: f64, h
                 // (George 2026-12-14: "sprav tu aj reálne záhyby")
                 let depth = (row.developed_mm - creabim_core::flashing::SILL_EDGES).max(50.0);
                 let fall = depth * 0.08;
-                let span = depth + SILL_DOWN * 0.15;
+                let span = depth;
                 let k = (w * 0.62 / span).min(h * 0.45 / (SILL_UP + fall + SILL_DOWN));
-                let ext = BACK * (w * 0.2);
+                let ext = BACK * (w * 0.28);
                 let o = c - ext / 2.0
                     + DVec2::new(
                         -span * k / 2.0,
                         (SILL_UP + fall + SILL_DOWN) * k / 2.0 - SILL_UP * k,
                     );
                 let p = |x: f64, y: f64| o + DVec2::new(x, y) * k;
-                let profile = [
-                    p(0.0, SILL_UP),
-                    p(0.0, 0.0),
-                    p(depth, -fall),
-                    p(depth + SILL_DOWN * 0.15, -fall - SILL_DOWN),
-                ];
+                // the nose rounded over at the front edge (the sellers'
+                // "kulaté zakončení nosu")
+                let rn = (SILL_DOWN * 0.2).min(depth * 0.1);
+                let mut profile = vec![p(0.0, SILL_UP), p(0.0, 0.0)];
+                let centre = (depth - rn, -fall * (depth - rn) / depth - rn);
+                for i in 0..=8 {
+                    let a = PI / 2.0 - PI / 2.0 * i as f64 / 8.0;
+                    profile.push(p(centre.0 + rn * a.cos(), centre.1 + rn * a.sin()));
+                }
+                profile.push(p(depth, -fall - SILL_DOWN));
                 polyline(&mut l, &profile);
                 let back: Vec<DVec2> = profile.iter().map(|q| *q + ext).collect();
                 polyline(&mut l, &back);
-                for q in &profile {
-                    l(*q, *q + ext);
+                let n = profile.len();
+                for q in [profile[0], profile[1], profile[2], profile[n - 1]] {
+                    l(q, q + ext);
                 }
                 // the frame's foot over it and the facade under it,
                 // dashed (the sill reaches 40 mm past the facade)

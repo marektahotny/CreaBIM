@@ -1303,12 +1303,29 @@ pub enum RowKind {
     Chimney,
 }
 
+/// A bent aluminium outer sill's back flange turned up under the frame,
+/// mm ("zadní lem 25 mm": e-parapety.cz and vsenaokna.cz, bent
+/// aluminium sills, 2026-12-14).
+pub const SILL_UP: f64 = 25.0;
+/// Its front nose turned down over the facade, rounded at the edge, mm
+/// ("přední nos 40 mm", same sellers; parapetyrs.cz too).
+pub const SILL_NOSE: f64 = 40.0;
 /// An outer sill's sheet past its depth, mm: turned up under the frame
 /// and down over the facade.
-pub const SILL_EDGES: f64 = 60.0;
+pub const SILL_EDGES: f64 = SILL_UP + SILL_NOSE;
 /// What outer sills are made of (George's K-1).
 pub const SILL_SHEET: &str = "z hliníkového plechu";
-pub const SILL_THICKNESS: f64 = 1.0;
+/// The sheet's thickness of an outer sill `depth_mm` deep, mm: 0,8 up to
+/// 300 mm out, 1 mm deeper ("0,8 mm je dodávaný pouze do vyložení 300 mm,
+/// pro větší vyložení 1 mm": vsenaokna.cz; George 2026-12-14 chose the
+/// sellers' thickness).
+pub fn sill_thickness(depth_mm: f64) -> f64 {
+    if depth_mm <= 300.0 + 1e-6 {
+        0.8
+    } else {
+        1.0
+    }
+}
 
 /// The rows of the table, numbered K-1, K-2… in their order (downpipes,
 /// then gutters, as George's table has them) unless marked by hand.
@@ -1441,7 +1458,7 @@ pub fn rows(model: &Model) -> Vec<Row> {
         let clips = n * ((s.length / 0.5).ceil() as usize + 1);
         let description = format!(
             "Vonkajší parapet {SILL_SHEET} hr. {} mm, hĺbka {} mm",
-            num(SILL_THICKNESS),
+            num(sill_thickness(s.depth * 1000.0)),
             num(s.depth * 1000.0)
         );
         match rows
@@ -1768,6 +1785,15 @@ mod tests {
         assert_eq!(rows[0].developed_mm, 333.0);
         let fig = roof_figures(&m);
         assert!((fig.ridge - 11.0).abs() < 1e-6, "{fig:?}");
+    }
+
+    #[test]
+    fn an_outer_sill_is_bent_as_the_sellers_make_it() {
+        // 25 up under the frame, 40 down over the facade (2026-12-14)
+        assert_eq!(SILL_EDGES, 65.0);
+        assert_eq!(sill_thickness(200.0), 0.8);
+        assert_eq!(sill_thickness(300.0), 0.8);
+        assert_eq!(sill_thickness(320.0), 1.0);
     }
 
     #[test]
