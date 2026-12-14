@@ -2096,6 +2096,28 @@ pub fn plan_view_with(
                         if cut_v > c.v0 && cut_v < c.v1 {
                             // cut: the wall thinner there
                             niches.push((c.u0, c.u1, s0, s1));
+                            // and the wall's face across its mouth: seen
+                            // below the cut over a sill (a thin line, as
+                            // a window's), or, down to the floor, the wall
+                            // carrying on over it above the cut (a dash
+                            // and two dots, as over a door; George
+                            // 2026-12-14)
+                            let face = if s1 >= t - 1e-9 { s1 } else { s0 };
+                            let pen = if c.v0 > 1e-9 {
+                                Some(Pen::Projection)
+                            } else if c.v1 < top_v - 1e-6 {
+                                Some(Pen::Overhead)
+                            } else {
+                                None
+                            };
+                            if let Some(pen) = pen {
+                                items.push(PlanItem::Line {
+                                    id: oid,
+                                    pen,
+                                    a: at(c.u0, face),
+                                    b: at(c.u1, face),
+                                });
+                            }
                         } else {
                             // above the cut a dash and two dots, below it
                             // dashed: its back and its sides
