@@ -255,6 +255,159 @@ pub fn equipment_list(model: &Model) -> Vec<Group> {
     out
 }
 
+/// The air of a ventilated room as the VZT plan writes it under its tag
+/// (George's office legend: "P: 200 m3/h", "O: 200 m3/h", "I = 2,0 x/h").
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoomAir {
+    /// Air supplied and extracted, m³/h.
+    pub supply: f64,
+    pub extract: f64,
+    /// Air changes an hour: the larger flow over the room's volume.
+    pub changes: Option<f64>,
+}
+
+impl RoomAir {
+    /// Its lines as the plan writes them: only the flows it has.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![];
+        if self.supply > 0.05 {
+            out.push(format!("P: {} m3/h", num(self.supply, 1)));
+        }
+        if self.extract > 0.05 {
+            out.push(format!("O: {} m3/h", num(self.extract, 1)));
+        }
+        if let Some(i) = self.changes {
+            out.push(format!("I = {} x/h", num((i * 10.0).round() / 10.0, 1)));
+        }
+        out
+    }
+}
+
+/// What a reversing room unit supplies, and as much it extracts, with
+/// heat recovery, m³/h: its `qRekuperacia` as the maker states it. The
+/// Blauberg VENTO Expert A50-1 W V.3 datasheet 8769 gives 50 m³/h in the
+/// ventilation mode and 25 m³/h in the energy recovery mode at the same
+/// fan speed III (8,5 W): the 50 m³/h it moves one way half the cycle,
+/// so 25 m³/h in and 25 m³/h out on average; a pair in counter-cycle
+/// 50 + 50, the 40–50 m³/h range of the pair in DIBt Z-51.3-399.
+pub fn room_unit_air(u: &creabim_services::recuperation::RoomUnit) -> f64 {
+    u.q_hr
+}
+
+/// The ventilated rooms and their air: the terminals in each room (a
+/// valve's own flow, else what the room needs from an extract fan's
+/// valve), the room units in its outer wall.
+pub fn room_air(model: &Model) -> std::collections::HashMap<ElementId, RoomAir> {
+    use std::collections::HashMap;
+    let rooms: Vec<(ElementId, ElementId, Vec<DVec2>)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) => {
+                creabim_core::room::outline(model, e.id).map(|o| (e.id, r.level, o))
+            }
+            _ => None,
+        })
+        .collect();
+    let room_at = |level: ElementId, p: DVec2| {
+        rooms
+            .iter()
+            .find(|(_, l, o)| *l == level && creabim_core::polygon::contains(o, p))
+            .map(|r| r.0)
+    };
+    let mut out: HashMap<ElementId, RoomAir> = HashMap::new();
+    // what an extract fan's valves take, by valve, where the valve has
+    // no flow of its own
+    let terminals: Vec<(ElementId, &creabim_core::mep::Valve)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Valve(v) if v.is_air_terminal() => Some((e.id, v)),
+            _ => None,
+        })
+        .collect();
+    let needs: HashMap<ElementId, f64> = if terminals.iter().any(|t| t.1.flow_m3h.is_none())
+        && model
+            .iter()
+            .any(|e| matches!(&e.kind, ElementKind::Valve(v) if v.kind == "ventilator"))
+    {
+        let ho = creabim_services::floorheat::heat_opts(model);
+        creabim_services::extractfans::check(model, &ho, &Default::default())
+            .into_iter()
+            .flat_map(|r| r.inlets.into_iter().map(|i| (i.id, i.need)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    for (id, v) in &terminals {
+        let Some(pipe) = v.host(model) else { continue };
+        let Some(q) = v.flow_m3h.or_else(|| needs.get(id).copied()) else {
+            continue;
+        };
+        let Some(room) = room_at(pipe.level, v.at(pipe).truncate()) else {
+            continue;
+        };
+        let a = out.entry(room).or_default();
+        if v.kind == "vyustP" {
+            a.supply += q;
+        } else {
+            a.extract += q;
+        }
+    }
+    // the room units: a step in from the wall they stand at
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        let Some(code) = creabim_core::objects::type_of(model, e)
+            .and_then(|t| t.catalogue.as_deref())
+            .and_then(|k| k.strip_prefix(creabim_services::recuperation::ROOM_UNIT_KEY))
+        else {
+            continue;
+        };
+        let Some(u) = creabim_services::recuperation::catalogue()
+            .room_units
+            .iter()
+            .find(|u| u.code == code)
+        else {
+            continue;
+        };
+        let a = o.rotation.to_radians();
+        let front = DVec2::new(a.sin(), -a.cos());
+        let room = [0.15, 0.4, 0.0, -0.15]
+            .into_iter()
+            .find_map(|d| room_at(o.level, o.position + front * d));
+        let Some(room) = room else { continue };
+        let q = room_unit_air(u);
+        let r = out.entry(room).or_default();
+        r.supply += q;
+        r.extract += q;
+    }
+    for (room, a) in out.iter_mut() {
+        if let Some(ElementKind::Room(r)) = model.get(*room).map(|e| &e.kind) {
+            let v = creabim_core::room::area(model, *room) * creabim_core::room::height(model, r);
+            if v > 1e-6 {
+                a.changes = Some(a.supply.max(a.extract) / v);
+            }
+        }
+    }
+    out
+}
+
+/// Whether some VZT plan writes the rooms' air under their tags.
+pub fn room_air_drawn(model: &Model) -> bool {
+    use creabim_core::viewmodes::DisplayMode;
+    let plans = model.iter().any(|e| {
+        matches!(&e.kind, ElementKind::View(v)
+            if matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+                && v.trade == Some(Trade::Ventilation)
+                && DisplayMode::of(v) == DisplayMode::Services
+                && !v.room_air_off)
+    });
+    plans
+        && room_air(model).keys().any(|r| {
+            !matches!(model.get(*r).map(|e| &e.kind), Some(ElementKind::Room(x)) if x.air_tag_off)
+        })
+}
+
 /// A row of the symbols: what it is and how to draw it.
 enum Symbol {
     /// A valve kind on a duct, in its system's colour.
@@ -434,6 +587,39 @@ fn abbreviations(model: &Model) -> Vec<String> {
             num(q, 0),
             tr("volume flow of the air extracted")
         ));
+    }
+    // the rooms' air under their tags, as the office's legend explains it
+    if room_air_drawn(model) {
+        let air = room_air(model);
+        let mut rooms: Vec<_> = air
+            .iter()
+            .filter(|(r, _)| {
+                !matches!(model.get(**r).map(|e| &e.kind), Some(ElementKind::Room(x)) if x.air_tag_off)
+            })
+            .collect();
+        rooms.sort_by_key(|(id, _)| **id);
+        let q = |f: fn(&RoomAir) -> f64| rooms.iter().map(|(_, a)| f(a)).find(|q| *q > 0.05);
+        if let Some(p) = q(|a| a.supply) {
+            out.push(format!(
+                "P: {} m3/h - {}",
+                num(p, 1),
+                tr("volume flow of the air supplied into the room")
+            ));
+        }
+        if let Some(o) = q(|a| a.extract) {
+            out.push(format!(
+                "O: {} m3/h - {}",
+                num(o, 1),
+                tr("volume flow of the air extracted from the room")
+            ));
+        }
+        if let Some(i) = rooms.iter().find_map(|(_, a)| a.changes) {
+            out.push(format!(
+                "I = {} x/h - {}",
+                num((i * 10.0).round() / 10.0, 1),
+                tr("air changes in the room an hour")
+            ));
+        }
     }
     if let Some(t) = hole {
         out.push(format!(
@@ -834,5 +1020,117 @@ mod tests {
         assert_eq!(num(8.5, 1), "8,5");
         assert_eq!(num(27.0, 1), "27");
         assert_eq!(num(3283.0, 0), "3283");
+    }
+
+    /// P, O and I under a room's tag only in a VZT plan, and only where
+    /// the plan and the room have them on (George 2026-12-14: "musí sa
+    /// to dať zapnúť vypnúť, niekedy odvetrávam iba niektoré miestnosti").
+    #[test]
+    fn the_rooms_air_shows_only_in_vzt_plans_and_can_be_switched_off() {
+        use creabim_core::mep::Pipe;
+        use creabim_core::{Document, Element, Transaction, View};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let room = Element::new(
+            "Izba",
+            ElementKind::Room(creabim_core::Room::new(level, DVec2::new(2.5, 3.0))),
+        );
+        let room_id = room.id;
+        doc.commit(Transaction::new("room").insert(room)).unwrap();
+        let room = room_id;
+        let o = creabim_core::room::outline(doc.model(), room).unwrap();
+        let mid = o.iter().copied().sum::<DVec2>() / o.len() as f64;
+        let duct = Element::new(
+            "Duct",
+            ElementKind::Pipe(Pipe {
+                level,
+                system: "VZP".into(),
+                start: (mid - DVec2::X * 0.3).extend(2.5),
+                end: (mid + DVec2::X * 0.3).extend(2.5),
+                pipe_type: "VZK".into(),
+                nominal_mm: 125.0,
+                outer_mm: 125.0,
+                inner_mm: 125.0,
+                height_mm: None,
+                insulation_mm: 0.0,
+                insulation_set: true,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
+            }),
+        );
+        let mut inlet = creabim_core::mep::Valve::new(duct.id, 0.5, "vyustP");
+        inlet.flow_m3h = Some(60.0);
+        let inlet = Element::new("Inlet", ElementKind::Valve(inlet));
+        let mut plan = Element::new("VZT", ElementKind::View(View::plan(level)));
+        if let ElementKind::View(v) = &mut plan.kind {
+            creabim_core::viewmodes::Purpose::Trade(Trade::Ventilation).apply(v);
+            v.trade = Some(Trade::Ventilation);
+        }
+        let mut arch = Element::new("ASR", ElementKind::View(View::plan(level)));
+        let plan_id = plan.id;
+        let arch_id = arch.id;
+        if let ElementKind::View(v) = &mut arch.kind {
+            v.trade = None;
+        }
+        let tags = [plan_id, arch_id].map(|v| {
+            Element::new(
+                "Room tag",
+                ElementKind::Tag(creabim_core::Tag::new(v, room, DVec2::ZERO)),
+            )
+        });
+        let [t1, t2] = tags;
+        doc.commit(
+            Transaction::new("t")
+                .insert(duct)
+                .insert(inlet)
+                .insert(plan)
+                .insert(arch)
+                .insert(t1)
+                .insert(t2),
+        )
+        .unwrap();
+        let air = room_air(doc.model());
+        let a = &air[&room];
+        assert_eq!(a.supply, 60.0);
+        assert_eq!(a.lines()[0], "P: 60 m3/h");
+        assert!(a.lines()[1].starts_with("I = "));
+        assert!(room_air_drawn(doc.model()));
+        let tag_has_air = |m: &Model, view: ElementId| {
+            let ElementKind::View(v) = &m.get(view).unwrap().kind else {
+                unreachable!()
+            };
+            crate::annotate::annotations(m, view, v).iter().any(
+                |i| matches!(i, crate::PlanItem::Annotation { item, .. } if item.text.contains("P: 60 m3/h")),
+            )
+        };
+        assert!(tag_has_air(doc.model(), plan_id));
+        assert!(!tag_has_air(doc.model(), arch_id));
+        // the room switched off
+        let mut m = doc.model().clone();
+        let old = m.get(room).unwrap().clone();
+        let mut now = old.clone();
+        if let ElementKind::Room(r) = &mut now.kind {
+            r.air_tag_off = true;
+        }
+        Transaction::new("t")
+            .replace(old, now)
+            .apply(&mut m)
+            .unwrap();
+        assert!(!tag_has_air(&m, plan_id));
+        assert!(!room_air_drawn(&m));
+        // the plan switched off
+        let mut m = doc.model().clone();
+        let old = m.get(plan_id).unwrap().clone();
+        let mut now = old.clone();
+        if let ElementKind::View(v) = &mut now.kind {
+            v.room_air_off = true;
+        }
+        Transaction::new("t")
+            .replace(old, now)
+            .apply(&mut m)
+            .unwrap();
+        assert!(!tag_has_air(&m, plan_id));
+        assert!(!room_air_drawn(&m));
     }
 }

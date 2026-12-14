@@ -11488,6 +11488,22 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(s) = sheetview::scale_picker(ui, id, v.scale) {
                         rescale = Some((id, s));
                     }
+                    // a VZT plan writes the rooms' air under their tags
+                    // (George 2026-12-14: switchable)
+                    if matches!(v.kind, ViewKind::Plan { .. })
+                        && v.trade == Some(creabim_core::viewmodes::Trade::Ventilation)
+                    {
+                        let mut on = !v.room_air_off;
+                        if crate::props::switch(ui, &mut on, "Air of the rooms (P, O, I)")
+                            .on_hover_text(crate::i18n::t(
+                                "Under each ventilated room's tag: the air supplied (P) and extracted (O), m3/h, and the air changes an hour (I). A room is left out in its own Properties",
+                            ))
+                            .changed()
+                        {
+                            v.room_air_off = !on;
+                            label = "Air of the rooms (P, O, I)";
+                        }
+                    }
                     match &mut v.kind {
                         ViewKind::Plan { cut_height, level } => {
                             if num(ui, "Cut height", cut_height, 0.1, 50.0) {

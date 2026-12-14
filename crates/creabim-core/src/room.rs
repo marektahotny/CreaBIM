@@ -102,6 +102,11 @@ pub struct Room {
     /// by the house's central unit (the recuperation design).
     #[serde(default, skip_serializing_if = "is_false")]
     pub decentral_hrv: bool,
+    /// Its air (P supply, O extract, I air changes) left off the VZT
+    /// plans, though ventilated (George 2026-12-14: sometimes only some
+    /// rooms are aired).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub air_tag_off: bool,
     /// Counted in the living area or not, where the designer says; none
     /// goes by its type and area ([`counts_as_living`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]

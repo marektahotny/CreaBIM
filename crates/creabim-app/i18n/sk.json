@@ -11926,5 +11926,12 @@
  "Automatic: in the legend when there is no central unit": "Automaticky: v legende, ak nie je centrálna jednotka",
  "In the legend": "V legende",
  "Not in the legend": "Nie v legende",
- "Legend VZT": "Legenda VZT"
+ "Legend VZT": "Legenda VZT",
+ "Air in the VZT plans (P, O, I)": "Vzduch vo výkresoch VZT (P, O, I)",
+ "Under the room's tag in the VZT plans: the air supplied (P) and extracted (O), m3/h, and the air changes an hour (I), where the room has terminals or room units": "Pod popisom miestnosti vo výkresoch VZT: privádzaný (P) a odvádzaný (O) vzduch v m3/h a intenzita výmeny vzduchu za hodinu (I), ak má miestnosť vyústky alebo rekuperačné jednotky",
+ "Air of the rooms (P, O, I)": "Vzduch miestností (P, O, I)",
+ "Under each ventilated room's tag: the air supplied (P) and extracted (O), m3/h, and the air changes an hour (I). A room is left out in its own Properties": "Pod popisom každej vetranej miestnosti: privádzaný (P) a odvádzaný (O) vzduch v m3/h a intenzita výmeny vzduchu za hodinu (I). Jednotlivú miestnosť vypneš v jej Vlastnostiach",
+ "volume flow of the air supplied into the room": "objemový prietok privádzaného vzduchu",
+ "volume flow of the air extracted from the room": "objemový prietok odvádzaného vzduchu",
+ "air changes in the room an hour": "intenzita výmeny vzduchu v priestore za hodinu"
 }

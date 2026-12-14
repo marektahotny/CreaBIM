@@ -2852,6 +2852,10 @@ pub struct View {
     /// legend).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment_list: Option<bool>,
+    /// A VZT plan leaves the rooms' air (P, O, I under their tags) off
+    /// (George 2026-12-14: switchable).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room_air_off: bool,
     /// How far a plan is turned on screen and on paper, degrees
     /// anticlockwise (Revit's "true north" orientation of a site plan):
     /// the model stays as it is, so the floor plans keep square to the
@@ -3537,6 +3541,7 @@ impl View {
             notes_off: vec![],
             row_texts: BTreeMap::new(),
             equipment_list: None,
+            room_air_off: false,
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3596,6 +3601,7 @@ impl View {
             notes_off: vec![],
             row_texts: BTreeMap::new(),
             equipment_list: None,
+            room_air_off: false,
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3652,6 +3658,7 @@ impl View {
             notes_off: vec![],
             row_texts: BTreeMap::new(),
             equipment_list: None,
+            room_air_off: false,
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3709,6 +3716,7 @@ impl View {
             notes_off: vec![],
             row_texts: BTreeMap::new(),
             equipment_list: None,
+            room_air_off: false,
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
@@ -3771,6 +3779,7 @@ impl View {
             notes_off: vec![],
             row_texts: BTreeMap::new(),
             equipment_list: None,
+            room_air_off: false,
             turn: 0.0,
             spatial: false,
             label_moves: vec![],
