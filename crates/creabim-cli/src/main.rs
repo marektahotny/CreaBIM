@@ -1278,6 +1278,10 @@ fn load(path: &str) -> Result<Model, String> {
     if let Some(tx) = creabim_geom::flashingtable::roof_sheet_table(&m) {
         let _ = tx.apply(&mut m);
     }
+    // and a VZT sheet with its legend (George 2026-12-14)
+    if let Some(tx) = creabim_geom::docset::vzt_sheet_legends(&m) {
+        let _ = tx.apply(&mut m);
+    }
     Ok(m)
 }
 

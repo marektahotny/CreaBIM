@@ -2988,6 +2988,15 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
         return vec![];
     };
     let mut out = Vec::new();
+    // a VZT plan writes each ventilated room's air under its tag (George
+    // 2026-12-14), unless switched off for the plan or the room
+    let vzt_plan = matches!(view.kind, ViewKind::Plan { .. })
+        && view.trade == Some(creabim_core::viewmodes::Trade::Ventilation)
+        && creabim_core::viewmodes::DisplayMode::of(view)
+            == creabim_core::viewmodes::DisplayMode::Services
+        && !view.room_air_off;
+    let mut room_air: Option<std::collections::HashMap<ElementId, crate::vztlegend::RoomAir>> =
+        None;
     for e in model.iter() {
         match &e.kind {
             ElementKind::Detail(d) if d.view == view_id => {
@@ -3077,7 +3086,12 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                     };
                     // a trade's drawing tags its rooms as the
                     // architecture does (George 2026-11-23)
-                    out.extend(room_tag_items(
+                    let look = {
+                        let mut look = look_of(model, t.style, t.color);
+                        look.back |= t.back;
+                        look
+                    };
+                    let tag = room_tag_items(
                         model,
                         e.id,
                         t.host,
@@ -3085,14 +3099,51 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                         centre + t.offset,
                         centre,
                         outline.as_deref(),
-                        {
-                            let mut look = look_of(model, t.style, t.color);
-                            look.back |= t.back;
-                            look
-                        },
+                        look,
                         view.scale / 1000.0,
                         creabim_core::styles::active_pack(model).room_tags,
-                    ));
+                    );
+                    let off = matches!(model.get(t.host).map(|h| &h.kind),
+                        Some(ElementKind::Room(r)) if r.air_tag_off);
+                    if vzt_plan && !off {
+                        let air = room_air.get_or_insert_with(|| crate::vztlegend::room_air(model));
+                        if let Some(a) = air.get(&t.host) {
+                            let lines = a.lines();
+                            if !lines.is_empty() {
+                                let mm = view.scale / 1000.0;
+                                // under the tag's lowest line, a line apart
+                                let low = tag
+                                    .iter()
+                                    .filter_map(|it| match it {
+                                        PlanItem::Annotation { item, .. } => {
+                                            let n = item.text.split('\n').count() as f64;
+                                            match item.shape {
+                                                Shape::Note { at, .. } => Some(
+                                                    at.y - (n - 1.0) * item.look.size * 1.5 * mm
+                                                        - item.look.size * 0.5 * mm,
+                                                ),
+                                                _ => None,
+                                            }
+                                        }
+                                        _ => None,
+                                    })
+                                    .fold(f64::INFINITY, f64::min);
+                                let at = centre + t.offset;
+                                let mut small = look;
+                                small.size *= 0.8;
+                                small.bold = false;
+                                let step = small.size * 1.5 * mm;
+                                let top = if low.is_finite() { low } else { at.y } - step * 0.6;
+                                let n = lines.len() as f64;
+                                let mid =
+                                    DVec2::new(at.x, top - step * (n - 1.0) / 2.0 - step * 0.4);
+                                out.extend(tag);
+                                out.push(room_tag_item(e.id, lines.join("\n"), mid, small, mm));
+                                continue;
+                            }
+                        }
+                    }
+                    out.extend(tag);
                     continue;
                 }
                 // no underside by a sloped member, though it was tagged

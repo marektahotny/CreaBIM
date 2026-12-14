@@ -1715,6 +1715,7 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         tiling_parts: vec![],
         ufh: None,
         decentral_hrv: false,
+        air_tag_off: false,
         living: None,
         heated_to: None,
         unheated: false,

@@ -83,6 +83,15 @@ pub fn equipment(model: &Model, trade: Option<Trade>) -> Vec<(String, String)> {
         if !shown {
             continue;
         }
+        // a trade's legend lists its own units only: the room heat
+        // recovery units the VZT's, no heat pump or manifold there
+        // (George 2026-12-06: room units only in VZT and ASR)
+        let room_hrv = creabim_core::viewmodes::is_room_hrv(t);
+        match trade {
+            Some(Trade::Ventilation) if !Trade::Ventilation.owns(model, e) => continue,
+            Some(Trade::Heating | Trade::Plumbing) if room_hrv => continue,
+            _ => {}
+        }
         let family = creabim_core::fixture::family_of(model, e);
         if family.is_some_and(|f| !creabim_core::fixture::is_manifold(f)) {
             continue;
@@ -463,6 +472,10 @@ pub fn notes(model: &Model, view: ElementId) -> Vec<String> {
         return site_notes(model);
     }
     let trade = trade_of(model, view);
+    // the VZT drawing's: the office's closing words (George 2026-12-14)
+    if trade == Some(Trade::Ventilation) {
+        return crate::vztlegend::notes();
+    }
     if trade.is_some_and(|t| t != Trade::Plumbing && t != Trade::Heating) {
         return vec![];
     }
@@ -689,6 +702,14 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     if site {
         systems.clear();
     }
+    // a VZT legend opens with the symbols drawn, as the office's
+    // "LEGENDA VZDUCHOTECHNIKY" (George 2026-12-14)
+    let vzt = !site && trade == Some(Trade::Ventilation);
+    let y_symbols = y;
+    if vzt {
+        y = crate::vztlegend::draw_symbols(&mut items, view, model, y, ind, tw);
+    }
+    let vzt_symbols = y != y_symbols;
     if !systems.is_empty() {
         text(
             &mut items,
@@ -747,6 +768,18 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
         y -= 3.0;
     }
+    // what the VZT plan's labels mean ("OS 2800 NP", "+90 m3/h")
+    let y_words = y;
+    if vzt {
+        y = crate::vztlegend::draw_abbreviations(&mut items, view, model, y, ind + tw);
+    }
+    let vzt_words = y != y_words;
+    // a simple ventilation's machines and equipment in the legend itself
+    let vzt_list = if vzt && crate::vztlegend::list_in_legend(model, view) {
+        crate::vztlegend::equipment_list(model)
+    } else {
+        vec![]
+    };
     // the site plan's own lines: the building, its roof, the map's
     // layers, the paving and planting, the spot heights and coordinates
     if site {
@@ -1180,7 +1213,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
     }
     // the site plan's legend names no trade's equipment
-    let equipment = if site {
+    let equipment = if site || !vzt_list.is_empty() {
         vec![]
     } else {
         equipment(model, trade)
@@ -1259,7 +1292,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
     }
     // the devices on the ducts, by their position numbers in the plan
-    let air = if of(Trade::Ventilation) {
+    let air = if of(Trade::Ventilation) && vzt_list.is_empty() {
         crate::mep::air_positions(model)
     } else {
         vec![]
@@ -1307,6 +1340,11 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             }
             y -= 1.5;
         }
+    }
+    // the list beside the rest, a column of its own, so the legend fits
+    // a sheet's height (George's A3 plan sheets)
+    if !vzt_list.is_empty() {
+        crate::vztlegend::draw_list(&mut items, view, &vzt_list, -2.0, ind + tw + 10.0, ind + tw);
     }
     let devices = if of(Trade::Electrical) {
         devices(model)
@@ -1405,6 +1443,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         && devices.is_empty()
         && air.is_empty()
         && marked.is_empty()
+        && vzt_list.is_empty()
+        && !vzt_symbols
+        && !vzt_words
     {
         text(
             &mut items,
@@ -2391,7 +2432,39 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(texts.iter().any(|t| t == "VENTILATION DEVICES"));
+        // a simple ventilation (no central unit): the symbols by product,
+        // what the labels mean, the list of machines in the legend and
+        // the office's closing notes (George 2026-12-14)
+        assert!(texts.iter().any(|t| t == "SYMBOLS"));
+        assert!(texts
+            .iter()
+            .any(|t| t.starts_with("Soler & Palau TD-160/100 N SILENT")));
+        assert!(texts.iter().any(|t| t.starts_with("OS 2500 NP - ")));
+        assert!(texts.iter().any(|t| t == "LIST OF MACHINES AND EQUIPMENT"));
+        assert!(texts.iter().any(|t| t == "1.1"));
+        assert!(!texts.iter().any(|t| t == "VENTILATION DEVICES"));
+        assert!(texts.iter().any(|t| t.contains("INSEPARABLE PART")));
         assert!(texts.iter().any(|t| t.contains("insulation")));
+        // the list kept apart: the positions only, as before
+        let mut m = doc.model().clone();
+        let old = m.get(id).unwrap().clone();
+        let mut now = old.clone();
+        if let ElementKind::View(v) = &mut now.kind {
+            v.equipment_list = Some(false);
+        }
+        Transaction::new("t")
+            .replace(old, now)
+            .apply(&mut m)
+            .unwrap();
+        let texts: Vec<String> = drawing(id, "Legend", &m)
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                PlanItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == "VENTILATION DEVICES"));
+        assert!(!texts.iter().any(|t| t == "LIST OF MACHINES AND EQUIPMENT"));
     }
 }
