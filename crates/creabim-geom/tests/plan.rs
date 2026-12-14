@@ -358,3 +358,81 @@ fn crossing_walls_fill_the_cross_once() {
         filled(doc.model())
     );
 }
+
+fn niche(host: ElementId, sill: f64, height: f64) -> Opening {
+    Opening {
+        niche_depth: Some(0.15),
+        host,
+        kind: OpeningKind::Niche,
+        offset: 1.0,
+        sill,
+        width: 1.0,
+        height,
+        material: None,
+        frame: Default::default(),
+        flip_hand: false,
+        flip_facing: false,
+        no_outer_sill: false,
+        no_inner_sill: false,
+        threshold: false,
+        threshold_material: None,
+        penetration: None,
+        setback: None,
+        reveal: None,
+        division: None,
+        door: None,
+        texts: None,
+        performance: None,
+    }
+}
+
+/// George 2026-12-14: a niche could not be picked in the plan, the wall
+/// round it drew all its lines. Its recess is now a pick area of its own,
+/// cut or seen below or above the plane.
+#[test]
+fn a_niche_has_its_recess_to_be_picked_by() {
+    let mut doc = Document::new();
+    let l = Element::new(
+        "L0",
+        ElementKind::Level(Level {
+            elevation: 0.0,
+            height: 3.0,
+        }),
+    );
+    let w = Element::new(
+        "W",
+        ElementKind::Wall(Wall::new(l.id, DVec2::ZERO, DVec2::new(5.0, 0.0), 0.5, 3.0)),
+    );
+    let cut = Element::new("N1", ElementKind::Opening(niche(w.id, 0.0, 2.0)));
+    let low = Element::new(
+        "N2",
+        ElementKind::Opening({
+            let mut n = niche(w.id, 0.0, 0.8);
+            n.offset = 3.0;
+            n
+        }),
+    );
+    let (lid, cid, lowid) = (l.id, cut.id, low.id);
+    doc.commit(
+        Transaction::new("t")
+            .insert(l)
+            .insert(w)
+            .insert(cut)
+            .insert(low),
+    )
+    .unwrap();
+    let plan = plan_view(doc.model(), lid, 1.2);
+    // the recess on the wall's interior (left) face, 150 mm deep
+    for (id, x) in [(cid, 1.5), (lowid, 3.5)] {
+        let p = DVec2::new(x, 0.25 - 0.075);
+        assert!(
+            plan.items.iter().any(|i| matches!(i,
+            PlanItem::Room { id: r, points, rgb: None } if *r == id && {
+                let lo = points.iter().fold(DVec2::MAX, |m, q| m.min(*q));
+                let hi = points.iter().fold(DVec2::MIN, |m, q| m.max(*q));
+                p.cmpge(lo).all() && p.cmple(hi).all()
+            })),
+            "no pick area for niche at {x}"
+        );
+    }
+}
