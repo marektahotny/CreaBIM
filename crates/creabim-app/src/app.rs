@@ -11411,6 +11411,37 @@ crate::props::row(ui, "File names", |ui| {
                         // the switched-off notes of lines no longer there
                         v.notes_off.retain(|o| lines.iter().any(|l| l == o.trim()));
                     }
+                    // a VZT legend holds the list of machines and
+                    // equipment of a simple ventilation (George 2026-12-14)
+                    if matches!(
+                        v.kind,
+                        ViewKind::Schedule {
+                            category: ScheduleCategory::ServicesLegend,
+                            ..
+                        }
+                    ) && v.trade == Some(creabim_core::viewmodes::Trade::Ventilation)
+                        && !v.site_legend
+                    {
+                        let t = crate::i18n::t;
+                        let shown = |o: Option<bool>| match o {
+                            None => t("Automatic: in the legend when there is no central unit"),
+                            Some(true) => t("In the legend"),
+                            Some(false) => t("Not in the legend"),
+                        };
+                        let before = v.equipment_list;
+                        ui.label(t("List of machines and equipment"));
+                        egui::ComboBox::from_id_salt("vzt-equipment-list")
+                            .selected_text(shown(v.equipment_list))
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for o in [None, Some(true), Some(false)] {
+                                    ui.selectable_value(&mut v.equipment_list, o, shown(o));
+                                }
+                            });
+                        if v.equipment_list != before {
+                            label = "List of machines and equipment";
+                        }
+                    }
                     // the site legend's networks in the designer's own
                     // words, e.g. a connection that is a building object
                     // of its own (George 2026-12-10)
@@ -11456,6 +11487,22 @@ crate::props::row(ui, "File names", |ui| {
                     // on its sheets too, each viewport round its centre
                     if let Some(s) = sheetview::scale_picker(ui, id, v.scale) {
                         rescale = Some((id, s));
+                    }
+                    // a VZT plan writes the rooms' air under their tags
+                    // (George 2026-12-14: switchable)
+                    if matches!(v.kind, ViewKind::Plan { .. })
+                        && v.trade == Some(creabim_core::viewmodes::Trade::Ventilation)
+                    {
+                        let mut on = !v.room_air_off;
+                        if crate::props::switch(ui, &mut on, "Air of the rooms (P, O, I)")
+                            .on_hover_text(crate::i18n::t(
+                                "Under each ventilated room's tag: the air supplied (P) and extracted (O), m3/h, and the air changes an hour (I). A room is left out in its own Properties",
+                            ))
+                            .changed()
+                        {
+                            v.room_air_off = !on;
+                            label = "Air of the rooms (P, O, I)";
+                        }
                     }
                     match &mut v.kind {
                         ViewKind::Plan { cut_height, level } => {
@@ -16390,6 +16437,11 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     // a sheet of sections with the legend of what its sections cut, and
     // the table of build-ups to place (George 2026-12-12)
     if let Some(t) = creabim_geom::docset::section_sheet_legends(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // a VZT sheet with the legend of what it draws (George 2026-12-14)
+    if let Some(t) = creabim_geom::docset::vzt_sheet_legends(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }

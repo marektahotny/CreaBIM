@@ -109,6 +109,7 @@ pub mod tradepen;
 pub mod triangulate;
 pub mod ufhpipes;
 pub mod valves;
+pub mod vztlegend;
 pub mod wall;
 pub mod wateraxo;
 pub mod xlsx;

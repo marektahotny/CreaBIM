@@ -1085,6 +1085,19 @@ pub fn room_fields(
             None => crate::i18n::t("Persons: the item gives no value to count by here").to_string(),
         });
     }
+    // its air (P, O, I) under its tag in the VZT plans, where it is
+    // ventilated; off for a room the designer does not air (George
+    // 2026-12-14)
+    let mut air = !r.air_tag_off;
+    if crate::props::switch(ui, &mut air, "Air in the VZT plans (P, O, I)")
+        .on_hover_text(crate::i18n::t(
+            "Under the room's tag in the VZT plans: the air supplied (P) and extracted (O), m3/h, and the air changes an hour (I), where the room has terminals or room units",
+        ))
+        .changed()
+    {
+        r.air_tag_off = !air;
+        label = "Room data";
+    }
     // tiling of the walls: what it is and how high it reaches
     let mut tiled = r.tiling.is_some();
     if crate::props::switch(ui, &mut tiled, "Wall tiling")
