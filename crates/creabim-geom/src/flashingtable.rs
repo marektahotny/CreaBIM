@@ -275,16 +275,23 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= LINE + 1.5;
     }
     for c in coverings(model) {
-        dot(&mut items, y);
-        text(
-            &mut items,
-            id,
-            DVec2::new(4.0, y),
-            &format!("Strešná krytina {c}"),
-            TEXT + 0.5,
-            Anchor::Start,
-        );
-        y -= LINE + 1.5;
+        for (i, l) in wrap(&format!("Strešná krytina {c}"), width - 4.0, TEXT + 0.5)
+            .iter()
+            .enumerate()
+        {
+            if i == 0 {
+                dot(&mut items, y);
+            }
+            text(
+                &mut items,
+                id,
+                DVec2::new(4.0, y),
+                l,
+                TEXT + 0.5,
+                Anchor::Start,
+            );
+            y -= LINE + 1.5;
+        }
     }
     for (what, l) in [
         ("hrebeňa", fig.ridge),
@@ -312,7 +319,178 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         );
         y -= LINE + 1.5;
     }
+    // the pipes out through the roof, each with how far it stands out
+    // over the covering, and the table's own notes (George's sample:
+    // "O.K. Odvetranie kanalizačnej stúpačky 500 mm nad strechu")
+    let notes: Vec<String> = vent_lines(model)
+        .into_iter()
+        .chain(own_notes(model, view))
+        .collect();
+    if !notes.is_empty() {
+        y -= 3.0;
+    }
+    for n in notes {
+        for l in wrap(&n, width - 4.0, TEXT + 0.5) {
+            text(
+                &mut items,
+                id,
+                DVec2::new(4.0, y),
+                &l,
+                TEXT + 0.5,
+                Anchor::Start,
+            );
+            y -= LINE + 1.5;
+        }
+    }
     PlanView { items }
+}
+
+/// The lines of the pipes out through the roofs, alike ones once with
+/// their count: what each vents, its label as the roof plan writes it
+/// and its head, and how far the pipe stands out over the covering.
+pub fn vent_lines(model: &Model) -> Vec<String> {
+    let mut lines: Vec<(String, usize)> = vec![];
+    for v in crate::tradepen::roof_vents(model) {
+        let mut label = v.label.clone();
+        if let Some(h) = &v.head {
+            let plain = |t: &str| t.to_lowercase().replace(['-', ' '], "");
+            if !plain(&label).contains(&plain(h)) {
+                label = format!("{label} {h}");
+            }
+        }
+        let line = format!(
+            "{} ({label}) – potrubie vyvedené {} mm nad strešnú krytinu",
+            v.purpose,
+            (v.over_roof * 1000.0).round().max(0.0)
+        );
+        match lines.iter_mut().find(|(l, _)| *l == line) {
+            Some((_, n)) => *n += 1,
+            None => lines.push((line, 1)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(l, n)| if n > 1 { format!("{l}, {n} ks") } else { l })
+        .collect()
+}
+
+/// The table's own notes, as its Properties keep them, those switched
+/// off left out.
+fn own_notes(model: &Model, view: ElementId) -> Vec<String> {
+    let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
+        return vec![];
+    };
+    v.notes
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !v.notes_off.iter().any(|o| o.trim() == *l))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The note George's roof drawings carry under a tiled roof's table
+/// (his sample, 2026-12-14).
+pub const TILE_NOTE: &str =
+    "! POZNÁMKA : Súčasťou strešnej krytiny musia byť škridle sneholamu, ako aj odvetracie škridle !";
+
+/// A new table's view: with the note of a tiled roof when a roof is
+/// covered with tiles.
+pub fn new_view(model: &Model) -> creabim_core::View {
+    let mut v = creabim_core::View::schedule(creabim_core::ScheduleCategory::FlashingTable);
+    if coverings(model)
+        .iter()
+        .any(|c| c.to_lowercase().contains("škridl"))
+    {
+        v.notes = TILE_NOTE.to_string();
+    }
+    v
+}
+
+/// The roof plans of the architect's part: seen from above at a
+/// building's scale, not the roof framing drawing, not a trade's.
+fn is_roof_plan(v: &creabim_core::View) -> bool {
+    matches!(v.kind, creabim_core::ViewKind::Plan { .. })
+        && v.callout.is_none()
+        && v.graphics.range.from_above
+        && v.scale <= 150.0
+        && v.trade.is_none()
+        && !crate::krovplan::is_roof_framing(v)
+}
+
+/// The table of sheet-metal items for a project drawn before the roof
+/// sheet got it (George 2026-12-14: "a aj do ASR strecha nám chýba"):
+/// where the model has a roof and no such table yet, one is made and
+/// laid on each sheet that holds the architect's roof plan, in a free
+/// spot (a full sheet grows by an A4 width at a time, up to three).
+/// Once made it is the designer's to move or take off a sheet; it is
+/// never laid again.
+pub fn roof_sheet_table(model: &Model) -> Option<creabim_core::Transaction> {
+    use creabim_core::{Element, ScheduleCategory, Transaction, ViewKind};
+    if !model.iter().any(|e| matches!(e.kind, ElementKind::Roof(_)))
+        || model.iter().any(|e| {
+            matches!(&e.kind, ElementKind::View(v)
+                if matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::FlashingTable, .. }))
+        })
+    {
+        return None;
+    }
+    let is_plan = |id: ElementId| matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::View(v)) if is_roof_plan(v));
+    let mut sheets: Vec<ElementId> = vec![];
+    for e in model.iter() {
+        if let ElementKind::Viewport(vp) = &e.kind {
+            let architect = matches!(model.get(vp.sheet).map(|s| &s.kind),
+                Some(ElementKind::Sheet(s)) if crate::coverpage::number_in(&s.number, "_ASR_"));
+            if architect && is_plan(vp.view) && !sheets.contains(&vp.sheet) {
+                sheets.push(vp.sheet);
+            }
+        }
+    }
+    if sheets.is_empty() {
+        return None;
+    }
+    let mut m = model.clone();
+    let table = Element::new(
+        creabim_core::words::tr("Table of sheet-metal items"),
+        ElementKind::View(new_view(model)),
+    );
+    let id = table.id;
+    let mut tx = Transaction::new("Table of sheet-metal items");
+    Transaction::new("one")
+        .insert(table.clone())
+        .apply(&mut m)
+        .ok()?;
+    tx = tx.insert(table);
+    for sheet in sheets {
+        let mut at = crate::sheet::free_spot_in(&m, sheet, id);
+        let mut grown = 0;
+        while at.is_none() && grown < 3 {
+            let Some(old) = m.get(sheet).cloned() else {
+                break;
+            };
+            let mut now = old.clone();
+            if let ElementKind::Sheet(s) = &mut now.kind {
+                s.width += 210.0;
+            }
+            Transaction::new("one")
+                .replace(old.clone(), now.clone())
+                .apply(&mut m)
+                .ok()?;
+            tx = tx.replace(old, now);
+            grown += 1;
+            at = crate::sheet::free_spot_in(&m, sheet, id);
+        }
+        let at = at.unwrap_or_else(|| crate::sheet::free_spot(&m, sheet, id));
+        let vp = Element::new(
+            "Viewport",
+            ElementKind::Viewport(crate::sheet::new_viewport(&m, sheet, id, at)),
+        );
+        Transaction::new("one")
+            .insert(vp.clone())
+            .apply(&mut m)
+            .ok()?;
+        tx = tx.insert(vp);
+    }
+    Some(tx)
 }
 
 /// The length column: metres, or pieces for what is counted so.
@@ -549,5 +727,78 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
         totals: vec![],
         listed,
         above_totals: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use creabim_core::{Document, ScheduleCategory, Transaction, ViewKind};
+
+    fn is_table(e: &creabim_core::Element) -> bool {
+        matches!(&e.kind, ElementKind::View(v)
+            if matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::FlashingTable, .. }))
+    }
+
+    fn roof_sheet(m: &Model) -> ElementId {
+        m.iter()
+            .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.ends_with("_VYS")))
+            .map(|e| e.id)
+            .expect("a roof sheet")
+    }
+
+    fn on_sheet(m: &Model, sheet: ElementId) -> usize {
+        m.iter()
+            .filter(|e| match &e.kind {
+                ElementKind::Viewport(vp) => {
+                    vp.sheet == sheet && m.get(vp.view).is_some_and(is_table)
+                }
+                _ => false,
+            })
+            .count()
+    }
+
+    #[test]
+    fn the_roof_sheet_carries_the_table_of_sheet_metal_items() {
+        // a new drawing set lays it beside the roof plan
+        let mut doc = Document::from_model(creabim_core::sample::layered_house());
+        let (tx, _) = crate::docset::drawing_set(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let sheet = roof_sheet(doc.model());
+        assert_eq!(on_sheet(doc.model(), sheet), 1);
+        assert!(roof_sheet_table(doc.model()).is_none());
+        // a project whose roof sheet was made before the table: laid on
+        // it once when opened
+        let gone: Vec<ElementId> = doc
+            .model()
+            .iter()
+            .filter(|e| is_table(e))
+            .map(|e| e.id)
+            .collect();
+        let tx = Transaction::new("t").remove_all_cascade(doc.model(), &gone);
+        doc.commit(tx).unwrap();
+        assert_eq!(on_sheet(doc.model(), sheet), 0);
+        let tx = roof_sheet_table(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(on_sheet(doc.model(), sheet), 1);
+        assert!(roof_sheet_table(doc.model()).is_none());
+        // its notes: the roof's figures under it
+        let table = doc.model().iter().find(|e| is_table(e)).unwrap().id;
+        let d = drawing(table, "T", doc.model());
+        let texts: Vec<String> = d
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                PlanItem::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with("Plocha strešných rovín")),
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|t| t.starts_with("Celková dĺžka hrebeňa")));
     }
 }

@@ -1279,7 +1279,27 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 v.graphics.range.from_above = true;
                 b.view(tr("Roof plan"), v)
             });
-        b.sheet(number(asr, "VYS", &mut n), tr("Roof plan"), &[roof]);
+        // beside it the table of sheet-metal items and the roof's figures
+        // (George 2026-12-14), made with the sheet: a sheet made before
+        // gets it from flashingtable::roof_sheet_table
+        let no = number(asr, "VYS", &mut n);
+        let made =
+            b.m.iter()
+                .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number == no));
+        let mut on = vec![roof];
+        if !made {
+            let table = b
+                .find(|_, v| {
+                    matches!(v.kind, ViewKind::Schedule { category, .. }
+                        if category == ScheduleCategory::FlashingTable)
+                })
+                .unwrap_or_else(|| {
+                    let v = crate::flashingtable::new_view(&b.m);
+                    b.view(tr("Table of sheet-metal items"), v)
+                });
+            on.push(table);
+        }
+        b.sheet(no, tr("Roof plan"), &on);
     }
     let pad = 2.0;
     let mut sections: Vec<ElementId> = b

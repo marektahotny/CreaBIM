@@ -883,51 +883,132 @@ pub fn roof_items(model: &Model, mm: f64, keep: impl Fn(ElementId) -> bool) -> V
         });
         // the hood or vent head on it, as seen from above, and named
         // (George 2026-12-05: the exhaust hood in the ASR and ZTI roofs)
-        // (on this pipe or on the next one up, over the hole)
-        let outlet = model.iter().find_map(|e| match &e.kind {
-            ElementKind::Valve(v) if creabim_core::viewmodes::is_outside_outlet(&v.kind) => {
-                let host = v.host(model)?;
-                let z = model.level(host.level).map_or(0.0, |l| l.elevation);
-                let at = v.at(host) + DVec3::Z * z;
-                (v.pipe == c.pipe
-                    || (at.truncate().distance(centre) < size[0].max(size[1]) && at.z > c.at.z))
-                    .then_some(v)
-            }
-            _ => None,
-        });
+        let outlet = roof_outlet(model, &c, size);
         let mut around = ring.clone();
-        let mut what = match outlet {
-            Some(v) => {
-                // under the roof's id, as the hole: the architect's plans
-                // draw no valves
-                if let Some(body) = outlet_outline(model, v) {
-                    around.extend(body.iter().copied());
-                    // the hole under it hidden
-                    if let PlanItem::Polygon { pen, .. } = &mut out[at] {
-                        *pen = Pen::Hidden;
-                    }
-                    out.push(PlanItem::Polygon {
-                        id: c.host,
-                        pen: Pen::Projection,
-                        points: body,
-                    });
+        if let Some(v) = outlet {
+            // under the roof's id, as the hole: the architect's plans
+            // draw no valves
+            if let Some(body) = outlet_outline(model, v) {
+                around.extend(body.iter().copied());
+                // the hole under it hidden
+                if let PlanItem::Polygon { pen, .. } = &mut out[at] {
+                    *pen = Pen::Hidden;
                 }
-                match v.kind.as_str() {
-                    "hlavica" => "odvetrávacia hlavica".to_string(),
-                    _ => v
-                        .product
-                        .as_deref()
-                        .and_then(creabim_services::extractfans::valve)
-                        .map_or("výfuková hlavica".to_string(), |a| a.title()),
-                }
+                out.push(PlanItem::Polygon {
+                    id: c.host,
+                    pen: Pen::Projection,
+                    points: body,
+                });
             }
-            None => "vyvedenie nad strechu".to_string(),
-        };
-        // a product's name has its size already
-        if !what.contains(c.pipe_size.trim_start_matches('Ø')) {
-            what = format!("{} – {what}", c.pipe_size);
         }
-        out.push(beside(c.host, &around, format!("{} {what}", c.code), mm));
+        let what = roof_label(&c, outlet);
+        out.push(beside(c.host, &around, what, mm));
+    }
+    out
+}
+
+/// The hood or vent head on the pipe of the roof crossing `c` (on this
+/// pipe or on the next one up, over the hole `size` wide).
+fn roof_outlet<'a>(
+    model: &'a Model,
+    c: &Crossing,
+    size: [f64; 2],
+) -> Option<&'a creabim_core::mep::Valve> {
+    let centre = c.at.truncate();
+    model.iter().find_map(|e| match &e.kind {
+        ElementKind::Valve(v) if creabim_core::viewmodes::is_outside_outlet(&v.kind) => {
+            let host = v.host(model)?;
+            let z = model.level(host.level).map_or(0.0, |l| l.elevation);
+            let at = v.at(host) + DVec3::Z * z;
+            (v.pipe == c.pipe
+                || (at.truncate().distance(centre) < size[0].max(size[1]) && at.z > c.at.z))
+                .then_some(v)
+        }
+        _ => None,
+    })
+}
+
+/// The label of a pipe out through the roof, as the roof plan writes
+/// it: "ZTI Ø100 – odvetrávacia hlavica", "VZT Ø160 – vyvedenie nad
+/// strechu".
+fn roof_label(c: &Crossing, outlet: Option<&creabim_core::mep::Valve>) -> String {
+    let mut what = match outlet {
+        Some(v) => match v.kind.as_str() {
+            "hlavica" => "odvetrávacia hlavica".to_string(),
+            _ => v
+                .product
+                .as_deref()
+                .and_then(creabim_services::extractfans::valve)
+                .map_or("výfuková hlavica".to_string(), |a| a.title()),
+        },
+        None => "vyvedenie nad strechu".to_string(),
+    };
+    // a product's name has its size already
+    if !what.contains(c.pipe_size.trim_start_matches('Ø')) {
+        what = format!("{} – {what}", c.pipe_size);
+    }
+    format!("{} {what}", c.code)
+}
+
+/// A pipe out through a roof, for the roof's notes under the table of
+/// sheet-metal items (George 2026-12-14, his sample's "O.K. Odvetranie
+/// kanalizačnej stúpačky 500 mm nad strechu"): its label as the roof
+/// plan writes it, what it vents, its head's name, and how far the pipe
+/// stands out over the roof's top, m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoofVent {
+    pub pipe: ElementId,
+    pub label: String,
+    /// "Odvetranie kanalizačnej stúpačky", or the duct's own name
+    /// ("Odvetranie 1.07+1.08+1.12").
+    pub purpose: String,
+    /// The vent head on it as its product is named ("HL810").
+    pub head: Option<String>,
+    /// The pipe's top over the roof's covering where it comes out, m.
+    pub over_roof: f64,
+}
+
+/// Every pipe out through a roof, in the model's order.
+pub fn roof_vents(model: &Model) -> Vec<RoofVent> {
+    let mut out = vec![];
+    for c in crossings(model) {
+        if c.through != Through::Roof {
+            continue;
+        }
+        let Some(pe) = model.get(c.pipe) else {
+            continue;
+        };
+        let ElementKind::Pipe(p) = &pe.kind else {
+            continue;
+        };
+        let (_, size, _) = hole_of(p);
+        let outlet = roof_outlet(model, &c, size);
+        let z = model.level(p.level).map_or(0.0, |l| l.elevation);
+        let top = p.start.z.max(p.end.z) + z;
+        let roof = creabim_core::roofmetal::roof_top_at(model, c.at.truncate()).unwrap_or(c.at.z);
+        let purpose = match p.kind() {
+            creabim_core::mep::SystemKind::Sanitary => {
+                "Odvetranie kanalizačnej stúpačky".to_string()
+            }
+            _ => pe
+                .name
+                .split(" – ")
+                .next()
+                .unwrap_or(&pe.name)
+                .trim()
+                .to_string(),
+        };
+        out.push(RoofVent {
+            pipe: c.pipe,
+            label: roof_label(&c, outlet),
+            purpose,
+            // a vent head's product (a hood is named by its product
+            // already)
+            head: outlet
+                .filter(|v| v.kind == "hlavica")
+                .and_then(|v| v.product.clone()),
+            over_roof: top - roof,
+        });
     }
     out
 }

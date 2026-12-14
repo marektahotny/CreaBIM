@@ -2586,6 +2586,12 @@ mod tests {
                 let mut m = model.clone();
                 t.apply(&mut m).unwrap();
                 m.len() - model.len()
+            })
+            // and the roof sheet's table of sheet-metal items
+            + creabim_geom::flashingtable::roof_sheet_table(&model).map_or(0, |t| {
+                let mut m = model.clone();
+                t.apply(&mut m).unwrap();
+                m.len() - model.len()
             });
         assert_eq!(app.doc.model().len(), model.len() + added);
     }
