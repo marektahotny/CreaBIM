@@ -435,4 +435,37 @@ fn a_niche_has_its_recess_to_be_picked_by() {
             "no pick area for niche at {x}"
         );
     }
+    // the cut one down to the floor: the wall over it, a dash and two dots
+    // along the face across its mouth
+    let over: Vec<_> = plan
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            PlanItem::Line { id, pen, a, b } if *id == cid => Some((*pen, *a, *b)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        over.iter()
+            .any(|(pen, a, b)| *pen == creabim_geom::plan::Pen::Overhead
+                && (a.y - 0.25).abs() < 1e-9
+                && (b.y - 0.25).abs() < 1e-9
+                && (a.x - b.x).abs() > 0.99),
+        "{over:?}"
+    );
+    // one over a sill: the face seen below the cut, a thin line
+    let mut m = doc.model().clone();
+    let before = m.get(cid).unwrap().clone();
+    let mut after = before.clone();
+    if let ElementKind::Opening(o) = &mut after.kind {
+        o.sill = 0.3;
+    }
+    Transaction::new("sill")
+        .replace(before, after)
+        .apply(&mut m)
+        .unwrap();
+    let plan = plan_view(&m, lid, 1.2);
+    assert!(plan.items.iter().any(|i| matches!(i,
+        PlanItem::Line { id, pen: creabim_geom::plan::Pen::Projection, a, .. }
+            if *id == cid && (a.y - 0.25).abs() < 1e-9)));
 }
