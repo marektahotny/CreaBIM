@@ -78,10 +78,14 @@ pub enum GroupBy {
     Construction,
     /// The material.
     Material,
+    /// A renovation's works: demolition, walling up, new
+    /// ([`crate::reno::Works`]).
+    Works,
 }
 
 impl GroupBy {
-    pub const ALL: [GroupBy; 4] = [
+    pub const ALL: [GroupBy; 5] = [
+        GroupBy::Works,
         GroupBy::Category,
         GroupBy::Level,
         GroupBy::Construction,
@@ -94,6 +98,7 @@ impl GroupBy {
             GroupBy::Level => "Level",
             GroupBy::Construction => "Construction",
             GroupBy::Material => "Material",
+            GroupBy::Works => "Renovation works",
         }
     }
 }
@@ -135,7 +140,9 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 25] = [
+pub const CATEGORY_ORDER: [&str; 27] = [
+    "Openings cut",
+    "Walled-up openings",
     "Backfill",
     "Footings",
     "Foundation slabs",

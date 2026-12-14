@@ -91,6 +91,69 @@ impl RenoView {
     }
 }
 
+/// What a take-off line stands for in a renovation's works (George
+/// 2026-12-14: "do výkazov... aj búracie práce aj domurovávanie, nové
+/// práce"): listed in this order, what stays (no work) left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Works {
+    /// Taken down: demolished elements, and the holes cut in walls that
+    /// stay for new doors, windows and openings.
+    Demolition,
+    /// Openings taken down in walls that stay, walled up.
+    WallingUp,
+    /// Built new.
+    New,
+    /// Stands and stays: no work.
+    Existing,
+}
+
+impl Works {
+    pub fn label(self) -> &'static str {
+        match self {
+            Works::Demolition => "Demolition works",
+            Works::WallingUp => "Walling up of openings",
+            Works::New => "New works",
+            Works::Existing => "Existing (stays)",
+        }
+    }
+}
+
+/// The take-off category of the holes cut in walls that stay.
+pub const OPENINGS_CUT: &str = "Openings cut";
+/// The take-off category of the openings walled up.
+pub const WALLED_UP: &str = "Walled-up openings";
+
+/// Is the project a renovation: does any element stand now (existing or
+/// demolished)? A project without has no works to tell apart.
+pub fn in_use(model: &Model) -> bool {
+    model
+        .iter()
+        .any(|e| matches!(e.reno, Some(Reno::Existing | Reno::Demolished)) && has_state(&e.kind))
+}
+
+/// The works a take-off line of `category` for `element` is part of.
+pub fn works(model: &Model, element: ElementId, category: &str) -> Works {
+    if category == OPENINGS_CUT {
+        return Works::Demolition;
+    }
+    if category == WALLED_UP {
+        return Works::WallingUp;
+    }
+    let Some(e) = model.get(element) else {
+        return Works::New;
+    };
+    // a door or window goes with a wall taken down
+    let host = match &e.kind {
+        ElementKind::Opening(o) => model.get(o.host).map(state),
+        _ => None,
+    };
+    match (state(e), host) {
+        (_, Some(Reno::Demolished)) | (Reno::Demolished, _) => Works::Demolition,
+        (Reno::Existing, _) => Works::Existing,
+        (Reno::New, _) => Works::New,
+    }
+}
+
 /// Yellow, for what is taken down.
 pub const DEMOLISHED: [f32; 3] = [0.949, 0.769, 0.059];
 /// Red, for what is built.

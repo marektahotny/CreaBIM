@@ -333,3 +333,144 @@ fn blocked(scene: &[&SceneItem], wall: ElementId, o: Vec3, dir: Vec3, reach: f32
         })
     })
 }
+
+/// A wall's layers across it (the wall's left positive), each with its
+/// material and, for a layered wall, which layer it is; an air gap
+/// without a material left out.
+type WallBand = (
+    f64,
+    f64,
+    Option<ElementId>,
+    Option<(usize, creabim_core::LayerFunction)>,
+);
+
+fn wall_bands(model: &Model, wall: ElementId) -> Vec<WallBand> {
+    let Some(e) = model.get(wall) else {
+        return vec![];
+    };
+    let ElementKind::Wall(w) = &e.kind else {
+        return vec![];
+    };
+    match creabim_core::assembly_of(model, e) {
+        Some((_, a)) if !a.layers.is_empty() => creabim_core::assembly::wall_bands(a, w)
+            .into_iter()
+            .filter(|b| b.function != creabim_core::LayerFunction::AirGap || b.material.is_some())
+            .map(|b| (b.s0, b.s1, b.material, Some((b.index, b.function))))
+            .collect(),
+        _ => {
+            let t = w.thickness / 2.0;
+            vec![(
+                -t,
+                t,
+                creabim_core::material_of(model, e).map(|(m, _)| m.id),
+                None,
+            )]
+        }
+    }
+}
+
+/// Take-off lines of a place in wall `wall` taken by `rects` across
+/// `across`: a line for each of the wall's layers it takes, its face area
+/// and volume, as `category`, for `element`.
+fn place_lines(
+    model: &Model,
+    element: ElementId,
+    wall: ElementId,
+    rects: &[Cut],
+    across: (f64, f64),
+    category: &'static str,
+) -> Vec<creabim_core::takeoff::Line> {
+    use creabim_core::takeoff::{Line, Quantity};
+    let Some(w) = wall_of(model, wall) else {
+        return vec![];
+    };
+    let area: f64 = rects.iter().map(|r| (r.u1 - r.u0) * (r.v1 - r.v0)).sum();
+    if area <= 1e-9 {
+        return vec![];
+    }
+    wall_bands(model, wall)
+        .into_iter()
+        .filter_map(|(s0, s1, material, layer)| {
+            let t = s1.min(across.1) - s0.max(across.0);
+            (t > 1e-6).then_some(Line {
+                element,
+                category,
+                level: Some(w.level),
+                material,
+                layer,
+                thickness: t,
+                quantity: Quantity {
+                    area,
+                    volume: area * t,
+                    length: 0.0,
+                    count: 1,
+                },
+                perimeter: 0.0,
+                label: None,
+            })
+        })
+        .collect()
+}
+
+/// A renovation's take-off lines that are not elements of their own
+/// (George 2026-12-14): the holes cut in walls that stay for new doors,
+/// windows and openings (demolition, what an old opening had open not
+/// counted again), and the openings taken down walled up, each a line for
+/// every layer of the wall it takes, in the wall's materials. None in a
+/// project that is not a renovation.
+pub fn takeoff_lines(model: &Model) -> Vec<creabim_core::takeoff::Line> {
+    let mut out = vec![];
+    if !reno::in_use(model) {
+        return out;
+    }
+    for i in infills(model) {
+        out.extend(place_lines(
+            model,
+            i.opening,
+            i.wall,
+            &i.rects,
+            i.across,
+            reno::WALLED_UP,
+        ));
+    }
+    for id in reno::new_holes(model) {
+        let Some(ElementKind::Opening(o)) = model.get(id).map(|e| &e.kind) else {
+            continue;
+        };
+        let Some(host) = model.get(o.host) else {
+            continue;
+        };
+        let ElementKind::Wall(w) = &host.kind else {
+            continue;
+        };
+        if reno::state(host) != Reno::Existing || w.curtain.is_some() {
+            continue;
+        }
+        let Some(c) = Cut::of(o, w) else { continue };
+        // what an opening taken down had open already
+        let mut rects = vec![c];
+        for oid in model.dependents(host.id) {
+            let Some(old) = model.get(oid) else { continue };
+            let ElementKind::Opening(x) = &old.kind else {
+                continue;
+            };
+            if reno::state(old) != Reno::Demolished || x.is_niche() {
+                continue;
+            }
+            if let Some(oc) = Cut::of(x, w) {
+                rects = rects.iter().flat_map(|r| less(*r, &oc)).collect();
+            }
+        }
+        let t = w.thickness / 2.0;
+        let across = o.niche_span(w).unwrap_or((-t, t));
+        out.extend(place_lines(
+            model,
+            id,
+            o.host,
+            &rects,
+            across,
+            reno::OPENINGS_CUT,
+        ));
+    }
+    out
+}
