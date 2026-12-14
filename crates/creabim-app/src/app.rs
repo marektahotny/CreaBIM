@@ -11347,7 +11347,8 @@ crate::props::row(ui, "File names", |ui| {
                         v.kind,
                         ViewKind::Schedule {
                             category: ScheduleCategory::ServicesLegend
-                                | ScheduleCategory::MaterialLegend,
+                                | ScheduleCategory::MaterialLegend
+                                | ScheduleCategory::FlashingTable,
                             ..
                         }
                     ) {
@@ -16437,6 +16438,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     // a sheet of sections with the legend of what its sections cut, and
     // the table of build-ups to place (George 2026-12-12)
     if let Some(t) = creabim_geom::docset::section_sheet_legends(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // the roof sheet with its table of sheet-metal items (George
+    // 2026-12-14)
+    if let Some(t) = creabim_geom::flashingtable::roof_sheet_table(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }

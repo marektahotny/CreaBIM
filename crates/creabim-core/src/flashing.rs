@@ -1225,31 +1225,17 @@ pub fn roof_figures(model: &Model) -> RoofFigures {
             // the plane's slope: area grows by 1 / cos
             out.area += plan * (1.0 + f.g.length_squared()).sqrt();
         }
-        // folds: an edge two faces share
-        for (i, f) in faces.iter().enumerate() {
-            let n = f.outline.len();
-            for k in 0..n {
-                let (a, b) = (f.outline[k], f.outline[(k + 1) % n]);
-                if a.distance(b) < 1e-6 {
-                    continue;
-                }
-                let shared = faces.iter().enumerate().skip(i + 1).any(|(_, h)| {
-                    let m = h.outline.len();
-                    (0..m).any(|j| {
-                        let (c, d) = (h.outline[j], h.outline[(j + 1) % m]);
-                        (c.distance(b) < 1e-6 && d.distance(a) < 1e-6)
-                            || (c.distance(a) < 1e-6 && d.distance(b) < 1e-6)
-                    })
-                });
-                if !shared {
-                    continue;
-                }
-                let (za, zb) = (f.z(a), f.z(b));
-                if (za - zb).abs() < 1e-6 {
-                    out.ridge += a.distance(b);
-                } else {
-                    out.hip += a.extend(za).distance(b.extend(zb));
-                }
+        // folds: an edge two faces share, a seam between two pieces of
+        // one slope not counted (George 2026-12-14: a wing's seams were
+        // added to the hips, its valleys too)
+        for edge in r.edges().into_iter().filter(|e| e.faces == 2) {
+            let length = edge.a.extend(edge.za).distance(edge.b.extend(edge.zb));
+            if is_valley(&faces, &edge) {
+                out.valley += length;
+            } else if (edge.za - edge.zb).abs() < 1e-6 {
+                out.ridge += length;
+            } else {
+                out.hip += length;
             }
         }
     }
@@ -1265,6 +1251,25 @@ pub fn roof_figures(model: &Model) -> RoofFigures {
         }
     }
     out
+}
+
+/// Whether the fold `edge` is a valley (úžľabie): the roof falls into
+/// it from both sides, so across it the edge lies below the two faces'
+/// planes carried over it; a hip (nárožie) stands above them.
+fn is_valley(faces: &[crate::members::RoofFace], edge: &crate::RoofEdge) -> bool {
+    let mid = (edge.a + edge.b) / 2.0;
+    let across = (edge.b - edge.a).normalize_or_zero().perp() * 0.05;
+    let z_mid = (edge.za + edge.zb) / 2.0;
+    let side = |p: DVec2| {
+        faces
+            .iter()
+            .find(|f| crate::polygon::contains(&f.outline, p))
+            .map(|f| f.z(p))
+    };
+    match (side(mid + across), side(mid - across)) {
+        (Some(l), Some(r)) => z_mid < (l + r) / 2.0 - 1e-6,
+        _ => false,
+    }
 }
 
 /// One row of the table of sheet-metal items: the same item, its
@@ -1298,12 +1303,29 @@ pub enum RowKind {
     Chimney,
 }
 
+/// A bent aluminium outer sill's back flange turned up under the frame,
+/// mm ("zadní lem 25 mm": e-parapety.cz and vsenaokna.cz, bent
+/// aluminium sills, 2026-12-14).
+pub const SILL_UP: f64 = 25.0;
+/// Its front nose turned down over the facade, rounded at the edge, mm
+/// ("přední nos 40 mm", same sellers; parapetyrs.cz too).
+pub const SILL_NOSE: f64 = 40.0;
 /// An outer sill's sheet past its depth, mm: turned up under the frame
 /// and down over the facade.
-pub const SILL_EDGES: f64 = 60.0;
+pub const SILL_EDGES: f64 = SILL_UP + SILL_NOSE;
 /// What outer sills are made of (George's K-1).
 pub const SILL_SHEET: &str = "z hliníkového plechu";
-pub const SILL_THICKNESS: f64 = 1.0;
+/// The sheet's thickness of an outer sill `depth_mm` deep, mm: 0,8 up to
+/// 300 mm out, 1 mm deeper ("0,8 mm je dodávaný pouze do vyložení 300 mm,
+/// pro větší vyložení 1 mm": vsenaokna.cz; George 2026-12-14 chose the
+/// sellers' thickness).
+pub fn sill_thickness(depth_mm: f64) -> f64 {
+    if depth_mm <= 300.0 + 1e-6 {
+        0.8
+    } else {
+        1.0
+    }
+}
 
 /// The rows of the table, numbered K-1, K-2… in their order (downpipes,
 /// then gutters, as George's table has them) unless marked by hand.
@@ -1436,7 +1458,7 @@ pub fn rows(model: &Model) -> Vec<Row> {
         let clips = n * ((s.length / 0.5).ceil() as usize + 1);
         let description = format!(
             "Vonkajší parapet {SILL_SHEET} hr. {} mm, hĺbka {} mm",
-            num(SILL_THICKNESS),
+            num(sill_thickness(s.depth * 1000.0)),
             num(s.depth * 1000.0)
         );
         match rows
@@ -1763,6 +1785,70 @@ mod tests {
         assert_eq!(rows[0].developed_mm, 333.0);
         let fig = roof_figures(&m);
         assert!((fig.ridge - 11.0).abs() < 1e-6, "{fig:?}");
+    }
+
+    #[test]
+    fn an_outer_sill_is_bent_as_the_sellers_make_it() {
+        // 25 up under the frame, 40 down over the facade (2026-12-14)
+        assert_eq!(SILL_EDGES, 65.0);
+        assert_eq!(sill_thickness(200.0), 0.8);
+        assert_eq!(sill_thickness(300.0), 0.8);
+        assert_eq!(sill_thickness(320.0), 1.0);
+    }
+
+    #[test]
+    fn a_hip_roof_with_a_bay_counts_its_valleys_apart_from_its_hips() {
+        // RD Baláž's roof: a hipped house 14,7 × 11,9 with a hipped bay
+        // 2,6 deep in front (George 2026-12-14: the wing's valleys were
+        // counted as hips and the seams under it too)
+        let mut m = Model::new();
+        let level = Element::new(
+            "L0",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let r = crate::Roof::new(
+            lid,
+            vec![
+                DVec2::new(0.0, 0.0),
+                DVec2::new(5.775, 0.0),
+                DVec2::new(5.775, -1.35),
+                DVec2::new(8.175, -1.35),
+                DVec2::new(8.175, 0.0),
+                DVec2::new(14.675, 0.0),
+                DVec2::new(14.675, 11.85),
+                DVec2::new(0.0, 11.85),
+            ],
+            crate::members::RoofShape::Hip,
+        );
+        let edges = r.edges();
+        Transaction::new("roof")
+            .insert(level)
+            .insert(Element::new("Roof", ElementKind::Roof(r)))
+            .apply(&mut m)
+            .unwrap();
+        let fig = roof_figures(&m);
+        let folds: f64 = edges
+            .iter()
+            .filter(|e| e.faces == 2)
+            .map(|e| e.a.extend(e.za).distance(e.b.extend(e.zb)))
+            .sum();
+        // every fold once, as one of the three
+        assert!(
+            (fig.ridge + fig.hip + fig.valley - folds).abs() < 1e-9,
+            "{fig:?}"
+        );
+        // the bay's two valleys, as long as its two front hips
+        assert!(fig.valley > 0.0, "{fig:?}");
+        let ridges = edges
+            .iter()
+            .filter(|e| e.faces == 2 && (e.za - e.zb).abs() < 1e-6);
+        let ridge: f64 = ridges.map(|e| e.a.distance(e.b)).sum();
+        assert!((fig.ridge - ridge).abs() < 1e-9);
+        assert!(fig.hip > fig.valley);
     }
 
     #[test]
