@@ -2054,44 +2054,7 @@ impl CreaBimApp {
             return None;
         }
         let d = self.plan.ref_cache.drawing(&r.source).ok()??;
-        if !d.has3d {
-            return None;
-        }
-        let (lo, _) = d.z_range()?;
-        let z0 = terrainimport::datum(model, lo);
-        let flat = crate::handles::ref_world(model, r, DVec2::ZERO).z;
-        let on = |l: &str| !r.layers_off.iter().any(|x| x == l);
-        let inside = |p: DVec2| {
-            r.clip
-                .is_none_or(|[a, b]| p.cmpge(a).all() && p.cmple(b).all())
-        };
-        let at = |p: DVec2, z: Option<f64>| r.place(p).extend(z.map_or(flat, |z| z - z0));
-        let mut out = vec![];
-        let mut ring = |pts: &[DVec2], zs: Option<&Vec<f64>>, closed: bool| {
-            let n = pts.len();
-            for i in 0..n.saturating_sub(usize::from(!closed)) {
-                let j = (i + 1) % n;
-                if i == j || !inside(pts[i]) || !inside(pts[j]) {
-                    continue;
-                }
-                out.push(at(pts[i], zs.map(|z| z[i])));
-                out.push(at(pts[j], zs.map(|z| z[j])));
-            }
-        };
-        for p in d.polys.iter().filter(|p| on(&p.layer)) {
-            ring(&p.pts, p.z.as_ref(), p.closed);
-        }
-        for f in d.faces.iter().filter(|f| on(&f.layer)) {
-            let pts: Vec<DVec2> = f.pts.iter().map(|q| q.truncate()).collect();
-            let zs: Vec<f64> = f.pts.iter().map(|q| q.z).collect();
-            ring(&pts, Some(&zs), true);
-        }
-        // its survey points, each as a pair of the same point
-        for m in d.points.iter().filter(|m| on(&m.layer) && inside(m.p)) {
-            let p = at(m.p, m.z);
-            out.extend([p, p]);
-        }
-        Some(out)
+        crate::trace::drawing_world(model, r, &d).map(|w| w.segments)
     }
 
     /// The references' lines and pictures as 3D geometry, so the model
@@ -14884,8 +14847,14 @@ impl CreaBimApp {
             }
             // a DXF put in as File > Import > DXF as reference does
             // (`CREABIM_SHOT_REF_DXF=<path>`)
+            // (`CREABIM_SHOT_REF_DXF_IN=<plan name>`: put in that plan, the
+            // view shot another, a section cutting it)
             if let (Some(v), Ok(path)) = (id, std::env::var("CREABIM_SHOT_REF_DXF")) {
-                self.add_reference(v, creabim_core::RefSource::Dxf { path, unit: None });
+                let into = std::env::var("CREABIM_SHOT_REF_DXF_IN")
+                    .ok()
+                    .and_then(|n| self.doc.model().iter().find(|e| e.name == n).map(|e| e.id))
+                    .unwrap_or(v);
+                self.add_reference(into, creabim_core::RefSource::Dxf { path, unit: None });
             }
             // a sheet by its number, once the actions above made it
             if let Ok(n) = std::env::var("CREABIM_SHOT_SHEET") {
