@@ -2063,6 +2063,93 @@ fn covers(b: &mut Builder, frame: bool) {
     b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
 }
 
+/// A VZT legend for a project drawn before it was made (George
+/// 2026-12-14: his VZT sheet had the plan and the take-off, no legend):
+/// where no ventilation legend exists yet, one made and laid on each
+/// sheet that holds a VZT plan, in a free spot. Once made, it is the
+/// designer's to move or take off a sheet; it is never laid again.
+pub fn vzt_sheet_legends(model: &Model) -> Option<Transaction> {
+    use creabim_core::viewmodes::Trade;
+    let is_legend = |v: &View| {
+        matches!(
+            v.kind,
+            ViewKind::Schedule {
+                category: ScheduleCategory::ServicesLegend,
+                ..
+            }
+        ) && v.trade == Some(Trade::Ventilation)
+            && !v.site_legend
+            && !v.fire_zones
+    };
+    if model
+        .iter()
+        .any(|e| matches!(&e.kind, ElementKind::View(v) if is_legend(v)))
+    {
+        return None;
+    }
+    let is_plan = |id: ElementId| {
+        matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::View(v))
+            if matches!(v.kind, ViewKind::Plan { .. })
+                && v.trade == Some(Trade::Ventilation)
+                && DisplayMode::of(v) == DisplayMode::Services)
+    };
+    let mut sheets: Vec<ElementId> = vec![];
+    for e in model.iter() {
+        if let ElementKind::Viewport(vp) = &e.kind {
+            if is_plan(vp.view) && !sheets.contains(&vp.sheet) {
+                sheets.push(vp.sheet);
+            }
+        }
+    }
+    if sheets.is_empty() {
+        return None;
+    }
+    let mut m = model.clone();
+    let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+    v.trade = Some(Trade::Ventilation);
+    let legend = Element::new(format!("{} VZT", tr("Legend")), ElementKind::View(v));
+    let id = legend.id;
+    let mut tx = Transaction::new("Legend VZT");
+    Transaction::new("one")
+        .insert(legend.clone())
+        .apply(&mut m)
+        .ok()?;
+    tx = tx.insert(legend);
+    for sheet in sheets {
+        // a sheet with no room for it grows by an A4 width at a time, as
+        // the office's sheets are (2 x A4, 3 x A4…), up to three
+        let mut at = crate::sheet::free_spot_in(&m, sheet, id);
+        let mut grown = 0;
+        while at.is_none() && grown < 3 {
+            let Some(old) = m.get(sheet).cloned() else {
+                break;
+            };
+            let mut now = old.clone();
+            if let ElementKind::Sheet(s) = &mut now.kind {
+                s.width += 210.0;
+            }
+            Transaction::new("one")
+                .replace(old.clone(), now.clone())
+                .apply(&mut m)
+                .ok()?;
+            tx = tx.replace(old, now);
+            grown += 1;
+            at = crate::sheet::free_spot_in(&m, sheet, id);
+        }
+        let at = at.unwrap_or_else(|| crate::sheet::free_spot(&m, sheet, id));
+        let vp = Element::new(
+            "Viewport",
+            ElementKind::Viewport(crate::sheet::new_viewport(&m, sheet, id, at)),
+        );
+        Transaction::new("one")
+            .insert(vp.clone())
+            .apply(&mut m)
+            .ok()?;
+        tx = tx.insert(vp);
+    }
+    Some(tx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2423,5 +2510,59 @@ mod tests {
             .filter(|e| matches!(&e.kind, ElementKind::Viewport(v) if v.sheet == rez))
             .count();
         assert_eq!(on, 2);
+    }
+
+    #[test]
+    fn a_vzt_sheet_without_a_legend_gets_one_once() {
+        use creabim_core::mep::Pipe;
+        use creabim_core::viewmodes::Trade;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let duct = Element::new(
+            "Duct",
+            ElementKind::Pipe(Pipe {
+                level,
+                system: "VZO".into(),
+                start: glam::DVec3::new(0.0, 0.0, 2.5),
+                end: glam::DVec3::new(2.0, 0.0, 2.5),
+                pipe_type: "VZK".into(),
+                nominal_mm: 100.0,
+                outer_mm: 100.0,
+                inner_mm: 100.0,
+                height_mm: None,
+                insulation_mm: 30.0,
+                insulation_set: true,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
+            }),
+        );
+        doc.commit(Transaction::new("t").insert(duct)).unwrap();
+        let (tx, _) = drawing_set(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let is_legend = |e: &Element| {
+            matches!(&e.kind, ElementKind::View(v)
+                if v.trade == Some(Trade::Ventilation)
+                    && matches!(v.kind, ViewKind::Schedule { category: ScheduleCategory::ServicesLegend, .. }))
+        };
+        // the set has it: nothing to do
+        assert!(vzt_sheet_legends(doc.model()).is_none());
+        // a project from before: the legend gone
+        let gone: Vec<ElementId> = doc
+            .model()
+            .iter()
+            .filter(|e| is_legend(e))
+            .map(|e| e.id)
+            .collect();
+        let tx = Transaction::new("t").remove_all_cascade(doc.model(), &gone);
+        doc.commit(tx).unwrap();
+        let tx = vzt_sheet_legends(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let legend = doc.model().iter().find(|e| is_legend(e)).unwrap().id;
+        assert!(doc
+            .model()
+            .iter()
+            .any(|e| matches!(&e.kind, ElementKind::Viewport(vp) if vp.view == legend)));
+        assert!(vzt_sheet_legends(doc.model()).is_none());
     }
 }
