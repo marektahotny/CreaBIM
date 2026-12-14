@@ -2084,6 +2084,15 @@ pub fn plan_view_with(
                     };
                     let Some(c) = Cut::of(o, w) else { continue };
                     if let Some((s0, s1)) = o.niche_span(w) {
+                        // the recess itself, not drawn but picked: a click
+                        // in it takes the niche (George 2026-12-14: it
+                        // could not be selected in the plan, the wall
+                        // around it drew all its lines)
+                        items.push(PlanItem::Room {
+                            id: oid,
+                            points: wall_band(w, &at, c.u0, c.u1, s0, s1),
+                            rgb: None,
+                        });
                         if cut_v > c.v0 && cut_v < c.v1 {
                             // cut: the wall thinner there
                             niches.push((c.u0, c.u1, s0, s1));

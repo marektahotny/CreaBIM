@@ -10976,6 +10976,19 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
             _ => {}
         }
     }
+    // a niche below or above the cut is drawn dashed in the wall's fill:
+    // a click inside its outline takes it, not the wall round it
+    for it in items.iter().rev() {
+        if let PlanItem::Room { id, points, .. } = it {
+            if point_in_polygon(p, points)
+                && items.iter().any(|x| {
+                    matches!(x, PlanItem::Line { id: i, pen: Pen::Hidden | Pen::Overhead, .. } if i == id)
+                })
+            {
+                found(*id);
+            }
+        }
+    }
     for it in items.iter().rev() {
         match it {
             PlanItem::Fill { id, points, .. }
@@ -11098,13 +11111,22 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
     for id in hidden {
         found(id);
     }
-    // rooms last: a click inside one that finds nothing else picks it
-    for it in items.iter().rev() {
-        if let PlanItem::Room { id, points, .. } = it {
-            if point_in_polygon(p, points) {
-                found(*id);
+    // rooms last: a click inside one that finds nothing else picks it; the
+    // smallest first, so a niche's recess or a door's gap wins over the
+    // room it opens into
+    let mut inside: Vec<(f64, ElementId)> = items
+        .iter()
+        .rev()
+        .filter_map(|it| match it {
+            PlanItem::Room { id, points, .. } if point_in_polygon(p, points) => {
+                Some((signed_area(points).abs(), *id))
             }
-        }
+            _ => None,
+        })
+        .collect();
+    inside.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, id) in inside {
+        found(id);
     }
     out
 }
@@ -12517,6 +12539,69 @@ mod tests {
             b: DVec2::X,
         };
         assert!(!is_mark(&wall));
+    }
+
+    #[test]
+    fn a_click_in_a_niche_takes_the_niche_before_the_room() {
+        let (room, niche) = (ElementId::new(), ElementId::new());
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                DVec2::new(x0, y0),
+                DVec2::new(x1, y0),
+                DVec2::new(x1, y1),
+                DVec2::new(x0, y1),
+            ]
+        };
+        // the room drawn after the niche, so first in the old order
+        let items = vec![
+            PlanItem::Room {
+                id: niche,
+                points: rect(1.0, -0.15, 2.0, 0.0),
+                rgb: None,
+            },
+            PlanItem::Room {
+                id: room,
+                points: rect(-1.0, -4.0, 5.0, 0.5),
+                rgb: None,
+            },
+        ];
+        assert_eq!(
+            hit_all(&items, DVec2::new(1.5, -0.07), 0.01, 0.01),
+            [niche, room]
+        );
+        assert_eq!(
+            hit_test(&items, DVec2::new(3.0, -1.0), 0.01, 0.01),
+            Some(room)
+        );
+        // below the cut: dashed in the wall's fill, the niche before the wall
+        let wall = ElementId::new();
+        let items = vec![
+            PlanItem::Fill {
+                id: wall,
+                points: rect(0.0, -0.2, 5.0, 0.2),
+                hatch: creabim_geom::plan::Hatch::Solid,
+                rgb: None,
+            },
+            PlanItem::Room {
+                id: niche,
+                points: rect(1.0, -0.2, 2.0, -0.05),
+                rgb: None,
+            },
+            PlanItem::Line {
+                id: niche,
+                pen: Pen::Hidden,
+                a: DVec2::new(1.0, -0.05),
+                b: DVec2::new(2.0, -0.05),
+            },
+        ];
+        assert_eq!(
+            hit_all(&items, DVec2::new(1.5, -0.12), 0.01, 0.01),
+            [niche, wall]
+        );
+        assert_eq!(
+            hit_test(&items, DVec2::new(3.0, 0.0), 0.01, 0.01),
+            Some(wall)
+        );
     }
 
     #[test]
