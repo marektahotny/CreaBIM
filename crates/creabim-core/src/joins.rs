@@ -824,7 +824,15 @@ fn steps_on(
         let along = (q2 - p).dot(d_in);
         let reach = t.max(t2).max(o.wall.thickness);
         let leads_on = (other - q2).dot(d_in) > 0.0;
-        let stepped = across > 0.05 && flush(across, t, t2);
+        // stepped off its line, the two still overlapping across: flush on
+        // one side, or (George 2026-12-14, odskoky in old thick masonry)
+        // shifted with both faces stepping the same way; not one lying
+        // within the other's width (a pilaster on a facade wall's end)
+        // and carrying the run on past the wall met, not a stub on it
+        let shifted = across > (t - t2).abs() / 2.0 + TOL
+            && across < (t + t2) / 2.0 - 0.05
+            && o2.wall.length() > o.wall.thickness;
+        let stepped = across > 0.05 && (flush(across, t, t2) || shifted);
         if !(leads_on && stepped && along.abs() <= reach) {
             return None;
         }
@@ -3078,5 +3086,63 @@ mod stepped {
                 "{f:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_short_wall_at_a_stepped_run_is_the_step() {
+        // George 2026-12-14 (KVL): two 600 walls, the second carrying the
+        // first on shifted 160 across (an odskok), a 160 long piece of
+        // 600 wall drawn across the step: it is the step, 600 thick. The
+        // first runs to its far face, the second starts there, the piece
+        // stays square; no mitre, no notch
+        let v = DVec2::new;
+        let f = footprints(&[
+            (v(0.0, 0.16), v(5.0, 0.16), 0.6),
+            (v(5.0, 0.0), v(7.0, 0.0), 0.6),
+            (v(5.3, -0.3), v(5.3, -0.14), 0.6),
+        ]);
+        assert_eq!(
+            f[0],
+            vec![(0, -140), (0, 460), (5600, -140), (5600, 460)],
+            "{f:?}"
+        );
+        assert_eq!(
+            f[1],
+            vec![(5600, -300), (5600, 300), (7000, -300), (7000, 300)],
+            "{f:?}"
+        );
+        assert_eq!(
+            f[2],
+            vec![(5000, -300), (5000, -140), (5600, -300), (5600, -140)],
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn a_wall_meeting_a_shifted_step_leaves_it_square() {
+        // a 600 run stepping 160 across (both faces step), a 450 wall
+        // coming up to the step: the first drawn runs through it, the
+        // other starts at its far face, nothing slants across the step
+        let v = DVec2::new;
+        let f = footprints(&[
+            (v(0.0, 0.16), v(5.0, 0.16), 0.6),
+            (v(5.0, 0.0), v(7.0, 0.0), 0.6),
+            (v(5.0, -3.0), v(5.0, -0.1), 0.45),
+        ]);
+        assert_eq!(
+            f[0],
+            vec![(0, -140), (0, 460), (5225, -140), (5225, 460)],
+            "{f:?}"
+        );
+        assert_eq!(
+            f[1],
+            vec![(5225, -300), (5225, 300), (7000, -300), (7000, 300)],
+            "{f:?}"
+        );
+        assert_eq!(
+            f[2],
+            vec![(4775, -3000), (4775, -100), (5225, -3000), (5225, -100)],
+            "{f:?}"
+        );
     }
 }
