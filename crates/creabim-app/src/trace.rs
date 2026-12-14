@@ -1000,8 +1000,8 @@ pub fn section_of(
     // the same line of two faces (a TIN's edges) is drawn once
     let mut seen_once = std::collections::HashSet::new();
     let round = |p: DVec2| ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64);
-    for s in w.segments.chunks_exact(2) {
-        let (a, b) = (s[0], s[1]);
+    for [a, b] in w.segments.as_chunks::<2>().0 {
+        let (a, b) = (*a, *b);
         let (da, db) = (dist(a), dist(b));
         if cut && a != b && (da < 0.0) != (db < 0.0) {
             let t = da / (da - db);
@@ -1049,9 +1049,9 @@ pub fn section_of(
             }
             // a face's crossings in order along the cut, paired
             hits.sort_by(|p, q| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)));
-            for pair in hits.chunks_exact(2) {
-                if pair[0].distance(pair[1]) > 1e-4 {
-                    out.cut.push([pair[0], pair[1]]);
+            for [p, q] in hits.as_chunks::<2>().0 {
+                if p.distance(*q) > 1e-4 {
+                    out.cut.push([*p, *q]);
                 }
             }
         }
