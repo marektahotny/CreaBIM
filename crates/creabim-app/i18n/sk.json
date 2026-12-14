@@ -11884,5 +11884,11 @@
  "land with low vegetation and isolated obstacles": "plochy s nízkou vegetáciou a izolovanými prekážkami",
  "land covered with vegetation or buildings (villages, forest, suburbs)": "plochy pokryté vegetáciou alebo budovami (dediny, les, predmestia)",
  "land with at least 15 % covered by buildings higher than 15 m": "plochy, kde aspoň 15 % zastavujú budovy vyššie ako 15 m",
- "STN EN 1991-1-4, tab. 4.1: the terrain on the windward side decides; a lower category means more wind.": "STN EN 1991-1-4, tab. 4.1: rozhoduje terén na náveternej strane; nižšia kategória = väčší vietor."
+ "STN EN 1991-1-4, tab. 4.1: the terrain on the windward side decides; a lower category means more wind.": "STN EN 1991-1-4, tab. 4.1: rozhoduje terén na náveternej strane; nižšia kategória = väčší vietor.",
+ "Demolition works": "Búracie práce",
+ "Walling up of openings": "Domurovky",
+ "New works": "Nové práce",
+ "Renovation works": "Práce (rekonštrukcia)",
+ "Openings cut": "Vybúranie otvorov v murive",
+ "Walled-up openings": "Domurovka otvorov"
 }

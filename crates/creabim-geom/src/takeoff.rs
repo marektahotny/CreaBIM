@@ -121,7 +121,21 @@ pub fn measure(model: &Model, scene: &[crate::scene::SceneItem]) -> Vec<Line> {
     lines.extend(crate::backfill::takeoff_lines(model, scene));
     split_waterproofing(model, &mut lines);
     label_footings(model, &mut lines);
+    renovation(model, &mut lines);
     lines
+}
+
+/// A renovation's take-off (George 2026-12-14): the holes cut and the
+/// openings walled up added, what stands and stays (no work) left out;
+/// the rest is told apart by [`GroupBy::Works`]. A project that is not a
+/// renovation is left as it is.
+pub fn renovation(model: &Model, lines: &mut Vec<Line>) {
+    use creabim_core::reno;
+    if !reno::in_use(model) {
+        return;
+    }
+    lines.extend(crate::infill::takeoff_lines(model));
+    lines.retain(|l| reno::works(model, l.element, l.category) != reno::Works::Existing);
 }
 
 /// Footings told apart in the take-off (George 2026-11-25): a strip by
@@ -245,7 +259,11 @@ pub fn lines_now(model: &Model) -> (Arc<Vec<Line>>, bool) {
     };
     match last {
         Some(l) if l.iter().all(|x| model.get(x.element).is_some()) => (l, false),
-        _ => (Arc::new(takeoff::lines(model)), false),
+        _ => {
+            let mut l = takeoff::lines(model);
+            renovation(model, &mut l);
+            (Arc::new(l), false)
+        }
     }
 }
 
@@ -321,6 +339,10 @@ fn group_of(model: &Model, l: &Line, g: GroupBy) -> (Key, String) {
         GroupBy::Material => {
             let n = material_label(model, l);
             (Key::Text(n.to_lowercase()), n)
+        }
+        GroupBy::Works => {
+            let w = creabim_core::reno::works(model, l.element, l.category);
+            (Key::Num(w as u8 as f64), tr(w.label()))
         }
     }
 }
@@ -591,7 +613,12 @@ fn table_of(
     by_level: bool,
     filter: &str,
 ) -> Table {
-    let groups = layout.groups(by_level);
+    let mut groups = layout.groups(by_level);
+    // a renovation: its works apart first, wherever else the layout puts
+    // them (George 2026-12-14)
+    if creabim_core::reno::in_use(model) && !groups.contains(&GroupBy::Works) {
+        groups.insert(0, GroupBy::Works);
+    }
     let cols = columns(layout, &groups, all.iter().any(|l| l.perimeter > 1e-9));
     let needle = filter.trim().to_lowercase();
     let picked: Vec<&Line> = all

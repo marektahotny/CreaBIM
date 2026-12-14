@@ -312,3 +312,84 @@ fn a_walled_up_door_is_red_in_a_section_and_an_elevation_too() {
         );
     }
 }
+
+#[test]
+fn the_take_off_lists_demolition_walling_up_and_new_works_apart() {
+    // George 2026-12-14: "do výkazov... aj búracie práce aj domurovávanie,
+    // nové práce"
+    use creabim_core::takeoff::Layout;
+    let (m, _, door, wall) = walled_up(RenoView::New);
+    let ElementKind::Opening(o) = &m.get(door).unwrap().kind else {
+        unreachable!()
+    };
+    let ElementKind::Wall(w) = &m.get(wall).unwrap().kind else {
+        unreachable!()
+    };
+    let lines = creabim_geom::takeoff::lines(&m);
+    let works = |l: &creabim_core::takeoff::Line| reno::works(&m, l.element, l.category);
+    // what stands and stays is no work
+    assert!(lines.iter().all(|l| works(l) != reno::Works::Existing));
+    // the door taken down walled up in the wall's own layers, all of it
+    let up: Vec<_> = lines
+        .iter()
+        .filter(|l| l.category == reno::WALLED_UP && l.element == door)
+        .collect();
+    assert!(!up.is_empty());
+    let t: f64 = up.iter().map(|l| l.thickness).sum();
+    assert!((t - w.thickness).abs() < 1e-6, "{t} vs {}", w.thickness);
+    for l in &up {
+        assert!((l.quantity.area - o.width * o.height).abs() < 1e-6);
+        assert!((l.quantity.volume - o.width * o.height * l.thickness).abs() < 1e-6);
+    }
+    // the new door's hole in the existing wall is demolition; the
+    // demolished wall too; the new door new work
+    let of = |want: Reno, wall: bool| {
+        m.iter()
+            .find(|e| {
+                e.reno == Some(want)
+                    && if wall {
+                        matches!(e.kind, ElementKind::Wall(_))
+                    } else {
+                        matches!(e.kind, ElementKind::Opening(_))
+                    }
+            })
+            .unwrap()
+            .id
+    };
+    let (gone, new_door) = (of(Reno::Demolished, true), of(Reno::New, false));
+    assert!(lines
+        .iter()
+        .any(|l| l.category == reno::OPENINGS_CUT && l.element == new_door));
+    assert!(lines
+        .iter()
+        .any(|l| l.element == gone && works(l) == reno::Works::Demolition));
+    assert!(lines
+        .iter()
+        .any(|l| l.element == new_door && works(l) == reno::Works::New));
+    // the table: the works as its outer groups, in their order
+    let t = creabim_geom::takeoff::table_measured(&m, &Layout::default(), false);
+    let top: Vec<String> = t
+        .schedule
+        .rows
+        .iter()
+        .zip(&t.depth)
+        .filter(|(r, d)| r.group && **d == 0)
+        .map(|(r, _)| r.cells[0].trim().to_string())
+        .collect();
+    assert_eq!(
+        top,
+        ["Demolition works", "Walling up of openings", "New works"],
+        "{top:?}"
+    );
+}
+
+#[test]
+fn a_take_off_without_a_renovation_is_as_it_was() {
+    let m = sample::sample_house();
+    let lines = creabim_geom::takeoff::lines(&m);
+    assert!(lines
+        .iter()
+        .all(|l| l.category != reno::WALLED_UP && l.category != reno::OPENINGS_CUT));
+    let t = creabim_geom::takeoff::table_measured(&m, &Default::default(), false);
+    assert!(!t.schedule.rows.iter().any(|r| r.cells[0].contains("works")));
+}
