@@ -169,7 +169,7 @@ impl CornerPreset {
 /// The one wall whose end meets the start (`at_end` false) or end of
 /// wall `id` at a corner, if exactly one does.
 pub fn corner_partner(model: &Model, id: ElementId, at_end: bool) -> Option<ElementId> {
-    let walls = uncovered(joinables(model));
+    let walls = joinables(model);
     let me = walls.iter().find(|j| j.id == id)?;
     let w = me.wall;
     let (p, other) = if at_end {
@@ -975,92 +975,7 @@ fn joins_among(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, Wal
 /// A curved wall's end standing in as a straight wall: id, wall, core.
 type StandIn = (ElementId, Wall, Option<(f64, f64)>);
 
-/// The straight walls lying wholly within another straight wall's body on
-/// their level (corners within a millimetre of its faces and ends): a
-/// short piece drawn into a stepped run (George 2026-12-14, KVL: a 0,16 m
-/// stub inside the thicker wall at an odskok) is no wall to join. Mitring
-/// the two ends of the run against it slanted them across the step and
-/// left a triangle notch. Such a wall joins nothing and nothing joins it:
-/// it stays square, hidden in the wall it lies in. Of two walls covering
-/// each other the later drawn is the covered one.
-fn covered(walls: &[Joinable]) -> HashSet<ElementId> {
-    const SLACK: f64 = 1e-3;
-    let rect = |w: &Wall| {
-        let (d, t) = (w.direction(), w.thickness / 2.0);
-        let n = d.perp();
-        [
-            w.start + n * t,
-            w.end + n * t,
-            w.end - n * t,
-            w.start - n * t,
-        ]
-    };
-    // is every corner of `a` within the body of `b`?
-    let inside = |a: &Wall, b: &Wall| {
-        let (d, len, t) = (b.direction(), b.length(), b.thickness / 2.0);
-        rect(a).iter().all(|c| {
-            let u = (*c - b.start).dot(d);
-            let s = (*c - b.start).perp_dot(d);
-            u >= -SLACK && u <= len + SLACK && s.abs() <= t + SLACK
-        })
-    };
-    let area = |w: &Wall| w.length() * w.thickness;
-    let mut out = HashSet::new();
-    for (i, a) in walls.iter().enumerate() {
-        if a.wall.is_arc() {
-            continue;
-        }
-        let hidden = walls.iter().enumerate().any(|(j, b)| {
-            j != i
-                && b.wall.level == a.wall.level
-                && !b.wall.is_arc()
-                && b.wall.thickness > 1e-9
-                && inside(a.wall, b.wall)
-                // a wall the same as `a`: only the later drawn is hidden
-                && (area(a.wall) < area(b.wall) - 1e-9 || !inside(b.wall, a.wall) || j < i)
-        });
-        if hidden {
-            out.insert(a.id);
-        }
-    }
-    out
-}
-
-/// `walls` without the ones lying inside another ([`covered`]).
-fn uncovered<'a>(walls: Vec<Joinable<'a>>) -> Vec<Joinable<'a>> {
-    let hidden = covered(&walls);
-    if hidden.is_empty() {
-        return walls;
-    }
-    walls
-        .into_iter()
-        .filter(|j| !hidden.contains(&j.id))
-        .collect()
-}
-
 fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, WallEnds> {
-    let hidden = covered(walls);
-    if hidden.is_empty() {
-        return joins_kept(walls, rules);
-    }
-    // the covered walls stay square and out of everyone's joins
-    let kept: Vec<Joinable> = walls
-        .iter()
-        .filter(|j| !hidden.contains(&j.id))
-        .map(|j| Joinable {
-            id: j.id,
-            wall: j.wall,
-            core: j.core,
-        })
-        .collect();
-    let mut out = joins_kept(&kept, rules);
-    for id in hidden {
-        out.insert(id, WallEnds::default());
-    }
-    out
-}
-
-fn joins_kept(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, WallEnds> {
     let mut out = HashMap::new();
     for (i, me) in walls.iter().enumerate() {
         let w = me.wall;
@@ -2107,7 +2022,7 @@ fn slide_onto(
 /// joined to them are looked at.
 pub fn ends_onto_joins(model: &Model, only: Option<&HashSet<ElementId>>) -> crate::Transaction {
     let mut tx = crate::Transaction::new("Wall ends onto the walls they join");
-    let walls = uncovered(joinables(model));
+    let walls = joinables(model);
     let rules = rules(model);
     let wanted = |a: ElementId, b: ElementId| only.is_none_or(|o| o.contains(&a) || o.contains(&b));
     let loc = |w: &Wall| crate::walls::location_line(model, w);
@@ -3174,11 +3089,12 @@ mod stepped {
     }
 
     #[test]
-    fn a_short_wall_inside_a_stepped_run_joins_nothing() {
+    fn a_short_wall_at_a_stepped_run_is_the_step() {
         // George 2026-12-14 (KVL): two 600 walls, the second carrying the
         // first on shifted 160 across (an odskok), a 160 long piece of
-        // 600 wall drawn in the second at the step: the run stays square
-        // at the step, the piece square inside it, no mitre, no notch
+        // 600 wall drawn across the step: it is the step, 600 thick. The
+        // first runs to its far face, the second starts there, the piece
+        // stays square; no mitre, no notch
         let v = DVec2::new;
         let f = footprints(&[
             (v(0.0, 0.16), v(5.0, 0.16), 0.6),
@@ -3187,12 +3103,12 @@ mod stepped {
         ]);
         assert_eq!(
             f[0],
-            vec![(0, -140), (0, 460), (5000, -140), (5000, 460)],
+            vec![(0, -140), (0, 460), (5600, -140), (5600, 460)],
             "{f:?}"
         );
         assert_eq!(
             f[1],
-            vec![(5000, -300), (5000, 300), (7000, -300), (7000, 300)],
+            vec![(5600, -300), (5600, 300), (7000, -300), (7000, 300)],
             "{f:?}"
         );
         assert_eq!(
