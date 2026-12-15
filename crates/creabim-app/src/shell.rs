@@ -2177,6 +2177,19 @@ impl CreaBimApp {
                     );
                 }
             }
+            // the sketch tool outlining what the ground's surface is (a
+            // road, a green strip): the long profiles split by it
+            "site" if arg == "surface" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Sketch) {
+                    self.run_action(ctx, &format!("tool:{i}"));
+                    let kind = crate::sketch::surface().unwrap_or_default();
+                    crate::sketch::set_surface(Some(kind));
+                    self.shell.tab_tool = Some(Tool::Sketch);
+                    self.status = crate::i18n::tr(
+                        "Kind of surface: click the corners of the road, green strip, footpath… round, click the first corner to close it. Its kind and description are in Properties. It is not printed; the long profiles of the connections split their row \"Kind of surface\" by it.",
+                    );
+                }
+            }
             "tab" => {
                 if let Some(i) = index.filter(|i| *i < crate::tooltabs::TABS.len()) {
                     self.shell.settings.tools_tab = i;
@@ -2206,6 +2219,7 @@ impl CreaBimApp {
                     if !again || *t != Tool::Sketch {
                         crate::sketch::set_network(None);
                         crate::sketch::set_mark(None);
+                        crate::sketch::set_surface(None);
                     }
                     // a chain begun in 3D ends with its tool (MU40)
                     self.pending_3d = None;

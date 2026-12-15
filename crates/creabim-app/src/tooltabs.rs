@@ -198,6 +198,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "Draw a utility network in the site plan: water, sewers, gas, power, lighting, telecom, heating, drainage. Colour, line type, DXF layer and code by its kind; proposed heavy, existing thin, cancelled crossed; set in Properties",
             ),
             act(
+                "site:surface",
+                "Kind of surface",
+                "ground-surface",
+                "Outline what the ground is (asphalt road, footpath, green strip, ditch, paved area…) in the site plan. Not printed: the long profiles of the water and sewer connections split their rows by it",
+            ),
+            act(
                 "catalogue.cat:site",
                 "Shafts and connections",
                 "site-catalogue",

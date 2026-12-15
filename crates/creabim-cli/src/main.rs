@@ -115,6 +115,8 @@ fn main() -> ExitCode {
     creabim_core::dss::set_dir(creabim_core::dss::folder_beside_program());
     creabim_core::mep::set_library(creabim_services::extlib::library_systems);
     creabim_core::takeoff::set_rebar_lines(creabim_geom::rebardetail::takeoff_lines);
+    // the long profiles name the parcels of the cadastre's map
+    creabim_geom::parcels::set_provider(creabim_exchange::kataster::model_parcels);
     // the norms' tables (the private pbs folder) where CREABIM_TABLES
     // names a folder of them: sheets drawn as the program draws them
     if let Some(dir) = std::env::var_os("CREABIM_TABLES") {

@@ -325,6 +325,70 @@ pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
     out
 }
 
+/// The C-register parcels of the map packages in `model` (its visible
+/// DXF references) with a closed boundary: each number and its boundary
+/// where the views show it, model metres. A map is read once per file and
+/// kept while the file stays as it was, so drawings that ask again stay
+/// quick. For [`creabim_geom::parcels::set_provider`].
+pub fn model_parcels(model: &creabim_core::Model) -> Vec<(String, Vec<glam::DVec2>)> {
+    use creabim_core::reference::RefSource;
+    use creabim_core::ElementKind;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Key = (String, Option<std::time::SystemTime>, u64, Option<u64>);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<Vec<MapParcel>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
+    let mut out: Vec<(String, Vec<glam::DVec2>)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Reference(r) = &e.kind else {
+            continue;
+        };
+        let RefSource::Dxf { path, unit } = &r.source else {
+            continue;
+        };
+        if r.hidden {
+            continue;
+        }
+        let file = creabim_core::refpath::resolved(path);
+        let meta = std::fs::metadata(&file).ok();
+        let key: Key = (
+            file.clone(),
+            meta.as_ref().and_then(|m| m.modified().ok()),
+            meta.as_ref().map_or(0, |m| m.len()),
+            unit.map(f64::to_bits),
+        );
+        let got = cache.lock().ok().and_then(|c| c.get(&key).cloned());
+        let parcels = match got {
+            Some(p) => p,
+            None => {
+                let Ok(bytes) = std::fs::read(&file) else {
+                    continue;
+                };
+                let d = crate::dxf::read(&crate::dxf::decode(&bytes), *unit);
+                let p = Arc::new(
+                    map_parcels(&d)
+                        .into_iter()
+                        .filter(|p| p.register == Register::C && p.ring.is_some())
+                        .collect::<Vec<_>>(),
+                );
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(key, p.clone());
+                }
+                p
+            }
+        };
+        for p in parcels.iter() {
+            if out.iter().any(|(n, _)| *n == p.number) {
+                continue;
+            }
+            if let Some(ring) = &p.ring {
+                out.push((p.number.clone(), ring.iter().map(|q| r.place(*q)).collect()));
+            }
+        }
+    }
+    out
+}
+
 /// Parcels' numbers in the cadastre's order: by the number before the
 /// slash, then after it ("9/2" before "225/1" before "225/10").
 pub fn parcel_order(a: &str, b: &str) -> std::cmp::Ordering {
