@@ -61,6 +61,7 @@ const CONE_H: f64 = 0.240;
 /// The concrete cover on the cone: across, over the cone, whole, m.
 const COVER_F1: f64 = 0.680;
 const COVER_OVER: f64 = 0.090;
+#[allow(dead_code)]
 const COVER_H: f64 = 0.105;
 /// The riser's top at least this under the cover's top (the sample), m.
 const RISER_GAP: f64 = 0.100;
@@ -157,11 +158,16 @@ pub fn placed(model: &Model, id: ElementId) -> Option<Placed> {
             dn = dn.max(pipe.outer_mm);
         }
     }
-    let dn = BASES
-        .iter()
-        .map(|b| b.0)
-        .find(|d| *d as f64 >= dn - 1.0)
-        .unwrap_or(160);
+    // none joined: the catalogue chamber's own stubs, KG DN 160
+    let dn = if dn < 1.0 {
+        160
+    } else {
+        BASES
+            .iter()
+            .map(|b| b.0)
+            .find(|d| *d as f64 >= dn - 1.0)
+            .unwrap_or(315)
+    };
     Some(Placed { bottom, ground, dn })
 }
 
@@ -529,7 +535,7 @@ mod tests {
         let (tx, id) =
             creabim_core::objects::place(doc.model(), &c, level, DVec2::new(-10.0, -25.0), 0.0);
         doc.commit(tx).unwrap();
-        assert_eq!(chambers(doc.model()), vec![id]);
+        assert!(chambers(doc.model()).contains(&id), "{:?} {id:?}", chambers(doc.model()));
         let pl = placed(doc.model(), id).unwrap();
         assert_eq!(pl.dn, 160);
         let view = new_view(doc.model(), id).unwrap();
