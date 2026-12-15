@@ -184,7 +184,7 @@ pub fn preview(
     let on = |q: DVec2, h: f64| o.to_plan(q).extend(z + h);
     for item in c.object.plan_symbol() {
         match item {
-            objects::SymbolItem::Loop(pts) => {
+            objects::SymbolItem::Loop(pts) | objects::SymbolItem::Fill(pts) => {
                 let mut v: Vec<DVec3> = pts.iter().map(|q| on(*q, 0.0)).collect();
                 v.extend(v.first().copied());
                 line(&v, thin);

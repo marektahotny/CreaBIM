@@ -413,6 +413,7 @@ pub(crate) fn type_from(category: TypeCategory, curtain: bool, p: &Props) -> Typ
             symbol: vec![],
             catalogue: label(p, "CatalogueKey").map(str::to_string),
             supply: None,
+            fire: None,
         }),
     }
 }

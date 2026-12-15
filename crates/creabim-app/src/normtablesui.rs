@@ -69,6 +69,7 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
                 creabim_geom::fireext::EXTINGUISHER,
                 creabim_geom::fireext::EXTINGUISHER_K,
                 creabim_geom::fireext::EXTINGUISHER_RULE,
+                creabim_geom::fireequip::EXTINGUISHER_HJ,
                 "fire_water_q",
                 "hose_device",
                 fireparams::ROOM_TYPE_USES,

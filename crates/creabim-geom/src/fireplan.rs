@@ -601,12 +601,21 @@ struct Door {
 }
 
 fn doors(model: &Model, level: ElementId, spaces: &[Space]) -> Vec<Door> {
+    doors_and(model, level, spaces, false)
+}
+
+/// The doors of the storey and, with `holes`, the holes through its walls
+/// one walks through (from the floor, at least 1.8 m high): a hose is
+/// laid through them as through a door.
+fn doors_and(model: &Model, level: ElementId, spaces: &[Space], holes: bool) -> Vec<Door> {
     let mut out = vec![];
     for e in model.iter() {
         let ElementKind::Opening(o) = &e.kind else {
             continue;
         };
-        if o.kind != OpeningKind::Door {
+        let walk_through =
+            holes && o.kind == OpeningKind::Hole && o.sill <= 0.05 && o.height >= 1.8;
+        if o.kind != OpeningKind::Door && !walk_through {
             continue;
         }
         let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
@@ -927,6 +936,122 @@ fn routes_by(model: &Model, level: ElementId, stairs: bool) -> Routes {
     out
 }
 
+/// The place of a room a hose serves worst (vyhl. 699/2004 § 12 ods. 4,
+/// STN 92 0400, 5.7: the farthest place of the zone along the hose's
+/// real way): where it is, how far the hose system serving it best is
+/// along the way, and how far that one reaches. No hose system reaching
+/// the room at all: `distance` infinite.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reach {
+    pub room: ElementId,
+    pub at: DVec2,
+    pub distance: f64,
+    pub limit: f64,
+}
+
+/// How far hose systems at `sources` (their place in plan and how far
+/// each reaches, m) reach into the rooms `rooms` of `level`: for each room
+/// its place served worst. The way runs as the escape routes are
+/// measured: straight across each room, through the middles of its doors
+/// (and of the open passages between rooms and the holes one walks
+/// through); a room's places are its
+/// corners and the middles of its sides, as the farthest place of a
+/// room from a door is one of its corners.
+pub fn hose_reach(
+    model: &Model,
+    level: ElementId,
+    sources: &[(DVec2, f64)],
+    rooms: &[ElementId],
+) -> Vec<Reach> {
+    let spaces = spaces(model, level);
+    let mut doors = doors_and(model, level, &spaces, true);
+    doors.extend(passages(&spaces));
+    let n = doors.len();
+    // each source: the room it stands in and its way to every door
+    let ways: Vec<(usize, Vec<f64>, DVec2, f64)> = sources
+        .iter()
+        .filter_map(|&(p, limit)| {
+            let home = space_at(&spaces, p)?;
+            let mut dist = vec![f64::INFINITY; n];
+            for (k, d) in doors.iter().enumerate() {
+                if d.sides.contains(&Some(home)) {
+                    dist[k] = p.distance(d.mid);
+                }
+            }
+            let mut done = vec![false; n];
+            while let Some(k) = (0..n)
+                .filter(|&k| !done[k] && dist[k].is_finite())
+                .min_by(|a, b| dist[*a].total_cmp(&dist[*b]))
+            {
+                done[k] = true;
+                for j in 0..n {
+                    let shared = doors[k]
+                        .sides
+                        .iter()
+                        .flatten()
+                        .any(|i| doors[j].sides.contains(&Some(*i)));
+                    if j != k && shared {
+                        let via = dist[k] + doors[k].mid.distance(doors[j].mid);
+                        if via < dist[j] {
+                            dist[j] = via;
+                        }
+                    }
+                }
+            }
+            Some((home, dist, p, limit))
+        })
+        .collect();
+    let mut out = vec![];
+    for (i, sp) in spaces.iter().enumerate() {
+        if !rooms.contains(&sp.id) {
+            continue;
+        }
+        let o = &sp.outline;
+        let places: Vec<DVec2> = (0..o.len())
+            .flat_map(|k| [o[k], (o[k] + o[(k + 1) % o.len()]) / 2.0])
+            .collect();
+        let own: Vec<usize> = (0..n)
+            .filter(|&k| doors[k].sides.contains(&Some(i)))
+            .collect();
+        // each place: the source serving it best, by what is left of its
+        // reach
+        let mut worst: Option<Reach> = None;
+        for &q in &places {
+            let mut best = (f64::INFINITY, f64::INFINITY, 0.0);
+            for (home, dist, p, limit) in &ways {
+                let d = if *home == i {
+                    p.distance(q)
+                } else {
+                    own.iter()
+                        .map(|&k| dist[k] + doors[k].mid.distance(q))
+                        .fold(f64::INFINITY, f64::min)
+                };
+                if d - limit < best.0 {
+                    best = (d - limit, d, *limit);
+                }
+            }
+            let r = Reach {
+                room: sp.id,
+                at: q,
+                distance: best.1,
+                limit: best.2,
+            };
+            let over = |r: &Reach| {
+                if r.distance.is_finite() {
+                    r.distance - r.limit
+                } else {
+                    f64::INFINITY
+                }
+            };
+            if worst.as_ref().is_none_or(|w| over(&r) > over(w)) {
+                worst = Some(r);
+            }
+        }
+        out.extend(worst);
+    }
+    out
+}
+
 /// Everything the fire safety plan `view` of `level` draws over the
 /// architect's plan; `mm` is metres to a paper millimetre.
 pub fn items(model: &Model, view: ElementId, level: ElementId, mm: f64) -> Vec<PlanItem> {
@@ -1083,7 +1208,62 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         -DVec2::X,
         1.0,
     );
-    words(&mut items, y, "escape route, the exit to the open air");
+    y -= words(&mut items, y, "escape route, the exit to the open air") + 9.0;
+    // the fire equipment the model has, in the legend's symbols
+    use creabim_core::objects::{FireAgent, FireKind, SymbolItem};
+    let mut kinds: Vec<(bool, FireAgent)> = vec![];
+    for e in model.iter() {
+        if let Some(f) = creabim_core::objects::type_of(model, e).and_then(|t| t.fire.as_ref()) {
+            let k = (f.kind != FireKind::Extinguisher, f.agent);
+            let k = if k.0 { (true, FireAgent::Water) } else { k };
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+    }
+    kinds.sort_by_key(|k| (!k.0, k.1 as u8));
+    for (hose, agent) in kinds {
+        let (symbol, what) = if hose {
+            (
+                creabim_core::catalogue::fire::hose_symbol(),
+                "hose device: hose reel (wall hydrant)",
+            )
+        } else {
+            (
+                creabim_core::catalogue::fire::extinguisher_symbol(agent),
+                match agent {
+                    FireAgent::Powder => "portable fire extinguisher, powder",
+                    FireAgent::Water => "portable fire extinguisher, water",
+                    FireAgent::Co2 => "portable fire extinguisher, CO2 (snow)",
+                    FireAgent::Foam => "portable fire extinguisher, foam",
+                },
+            )
+        };
+        // the symbol 8 mm wide on paper, its base line under the words
+        let k = 16.0;
+        let at = |p: DVec2| DVec2::new(SAMPLE / 2.0 + p.x * k, y - 2.0 - p.y * k);
+        for it in symbol {
+            match it {
+                SymbolItem::Fill(pts) => items.push(PlanItem::Shade {
+                    id: view,
+                    points: pts.into_iter().map(at).collect(),
+                    rgb: [0.0, 0.0, 0.0],
+                }),
+                other => {
+                    for (a, b) in other.segments() {
+                        items.push(PlanItem::Curve {
+                            id: view,
+                            points: vec![at(a), at(b)],
+                            rgb: [0.0, 0.0, 0.0],
+                            dashed: false,
+                            width: 0.25,
+                        });
+                    }
+                }
+            }
+        }
+        y -= words(&mut items, y, what) + 9.0;
+    }
     PlanView { items }
 }
 

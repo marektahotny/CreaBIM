@@ -60,12 +60,15 @@ pub enum ObjectCategory {
     /// What stands on the plot where the networks come in: the water
     /// meter shaft, inspection chambers, the meter pillars, soakaways.
     Site,
+    /// Fire protection: portable fire extinguishers, hose reels and wall
+    /// hydrants (their fire data in [`ObjectType::fire`]).
+    Fire,
     #[default]
     Other,
 }
 
 impl ObjectCategory {
-    pub const ALL: [ObjectCategory; 21] = [
+    pub const ALL: [ObjectCategory; 22] = [
         ObjectCategory::Bathroom,
         ObjectCategory::Kitchen,
         ObjectCategory::Living,
@@ -86,6 +89,7 @@ impl ObjectCategory {
         ObjectCategory::Medical,
         ObjectCategory::Entourage,
         ObjectCategory::Site,
+        ObjectCategory::Fire,
         ObjectCategory::Other,
     ];
 
@@ -111,6 +115,7 @@ impl ObjectCategory {
             ObjectCategory::Medical => "Medical gases",
             ObjectCategory::Entourage => "Entourage",
             ObjectCategory::Site => "Site and connections",
+            ObjectCategory::Fire => "Fire protection",
             ObjectCategory::Other => "Other",
         }
     }
@@ -126,6 +131,7 @@ impl ObjectCategory {
                 | ObjectCategory::Hvac
                 | ObjectCategory::Medical
                 | ObjectCategory::Site
+                | ObjectCategory::Fire
         )
     }
 
@@ -141,6 +147,7 @@ impl ObjectCategory {
             ObjectCategory::Hvac => "M",
             ObjectCategory::Medical => "G",
             ObjectCategory::Site => "X",
+            ObjectCategory::Fire => "PO",
             _ => "F",
         }
     }
@@ -399,6 +406,19 @@ pub const IFC_CLASSES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "IfcFireSuppressionTerminal",
+        "IfcFireSuppressionTerminalType",
+        &[
+            "BREECHINGINLET",
+            "FIREHYDRANT",
+            "HOSEREEL",
+            "SPRINKLER",
+            "SPRINKLERDEFLECTOR",
+            "USERDEFINED",
+            "NOTDEFINED",
+        ],
+    ),
+    (
         "IfcValve",
         "IfcValveType",
         &[
@@ -627,6 +647,9 @@ pub enum SymbolItem {
         at: DVec2,
         text: String,
     },
+    /// A closed outline filled solid in the pen's colour (the agent's
+    /// mark in a fire extinguisher's symbol).
+    Fill(Vec<DVec2>),
 }
 
 impl SymbolItem {
@@ -638,7 +661,9 @@ impl SymbolItem {
                 .collect::<Vec<_>>()
         };
         match self {
-            SymbolItem::Loop(p) | SymbolItem::Net { points: p, .. } => closed(p),
+            SymbolItem::Loop(p) | SymbolItem::Net { points: p, .. } | SymbolItem::Fill(p) => {
+                closed(p)
+            }
             SymbolItem::Line(a, b) => vec![(*a, *b)],
             SymbolItem::Text { .. } => vec![],
         }
@@ -681,6 +706,77 @@ pub struct ObjectType {
     /// it differs from the usual for its kind ([`Supply::usual`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supply: Option<Supply>,
+    /// A piece of fire equipment: what it is and its figures from the
+    /// maker's data sheet (an extinguisher's rating, a hose reel's hose).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire: Option<FireEquipment>,
+}
+
+/// What a piece of fire equipment is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FireKind {
+    /// A portable fire extinguisher (STN EN 3-7).
+    #[default]
+    Extinguisher,
+    /// A hose reel with a semi-rigid hose (STN EN 671-1).
+    HoseReel,
+    /// A wall hydrant with a lay-flat hose (STN EN 671-2).
+    WallHydrant,
+}
+
+/// What puts the fire out, as the plan symbols of fire protection tell
+/// extinguishers apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FireAgent {
+    #[default]
+    Powder,
+    Water,
+    Co2,
+    Foam,
+}
+
+/// A piece of fire equipment's figures, as its maker's data sheet gives
+/// them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FireEquipment {
+    pub kind: FireKind,
+    /// An extinguisher's agent.
+    #[serde(default)]
+    pub agent: FireAgent,
+    /// An extinguisher's rating as the data sheet prints it ("21A 113B
+    /// C"): its classes A and B decide its fire units (table 1 of STN 92
+    /// 0202).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rating: String,
+    /// The extinguisher's agent, kg (litres for water and foam).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub amount: f64,
+    /// A hose's inner diameter, mm (19, 25, 33; 52 a wall hydrant's).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hose_mm: f64,
+    /// A hose's length, m.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hose_m: f64,
+}
+
+impl FireEquipment {
+    /// The rating of class `class` (`'A'`, `'B'`) as printed: "21A".
+    pub fn class_rating(&self, class: char) -> Option<String> {
+        self.rating
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '/')
+            .map(str::trim)
+            .find(|w| {
+                w.len() > 1
+                    && w.ends_with(class)
+                    && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit())
+            })
+            .map(str::to_string)
+    }
+
+    /// A hose system, not an extinguisher.
+    pub fn is_hose(&self) -> bool {
+        matches!(self.kind, FireKind::HoseReel | FireKind::WallHydrant)
+    }
 }
 
 /// An appliance's connection to the electrical and gas installations:
@@ -1486,6 +1582,7 @@ pub fn from_meshes(
             symbol: vec![],
             catalogue: Some(key.to_string()),
             supply: None,
+            fire: None,
         },
         materials,
     })
@@ -1903,6 +2000,7 @@ mod tests {
             symbol: vec![],
             catalogue: None,
             supply: None,
+            fire: None,
         };
         let (lo, hi) = t.bounds();
         assert!((lo - DVec3::new(-1.0, -1.0, 0.0)).length() < 1e-9, "{lo}");

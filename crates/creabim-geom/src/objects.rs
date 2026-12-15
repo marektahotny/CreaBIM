@@ -64,6 +64,11 @@ pub fn object_plan(model: &Model, e: &Element, cut_height: f64) -> Vec<PlanItem>
                 a: o.to_plan(a),
                 b: o.to_plan(b),
             },
+            SymbolItem::Fill(pts) => PlanItem::Shade {
+                id: e.id,
+                points: pts.into_iter().map(|p| o.to_plan(p)).collect(),
+                rgb: [0.0, 0.0, 0.0],
+            },
         })
         .collect();
     items.extend(connector_marks(model, e));

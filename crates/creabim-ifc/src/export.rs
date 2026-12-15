@@ -1374,6 +1374,7 @@ fn object_type(
     for s in o.plan_symbol() {
         let pts: Vec<DVec2> = match s {
             creabim_core::objects::SymbolItem::Loop(mut p)
+            | creabim_core::objects::SymbolItem::Fill(mut p)
             | creabim_core::objects::SymbolItem::Net { points: mut p, .. } => {
                 if let Some(first) = p.first().copied() {
                     p.push(first);

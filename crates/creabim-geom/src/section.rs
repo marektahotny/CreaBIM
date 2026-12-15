@@ -1658,10 +1658,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                                 v.coordination
                                     || v.trade.is_none_or(|t| t.shows_element(model, i.id))
                             } else {
-                                !matches!(
-                                    creabim_core::viewmodes::belongs_id(model, i.id),
-                                    creabim_core::viewmodes::Belongs::Trade(_)
-                                ) && !is_service(i.id)
+                                !creabim_core::viewmodes::belongs_id(model, i.id)
+                                    .off_building_drawing(v.fire_zones)
+                                    && !is_service(i.id)
                                     && !crate::elplan::is_wiring_device(model, i.id)
                             }
                     })
@@ -2054,10 +2053,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     if !services && !site {
         d.items.retain(|it| {
             outlets.contains(&it.id())
-                || !matches!(
-                    creabim_core::viewmodes::belongs_id(model, it.id()),
-                    creabim_core::viewmodes::Belongs::Trade(_)
-                )
+                || !creabim_core::viewmodes::belongs_id(model, it.id())
+                    .off_building_drawing(v.fire_zones)
         });
     }
     // one trade's drawing, plan, section or 3D, leaves out the other

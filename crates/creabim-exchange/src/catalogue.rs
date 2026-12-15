@@ -117,6 +117,7 @@ pub fn object(
             symbol: vec![],
             catalogue: Some(key.to_string()),
             supply: None,
+            fire: None,
         },
         materials,
     })

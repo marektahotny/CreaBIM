@@ -296,6 +296,7 @@ fn object_of(
             symbol: vec![],
             catalogue: Some(key),
             supply: None,
+            fire: None,
         },
         materials,
         source: source(&maker, &f.file, type_name),
