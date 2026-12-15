@@ -65,12 +65,74 @@ pub struct Unit {
     pub efficiency: Option<f64>,
     #[serde(rename = "prikon", default)]
     pub power_w: Option<f64>,
+    /// The maker's fan curve: the most external pressure the unit has
+    /// left for the ducts (its filters G4 in), Pa, by the flow, m³/h,
+    /// the flow rising; empty where no curve is in hand.
+    #[serde(rename = "krivka", default, skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<[f64; 2]>,
+    /// Where `curve` comes from.
+    #[serde(
+        rename = "zdrojKrivky",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub curve_source: String,
 }
 
 impl Unit {
+    /// The external pressure the unit has left for the ducts at `flow`
+    /// m³/h by its curve, Pa (linear between the points read off the
+    /// maker's graph, 0 past its end); none without a curve.
+    pub fn reserve(&self, flow: f64) -> Option<f64> {
+        let c = &self.curve;
+        let first = c.first()?;
+        if flow <= first[0] {
+            return Some(first[1]);
+        }
+        for w in c.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if flow <= b[0] {
+                let k = if b[0] > a[0] {
+                    (flow - a[0]) / (b[0] - a[0])
+                } else {
+                    1.0
+                };
+                return Some((a[1] + (b[1] - a[1]) * k).max(0.0));
+            }
+        }
+        Some(0.0)
+    }
+
+    /// Where the unit runs at `flow` against the larger of the two
+    /// sides' losses `need` Pa: its curve's pressure there.
+    pub fn duty(&self, flow: f64, need: f64) -> Option<Duty> {
+        Some(Duty {
+            flow,
+            need,
+            reserve: self.reserve(flow)?,
+        })
+    }
+
     /// Whether the unit hangs under the ceiling (Pro, Easy2) instead of standing at a wall (Pro-V, Slim).
     pub fn on_ceiling(&self) -> bool {
         !matches!(self.series.as_str(), "Pro-V" | "Slim")
+    }
+}
+
+/// A central unit's duty point: the flow it runs at, m³/h, the pressure
+/// the ducts of the worse side need there and what its fan curve has
+/// left at that flow, Pa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Duty {
+    pub flow: f64,
+    pub need: f64,
+    pub reserve: f64,
+}
+
+impl Duty {
+    /// The fan covers the flow against the ducts' loss.
+    pub fn ok(&self) -> bool {
+        self.need <= self.reserve + 1e-9
     }
 }
 
@@ -189,7 +251,23 @@ pub fn catalogue() -> &'static Catalogue {
         Catalogue {
             vat: b.vat,
             note: b.note.clone(),
-            units: extlib::devices(extlib::HR_UNITS, &b.units).to_vec(),
+            // a unit the library wrote before the curves came keeps the
+            // built-in one's curve (same code, flow and spigots)
+            units: extlib::devices(extlib::HR_UNITS, &b.units)
+                .iter()
+                .map(|u| {
+                    let mut u = u.clone();
+                    if u.curve.is_empty() {
+                        if let Some(own) = b.units.iter().find(|x| {
+                            x.code == u.code && x.q_max == u.q_max && x.spigot == u.spigot
+                        }) {
+                            u.curve = own.curve.clone();
+                            u.curve_source = own.curve_source.clone();
+                        }
+                    }
+                    u
+                })
+                .collect(),
             room_units: extlib::devices(extlib::HR_ROOM_UNITS, &b.room_units).to_vec(),
             items: extlib::devices(extlib::HR_PARTS, &b.items).to_vec(),
         }
@@ -207,6 +285,28 @@ fn check_zdroj(s: &str) -> Result<(), String> {
     crate::extlib::check_text("zdroj", s, true, 1000)
 }
 
+/// A fan curve: flows rising from 0, pressures falling, both in range,
+/// and where it comes from.
+fn check_curve(c: &[[f64; 2]], source: &str) -> Result<(), String> {
+    if c.is_empty() {
+        return Ok(());
+    }
+    if c.len() < 2 {
+        return Err("krivka: at least two points [m³/h, Pa]".into());
+    }
+    for (i, p) in c.iter().enumerate() {
+        crate::extlib::check_number("krivka m³/h", p[0], 0.0, 20000.0)?;
+        crate::extlib::check_number("krivka Pa", p[1], 0.0, 5000.0)?;
+        if i > 0 && (p[0] <= c[i - 1][0] || p[1] > c[i - 1][1]) {
+            return Err("krivka: the flow must rise and the pressure must not".into());
+        }
+    }
+    if source.trim().is_empty() {
+        return Err("krivka without \"zdrojKrivky\" (the maker's graph it is read from)".into());
+    }
+    crate::extlib::check_text("zdrojKrivky", source, true, 1000)
+}
+
 /// A price in € without VAT, where given.
 fn check_eur(p: Option<f64>) -> Result<(), String> {
     match p {
@@ -222,6 +322,7 @@ fn same_but_source<T: Serialize>(a: &T, b: &T) -> bool {
         if let Some(m) = v.as_object_mut() {
             m.remove("zdroj");
             m.remove("zdrojEnergia");
+            m.remove("zdrojKrivky");
         }
         v
     };
@@ -261,6 +362,7 @@ impl crate::extlib::Device for Unit {
         if let Some(e) = u.efficiency {
             check_number("ucinnost", e, 0.0, 1.0)?;
         }
+        check_curve(&u.curve, &u.curve_source)?;
         check_zdroj(&u.source)?;
         Ok(u)
     }
@@ -393,9 +495,24 @@ pub enum Route {
     Split,
 }
 
+/// How ducts over the top storey's ceiling, under the cold attic, are
+/// laid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attic {
+    /// On the ceiling's vapour barrier, under its insulation: in the
+    /// warm part of the build-up (George 2026-12-15); the duct sizing
+    /// checks the air at the temperature the build-up gives round them.
+    InCeiling,
+    /// Over the ceiling's insulation, each wrapped in the mineral wool mat
+    /// with Al foil like the outdoor air ducts.
+    Wrapped,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opts {
     pub route: Route,
+    /// Ducts over the top storey's ceiling.
+    pub attic: Attic,
     /// The unit's series: "Pro-V" or "Slim" (at a wall), "Pro" or "Easy2" (under the ceiling).
     pub series: String,
     /// The most air one duct Ø75 carries, m³/h (GP: 15–50 recommended
@@ -440,10 +557,27 @@ pub fn wants_central(model: &Model) -> bool {
     placed || !marked
 }
 
+/// The storey whose rooms have nothing heated above them: the highest
+/// with rooms. Over its ceiling is the attic or the roof, so ducts laid
+/// "over the ceiling" there run through unheated space (George
+/// 2026-12-15: the extract hoses of a one-storey house ran bare through
+/// the cold attic). None without rooms.
+pub fn top_storey(model: &Model) -> Option<ElementId> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) => model.level(r.level).map(|l| (r.level, l.elevation)),
+            _ => None,
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
 impl Default for Opts {
     fn default() -> Self {
         Self {
             route: Route::Split,
+            attic: Attic::InCeiling,
             series: "Pro-V".into(),
             per_duct: 45.0,
             runs_per_valve: 1,
@@ -600,6 +734,8 @@ pub struct Design {
     pub branches: Vec<Branch>,
     pub dp_supply: f64,
     pub dp_extract: f64,
+    /// The unit's duty point on its fan curve, where the unit has one.
+    pub duty: Option<Duty>,
     pub transfers: Vec<Transfer>,
     pub room_units: Vec<RoomUnits>,
     pub warnings: Vec<String>,
@@ -608,6 +744,9 @@ pub struct Design {
     pub z: f64,
     /// The height the extract side runs at, m (`z` unless split).
     pub z_extract: f64,
+    /// The ducts over the ceiling run in the cold attic wrapped in the mat
+    /// (none for those laid in the ceiling's insulation).
+    pub attic_wrap: bool,
 }
 
 struct RoomGeo {
@@ -1427,6 +1566,39 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     };
     d.z = z;
     d.z_extract = if o.route == Route::Split { ceiling } else { z };
+    // over the top storey's ceiling is the unheated attic
+    if o.route != Route::Floor && central && d.level.is_some() && d.level == top_storey(model) {
+        let laid_in = match (o.attic, d.level) {
+            (Attic::InCeiling, Some(level)) => {
+                ceiling_bed(model, level, unit_room.map(|i| geo[i].outline.clone()))
+            }
+            _ => None,
+        };
+        match laid_in {
+            Some(bed) => {
+                // on the vapour barrier, the GP hose's axis its radius over it
+                let axis = bed + GP_OUTER / 2.0;
+                if o.route == Route::Ceiling {
+                    d.z = axis;
+                }
+                d.z_extract = axis;
+                d.warnings.push(
+                    "Potrubie nad stropom najvyššieho podlažia leží na parozábrane stropu pod jeho tepelnou izoláciou: prestupy parozábranou utesniť; teplotu okolo potrubia zo skladby stropu a ochladenie vzduchu ukáže Dimenzovanie potrubí VZT › Izolácia potrubí a kondenzácia.".into(),
+                );
+            }
+            None => {
+                d.attic_wrap = true;
+                if o.attic == Attic::InCeiling {
+                    d.warnings.push(
+                        "Strop najvyššieho podlažia nemá skladbu s tepelnou izoláciou: potrubie nad ním nemožno uložiť do izolácie stropu, je obalené rohožou.".into(),
+                    );
+                }
+                d.warnings.push(
+                    "Potrubie nad stropom najvyššieho podlažia vedie nevykurovaným podkrovím: hadice, rozdeľovač aj prípojka sú obalené rohožou z minerálnej vlny s Al fóliou hr. 30 mm ako potrubie vonkajšieho vzduchu; tepelnú stratu a ochladenie vzduchu ukáže Dimenzovanie potrubí VZT › Izolácia potrubí a kondenzácia.".into(),
+                );
+            }
+        }
+    }
     if central {
         match unit_room {
             None => d.warnings.push(
@@ -1763,11 +1935,9 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 place[j] = (at, 0.25 + 0.1 * rank as f64);
             }
         }
-        for (j, run) in runs.iter().enumerate() {
-            let ri = run.room;
-            let ti = run.terminal;
-            let t = d.rooms[ri].terminals[ti].clone();
-            let supply = d.rooms[ri].role == Role::Supply;
+        // both ways of every run, finished to its place at the manifold
+        let mut ways: Vec<[Vec<DVec2>; 2]> = vec![];
+        for j in 0..runs.len() {
             let (target, off) = place[j];
             let finish = |(mut pts, room): (Vec<DVec2>, usize)| -> Vec<DVec2> {
                 let last = *pts.last().unwrap();
@@ -1798,19 +1968,48 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 pts.dedup_by(|a, b| a.distance(*b) < 0.02);
                 no_jog(straighten(pts))
             };
-            let laid: Vec<&Vec<DVec2>> = d
-                .branches
-                .iter()
-                .filter(|b| b.supply == supply)
-                .map(|b| &b.path)
-                .collect();
             let [a, b] = heads[j].clone();
-            let (pa, pb) = (finish(a), finish(b));
-            let pts = if crossings(&pb, &laid) < crossings(&pa, &laid) {
-                pb
-            } else {
-                pa
-            };
+            ways.push([finish(a), finish(b)]);
+        }
+        // each takes the way crossing (or running along) the runs of its
+        // side the least: first against those laid before it, then once
+        // more against all the others' choices, so two runs of one room
+        // never share a line where the first laid took the other's
+        // natural way (starter house kitchen 2026-12-15)
+        let side_of = |j: usize| d.rooms[runs[j].room].role == Role::Supply;
+        let mut pick = vec![0usize; runs.len()];
+        for j in 0..runs.len() {
+            let laid: Vec<&Vec<DVec2>> = (0..j)
+                .filter(|&i| side_of(i) == side_of(j))
+                .map(|i| &ways[i][pick[i]])
+                .collect();
+            if crossings(&ways[j][1], &laid) < crossings(&ways[j][0], &laid) {
+                pick[j] = 1;
+            }
+        }
+        for _ in 0..3 {
+            let mut changed = false;
+            for j in 0..runs.len() {
+                let others: Vec<&Vec<DVec2>> = (0..runs.len())
+                    .filter(|&i| i != j && side_of(i) == side_of(j))
+                    .map(|i| &ways[i][pick[i]])
+                    .collect();
+                let now = crossings(&ways[j][pick[j]], &others);
+                if crossings(&ways[j][1 - pick[j]], &others) < now {
+                    pick[j] = 1 - pick[j];
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (j, run) in runs.iter().enumerate() {
+            let ri = run.room;
+            let ti = run.terminal;
+            let t = d.rooms[ri].terminals[ti].clone();
+            let supply = d.rooms[ri].role == Role::Supply;
+            let pts = ways[j][pick[j]].clone();
             let length = path_length(&pts) + 2.0 * 0.3;
             let flow = t.flow / t.ducts as f64;
             let (v, rpm) = gp_friction(flow);
@@ -1906,20 +2105,30 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
         }
         if let Some(u) = d.unit.map(|i| &cat.units[i]) {
             let worst = d.dp_supply.max(d.dp_extract);
-            if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA {
-                d.warnings.push(format!(
-                    "Jednotka {} dáva {:.0} m³/h pri {:.0} Pa (katalóg): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
-                    u.name, u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
-                ));
-            } else {
-                d.warnings.push(format!(
-                    "Jednotka {}: {:.0} m³/h a {:.0} Pa sú mimo katalógového bodu {:.0} m³/h pri {:.0} Pa, overiť podľa krivky ventilátora.",
-                    u.name, d.flow, worst, u.q_max, UNIT_PRESSURE_PA
-                ));
+            d.duty = u.duty(d.flow, worst);
+            // no maker named in what the check says (George 2026-12-15:
+            // the outputs serve public procurement too)
+            match d.duty {
+                Some(duty) if duty.ok() => d.warnings.push(format!(
+                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): vyhovuje, zostáva {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
+                    duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract, duty.reserve - duty.need
+                )),
+                Some(duty) => d.warnings.push(format!(
+                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu len {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): NEVYHOVUJE, zvoliť väčšiu jednotku alebo znížiť straty.",
+                    duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract
+                )),
+                None if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA => d.warnings.push(format!(
+                    "Jednotka dáva {:.0} m³/h pri {:.0} Pa (technický list): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov. Krivku ventilátora tejto jednotky program nemá.",
+                    u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
+                )),
+                None => d.warnings.push(format!(
+                    "Jednotka: {:.0} m³/h a {:.0} Pa sú mimo bodu technického listu {:.0} m³/h pri {:.0} Pa a krivku ventilátora program nemá: overiť podľa krivky výrobcu.",
+                    d.flow, worst, u.q_max, UNIT_PRESSURE_PA
+                )),
             }
         }
         d.warnings.push(
-            format!("Tlakové straty: potrubie GP podľa grafu ATREA (katalóg prvkov 26/06 str. 53, dĺžku graf neuvádza, berie sa na 1 m), prechodová komora PKS (str. 52) a protidažďová žalúzia PZ (str. 53) podľa grafov ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi Spiro R = D, ζ {} podľa kalkulačky REMAK. Straty tanierových ventilov KI/KO, odbočiek a tlmičov katalóg ATREA neudáva: doplniť od výrobcu.",
+            format!("Tlakové straty: ohybné potrubie Ø90/75 podľa grafu výrobcu (dĺžku graf neuvádza, berie sa na 1 m), prechodová komora a protidažďová žalúzia podľa grafov výrobcu, ohyby ohybného potrubia ζ {} na ohyb (predpoklad: výrobca hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi R = D, ζ {} podľa výpočtovej pomôcky výrobcu VZT. Straty tanierových ventilov, odbočiek a tlmičov katalóg výrobcu rozvodov neudáva: doplniť od výrobcu.",
                 comma(o.zeta_bend),
                 d.unit.map_or(160.0, |i| cat.units[i].spigot),
                 comma(d.main_length[0]),
@@ -2005,7 +2214,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let axis = o.room_unit_at + ru.hole / 2.0;
             if geo[i].height - axis < ROOM_UNIT_CLEAR - 1e-6 {
                 d.warnings.push(format!(
-                    "{} {}: os otvoru jednotky vo výške {:.2} m je bližšie ako 0,30 m pod stropom ({:.2} m): znížiť osadenie (návod Blauberg, str. 8).",
+                    "{} {}: os otvoru jednotky vo výške {:.2} m je bližšie ako 0,30 m pod stropom ({:.2} m): znížiť osadenie (montážny návod výrobcu jednotky).",
                     r.number, r.name, axis, geo[i].height
                 ));
             }
@@ -2050,7 +2259,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 Some(_) => (None, "akustický výpočet rozvodu: doplniť útlm tlmiča a ventilu z katalógu".to_string()),
                 None => (
                     None,
-                    "technický list ATREA udáva len akustický výkon do okolia; Lw do potrubia, útlm tlmiča a ventilu chýba (návrhový program ATREA)".to_string(),
+                    "technický list jednotky udáva len akustický výkon do okolia; Lw do potrubia, útlm tlmiča a ventilu chýba (návrhový program výrobcu)".to_string(),
                 ),
             },
             _ => continue,
@@ -2066,7 +2275,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     }
     if d.flow > 0.0 {
         d.warnings.push(
-            "Rozvod podľa ATREA Katalógu prvkov A2328 26/06: potrubie GP Ø90/75 (najviac 50 m³/h na trasu) sa napája spojovacou sadou R316303 na tvarovky DN100 označené GP: na rozdeľovači odbočky OBJ-T 90° z hrdla jednotky na Ø100, v miestnosti tanierový ventil KI/KO Ø100. Strata potrubia GP podľa grafu výrobcu (str. 53, berie sa na 1 m).".into(),
+            "Rozvod podľa katalógu prvkov výrobcu: ohybné potrubie Ø90/75 (najviac 50 m³/h na trasu) sa napája spojovacou sadou na tvarovky DN100: na rozdeľovači odbočky 90° z hrdla jednotky na Ø100, v miestnosti tanierový ventil Ø100. Strata ohybného potrubia podľa grafu výrobcu (berie sa na 1 m).".into(),
         );
     }
     d.warnings.push(if residential {
@@ -2235,6 +2444,95 @@ fn hole(model: &Model, wall: ElementId, p: DVec2, z: f64, size: f64) -> Option<E
     ))
 }
 
+/// The outer diameter of a GP hose, m (Ø90/75).
+const GP_OUTER: f64 = 0.09;
+
+/// Where a duct laid on the vapour barrier of the ceiling over storey
+/// `level` rests, m above the level: the ceiling's underside and its
+/// layers under the lowest insulation layer of its build-up. The ceiling
+/// over `over` (a room's outline) when it has one, else any of the
+/// storey's; None without a build-up with insulation.
+fn ceiling_bed(model: &Model, level: ElementId, over: Option<Vec<DVec2>>) -> Option<f64> {
+    use creabim_core::assembly::LayerFunction;
+    let beds: Vec<(f64, Option<Vec<DVec2>>)> = model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Ceiling(c) = &e.kind else {
+                return None;
+            };
+            if c.level != level {
+                return None;
+            }
+            let ElementKind::Assembly(a) = &model.get(c.assembly?)?.kind else {
+                return None;
+            };
+            // layers from the top: the lowest insulation, and all under it
+            let k = a
+                .layers
+                .iter()
+                .rposition(|l| l.function == LayerFunction::Insulation)?;
+            let under: f64 = a.layers[k + 1..].iter().map(|l| l.thickness).sum();
+            Some((c.height + under, c.outline(model)))
+        })
+        .collect();
+    let centre = over
+        .as_ref()
+        .map(|o| o.iter().fold(DVec2::ZERO, |s, p| s + *p) / o.len().max(1) as f64);
+    beds.iter()
+        .find(|(_, o)| match (o, centre) {
+            (Some(o), Some(c)) => creabim_core::polygon::contains(o, c),
+            _ => false,
+        })
+        .or(beds.first())
+        .map(|b| b.0)
+}
+
+/// The collars sealing a duct to a vapour barrier: catalogue key and the
+/// outer diameters it takes, mm (the maker's SK technical sheet).
+const COLLARS: [(&str, f64, f64); 6] = [
+    ("manzeta50", 50.0, 70.0),
+    ("manzeta75", 75.0, 90.0),
+    ("manzeta100", 100.0, 110.0),
+    ("manzeta125", 125.0, 140.0),
+    ("manzeta150", 150.0, 165.0),
+    ("manzeta200", 200.0, 220.0),
+];
+
+/// The underside of the top storey's ceiling over plan point `at`, m
+/// above the level, where it is the storey `level` and the ceiling's
+/// build-up has a vapour barrier (a membrane layer); None elsewhere.
+fn barrier_at(model: &Model, level: ElementId, at: DVec2) -> Option<f64> {
+    use creabim_core::assembly::LayerFunction;
+    if top_storey(model) != Some(level) {
+        return None;
+    }
+    model.iter().find_map(|e| {
+        let ElementKind::Ceiling(c) = &e.kind else {
+            return None;
+        };
+        if c.level != level {
+            return None;
+        }
+        let ElementKind::Assembly(a) = &model.get(c.assembly?)?.kind else {
+            return None;
+        };
+        if !a
+            .layers
+            .iter()
+            .any(|l| l.function == LayerFunction::Membrane)
+        {
+            return None;
+        }
+        creabim_core::polygon::contains(&c.outline(model)?, at).then_some(c.height)
+    })
+}
+
+/// The insulation of the ducts over the ceiling under the cold attic,
+/// mm: the catalogue's mineral wool mat with aluminium foil, 30 mm
+/// (ATREA R336030, ISOVER ML 3, λD 0,044 W/(m·K) at 50 °C, technical
+/// sheet 1. 10. 2026), the same as on the outdoor and exhaust ducts.
+pub const ATTIC_INSULATION_MM: f64 = 30.0;
+
 fn gp_duct(level: ElementId, system: &str, a: DVec2, b: DVec2, z: f64) -> Pipe {
     Pipe {
         level,
@@ -2345,6 +2643,17 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
     let Some(level) = d.level else {
         return tx;
     };
+    // over the top storey's ceiling is the unheated attic: the ducts laid
+    // there are wrapped like the outdoor ones (George 2026-12-15: "tam
+    // treba navrhnúť izolované hadice")
+    let attic = d.attic_wrap && Some(level) == top_storey(model);
+    let attic_insulation = |z: f64| {
+        if attic && z > 0.5 {
+            ATTIC_INSULATION_MM
+        } else {
+            0.0
+        }
+    };
     let type_for = |key: &str| creabim_core::objects::type_for_key(model, key);
     let place = |key: &str, name: &str, at: DVec2, rot: f64| -> Option<Element> {
         let t = type_for(key)?;
@@ -2405,7 +2714,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
                         sys,
                         w[0].extend(if k == 0 { z } else { d.z_extract }),
                         w[1].extend(if k == 0 { z } else { d.z_extract }),
-                        0.0,
+                        attic_insulation(if k == 0 { z } else { d.z_extract }),
                         u.spigot,
                     )),
                 ));
@@ -2438,7 +2747,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
                         .map(|z| z - elev + 0.5)
                         .or(d.through_roof)
                         .unwrap_or(3.0);
-                    (s.extend(uh), s.extend(top), 0.03)
+                    (s.extend(uh), s.extend(top), 30.0)
                 }
                 None => {
                     let side = if sys == "VZC" { -0.2 } else { 0.2 };
@@ -2451,7 +2760,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
                     {
                         tx = tx.insert(h);
                     }
-                    (s.extend(uh), (out + n.perp() * side).extend(uh), 0.03)
+                    (s.extend(uh), (out + n.perp() * side).extend(uh), 30.0)
                 }
             };
             // at the unit's height, square in plan (through the door when
@@ -2493,7 +2802,15 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
             if (end.z - b.z).abs() > 0.01 {
                 let pe = Element::new(
                     format!("{TAG} – {sys}"),
-                    ElementKind::Pipe(spiro(level, sys, end, b, ins, u.spigot)),
+                    // the drop to a manifold over the ceiling: into the attic
+                    ElementKind::Pipe(spiro(
+                        level,
+                        sys,
+                        end,
+                        b,
+                        ins.max(attic_insulation(b.z)),
+                        u.spigot,
+                    )),
                 );
                 pid.get_or_insert(pe.id);
                 last_id = Some(pe.id);
@@ -2547,6 +2864,8 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
             let mut duct = gp_duct(level, sys, w[1], w[0], zz);
             duct.start.z = zz;
             duct.end.z = zz;
+            duct.insulation_mm = attic_insulation(base);
+            duct.insulation_set = duct.insulation_mm > 0.0;
             let e = Element::new(
                 format!("{TAG} – {sys} {}", r.number),
                 ElementKind::Pipe(duct),
@@ -2559,6 +2878,8 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
             if lift != lifted_before {
                 let mut up = gp_duct(level, sys, w[0], w[0], base);
                 up.end.z = base + 0.1;
+                up.insulation_mm = attic_insulation(base);
+                up.insulation_set = up.insulation_mm > 0.0;
                 tx = tx.insert(Element::new(
                     format!("{TAG} – {sys} {}", r.number),
                     ElementKind::Pipe(up),
@@ -3145,6 +3466,10 @@ pub fn bill(model: &Model) -> Bill {
         let len = p.start.distance(p.end);
         if p.pipe_type == "GP" {
             gp += len;
+            // over the ceiling under the cold attic: wrapped
+            if p.insulation_mm > 0.0 {
+                insul += len * std::f64::consts::PI * (p.outer_mm + 2.0 * p.insulation_mm) / 1000.0;
+            }
             // a step up over another run has no end of its own in plan
             if p.start.truncate().distance(p.end.truncate()) > 1e-6 {
                 gp_ends.push(p.start.truncate());
@@ -3154,6 +3479,9 @@ pub fn bill(model: &Model) -> Bill {
             spiro += len;
             if matches!(p.system.as_str(), "VZC" | "VZE") {
                 let ins = p.insulation_mm.max(30.0) / 1000.0;
+                insul += len * std::f64::consts::PI * (p.outer_mm / 1000.0 + 2.0 * ins);
+            } else if p.insulation_mm > 0.0 {
+                let ins = p.insulation_mm / 1000.0;
                 insul += len * std::f64::consts::PI * (p.outer_mm / 1000.0 + 2.0 * ins);
             }
         }
@@ -3176,6 +3504,21 @@ pub fn bill(model: &Model) -> Bill {
     // branch OBJ-T
     let (mut sil, mut runs) = (0.0, 0.0);
     let mut v = [[0.0; 2]; 2]; // [supply, extract][one run, two]
+                               // the ducts through the vapour barrier of the ceiling under the cold
+                               // attic, by their diameter (mm): the mains down into the unit's room,
+                               // the outdoor air and exhaust up to the roof, and the valves' necks
+    let mut collars: Vec<f64> = model
+        .iter()
+        .filter(|e| e.name.starts_with(TAG))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.pipe_type == "VZK" => {
+                let h = barrier_at(model, p.level, p.start.truncate())?;
+                let (lo, hi) = (p.start.z.min(p.end.z), p.start.z.max(p.end.z));
+                (lo < h && hi > h).then_some(p.nominal_mm)
+            }
+            _ => None,
+        })
+        .collect();
     for e in model.iter() {
         let ElementKind::Valve(x) = &e.kind else {
             continue;
@@ -3188,6 +3531,11 @@ pub fn bill(model: &Model) -> Bill {
                 let end = if x.t < 0.5 { p.start } else { p.end }.truncate();
                 let n = gp_ends.iter().filter(|g| g.distance(end) < 0.08).count();
                 let two = usize::from(n >= 2);
+                // a valve in the top storey's ceiling, its hose over it:
+                // its neck goes through the vapour barrier
+                if barrier_at(model, p.level, end).is_some_and(|h| p.start.z.min(p.end.z) > h) {
+                    collars.push(if n >= 2 { 125.0 } else { 100.0 });
+                }
                 let side = usize::from(x.kind == "vyustO");
                 v[side][two] += 1.0;
                 runs += if n >= 2 { 2.0 } else { 1.0 };
@@ -3230,6 +3578,14 @@ pub fn bill(model: &Model) -> Bill {
         (insul * 10.0).ceil() / 10.0,
     ));
     lines.extend(line("Rozvody", cat.item("tlmic"), sil));
+    // a collar sealing each to the barrier, of the size its Ø falls in
+    for (key, lo, hi) in COLLARS {
+        let n = collars
+            .iter()
+            .filter(|d| **d >= lo - 0.5 && **d <= hi + 0.5)
+            .count();
+        lines.extend(line("Rozvody", cat.item(key), n as f64));
+    }
     // outdoor air and exhaust: through the roof (a head on top, the roof
     // passage), else louvres in the outer wall
     let heads: Vec<&str> = model
@@ -3287,6 +3643,32 @@ pub fn bill(model: &Model) -> Bill {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_unit_s_duty_point_is_read_off_its_fan_curve() {
+        let cat = catalogue();
+        let u = cat
+            .units
+            .iter()
+            .find(|u| u.code == "A160614")
+            .expect("360 Pro-V");
+        // on the sheet's points, and between them
+        assert_eq!(u.reserve(350.0), Some(92.0));
+        assert!((u.reserve(362.5).unwrap() - 60.0).abs() < 1e-9);
+        assert_eq!(u.reserve(400.0), Some(0.0));
+        assert!(u.duty(300.0, 150.0).unwrap().ok());
+        assert!(!u.duty(350.0, 150.0).unwrap().ok());
+        // every unit with a curve: Qmax of the sheet at 100 Pa within ±10 Pa
+        for u in cat.units.iter().filter(|u| !u.curve.is_empty()) {
+            let r = u.reserve(u.q_max).unwrap();
+            assert!((r - 100.0).abs() <= 10.0, "{} {r}", u.code);
+        }
+        // the slim unit has none: no duty point
+        assert!(cat
+            .units
+            .iter()
+            .any(|u| u.curve.is_empty() && u.duty(100.0, 50.0).is_none()));
+    }
     use super::*;
 
     /// The holes are the ventilation's penetrations by their name: only
@@ -3448,7 +3830,222 @@ mod tests {
             }
             // every branch within ATREA's 50 m³/h per GP run
             assert!(d.branches.iter().all(|b| b.flow <= 50.0 + 1e-9));
+            // the duct sizing reads each hose as its own run, never one
+            // hose carrying the next's air (George 2026-12-15)
+            for code in ["VZP", "VZO"] {
+                let rows = crate::ductsizing::size(
+                    doc.model(),
+                    code,
+                    &heatloss::Opts::default(),
+                    crate::ductsizing::Limits::default(),
+                )
+                .unwrap();
+                for r in rows.iter().filter(|r| r.gp) {
+                    assert!(
+                        r.flow_m3h <= 50.0 + 1e-9,
+                        "{code} hose carries {}",
+                        r.flow_m3h
+                    );
+                }
+            }
+            // the starter house has a first floor over the ground floor's
+            // ceiling: the extract runs there in heated space, bare
+            assert!(!d
+                .warnings
+                .iter()
+                .any(|w| w.contains("nevykurovaným podkrovím")));
+            assert!(over_ceiling(doc.model())
+                .iter()
+                .all(|p| p.insulation_mm == 0.0));
         }
+    }
+
+    /// The VZO pipes of the design laid over the ceiling.
+    fn over_ceiling(model: &Model) -> Vec<creabim_core::mep::Pipe> {
+        model
+            .iter()
+            .filter(|e| e.name.starts_with(TAG))
+            .filter_map(|e| match &e.kind {
+                ElementKind::Pipe(p) if p.start.z > 2.0 && p.end.z > 2.0 && p.system == "VZO" => {
+                    Some(p.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_extract_lies_in_the_ceiling_s_insulation_where_it_has_some() {
+        use creabim_core::{Assembly, AssemblyUse, Layer, LayerFunction, Material};
+        // the starter house without its first floor, its ground floor's
+        // ceilings a plasterboard, a foil and 370 mm of wool (as RD Baláž)
+        let model = creabim_core::starter::starter_house();
+        let first: Vec<ElementId> = model
+            .iter()
+            .filter(|e| match &e.kind {
+                ElementKind::Room(r) => model.level(r.level).is_some_and(|l| l.elevation > 1.0),
+                _ => false,
+            })
+            .map(|e| e.id)
+            .collect();
+        let mut doc = creabim_core::Document::from_model(model);
+        doc.commit(Transaction::new("no first floor").remove_all_cascade(doc.model(), &first))
+            .unwrap();
+        let mat = |name: &str, lambda: f64| {
+            Element::new(
+                name,
+                ElementKind::Material(Material {
+                    lambda: Some(lambda),
+                    ..Material::default()
+                }),
+            )
+        };
+        let (wool, foil, board) = (mat("vlna", 0.035), mat("PE", 0.35), mat("SDK", 0.25));
+        let asm = Element::new(
+            "Podhľad",
+            ElementKind::Assembly(Assembly {
+                usage: AssemblyUse::Ceiling,
+                layers: vec![
+                    Layer::new(LayerFunction::Insulation, Some(wool.id), 0.37),
+                    Layer::new(LayerFunction::Membrane, Some(foil.id), 0.001),
+                    Layer::new(LayerFunction::Finish, Some(board.id), 0.015),
+                ],
+                ..Assembly::default()
+            }),
+        );
+        let asm_id = asm.id;
+        let mut tx = Transaction::new("ceiling build-up")
+            .insert(wool)
+            .insert(foil)
+            .insert(board)
+            .insert(asm);
+        let top = top_storey(doc.model()).unwrap();
+        let mut height = None;
+        for e in doc.model().iter() {
+            if let ElementKind::Ceiling(c) = &e.kind {
+                if c.level == top {
+                    let mut e2 = e.clone();
+                    if let ElementKind::Ceiling(c2) = &mut e2.kind {
+                        c2.assembly = Some(asm_id);
+                        height = Some(c2.height);
+                    }
+                    tx = tx.replace(e.clone(), e2);
+                }
+            }
+        }
+        doc.commit(tx).unwrap();
+        let height = height.expect("a ceiling over the ground floor");
+        let ho = heatloss::Opts::default();
+        let d = design(doc.model(), &ho, &Opts::default());
+        assert!(!d.attic_wrap);
+        assert!(d.warnings.iter().any(|w| w.contains("leží na parozábrane")));
+        // on the foil: its underside, the board and the foil, the hose's radius
+        assert!(
+            (d.z_extract - (height + 0.016 + 0.045)).abs() < 1e-9,
+            "{}",
+            d.z_extract
+        );
+        for c in &objects(&d, &Opts::default()) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = apply(doc.model(), &d, &Opts::default());
+        doc.commit(tx).unwrap();
+        let over = over_ceiling(doc.model());
+        assert!(over.iter().any(|p| p.pipe_type == "GP"));
+        assert!(over.iter().all(|p| p.insulation_mm == 0.0));
+        // a collar where a duct goes through the ceiling's vapour barrier
+        let b = bill(doc.model());
+        let collars: f64 = b
+            .lines
+            .iter()
+            .filter(|l| l.name.starts_with("Manžeta EPDM"))
+            .map(|l| l.qty)
+            .sum();
+        assert!(
+            collars >= 1.0,
+            "{:?}",
+            b.lines.iter().map(|l| &l.name).collect::<Vec<_>>()
+        );
+        // round them the build-up's warm part: the air stays over its dew point
+        let t = creabim_core::fireparams::parse(
+            "#table vzorce\n#columns key\tvzorec\n\
+             p_sat_plus\t610,5·exp(17,269·θ/(237,3+θ))\n\
+             p_sat_minus\t610,5·exp(21,875·θ/(265,5+θ))\n",
+        );
+        let psat = crate::thermcheck::Psat::of(&t).unwrap();
+        // (the starter house has the build-up only over three small rooms:
+        // the hoses past them are taken as in the open attic)
+        let rows =
+            crate::ductinsul::check(doc.model(), &psat, -11.0, 20.0, 50.0, Default::default());
+        let r = rows
+            .iter()
+            .find(|r| {
+                r.system == "VZO"
+                    && r.room
+                        .as_deref()
+                        .is_some_and(|x| x.starts_with("v strope nad"))
+            })
+            .expect("a hose in the ceiling's build-up");
+        // θ = θi − (θi − θe)·(Rsi + R under the axis)/RT
+        let rb = 0.10 + 0.015 / 0.25 + 0.001 / 0.35 + 0.045 / 0.035;
+        let rt = 0.10 + 0.015 / 0.25 + 0.001 / 0.35 + 0.37 / 0.035 + 0.04;
+        let ti = (r.t_around * rt + 11.0 * rb) / (rt - rb);
+        assert!(
+            [15.0, 20.0, 24.0].iter().any(|x| (ti - x).abs() < 1e-6),
+            "{} → θi {ti}",
+            r.t_around
+        );
+        assert!(r.t_around > psat.dew_point(20.0, 50.0), "{}", r.t_around);
+    }
+
+    #[test]
+    fn the_extract_over_the_top_storey_is_wrapped_in_the_attic() {
+        // the starter house without its first floor's rooms: over the
+        // ground floor's ceiling is the cold attic (George 2026-12-15)
+        let mut model = creabim_core::starter::starter_house();
+        let first: Vec<ElementId> = model
+            .iter()
+            .filter(|e| match &e.kind {
+                ElementKind::Room(r) => model.level(r.level).is_some_and(|l| l.elevation > 1.0),
+                _ => false,
+            })
+            .map(|e| e.id)
+            .collect();
+        assert!(!first.is_empty());
+        let mut doc = creabim_core::Document::from_model(model.clone());
+        doc.commit(Transaction::new("no first floor").remove_all_cascade(doc.model(), &first))
+            .unwrap();
+        model = doc.model().clone();
+        let d = design(&model, &heatloss::Opts::default(), &Opts::default());
+        assert!(d
+            .warnings
+            .iter()
+            .any(|w| w.contains("nevykurovaným podkrovím")));
+        for c in &objects(&d, &Opts::default()) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = apply(doc.model(), &d, &Opts::default());
+        doc.commit(tx).unwrap();
+        let over = over_ceiling(doc.model());
+        assert!(over.iter().any(|p| p.pipe_type == "GP"));
+        assert!(over
+            .iter()
+            .all(|p| p.insulation_mm == ATTIC_INSULATION_MM && p.insulation_set));
+        // and the mat is in the bill for them too
+        let b = bill(doc.model());
+        let mat = b
+            .lines
+            .iter()
+            .find(|l| l.code == "R336030")
+            .map_or(0.0, |l| l.qty);
+        let gp_over: f64 = over
+            .iter()
+            .filter(|p| p.pipe_type == "GP")
+            .map(|p| p.start.distance(p.end) * std::f64::consts::PI * 0.15)
+            .sum();
+        assert!(mat >= gp_over - 0.1, "{mat} < {gp_over}");
     }
 
     #[test]

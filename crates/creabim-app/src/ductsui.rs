@@ -4,6 +4,7 @@
 //! and sets the proposed diameters on the round ducts in one step.
 
 use super::CreaBimApp;
+use crate::sheet::{self, Col};
 use creabim_core::{ElementId, ElementKind, Transaction};
 use creabim_services::ductsizing::{self};
 use eframe::egui::{self, Vec2};
@@ -49,6 +50,58 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
+        // sized and their losses worked out again only when the model or
+        // the settings changed, not on every frame
+        let model = self.doc.model();
+        let worked = self.memo.get("duct_sizing", model, (o, limits), || {
+            SYSTEMS
+                .iter()
+                .map(|(code, _)| {
+                    let rows = ductsizing::size(model, code, &o, limits);
+                    let routes = rows
+                        .as_ref()
+                        .map(|r| ductsizing::routes(model, code, &o, limits, r))
+                        .unwrap_or_default();
+                    (rows, routes)
+                })
+                .collect::<Vec<_>>()
+        });
+        // the insulation against condensation, and the heat lost
+        let insul = self
+            .memo
+            .get("duct_insulation", model, (o, limits.insul), || {
+                let tables = creabim_services::thermcheck::tables_of(model);
+                let psat = creabim_services::thermcheck::Psat::of(&tables);
+                let phi = creabim_services::thermcheck::phi_i_condensation(&tables);
+                // the air the unit blows in and takes out: a living room's θint
+                let ti = creabim_core::roomtype::RoomType::of("Obývacia izba", "")
+                    .needs()
+                    .temp;
+                match (psat, phi) {
+                    (Some(psat), Some(phi)) => Some((
+                        creabim_services::ductinsul::check(
+                            model,
+                            &psat,
+                            o.te,
+                            ti,
+                            phi,
+                            limits.insul,
+                        ),
+                        ti,
+                        creabim_services::ductinsul::cooling(
+                            model,
+                            &o,
+                            &psat,
+                            o.te,
+                            ti,
+                            phi,
+                            limits.insul,
+                        ),
+                    )),
+                    _ => None,
+                }
+            });
+        let mut insulate: Option<Vec<(ElementId, f64)>> = None;
         // the results are gathered while the window is drawn: the button
         // goes by what the last frame found
         let written = self.ducts_written;
@@ -83,10 +136,17 @@ impl CreaBimApp {
                                     .selectable_label(limits.building == b, t(b.name()))
                                     .clicked()
                                 {
+                                    // the velocities by the building; the
+                                    // rest as the designer set it
+                                    let keep = limits;
                                     limits = ductsizing::Limits::of(
                                         b,
                                         &velocity_tables(self.doc.model()),
                                     );
+                                    limits.bends = keep.bends;
+                                    limits.r_d = keep.r_d;
+                                    limits.reducer_mm = keep.reducer_mm;
+                                    limits.insul = keep.insul;
                                 }
                             }
                         });
@@ -139,19 +199,29 @@ impl CreaBimApp {
                                 .custom_parser(|s| s.trim().replace(',', ".").parse().ok()),
                         );
                     }
-                    ui.weak(t("ζ of bends and dampers as REMAK's calculator gives them"));
+                    ui.weak(t("ζ of bends, tees, reducers and dampers per the duct maker's calculation aid"));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Changes of diameter, length"));
+                    ui.add(
+                        egui::DragValue::new(&mut limits.reducer_mm)
+                            .range(0.0..=1000.0)
+                            .speed(5.0)
+                            .suffix(" mm"),
+                    );
+                    ui.weak(t("0 = sudden change (loses the most), until the maker's reducer length is known"));
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (code, name) in SYSTEMS {
+                    for (si, (code, name)) in SYSTEMS.iter().enumerate() {
+                        let (rows, routes) = &worked[si];
                         crate::sheet::section(ui, ("ducts.part", code), format!("{} ({code})", t(name)), |ui| {
-                            let Some(rows) = ductsizing::size(self.doc.model(), code, &o, limits)
-                            else {
+                            let Some(rows) = rows.as_ref() else {
                                 ui.weak(t("no ducts drawn"));
                                 ui.add_space(6.0);
                                 return;
                             };
-                            creabim_services::calcresults::ducts(&mut found, code, &rows);
+                            creabim_services::calcresults::ducts(&mut found, code, rows);
                             let change: Vec<(ElementId, f64)> = rows
                                 .iter()
                                 .filter_map(|r| {
@@ -160,7 +230,6 @@ impl CreaBimApp {
                                         .then_some((r.id, d))
                                 })
                                 .collect();
-                            use crate::sheet::{self, Col};
                             let cols = [
                                 Col::text("Duct"),
                                 Col::num("V", "m³/h"),
@@ -221,12 +290,11 @@ impl CreaBimApp {
                                 }
                                 row.text(match r.proposed_mm {
                                     Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
-                                    None if r.gp => t("ATREA system, as drawn"),
+                                    None if r.gp => t("radial hose system, as drawn"),
                                     None => "—".to_string(),
                                 });
                                 row.text(num(r.r_pa_m, 2));
                             }, Some(&total));
-                            let routes = ductsizing::routes(self.doc.model(), code, &o, limits, &rows);
                             if let Some(worst) = routes
                                 .iter()
                                 .enumerate()
@@ -241,6 +309,8 @@ impl CreaBimApp {
                                     Col::num("L", "m"),
                                     Col::num("Friction", "Pa"),
                                     Col::text("Duct bends"),
+                                    Col::text("Tees"),
+                                    Col::text("Changes of diameter"),
                                     Col::num("Dampers", "Pa"),
                                     Col::num("Total", "Pa"),
                                 ];
@@ -260,6 +330,8 @@ impl CreaBimApp {
                                     row.text(num(r.length, 1));
                                     row.text(num(r.friction, 1));
                                     row.text(format!("{} · {} Pa", r.bends, num(r.bends_pa, 1)));
+                                    row.text(format!("{} · {} Pa", r.tees, num(r.tees_pa, 1)));
+                                    row.text(format!("{} · {} Pa", r.reducers, num(r.reducers_pa, 1)));
                                     row.text(num(r.parts_pa, 1));
                                     if i == worst {
                                         row.cell(|ui| {
@@ -271,14 +343,13 @@ impl CreaBimApp {
                                     }
                                 }, None);
                                 let w = &routes[worst];
-                                if w.tees + w.reducers > 0 {
+                                if w.tees_unknown > 0 {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
                                         format!(
-                                            "{} {} / {}",
-                                            t("Not counted on the worst way (no ζ table yet): tees / changes of size"),
-                                            w.tees,
-                                            w.reducers
+                                            "{} {}",
+                                            t("Not counted on the worst way: outlets of radial hose manifolds (no ζ from their maker)"),
+                                            w.tees_unknown
                                         ),
                                     );
                                 }
@@ -317,7 +388,166 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm); bends and dampers with ζ from REMAK's calculator (qpro.cz), Spiro bends pressed with R ≈ 1·D up to Ø250 (Lindab BU), segment beyond; terminals, tees and changes of size are not counted."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm). Bends, tees, changes of diameter and dampers with ζ from a duct maker's calculation aid: spiral-duct bends pressed with R ≈ 1·D up to Ø250, segment beyond; tees as symmetric with a sharp edge, their ζ to the velocity of the combined flow; a straight way within 20°. Terminals are not counted."));
+                    ui.add_space(8.0);
+                    crate::sheet::section(ui, "ducts.insulation", t("Duct insulation and condensation"), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(t("Insulation"));
+                            egui::ComboBox::from_id_salt("ducts.insul.product")
+                                .selected_text(t(limits.insul.product.name()))
+                                .show_ui(ui, |ui| {
+                                    for p in creabim_services::ductinsul::Product::ALL {
+                                        ui.selectable_value(&mut limits.insul.product, p, t(p.name()));
+                                    }
+                                });
+                            ui.label("αe");
+                            ui.add(
+                                egui::DragValue::new(&mut limits.insul.alpha_e)
+                                    .range(2.0..=30.0)
+                                    .speed(0.1)
+                                    .custom_formatter(|x, _| format!("{x:.1}").replace('.', ","))
+                                    .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                                    .suffix(" W/(m²·K)"),
+                            );
+                        });
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            t("αe 10 W/(m²·K) as the web calculation aids take it: on a shiny aluminium foil the real one is lower, so the insulation may come out thinner than needed, until STN EN ISO 12241 is read."),
+                        );
+                        let Some((rows, ti, cooling)) = insul.as_ref() else {
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                t("The tables of STN 73 0540 are not loaded (Manage › Norm tables): the dew point cannot be worked out."),
+                            );
+                            return;
+                        };
+                        if rows.is_empty() {
+                            ui.weak(t("No outdoor or exhaust-to-outdoors ducts in rooms, and no supply or extract ducts outside the heated rooms."));
+                            return;
+                        }
+                        ui.weak(format!(
+                            "{} θe {} °C · {} {} °C",
+                            t("Air in outdoor and exhaust-to-outdoors ducts:"),
+                            num(o.te, 1),
+                            t("supply and extract air:"),
+                            num(*ti, 1)
+                        ));
+                        let cols = [
+                            Col::text("Duct"),
+                            Col::text("Space"),
+                            Col::num("θ air / around", "°C"),
+                            Col::num("Dew point", "°C"),
+                            Col::num("Least", "mm"),
+                            Col::num("Proposed", "mm"),
+                            Col::num("On it", "mm"),
+                            Col::num("θ surface", "°C"),
+                            Col::num("Heat", "W"),
+                        ];
+                        sheet::show(ui, "ducts.insul", &cols, rows.len(), |row, i| {
+                            let r = &rows[i];
+                            row.cell(|ui| {
+                                if ui.link(format!("{} {} · {} m", r.system, r.size, num(r.length, 1))).clicked() {
+                                    select = Some(r.id);
+                                }
+                            });
+                            row.text(match &r.room {
+                                Some(room) => room.clone(),
+                                None => t("outside the rooms (as outdoors)"),
+                            });
+                            row.text(format!("{} / {}", num(r.t_air, 1), num(r.t_around, 1)));
+                            row.text(match r.check {
+                                creabim_services::ductinsul::Check::Condensation => num(r.dew, 1),
+                                _ => "—".to_string(),
+                            });
+                            row.text(match (r.check, r.least_mm) {
+                                (creabim_services::ductinsul::Check::HeatLoss, _) => "—".to_string(),
+                                (_, Some(m)) => num(m, 1),
+                                (_, None) => t("over 200"),
+                            });
+                            row.text(r.proposed_mm.map_or("—".to_string(), |m| num(m, 0)));
+                            row.text(num(r.drawn_mm, 0));
+                            if r.ok() {
+                                row.text(num(r.t_surface, 1));
+                            } else {
+                                row.cell(|ui| {
+                                    ui.colored_label(ui.visuals().error_fg_color, num(r.t_surface, 1))
+                                        .on_hover_text(t("The surface is colder than the dew point: water condenses on it"));
+                                });
+                            }
+                            row.text(num(r.heat_w, 0));
+                        }, None);
+                        let wet = rows.iter().filter(|r| !r.ok()).count();
+                        if wet > 0 {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("{} {wet}", t("Ducts on which water condenses:")),
+                            );
+                        }
+                        if !cooling.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(t("Extract air cooling on its way through unheated space")).strong());
+                            let cols = [
+                                Col::text("Terminal"),
+                                Col::num("V", "m³/h"),
+                                Col::num("L unheated", "m"),
+                                Col::num("θ at the end", "°C"),
+                                Col::num("Dew point", "°C"),
+                                Col::num("Least", "mm"),
+                                Col::num("Proposed", "mm"),
+                                Col::num("On it", "mm"),
+                            ];
+                            sheet::show(ui, "ducts.cooling", &cols, cooling.len(), |row, i| {
+                                let c = &cooling[i];
+                                row.cell(|ui| {
+                                    let name = if c.name.is_empty() { t("terminal") } else { c.name.clone() };
+                                    if ui.link(name).clicked() {
+                                        select = Some(c.terminal);
+                                    }
+                                });
+                                row.text(num(c.flow, 0));
+                                row.text(num(c.cold_length, 1));
+                                if c.ok() {
+                                    row.text(num(c.t_end, 1));
+                                } else {
+                                    row.cell(|ui| {
+                                        ui.colored_label(ui.visuals().error_fg_color, num(c.t_end, 1))
+                                            .on_hover_text(t("The air cools below its dew point: water condenses in the duct"));
+                                    });
+                                }
+                                row.text(num(c.dew, 1));
+                                row.text(c.least_mm.map_or(t("over 200"), |m| num(m, 1)));
+                                row.text(c.proposed_mm.map_or("—".to_string(), |m| num(m, 0)));
+                                row.text(num(c.drawn_mm, 0));
+                            }, None);
+                            ui.weak(t("The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct."));
+                        }
+                        let mut change: Vec<(ElementId, f64)> = rows
+                            .iter()
+                            .filter_map(|r| {
+                                let m = r.proposed_mm?;
+                                (m > r.drawn_mm + 0.5).then_some((r.id, m))
+                            })
+                            .collect();
+                        // the cold ducts of an extract way that sweats
+                        // inside: the thickest its ways want
+                        for c in cooling.iter().filter(|c| !c.ok()) {
+                            let Some(m) = c.proposed_mm else { continue };
+                            for id in &c.cold {
+                                match change.iter_mut().find(|x| x.0 == *id) {
+                                    Some(x) => x.1 = x.1.max(m),
+                                    None => change.push((*id, m)),
+                                }
+                            }
+                        }
+                        if !change.is_empty()
+                            && ui
+                                .button(format!("{} ({})", t("Set the proposed insulation"), change.len()))
+                                .clicked()
+                        {
+                            insulate = Some(change);
+                        }
+                        ui.weak(t("The least thickness keeps the insulation's surface at or above the dew point of the room's air (STN EN ISO 12241 čl. 4.5; dew point by STN 73 0540-3, the room at its θint and φi of STN 73 0540-2 čl. 6.1.3). Round ducts as a cylinder, rectangular as ISO 12241 (Pe = Pi + 8s); the air inside and the duct's wall not counted (on the side of safety); λ at the mean temperature as the maker gives it. Outdoor and exhaust-to-outdoors air at θe; the heat of supply and extract ducts outside the heated rooms with the insulation on them."));
+                    });
                 });
             });
         if let Some(id) = select {
@@ -339,6 +569,23 @@ impl CreaBimApp {
             }
             match self.doc.commit(tx) {
                 Ok(_) => self.status = format!("{}: {}", t("Ducts sized"), change.len()),
+                Err(e) => self.status = format!("Couldn't do that: {e}"),
+            }
+        }
+        if let Some(change) = insulate {
+            let mut tx = Transaction::new("Insulate ducts");
+            for (id, mm) in &change {
+                if let Some(before) = self.doc.model().get(*id).cloned() {
+                    let mut after = before.clone();
+                    if let ElementKind::Pipe(p) = &mut after.kind {
+                        p.insulation_mm = *mm;
+                        p.insulation_set = true;
+                    }
+                    tx = tx.replace(before, after);
+                }
+            }
+            match self.doc.commit(tx) {
+                Ok(_) => self.status = format!("{}: {}", t("Ducts insulated"), change.len()),
                 Err(e) => self.status = format!("Couldn't do that: {e}"),
             }
         }

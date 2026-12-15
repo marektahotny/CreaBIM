@@ -244,19 +244,30 @@ fn build_inner(
             at: end,
         });
     }
-    let mut cuts: Vec<DVec3> = pipes.iter().flat_map(|p| [p.2, p.3]).collect();
-    cuts.extend(terminals.iter().map(|t| t.at));
+    // where pipes are cut to join: every pipe's ends and the terminals;
+    // a flexible hose (GP) is a run of its own from the manifold to its
+    // valve, never teed, so another hose's end lying on it (hoses side by
+    // side or crossing) does not cut it
+    let hose = |p: &Pipe| p.pipe_type == "GP";
+    let mut cuts: Vec<(DVec3, bool)> = pipes
+        .iter()
+        .flat_map(|p| [(p.2, hose(&p.1)), (p.3, hose(&p.1))])
+        .collect();
+    cuts.extend(terminals.iter().map(|t| (t.at, false)));
     struct Seg {
         pipe: usize,
         a: DVec3,
         b: DVec3,
     }
     let mut segs: Vec<Seg> = vec![];
-    for (k, (_, _, a, b)) in pipes.iter().enumerate() {
+    for (k, (_, me, a, b)) in pipes.iter().enumerate() {
         let d = *b - *a;
         let len = d.length();
+        let mine_hose = hose(me);
         let mut ts: Vec<f64> = cuts
             .iter()
+            .filter(|(_, from_hose)| !(mine_hose && *from_hose))
+            .map(|(q, _)| q)
             .filter_map(|q| {
                 let t = (*q - *a).dot(d) / (len * len);
                 (t * len > JOIN && (1.0 - t) * len > JOIN && (*a + d * t).distance(*q) <= JOIN)

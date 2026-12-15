@@ -67,6 +67,12 @@ impl CreaBimApp {
                     ui.selectable_value(&mut o.route, Route::Split, t("supply in the floor, extract above the ceiling"));
                     ui.selectable_value(&mut o.route, Route::Floor, t("in the floor"));
                     ui.selectable_value(&mut o.route, Route::Ceiling, t("above the ceiling"));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Over the top storey's ceiling, under the cold attic"));
+                    ui.selectable_value(&mut o.attic, rec::Attic::InCeiling, t("in the ceiling's insulation, on its vapour barrier"))
+                        .on_hover_text(t("The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them."));
+                    ui.selectable_value(&mut o.attic, rec::Attic::Wrapped, t("over the insulation, wrapped in the mat"));
                     ui.separator();
                     ui.label(t("Unit"));
                     ui.selectable_value(&mut o.series, "Pro-V".to_string(), t("at a wall (Pro-V)"));
@@ -148,6 +154,24 @@ impl CreaBimApp {
                         d.branches.len(),
                         num(d.branches.iter().map(|b| b.length).sum::<f64>(), 1),
                     ));
+                }
+                // the unit's duty point on its fan curve (George 2026-12-15)
+                if let Some(duty) = d.duty {
+                    let text = format!(
+                        "{}: {} m³/h · {} {} Pa · {} {} Pa · {}",
+                        t("Unit duty point"),
+                        num(duty.flow, 0),
+                        t("ducts need"),
+                        num(duty.need, 0),
+                        t("fan curve gives"),
+                        num(duty.reserve, 0),
+                        t(if duty.ok() { "complies" } else { "does not comply" }),
+                    );
+                    if duty.ok() {
+                        ui.label(format!("✔ {text}"));
+                    } else {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("✘ {text}"));
+                    }
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     use crate::sheet::{self, Col};
