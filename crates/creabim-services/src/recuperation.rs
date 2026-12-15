@@ -2487,6 +2487,46 @@ fn ceiling_bed(model: &Model, level: ElementId, over: Option<Vec<DVec2>>) -> Opt
         .map(|b| b.0)
 }
 
+/// The collars sealing a duct to a vapour barrier: catalogue key and the
+/// outer diameters it takes, mm (the maker's SK technical sheet).
+const COLLARS: [(&str, f64, f64); 6] = [
+    ("manzeta50", 50.0, 70.0),
+    ("manzeta75", 75.0, 90.0),
+    ("manzeta100", 100.0, 110.0),
+    ("manzeta125", 125.0, 140.0),
+    ("manzeta150", 150.0, 165.0),
+    ("manzeta200", 200.0, 220.0),
+];
+
+/// The underside of the top storey's ceiling over plan point `at`, m
+/// above the level, where it is the storey `level` and the ceiling's
+/// build-up has a vapour barrier (a membrane layer); None elsewhere.
+fn barrier_at(model: &Model, level: ElementId, at: DVec2) -> Option<f64> {
+    use creabim_core::assembly::LayerFunction;
+    if top_storey(model) != Some(level) {
+        return None;
+    }
+    model.iter().find_map(|e| {
+        let ElementKind::Ceiling(c) = &e.kind else {
+            return None;
+        };
+        if c.level != level {
+            return None;
+        }
+        let ElementKind::Assembly(a) = &model.get(c.assembly?)?.kind else {
+            return None;
+        };
+        if !a
+            .layers
+            .iter()
+            .any(|l| l.function == LayerFunction::Membrane)
+        {
+            return None;
+        }
+        creabim_core::polygon::contains(&c.outline(model)?, at).then_some(c.height)
+    })
+}
+
 /// The insulation of the ducts over the ceiling under the cold attic,
 /// mm: the catalogue's mineral wool mat with aluminium foil, 30 mm
 /// (ATREA R336030, ISOVER ML 3, λD 0,044 W/(m·K) at 50 °C, technical
@@ -3464,6 +3504,21 @@ pub fn bill(model: &Model) -> Bill {
     // branch OBJ-T
     let (mut sil, mut runs) = (0.0, 0.0);
     let mut v = [[0.0; 2]; 2]; // [supply, extract][one run, two]
+                               // the ducts through the vapour barrier of the ceiling under the cold
+                               // attic, by their diameter (mm): the mains down into the unit's room,
+                               // the outdoor air and exhaust up to the roof, and the valves' necks
+    let mut collars: Vec<f64> = model
+        .iter()
+        .filter(|e| e.name.starts_with(TAG))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.pipe_type == "VZK" => {
+                let h = barrier_at(model, p.level, p.start.truncate())?;
+                let (lo, hi) = (p.start.z.min(p.end.z), p.start.z.max(p.end.z));
+                (lo < h && hi > h).then_some(p.nominal_mm)
+            }
+            _ => None,
+        })
+        .collect();
     for e in model.iter() {
         let ElementKind::Valve(x) = &e.kind else {
             continue;
@@ -3476,6 +3531,11 @@ pub fn bill(model: &Model) -> Bill {
                 let end = if x.t < 0.5 { p.start } else { p.end }.truncate();
                 let n = gp_ends.iter().filter(|g| g.distance(end) < 0.08).count();
                 let two = usize::from(n >= 2);
+                // a valve in the top storey's ceiling, its hose over it:
+                // its neck goes through the vapour barrier
+                if barrier_at(model, p.level, end).is_some_and(|h| p.start.z.min(p.end.z) > h) {
+                    collars.push(if n >= 2 { 125.0 } else { 100.0 });
+                }
                 let side = usize::from(x.kind == "vyustO");
                 v[side][two] += 1.0;
                 runs += if n >= 2 { 2.0 } else { 1.0 };
@@ -3518,6 +3578,14 @@ pub fn bill(model: &Model) -> Bill {
         (insul * 10.0).ceil() / 10.0,
     ));
     lines.extend(line("Rozvody", cat.item("tlmic"), sil));
+    // a collar sealing each to the barrier, of the size its Ø falls in
+    for (key, lo, hi) in COLLARS {
+        let n = collars
+            .iter()
+            .filter(|d| **d >= lo - 0.5 && **d <= hi + 0.5)
+            .count();
+        lines.extend(line("Rozvody", cat.item(key), n as f64));
+    }
     // outdoor air and exhaust: through the roof (a head on top, the roof
     // passage), else louvres in the outer wall
     let heads: Vec<&str> = model
@@ -3886,6 +3954,19 @@ mod tests {
         let over = over_ceiling(doc.model());
         assert!(over.iter().any(|p| p.pipe_type == "GP"));
         assert!(over.iter().all(|p| p.insulation_mm == 0.0));
+        // a collar where a duct goes through the ceiling's vapour barrier
+        let b = bill(doc.model());
+        let collars: f64 = b
+            .lines
+            .iter()
+            .filter(|l| l.name.starts_with("Manžeta EPDM"))
+            .map(|l| l.qty)
+            .sum();
+        assert!(
+            collars >= 1.0,
+            "{:?}",
+            b.lines.iter().map(|l| &l.name).collect::<Vec<_>>()
+        );
         // round them the build-up's warm part: the air stays over its dew point
         let t = creabim_core::fireparams::parse(
             "#table vzorce\n#columns key\tvzorec\n\
