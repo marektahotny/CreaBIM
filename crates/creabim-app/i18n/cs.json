@@ -12181,5 +12181,22 @@
  "zone without fire risk: grade I (STN 73 0802, 6.2.3)": "požární úsek bez požárního rizika: SPB I (STN 73 0802, 6.2.3)",
  "the table fire_grade_nonprod_0802 (STN 73 0802, table 9) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later": "tabulka fire_grade_nonprod_0802 (STN 73 0802, tab. 9) není v projektu: načtěte tabulky norem (pbs-tabulky) verze 1.0-2 nebo novější",
  "no grade of table 9 allows this fire load and height of the building with these structures: change the zone or the structures": "žádný SPB tab. 9 nepřipouští toto požární zatížení a výšku objektu při tomto konstrukčním systému: upravte úsek nebo konstrukce",
- "the table fire_grade_0802 (STN 73 0802) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later in Fire calculation parameters": "tabulka fire_grade_0802 (STN 73 0802) není v projektu: načtěte tabulky norem (pbs-tabulky) verze 1.0-2 nebo novější v Parametrech výpočtu PBS"
+ "the table fire_grade_0802 (STN 73 0802) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later in Fire calculation parameters": "tabulka fire_grade_0802 (STN 73 0802) není v projektu: načtěte tabulky norem (pbs-tabulky) verze 1.0-2 nebo novější v Parametrech výpočtu PBS",
+ "Persons in one escape lane K": "Počet osob v jednom únikovém pruhu K",
+ "Length of unprotected escape routes": "Délka nechráněných únikových cest",
+ "Evacuation conditions factor s": "Součinitel podmínek evakuace s",
+ "Escape routes, single values": "Únikové cesty, jednotlivé hodnoty",
+ "Escape routes of the change": "Únikové cesty změny stavby",
+ "unprotected routes by chapter 8 (tables 17 to 19 and 21) instead of the evacuation time; protected routes are not drawn in the model: their type by table 16 and their lanes by table 20": "nechráněné únikové cesty podle kapitoly 8 (tabulky 17 až 19 a 21) místo doby evakuace; chráněné únikové cesty model nekreslí: jejich typ podle tabulky 16 a pruhy podle tabulky 20",
+ "Separation distances of the change": "Odstupové vzdálenosti změny stavby",
+ "by the rules for a new building (STN 92 0201-4) until those of STN 73 0802 (9) are in the program": "podle pravidel pro novou stavbu (STN 92 0201-4), dokud nebudou v programu pravidla STN 73 0802 (9)",
+ "length of the unprotected escape route": "délka nechráněné únikové cesty",
+ "storey under ground": "podzemní podlaží",
+ "the limit may be raised by 8.2.2.6 (fire alarm, ground level with substitute escape, a second route through a neighbouring zone, at most 10 persons) up to the values of 8.2.2.7: the program does not count them": "mezní délku lze zvětšit podle 8.2.2.6 (EPS, úroveň terénu s náhradní únikovou možností, druhá cesta přes sousední PÚ, nejvýše 10 osob) až po hodnoty 8.2.2.7: program je nezapočítává",
+ "escape lanes": "únikové pruhy",
+ "note a)": "pozn. a)",
+ "unprotected route between storeys": "nechráněná úniková cesta mezi podlažími",
+ "height difference at most": "výškový rozdíl nejvýše",
+ "else a protected escape route (table 16)": "jinak chráněná úniková cesta (tabulka 16)",
+ "not one escape route from zones and buildings for persons unable to move on their own or with a limited ability to move, unless they are there only by chance or at least 90 % of the persons can move on their own": "ne jedna úniková cesta z PÚ a staveb pro osoby neschopné samostatného pohybu nebo s omezenou schopností pohybu, kromě náhodného výskytu nebo je-li nejméně 90 % osob schopných samostatného pohybu"
 }

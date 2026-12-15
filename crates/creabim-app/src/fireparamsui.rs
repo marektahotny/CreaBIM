@@ -99,6 +99,10 @@ fn title(t: &ParamTable) -> String {
             crate::i18n::t("Room types for the fire calculations").to_string()
         }
         "fire_n" => crate::i18n::t("Auxiliary value n (annex C)").to_string(),
+        "escape_length" => crate::i18n::t("Length of unprotected escape routes").to_string(),
+        "escape_k" => crate::i18n::t("Persons in one escape lane K").to_string(),
+        "escape_s" => crate::i18n::t("Evacuation conditions factor s").to_string(),
+        "escape" => crate::i18n::t("Escape routes, single values").to_string(),
         "fire_size" => crate::i18n::t("Greatest length and width of the zones").to_string(),
         _ => t.id.clone(),
     };

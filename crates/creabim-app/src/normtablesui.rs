@@ -86,6 +86,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
                 "fire_outer_wall_0802",
                 "fire_roof_0802",
                 "fire_distance_d_0802",
+                creabim_geom::fireescape::ESCAPE_LENGTH_0802,
+                creabim_geom::fireescape::ESCAPE_K_0802,
+                creabim_geom::fireescape::ESCAPE_S_0802,
+                creabim_geom::fireescape::ESCAPE_0802,
             ],
         ),
         (

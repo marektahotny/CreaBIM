@@ -217,6 +217,193 @@ fn art_0802(article: &str) -> Option<&'static str> {
     })
 }
 
+/// An unprotected escape route of a change by STN 73 0802: its length
+/// (tab. 18), its lanes (19) with K of tab. 19 and s of tab. 21, a
+/// single route (tab. 17 item 3 a), 8.2.1.3) and the height it may join
+/// storeys over (8.1.8.1 b)).
+fn routes_0802(
+    model: &Model,
+    s: &FireSetup,
+    e: &crate::fireescape::Evacuation,
+    what: &str,
+    first: Option<f64>,
+    out: &mut Vec<Finding>,
+) {
+    use crate::fireescape as fe;
+    use creabim_core::firesetup::Mobility;
+    let here = level_elevation(model, e.level);
+    let under = match (here, first) {
+        (Some(l), Some(f)) => l < f - 1e-9,
+        _ => false,
+    };
+    let at = e.narrowest.map_or(e.level, |n| n.0);
+    let route = if e.single {
+        tr("one escape route")
+    } else {
+        tr("more escape routes")
+    };
+    let n = match fe::nuc_0802(model, s, e, under) {
+        Ok(n) => n,
+        Err(missing) => {
+            let (verdict, need) = match missing.as_str() {
+                "a" => (
+                    Verdict::NeedsInput,
+                    tr("the fire zones of its rooms with their data (a)"),
+                ),
+                "u" => (
+                    Verdict::NeedsInput,
+                    tr("the doors on the route with their widths"),
+                ),
+                t => (Verdict::NeedsNorm, format!("{} {t}", tr("table"))),
+            };
+            out.push(
+                Finding::new(Step::Routes, verdict, what.to_string())
+                    .need(need)
+                    .article("STN 73 0802, 8.2"),
+            );
+            return;
+        }
+    };
+    let ok = |b: bool| if b { Verdict::Complies } else { Verdict::Fails };
+    // the length, tab. 18
+    let long = e.length > n.length_max + 1e-9;
+    out.push(
+        Finding::new(
+            Step::Routes,
+            ok(!long),
+            format!("{what}: {}", tr("length of the unprotected escape route")),
+        )
+        .at(at)
+        .need(format!(
+            "{} {} m (a = {}, {route}{})",
+            tr("at most"),
+            num(n.length_max, 1),
+            num(n.a, 2),
+            if under {
+                format!(", {}", tr("storey under ground"))
+            } else {
+                String::new()
+            }
+        ))
+        .have(format!("lu = {} m", num(e.length, 1)))
+        .article("STN 73 0802, 8.2.2, tab. 18"),
+    );
+    if long {
+        out.push(
+            Finding::new(
+                Step::Routes,
+                Verdict::Info,
+                format!("{what}: {}", tr("length of the unprotected escape route")),
+            )
+            .need(tr("the limit may be raised by 8.2.2.6 (fire alarm, ground level with substitute escape, a second route through a neighbouring zone, at most 10 persons) up to the values of 8.2.2.7: the program does not count them"))
+            .article("STN 73 0802, 8.2.2.6, 8.2.2.7"),
+        );
+    }
+    // the lanes, (19)
+    out.push(
+        Finding::new(
+            Step::Routes,
+            ok(n.u_have + 1e-9 >= n.u_need),
+            format!("{what}: {}", tr("escape lanes")),
+        )
+        .at(at)
+        .need(match n.k {
+            Some(k) => format!(
+                "u = E·s/K = {} · {} / {} = {} ({}, a = {})",
+                e.persons,
+                num(n.s, 1),
+                num(k, 0),
+                num(n.u_need, 2),
+                route,
+                num(n.a, 2)
+            ),
+            None => format!(
+                "{} {} (tab. 19 {})",
+                tr("at least"),
+                num(n.u_need, 1),
+                tr("note a)")
+            ),
+        })
+        .have(format!(
+            "u = {} ({} {} m)",
+            num(n.u_have, 1),
+            tr("narrowest place"),
+            num(e.narrowest.map_or(0.0, |x| x.1), 2)
+        ))
+        .article("STN 73 0802, 8.2.3.5, tab. 19, tab. 21"),
+    );
+    // one route, tab. 17 item 3 a), 8.2.1.3
+    if let Some(max) = n.single_max {
+        let few = fe::value_0802(model, "single_few").unwrap_or(0.0);
+        let fine = (e.persons as f64) <= max + 1e-9 && n.single_a_ok;
+        out.push(
+            Finding::new(Step::Routes, ok(fine), what.to_string())
+                .at(e.level)
+                .need(format!(
+                    "{} E ≤ {}, a ≤ 1,1 {} E ≤ {}",
+                    tr("one escape route only where"),
+                    num(max, 0),
+                    tr("or"),
+                    num(few, 0)
+                ))
+                .have(format!(
+                    "{}: E = {}, a = {}",
+                    tr("one escape route"),
+                    e.persons,
+                    num(n.a, 2)
+                ))
+                .article("STN 73 0802, 8.2.1.2, tab. 17 pol. 3 a)"),
+        );
+        let by_chance = matches!(
+            s.kind,
+            Kind::HousingA
+                | Kind::HousingB
+                | Kind::Hotel
+                | Kind::Lodging
+                | Kind::Assembly
+                | Kind::Shop
+        );
+        if s.mobility != Mobility::Able && !by_chance {
+            out.push(
+                Finding::new(Step::Routes, Verdict::Fails, what.to_string())
+                    .at(e.level)
+                    .need(tr("not one escape route from zones and buildings for persons unable to move on their own or with a limited ability to move, unless they are there only by chance or at least 90 % of the persons can move on their own"))
+                    .have(tr("one escape route"))
+                    .article("STN 73 0802, 8.2.1.3"),
+            );
+        }
+    }
+    // 8.1.8.1 b): an unprotected route joins storeys above ground only
+    // over at most 9 m
+    if !under {
+        if let (Some(h), Some(x), Some(limit)) = (
+            here,
+            level_elevation(model, e.exit_level),
+            fe::value_0802(model, "nuc_height"),
+        ) {
+            let d = (h - x).abs();
+            if d > 1e-6 {
+                out.push(
+                    Finding::new(
+                        Step::Routes,
+                        ok(d <= limit + 1e-9),
+                        format!("{what}: {}", tr("unprotected route between storeys")),
+                    )
+                    .at(e.level)
+                    .need(format!(
+                        "{} {} m, {}",
+                        tr("height difference at most"),
+                        num(limit, 1),
+                        tr("else a protected escape route (table 16)")
+                    ))
+                    .have(format!("{} m", num(d, 2)))
+                    .article("STN 73 0802, 8.1.8.1 b), 8.1.8.2, tab. 16"),
+                );
+            }
+        }
+    }
+}
+
 /// What a change by STN 73 0802 takes from that norm and what not yet.
 fn rows_0802(out: &mut Vec<Finding>) {
     let row = |what: &str, have: &str, article: &str| {
@@ -240,9 +427,14 @@ fn rows_0802(out: &mut Vec<Finding>) {
         "STN 73 0802, 6.3.8",
     ));
     out.push(row(
-        "Escape routes and separation distances of the change",
-        "by the rules for a new building (STN 92 0201-3, STN 92 0201-4) until those of STN 73 0802 (8, 9) are in the program",
-        "STN 73 0802, 8 a 9",
+        "Escape routes of the change",
+        "unprotected routes by chapter 8 (tables 17 to 19 and 21) instead of the evacuation time; protected routes are not drawn in the model: their type by table 16 and their lanes by table 20",
+        "STN 73 0802, 8",
+    ));
+    out.push(row(
+        "Separation distances of the change",
+        "by the rules for a new building (STN 92 0201-4) until those of STN 73 0802 (9) are in the program",
+        "STN 73 0802, 9",
     ));
 }
 
@@ -1721,6 +1913,8 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     }
     let one_zone = crate::firezones::zones(model).len() == 1;
     let m = |v: f64| num(v, 2);
+    let by0802 = s.regime() == Regime::Change0802;
+    let first = crate::firezones::fire_height(model).and_then(|h| level_elevation(model, h.first));
     for e in &evs {
         let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
         if let Some((id, w)) = e.narrowest {
@@ -1782,7 +1976,12 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         } else {
             tr("more escape routes")
         };
-        match fe::time(model, s, e) {
+        if by0802 {
+            if p.table {
+                routes_0802(model, s, e, &what, first, out);
+            }
+        } else {
+            match fe::time(model, s, e) {
             // with no persons counted the time says nothing
             _ if !p.table => {}
             Ok(t) => out.push(
@@ -1836,6 +2035,7 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 );
             }
         }
+        }
         // § 72 (1): stairs for more than 50 persons
         if e.persons > 50 {
             for st in &e.stairs {
@@ -1863,9 +2063,9 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             }
         }
     }
-    // the building as a whole, by each way out
-    let first = crate::firezones::fire_height(model).and_then(|h| level_elevation(model, h.first));
-    for e in evs.iter().filter(|e| e.single && p.table) {
+    // the building as a whole, by each way out (STN 73 0802: tab. 17 in
+    // routes_0802)
+    for e in evs.iter().filter(|e| e.single && p.table && !by0802) {
         let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
         let es_s = fe::time(model, s, e).ok().map(|t| (t.es, t.s));
         {
@@ -2662,7 +2862,7 @@ mod tests {
             .iter()
             .any(|f| f.verdict == Verdict::Info
                 && f.article == "vyhl. 94/2004 § 98 ods. 2; STN 73 0802"));
-        assert!(r.iter().any(|f| f.article == "STN 73 0802, 8 a 9"));
+        assert!(r.iter().any(|f| f.article == "STN 73 0802, 8"));
         assert!(r.iter().any(|f| f.article == "vyhl. 94/2004 § 98 ods. 1"));
         // the grades come from the norm's own table
         assert!(r
