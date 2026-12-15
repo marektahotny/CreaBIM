@@ -44,6 +44,12 @@ pub struct ZoneRisk {
     pub ps: f64,
     pub p: f64,
     pub a: f64,
+    /// The mean factor an of the random load, weighted by pn (STN 73
+    /// 0834, 3.2.2 asks it).
+    pub an: f64,
+    /// Its rooms, and the fire load item each is counted by.
+    pub rooms: Vec<ElementId>,
+    pub items: Vec<String>,
     /// The openings: their area So, m², mean height ho and the zone's
     /// mean clear height hs, m.
     pub openings: f64,
@@ -477,6 +483,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         let mut underground = true;
         let mut by_level: Vec<(ElementId, f64)> = vec![];
         let mut ps_assumed: Vec<(ElementId, Vec<&'static str>)> = vec![];
+        let (mut pan_s, mut items) = (0.0, vec![]);
         for &id in &z.rooms {
             let Some(ElementKind::Room(r)) = model.get(id).map(|e| &e.kind) else {
                 continue;
@@ -494,6 +501,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                 None => by_level.push((r.level, area)),
             }
             let item = auto.fire_load(r, &model.get(id).map_or(String::new(), |e| e.name.clone()));
+            items.push(item.clone());
             let row = loads.and_then(|t| t.row(&item));
             let cell = |c: &str| row.and_then(|_| fireparams::number(loads?.cell(&item, c)));
             let (pn, an) = match cell("pn") {
@@ -523,6 +531,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             pn_s += pn * area;
             ps_s += ps * area;
             pa_s += (pn * an + ps * a_fixed) * area;
+            pan_s += pn * an * area;
             hs_s += room::height(model, r) * area;
             // the room's openings in outer walls
             for w in walls.iter().filter(|w| w.wall.level == r.level) {
@@ -625,6 +634,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             ps: ps_s / s,
             p,
             a,
+            an: if pn_s > 0.0 { pan_s / pn_s } else { an_default },
+            rooms: z.rooms.clone(),
+            items,
             openings: so,
             ho,
             hs,
@@ -807,6 +819,9 @@ mod tests {
             ps: 10.0,
             p: 50.0,
             a: 1.0,
+            an: 1.0,
+            rooms: vec![],
+            items: vec![],
             openings: 0.0,
             ho: 0.0,
             hs: 2.7,

@@ -50,6 +50,8 @@ fn title(t: &ParamTable) -> String {
             crate::i18n::t("Fire safety grade, non-production buildings").to_string()
         }
         "fire_grade_dwelling" => crate::i18n::t("Fire safety grade, dwellings").to_string(),
+        "fire_grade_garage" => crate::i18n::t("Fire safety grade, garages").to_string(),
+        "change_0834" => crate::i18n::t("Changes of buildings (STN 73 0834)").to_string(),
         "fire_roof" => crate::i18n::t("Fire resistance of the roof").to_string(),
         "fire_wall" => crate::i18n::t("Fire walls and ceilings").to_string(),
         "fire_seal" => crate::i18n::t("Fire penetration seal settings").to_string(),

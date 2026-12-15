@@ -1291,6 +1291,15 @@ impl CreaBimApp {
         let mut fire_doors = false;
         let mut fire_dampers = false;
         let mut fire_check = false;
+        // a garage in a building of another kind: its grade by table 4
+        // (STN 92 0201-2, 3.4, 3.5) asks the kind of garage
+        let garage_rooms = self.doc.model().iter().any(|e| match &e.kind {
+            creabim_core::ElementKind::Room(r) => {
+                creabim_core::roomtype::RoomType::of(&r.occupancy, &e.name)
+                    == creabim_core::roomtype::RoomType::Garage
+            }
+            _ => false,
+        });
         // the plot's data asked of the cadastre
         let mut cadastre = false;
         // the map's parcels to pick the plot's from, once asked for
@@ -1687,6 +1696,23 @@ impl CreaBimApp {
                                     "Then STN 73 0834; documented later, STN 73 0802 (its article 1)",
                                 ));
                         }
+                        if fs.regime() == creabim_core::firesetup::Regime::Change0834 {
+                            crate::props::switch(ui, &mut fs.change_use, "The use of the building changes")
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 73 0834, 2.1.2: more fire load or a faster burning, more persons or persons with a limited ability to move, added ETICS, technology of a higher generation, another purpose of the building, combustible gas pipes instead of non-combustible ones; then the change is at least group II",
+                                ));
+                            crate::props::switch(ui, &mut fs.as_group3, "Solve as group III")
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 73 0834, 2.2.3: a change of group II may always be solved as group III (the rules in force in full)",
+                                ));
+                            crate::props::switch(ui, &mut fs.monument, "Immovable cultural monument")
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 73 0834, 4.1.1: entered in the central list of monuments; then only an extension decides group III and chapter 4 applies",
+                                ));
+                            ui.weak(crate::i18n::t(
+                                "The group of the change (I to III) is worked out by the program from the renovation states of the elements (existing, demolished, new); see Fire safety check",
+                            ));
+                        }
                     }
                     ui.weak(crate::i18n::t(fs.regime().label()));
                     crate::props::row_wrapped(ui, "Kind of building", |ui| {
@@ -1719,6 +1745,41 @@ impl CreaBimApp {
                                     "STN 92 0202, table 6: it decides the level of fire danger and so the portable fire extinguishers",
                                 ));
                         });
+                    }
+                    if fs.kind == Kind::Garage
+                        || !matches!(fs.kind, Kind::Unset | Kind::HousingA) && garage_rooms
+                    {
+                        use creabim_core::firesetup::{GarageType, GarageVehicles};
+                        crate::props::row_wrapped(ui, "Kind of garage", |ui| {
+                            egui::ComboBox::from_id_salt("project.fire_garage_type")
+                                .selected_text(crate::i18n::t(fs.garage_type.label()))
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    for k in GarageType::ALL {
+                                        ui.selectable_value(&mut fs.garage_type, k, crate::i18n::t(k.label()));
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 92 0201-2, 3.5: a single garage of group 1 is grade I; row and mass garages by table 4",
+                                ));
+                        });
+                        crate::props::row_wrapped(ui, "Vehicles", |ui| {
+                            egui::ComboBox::from_id_salt("project.fire_garage_vehicles")
+                                .selected_text(crate::i18n::t(fs.garage_vehicles.label()))
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    for k in GarageVehicles::ALL {
+                                        ui.selectable_value(&mut fs.garage_vehicles, k, crate::i18n::t(k.label()));
+                                    }
+                                });
+                        });
+                        if fs.kind == Kind::Garage {
+                            crate::props::switch(ui, &mut fs.garage_built_in, "Garage built into another building")
+                                .on_hover_text(crate::i18n::t(
+                                    "STN 92 0201-2, table 4: built in (vstavaná), else standing free or attached",
+                                ));
+                        }
                     }
                     if fs.kind == Kind::Garage {
                         crate::props::row_wrapped(ui, "Places for vehicles", |ui| {

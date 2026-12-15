@@ -30,6 +30,7 @@ pub mod ductsection;
 pub mod dxfout;
 pub mod elplan;
 pub mod etics;
+pub mod firechange;
 pub mod firecheck;
 pub mod firedistance;
 pub mod fireescape;

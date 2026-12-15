@@ -54,9 +54,10 @@ fn system(model: &Model) -> (char, bool) {
     }
 }
 
-/// How the project's grades are found: a grade the designer gave (1 to
-/// 5), else the rule of [`FIRE_GRADE`] (1 grade I, 2 table 2, 3 table
-/// 3; 2 where the table gives none). None without the table.
+/// How the project's grades are found when the kind of building is not
+/// chosen: a grade the designer gave (1 to 5), else the old rule of
+/// [`FIRE_GRADE`] (1 grade I, 2 table 2, 3 table 3). None without the
+/// table.
 pub fn grade_rule(model: &Model) -> Option<(Option<u32>, u32)> {
     let t = crate::firerisk::table(model, FIRE_GRADE)?;
     let given = value(Some(t), "grade")
@@ -66,36 +67,477 @@ pub fn grade_rule(model: &Model) -> Option<(Option<u32>, u32)> {
     Some((given, rule))
 }
 
-/// The grade, 1 to 5, of a zone with design fire load `pv` and factor
-/// `a` of the speed of burning (table 2's "0a" asks a ≤ 1,1; none where
-/// it is not known, which a "0a" cell then does not take); none where
-/// the tables or the figures it needs are missing, or no grade allows it.
-pub fn grade(model: &Model, pv: f64, a: Option<f64>) -> Option<u32> {
-    let t = crate::firerisk::table(model, FIRE_GRADE)?;
-    if let Some(g) = value(Some(t), "grade").filter(|g| (1.0..=5.0).contains(g)) {
-        return Some(g.round() as u32);
+/// Table 4 (garages): group, above or under ground, standing free or
+/// attached or built in, storeys, fire height up to, then the grade for
+/// a non-combustible, mixed and combustible structural system ("-" not
+/// allowed; "2;ps0=1" grade 1 where ps = 0 (its note 1); "4;bezNP=2"
+/// grade 2 where no storey above ground stands over it (note 3)).
+pub const FIRE_GRADE_GARAGE: &str = "fire_grade_garage";
+
+/// How a zone's grade is found (STN 92 0201-2, 3.2 to 3.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basis {
+    /// Given by the designer in the parameter tables.
+    Given,
+    /// 3.4: housing and lodging of group A, grade I.
+    GroupA,
+    /// 3.6: a zone without fire risk, grade I.
+    NoRisk,
+    /// 3.4, table 3: a zone with a dwelling unit or household amenities
+    /// in housing or lodging of group B.
+    Dwelling,
+    /// 3.3, table 2: non-production buildings.
+    NonProd,
+    /// 3.5: a single garage of group 1, grade I.
+    GarageSingle,
+    /// 3.5, table 4: row and mass garages.
+    Garage,
+    /// 3.2, table 1: production; not worked out by the program.
+    Production,
+}
+
+impl Basis {
+    pub fn label(self) -> &'static str {
+        match self {
+            Basis::Given => "given by the designer in the parameter tables",
+            Basis::GroupA => "housing and lodging of group A: grade I (3.4)",
+            Basis::NoRisk => "zone without fire risk: grade I (3.6)",
+            Basis::Dwelling => "dwelling unit or household amenities in housing or lodging of group B: table 3 (3.4)",
+            Basis::NonProd => "non-production building: table 2 (3.3)",
+            Basis::GarageSingle => "single garage of group 1: grade I (3.5)",
+            Basis::Garage => "row or mass garage: table 4 (3.5)",
+            Basis::Production => "production building: table 1 (3.2)",
+        }
     }
+}
+
+/// A zone's grade and how it was found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZoneGrade {
+    pub grade: Option<u32>,
+    pub basis: Basis,
+    /// The grade by the rules for a new building where STN 73 0834 eased
+    /// it (3.2.2).
+    pub before_easing: Option<u32>,
+    /// Where none is found: what to fill in and where, in words (English,
+    /// translated by the caller).
+    pub missing: Option<&'static str>,
+}
+
+/// What the grade of a zone hangs on.
+struct Facts {
+    pv: f64,
+    a: Option<f64>,
+    an: f64,
+    ps: f64,
+    no_risk: bool,
+    /// It has a dwelling unit or household amenities (3.4).
+    dwelling: bool,
+    /// All its rooms are garages.
+    garage: bool,
+    /// Under ground: 0 above, 1 the first storey under ground, 2 the
+    /// second or deeper (3.3.1, table 3).
+    under: u32,
+    /// Its storeys.
+    storeys: usize,
+}
+
+/// The grade, 1 to 5, of a zone with design fire load `pv` and factor
+/// `a` of the speed of burning where the zone itself is not known: by
+/// the kind of building, the zone taken as a dwelling one in housing or
+/// lodging of group B.
+pub fn grade(model: &Model, pv: f64, a: Option<f64>) -> Option<u32> {
+    use creabim_core::firesetup::Kind;
+    let kind = crate::firecheck::setup(model).kind;
+    let facts = Facts {
+        pv,
+        a,
+        an: a.unwrap_or(1.0),
+        ps: f64::NAN,
+        no_risk: false,
+        dwelling: matches!(kind, Kind::HousingB | Kind::Hotel | Kind::Lodging),
+        garage: false,
+        under: 0,
+        storeys: 1,
+    };
+    find(model, &facts).grade
+}
+
+/// The grade of a zone (STN 92 0201-2, 3.2 to 3.6, eased for a change
+/// of group II by STN 73 0834 3.2.2).
+pub fn zone_grade(model: &Model, z: &crate::firerisk::ZoneRisk) -> ZoneGrade {
+    let pv = if z.no_risk {
+        0.0
+    } else if z.missing.is_empty() {
+        z.pv
+    } else {
+        f64::NAN
+    };
+    let facts = Facts {
+        pv,
+        a: Some(z.a),
+        an: z.an,
+        ps: z.ps,
+        no_risk: z.no_risk,
+        dwelling: dwelling_zone(model, &z.items),
+        garage: garage_zone(model, &z.rooms),
+        under: under(model, &z.rooms),
+        storeys: z.storeys,
+    };
+    find(model, &facts)
+}
+
+/// The fire load items of a dwelling unit or household amenities: the
+/// key `dwelling_items` of [`FIRE_GRADE`], else the items the distance
+/// tables call housing and lodging.
+fn dwelling_items(model: &Model) -> Vec<String> {
+    let split = |s: &str| -> Vec<String> {
+        s.split([';', ','])
+            .map(|i| i.trim().to_string())
+            .filter(|i| !i.is_empty())
+            .collect()
+    };
+    if let Some(t) = crate::firerisk::table(model, FIRE_GRADE) {
+        let v = t.cell("dwelling_items", "value");
+        if !v.trim().is_empty() {
+            return split(v);
+        }
+    }
+    let Some(t) = crate::firerisk::table(model, "fire_distance") else {
+        return vec![];
+    };
+    let mut out = split(t.cell("dwelling_loads", "value"));
+    out.extend(split(t.cell("lodging_loads", "value")));
+    out
+}
+
+fn dwelling_zone(model: &Model, items: &[String]) -> bool {
+    let list = dwelling_items(model);
+    items.iter().any(|i| list.iter().any(|l| l == i.trim()))
+}
+
+fn garage_zone(model: &Model, rooms: &[ElementId]) -> bool {
+    use creabim_core::roomtype::RoomType;
+    !rooms.is_empty()
+        && rooms.iter().all(|&id| {
+            model.get(id).is_some_and(|e| match &e.kind {
+                ElementKind::Room(r) => RoomType::of(&r.occupancy, &e.name) == RoomType::Garage,
+                _ => false,
+            })
+        })
+}
+
+/// How deep under ground a zone reaches: 0 where any room stands above
+/// ground, else 1 for the first storey under ground, 2 deeper.
+fn under(model: &Model, rooms: &[ElementId]) -> u32 {
+    let ranks: std::collections::HashMap<ElementId, i64> =
+        crate::firezones::storey_ranks(model).into_iter().collect();
+    let mut deepest = 0i64;
+    for &id in rooms {
+        let Some(ElementKind::Room(r)) = model.get(id).map(|e| &e.kind) else {
+            continue;
+        };
+        let Some(&k) = ranks.get(&r.level) else {
+            continue;
+        };
+        if k >= 0 {
+            return 0;
+        }
+        deepest = deepest.min(k);
+    }
+    match deepest {
+        0 => 0,
+        -1 => 1,
+        _ => 2,
+    }
+}
+
+fn none(basis: Basis, missing: &'static str) -> ZoneGrade {
+    ZoneGrade {
+        grade: None,
+        basis,
+        before_easing: None,
+        missing: Some(missing),
+    }
+}
+
+fn find(model: &Model, f: &Facts) -> ZoneGrade {
+    use creabim_core::firesetup::{GarageType, GarageVehicles, Kind};
+    let Some(t) = crate::firerisk::table(model, FIRE_GRADE) else {
+        return none(
+            Basis::NonProd,
+            "the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters",
+        );
+    };
+    let done = |g: Option<u32>, basis: Basis, missing: Option<&'static str>| {
+        let eased = g.map(|g| crate::firechange::eased(model, g, f.an));
+        ZoneGrade {
+            grade: eased,
+            basis,
+            before_easing: g.filter(|g| eased != Some(*g)),
+            missing: if g.is_none() { missing } else { None },
+        }
+    };
+    if let Some(g) = value(Some(t), "grade").filter(|g| (1.0..=5.0).contains(g)) {
+        return ZoneGrade {
+            grade: Some(g.round() as u32),
+            basis: Basis::Given,
+            before_easing: None,
+            missing: None,
+        };
+    }
+    if f.no_risk {
+        return done(Some(1), Basis::NoRisk, None);
+    }
+    let s = crate::firecheck::setup(model);
     let (sys, b) = system(model);
-    let fh = crate::firezones::fire_height(model)?;
-    match value(Some(t), "rule").map_or(2, |v| v.round() as u32) {
-        1 => Some(1),
-        3 => {
-            let tab = crate::firerisk::table(model, FIRE_GRADE_DWELLING)?;
-            let n = |s: &str| fireparams::number(s);
-            tab.rows
-                .iter()
-                .filter(|r| r.first().is_some_and(|s| s.trim().starts_with(sys)))
-                .filter_map(|r| Some((n(r.get(1)?)?, n(r.get(2)?)?)))
-                .filter(|(up_to, _)| fh.above as f64 <= *up_to + 1e-9)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, g)| g.round() as u32)
+    let Some(fh) = crate::firezones::fire_height(model) else {
+        return none(
+            Basis::NonProd,
+            "the storeys of the building: the model needs levels with rooms to find the fire height",
+        );
+    };
+    let pv_missing = "the zone's design fire load pv: fill in the fire load item of each of its rooms (Room properties, Fire safety)";
+    let tab2 = |f: &Facts| -> ZoneGrade {
+        if f.pv.is_nan() {
+            return none(Basis::NonProd, pv_missing);
         }
-        _ => {
-            let tab = crate::firerisk::table(model, FIRE_GRADE_NONPROD)?;
-            let single = fh.above <= 1 && fh.below == 0;
-            let low_a = a.is_some_and(|a| a <= NONPROD_LOW_A + 1e-9);
-            nonprod(tab, sys, b, pv, fh.height, single, low_a)
+        let Some(tab) = crate::firerisk::table(model, FIRE_GRADE_NONPROD) else {
+            return none(
+                Basis::NonProd,
+                "the table fire_grade_nonprod (STN 92 0201-2, table 2) is not in the project: load the norm tables (pbs-tabulky)",
+            );
+        };
+        let h = match f.under {
+            0 => Some(fh.height),
+            k => under_height(t, fh.height, k),
+        };
+        let Some(h) = h else {
+            return none(
+                Basis::NonProd,
+                "the keys under_* of the table fire_grade (STN 92 0201-2, 3.3.1) are missing: load the norm tables (pbs-tabulky) of version 1.0-1 or later",
+            );
+        };
+        let single = fh.above <= 1 && fh.below == 0;
+        let low_a = f.a.is_some_and(|a| a <= NONPROD_LOW_A + 1e-9);
+        let g = nonprod(tab, sys, b, f.pv, h, single, low_a);
+        done(
+            g,
+            Basis::NonProd,
+            Some("no grade of table 2 allows this fire load and fire height with this structural system: change the zone or the structural system"),
+        )
+    };
+    let garage = s.kind == Kind::Garage || f.garage;
+    match s.kind {
+        Kind::Unset => {
+            // the old rule of the table, until the kind is chosen
+            match value(Some(t), "rule").map_or(2, |v| v.round() as u32) {
+                1 => done(Some(1), Basis::GroupA, None),
+                3 => dwelling(model, f, sys, fh.above),
+                _ => tab2(f),
+            }
         }
+        Kind::HousingA => done(Some(1), Basis::GroupA, None),
+        _ if garage => match (s.garage_type, s.garage_vehicles) {
+            (GarageType::Single, GarageVehicles::Group1) => done(Some(1), Basis::GarageSingle, None),
+            (GarageType::Unset, _) | (_, GarageVehicles::Unset) => none(
+                Basis::Garage,
+                "the kind of garage and its vehicles: choose them in Project information, Fire safety",
+            ),
+            (_, v) => {
+                let built_in = s.kind != Kind::Garage || s.garage_built_in;
+                // note 4: built-in garages of groups 2 and 3 as zones of
+                // non-production buildings
+                if built_in && v == GarageVehicles::Group23 {
+                    return tab2(f);
+                }
+                garage_table(model, f, sys, &fh, built_in, v == GarageVehicles::Group1)
+            }
+        },
+        Kind::HousingB | Kind::Hotel | Kind::Lodging if f.dwelling => {
+            dwelling(model, f, sys, fh.above)
+        }
+        Kind::Industrial | Kind::StoreOneStorey | Kind::Agricultural => none(
+            Basis::Production,
+            "production buildings: table 1 (equivalent fire duration times k8) is not worked out by the program yet; give the grade in Fire calculation parameters, table Fire safety grade, settings, key grade",
+        ),
+        _ => tab2(f),
+    }
+}
+
+/// A cell of table 4: "2", "2;ps0=1" (1 where ps = 0, note 1),
+/// "4;bezNP=2" (2 where no storey above ground stands over it, note 3),
+/// "-" not allowed.
+fn garage_cell(cell: &str, ps0: bool, no_storey_above: bool) -> Option<u32> {
+    let n = |s: &str| fireparams::number(s);
+    let mut parts = cell.split(';');
+    let mut g = n(parts.next()?.trim())?;
+    for alt in parts {
+        let (cond, v) = alt.split_once('=')?;
+        let ok = match cond.trim().to_lowercase().as_str() {
+            "ps0" => ps0,
+            "beznp" => no_storey_above,
+            _ => false,
+        };
+        if ok {
+            g = n(v.trim())?;
+        }
+    }
+    Some(g.round() as u32)
+}
+
+/// 3.3.1: the fire height a zone under ground is taken at, from the
+/// keys of [`FIRE_GRADE`]: `under_split` (the building's fire height
+/// telling a) from b)), `under_1_low`, `under_2_low` (a) 1., 2.),
+/// `under_1_high`, `under_2_high` (b) 1., 2.).
+fn under_height(t: &ParamTable, h: f64, under: u32) -> Option<f64> {
+    let v = |k: &str| value(Some(t), k);
+    let split = v("under_split")?;
+    let low = h <= split + 1e-9;
+    match (low, under >= 2) {
+        (true, false) => v("under_1_low"),
+        (true, true) => v("under_2_low"),
+        (false, false) => v("under_1_high"),
+        (false, true) => v("under_2_high"),
+    }
+}
+
+/// Table 3: by the system and the storeys above ground; a zone in the
+/// second or a deeper storey under ground by the column `grade_pp2`.
+fn dwelling(model: &Model, f: &Facts, sys: char, above: usize) -> ZoneGrade {
+    let done = |g: Option<u32>, missing: Option<&'static str>| {
+        let eased = g.map(|g| crate::firechange::eased(model, g, f.an));
+        ZoneGrade {
+            grade: eased,
+            basis: Basis::Dwelling,
+            before_easing: g.filter(|g| eased != Some(*g)),
+            missing: if g.is_none() { missing } else { None },
+        }
+    };
+    let Some(tab) = crate::firerisk::table(model, FIRE_GRADE_DWELLING) else {
+        return none(
+            Basis::Dwelling,
+            "the table fire_grade_dwelling (STN 92 0201-2, table 3) is not in the project: load the norm tables (pbs-tabulky)",
+        );
+    };
+    let column = if f.under >= 2 { "grade_pp2" } else { "grade" };
+    let Some(i) = tab.column(column) else {
+        return none(
+            Basis::Dwelling,
+            "the column grade_pp2 of the table fire_grade_dwelling is missing: load the norm tables (pbs-tabulky) of version 1.0-1 or later",
+        );
+    };
+    let n = |s: &str| fireparams::number(s);
+    let g = tab
+        .rows
+        .iter()
+        .filter(|r| r.first().is_some_and(|s| s.trim().starts_with(sys)))
+        .filter_map(|r| Some((n(r.get(1)?)?, r.get(i).and_then(|c| n(c)))))
+        .filter(|(up_to, _)| above as f64 <= *up_to + 1e-9)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .and_then(|(_, g)| g)
+        .map(|g| g.round() as u32);
+    done(
+        g,
+        Some("table 3 allows no grade for this number of storeys or storey under ground with this structural system: change the structural system or the storeys"),
+    )
+}
+
+/// Table 4 for a row or mass garage.
+fn garage_table(
+    model: &Model,
+    f: &Facts,
+    sys: char,
+    fh: &crate::firezones::FireHeight,
+    built_in: bool,
+    group1: bool,
+) -> ZoneGrade {
+    use creabim_core::firesetup::Kind;
+    let Some(tab) = crate::firerisk::table(model, FIRE_GRADE_GARAGE) else {
+        return none(
+            Basis::Garage,
+            "the table fire_grade_garage (STN 92 0201-2, table 4) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-1 or later",
+        );
+    };
+    let whole = crate::firecheck::setup(model).kind == Kind::Garage;
+    // note 2): one storey under ground with only the garage's storeys
+    // over it counts as the first above ground
+    let (place, storeys) = if whole {
+        if fh.above == 0 {
+            ("pod", fh.below)
+        } else if fh.below == 1 {
+            ("nad", fh.above + 1)
+        } else {
+            ("nad", fh.above)
+        }
+    } else if f.under > 0 {
+        ("pod", f.storeys)
+    } else {
+        ("nad", f.storeys)
+    };
+    let col = |c: &str| tab.column(c);
+    let (Some(cg), Some(cp), Some(cb), Some(cs), Some(ch)) = (
+        col("group"),
+        col("place"),
+        col("build"),
+        col("storeys"),
+        col("h_do"),
+    ) else {
+        return none(
+            Basis::Garage,
+            "the table fire_grade_garage lacks its columns: load the norm tables (pbs-tabulky)",
+        );
+    };
+    let Some(csys) = col(&sys.to_string()) else {
+        return none(
+            Basis::Garage,
+            "the table fire_grade_garage lacks its columns: load the norm tables (pbs-tabulky)",
+        );
+    };
+    let get = |r: &Vec<String>, i: usize| {
+        r.get(i)
+            .map(|s| s.trim().to_lowercase())
+            .unwrap_or_default()
+    };
+    let storeys_key = match storeys {
+        0 | 1 => "1",
+        2 => "2",
+        _ => "viac",
+    };
+    let n = |s: &str| fireparams::number(s);
+    let pick = |key: &str| {
+        tab.rows
+            .iter()
+            .filter(|r| get(r, cg) == if group1 { "1" } else { "23" })
+            .filter(|r| get(r, cp) == place)
+            .filter(|r| get(r, cb) == if built_in { "vstav" } else { "volna" })
+            .filter(|r| {
+                let s = get(r, cs);
+                s == "*" || s == key
+            })
+            .filter_map(|r| {
+                let h = get(r, ch);
+                let up_to = if h == "-" || h.is_empty() {
+                    f64::INFINITY
+                } else {
+                    n(&h)?
+                };
+                (fh.height <= up_to + 1e-9).then_some((up_to, r))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, r)| r)
+    };
+    // where the table has no row for two storeys, they are "viac"
+    let row = pick(storeys_key).or_else(|| (storeys_key == "2").then(|| pick("viac")).flatten());
+    let g = row.and_then(|r| garage_cell(&get(r, csys), f.ps.abs() < 1e-9, fh.above == 0));
+    let eased = g.map(|g| crate::firechange::eased(model, g, f.an));
+    ZoneGrade {
+        grade: eased,
+        basis: Basis::Garage,
+        before_easing: g.filter(|g| eased != Some(*g)),
+        missing: g.is_none().then_some(
+            "table 4 does not allow this garage with this structural system, storeys or fire height: change the structural system or the garage",
+        ),
     }
 }
 
@@ -565,6 +1007,31 @@ mod tests {
         assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true, true), Some(2));
         // a over 1,1: "0a" does not, "0" in column III does
         assert_eq!(nonprod(t, 'N', false, 200.0, 0.0, true, false), Some(3));
+    }
+
+    #[test]
+    fn a_garage_cell_takes_its_notes() {
+        assert_eq!(garage_cell("2;ps0=1", false, false), Some(2));
+        assert_eq!(garage_cell("2;ps0=1", true, false), Some(1));
+        assert_eq!(garage_cell("4;bezNP=2", false, true), Some(2));
+        assert_eq!(garage_cell("4;bezNP=2", true, false), Some(4));
+        assert_eq!(garage_cell("-", true, true), None);
+    }
+
+    /// 3.3.1 in a made-up table: a zone under ground is taken at the
+    /// fire height its key gives.
+    #[test]
+    fn a_zone_under_ground_takes_the_height_of_3_3_1() {
+        let t = &fireparams::parse(
+            "#table fire_grade\n#columns key\tvalue\tnote\nunder_split\t5\t\n\
+             under_1_low\t7\t\nunder_2_low\t11\t\nunder_1_high\t20\t\nunder_2_high\t28\t\n",
+        )[0];
+        assert_eq!(under_height(t, 4.0, 1), Some(7.0));
+        assert_eq!(under_height(t, 4.0, 2), Some(11.0));
+        assert_eq!(under_height(t, 9.0, 1), Some(20.0));
+        assert_eq!(under_height(t, 9.0, 3), Some(28.0));
+        let empty = &fireparams::parse("#table fire_grade\n#columns key\tvalue\tnote\n")[0];
+        assert_eq!(under_height(empty, 4.0, 1), None);
     }
 
     #[test]

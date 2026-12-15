@@ -203,19 +203,18 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             .have(tr(regime.label()))
             .article("vyhl. 94/2004 § 98 ods. 2"),
     );
-    if regime.by_old_norm() {
+    if regime.procedure_missing() {
         out.push(
             Finding::new(
                 Step::Setup,
                 Verdict::NeedsNorm,
                 tr("The change's own procedure (groups I to III, eased requirements) is not in the program yet: the rows below are by the rules for a new building and only informative"),
             )
-            .article(if regime == Regime::Change0834 {
-                "STN 73 0834"
-            } else {
-                "STN 73 0802"
-            }),
+            .article("STN 73 0802"),
         );
+    }
+    if regime == Regime::Change0834 {
+        change_rows(model, s, out);
     }
     if s.work == creabim_core::firesetup::Work::Change {
         out.push(
@@ -271,6 +270,234 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     }
 }
 
+/// A change by STN 73 0834 (George 2026-12-15): its group worked out
+/// from the model (2.1, 2.2), and what the group asks or eases, every
+/// number from the private table `change_0834`.
+fn change_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    use crate::firechange::{self, Group};
+    let Some(c) = firechange::change(model) else {
+        return;
+    };
+    const NORM: &str = "STN 73 0834";
+    let row = |v: Verdict, what: String| Finding::new(Step::Setup, v, what);
+    if c.no_table {
+        out.push(
+            row(Verdict::NeedsNorm, tr("Change of a building by STN 73 0834"))
+                .need(tr("the table change_0834 (STN 73 0834) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-1 or later in Fire calculation parameters"))
+                .article(NORM),
+        );
+        return;
+    }
+    let v = |k: &str| firechange::value(model, k);
+    let n1 = |x: f64| num(x, 1);
+    let n0 = |x: f64| num(x, 0);
+    if !c.reno {
+        out.push(
+            row(Verdict::NeedsInput, tr("Renovation states of the elements"))
+                .need(tr("mark what stands and stays, what is taken down and what is new (element properties, Renovation): the program then works out the share of changed ceilings and of extensions (2.2.5)"))
+                .have(tr("none: taken as no ceilings changed and no extension"))
+                .article(NORM),
+        );
+    }
+    let Some(group) = c.group else {
+        return;
+    };
+    let mut have = format!("{} {}", tr("group"), group.roman());
+    if let Some(ce) = &c.ceilings {
+        have = format!(
+            "{have} · {} {} / {} m² = {} % ({} {}, {} {} %)",
+            tr("ceilings changed"),
+            n1(ce.changed),
+            n1(ce.original),
+            n1(ce.percent()),
+            tr("original storeys"),
+            ce.storeys,
+            tr("limit"),
+            n0(ce.limit)
+        );
+    }
+    out.push(
+        row(Verdict::Info, tr("Group of the change"))
+            .need(c.reasons.join("; "))
+            .have(have)
+            .article("STN 73 0834, 2.1, 2.2"),
+    );
+    match group {
+        Group::I => {
+            let keep = v("keep_resistance").map(n0).unwrap_or_default();
+            let grow = v("opening_grow")
+                .map(|g| n0(g * 1000.0))
+                .unwrap_or_default();
+            let conds: [(String, &str); 9] = [
+                (format!("{} {keep} min", tr("a) the fire resistance of the changed elements is not lowered below the original; without proof it may be lowered to")), "2.2.2 a)"),
+                (tr("b) the combustibility of the materials in the changed constructions is not raised and no materials C3 are newly used"), "2.2.2 b)"),
+                (format!("{} {grow} mm, {}", tr("c) the fire-open areas in the outer walls do not grow in width or height by more than"), tr("or the separation distance complies with the rules in force")), "2.2.2 c)"),
+                (tr("d) new penetrations through walls (except ventilation and technology) are sealed"), "2.2.2 d)"),
+                (tr("e) new penetrations through all ceilings (ventilation and technology too) are sealed"), "2.2.2 e)"),
+                (tr("f) a new ventilation duct through unchanged parts: every whole ceiling is fire-separating, grade III for the protected duct and the fire dampers (STN 73 0872)"), "2.2.2 f)"),
+                (tr("g) the original escape and fire-fighting routes are neither narrowed nor lengthened, or comply with the rules in force"), "2.2.2 g)"),
+                (tr("h) a fire zone is made of the spaces that the norms require for a change of technical equipment; its fire-separating constructions may be in grade III"), "2.2.2 h)"),
+                (tr("i) a complete exchange of cables: cables and accessories as STN 92 0203 chapter 5 asks"), "2.2.2 i) (Z1)"),
+            ];
+            for (text, art) in conds {
+                out.push(
+                    row(Verdict::Info, tr("Group I needs no further measures if:"))
+                        .need(text)
+                        .article(&format!("{NORM}, {art}")),
+                );
+            }
+            if !c.new_openings.is_empty() {
+                out.push(
+                    row(Verdict::Info, tr("New openings in outer walls that stand"))
+                        .at(c.new_openings[0])
+                        .need(tr("2.2.2 c): the separation distances (rows Outer walls) must comply, else the change is group II"))
+                        .have(c.new_openings.len().to_string())
+                        .article(&format!("{NORM}, 2.2.2 c)")),
+                );
+            }
+            if let Some(limit) = v("room_area") {
+                for (id, a) in &c.large_rooms {
+                    let name = match model.get(*id).map(|e| (&e.kind, &e.name)) {
+                        Some((ElementKind::Room(r), n)) => room_name(r, n),
+                        _ => String::new(),
+                    };
+                    out.push(
+                        row(Verdict::Info, format!("{} {name}", tr("Room")))
+                            .at(*id)
+                            .need(format!(
+                                "{} {} m² {}",
+                                tr("group I: the change of the inner layout makes no room larger than"),
+                                n0(limit),
+                                tr("(a larger one may arise by dividing an originally larger space), else group II")
+                            ))
+                            .have(format!("{} m²", n1(*a)))
+                            .article(&format!("{NORM}, 2.2.1 d)")),
+                    );
+                }
+            }
+            out.push(
+                row(Verdict::Info, tr("The rows below are by the rules for a new building"))
+                    .need(tr("for group I they show the state of the changed parts only for information; what is required are the conditions of 2.2.2 above"))
+                    .article(NORM),
+            );
+        }
+        Group::II => {
+            let steps = [
+                (tr("a) the inner space touched by the change is assessed for its division into fire zones"), "2.2.4 a)"),
+                (tr("b) the combustibility and fire resistance of the constructions of these zones are assessed (fire-separating, load-bearing, of protected escape routes, new or changed, outer walls by 3.6.1)"), "2.2.4 b)"),
+                (tr("c) the escape routes of the changed parts are assessed, also where they pass the unchanged part"), "2.2.4 c)"),
+                (tr("d) the separation distances are assessed in the cases of 3.6.1"), "2.2.4 d)"),
+                (tr("e) the fire-fighting equipment is assessed where the usable area grows or the use changes; fire water may be solved individually with the fire brigade"), "2.2.4 e)"),
+                (tr("f) the unchanged parts are assessed by 2.2.2 f)"), "2.2.4 f)"),
+            ];
+            for (text, art) in steps {
+                out.push(
+                    row(Verdict::Info, tr("Group II: the procedure"))
+                        .need(text)
+                        .article(&format!("{NORM}, {art}")),
+                );
+            }
+            // 3.2.2: applied to every zone's grade
+            if let (Some(iv), Some(hi), Some(lo), Some(lim)) = (
+                v("reduce_iv"),
+                v("reduce_v_high_an"),
+                v("reduce_v_low_an"),
+                v("an_limit"),
+            ) {
+                out.push(
+                    row(Verdict::Info, tr("Fire safety grade eased"))
+                        .need(format!(
+                            "{} IV −{}; V {} an > {} −{}, an ≤ {} −{}",
+                            tr("the program lowers the grades of the zones (rows Fire zones):"),
+                            n0(iv),
+                            tr("at"),
+                            num(lim, 1),
+                            n0(hi),
+                            num(lim, 1),
+                            n0(lo)
+                        ))
+                        .article(&format!("{NORM}, 3.2.2")),
+                );
+            }
+            if let Some(p) = v("occupancy_plus") {
+                out.push(
+                    row(Verdict::Info, tr("Occupancy"))
+                        .need(format!(
+                            "{} {} % {}",
+                            tr("where STN 92 0241 gives an area per person, the designed number of persons raised by"),
+                            n0(p),
+                            tr("may be used, if the operator keeps to it")
+                        ))
+                        .article(&format!("{NORM}, 3.5.1")),
+                );
+            }
+            if let (Some(f), Some(pn), Some(lim)) =
+                (v("escape_factor"), v("escape_pn"), v("escape_an"))
+            {
+                out.push(
+                    row(Verdict::Info, tr("Unprotected escape routes"))
+                        .need(format!(
+                            "{} {} {} {} kg/m², an ≤ {}, {}",
+                            tr("the allowed length or evacuation time may be multiplied by"),
+                            num(f, 1),
+                            tr("if at least 2/3 of the route runs through a communication space with pn ≤"),
+                            n0(pn),
+                            num(lim, 1),
+                            tr("parted from the next spaces by constructions of at least 15 min and closures EW 15 D3; the part that does not meet it lies at its start")
+                        ))
+                        .article(&format!("{NORM}, 3.5.2")),
+                );
+            }
+            out.push(
+                row(Verdict::Info, tr("Stairs on escape routes"))
+                    .need(tr("may keep their original pitch; their real width is multiplied by the factor of table 1 by the riser height and the pitch"))
+                    .article(&format!("{NORM}, 3.5.10")),
+            );
+            // 3.6.1: when the distances are assessed at all
+            let mut why: Vec<String> = vec![];
+            if c.grows {
+                why.push(tr("the built volume grows (an extension)"));
+            }
+            if !c.new_openings.is_empty() {
+                why.push(tr("new or larger openings in outer walls"));
+            }
+            if let Some(lim) = v("distance_pn") {
+                let max = crate::firerisk::zones(model)
+                    .iter()
+                    .map(|z| z.pn)
+                    .fold(0.0, f64::max);
+                if max > lim + 1e-9 {
+                    why.push(format!("pn {} > {} kg/m²", n1(max), n0(lim)));
+                }
+            }
+            out.push(
+                row(Verdict::Info, tr("Separation distances"))
+                    .need(if why.is_empty() {
+                        tr("not assessed: no extension, no larger openings in outer walls and pn not over the limit; the rows Outer walls are only informative")
+                    } else {
+                        format!("{}: {}", tr("assessed"), why.join(", "))
+                    })
+                    .article(&format!("{NORM}, 3.6.1")),
+            );
+        }
+        Group::III => out.push(
+            row(
+                Verdict::Info,
+                tr("Group III: the rules in force apply in full"),
+            )
+            .need(tr("the rows below are binding, as for a new building"))
+            .article(&format!("{NORM}, 2.1.1, 2.2.5")),
+        ),
+    }
+    if s.monument {
+        out.push(
+            row(Verdict::Info, tr("Immovable cultural monument"))
+                .need(tr("chapter 4 applies too (spaces not allowed, fire alarm in zones with unique spaces or constructions, doors); only 2.2.5 b) decides group III"))
+                .article(&format!("{NORM}, 4")),
+        );
+    }
+}
+
 /// What decree 38/2026 Z. z. (flammable liquids, in force from 1. 4.
 /// 2026, replacing 96/2004 Z. z.) allows to be kept in a dwelling or a
 /// garage (§ 58 (5), § 60, § 61): stated for the report, not checked
@@ -303,57 +530,66 @@ fn liquids(model: &Model, k: Kind, out: &mut Vec<Finding>) {
     }
 }
 
-/// How the grades (SPB) are found, shown, and a rule of the parameter
-/// tables that does not fit the kind of building asked about: the rule
-/// is kept in the application's tables, so a family house's "grade I"
-/// would otherwise carry over to the next project unseen (audit
-/// 2026-12-04).
+/// How the grades (SPB) are found: by the kind of building, never asked
+/// of the designer (George 2026-12-15: the program finds them itself;
+/// STN 92 0201-2, 3.2 to 3.6). With the kind not chosen, the old rule of
+/// the parameter tables still stands, and says so.
 fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    use crate::firegrade::Basis;
     let Some((given, rule)) = crate::firegrade::grade_rule(model) else {
+        out.push(
+            Finding::new(
+                Step::Setup,
+                Verdict::NeedsNorm,
+                tr("How the fire safety grades are found"),
+            )
+            .need(tr("the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters"))
+            .article("STN 92 0201-2, 3"),
+        );
         return;
     };
-    let how = match (given, rule) {
+    let how: String = match (given, s.kind) {
         (Some(g), _) => format!(
             "{} {}",
             tr("given by the designer in the parameter tables:"),
             creabim_core::firecode::roman(g)
         ),
-        (None, 1) => tr(
-            "grade I for every zone (dwellings and lodging of group A, single garages of group 1)",
+        (None, Kind::Unset) => format!(
+            "{} {}",
+            tr(match rule {
+                1 => Basis::GroupA.label(),
+                3 => Basis::Dwelling.label(),
+                _ => Basis::NonProd.label(),
+            }),
+            tr("(the rule of the parameter tables until the kind of building is chosen)")
         ),
-        (None, 3) => tr("table 3 (dwellings and lodging of group B)"),
-        (None, _) => tr("table 2 (non-production buildings)"),
+        (None, Kind::HousingA) => tr(Basis::GroupA.label()),
+        (None, Kind::HousingB | Kind::Hotel | Kind::Lodging) => format!(
+            "{}; {}",
+            tr(Basis::Dwelling.label()),
+            tr("the other zones by table 2 (3.3) or table 4 (garages, 3.5)")
+        ),
+        (None, Kind::Garage) => {
+            tr("garage: single garage of group 1 grade I, row and mass garages table 4 (3.5)")
+        }
+        (None, Kind::Industrial | Kind::StoreOneStorey | Kind::Agricultural) => {
+            tr(Basis::Production.label())
+        }
+        (None, _) => tr(Basis::NonProd.label()),
     };
+    let mut how = how;
+    if given.is_none() {
+        how = format!("{how}; {}", tr(Basis::NoRisk.label()));
+    }
     out.push(
         Finding::new(
             Step::Setup,
             Verdict::Info,
             tr("How the fire safety grades are found"),
         )
-        .have(how.clone())
-        .article("STN 92 0201-2, 3.3 až 3.5"),
+        .have(how)
+        .article("STN 92 0201-2, 3.2 až 3.6"),
     );
-    let fits = match (given, rule) {
-        (Some(_), _) => true,
-        (None, 1) => matches!(s.kind, Kind::Unset | Kind::HousingA | Kind::Garage),
-        (None, 3) => matches!(
-            s.kind,
-            Kind::Unset | Kind::HousingB | Kind::Lodging | Kind::Hotel
-        ),
-        (None, _) => !matches!(s.kind, Kind::HousingA),
-    };
-    if !fits {
-        out.push(
-            Finding::new(
-                Step::Setup,
-                Verdict::NeedsInput,
-                tr("The rule for the fire safety grades does not fit the kind of building"),
-            )
-            .need(tr("set fire_grade rule in Fire calculation parameters"))
-            .have(format!("{} / {}", how, tr(s.kind.label())))
-            .article("STN 92 0201-2, 3.3 až 3.5"),
-        );
-    }
 }
 
 /// § 87, § 88 and § 90 against what the setup says the building has.
@@ -954,14 +1190,35 @@ fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Findi
             }
         }
         // its grade
-        let worked = crate::fireexposure::zone_grade(model, risks, code);
+        let zg = risks
+            .iter()
+            .find(|z| z.code == *code)
+            .map(|z| crate::firegrade::zone_grade(model, z));
+        let worked = zg.as_ref().and_then(|g| g.grade);
+        // how it was found, and STN 73 0834's easing
+        let basis = zg.as_ref().map_or(String::new(), |g| {
+            let mut b = tr(g.basis.label());
+            if let Some(before) = g.before_easing {
+                b = format!(
+                    "{b}; {} {} → {} (STN 73 0834, 3.2.2)",
+                    tr("eased for a change of group II:"),
+                    roman(before),
+                    worked.map(roman).unwrap_or_default()
+                );
+            }
+            b
+        });
         match (c.grade, worked) {
             // worked out: the drawings write it after the code (George
             // 2026-12-04: "veď my to počítame")
             (None, Some(w)) => out.push(
                 Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
-                    .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                    .need(format!(
+                        "{} {} ({basis})",
+                        tr("fire safety grade"),
+                        roman(w)
+                    ))
                     .have(format!(
                         "{}: {}",
                         tr("worked out, the drawings add it to the code"),
@@ -973,19 +1230,33 @@ fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Findi
                     ))
                     .article(CODE_GRADE),
             ),
-            (None, None) => out.push(
+            (_, None) => out.push(
                 Finding::new(Step::Zones, Verdict::NeedsInput, what.clone())
                     .at(*first)
-                    .need(tr(
-                        "its fire safety grade: worked out from pv once the zone's data are in",
-                    ))
-                    .have(tr("no grade"))
-                    .article(CODE_GRADE),
+                    .need(match zg.as_ref().and_then(|g| g.missing) {
+                        Some(m) => tr(m),
+                        None => tr(
+                            "its fire safety grade: worked out from pv once the zone's data are in",
+                        ),
+                    })
+                    .have(match c.grade {
+                        Some(g) => format!("{} {}", tr("in the code"), roman(g)),
+                        None => tr("no grade"),
+                    })
+                    .article(if c.grade.is_none() {
+                        CODE_GRADE
+                    } else {
+                        "STN 92 0201-2, 3"
+                    }),
             ),
             (Some(g), Some(w)) if g == w => out.push(
                 Finding::new(Step::Zones, Verdict::Complies, what.clone())
                     .at(*first)
-                    .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                    .need(format!(
+                        "{} {} ({basis})",
+                        tr("fire safety grade"),
+                        roman(w)
+                    ))
                     .have(format!("{} {}", tr("in the code"), roman(g)))
                     .article("STN 92 0201-1"),
             ),
@@ -998,11 +1269,14 @@ fn codes(model: &Model, risks: &[crate::firerisk::ZoneRisk], out: &mut Vec<Findi
                     what.clone(),
                 )
                 .at(*first)
-                .need(format!("{} {}", tr("fire safety grade"), roman(w)))
+                .need(format!(
+                    "{} {} ({basis})",
+                    tr("fire safety grade"),
+                    roman(w)
+                ))
                 .have(format!("{} {}", tr("in the code"), roman(g)))
                 .article("STN 92 0201-1"),
             ),
-            _ => {}
         }
     }
     // one number on a storey for one zone
@@ -2256,9 +2530,10 @@ mod tests {
 
     /// Audit 2026-12-04: the grade rule lives in the application's
     /// tables; "grade I" of a family house must not pass unseen into a
-    /// school.
+    /// school. George 2026-12-15: the program finds the rule itself by
+    /// the kind of building, never asking it.
     #[test]
-    fn a_grade_rule_that_does_not_fit_the_kind_is_asked_about() {
+    fn the_grade_rule_follows_the_kind_of_building() {
         let mut m = with_setup(FireSetup {
             kind: Kind::School,
             ..Default::default()
@@ -2270,34 +2545,114 @@ mod tests {
         creabim_core::set_project(&m, info.clone())
             .apply(&mut m)
             .unwrap();
-        let mismatch = |m: &Model| {
-            rows(m, Step::Setup).iter().any(|f| {
-                f.verdict == Verdict::NeedsInput && f.article.starts_with("STN 92 0201-2, 3.3")
-            })
+        let how = |m: &Model| {
+            rows(m, Step::Setup)
+                .into_iter()
+                .find(|f| f.verdict == Verdict::Info && f.article.starts_with("STN 92 0201-2, 3.2"))
+                .map(|f| f.have)
+                .unwrap_or_default()
         };
-        assert!(mismatch(&m));
-        assert!(rows(&m, Step::Setup)
-            .iter()
-            .any(|f| f.verdict == Verdict::Info && f.article.starts_with("STN 92 0201-2, 3.3")));
+        assert!(how(&m).contains("table 2 (3.3)"), "{}", how(&m));
+        assert!(
+            !rows(&m, Step::Setup)
+                .iter()
+                .any(|f| f.verdict == Verdict::NeedsInput
+                    && f.article.starts_with("STN 92 0201-2, 3"))
+        );
         info.fire_setup.kind = Kind::HousingA;
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert!(how(&m).contains("group A"), "{}", how(&m));
+        // a building kind not chosen keeps the table's rule, and says so
+        info.fire_setup.kind = Kind::Unset;
         creabim_core::set_project(&m, info).apply(&mut m).unwrap();
-        assert!(!mismatch(&m));
+        assert!(
+            how(&m).contains("until the kind of building is chosen"),
+            "{}",
+            how(&m)
+        );
     }
 
     #[test]
-    fn a_change_by_an_old_norm_says_its_procedure_is_missing() {
+    fn a_change_by_stn_73_0802_says_its_procedure_is_missing() {
         let m = with_setup(FireSetup {
             work: Work::Change,
             pbs_by_2000: true,
-            pd_by_1981: true,
+            pd_by_1981: false,
             kind: Kind::HealthBeds,
             ..Default::default()
         });
         let r = rows(&m, Step::Setup);
         assert!(r
             .iter()
-            .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0834"));
+            .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0802"));
         assert!(r.iter().any(|f| f.article == "vyhl. 94/2004 § 98 ods. 1"));
+    }
+
+    /// A made-up table in the layout of `change_0834` (not the norm's
+    /// values).
+    const CHANGE: &str = "#table change_0834\n#columns key\tvalue\tnote\n\
+        ceilings_two\t40\t\nceilings_other\t20\t\nextension\t40\t\nroom_area\t90\t\n\
+        opening_grow\t0,2\t\nkeep_resistance\t40\t\nreduce_iv\t1\t\nan_limit\t1,2\t\n\
+        reduce_v_high_an\t1\t\nreduce_v_low_an\t2\t\noccupancy_plus\t20\t\n\
+        escape_factor\t1,5\t\nescape_pn\t25\t\nescape_an\t1,2\t\ndistance_pn\t40\t\n";
+
+    /// George 2026-12-15: STN 73 0834 is in the program, its group found
+    /// from the model; a change of use is group II, the designer's
+    /// choice group III.
+    #[test]
+    fn a_change_by_stn_73_0834_gets_its_group() {
+        let mut m = with_setup(FireSetup {
+            work: Work::Change,
+            pbs_by_2000: true,
+            pd_by_1981: true,
+            kind: Kind::HealthBeds,
+            ..Default::default()
+        });
+        let group = |m: &Model| {
+            rows(m, Step::Setup)
+                .into_iter()
+                .find(|f| f.article == "STN 73 0834, 2.1, 2.2")
+                .map(|f| f.have)
+        };
+        // without its table: said so, nothing worked out
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0834"));
+        assert_eq!(group(&m), None);
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_params = creabim_core::fireparams::parse(CHANGE);
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert!(!rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.verdict == Verdict::NeedsNorm && f.article.starts_with("STN 73 08")));
+        assert!(group(&m).is_some_and(|g| g.starts_with("group I ") || g == "group I"));
+        // the starter house has no renovation states: asked for
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.verdict == Verdict::NeedsInput && f.article == "STN 73 0834"));
+        info.fire_setup.change_use = true;
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert!(
+            group(&m).is_some_and(|g| g.starts_with("group II")),
+            "{:?}",
+            group(&m)
+        );
+        assert!(rows(&m, Step::Setup)
+            .iter()
+            .any(|f| f.article == "STN 73 0834, 3.2.2" && f.need.contains("an > 1,2")));
+        info.fire_setup.as_group3 = true;
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(
+            group(&m).is_some_and(|g| g.starts_with("group III")),
+            "{:?}",
+            group(&m)
+        );
     }
 
     /// The sample house with its rooms in zones: `code(i)` for the i-th.

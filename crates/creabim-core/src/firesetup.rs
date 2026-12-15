@@ -148,6 +148,69 @@ pub struct FireSetup {
     pub hose_device: bool,
     /// A school's kind (STN 92 0202, tab. 6, items 1 to 5).
     pub school: School,
+    /// A change by STN 73 0834: the use of the building changes (its
+    /// 2.1.2 a) to h)), which takes the change out of group I.
+    pub change_use: bool,
+    /// A change by STN 73 0834 solved as group III though it is group
+    /// II (2.2.3 allows it always).
+    pub as_group3: bool,
+    /// The building is an immovable cultural monument (STN 73 0834,
+    /// 4.1.1): group III only by 2.2.5 b), chapter 4 applies.
+    pub monument: bool,
+    /// A garage: single, row or mass (STN 92 0201-2, 3.5).
+    pub garage_type: GarageType,
+    /// A garage's vehicles: group 1, or groups 2 and 3 (STN 92 0201-1,
+    /// annex A items 14.1.1 and 14.1.2).
+    pub garage_vehicles: GarageVehicles,
+    /// A garage built into a building of another use (vstavaná), not
+    /// standing free or attached (table 4).
+    pub garage_built_in: bool,
+}
+
+/// The kinds of garage STN 92 0201-2 3.5 tells apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GarageType {
+    #[default]
+    Unset,
+    Single,
+    Row,
+    Mass,
+}
+
+impl GarageType {
+    pub const ALL: [GarageType; 3] = [GarageType::Single, GarageType::Row, GarageType::Mass];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GarageType::Unset => "Not chosen",
+            GarageType::Single => "Single garage",
+            GarageType::Row => "Row garage",
+            GarageType::Mass => "Mass garage",
+        }
+    }
+}
+
+/// The groups of vehicles a garage is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GarageVehicles {
+    #[default]
+    Unset,
+    /// Group 1: passenger cars and the like.
+    Group1,
+    /// Groups 2 and 3: lorries, buses, tractors.
+    Group23,
+}
+
+impl GarageVehicles {
+    pub const ALL: [GarageVehicles; 2] = [GarageVehicles::Group1, GarageVehicles::Group23];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GarageVehicles::Unset => "Not chosen",
+            GarageVehicles::Group1 => "Vehicles of group 1 (cars)",
+            GarageVehicles::Group23 => "Vehicles of groups 2 and 3 (lorries, buses, tractors)",
+        }
+    }
 }
 
 /// The kinds of school table 6 of STN 92 0202 tells apart.
@@ -272,10 +335,15 @@ impl Regime {
         }
     }
 
-    /// A change by a norm for older buildings, whose own procedure the
-    /// program does not have yet.
+    /// A change by a norm for older buildings.
     pub fn by_old_norm(self) -> bool {
         matches!(self, Regime::Change0834 | Regime::Change0802)
+    }
+
+    /// A change whose own procedure the program does not have yet (STN
+    /// 73 0802:2023; STN 73 0834's is in [`Regime::Change0834`]).
+    pub fn procedure_missing(self) -> bool {
+        self == Regime::Change0802
     }
 }
 
