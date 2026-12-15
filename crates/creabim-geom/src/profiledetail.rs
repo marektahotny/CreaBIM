@@ -189,7 +189,10 @@ fn main_near(model: &Model, p: DVec2, water: bool) -> Option<(DVec2, f64, Option
         if water {
             f == NetFamily::Water
         } else {
-            matches!(f, NetFamily::Foul | NetFamily::Storm | NetFamily::OtherSewer)
+            matches!(
+                f,
+                NetFamily::Foul | NetFamily::Storm | NetFamily::OtherSewer
+            )
         }
     };
     lines(model)
@@ -244,10 +247,11 @@ fn walk(
             // the biggest pipe, then the longest, goes on
             .max_by(|a, b| {
                 let (ra, rb) = (&runs[a.0], &runs[b.0]);
-                ra.stretch
-                    .od
-                    .total_cmp(&rb.stretch.od)
-                    .then(ra.ends[0].distance(ra.ends[1]).total_cmp(&rb.ends[0].distance(rb.ends[1])))
+                ra.stretch.od.total_cmp(&rb.stretch.od).then(
+                    ra.ends[0]
+                        .distance(ra.ends[1])
+                        .total_cmp(&rb.ends[0].distance(rb.ends[1])),
+                )
             });
         let Some((i, other)) = next else {
             break;
@@ -285,7 +289,11 @@ pub fn water(model: &Model) -> Option<Profile> {
     let meters = servicepart::meters(model);
     let m = meters.first()?;
     let shaft_el = model.get(m.shaft)?;
-    let shaft = shaft_box(model, shaft_el, &tr("WATER METER ASSEMBLY IN THE WATER METER SHAFT"));
+    let shaft = shaft_box(
+        model,
+        shaft_el,
+        &tr("WATER METER ASSEMBLY IN THE WATER METER SHAFT"),
+    );
     let parts = servicepart::parts(model);
     // the pipes of the connection laid in the model
     let mut runs: Vec<Run> = vec![];
@@ -307,12 +315,15 @@ pub fn water(model: &Model) -> Option<Profile> {
         }
         let mut pts = pts;
         pts.reverse();
-        let mut stretches: Vec<Stretch> = used.iter().rev().map(|i| runs[*i].stretch.clone()).collect();
+        let mut stretches: Vec<Stretch> = used
+            .iter()
+            .rev()
+            .map(|i| runs[*i].stretch.clone())
+            .collect();
         stretches.dedup_by(|_, _| false);
         let st = stations(&pts);
-        let main = main_near(model, st[0].at, true).and_then(|(_, _, d)| {
-            d.map(|d| (ground(model, st[0].at).unwrap_or(0.0) - d, d))
-        });
+        let main = main_near(model, st[0].at, true)
+            .and_then(|(_, _, d)| d.map(|d| (ground(model, st[0].at).unwrap_or(0.0) - d, d)));
         let mut p = Profile {
             net: Net::Water,
             stations: st,
@@ -434,14 +445,17 @@ fn water_checks(model: &Model, p: &Profile) -> Vec<String> {
     let mut out = vec![];
     let shallow = p.stations.iter().enumerate().any(|(i, s)| {
         let top = s.axis + p.stretch_at(i).od / 2.0;
-        ground(model, s.at).is_some_and(|g| g - top < creabim_services::servicecheck::LEAST_DEPTH - 1e-3)
+        ground(model, s.at)
+            .is_some_and(|g| g - top < creabim_services::servicecheck::LEAST_DEPTH - 1e-3)
     });
     if shallow {
         out.push(tr("The connection lies less than 0,80 m under the ground: TP BVS čl. VI.2i asks it frost-free, else insulated."));
     }
     let (a, b) = (p.stations[0], p.stations[p.stations.len() - 1]);
     if b.s > 1e-9 && (b.axis - a.axis) / b.s < creabim_services::servicecheck::LEAST_FALL - 1e-6 {
-        out.push(tr("The connection does not rise to the meter by more than 3 ‰ (TP BVS čl. VI.2g)."));
+        out.push(tr(
+            "The connection does not rise to the meter by more than 3 ‰ (TP BVS čl. VI.2g).",
+        ));
     }
     out
 }
@@ -565,7 +579,9 @@ pub fn sewer(model: &Model) -> Option<Profile> {
         }
         None => {
             unknown = false;
-            notes.push(tr("No public sewer is drawn within 5 m of the pipe's end in the site plan."));
+            notes.push(tr(
+                "No public sewer is drawn within 5 m of the pipe's end in the site plan.",
+            ));
         }
     }
     let shaft = reached
@@ -584,7 +600,9 @@ pub fn sewer(model: &Model) -> Option<Profile> {
     };
     if let Some((bottom, _)) = p.main {
         if p.invert(0) < bottom - 0.005 {
-            p.notes.push(tr("The connection's bottom lies under the public sewer's bottom where it joins it."));
+            p.notes.push(tr(
+                "The connection's bottom lies under the public sewer's bottom where it joins it.",
+            ));
         }
     }
     Some(p)
@@ -634,7 +652,7 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
         numeric,
         align: None,
     };
-    let id = view(model).unwrap_or_else(ElementId::new);
+    let id = view(model).unwrap_or_default();
     let base = bpv_base(model);
     let mut rows: Vec<Row> = vec![];
     for p in profiles(model) {
@@ -741,14 +759,19 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     let mut y = bottom - 10.0;
     p.text(
         DVec2::new(0.0, y),
-        &tr("THE LEVELS OF THE EXISTING UTILITY NETWORKS MUST BE CHECKED BEFORE THE WORKS START !!"),
+        &tr(
+            "THE LEVELS OF THE EXISTING UTILITY NETWORKS MUST BE CHECKED BEFORE THE WORKS START !!",
+        ),
         HEAD,
         Anchor::Start,
     );
     y -= 7.0;
     p.text(
         DVec2::new(0.0, y),
-        &format!("±0,000 = {} m n. m. Bpv", format!("{base:.3}").replace('.', ",")),
+        &format!(
+            "±0,000 = {} m n. m. Bpv",
+            format!("{base:.3}").replace('.', ",")
+        ),
         HEAD,
         Anchor::Start,
     );
@@ -778,7 +801,10 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     let mut y = -12.0;
     let row_h = 6.0;
     let box_w = len.max(60.0);
-    let cadastre = info.as_ref().map(|i| i.cadastre.clone()).unwrap_or_default();
+    let cadastre = info
+        .as_ref()
+        .map(|i| i.cadastre.clone())
+        .unwrap_or_default();
     let parcels = info.as_ref().map(|i| i.parcels.clone()).unwrap_or_default();
     let surface = surfaces(model, pr);
     let mut head: Vec<(String, String, Anchor)> = vec![
@@ -790,7 +816,12 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         head.push((tr("DISTANCE OF THE SHAFTS"), m2(pr.length()), Anchor::Start));
     }
     for (label, value, anchor) in &head {
-        p.text(DVec2::new(x0, y - row_h / 2.0 - 1.0), label, TEXT, Anchor::Start);
+        p.text(
+            DVec2::new(x0, y - row_h / 2.0 - 1.0),
+            label,
+            TEXT,
+            Anchor::Start,
+        );
         p.rect(DVec2::new(gx, y - row_h), DVec2::new(gx + box_w, y), THIN);
         let tx = match anchor {
             Anchor::Middle => gx + box_w / 2.0,
@@ -801,7 +832,12 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     }
     if pr.net == Net::Sewer {
         y -= 5.0;
-        p.text(DVec2::new(x0, y), &tr("MARKS OF THE SHAFTS"), TEXT, Anchor::Start);
+        p.text(
+            DVec2::new(x0, y),
+            &tr("MARKS OF THE SHAFTS"),
+            TEXT,
+            Anchor::Start,
+        );
         p.text(DVec2::new(gx, y), &tr("SEWER"), TEXT, Anchor::Start);
         let end = pr
             .shaft
@@ -810,10 +846,24 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         p.text(DVec2::new(gx + box_w, y), &end, TEXT, Anchor::End);
     }
     y -= 9.0;
-    p.text(DVec2::new(x0, y), &tr("LEGEND OF THE LINES"), TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(x0, y),
+        &tr("LEGEND OF THE LINES"),
+        TEXT,
+        Anchor::Start,
+    );
     y -= 5.0;
-    p.text(DVec2::new(x0, y), &tr("ORIGINAL TERRAIN"), TEXT, Anchor::Start);
-    p.line(DVec2::new(x0 + 36.0, y + 1.0), DVec2::new(x0 + 56.0, y + 1.0), TERRAIN);
+    p.text(
+        DVec2::new(x0, y),
+        &tr("ORIGINAL TERRAIN"),
+        TEXT,
+        Anchor::Start,
+    );
+    p.line(
+        DVec2::new(x0 + 36.0, y + 1.0),
+        DVec2::new(x0 + 56.0, y + 1.0),
+        TERRAIN,
+    );
     y -= 7.0;
     p.text(
         DVec2::new(x0, y),
@@ -877,7 +927,10 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         for k in 0..steps {
             let t = k as f64 / steps as f64;
             let at = a.at.lerp(b.at, t);
-            terrain.push(DVec2::new(sx(a.s + (b.s - a.s) * t), zy(pr.ground(model, at))));
+            terrain.push(DVec2::new(
+                sx(a.s + (b.s - a.s) * t),
+                zy(pr.ground(model, at)),
+            ));
         }
     }
     let last = pr.stations[n - 1];
@@ -911,37 +964,81 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         p.circle(DVec2::new(x_main, zy(bottom) + r), r, EDGE);
         p.text(
             DVec2::new(x_main - r - 1.5, zy(bottom) + r - 1.0),
-            &format!("{} {} ({} {})", tr("bottom"), m2(base + bottom), tr("depth"), m2(depth)),
+            &format!(
+                "{} {} ({} {})",
+                tr("bottom"),
+                m2(base + bottom),
+                tr("depth"),
+                m2(depth)
+            ),
             2.0,
             Anchor::End,
         );
     }
     let g0 = zy(grounds[0]);
-    p.line(DVec2::new(x_main, rows_top), DVec2::new(x_main, g0 + 8.0), THIN);
+    p.line(
+        DVec2::new(x_main, rows_top),
+        DVec2::new(x_main, g0 + 8.0),
+        THIN,
+    );
     upright(p, DVec2::new(x_main - 2.0, g0 + 10.0), &word, TEXT);
     // the shaft at the end
     let x_end = sx(last.s);
     if let Some(s) = &pr.shaft {
         let w = (s.width * kx).max(1.5);
-        let (a, b) = (DVec2::new(x_end, zy(s.bottom)), DVec2::new(x_end + w, zy(s.top)));
+        let (a, b) = (
+            DVec2::new(x_end, zy(s.bottom)),
+            DVec2::new(x_end + w, zy(s.top)),
+        );
         p.rect(a, b, EDGE);
         p.line(DVec2::new(x_end, rows_top), DVec2::new(x_end, a.y), THIN);
-        upright(p, DVec2::new(x_end + w + 2.5, zy(s.top) + 2.0), &s.mark, TEXT);
+        upright(
+            p,
+            DVec2::new(x_end + w + 2.5, zy(s.top) + 2.0),
+            &s.mark,
+            TEXT,
+        );
     } else {
-        p.line(DVec2::new(x_end, rows_top), DVec2::new(x_end, zy(grounds[n - 1]) + 8.0), THIN);
-        upright(p, DVec2::new(x_end - 2.0, zy(grounds[n - 1]) + 10.0), &end_word, TEXT);
+        p.line(
+            DVec2::new(x_end, rows_top),
+            DVec2::new(x_end, zy(grounds[n - 1]) + 8.0),
+            THIN,
+        );
+        upright(
+            p,
+            DVec2::new(x_end - 2.0, zy(grounds[n - 1]) + 10.0),
+            &end_word,
+            TEXT,
+        );
     }
     // the stations' lines down through the rows, those in between too
     for s in &pr.stations[1..n - 1] {
-        p.line(DVec2::new(sx(s.s), datum_y), DVec2::new(sx(s.s), zy(s.axis)), THIN);
+        p.line(
+            DVec2::new(sx(s.s), datum_y),
+            DVec2::new(sx(s.s), zy(s.axis)),
+            THIN,
+        );
     }
-    p.line(DVec2::new(x_main, datum_y), DVec2::new(x_main, rows_top), THIN);
-    p.line(DVec2::new(x_end, datum_y), DVec2::new(x_end, rows_top), THIN);
+    p.line(
+        DVec2::new(x_main, datum_y),
+        DVec2::new(x_main, rows_top),
+        THIN,
+    );
+    p.line(
+        DVec2::new(x_end, datum_y),
+        DVec2::new(x_end, rows_top),
+        THIN,
+    );
     // the rows: labels left, the values upright at each station
     let labelled = spread(pr, kx);
     for (r, label) in rows.iter().enumerate() {
         let top = rows_top - r as f64 * rh;
-        p.text(DVec2::new(x0, top - rh / 2.0 - 1.0), &tr(label), TEXT, Anchor::Start);
+        p.text(
+            DVec2::new(x0, top - rh / 2.0 - 1.0),
+            &tr(label),
+            TEXT,
+            Anchor::Start,
+        );
         for &i in &labelled {
             let s = pr.stations[i];
             let g = grounds[i];
@@ -956,8 +1053,17 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         }
     }
     // the comparison plane and the stationing
-    p.line(DVec2::new(x0, datum_y), DVec2::new(sx(last.s) + 2.0, datum_y), EDGE);
-    p.text(DVec2::new(x0, datum_y - 4.0), &tr("COMPARISON PLANE"), TEXT, Anchor::Start);
+    p.line(
+        DVec2::new(x0, datum_y),
+        DVec2::new(sx(last.s) + 2.0, datum_y),
+        EDGE,
+    );
+    p.text(
+        DVec2::new(x0, datum_y - 4.0),
+        &tr("COMPARISON PLANE"),
+        TEXT,
+        Anchor::Start,
+    );
     p.text(
         DVec2::new(gx - 3.0, datum_y - 4.0),
         &format!("{datum:.2}").replace('.', ","),
@@ -965,10 +1071,19 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         Anchor::End,
     );
     let sy = datum_y - 14.0;
-    p.text(DVec2::new(x0, sy + 2.0), &tr("STATIONING [m]"), TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(x0, sy + 2.0),
+        &tr("STATIONING [m]"),
+        TEXT,
+        Anchor::Start,
+    );
     for &i in &labelled {
         let s = pr.stations[i];
-        p.line(DVec2::new(sx(s.s), datum_y), DVec2::new(sx(s.s), datum_y - 2.0), THIN);
+        p.line(
+            DVec2::new(sx(s.s), datum_y),
+            DVec2::new(sx(s.s), datum_y - 2.0),
+            THIN,
+        );
         upright(p, DVec2::new(sx(s.s) - 1.4, sy - 4.0), &m2(s.s), 2.2);
     }
     // the boxes: the pipe, its fall, its bedding
@@ -976,17 +1091,30 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     let bh = 6.5;
     let (l1, l2) = match pr.net {
         Net::Water => (tr("MATERIAL, PIPE, LENGTH"), tr("FALL ALONG THE LENGTH")),
-        Net::Sewer => (tr("PIPE [mm]-MATERIAL-LENGTH [m]"), tr("GRADE [‰]-LENGTH [m]")),
+        Net::Sewer => (
+            tr("PIPE [mm]-MATERIAL-LENGTH [m]"),
+            tr("GRADE [‰]-LENGTH [m]"),
+        ),
     };
     // the pipe, by stretches of one size
-    p.text(DVec2::new(x0, by - bh / 2.0 - 1.0), &l1, TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(x0, by - bh / 2.0 - 1.0),
+        &l1,
+        TEXT,
+        Anchor::Start,
+    );
     for (a, b, st) in groups(pr, |i| pr.stretches[i].label.clone()) {
         let (xa, xb) = (sx(pr.stations[a].s), sx(pr.stations[b].s));
         p.rect(DVec2::new(xa, by - bh), DVec2::new(xb, by), THIN);
         let label = &pr.stretches[st].label;
         let length = m2(pr.stations[b].s - pr.stations[a].s);
         let size = fitting(&format!("{label}   {length}"), xb - xa - 3.0);
-        p.text(DVec2::new(xa + 1.5, by - bh / 2.0 - size / 2.0), label, size, Anchor::Start);
+        p.text(
+            DVec2::new(xa + 1.5, by - bh / 2.0 - size / 2.0),
+            label,
+            size,
+            Anchor::Start,
+        );
         p.text(
             DVec2::new(xb - 1.5, by - bh / 2.0 - size / 2.0),
             &length,
@@ -996,7 +1124,12 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     }
     by -= bh;
     // the fall, by stretches of one grade
-    p.text(DVec2::new(x0, by - bh / 2.0 - 1.0), &l2, TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(x0, by - bh / 2.0 - 1.0),
+        &l2,
+        TEXT,
+        Anchor::Start,
+    );
     let grade = |i: usize| {
         let (a, b) = (pr.stations[i], pr.stations[i + 1]);
         if b.s - a.s < 1e-9 {
@@ -1008,7 +1141,11 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     for (a, b) in grade_groups(pr, &grade) {
         let (xa, xb) = (sx(pr.stations[a].s), sx(pr.stations[b].s));
         let (sa, sb) = (pr.stations[a], pr.stations[b]);
-        let g = if sb.s - sa.s < 1e-9 { 0.0 } else { (sb.axis - sa.axis) / (sb.s - sa.s) };
+        let g = if sb.s - sa.s < 1e-9 {
+            0.0
+        } else {
+            (sb.axis - sa.axis) / (sb.s - sa.s)
+        };
         p.rect(DVec2::new(xa, by - bh), DVec2::new(xb, by), THIN);
         let text = match pr.net {
             Net::Water => format!("{} %", format!("{:.2}", g.abs() * 100.0).replace('.', ",")),
@@ -1020,7 +1157,12 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         };
         // a text wider than its box written smaller
         let size = fitting(&text, xb - xa - 3.0);
-        p.text(DVec2::new(xa + 1.5, by - bh / 2.0 - size / 2.0), &text, size, Anchor::Start);
+        p.text(
+            DVec2::new(xa + 1.5, by - bh / 2.0 - size / 2.0),
+            &text,
+            size,
+            Anchor::Start,
+        );
         // an arrow down the fall
         let mid = (xa + xb) / 2.0 + 8.0;
         let ay = by - bh / 2.0;
@@ -1039,14 +1181,24 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     }
     by -= bh;
     // the bedding, as the drawing of the pipes in the ground
-    p.text(DVec2::new(x0, by - bh / 2.0 - 1.0), &tr("PIPE BEDDING"), TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(x0, by - bh / 2.0 - 1.0),
+        &tr("PIPE BEDDING"),
+        TEXT,
+        Anchor::Start,
+    );
     let (xa, xb) = (sx(0.0), sx(last.s).max(sx(0.0) + 60.0));
     p.rect(DVec2::new(xa, by - bh), DVec2::new(xb, by), THIN);
     let bed = match pr.net {
         Net::Water => tr("SAND BED 150 mm, SAND SURROUND 300 mm OVER THE PIPE + TRACING WIRE"),
         Net::Sewer => tr("SAND BED 150 mm, SAND SURROUND 300 mm OVER THE PIPE"),
     };
-    p.text(DVec2::new(xa + 1.5, by - bh / 2.0 - 1.0), &bed, 2.0, Anchor::Start);
+    p.text(
+        DVec2::new(xa + 1.5, by - bh / 2.0 - 1.0),
+        &bed,
+        2.0,
+        Anchor::Start,
+    );
     by -= bh + 6.0;
     // what the designer should know
     for n in &pr.notes {
@@ -1213,7 +1365,14 @@ mod tests {
         let ground0 = ground(doc.model(), DVec2::new(-31.0, -30.0)).unwrap_or(0.0);
         // a KG DN 150 falling 2 % over 10 m, out at x = -30, far off the house
         let mut tx = Transaction::new("t");
-        tx = tx.insert(pipe(l, "KG", [-20.0, -30.0, -1.0], [-30.0, -30.0, -1.2], 160.0, 150.6));
+        tx = tx.insert(pipe(
+            l,
+            "KG",
+            [-20.0, -30.0, -1.0],
+            [-30.0, -30.0, -1.2],
+            160.0,
+            150.6,
+        ));
         // the public sewer 1 m on, its bottom 2,5 m under the ground
         tx = tx.insert(net(
             NetKind::FoulSewer,
@@ -1244,7 +1403,8 @@ mod tests {
     fn a_water_connection_drawn_as_a_line_gets_its_heights_from_the_mains_depth() {
         let (mut doc, l) = doc();
         let c = creabim_core::catalogue::site::water_meter_shaft();
-        let (tx, _) = creabim_core::objects::place(doc.model(), &c, l, DVec2::new(-10.0, -25.0), 0.0);
+        let (tx, _) =
+            creabim_core::objects::place(doc.model(), &c, l, DVec2::new(-10.0, -25.0), 0.0);
         doc.commit(tx).unwrap();
         let inlet = servicepart::meters(doc.model())[0].inlet;
         let tx = Transaction::new("t").insert(net(

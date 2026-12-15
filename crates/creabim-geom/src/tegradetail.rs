@@ -22,7 +22,9 @@ use crate::paper::Anchor;
 use crate::plan::PlanView;
 use creabim_core::objects::{base_z, type_of};
 use creabim_core::words::tr;
-use creabim_core::{Element, ElementId, ElementKind, Hatch, Model, ScheduleCategory, Transaction, View};
+use creabim_core::{
+    Element, ElementId, ElementKind, Hatch, Model, ScheduleCategory, Transaction, View,
+};
 use glam::DVec2;
 
 /// Scale of a new drawing, as the sample.
@@ -68,7 +70,8 @@ const RISER_GAP: f64 = 0.100;
 
 /// Is `key` a Wavin Tegra 425?
 pub fn is_tegra_key(key: &str) -> bool {
-    key.trim_start_matches("starter/").starts_with("site-tegra-425")
+    key.trim_start_matches("starter/")
+        .starts_with("site-tegra-425")
 }
 
 /// Is `v` a chamber's drawing?
@@ -139,8 +142,7 @@ pub fn placed(model: &Model, id: ElementId) -> Option<Placed> {
     let t = type_of(model, e)?;
     let bottom = base_z(model, e)?;
     let (_, hi) = t.bounds();
-    let ground = creabim_services::servicecheck::ground(model, o.position)
-        .unwrap_or(bottom + hi.z);
+    let ground = creabim_services::servicecheck::ground(model, o.position).unwrap_or(bottom + hi.z);
     // the biggest KG pipe ending at it
     let mut dn = 0.0f64;
     for p in model.iter() {
@@ -235,9 +237,18 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         return PlanView { items };
     };
     let k = 1000.0 / scale;
-    let base = BASES.iter().find(|b| b.0 == pl.dn).copied().unwrap_or(BASES[1]);
+    let base = BASES
+        .iter()
+        .find(|b| b.0 == pl.dn)
+        .copied()
+        .unwrap_or(BASES[1]);
     let (dn, du, h1, h2, _h4, code) = base;
-    let (od, du, h1, h2) = (dn as f64 / 1000.0, du as f64 / 1000.0, h1 as f64 / 1000.0, h2 as f64 / 1000.0);
+    let (od, du, h1, h2) = (
+        dn as f64 / 1000.0,
+        du as f64 / 1000.0,
+        h1 as f64 / 1000.0,
+        h2 as f64 / 1000.0,
+    );
     let h = pl.ground - pl.bottom;
     p.text(
         DVec2::new(0.0, 0.0),
@@ -305,7 +316,10 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         at(SOCKET_W / 2.0, h1),
         at(-SOCKET_W / 2.0, h1),
     ];
-    p.lines(&[socket[0], socket[1], socket[2], socket[3], socket[0]], CUT);
+    p.lines(
+        &[socket[0], socket[1], socket[2], socket[3], socket[0]],
+        CUT,
+    );
     let body = [
         at(-BODY_W / 2.0, 0.0),
         at(BODY_W / 2.0, 0.0),
@@ -343,7 +357,11 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     // the channel through the body, seen
     p.line(at(-BODY_W / 2.0, h2), at(BODY_W / 2.0, h2), THIN);
     let axis_z = h2 - wall + od / 2.0;
-    p.line(at(-du / 2.0 - 0.05, axis_z), at(du / 2.0 + 0.05, axis_z), AXIS);
+    p.line(
+        at(-du / 2.0 - 0.05, axis_z),
+        at(du / 2.0 + 0.05, axis_z),
+        AXIS,
+    );
     // the chamber's axis
     p.line(at(0.0, -0.05), at(0.0, h + 0.15), AXIS);
     // the heights, left: cover, cone; the base's H2, H1
@@ -358,7 +376,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     );
     let lx = -du / 2.0 - 0.08;
     p.dim(at(lx, 0.0), at(lx, h2), 0.0, format!("H2 = {}", mm(h2)));
-    p.dim(at(lx - 0.12, 0.0), at(lx - 0.12, h1), 0.0, format!("H1 = {}", mm(h1)));
+    p.dim(
+        at(lx - 0.12, 0.0),
+        at(lx - 0.12, h1),
+        0.0,
+        format!("H1 = {}", mm(h1)),
+    );
     // right: min. 100, H3 (the riser), H
     let right = CONE_DU / 2.0 + 0.08;
     p.chain(
@@ -369,7 +392,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         ],
         0.0,
     );
-    p.dim(at(right + 0.15, 0.0), at(right + 0.15, h), 0.0, format!("H = {}", mm(h)));
+    p.dim(
+        at(right + 0.15, 0.0),
+        at(right + 0.15, h),
+        0.0,
+        format!("H = {}", mm(h)),
+    );
     // the pipe's size
     let px = du / 2.0 + 0.06;
     p.dim(at(px, pb), at(px, pt), 0.0, format!("DN {dn}"));
@@ -383,7 +411,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     lv(
         &mut p,
         h,
-        format!("{} {} ({})", tr("Ground level"), level_text(pl.ground), bpv(pl.ground)),
+        format!(
+            "{} {} ({})",
+            tr("Ground level"),
+            level_text(pl.ground),
+            bpv(pl.ground)
+        ),
     );
     lv(
         &mut p,
@@ -403,14 +436,22 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         p.line(from, to, THIN);
         p.line(to, to + DVec2::new(60.0, 0.0), THIN);
         for (i, l) in lines.iter().enumerate() {
-            p.text(DVec2::new(tx + 1.0, y + 1.0 - i as f64 * 3.4), l, TEXT, Anchor::Start);
+            p.text(
+                DVec2::new(tx + 1.0, y + 1.0 - i as f64 * 3.4),
+                l,
+                TEXT,
+                Anchor::Start,
+            );
         }
     };
     say(
         &mut p,
         at(COVER_F1 / 4.0, h - COVER_OVER / 2.0),
         h + 0.10,
-        &[tr("CONCRETE COVER B125 FOR 3 t / 7 t"), "Wavin RF000020 / RF000035".into()],
+        &[
+            tr("CONCRETE COVER B125 FOR 3 t / 7 t"),
+            "Wavin RF000020 / RF000035".into(),
+        ],
     );
     say(
         &mut p,
@@ -476,7 +517,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     let mut x = table_x;
     for (title, w) in cols.iter() {
         p.rect(DVec2::new(x, y - row_h), DVec2::new(x + w, y), THIN);
-        p.text(DVec2::new(x + w / 2.0, y - row_h / 2.0 - 1.0), title, TEXT, Anchor::Middle);
+        p.text(
+            DVec2::new(x + w / 2.0, y - row_h / 2.0 - 1.0),
+            title,
+            TEXT,
+            Anchor::Middle,
+        );
         x += w;
     }
     y -= row_h;
@@ -504,7 +550,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         }
         for ((_, w), c) in cols.iter().zip(cells) {
             p.rect(DVec2::new(x, y - row_h), DVec2::new(x + w, y), THIN);
-            p.text(DVec2::new(x + w / 2.0, y - row_h / 2.0 - 1.0), &c, TEXT, Anchor::Middle);
+            p.text(
+                DVec2::new(x + w / 2.0, y - row_h / 2.0 - 1.0),
+                &c,
+                TEXT,
+                Anchor::Middle,
+            );
             x += w;
         }
         y -= row_h;
@@ -535,7 +586,11 @@ mod tests {
         let (tx, id) =
             creabim_core::objects::place(doc.model(), &c, level, DVec2::new(-10.0, -25.0), 0.0);
         doc.commit(tx).unwrap();
-        assert!(chambers(doc.model()).contains(&id), "{:?} {id:?}", chambers(doc.model()));
+        assert!(
+            chambers(doc.model()).contains(&id),
+            "{:?} {id:?}",
+            chambers(doc.model())
+        );
         let pl = placed(doc.model(), id).unwrap();
         assert_eq!(pl.dn, 160);
         let view = new_view(doc.model(), id).unwrap();
@@ -546,7 +601,9 @@ mod tests {
             .items
             .iter()
             .filter_map(|i| match i {
-                PlanItem::Text { text, .. } | PlanItem::Dimension { text, .. } => Some(text.clone()),
+                PlanItem::Text { text, .. } | PlanItem::Dimension { text, .. } => {
+                    Some(text.clone())
+                }
                 _ => None,
             })
             .collect();

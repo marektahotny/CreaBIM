@@ -73,8 +73,7 @@ fn kind_of(p: &Pipe) -> Option<(Kind, String)> {
     let size = t.size_label(p.nominal_mm, p.height_mm);
     let short = t.short.clone().unwrap_or_else(|| t.material.clone());
     let water = t.in_ground
-        && t
-            .media
+        && t.media
             .contains(&creabim_services::pipe_types::Medium::Voda);
     if water {
         return Some((Kind::Water, format!("{short} {size}")));
@@ -123,7 +122,7 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
         numeric: false,
         align: None,
     };
-    let id = view(model).unwrap_or_else(ElementId::new);
+    let id = view(model).unwrap_or_default();
     let rows: Vec<Row> = kinds(model)
         .into_iter()
         .map(|(kind, od, label)| Row {
@@ -258,8 +257,16 @@ fn section(p: &mut Pen2, kind: Kind, od: f64, label: &str, k: f64, x0: f64) -> f
     let c = at(width / 2.0, zp);
     let r = od / 2.0 * k;
     p.circle(c, r, CUT);
-    p.line(c - DVec2::new(r + 1.5, 0.0), c + DVec2::new(r + 1.5, 0.0), THIN);
-    p.line(c - DVec2::new(0.0, r + 1.5), c + DVec2::new(0.0, r + 1.5), THIN);
+    p.line(
+        c - DVec2::new(r + 1.5, 0.0),
+        c + DVec2::new(r + 1.5, 0.0),
+        THIN,
+    );
+    p.line(
+        c - DVec2::new(0.0, r + 1.5),
+        c + DVec2::new(0.0, r + 1.5),
+        THIN,
+    );
     // the water pipe's tracing wire on its top
     let wire = c + DVec2::new(0.0, r + 0.5);
     if kind == Kind::Water {
@@ -284,10 +291,7 @@ fn section(p: &mut Pen2, kind: Kind, od: f64, label: &str, k: f64, x0: f64) -> f
         p,
         at(b - s, h - 0.2),
         at(0.0, h - 0.2).y + 3.0,
-        &[
-            tr("TRENCH SHORING"),
-            tr("WHERE DEEPER THAN 1,5 m"),
-        ],
+        &[tr("TRENCH SHORING"), tr("WHERE DEEPER THAN 1,5 m")],
     );
     say(
         p,
@@ -439,7 +443,13 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for s in ["150", "300", "DN+800", "AT LEAST 1000", "TRACING WIRE AY-AY"] {
+        for s in [
+            "150",
+            "300",
+            "DN+800",
+            "AT LEAST 1000",
+            "TRACING WIRE AY-AY",
+        ] {
             assert!(texts.iter().any(|t| t == s), "{s} {texts:?}");
         }
         assert!(texts.iter().any(|t| t.starts_with("SEWER PIPE OF PVC-U")));

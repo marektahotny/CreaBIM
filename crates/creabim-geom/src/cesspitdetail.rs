@@ -287,7 +287,14 @@ impl Pen2<'_> {
     }
 
     /// [`Pen2::dim`] with its text moved by `shift` on a leader.
-    pub(crate) fn dim_placed(&mut self, a: DVec2, b: DVec2, offset: f64, text: String, shift: DVec2) {
+    pub(crate) fn dim_placed(
+        &mut self,
+        a: DVec2,
+        b: DVec2,
+        offset: f64,
+        text: String,
+        shift: DVec2,
+    ) {
         self.items.push(PlanItem::Dimension {
             id: self.id,
             a,

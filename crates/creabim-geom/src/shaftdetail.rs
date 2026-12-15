@@ -14,9 +14,9 @@
 
 use crate::cesspitdetail::{level_text, mm, Pen2, ABOVE, AXIS, CUT, EDGE, HEAD, TEXT, THIN, TITLE};
 use crate::paper::Anchor;
-use crate::plan::PlanView;
 #[cfg(test)]
 use crate::plan::PlanItem;
+use crate::plan::PlanView;
 use creabim_core::objects::{hull, ObjectType};
 use creabim_core::words::tr;
 use creabim_core::{
@@ -165,9 +165,9 @@ fn role(name: &str) -> Role {
 fn unnumbered(name: &str) -> bool {
     name.starts_with("Connection")
         || matches!(
-        name,
-        "Union nut" | "Valve bonnet" | "Handwheel" | "Drain valve" | "Water meter register"
-    )
+            name,
+            "Union nut" | "Valve bonnet" | "Handwheel" | "Drain valve" | "Water meter register"
+        )
 }
 
 struct Part {
@@ -254,8 +254,16 @@ impl Shape {
                 walls
                     .iter()
                     .filter(|w| {
-                        let (l, h) = if x { (w.lo.x, w.hi.x) } else { (w.lo.y, w.hi.y) };
-                        let (ol, oh) = if x { (w.lo.y, w.hi.y) } else { (w.lo.x, w.hi.x) };
+                        let (l, h) = if x {
+                            (w.lo.x, w.hi.x)
+                        } else {
+                            (w.lo.y, w.hi.y)
+                        };
+                        let (ol, oh) = if x {
+                            (w.lo.y, w.hi.y)
+                        } else {
+                            (w.lo.x, w.hi.x)
+                        };
                         let m = if x { mid.y } else { mid.x };
                         // a wall across the middle, on that side
                         ol < m
@@ -267,7 +275,11 @@ impl Shape {
                             }
                     })
                     .map(|w| {
-                        let (l, h) = if x { (w.lo.x, w.hi.x) } else { (w.lo.y, w.hi.y) };
+                        let (l, h) = if x {
+                            (w.lo.x, w.hi.x)
+                        } else {
+                            (w.lo.y, w.hi.y)
+                        };
                         if lower {
                             h
                         } else {
@@ -325,12 +337,9 @@ impl Shape {
 
     fn inside_text(&self) -> String {
         match (self.inner, self.floor, self.roof) {
-            (Some((a, b)), Some(f), Some((r, _))) => format!(
-                "{} × {} × {}",
-                mm(b.x - a.x),
-                mm(b.y - a.y),
-                mm(r - f)
-            ),
+            (Some((a, b)), Some(f), Some((r, _))) => {
+                format!("{} × {} × {}", mm(b.x - a.x), mm(b.y - a.y), mm(r - f))
+            }
             _ => String::new(),
         }
     }
@@ -404,7 +413,13 @@ fn chain(p: &mut Pen2, pts: &[(DVec2, String)], offset: f64) {
         }
         let dir = (b - a) / len;
         let out = DVec2::new(-dir.y, dir.x) * offset.signum();
-        p.dim_placed(a, b, offset, text, out * 3.2 + dir * (len / 2.0 + wide / 2.0));
+        p.dim_placed(
+            a,
+            b,
+            offset,
+            text,
+            out * 3.2 + dir * (len / 2.0 + wide / 2.0),
+        );
     }
 }
 
@@ -453,7 +468,12 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     let (sec_right, sec_bottom) = section(&mut p, &s, base, k, top, &numbers);
     let px = sec_right + 16.0;
     p.text(DVec2::new(px, top + 22.0), &tr("PLAN"), HEAD, Anchor::Start);
-    p.text(DVec2::new(px + 34.0, top + 22.0), &scale, TEXT, Anchor::Start);
+    p.text(
+        DVec2::new(px + 34.0, top + 22.0),
+        &scale,
+        TEXT,
+        Anchor::Start,
+    );
     let plan_bottom = plan(&mut p, &s, k, DVec2::new(px, top), &numbers);
     // the lists under the plan, beside the section
     let _ = sec_bottom;
@@ -503,7 +523,11 @@ fn section(
     // the meter assembly and the service pipe, seen (in front of the
     // plane, as TP BVS Príloha č. 2 draws them)
     for part in s.parts.iter().filter(|q| q.role == Role::Fitting) {
-        let pen = if part.name.contains("pipe") { EDGE } else { THIN };
+        let pen = if part.name.contains("pipe") {
+            EDGE
+        } else {
+            THIN
+        };
         p.lines(&closed(pts(&part.side)), pen);
     }
     // the pipes on outside, their axes
@@ -516,7 +540,9 @@ fn section(
         .parts
         .iter()
         .filter(|q| q.role == Role::Cover)
-        .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.lo.x), b.max(q.hi.x)));
+        .fold((f64::MAX, f64::MIN), |(a, b), q| {
+            (a.min(q.lo.x), b.max(q.hi.x))
+        });
     let (fx0, fx1) = if fx0 < fx1 { (fx0, fx1) } else { (x0, x0) };
     for (g0, g1) in [(s.lo.x - 0.6, fx0), (fx1, s.hi.x + 0.6)] {
         if g1 - g0 < 1e-6 {
@@ -535,12 +561,20 @@ fn section(
         );
     }
     // the numbers of the assembly over it, leaders down to each part
-    bubbles(p, s, numbers, |q| at(q.x, q.y), |part| part.side.clone(), true);
+    bubbles(
+        p,
+        s,
+        numbers,
+        |q| at(q.x, q.y),
+        |part| part.side.clone(),
+        true,
+    );
     // the lengths under it: the walls and inside, and over all
     let bottom_y = at(x0, s.lo.z).y;
     if let (Some((oa, ob)), Some((ia, ib))) = (s.outer, s.inner) {
         let z = s.lo.z;
-        chain(p, 
+        chain(
+            p,
             &[
                 (at(oa.x, z), String::new()),
                 (at(ia.x, z), mm(ia.x - oa.x)),
@@ -551,7 +585,12 @@ fn section(
         );
         p.dim(at(oa.x, z), at(ob.x, z), -13.0, mm(ob.x - oa.x));
     }
-    p.dim(at(s.lo.x, s.lo.z), at(s.hi.x, s.lo.z), -20.0, mm(s.hi.x - s.lo.x));
+    p.dim(
+        at(s.lo.x, s.lo.z),
+        at(s.hi.x, s.lo.z),
+        -20.0,
+        mm(s.hi.x - s.lo.x),
+    );
     // the heights on the right: the bed's layers, floor, inside, roof,
     // riser and cover to the ground
     let mut zs: Vec<f64> = vec![s.lo.z];
@@ -573,7 +612,12 @@ fn section(
         heights.push((at(xr, w[1]), mm(w[1] - w[0])));
     }
     chain(p, &heights, -6.0);
-    p.dim(at(xr, s.lo.z), at(xr, s.ground), -14.0, mm(s.ground - s.lo.z));
+    p.dim(
+        at(xr, s.lo.z),
+        at(xr, s.ground),
+        -14.0,
+        mm(s.ground - s.lo.z),
+    );
     // the assemblies' axes over the floor, on the left
     if let (Some(f), Some((oa, _))) = (s.floor, s.outer) {
         let mut row = vec![(at(oa.x, f), String::new())];
@@ -596,7 +640,11 @@ fn section(
     for z in marks {
         let y = at(xr, z).y;
         p.level(DVec2::new(right, y), -12.0, base + z);
-        p.line(DVec2::new(at(xr, 0.0).x, y), DVec2::new(right - 12.0, y), THIN);
+        p.line(
+            DVec2::new(at(xr, 0.0).x, y),
+            DVec2::new(right - 12.0, y),
+            THIN,
+        );
     }
     for &(_, z) in &s.axes {
         p.level(at(s.lo.x - 0.6, z) - DVec2::new(1.0, 0.0), -12.0, base + z);
@@ -607,13 +655,7 @@ fn section(
 /// The plan cut a metre over the floor: the walls hatched, the floor,
 /// steps and assembly seen, the opening and cover above dashed, the
 /// section line A-A´, the dimensions. Its lowest y, mm.
-fn plan(
-    p: &mut Pen2,
-    s: &Shape,
-    k: f64,
-    o: DVec2,
-    numbers: &[(String, usize, usize)],
-) -> f64 {
+fn plan(p: &mut Pen2, s: &Shape, k: f64, o: DVec2, numbers: &[(String, usize, usize)]) -> f64 {
     let zc = s.cut_z();
     let x0 = s.lo.x;
     let left = 14.0 + 0.6 * k;
@@ -640,11 +682,13 @@ fn plan(
             }
             Role::Step if part.hi.z <= zc => p.lines(&closed(pts(&part.top)), THIN),
             // the cover over the cut, dashed
-            Role::Cover if part.name != "Cover frame" => {
-                p.lines(&closed(pts(&part.top)), ABOVE)
-            }
+            Role::Cover if part.name != "Cover frame" => p.lines(&closed(pts(&part.top)), ABOVE),
             Role::Fitting if part.hi.z <= zc => {
-                let pen = if part.name.contains("pipe") { EDGE } else { THIN };
+                let pen = if part.name.contains("pipe") {
+                    EDGE
+                } else {
+                    THIN
+                };
                 p.lines(&closed(pts(&part.top)), pen);
             }
             _ => {}
@@ -687,7 +731,8 @@ fn plan(
     let ylo = s.lo.y;
     if let (Some((oa, ob)), Some((ia, ib))) = (s.outer, s.inner) {
         let yb = oa.y;
-        chain(p, 
+        chain(
+            p,
             &[
                 (at(oa.x, yb), String::new()),
                 (at(ia.x, yb), mm(ia.x - oa.x)),
@@ -697,7 +742,8 @@ fn plan(
             -12.0,
         );
         p.dim(at(oa.x, yb), at(ob.x, yb), -19.0, mm(ob.x - oa.x));
-        chain(p, 
+        chain(
+            p,
             &[
                 (at(ob.x, oa.y), String::new()),
                 (at(ob.x, ia.y), mm(ia.y - oa.y)),
@@ -708,7 +754,8 @@ fn plan(
         );
         p.dim(at(ob.x, oa.y), at(ob.x, ob.y), -15.0, mm(ob.y - oa.y));
         if let Some((a, b)) = s.opening {
-            chain(p, 
+            chain(
+                p,
                 &[
                     (at(ia.x, ob.y), String::new()),
                     (at(a.x, ob.y), mm(a.x - ia.x)),
@@ -812,12 +859,7 @@ fn legend(p: &mut Pen2, s: &Shape, numbers: &[(String, usize, usize)], x: f64, y
     );
     y -= 6.0;
     for (n, (name, _, count)) in numbers.iter().enumerate() {
-        p.text(
-            DVec2::new(x, y),
-            &format!("{}", n + 1),
-            TEXT,
-            Anchor::Start,
-        );
+        p.text(DVec2::new(x, y), &format!("{}", n + 1), TEXT, Anchor::Start);
         p.text(DVec2::new(x + 8.0, y), &tr(name), TEXT, Anchor::Start);
         p.text(
             DVec2::new(x + 130.0, y),
@@ -828,12 +870,7 @@ fn legend(p: &mut Pen2, s: &Shape, numbers: &[(String, usize, usize)], x: f64, y
         y -= 4.0;
     }
     y -= 3.0;
-    p.text(
-        DVec2::new(x, y),
-        &tr("Shaft"),
-        HEAD,
-        Anchor::Start,
-    );
+    p.text(DVec2::new(x, y), &tr("Shaft"), HEAD, Anchor::Start);
     y -= 6.0;
     let mut rows: Vec<String> = vec![];
     if !s.inside_text().is_empty() {
@@ -977,9 +1014,15 @@ mod tests {
         }
         // the meter 400 over the floor, the pipe 150 off the front
         assert!(has("400"), "{all:?}");
-        assert!(all.iter().any(|x| x.contains("1200 × 900 × 1800")), "{all:?}");
+        assert!(
+            all.iter().any(|x| x.contains("1200 × 900 × 1800")),
+            "{all:?}"
+        );
         // every numbered part listed: the meter and the strainer among them
-        assert!(all.iter().any(|x| x.contains("Water meter DN 20")), "{all:?}");
+        assert!(
+            all.iter().any(|x| x.contains("Water meter DN 20")),
+            "{all:?}"
+        );
         assert!(all.iter().any(|x| x.contains("HERZ 2662")), "{all:?}");
         // its levels from ±0,000
         assert!(all.iter().any(|x| x.starts_with('±') || x.starts_with('-')));
