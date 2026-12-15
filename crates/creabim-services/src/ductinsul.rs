@@ -1,0 +1,606 @@
+//! Insulation of ventilation ducts against condensation on their
+//! outside (George 2026-12-15): a duct carrying outdoor air (VZC) or the
+//! air blown out of the unit to outdoors (VZE) is cold in winter; where it
+//! runs through a room, its insulation's surface has to stay at or above
+//! the dew point of the room's air. The ducts carrying the warm supply
+//! and extract air (VZP, VZO) lose heat where they run outside the heated
+//! rooms: that is reckoned too.
+//!
+//! The method of the web calculation aids (tzb-info.cz "Výpočet tloušťky
+//! izolace potrubí proti kondenzaci vodních par", Ing. Z. Reinberk; the
+//! duct maker's "Izolace potrubí" of the REMAK aid) and of STN EN ISO
+//! 12241 (4.4, 4.5): the least thickness at which the surface is as warm
+//! as the dew point. The heat flows through the insulation (a round duct:
+//! a cylinder, ln(De/Di)/(2πλ); a rectangular one: 2s/(λ·(Pi + Pe)),
+//! Pe = Pi + 8s, ISO 12241:2008 eq. 14 to 16) and leaves its surface by
+//! αe. The duct's own wall and the air inside are not counted: the inner
+//! face is taken at the air's temperature, which keeps the outer face the
+//! coldest it can be (on the side of safety). λ at the mean of the air's
+//! and the surface's temperature, as the maker gives it.
+//!
+//! αe is the designer's (default 10 W/(m²·K) as both aids and vyhláška MH
+//! SR č. 14/2016 Z. z. príloha 2 take it) until STN EN ISO 12241:2023 kap.
+//! 4.1 is read: then it follows from the surface's emissivity.
+//!
+//! The dew point is STN 73 0540-3's (the saturation pressure formulas of
+//! the user's table, [`crate::thermcheck::Psat`]); a room's air is at its
+//! type's θint and the φi of STN 73 0540-2 čl. 6.1.3.
+//! The air of VZC and VZE is taken at the outdoor design temperature θe:
+//! the air leaving the unit is never colder than the air coming in.
+//!
+//! Products (the maker is kept here only; what the program shows names the
+//! kind, George 2026-12-15: outputs serve public procurement too):
+//! - synthetic rubber (elastomer) duct sheet: K-FLEX ST (DUCT, technical
+//!   sheet, kflex.com): λ 0 °C 0,033 and 40 °C 0,037 W/(m·K) for at most
+//!   25 mm, 0,036 and 0,040 over; μ ≥ 10 000 (≤ 25 mm), ≥ 7 000; class E;
+//!   −40 to +85 °C; sheets 6, 8, 10, 12, 15, 20, 30, 40, 50 mm.
+//! - mineral wool with reinforced aluminium foil: ROCKWOOL KLIMAFIX
+//!   (technical sheet 12/2024, ROCKWOOL Slovensko): MW-EN
+//!   14303-T4-ST(+)50-WS1-MV2, λ10 0,039, λ50 0,050 W/(m·K), A2-s1,d0,
+//!   sd ≥ 200 m, at most 50 °C on the foil; rolls 20, 30, 40, 50 mm.
+
+use crate::thermcheck::Psat;
+use creabim_core::{ElementId, ElementKind, Model};
+use glam::{DVec2, DVec3};
+use std::f64::consts::PI;
+
+/// The kinds of duct insulation the program knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Product {
+    #[default]
+    Elastomer,
+    MineralWoolFoil,
+}
+
+impl Product {
+    pub const ALL: [Product; 2] = [Product::Elastomer, Product::MineralWoolFoil];
+
+    /// What it is, in English: the app translates it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Product::Elastomer => "Synthetic rubber (elastomer), closed cells",
+            Product::MineralWoolFoil => "Mineral wool with aluminium foil",
+        }
+    }
+
+    /// The thicknesses it is made in, mm.
+    pub fn thicknesses(self) -> &'static [f64] {
+        match self {
+            Product::Elastomer => &[6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0, 40.0, 50.0],
+            Product::MineralWoolFoil => &[20.0, 30.0, 40.0, 50.0],
+        }
+    }
+
+    /// λ at mean temperature `tm` °C, of a layer `s` mm thick, W/(m·K):
+    /// straight between the maker's two values.
+    pub fn lambda(self, tm: f64, s: f64) -> f64 {
+        let ((t0, l0), (t1, l1)) = match self {
+            Product::Elastomer if s <= 25.0 => ((0.0, 0.033), (40.0, 0.037)),
+            Product::Elastomer => ((0.0, 0.036), (40.0, 0.040)),
+            Product::MineralWoolFoil => ((10.0, 0.039), (50.0, 0.050)),
+        };
+        l0 + (l1 - l0) * (tm - t0) / (t1 - t0)
+    }
+}
+
+/// The duct's outside across: round (its outer diameter) or rectangular
+/// (its sides), m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Section {
+    Round(f64),
+    Rect(f64, f64),
+}
+
+/// The heat through `s` mm of `product` per metre of duct, W/m, and its
+/// surface's temperature, °C, with the air inside at `ti`, the room at
+/// `ta` and `alpha_e` on the surface.
+pub fn through(
+    section: Section,
+    product: Product,
+    s: f64,
+    ti: f64,
+    ta: f64,
+    alpha_e: f64,
+) -> (f64, f64) {
+    let t = s / 1000.0;
+    // the resistance per metre at λ, and the surface's perimeter
+    let r = |lambda: f64| -> (f64, f64) {
+        match section {
+            Section::Round(d) => {
+                let de = d + 2.0 * t;
+                let layer = if t > 0.0 {
+                    (de / d).ln() / (2.0 * PI * lambda)
+                } else {
+                    0.0
+                };
+                (layer + 1.0 / (alpha_e * PI * de), PI * de)
+            }
+            Section::Rect(a, b) => {
+                let pi = 2.0 * (a + b);
+                let pe = pi + 8.0 * t;
+                let layer = if t > 0.0 {
+                    2.0 * t / (lambda * (pi + pe))
+                } else {
+                    0.0
+                };
+                (layer + 1.0 / (alpha_e * pe), pe)
+            }
+        }
+    };
+    // λ at the mean temperature: a few rounds settle it
+    let mut tse = ta;
+    let mut q = 0.0;
+    for _ in 0..20 {
+        let lambda = product.lambda((ti + tse) / 2.0, s);
+        let (rr, pe) = r(lambda);
+        q = (ti - ta) / rr;
+        tse = ta + q / (alpha_e * pe);
+    }
+    (q, tse)
+}
+
+/// The least thickness, mm (to 0,1 mm), at which the surface stays at or
+/// above `dew` °C; None if no thickness up to 200 mm does.
+pub fn least(
+    section: Section,
+    product: Product,
+    ti: f64,
+    ta: f64,
+    dew: f64,
+    alpha_e: f64,
+) -> Option<f64> {
+    let ok = |s: f64| through(section, product, s, ti, ta, alpha_e).1 >= dew - 1e-9;
+    if ok(0.0) {
+        return Some(0.0);
+    }
+    if !ok(200.0) {
+        return None;
+    }
+    let (mut lo, mut hi) = (0.0, 200.0);
+    while hi - lo > 0.05 {
+        let mid = (lo + hi) / 2.0;
+        if ok(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some((hi * 10.0).ceil() / 10.0)
+}
+
+/// What a duct is checked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Check {
+    /// Cold air through a room: no condensation on the surface.
+    Condensation,
+    /// Warm air outside the heated rooms: the heat it loses.
+    HeatLoss,
+}
+
+/// One duct checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub id: ElementId,
+    pub system: String,
+    /// "Ø160" or "300×200".
+    pub size: String,
+    pub length: f64,
+    pub check: Check,
+    /// The room it runs through ("1.07 Technická miestnosť"), none where
+    /// it is outside every room (outdoor air taken).
+    pub room: Option<String>,
+    /// The air in it and around it, °C, and the room's air's φ, %.
+    pub t_air: f64,
+    pub t_around: f64,
+    pub phi_around: f64,
+    pub dew: f64,
+    /// The least thickness (condensation), mm; None if none will do.
+    pub least_mm: Option<f64>,
+    /// The thickness proposed (the product's next) and the one on it, mm.
+    pub proposed_mm: Option<f64>,
+    pub drawn_mm: f64,
+    /// With what is on it: the surface's temperature, °C, and the heat
+    /// through, W.
+    pub t_surface: f64,
+    pub heat_w: f64,
+}
+
+impl Row {
+    /// What is on it keeps the surface dry.
+    pub fn ok(&self) -> bool {
+        match self.check {
+            Check::Condensation => self.t_surface >= self.dew - 1e-9,
+            Check::HeatLoss => true,
+        }
+    }
+}
+
+/// The settings of the check.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Opts {
+    pub product: Product,
+    /// αe, W/(m²·K).
+    pub alpha_e: f64,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts {
+            product: Product::Elastomer,
+            alpha_e: 10.0,
+        }
+    }
+}
+
+/// The room a point (plan, height above ±0) stands in: its id, label and
+/// θint; None outside every room.
+fn room_at(model: &Model, at: DVec3) -> Option<(ElementId, String, f64)> {
+    // the storey the height falls in: the highest whose floor is under it,
+    // and the point under its top
+    let mut levels: Vec<(ElementId, f64, f64)> = model
+        .levels()
+        .map(|(e, l)| (e.id, l.elevation, l.height))
+        .collect();
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (level, floor, height) = levels.iter().rev().find(|l| l.1 <= at.z + 1e-6).copied()?;
+    let top = levels
+        .iter()
+        .find(|l| l.1 > floor + 1e-6)
+        .map_or(floor + height, |l| l.1);
+    if at.z > top + 1e-6 {
+        return None;
+    }
+    model.iter().find_map(|e| {
+        let ElementKind::Room(r) = &e.kind else {
+            return None;
+        };
+        if r.level != level {
+            return None;
+        }
+        let shape = creabim_core::room::shape_of(model, r)?;
+        if !creabim_core::polygon::contains(&shape.outline, DVec2::new(at.x, at.y)) {
+            return None;
+        }
+        let t = creabim_core::roomtype::RoomType::of(&r.occupancy, &e.name)
+            .needs()
+            .temp;
+        let label = if r.number.is_empty() {
+            e.name.clone()
+        } else {
+            format!("{} {}", r.number, e.name)
+        };
+        Some((e.id, label, t))
+    })
+}
+
+/// Check the ducts of the model: those of VZC and VZE through rooms for
+/// condensation, those of VZP and VZO outside the heated rooms for the heat
+/// they lose. `te` is the outdoor design temperature, `ti` the air the
+/// unit supplies and takes (the rooms' θint), `phi_i` the rooms' φ, %.
+pub fn check(model: &Model, psat: &Psat, te: f64, ti: f64, phi_i: f64, o: Opts) -> Vec<Row> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Pipe(p) = &e.kind else {
+            continue;
+        };
+        let cold = matches!(p.system.as_str(), "VZC" | "VZE");
+        let warm = matches!(p.system.as_str(), "VZP" | "VZO");
+        if !cold && !warm {
+            continue;
+        }
+        let floor = model.level(p.level).map_or(0.0, |l| l.elevation);
+        let (a, b) = (p.start + DVec3::Z * floor, p.end + DVec3::Z * floor);
+        let length = a.distance(b);
+        if length < 1e-6 {
+            continue;
+        }
+        let section = match p.height_mm {
+            Some(h) => Section::Rect(p.nominal_mm / 1000.0, h / 1000.0),
+            None => Section::Round(p.outer_mm.max(p.nominal_mm) / 1000.0),
+        };
+        let size = match p.height_mm {
+            Some(h) => format!("{:.0}×{:.0}", p.nominal_mm, h),
+            None => format!("Ø{:.0}", p.nominal_mm),
+        };
+        // along it every half metre: the rooms it passes
+        let n = (length / 0.5).ceil().max(1.0) as usize;
+        let mut places: Vec<(Option<String>, f64)> = vec![];
+        for k in 0..=n {
+            let at = a + (b - a) * (k as f64 / n as f64);
+            let place = match room_at(model, at) {
+                Some((_, label, t)) => (Some(label), t),
+                None => (None, te),
+            };
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        let drawn = if p.insulation_set || p.insulation_mm > 0.0 {
+            p.insulation_mm
+        } else {
+            0.0
+        };
+        if cold {
+            // the warmest room it passes: its dew point is the highest
+            let Some((room, t_around)) = places
+                .iter()
+                .filter(|p| p.0.is_some())
+                .max_by(|x, y| {
+                    psat.dew_point(x.1, phi_i)
+                        .total_cmp(&psat.dew_point(y.1, phi_i))
+                })
+                .cloned()
+            else {
+                continue;
+            };
+            let dew = psat.dew_point(t_around, phi_i);
+            let least_mm = least(section, o.product, te, t_around, dew, o.alpha_e);
+            let proposed_mm = least_mm.and_then(|m| {
+                if m <= 0.0 {
+                    Some(0.0)
+                } else {
+                    o.product.thicknesses().iter().copied().find(|s| *s >= m)
+                }
+            });
+            let (q, tse) = through(section, o.product, drawn, te, t_around, o.alpha_e);
+            out.push(Row {
+                id: e.id,
+                system: p.system.clone(),
+                size,
+                length,
+                check: Check::Condensation,
+                room,
+                t_air: te,
+                t_around,
+                phi_around: phi_i,
+                dew,
+                least_mm,
+                proposed_mm,
+                drawn_mm: drawn,
+                t_surface: tse,
+                heat_w: -q * length,
+            });
+        } else {
+            // outside the heated rooms: the coldest place it passes
+            let Some((room, t_around)) = places
+                .iter()
+                .filter(|p| p.1 < ti - 5.0)
+                .min_by(|x, y| x.1.total_cmp(&y.1))
+                .cloned()
+            else {
+                continue;
+            };
+            let (q, tse) = through(section, o.product, drawn, ti, t_around, o.alpha_e);
+            out.push(Row {
+                id: e.id,
+                system: p.system.clone(),
+                size,
+                length,
+                check: Check::HeatLoss,
+                room,
+                t_air: ti,
+                t_around,
+                phi_around: phi_i,
+                dew: psat.dew_point(t_around, phi_i),
+                least_mm: None,
+                proposed_mm: None,
+                drawn_mm: drawn,
+                t_surface: tse,
+                heat_w: q * length,
+            });
+        }
+    }
+    // the heat lost: one row a system, size, place and insulation (a
+    // radial system's hoses come in many short pieces)
+    let mut merged: Vec<Row> = vec![];
+    for r in out {
+        let same = merged.iter_mut().find(|m| {
+            r.check == Check::HeatLoss
+                && m.check == Check::HeatLoss
+                && m.system == r.system
+                && m.size == r.size
+                && m.room == r.room
+                && (m.drawn_mm - r.drawn_mm).abs() < 1e-9
+        });
+        match same {
+            Some(m) => {
+                m.length += r.length;
+                m.heat_w += r.heat_w;
+            }
+            None => merged.push(r),
+        }
+    }
+    let mut out = merged;
+    // the condensation first, the worst on top; then the heat, the most
+    out.sort_by(|a, b| {
+        let key = |r: &Row| match r.check {
+            Check::Condensation => (0, -(r.dew - r.t_surface)),
+            Check::HeatLoss => (1, -r.heat_w),
+        };
+        let (ka, kb) = (key(a), key(b));
+        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn psat() -> Psat {
+        let t = creabim_core::fireparams::parse(
+            "#table vzorce\n#columns key\tvzorec\n\
+             p_sat_plus\t610,5·exp(17,269·θ/(237,3+θ))\n\
+             p_sat_minus\t610,5·exp(21,875·θ/(265,5+θ))\n",
+        );
+        Psat::of(&t).expect("formulas")
+    }
+
+    #[test]
+    fn the_least_thickness_is_tzb_infos() {
+        // tzb-info's aid with its own values (2026-12-15): a 15 mm tube,
+        // 10 °C inside, 20 °C and 60 % round it, λ 0,04, αe 10: dew point
+        // 12,4 °C, the least insulation 1,2 mm, the surface 12,4 °C
+        let p = psat();
+        let dew = p.dew_point(20.0, 60.0);
+        assert!((dew - 12.0).abs() < 0.5, "{dew}");
+        // the same at a constant λ: a plain layer of λ 0,04
+        let s = Section::Round(0.015);
+        let q = |t: f64| {
+            let de = 0.015 + 2.0 * t / 1000.0;
+            let r = (de / 0.015).ln() / (2.0 * PI * 0.04) + 1.0 / (10.0 * PI * de);
+            20.0 - (20.0 - 10.0) / r / (10.0 * PI * de)
+        };
+        // 1,2 mm keeps the surface at the dew point tzb-info shows
+        assert!((q(1.2) - 12.4).abs() < 0.15, "{}", q(1.2));
+        // ours with the elastomer (λ about 0,034 there) needs about as much
+        let m = least(s, Product::Elastomer, 10.0, 20.0, 12.4, 10.0).unwrap();
+        assert!(m > 0.6 && m < 1.4, "{m}");
+    }
+
+    #[test]
+    fn remaks_sample_surface_is_met() {
+        // the duct maker's aid (2026-12-15): Ø200, air −12 °C, room 20 °C
+        // 50 %, synthetic rubber 20 mm (λ 0,038): dew point 9,27 °C, the
+        // surface 16,08 °C at the inlet. Its αe is about 10,5 and it counts
+        // the air inside too (the inner face 4 K warmer than the air):
+        // ours, without it, is a little colder, on the side of safety.
+        let p = psat();
+        assert!((p.dew_point(20.0, 50.0) - 9.27).abs() < 0.05);
+        let (_, tse) = through(
+            Section::Round(0.2),
+            Product::Elastomer,
+            20.0,
+            -12.0,
+            20.0,
+            10.5,
+        );
+        assert!(tse < 16.08 && tse > 14.5, "{tse}");
+    }
+
+    #[test]
+    fn a_rectangular_duct_is_isos() {
+        // a bare duct: the surface at the air (no inside resistance)
+        let (q, tse) = through(
+            Section::Rect(0.3, 0.2),
+            Product::Elastomer,
+            0.0,
+            0.0,
+            20.0,
+            10.0,
+        );
+        assert!((tse - 0.0).abs() < 1e-9);
+        assert!((q + 20.0 * 10.0 * 1.0).abs() < 1e-9);
+        // thicker is warmer on the outside
+        let t10 = through(
+            Section::Rect(0.3, 0.2),
+            Product::Elastomer,
+            10.0,
+            0.0,
+            20.0,
+            10.0,
+        )
+        .1;
+        let t30 = through(
+            Section::Rect(0.3, 0.2),
+            Product::Elastomer,
+            30.0,
+            0.0,
+            20.0,
+            10.0,
+        )
+        .1;
+        assert!(t30 > t10 && t10 > 0.0);
+    }
+
+    #[test]
+    fn an_outdoor_air_duct_through_a_room_is_checked_and_a_warm_one_outside_too() {
+        use creabim_core::mep::Pipe;
+        use creabim_core::{Document, Element, Room, Transaction};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        doc.commit(Transaction::new("room").insert(Element::new(
+            "Obývacia izba",
+            ElementKind::Room(Room::new(level, DVec2::new(8.0, 3.0))),
+        )))
+        .unwrap();
+        let duct = |system: &str, a: DVec3, b: DVec3, ins: f64| Pipe {
+            level,
+            system: system.into(),
+            start: a,
+            end: b,
+            pipe_type: "VZK".into(),
+            nominal_mm: 200.0,
+            outer_mm: 201.0,
+            inner_mm: 200.0,
+            height_mm: None,
+            insulation_mm: ins,
+            insulation_set: true,
+            mark: None,
+            marks: Vec::new(),
+            turn45: None,
+        };
+        // fresh air in the room, bare; extract air far outside the house
+        doc.commit(
+            Transaction::new("ducts")
+                .insert(Element::new(
+                    "Duct",
+                    ElementKind::Pipe(duct(
+                        "VZC",
+                        DVec3::new(8.0, 2.5, 2.5),
+                        DVec3::new(8.0, 3.5, 2.5),
+                        0.0,
+                    )),
+                ))
+                .insert(Element::new(
+                    "Duct",
+                    ElementKind::Pipe(duct(
+                        "VZO",
+                        DVec3::new(80.0, 2.5, 2.5),
+                        DVec3::new(80.0, 4.5, 2.5),
+                        30.0,
+                    )),
+                )),
+        )
+        .unwrap();
+        let rows = check(doc.model(), &psat(), -11.0, 20.0, 50.0, Opts::default());
+        let c = rows
+            .iter()
+            .find(|r| r.system == "VZC")
+            .expect("fresh air row");
+        assert_eq!(c.check, Check::Condensation);
+        assert!(
+            c.room.as_deref().is_some_and(|r| r.contains("Obývacia")),
+            "{:?}",
+            c.room
+        );
+        assert!(!c.ok(), "a bare cold duct sweats");
+        let least = c.least_mm.unwrap();
+        assert!(least > 3.0 && least < 10.0, "{least}");
+        // the next sheet the maker makes
+        assert_eq!(
+            c.proposed_mm,
+            Product::Elastomer
+                .thicknesses()
+                .iter()
+                .copied()
+                .find(|s| *s >= least)
+        );
+        let w = rows
+            .iter()
+            .find(|r| r.system == "VZO")
+            .expect("extract row");
+        assert_eq!((w.check, w.room.clone()), (Check::HeatLoss, None));
+        assert!((w.length - 2.0).abs() < 1e-9);
+        let (q, _) = through(
+            Section::Round(0.201),
+            Product::Elastomer,
+            30.0,
+            20.0,
+            -11.0,
+            10.0,
+        );
+        assert!((w.heat_w - 2.0 * q).abs() < 1e-6);
+    }
+}

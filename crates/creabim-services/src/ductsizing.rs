@@ -137,6 +137,9 @@ pub struct Limits {
     /// How long a change of diameter is, mm; 0 counts it as a sudden
     /// change (the most it can lose) until the maker's length is known.
     pub reducer_mm: f64,
+    /// The insulation of the ducts against condensation
+    /// ([`crate::ductinsul`]).
+    pub insul: crate::ductinsul::Opts,
 }
 
 impl Default for Limits {
@@ -160,6 +163,7 @@ impl Limits {
             bends: ductlosses::BendKind::Spiro,
             r_d: 1.0,
             reducer_mm: 0.0,
+            insul: crate::ductinsul::Opts::default(),
         }
     }
     /// The most the table allows: main run and branch, of system `code`.
@@ -606,7 +610,9 @@ pub fn routes(
                         };
                         r.bends_pa += z * ductlosses::dynamic(v);
                     }
-                    if (sized[p].0 - d).abs() > 0.5 {
+                    // a hose's spigot on a manifold is the manifold's: no ζ
+                    let hose = gp || ps.pipe.pipe_type == "GP";
+                    if (sized[p].0 - d).abs() > 0.5 && !hose {
                         r.reducers += 1;
                         // along the flow: from the unit on a supply, to
                         // it on an exhaust; to the faster velocity

@@ -2119,7 +2119,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let axis = o.room_unit_at + ru.hole / 2.0;
             if geo[i].height - axis < ROOM_UNIT_CLEAR - 1e-6 {
                 d.warnings.push(format!(
-                    "{} {}: os otvoru jednotky vo výške {:.2} m je bližšie ako 0,30 m pod stropom ({:.2} m): znížiť osadenie (návod Blauberg, str. 8).",
+                    "{} {}: os otvoru jednotky vo výške {:.2} m je bližšie ako 0,30 m pod stropom ({:.2} m): znížiť osadenie (montážny návod výrobcu jednotky).",
                     r.number, r.name, axis, geo[i].height
                 ));
             }
@@ -2164,7 +2164,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 Some(_) => (None, "akustický výpočet rozvodu: doplniť útlm tlmiča a ventilu z katalógu".to_string()),
                 None => (
                     None,
-                    "technický list ATREA udáva len akustický výkon do okolia; Lw do potrubia, útlm tlmiča a ventilu chýba (návrhový program ATREA)".to_string(),
+                    "technický list jednotky udáva len akustický výkon do okolia; Lw do potrubia, útlm tlmiča a ventilu chýba (návrhový program výrobcu)".to_string(),
                 ),
             },
             _ => continue,
@@ -2180,7 +2180,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     }
     if d.flow > 0.0 {
         d.warnings.push(
-            "Rozvod podľa ATREA Katalógu prvkov A2328 26/06: potrubie GP Ø90/75 (najviac 50 m³/h na trasu) sa napája spojovacou sadou R316303 na tvarovky DN100 označené GP: na rozdeľovači odbočky OBJ-T 90° z hrdla jednotky na Ø100, v miestnosti tanierový ventil KI/KO Ø100. Strata potrubia GP podľa grafu výrobcu (str. 53, berie sa na 1 m).".into(),
+            "Rozvod podľa katalógu prvkov výrobcu: ohybné potrubie Ø90/75 (najviac 50 m³/h na trasu) sa napája spojovacou sadou na tvarovky DN100: na rozdeľovači odbočky 90° z hrdla jednotky na Ø100, v miestnosti tanierový ventil Ø100. Strata ohybného potrubia podľa grafu výrobcu (berie sa na 1 m).".into(),
         );
     }
     d.warnings.push(if residential {
@@ -2552,7 +2552,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
                         .map(|z| z - elev + 0.5)
                         .or(d.through_roof)
                         .unwrap_or(3.0);
-                    (s.extend(uh), s.extend(top), 0.03)
+                    (s.extend(uh), s.extend(top), 30.0)
                 }
                 None => {
                     let side = if sys == "VZC" { -0.2 } else { 0.2 };
@@ -2565,7 +2565,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
                     {
                         tx = tx.insert(h);
                     }
-                    (s.extend(uh), (out + n.perp() * side).extend(uh), 0.03)
+                    (s.extend(uh), (out + n.perp() * side).extend(uh), 30.0)
                 }
             };
             // at the unit's height, square in plan (through the door when
