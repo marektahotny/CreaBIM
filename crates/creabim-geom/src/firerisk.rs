@@ -55,6 +55,10 @@ pub struct ZoneRisk {
     pub openings: f64,
     pub ho: f64,
     pub hs: f64,
+    /// Σ So·√ho of the openings, m^5/2 (STN 92 0201-1 (25)).
+    pub openings_root: f64,
+    /// All its rooms stand under ground.
+    pub underground: bool,
     pub n: f64,
     pub k: f64,
     pub b: f64,
@@ -641,7 +645,7 @@ fn size_0802(
 /// ([`crate::firezones::fire_height`]: a storey is above ground when its
 /// floor is no more than 1,5 m under the highest ground at the building),
 /// so that npn and npp of (39) and (40) and the codes of the zones agree.
-fn storeys(model: &Model) -> (usize, usize, Option<f64>) {
+pub(crate) fn storeys(model: &Model) -> (usize, usize, Option<f64>) {
     match crate::firezones::fire_height(model) {
         Some(h) => (h.above, h.below, model.level(h.first).map(|l| l.elevation)),
         None => (0, 0, None),
@@ -876,7 +880,12 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         } else {
             None
         };
-        let smax = if by0802 {
+        // production buildings have their own Smax (STN 92 0201-1, 6.3,
+        // (49)): not worked out here, the check says so
+        let production = crate::fireprod::applies(model);
+        let smax = if production {
+            None
+        } else if by0802 {
             // 6.3.7: the greatest area of a storey, length times width
             size_0802.map(|(l, w)| l * w)
         } else if no_risk || value(risk, "no_smax_area").is_none_or(|v| s <= v) {
@@ -903,7 +912,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         };
         let z_key = format!("z_{sys}");
         let storeys_max = value(risk, &z_key)
-            .filter(|_| pv > 0.0 && !incomplete)
+            .filter(|_| pv > 0.0 && !incomplete && !production)
             .map(|v| {
                 if by0802 {
                     // 6.3.2 b), 6.3.3: rounded, at least 1 (6.3.4)
@@ -927,6 +936,8 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             openings: so,
             ho,
             hs,
+            openings_root: so_root,
+            underground,
             n,
             k,
             b,
@@ -1115,6 +1126,8 @@ mod tests {
             openings: 0.0,
             ho: 0.0,
             hs: 2.7,
+            openings_root: 0.0,
+            underground: false,
             n: 0.005,
             k: 0.01,
             b: 1.0,

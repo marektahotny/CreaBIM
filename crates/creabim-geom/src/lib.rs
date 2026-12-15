@@ -40,6 +40,7 @@ pub mod fireface;
 pub mod firegrade;
 pub mod firepen;
 pub mod fireplan;
+pub mod fireprod;
 pub mod firereport;
 pub mod firerisk;
 pub mod firezones;

@@ -1020,6 +1020,51 @@ pub fn room_fields(
         r.fire_load = p;
         label = "Room data";
     }
+    // its group of establishments in a production building (annex I)
+    if creabim_geom::fireprod::applies(model) {
+        let groups = creabim_geom::firerisk::table(model, creabim_geom::fireprod::FIRE_GROUPS);
+        let shown = if r.fire_group.is_empty() {
+            "-".to_string()
+        } else {
+            let name = groups.map_or("", |t| t.cell(&r.fire_group, "name"));
+            format!("{} {name}", r.fire_group)
+        };
+        let mut picked: Option<String> = None;
+        crate::props::row(ui, "Group of establishments", |ui| {
+            egui::ComboBox::from_id_salt("room.fire_group")
+                .selected_text(shown)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(r.fire_group.is_empty(), "-").clicked() {
+                        picked = Some(String::new());
+                    }
+                    match groups {
+                        Some(t) => {
+                            for row in &t.rows {
+                                let name = row.get(1).map_or("", |s| s.as_str());
+                                let text = format!("{} {name}", row[0]);
+                                if ui.selectable_label(r.fire_group == row[0], text).clicked() {
+                                    picked = Some(row[0].clone());
+                                }
+                            }
+                        }
+                        None => {
+                            ui.label(crate::i18n::t(
+                                "No table of groups of establishments in the project: read the norm tables (pbs-tabulky 1.0-2 or later) in Project information, Fire calculation parameters.",
+                            ));
+                        }
+                    }
+                })
+                .response
+        })
+        .on_hover_text(crate::i18n::t(
+            "STN 92 0201-1, annex I: its factor Ki goes into K of the zone (5.9.9); without it Ki = 1,6 (5.9.10)",
+        ));
+        if let Some(p) = picked {
+            r.fire_group = p;
+            label = "Room data";
+        }
+    }
     let mut own_ps = r.fire_ps.is_some();
     if crate::props::switch(ui, &mut own_ps, "Own fixed fire load")
         .on_hover_text(crate::i18n::t(

@@ -54,6 +54,15 @@ fn title(t: &ParamTable) -> String {
         }
         "fire_grade_dwelling" => crate::i18n::t("Fire safety grade, dwellings").to_string(),
         "fire_grade_garage" => crate::i18n::t("Fire safety grade, garages").to_string(),
+        "fire_production" => {
+            crate::i18n::t("Production buildings: equivalent fire duration, settings").to_string()
+        }
+        "fire_equiv_time" => crate::i18n::t("Equivalent fire duration (table F.1)").to_string(),
+        "fire_gamma" => crate::i18n::t("Factor γ of the burning rate (table 3)").to_string(),
+        "fire_groups" => crate::i18n::t("Groups of establishments (table I.1)").to_string(),
+        "fire_grade_prod" => {
+            crate::i18n::t("Fire safety grade, production buildings (table 1)").to_string()
+        }
         "change_0834" => crate::i18n::t("Changes of buildings (STN 73 0834)").to_string(),
         "fire_roof" => crate::i18n::t("Fire resistance of the roof").to_string(),
         "fire_wall" => crate::i18n::t("Fire walls and ceilings").to_string(),

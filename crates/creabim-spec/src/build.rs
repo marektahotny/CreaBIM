@@ -1711,6 +1711,7 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         fire_load: String::new(),
         fire_ps: None,
         fire_pvm: None,
+        fire_group: String::new(),
         tiling: None,
         tiling_parts: vec![],
         ufh: None,

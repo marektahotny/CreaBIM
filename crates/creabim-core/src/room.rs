@@ -88,6 +88,11 @@ pub struct Room {
     /// heat flux (STN 92 0201-4 4.4.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire_pvm: Option<f64>,
+    /// Its group of establishments in a production building: an item
+    /// of the project's table of groups (STN 92 0201-1, annex I, "2.1");
+    /// empty where not given.
+    #[serde(default, skip_serializing_if = "is_blank")]
+    pub fire_group: String,
     /// The tiling of its walls, where it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiling: Option<Tiling>,

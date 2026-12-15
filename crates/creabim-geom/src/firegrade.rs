@@ -92,8 +92,11 @@ pub enum Basis {
     GarageSingle,
     /// 3.5, table 4: row and mass garages.
     Garage,
-    /// 3.2, table 1: production; not worked out by the program.
+    /// 3.2, table 1: production, by τe·k8.
     Production,
+    /// 3.6 with STN 92 0201-1 5.2.3: a production zone without fire
+    /// risk, grade I.
+    NoRiskProd,
     /// STN 73 0802, 6.2.1, table 9: every zone of a change by that norm.
     Table9,
     /// STN 73 0802, 6.2.3: a zone without fire risk, grade I.
@@ -111,6 +114,7 @@ impl Basis {
             Basis::GarageSingle => "single garage of group 1: grade I (3.5)",
             Basis::Garage => "row or mass garage: table 4 (3.5)",
             Basis::Production => "production building: table 1 (3.2)",
+            Basis::NoRiskProd => "production zone without fire risk (STN 92 0201-1, 5.2.3): grade I (3.6)",
             Basis::Table9 => "STN 73 0802: table 9 by pv, the structures and the height of the building (6.2.1)",
             Basis::NoRisk0802 => "zone without fire risk: grade I (STN 73 0802, 6.2.3)",
         }
@@ -172,6 +176,9 @@ pub fn grade(model: &Model, pv: f64, a: Option<f64>) -> Option<u32> {
 /// The grade of a zone (STN 92 0201-2, 3.2 to 3.6, eased for a change
 /// of group II by STN 73 0834 3.2.2).
 pub fn zone_grade(model: &Model, z: &crate::firerisk::ZoneRisk) -> ZoneGrade {
+    if let Some(p) = crate::fireprod::zone(model, z) {
+        return production(model, z, &p);
+    }
     let pv = if z.no_risk {
         0.0
     } else {
@@ -387,11 +394,70 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
         Kind::HousingB | Kind::Hotel | Kind::Lodging if f.dwelling => {
             dwelling(model, f, sys, fh.above)
         }
-        Kind::Industrial | Kind::StoreOneStorey | Kind::Agricultural => none(
+        Kind::Industrial | Kind::Agricultural => none(
             Basis::Production,
-            "production buildings: table 1 (equivalent fire duration times k8) is not worked out by the program yet; give the grade in Fire calculation parameters, table Fire safety grade, settings, key grade",
+            "the zone's equivalent fire duration: the fire zone and its rooms are needed",
+        ),
+        Kind::StoreOneStorey => none(
+            Basis::Production,
+            "stores in a one-storey building: the risk by the index of stored materials (STN 92 0201-1, 5.1.3) is not worked out by the program yet; give the grade in Fire calculation parameters, table Fire safety grade, settings, key grade",
         ),
         _ => tab2(f),
+    }
+}
+
+/// A production zone's grade: given, without fire risk (5.2.3) or by
+/// table 1 from τe·k8 (3.2), eased for a change of group II.
+fn production(
+    model: &Model,
+    z: &crate::firerisk::ZoneRisk,
+    p: &crate::fireprod::ProdRisk,
+) -> ZoneGrade {
+    let t = crate::firerisk::table(model, FIRE_GRADE);
+    if let Some(g) = value(t, "grade").filter(|g| (1.0..=7.0).contains(g)) {
+        return ZoneGrade {
+            grade: Some(g.round() as u32),
+            basis: Basis::Given,
+            before_easing: None,
+            missing: None,
+        };
+    }
+    let done = |g: u32, basis: Basis| {
+        let eased = crate::firechange::eased(model, g, z.an);
+        ZoneGrade {
+            grade: Some(eased),
+            basis,
+            before_easing: (eased != g).then_some(g),
+            missing: None,
+        }
+    };
+    if !p.missing.is_empty() {
+        return none(
+            Basis::Production,
+            "the production tables (fire_production, fire_equiv_time, fire_gamma, fire_groups, fire_grade_prod) are not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later",
+        );
+    }
+    if p.concentrated {
+        return none(
+            Basis::Production,
+            "a concentrated fire load in the zone: its equivalent fire duration τem (STN 92 0201-1, 5.6.6) is not worked out by the program; give the grade in Fire calculation parameters, table Fire safety grade, key grade",
+        );
+    }
+    if p.no_risk {
+        return done(1, Basis::NoRiskProd);
+    }
+    if z.pv_known().is_none() || p.te.is_none() {
+        return none(
+            Basis::Production,
+            "the zone's equivalent fire duration: fill in the fire load item of each of its rooms (Room properties, Fire safety)",
+        );
+    }
+    match crate::fireprod::grade(model, z, p).and_then(|g| g.grade) {
+        Some(g) => done(g, Basis::Production),
+        None => none(
+            Basis::Production,
+            "no grade of table 1 (STN 92 0201-2) is found for τe·k8: check the table fire_grade_prod",
+        ),
     }
 }
 

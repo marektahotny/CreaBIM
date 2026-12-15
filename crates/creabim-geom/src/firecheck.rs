@@ -1276,6 +1276,7 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
     let risks = crate::firerisk::zones(model);
     codes(model, &risks, out);
     for z in risks {
+        production_rows(model, &z, out);
         for &room in &z.unlisted {
             let name = match model.get(room).map(|e| (&e.kind, &e.name)) {
                 Some((ElementKind::Room(r), n)) => room_name(r, n),
@@ -1387,6 +1388,146 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
             );
         }
     }
+}
+
+/// A production zone's equivalent fire duration and its grade by
+/// table 1 of STN 92 0201-2, row by row as the norms work them out.
+fn production_rows(model: &Model, z: &crate::firerisk::ZoneRisk, out: &mut Vec<Finding>) {
+    let Some(p) = crate::fireprod::zone(model, z) else {
+        return;
+    };
+    let what = format!("{} {}", tr("Fire zone"), z.code);
+    if !p.missing.is_empty() {
+        out.push(
+            Finding::new(Step::Zones, Verdict::NeedsNorm, what)
+                .at(z.first)
+                .need(format!(
+                    "{} {} ({})",
+                    tr("table"),
+                    p.missing.join(", "),
+                    tr("pbs-tabulky of version 1.0-2 or later")
+                ))
+                .article("STN 92 0201-1, 5.6 až 5.10; STN 92 0201-2, 3.2"),
+        );
+        return;
+    }
+    for &room in &p.no_group {
+        let name = match model.get(room).map(|e| (&e.kind, &e.name)) {
+            Some((ElementKind::Room(r), n)) => room_name(r, n),
+            _ => String::new(),
+        };
+        out.push(
+            Finding::new(
+                Step::Zones,
+                Verdict::NeedsInput,
+                format!("{} {}", tr("Room"), name),
+            )
+            .at(room)
+            .need(tr("its group of establishments (annex I)"))
+            .have(tr(
+                "none: Ki = 1,6 taken (5.9.10); the zone is not taken as without fire risk",
+            ))
+            .article("STN 92 0201-1, 5.9.9, 5.9.10, príl. I"),
+        );
+    }
+    if p.concentrated {
+        out.push(
+            Finding::new(Step::Zones, Verdict::NeedsInput, what.clone())
+                .at(z.first)
+                .need(tr("the equivalent fire duration τem of its concentrated fire load: not worked out by the program; give the grade in Fire calculation parameters"))
+                .article("STN 92 0201-1, 5.6.6, 5.7.3; STN 92 0201-2, 3.2"),
+        );
+        return;
+    }
+    let n = |v: f64, d: usize| if v.is_finite() { num(v, d) } else { "?".into() };
+    let mut have = format!(
+        "p = {} kg/m², k1 = {}, Sk = {} m², k3 = {}, F0 = {} m½, γ = {}, vv = {} kg/(m²·min), τ = {} min, K = {}{}, F1 = {} m½",
+        n(z.p, 2),
+        n(p.k1, 3),
+        n(p.sk, 1),
+        n(p.k3, 2),
+        n(p.fo, 4),
+        n(p.gamma, 2),
+        n(p.vv, 3),
+        n(p.tau, 1),
+        n(p.k, 2),
+        if p.k_assumed {
+            format!(" ({})", tr("1,6 where no group"))
+        } else {
+            String::new()
+        },
+        n(p.f1, 4),
+    );
+    match p.te {
+        Some(te) => have = format!("{have}; τe = {} min", n(te, 1)),
+        None => have = format!("{have}; τe = ?"),
+    }
+    out.push(
+        Finding::new(
+            Step::Zones,
+            Verdict::Info,
+            format!("{}: {}", what, tr("equivalent fire duration")),
+        )
+        .at(z.first)
+        .have(have)
+        .article("STN 92 0201-1, 4.4, 5.6.5, 5.7.1, 5.8, 5.9, 5.10.1, tab. 3, príl. F, G"),
+    );
+    if p.no_risk {
+        out.push(
+            Finding::new(
+                Step::Zones,
+                Verdict::Info,
+                format!("{}: {}", what, tr("without fire risk")),
+            )
+            .at(z.first)
+            .have(tr("non-combustible structural system, no concentrated fire load, τe ≤ 7,5 min, no establishments of groups 6 and 7"))
+            .article("STN 92 0201-1, 5.2.3"),
+        );
+        return;
+    }
+    if let Some(g) = p.te.and_then(|_| crate::fireprod::grade(model, z, &p)) {
+        out.push(
+            Finding::new(
+                Step::Zones,
+                Verdict::Info,
+                format!("{}: {}", what, tr("fire safety grade by table 1")),
+            )
+            .at(z.first)
+            .have(format!(
+                "k5 = {}, k6 = {}, k8 = k5·k6/2,4 = {}{}; τe·k8 = {} min, {} {}; SPB {}",
+                n(g.k5, 2),
+                n(g.k6, 2),
+                n(g.k8, 3),
+                if g.k8_cut {
+                    format!(
+                        " ({})",
+                        tr("at most 1,55 for a mixed or combustible system")
+                    )
+                } else {
+                    String::new()
+                },
+                n(g.product, 1),
+                tr("storeys of the building"),
+                g.storeys,
+                g.grade
+                    .map(creabim_core::firecode::roman)
+                    .unwrap_or_else(|| "?".into())
+            ))
+            .article("STN 92 0201-2, 3.2, 3.2.1, tab. 1; STN 92 0201-1, 6.5, 6.6"),
+        );
+    }
+    out.push(
+        Finding::new(
+            Step::Zones,
+            Verdict::Info,
+            format!("{}: {}", what, tr("greatest area of a production zone")),
+        )
+        .at(z.first)
+        .have(tr(
+            "not worked out by the program yet (equation (49) with p2, k5, k6, k7)",
+        ))
+        .article("STN 92 0201-1, 6.3"),
+    );
 }
 
 /// Where the zone codes' form comes from (George 2026-12-04: the
