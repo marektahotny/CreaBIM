@@ -678,6 +678,10 @@ mod tests {
         assert!(Version(0, 10, 0) > Version(0, 9, 12));
         assert_eq!(Version(0, 9, 6).shown(), "0.9-6");
         assert_eq!(Version(0, 10, 0).shown(), "0.10");
+        // 1.0 (George 2026-12-15) follows 0.9-32 and is shown as he names it
+        assert_eq!(Version::parse("1.0"), Some(Version(1, 0, 0)));
+        assert!(Version(1, 0, 0) > Version(0, 9, 32));
+        assert_eq!(Version(1, 0, 0).shown(), "1.0");
     }
 
     #[test]
@@ -689,6 +693,10 @@ mod tests {
         assert_eq!(
             parse_tag("build-20261207-0100-0.10-windows", "windows"),
             Some((Version(0, 10, 0), "2026-12-07 01:00".into()))
+        );
+        assert_eq!(
+            parse_tag("build-20261215-0900-1.0-windows", "windows"),
+            Some((Version(1, 0, 0), "2026-12-15 09:00".into()))
         );
         assert_eq!(
             parse_tag("build-20261205-2058-0.9-4-macos", "windows"),
