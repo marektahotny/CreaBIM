@@ -49,6 +49,22 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let o = self.heat_opts();
+        // sized and their losses worked out again only when the model or
+        // the settings changed, not on every frame
+        let model = self.doc.model();
+        let worked = self.memo.get("duct_sizing", model, (o, limits), || {
+            SYSTEMS
+                .iter()
+                .map(|(code, _)| {
+                    let rows = ductsizing::size(model, code, &o, limits);
+                    let routes = rows
+                        .as_ref()
+                        .map(|r| ductsizing::routes(model, code, &o, limits, r))
+                        .unwrap_or_default();
+                    (rows, routes)
+                })
+                .collect::<Vec<_>>()
+        });
         // the results are gathered while the window is drawn: the button
         // goes by what the last frame found
         let written = self.ducts_written;
@@ -139,14 +155,24 @@ impl CreaBimApp {
                                 .custom_parser(|s| s.trim().replace(',', ".").parse().ok()),
                         );
                     }
-                    ui.weak(t("ζ of bends and dampers as REMAK's calculator gives them"));
+                    ui.weak(t("ζ of bends, tees, reducers and dampers per the duct maker's calculation aid"));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Changes of diameter, length"));
+                    ui.add(
+                        egui::DragValue::new(&mut limits.reducer_mm)
+                            .range(0.0..=1000.0)
+                            .speed(5.0)
+                            .suffix(" mm"),
+                    );
+                    ui.weak(t("0 = sudden change (loses the most), until the maker's reducer length is known"));
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (code, name) in SYSTEMS {
+                    for (si, (code, name)) in SYSTEMS.iter().enumerate() {
+                        let (rows, routes) = &worked[si];
                         crate::sheet::section(ui, ("ducts.part", code), format!("{} ({code})", t(name)), |ui| {
-                            let Some(rows) = ductsizing::size(self.doc.model(), code, &o, limits)
-                            else {
+                            let Some(rows) = rows.as_ref() else {
                                 ui.weak(t("no ducts drawn"));
                                 ui.add_space(6.0);
                                 return;
@@ -221,12 +247,11 @@ impl CreaBimApp {
                                 }
                                 row.text(match r.proposed_mm {
                                     Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
-                                    None if r.gp => t("ATREA system, as drawn"),
+                                    None if r.gp => t("radial hose system, as drawn"),
                                     None => "—".to_string(),
                                 });
                                 row.text(num(r.r_pa_m, 2));
                             }, Some(&total));
-                            let routes = ductsizing::routes(self.doc.model(), code, &o, limits, &rows);
                             if let Some(worst) = routes
                                 .iter()
                                 .enumerate()
@@ -241,6 +266,8 @@ impl CreaBimApp {
                                     Col::num("L", "m"),
                                     Col::num("Friction", "Pa"),
                                     Col::text("Duct bends"),
+                                    Col::text("Tees"),
+                                    Col::text("Changes of diameter"),
                                     Col::num("Dampers", "Pa"),
                                     Col::num("Total", "Pa"),
                                 ];
@@ -260,6 +287,8 @@ impl CreaBimApp {
                                     row.text(num(r.length, 1));
                                     row.text(num(r.friction, 1));
                                     row.text(format!("{} · {} Pa", r.bends, num(r.bends_pa, 1)));
+                                    row.text(format!("{} · {} Pa", r.tees, num(r.tees_pa, 1)));
+                                    row.text(format!("{} · {} Pa", r.reducers, num(r.reducers_pa, 1)));
                                     row.text(num(r.parts_pa, 1));
                                     if i == worst {
                                         row.cell(|ui| {
@@ -271,14 +300,13 @@ impl CreaBimApp {
                                     }
                                 }, None);
                                 let w = &routes[worst];
-                                if w.tees + w.reducers > 0 {
+                                if w.tees_unknown > 0 {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
                                         format!(
-                                            "{} {} / {}",
-                                            t("Not counted on the worst way (no ζ table yet): tees / changes of size"),
-                                            w.tees,
-                                            w.reducers
+                                            "{} {}",
+                                            t("Not counted on the worst way: outlets of radial hose manifolds (no ζ from their maker)"),
+                                            w.tees_unknown
                                         ),
                                     );
                                 }
@@ -317,7 +345,7 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm); bends and dampers with ζ from REMAK's calculator (qpro.cz), Spiro bends pressed with R ≈ 1·D up to Ø250 (Lindab BU), segment beyond; terminals, tees and changes of size are not counted."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm). Bends, tees, changes of diameter and dampers with ζ from a duct maker's calculation aid: spiral-duct bends pressed with R ≈ 1·D up to Ø250, segment beyond; tees as symmetric with a sharp edge, their ζ to the velocity of the combined flow; a straight way within 20°. Terminals are not counted."));
                 });
             });
         if let Some(id) = select {

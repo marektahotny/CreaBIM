@@ -12289,5 +12289,16 @@
  "portable fire extinguisher, powder": "přenosný hasicí přístroj práškový",
  "portable fire extinguisher, water": "přenosný hasicí přístroj vodní",
  "portable fire extinguisher, CO2 (snow)": "přenosný hasicí přístroj CO2 (sněhový)",
- "portable fire extinguisher, foam": "přenosný hasicí přístroj pěnový"
+ "portable fire extinguisher, foam": "přenosný hasicí přístroj pěnový",
+ "Unit duty point": "Pracovní bod jednotky",
+ "ducts need": "rozvody potřebují",
+ "fan curve gives": "křivka ventilátoru dává",
+ "ζ of bends, tees, reducers and dampers per the duct maker's calculation aid": "ζ oblouků, odboček, přechodů a klapek podle výpočtové pomůcky výrobce potrubí",
+ "Changes of diameter, length": "Změny průměru, délka přechodu",
+ "0 = sudden change (loses the most), until the maker's reducer length is known": "0 = náhlá změna (největší ztráta), dokud není známa délka přechodu výrobce",
+ "radial hose system, as drawn": "radiální systém hadic, jak je nakresleno",
+ "Tees": "Odbočky",
+ "Changes of diameter": "Změny průměru",
+ "Not counted on the worst way: outlets of radial hose manifolds (no ζ from their maker)": "Na nejnepříznivější trase nezapočteno: vývody rozdělovačů radiálních hadic (výrobce ζ neudává)",
+ "Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm). Bends, tees, changes of diameter and dampers with ζ from a duct maker's calculation aid: spiral-duct bends pressed with R ≈ 1·D up to Ø250, segment beyond; tees as symmetric with a sharp edge, their ζ to the velocity of the combined flow; a straight way within 20°. Terminals are not counted.": "Kruhové potrubí dostane nejmenší průměr řady (STN EN 1506), při kterém rychlost nepřekročí doporučenou (Chyský, Hemzal: hlavní trasa jako hlavní stoupačky, větve jako odbočky rozvodu v podlaží, odvod jako odvod vzduchu); čtyřhranné se kontroluje, jak je nakresleno. Tření pro pozinkovaný plech (Colebrook, k = 0,15 mm). Oblouky, odbočky, změny průměru a klapky se ζ z výpočtové pomůcky výrobce potrubí: oblouky spirálního potrubí lisované s R ≈ 1·D do Ø250, dále segmentové; odbočky souměrné s ostrou hranou, ζ k rychlosti společného proudu; přímý průchod do 20°. Vyústky nejsou započteny."
 }

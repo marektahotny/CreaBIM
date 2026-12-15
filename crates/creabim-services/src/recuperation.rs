@@ -65,12 +65,74 @@ pub struct Unit {
     pub efficiency: Option<f64>,
     #[serde(rename = "prikon", default)]
     pub power_w: Option<f64>,
+    /// The maker's fan curve: the most external pressure the unit has
+    /// left for the ducts (its filters G4 in), Pa, by the flow, m³/h,
+    /// the flow rising; empty where no curve is in hand.
+    #[serde(rename = "krivka", default, skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<[f64; 2]>,
+    /// Where `curve` comes from.
+    #[serde(
+        rename = "zdrojKrivky",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub curve_source: String,
 }
 
 impl Unit {
+    /// The external pressure the unit has left for the ducts at `flow`
+    /// m³/h by its curve, Pa (linear between the points read off the
+    /// maker's graph, 0 past its end); none without a curve.
+    pub fn reserve(&self, flow: f64) -> Option<f64> {
+        let c = &self.curve;
+        let first = c.first()?;
+        if flow <= first[0] {
+            return Some(first[1]);
+        }
+        for w in c.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if flow <= b[0] {
+                let k = if b[0] > a[0] {
+                    (flow - a[0]) / (b[0] - a[0])
+                } else {
+                    1.0
+                };
+                return Some((a[1] + (b[1] - a[1]) * k).max(0.0));
+            }
+        }
+        Some(0.0)
+    }
+
+    /// Where the unit runs at `flow` against the larger of the two
+    /// sides' losses `need` Pa: its curve's pressure there.
+    pub fn duty(&self, flow: f64, need: f64) -> Option<Duty> {
+        Some(Duty {
+            flow,
+            need,
+            reserve: self.reserve(flow)?,
+        })
+    }
+
     /// Whether the unit hangs under the ceiling (Pro, Easy2) instead of standing at a wall (Pro-V, Slim).
     pub fn on_ceiling(&self) -> bool {
         !matches!(self.series.as_str(), "Pro-V" | "Slim")
+    }
+}
+
+/// A central unit's duty point: the flow it runs at, m³/h, the pressure
+/// the ducts of the worse side need there and what its fan curve has
+/// left at that flow, Pa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Duty {
+    pub flow: f64,
+    pub need: f64,
+    pub reserve: f64,
+}
+
+impl Duty {
+    /// The fan covers the flow against the ducts' loss.
+    pub fn ok(&self) -> bool {
+        self.need <= self.reserve + 1e-9
     }
 }
 
@@ -189,7 +251,23 @@ pub fn catalogue() -> &'static Catalogue {
         Catalogue {
             vat: b.vat,
             note: b.note.clone(),
-            units: extlib::devices(extlib::HR_UNITS, &b.units).to_vec(),
+            // a unit the library wrote before the curves came keeps the
+            // built-in one's curve (same code, flow and spigots)
+            units: extlib::devices(extlib::HR_UNITS, &b.units)
+                .iter()
+                .map(|u| {
+                    let mut u = u.clone();
+                    if u.curve.is_empty() {
+                        if let Some(own) = b.units.iter().find(|x| {
+                            x.code == u.code && x.q_max == u.q_max && x.spigot == u.spigot
+                        }) {
+                            u.curve = own.curve.clone();
+                            u.curve_source = own.curve_source.clone();
+                        }
+                    }
+                    u
+                })
+                .collect(),
             room_units: extlib::devices(extlib::HR_ROOM_UNITS, &b.room_units).to_vec(),
             items: extlib::devices(extlib::HR_PARTS, &b.items).to_vec(),
         }
@@ -207,6 +285,28 @@ fn check_zdroj(s: &str) -> Result<(), String> {
     crate::extlib::check_text("zdroj", s, true, 1000)
 }
 
+/// A fan curve: flows rising from 0, pressures falling, both in range,
+/// and where it comes from.
+fn check_curve(c: &[[f64; 2]], source: &str) -> Result<(), String> {
+    if c.is_empty() {
+        return Ok(());
+    }
+    if c.len() < 2 {
+        return Err("krivka: at least two points [m³/h, Pa]".into());
+    }
+    for (i, p) in c.iter().enumerate() {
+        crate::extlib::check_number("krivka m³/h", p[0], 0.0, 20000.0)?;
+        crate::extlib::check_number("krivka Pa", p[1], 0.0, 5000.0)?;
+        if i > 0 && (p[0] <= c[i - 1][0] || p[1] > c[i - 1][1]) {
+            return Err("krivka: the flow must rise and the pressure must not".into());
+        }
+    }
+    if source.trim().is_empty() {
+        return Err("krivka without \"zdrojKrivky\" (the maker's graph it is read from)".into());
+    }
+    crate::extlib::check_text("zdrojKrivky", source, true, 1000)
+}
+
 /// A price in € without VAT, where given.
 fn check_eur(p: Option<f64>) -> Result<(), String> {
     match p {
@@ -222,6 +322,7 @@ fn same_but_source<T: Serialize>(a: &T, b: &T) -> bool {
         if let Some(m) = v.as_object_mut() {
             m.remove("zdroj");
             m.remove("zdrojEnergia");
+            m.remove("zdrojKrivky");
         }
         v
     };
@@ -261,6 +362,7 @@ impl crate::extlib::Device for Unit {
         if let Some(e) = u.efficiency {
             check_number("ucinnost", e, 0.0, 1.0)?;
         }
+        check_curve(&u.curve, &u.curve_source)?;
         check_zdroj(&u.source)?;
         Ok(u)
     }
@@ -600,6 +702,8 @@ pub struct Design {
     pub branches: Vec<Branch>,
     pub dp_supply: f64,
     pub dp_extract: f64,
+    /// The unit's duty point on its fan curve, where the unit has one.
+    pub duty: Option<Duty>,
     pub transfers: Vec<Transfer>,
     pub room_units: Vec<RoomUnits>,
     pub warnings: Vec<String>,
@@ -1906,20 +2010,30 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
         }
         if let Some(u) = d.unit.map(|i| &cat.units[i]) {
             let worst = d.dp_supply.max(d.dp_extract);
-            if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA {
-                d.warnings.push(format!(
-                    "Jednotka {} dáva {:.0} m³/h pri {:.0} Pa (katalóg): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
-                    u.name, u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
-                ));
-            } else {
-                d.warnings.push(format!(
-                    "Jednotka {}: {:.0} m³/h a {:.0} Pa sú mimo katalógového bodu {:.0} m³/h pri {:.0} Pa, overiť podľa krivky ventilátora.",
-                    u.name, d.flow, worst, u.q_max, UNIT_PRESSURE_PA
-                ));
+            d.duty = u.duty(d.flow, worst);
+            // no maker named in what the check says (George 2026-12-15:
+            // the outputs serve public procurement too)
+            match d.duty {
+                Some(duty) if duty.ok() => d.warnings.push(format!(
+                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): vyhovuje, zostáva {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
+                    duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract, duty.reserve - duty.need
+                )),
+                Some(duty) => d.warnings.push(format!(
+                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu len {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): NEVYHOVUJE, zvoliť väčšiu jednotku alebo znížiť straty.",
+                    duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract
+                )),
+                None if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA => d.warnings.push(format!(
+                    "Jednotka dáva {:.0} m³/h pri {:.0} Pa (technický list): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov. Krivku ventilátora tejto jednotky program nemá.",
+                    u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
+                )),
+                None => d.warnings.push(format!(
+                    "Jednotka: {:.0} m³/h a {:.0} Pa sú mimo bodu technického listu {:.0} m³/h pri {:.0} Pa a krivku ventilátora program nemá: overiť podľa krivky výrobcu.",
+                    d.flow, worst, u.q_max, UNIT_PRESSURE_PA
+                )),
             }
         }
         d.warnings.push(
-            format!("Tlakové straty: potrubie GP podľa grafu ATREA (katalóg prvkov 26/06 str. 53, dĺžku graf neuvádza, berie sa na 1 m), prechodová komora PKS (str. 52) a protidažďová žalúzia PZ (str. 53) podľa grafov ATREA, ohyby GP ζ {} na ohyb (predpoklad: ATREA hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi Spiro R = D, ζ {} podľa kalkulačky REMAK. Straty tanierových ventilov KI/KO, odbočiek a tlmičov katalóg ATREA neudáva: doplniť od výrobcu.",
+            format!("Tlakové straty: ohybné potrubie Ø90/75 podľa grafu výrobcu (dĺžku graf neuvádza, berie sa na 1 m), prechodová komora a protidažďová žalúzia podľa grafov výrobcu, ohyby ohybného potrubia ζ {} na ohyb (predpoklad: výrobca hodnotu neudáva), hlavné rozvody Spiro trením (Darcy-Weisbach, λ podľa Swameeho-Jaina) Ø{:.0} (prívodná strana {} m, odvodná {} m, {} m/s) a tromi oblúkmi R = D, ζ {} podľa výpočtovej pomôcky výrobcu VZT. Straty tanierových ventilov, odbočiek a tlmičov katalóg výrobcu rozvodov neudáva: doplniť od výrobcu.",
                 comma(o.zeta_bend),
                 d.unit.map_or(160.0, |i| cat.units[i].spigot),
                 comma(d.main_length[0]),
@@ -3287,6 +3401,32 @@ pub fn bill(model: &Model) -> Bill {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_unit_s_duty_point_is_read_off_its_fan_curve() {
+        let cat = catalogue();
+        let u = cat
+            .units
+            .iter()
+            .find(|u| u.code == "A160614")
+            .expect("360 Pro-V");
+        // on the sheet's points, and between them
+        assert_eq!(u.reserve(350.0), Some(92.0));
+        assert!((u.reserve(362.5).unwrap() - 60.0).abs() < 1e-9);
+        assert_eq!(u.reserve(400.0), Some(0.0));
+        assert!(u.duty(300.0, 150.0).unwrap().ok());
+        assert!(!u.duty(350.0, 150.0).unwrap().ok());
+        // every unit with a curve: Qmax of the sheet at 100 Pa within ±10 Pa
+        for u in cat.units.iter().filter(|u| !u.curve.is_empty()) {
+            let r = u.reserve(u.q_max).unwrap();
+            assert!((r - 100.0).abs() <= 10.0, "{} {r}", u.code);
+        }
+        // the slim unit has none: no duty point
+        assert!(cat
+            .units
+            .iter()
+            .any(|u| u.curve.is_empty() && u.duty(100.0, 50.0).is_none()));
+    }
     use super::*;
 
     /// The holes are the ventilation's penetrations by their name: only

@@ -149,6 +149,24 @@ impl CreaBimApp {
                         num(d.branches.iter().map(|b| b.length).sum::<f64>(), 1),
                     ));
                 }
+                // the unit's duty point on its fan curve (George 2026-12-15)
+                if let Some(duty) = d.duty {
+                    let text = format!(
+                        "{}: {} m³/h · {} {} Pa · {} {} Pa · {}",
+                        t("Unit duty point"),
+                        num(duty.flow, 0),
+                        t("ducts need"),
+                        num(duty.need, 0),
+                        t("fan curve gives"),
+                        num(duty.reserve, 0),
+                        t(if duty.ok() { "complies" } else { "does not comply" }),
+                    );
+                    if duty.ok() {
+                        ui.label(format!("✔ {text}"));
+                    } else {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("✘ {text}"));
+                    }
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     use crate::sheet::{self, Col};
                     let cols = [

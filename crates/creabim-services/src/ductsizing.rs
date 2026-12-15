@@ -134,6 +134,9 @@ pub struct Limits {
     /// (REMAK's ζ, [`ductlosses::bend`]).
     pub bends: ductlosses::BendKind,
     pub r_d: f64,
+    /// How long a change of diameter is, mm; 0 counts it as a sudden
+    /// change (the most it can lose) until the maker's length is known.
+    pub reducer_mm: f64,
 }
 
 impl Default for Limits {
@@ -156,6 +159,7 @@ impl Limits {
             own_table: tables.iter().any(|t| t.id == DUCT_VELOCITIES),
             bends: ductlosses::BendKind::Spiro,
             r_d: 1.0,
+            reducer_mm: 0.0,
         }
     }
     /// The most the table allows: main run and branch, of system `code`.
@@ -370,21 +374,108 @@ pub struct Route {
     pub parts_pa: f64,
     /// Parts on it without a ζ (silencers, filters...), by name.
     pub unknown: Vec<String>,
-    /// Tees and changes of size passed: no ζ for them yet.
+    /// Tees passed and what they lose, Pa (ζ of the manufacturer's
+    /// calculation aid, [`ductlosses::tee`]); tees at a radial hose
+    /// manifold have none and are only counted.
     pub tees: usize,
+    pub tees_pa: f64,
+    pub tees_unknown: usize,
+    /// Changes of diameter passed and what they lose, Pa.
     pub reducers: usize,
+    pub reducers_pa: f64,
 }
 
 impl Route {
     pub fn total(&self) -> f64 {
-        self.friction + self.bends_pa + self.parts_pa
+        self.friction + self.bends_pa + self.parts_pa + self.tees_pa + self.reducers_pa
     }
 }
+
+/// A duct coming out of a tee is its straight way under this angle, °.
+const STRAIGHT_DEG: f64 = 20.0;
 
 /// The angle between two directions, degrees.
 fn turn(a: glam::DVec3, b: glam::DVec3) -> f64 {
     let (a, b) = (a.normalize_or_zero(), b.normalize_or_zero());
     a.dot(b).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The ζ of the tee at the far end of stretch `p` for the way into its
+/// child `s`, to the velocity in `p` (the combined flow), or None at a
+/// radial hose manifold. A child within [`STRAIGHT_DEG`] of `p` is the
+/// straight way; with none, the tee is a split (both ways turn). With
+/// more than two children, the other way is taken as all the others'
+/// flow in the largest of them.
+fn tee_zeta(
+    t: &tree::Tree,
+    kids: &[usize],
+    sized: &[(f64, f64, f64)],
+    p: usize,
+    s: usize,
+    supply: bool,
+) -> Option<f64> {
+    let gp = |i: usize| t.stretches[i].pipe.pipe_type == "GP";
+    if gp(p) || kids.iter().any(|&k| gp(k)) {
+        return None;
+    }
+    let (d0, q0, _) = sized[p];
+    if q0 <= 0.0 || d0 <= 0.0 {
+        return Some(0.0);
+    }
+    let dir = |i: usize| t.stretches[i].b - t.stretches[i].a;
+    let angle = |i: usize| turn(dir(p), dir(i));
+    let others: Vec<usize> = kids.iter().copied().filter(|&k| k != s).collect();
+    let straight = kids
+        .iter()
+        .copied()
+        .filter(|&k| angle(k) < STRAIGHT_DEG)
+        .min_by(|a, b| angle(*a).total_cmp(&angle(*b)));
+    let biggest = |of: &[usize]| of.iter().map(|&k| sized[k].0).fold(0.0, f64::max);
+    let q = sized[s].1;
+    let ratio = |d: f64| d / d0;
+    Some(match straight {
+        // this way goes on straight: the branch is the rest
+        Some(k) if k == s => {
+            let x = ((q0 - q) / q0).clamp(0.0, 1.0);
+            let al = others
+                .iter()
+                .map(|&o| angle(o))
+                .fold(0.0, f64::max)
+                .min(90.0);
+            ductlosses::tee(
+                ductlosses::TeeKind::Branch,
+                supply,
+                al,
+                x,
+                ratio(biggest(&others)),
+                ratio(sized[s].0),
+            )
+            .0
+        }
+        // this way branches off a straight run
+        Some(k) => {
+            ductlosses::tee(
+                ductlosses::TeeKind::Branch,
+                supply,
+                angle(s).min(90.0),
+                (q / q0).clamp(0.0, 1.0),
+                ratio(sized[s].0),
+                ratio(sized[k].0),
+            )
+            .1
+        }
+        None => {
+            ductlosses::tee(
+                ductlosses::TeeKind::Split,
+                supply,
+                90.0,
+                (q / q0).clamp(0.0, 1.0),
+                ratio(sized[s].0),
+                ratio(biggest(&others)),
+            )
+            .1
+        }
+    })
 }
 
 /// The pressure lost on the way to each terminal of system `code`, with
@@ -454,6 +545,7 @@ pub fn routes(
             parts[i].push((v.kind.clone(), name));
         }
     }
+    let supply = !is_exhaust(code);
     let mut out = vec![];
     for (k, term) in t.terminals.iter().enumerate() {
         let Some(last) = t.stretches.iter().position(|s| s.terminals.contains(&k)) else {
@@ -469,7 +561,10 @@ pub fn routes(
             parts_pa: 0.0,
             unknown: vec![],
             tees: 0,
+            tees_pa: 0.0,
+            tees_unknown: 0,
             reducers: 0,
+            reducers_pa: 0.0,
         };
         let mut i = Some(last);
         while let Some(s) = i {
@@ -492,6 +587,10 @@ pub fn routes(
                 let ps = &t.stretches[p];
                 if kids[p].len() > 1 {
                     r.tees += 1;
+                    match tee_zeta(&t, &kids[p], &sized, p, s, supply) {
+                        Some(z) => r.tees_pa += z * ductlosses::dynamic(sized[p].2),
+                        None => r.tees_unknown += 1,
+                    }
                 } else {
                     let angle = turn(ps.b - ps.a, st.b - st.a);
                     if angle > 3.0 {
@@ -509,6 +608,15 @@ pub fn routes(
                     }
                     if (sized[p].0 - d).abs() > 0.5 {
                         r.reducers += 1;
+                        // along the flow: from the unit on a supply, to
+                        // it on an exhaust; to the faster velocity
+                        let (from, to) = if supply {
+                            (sized[p].0, d)
+                        } else {
+                            (d, sized[p].0)
+                        };
+                        let z = ductlosses::reducer(from, to, limits.reducer_mm);
+                        r.reducers_pa += z * ductlosses::dynamic(sized[p].2.max(v));
                     }
                 }
             }
@@ -642,5 +750,139 @@ mod tests {
         assert!((r.parts_pa - 1.55 * pd).abs() < 1e-6);
         assert_eq!(r.unknown, vec!["Tlmič hluku".to_string()]);
         assert!((r.total() - r.friction - 1.755 * pd).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_route_loses_in_tees_and_reducers() {
+        use creabim_core::mep::{Pipe, Valve};
+        use creabim_core::{Document, Element, ElementKind, Room, Transaction};
+        use glam::{DVec2, DVec3};
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        doc.commit(Transaction::new("room").insert(Element::new(
+            "Obývacia izba",
+            ElementKind::Room(Room::new(level, DVec2::new(8.0, 3.0))),
+        )))
+        .unwrap();
+        let duct = |a: DVec3, b: DVec3, d: f64| Pipe {
+            level,
+            system: "VZP".into(),
+            start: a,
+            end: b,
+            pipe_type: "VZK".into(),
+            nominal_mm: d,
+            outer_mm: d,
+            inner_mm: d - 1.0,
+            height_mm: None,
+            insulation_mm: 0.0,
+            insulation_set: false,
+            mark: None,
+            marks: Vec::new(),
+            turn45: None,
+        };
+        let z = 2.7;
+        // a Ø200 main, on straight in Ø160 to 100 m³/h and then Ø125 to
+        // the diffuser; a Ø125 branch at 90° to 50 m³/h
+        let main = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(
+                DVec3::new(8.0, 1.0, z),
+                DVec3::new(8.0, 3.0, z),
+                200.0,
+            )),
+        );
+        let on = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(
+                DVec3::new(8.0, 3.0, z),
+                DVec3::new(8.0, 5.0, z),
+                160.0,
+            )),
+        );
+        let end = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(
+                DVec3::new(8.0, 5.0, z),
+                DVec3::new(8.0, 6.0, z),
+                125.0,
+            )),
+        );
+        let off = Element::new(
+            "Duct",
+            ElementKind::Pipe(duct(
+                DVec3::new(8.0, 3.0, z),
+                DVec3::new(9.0, 3.0, z),
+                125.0,
+            )),
+        );
+        let (e, f) = (end.id, off.id);
+        let mut v1 = Valve::new(e, 1.0, "vyustP");
+        v1.flow_m3h = Some(100.0);
+        let mut v2 = Valve::new(f, 1.0, "vyustP");
+        v2.flow_m3h = Some(50.0);
+        doc.commit(
+            Transaction::new("ducts")
+                .insert(main)
+                .insert(on)
+                .insert(end)
+                .insert(off)
+                .insert(Element::new("A", ElementKind::Valve(v1)))
+                .insert(Element::new("B", ElementKind::Valve(v2))),
+        )
+        .unwrap();
+        let o = heatloss::Opts::default();
+        let limits = Limits::default();
+        let drawn: Vec<Row> = size(doc.model(), "VZP", &o, limits)
+            .unwrap()
+            .into_iter()
+            .map(|mut r| {
+                r.proposed_mm = Some(r.drawn_mm);
+                r
+            })
+            .collect();
+        let r = routes(doc.model(), "VZP", &o, limits, &drawn);
+        assert_eq!(r.len(), 2);
+        let v0 = velocity(150.0, 200.0);
+        let a = r
+            .iter()
+            .find(|r| (r.length - 5.0).abs() < 1e-6)
+            .expect("straight way");
+        let b = r
+            .iter()
+            .find(|r| (r.length - 3.0).abs() < 1e-6)
+            .expect("branch");
+        assert_eq!((a.tees, a.reducers, a.tees_unknown), (1, 1, 0));
+        assert_eq!((b.tees, b.reducers), (1, 0));
+        let straight = ductlosses::tee(
+            ductlosses::TeeKind::Branch,
+            true,
+            90.0,
+            1.0 / 3.0,
+            0.625,
+            0.8,
+        )
+        .0;
+        let branch = ductlosses::tee(
+            ductlosses::TeeKind::Branch,
+            true,
+            90.0,
+            1.0 / 3.0,
+            0.625,
+            0.8,
+        )
+        .1;
+        assert!((a.tees_pa - straight * ductlosses::dynamic(v0)).abs() < 1e-9);
+        assert!((b.tees_pa - branch * ductlosses::dynamic(v0)).abs() < 1e-9);
+        assert!(
+            b.tees_pa > a.tees_pa && a.tees_pa >= 0.0,
+            "{} {}",
+            a.tees_pa,
+            b.tees_pa
+        );
+        // Ø160 → Ø125 narrowing as a sudden change, to the Ø125 velocity
+        let zr = ductlosses::reducer(160.0, 125.0, 0.0);
+        assert!(zr > 0.0);
+        assert!((a.reducers_pa - zr * ductlosses::dynamic(velocity(100.0, 125.0))).abs() < 1e-9);
+        assert!((a.total() - a.friction - a.tees_pa - a.reducers_pa).abs() < 1e-9);
     }
 }
