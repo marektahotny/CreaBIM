@@ -438,9 +438,9 @@ impl super::CreaBimApp {
                 if rows.is_empty() {
                     ui.label(tr("The model has no cast lintels or ring beams with a check yet."));
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(300.0)
-                    .show(ui, |ui| {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| {
                         for (id, title, placed) in &rows {
                             ui.horizontal(|ui| {
                                 let mut on = st.picked.contains(id);

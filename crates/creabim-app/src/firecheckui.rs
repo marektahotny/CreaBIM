@@ -107,7 +107,9 @@ impl CreaBimApp {
                 // one finding a row: its part and result in narrow columns,
                 // then what it is with what is asked, what the model has
                 // and the article under it, wrapped to the window's width
-                egui::ScrollArea::vertical().max_height(500.0).auto_shrink([false, true]).show(ui, |ui| {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| {
                     let fixed = |ui: &mut egui::Ui, w: f32, text: egui::RichText| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(w, ui.spacing().interact_size.y),

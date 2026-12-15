@@ -879,10 +879,9 @@ impl CreaBimApp {
                 ui.separator();
                 let u = heat::describe(c.kind, c.size);
                 ui.label(egui::RichText::new(&u.name).strong());
-                egui::ScrollArea::vertical()
-                    .max_height(220.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| {
                         egui::Grid::new("heat.source.params")
                             .num_columns(2)
                             .striped(true)

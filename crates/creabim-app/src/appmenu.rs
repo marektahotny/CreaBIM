@@ -1356,9 +1356,15 @@ impl CreaBimApp {
                 };
                 ui.columns(n, |cols| {
                 for (c, ui) in cols.iter_mut().enumerate() {
-                // nothing in a column reaches into the next one
+                // nothing in a column reaches into the next one: clipped
+                // sideways only. The column's rect is one window's height
+                // and scrolls with the content, so clipping by it too hid
+                // what lies below it and, scrolled, the window's lower part.
                 let col = ui.max_rect();
-                ui.set_clip_rect(col.intersect(ui.clip_rect()));
+                let mut clip = ui.clip_rect();
+                clip.min.x = clip.min.x.max(col.min.x);
+                clip.max.x = clip.max.x.min(col.max.x);
+                ui.set_clip_rect(clip);
                 for &part in parts[c] {
                 match part {
                 0 => {
