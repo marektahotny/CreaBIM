@@ -192,8 +192,58 @@ pub fn check(model: &Model) -> Vec<Finding> {
     routes(model, &s, &mut out);
     access(model, &s, &mut out);
     water(model, &s, &mut out);
+    if s.regime() == Regime::Change0802 {
+        for f in &mut out {
+            if let Some(a) = art_0802(&f.article) {
+                f.article = a.into();
+            }
+        }
+    }
     out.sort_by_key(|f| f.step);
     out
+}
+
+/// In a change by STN 73 0802 the fire load, the grades, the zones' sizes
+/// and the structures' fire resistance come from that norm: the articles
+/// of the norms for a new building those rows name are its articles.
+fn art_0802(article: &str) -> Option<&'static str> {
+    Some(match article {
+        "STN 92 0201-1" => "STN 73 0802, 5 a 6",
+        "STN 92 0201-1, 4.2.3" => "STN 73 0802, 5.3.3, príloha A",
+        "STN 92 0201-1, 4.3.1, tab. 1" => "STN 73 0802, 5.3.8, tab. 2",
+        "STN 92 0201-2, tab. 5" => "STN 73 0802, tab. 13",
+        "STN 92 0201-2, 3" | "STN 92 0201-2, 3.2 až 3.6" => "STN 73 0802, 6.2",
+        _ => return None,
+    })
+}
+
+/// What a change by STN 73 0802 takes from that norm and what not yet.
+fn rows_0802(out: &mut Vec<Finding>) {
+    let row = |what: &str, have: &str, article: &str| {
+        Finding::new(Step::Setup, Verdict::Info, tr(what))
+            .have(tr(have))
+            .article(article)
+    };
+    out.push(row(
+        "The change is designed by STN 73 0802 in its whole extent",
+        "fire load by annex A, pv = p·a·b·c (5), grades by table 9 (6.2), greatest sizes of the zones by tables 10 to 12 (6.3), fire resistance of the structures by table 13 (7)",
+        "vyhl. 94/2004 § 98 ods. 2; STN 73 0802",
+    ));
+    out.push(row(
+        "Factor c of the fire safety measures",
+        "c = 1: the measures of 5.6 lowering it are not counted",
+        "STN 73 0802, 5.6",
+    ));
+    out.push(row(
+        "Greatest sizes of the zones: lowering by 6.3.8",
+        "a zone reached by the fire brigade from one side only may have at most 0,85 of the sizes of tables 10 to 12: check it",
+        "STN 73 0802, 6.3.8",
+    ));
+    out.push(row(
+        "Escape routes and separation distances of the change",
+        "by the rules for a new building (STN 92 0201-3, STN 92 0201-4) until those of STN 73 0802 (8, 9) are in the program",
+        "STN 73 0802, 8 a 9",
+    ));
 }
 
 fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
@@ -203,15 +253,8 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             .have(tr(regime.label()))
             .article("vyhl. 94/2004 § 98 ods. 2"),
     );
-    if regime.procedure_missing() {
-        out.push(
-            Finding::new(
-                Step::Setup,
-                Verdict::NeedsNorm,
-                tr("The change's own procedure (groups I to III, eased requirements) is not in the program yet: the rows below are by the rules for a new building and only informative"),
-            )
-            .article("STN 73 0802"),
-        );
+    if regime == Regime::Change0802 {
+        rows_0802(out);
     }
     if regime == Regime::Change0834 {
         change_rows(model, s, out);
@@ -543,12 +586,22 @@ fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 Verdict::NeedsNorm,
                 tr("How the fire safety grades are found"),
             )
-            .need(tr("the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters"))
+            .need(tr(if s.regime() == Regime::Change0802 {
+                "the table fire_grade_0802 (STN 73 0802) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later in Fire calculation parameters"
+            } else {
+                "the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters"
+            }))
             .article("STN 92 0201-2, 3"),
         );
         return;
     };
+    let by0802 = s.regime() == Regime::Change0802;
     let how: String = match (given, s.kind) {
+        (None, _) if by0802 => format!(
+            "{}; {}",
+            tr(Basis::Table9.label()),
+            tr(Basis::NoRisk0802.label())
+        ),
         (Some(g), _) => format!(
             "{} {}",
             tr("given by the designer in the parameter tables:"),
@@ -578,7 +631,7 @@ fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         (None, _) => tr(Basis::NonProd.label()),
     };
     let mut how = how;
-    if given.is_none() {
+    if given.is_none() && !by0802 {
         how = format!("{how}; {}", tr(Basis::NoRisk.label()));
     }
     out.push(
@@ -1041,7 +1094,11 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                 )
                 .at(room)
                 .need(tr("its item of the fire load table (annex A)"))
-                .have(tr("none: taken as the remaining corridor area (4.2.5)"))
+                .have(tr(if z.incomplete {
+                    "none: the zone's pv is not worked out"
+                } else {
+                    "none: taken as the remaining corridor area (4.2.5)"
+                }))
                 .article("STN 92 0201-1, 4.2.3"),
             );
         }
@@ -1094,13 +1151,27 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                     format!("{} {}", tr("Fire zone"), z.code),
                 )
                 .at(z.first)
-                .need(format!(
-                    "{} {} m²",
-                    tr("fire storey at most"),
-                    num(z.smax.unwrap_or(0.0), 0)
-                ))
+                .need(match z.size_0802 {
+                    Some((l, w)) => format!(
+                        "{} {} m² ({} {} × {} m, 6.3.7)",
+                        tr("fire storey at most"),
+                        num(z.smax.unwrap_or(0.0), 0),
+                        tr("length × width"),
+                        num(l, 1),
+                        num(w, 1)
+                    ),
+                    None => format!(
+                        "{} {} m²",
+                        tr("fire storey at most"),
+                        num(z.smax.unwrap_or(0.0), 0)
+                    ),
+                })
                 .have(format!("{} m²", num(z.storey_area, 1)))
-                .article("STN 92 0201-1"),
+                .article(if z.size_0802.is_some() {
+                    "STN 73 0802, 6.3.2 a), 6.3.7, tab. 10 až 12"
+                } else {
+                    "STN 92 0201-1"
+                }),
             );
         }
         if z.too_tall() {
@@ -2575,7 +2646,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_by_stn_73_0802_says_its_procedure_is_missing() {
+    fn a_change_by_stn_73_0802_says_what_it_takes_from_the_norm() {
         let m = with_setup(FireSetup {
             work: Work::Change,
             pbs_by_2000: true,
@@ -2584,10 +2655,19 @@ mod tests {
             ..Default::default()
         });
         let r = rows(&m, Step::Setup);
-        assert!(r
+        assert!(!r
             .iter()
             .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0802"));
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Info
+                && f.article == "vyhl. 94/2004 § 98 ods. 2; STN 73 0802"));
+        assert!(r.iter().any(|f| f.article == "STN 73 0802, 8 a 9"));
         assert!(r.iter().any(|f| f.article == "vyhl. 94/2004 § 98 ods. 1"));
+        // the grades come from the norm's own table
+        assert!(r
+            .iter()
+            .any(|f| f.need.contains("fire_grade_0802") && f.article == "STN 73 0802, 6.2"));
     }
 
     /// A made-up table in the layout of `change_0834` (not the norm's

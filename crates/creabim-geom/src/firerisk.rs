@@ -80,6 +80,13 @@ pub struct ZoneRisk {
     pub unlisted: Vec<ElementId>,
     /// What could not be worked out: a missing table or value.
     pub missing: Vec<String>,
+    /// STN 73 0802: the greatest length and width of the zone, m, by
+    /// tables 10 to 12 (6.3.2 a)), and the factor c of (1) taken.
+    pub size_0802: Option<(f64, f64)>,
+    pub c: f64,
+    /// A room has no item of the fire load table where the norm counts
+    /// no remaining area (STN 73 0802): pv is not worked out.
+    pub incomplete: bool,
 }
 
 impl ZoneRisk {
@@ -93,11 +100,56 @@ impl ZoneRisk {
         self.storeys_max
             .is_some_and(|z| self.storeys > z as usize && !self.no_risk)
     }
+
+    /// The design fire load where it is worked out: none where a table
+    /// or a room's item is missing.
+    pub fn pv_known(&self) -> Option<f64> {
+        (self.missing.is_empty() && !self.incomplete).then_some(self.pv)
+    }
 }
 
-/// One of the fire tables: the project's own, else the application's.
+/// The tables STN 73 0802 has its own of: a change of a building by it
+/// (vyhl. 94/2004 § 98 (2)) reads `<id>_0802` in their place, never the
+/// tables of the norms for a new building.
+pub const TWINS_0802: [&str; 12] = [
+    FIRE_LOAD,
+    FIRE_FIXED_LOAD,
+    FIRE_OPENING_K,
+    FIRE_OPENING_K_LARGE,
+    FIRE_RISK,
+    crate::firegrade::FIRE_GRADE,
+    crate::firegrade::FIRE_GRADE_NONPROD,
+    crate::firegrade::FIRE_ROOF,
+    crate::firegrade::FIRE_OUTER_WALL,
+    crate::fireexposure::FIRE_CLOSURE,
+    crate::firepen::FIRE_WALL,
+    crate::firedistance::FIRE_DISTANCE_D,
+];
+
+/// STN 73 0802's own tables only it has: the auxiliary value n (annex C)
+/// and the greatest length and width of a zone (tables 10 to 12).
+pub const FIRE_N_0802: &str = "fire_n_0802";
+pub const FIRE_SIZE_0802: &str = "fire_size_0802";
+
+/// Is the project a change of a building by STN 73 0802?
+pub fn by_0802(model: &Model) -> bool {
+    crate::firecheck::setup(model).regime() == creabim_core::firesetup::Regime::Change0802
+}
+
+/// The id a table is read by: its STN 73 0802 twin in a change by that
+/// norm.
+pub fn table_id(model: &Model, id: &str) -> String {
+    if TWINS_0802.contains(&id) && by_0802(model) {
+        format!("{id}_0802")
+    } else {
+        id.to_string()
+    }
+}
+
+/// One of the fire tables: the project's own, else the application's; in
+/// a change by STN 73 0802 its twin of that norm ([`TWINS_0802`]).
 pub fn table<'a>(model: &'a Model, id: &str) -> Option<&'a ParamTable> {
-    fireparams::find(&model.project_info()?.1.fire_params, id)
+    fireparams::find(&model.project_info()?.1.fire_params, &table_id(model, id))
 }
 
 /// The occupancy and fire load items rooms take from their type where
@@ -111,6 +163,8 @@ pub struct AutoUses {
 
 impl AutoUses {
     pub fn new(model: &Model) -> Self {
+        // a change by STN 73 0802 takes the items of its own annex A
+        let load_col = table_id(model, FIRE_LOAD);
         let rows: Vec<(RoomType, String, String, bool)> = table(model, ROOM_TYPE_USES)
             .map(|t| {
                 let col = |r: &Vec<String>, c: &str| {
@@ -125,7 +179,7 @@ impl AutoUses {
                         Some((
                             ty,
                             col(r, "occupancy"),
-                            col(r, FIRE_LOAD),
+                            col(r, &load_col),
                             !col(r, "when").is_empty(),
                         ))
                     })
@@ -229,14 +283,14 @@ fn opening_k(model: &Model, area: f64, n: f64, sm: f64, hs: f64, missing: &mut V
     let limit = value(risk, "k_small_area").unwrap_or(f64::INFINITY);
     if area <= limit {
         let Some(t) = table(model, FIRE_OPENING_K) else {
-            missing.push(FIRE_OPENING_K.into());
+            missing.push(table_id(model, FIRE_OPENING_K));
             return 0.0;
         };
         let cols: Vec<usize> = (1..t.columns.len()).collect();
         return grid(t, n, sm, &cols).unwrap_or(0.0);
     }
     let Some(t) = table(model, FIRE_OPENING_K_LARGE) else {
-        missing.push(FIRE_OPENING_K_LARGE.into());
+        missing.push(table_id(model, FIRE_OPENING_K_LARGE));
         return 0.0;
     };
     // the columns come in pairs of a room area and a low and high
@@ -267,7 +321,7 @@ fn opening_k(model: &Model, area: f64, n: f64, sm: f64, hs: f64, missing: &mut V
         grid(t, n, 0.0, &[c])
     };
     let (Some(kl), Some(kh)) = (pick(&lows), pick(&highs)) else {
-        missing.push(FIRE_OPENING_K_LARGE.into());
+        missing.push(table_id(model, FIRE_OPENING_K_LARGE));
         return 0.0;
     };
     let f = if high > low {
@@ -440,6 +494,147 @@ fn fixed_load(model: &Model, area: f64, parts: &FixedParts) -> Option<f64> {
     Some(sum)
 }
 
+/// STN 73 0802 annex C, table C.1: the auxiliary value n by So/S (rows)
+/// and ho/hs (columns), read between its values (5.5.5 a)).
+fn n_0802(model: &Model, so_s: f64, ho_hs: f64, missing: &mut Vec<String>) -> f64 {
+    let Some(t) = table(model, FIRE_N_0802) else {
+        missing.push(FIRE_N_0802.into());
+        return 0.0;
+    };
+    let cols: Vec<usize> = (1..t.columns.len()).collect();
+    grid(t, so_s, ho_hs, &cols).unwrap_or(0.0)
+}
+
+/// STN 73 0802 annex D: the factor k by n and the prevailing room area
+/// Sm; over 500 m² (table D.2) also by the clear height hs, read between
+/// the columns of Sm and of hs linearly (5.5.6).
+fn k_0802(model: &Model, area: f64, n: f64, sm: f64, hs: f64, missing: &mut Vec<String>) -> f64 {
+    let risk = table(model, FIRE_RISK);
+    if area <= value(risk, "k_small_area").unwrap_or(f64::INFINITY) {
+        return opening_k(model, area, n, sm, hs, missing);
+    }
+    let Some(t) = table(model, FIRE_OPENING_K_LARGE) else {
+        missing.push(table_id(model, FIRE_OPENING_K_LARGE));
+        return 0.0;
+    };
+    let (low, high) = (
+        value(risk, "hs_low").unwrap_or(0.0),
+        value(risk, "hs_high").unwrap_or(0.0),
+    );
+    // the columns: (Sm, hs, index)
+    let cols: Vec<(f64, f64, usize)> = t
+        .columns
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, c)| {
+            let (a, h) = c.split_once('/')?;
+            Some((fireparams::number(a)?, fireparams::number(h)?, i))
+        })
+        .collect();
+    // k at n for one hs, read between the columns of Sm
+    let at = |h: f64| -> Option<f64> {
+        let mut line: Vec<(f64, f64)> = cols
+            .iter()
+            .filter(|c| (c.1 - h).abs() < 1e-6)
+            .filter_map(|c| Some((c.0, grid(t, n, 0.0, &[c.2])?)))
+            .collect();
+        line.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let first = line.first()?;
+        if sm <= first.0 {
+            return Some(first.1);
+        }
+        for w in line.windows(2) {
+            if sm <= w[1].0 {
+                let f = (sm - w[0].0) / (w[1].0 - w[0].0);
+                return Some(w[0].1 + (w[1].1 - w[0].1) * f);
+            }
+        }
+        line.last().map(|l| l.1)
+    };
+    let (Some(kl), Some(kh)) = (at(low), at(high)) else {
+        missing.push(table_id(model, FIRE_OPENING_K_LARGE));
+        return 0.0;
+    };
+    let f = if high > low {
+        ((hs - low) / (high - low)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    kl + (kh - kl) * f
+}
+
+/// STN 73 0802, 5.7.1 b) as the norm words it: ba) lo <= pv < hi with
+/// any a, bb) pv < lo with a over `na` (its numbers from the table).
+fn no_risk_0802(pv: f64, a: f64, lo: Option<f64>, hi: Option<f64>, na: Option<f64>) -> bool {
+    match (lo, hi, na) {
+        (Some(lo), Some(hi), Some(na)) => (pv >= lo - 1e-9 && pv < hi) || (pv < lo && a > na),
+        _ => false,
+    }
+}
+
+/// STN 73 0802 tables 10 to 12: the greatest length and width of a zone
+/// by its structural system, its factor a, the building's storeys above
+/// ground, the zone's height position hp and whether it is under ground;
+/// none where the table gives none (a combustible zone under ground).
+fn size_0802(
+    model: &Model,
+    system: char,
+    a: f64,
+    single: bool,
+    hp: f64,
+    underground: bool,
+    missing: &mut Vec<String>,
+) -> Option<(f64, f64)> {
+    let Some(t) = table(model, FIRE_SIZE_0802) else {
+        missing.push(FIRE_SIZE_0802.into());
+        return None;
+    };
+    let group = if underground {
+        match system {
+            'N' => "high",
+            _ => "under",
+        }
+    } else if single {
+        "single"
+    } else if system == 'N' && hp > 22.5 + 1e-9 {
+        "high"
+    } else {
+        "multi"
+    };
+    let (cl, cw) = (
+        t.column(&format!("{group}_l"))?,
+        t.column(&format!("{group}_w"))?,
+    );
+    let mut rows: Vec<(f64, f64, f64)> = t
+        .rows
+        .iter()
+        .filter(|r| r.first().is_some_and(|s| s.trim().starts_with(system)))
+        .filter_map(|r| {
+            Some((
+                fireparams::number(r.get(1)?)?,
+                fireparams::number(r.get(cl)?)?,
+                fireparams::number(r.get(cw)?)?,
+            ))
+        })
+        .collect();
+    rows.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let first = rows.first()?;
+    if a <= first.0 {
+        return Some((first.1, first.2));
+    }
+    for w in rows.windows(2) {
+        if a <= w[1].0 {
+            let f = (a - w[0].0) / (w[1].0 - w[0].0);
+            return Some((
+                w[0].1 + (w[1].1 - w[0].1) * f,
+                w[0].2 + (w[1].2 - w[0].2) * f,
+            ));
+        }
+    }
+    rows.last().map(|r| (r.1, r.2))
+}
+
 /// The building's storeys above and under ground and the elevation of
 /// its first storey above ground, as the fire height counts them
 /// ([`crate::firezones::fire_height`]: a storey is above ground when its
@@ -465,15 +660,20 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
     let system = if system_assumed { "N".into() } else { system };
     let (above, below, first_elevation) = storeys(model);
     let walls = crate::firezones::outer_walls(model);
+    let by0802 = by_0802(model);
     let mut out = vec![];
     for z in crate::firezones::zones(model) {
         let mut missing: Vec<String> = vec![];
         for (id, t) in [(FIRE_LOAD, loads), (FIRE_RISK, risk)] {
             if t.is_none() {
-                missing.push(id.into());
+                missing.push(table_id(model, id));
             }
         }
-        let comm = value(risk, "comm_pn").unwrap_or(0.0);
+        // STN 73 0802 counts no remaining corridor area: a room with no
+        // item leaves the zone's pv unknown
+        let comm = value(risk, "comm_pn");
+        let incomplete_unlisted = comm.is_none();
+        let comm = comm.unwrap_or(0.0);
         let an_default = value(risk, "an_default").unwrap_or(1.0);
         let a_fixed = value(risk, "as").unwrap_or(1.0);
         let (mut s, mut sm, mut pn_s, mut ps_s, mut pa_s, mut hs_s) =
@@ -519,8 +719,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                         ps_assumed.push((id, parts.assumed.clone()));
                     }
                     fixed_load(model, area, &parts).unwrap_or_else(|| {
-                        if !missing.iter().any(|m| m == FIRE_FIXED_LOAD) {
-                            missing.push(FIRE_FIXED_LOAD.into());
+                        let id = table_id(model, FIRE_FIXED_LOAD);
+                        if !missing.contains(&id) {
+                            missing.push(id);
                         }
                         0.0
                     })
@@ -577,11 +778,20 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
         let ho = if so > 0.0 { so_h / so } else { 0.0 };
         let n_min = value(risk, "n_min").unwrap_or(0.0);
         let n = if so > 0.0 && hs > 0.0 {
-            (so / s * (ho / hs).sqrt()).max(n_min)
+            if by0802 {
+                // annex C, table C.1
+                n_0802(model, so / s, ho / hs, &mut missing).max(n_min)
+            } else {
+                (so / s * (ho / hs).sqrt()).max(n_min)
+            }
         } else {
             n_min
         };
-        let k = opening_k(model, s, n, sm, hs, &mut missing);
+        let k = if by0802 {
+            k_0802(model, s, n, sm, hs, &mut missing)
+        } else {
+            opening_k(model, s, n, sm, hs, &mut missing)
+        };
         let b_raw = if so_root > 0.0 {
             s * k / so_root
         } else if n_min > 0.0 && hs > 0.0 {
@@ -593,13 +803,82 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             value(risk, "b_min").unwrap_or(0.0),
             value(risk, "b_max").unwrap_or(f64::INFINITY),
         );
-        let pv = p * a * b;
-        let no_risk = system == "N"
-            && (value(risk, "none_pv").is_some_and(|v| pv <= v)
-                || (value(risk, "none_pv_low_a").is_some_and(|v| pv <= v)
-                    && value(risk, "none_a").is_some_and(|v| a <= v)));
+        // STN 73 0802 (1): pv = p·a·b·c; c of 5.6 only where its
+        // conditions are shown, the table gives 1
+        let c = if by0802 {
+            value(risk, "c").unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        let pv = p * a * b * c;
+        let incomplete = incomplete_unlisted && !unlisted.is_empty();
+        let no_risk = if by0802 {
+            // 5.7.1 as the norm words it: ba) 3,5 <= pv < 7,5 with any
+            // a, bb) pv < 3,5 with a > 1,1
+            let (lo, hi, na) = (
+                value(risk, "none_pv_low"),
+                value(risk, "none_pv_high"),
+                value(risk, "none_a"),
+            );
+            system.starts_with('N') && !incomplete && no_risk_0802(pv, a, lo, hi, na)
+        } else {
+            system == "N"
+                && (value(risk, "none_pv").is_some_and(|v| pv <= v)
+                    || (value(risk, "none_pv_low_a").is_some_and(|v| pv <= v)
+                        && value(risk, "none_a").is_some_and(|v| a <= v)))
+        };
         let storeys_here = z.levels.len();
-        let smax = if no_risk || value(risk, "no_smax_area").is_none_or(|v| s <= v) {
+        let sys = system.chars().next().unwrap_or('N');
+        let size_0802 = if by0802 && !no_risk && !incomplete {
+            // hp: the zone's highest floor over the first storey's
+            let hp = by_level
+                .iter()
+                .filter_map(|l| model.level(l.0).map(|l| l.elevation))
+                .fold(f64::NEG_INFINITY, f64::max)
+                - first_elevation.unwrap_or(0.0);
+            size_0802(
+                model,
+                sys,
+                a.clamp(0.3, 1.3),
+                above <= 1,
+                hp.max(0.0),
+                underground,
+                &mut missing,
+            )
+            .map(|(l, w)| {
+                // 6.3.9 b): one storey with a <= 1,1 and a
+                // non-combustible structure
+                let grow = if sys == 'N' && storeys_here == 1 {
+                    let v = |k: &str| value(risk, k);
+                    match (
+                        v("grow_a"),
+                        v("grow_pv_from"),
+                        v("grow_pv_1"),
+                        v("grow_pv_2"),
+                    ) {
+                        (Some(ga), Some(from), Some(p1), Some(p2)) if a <= ga + 1e-9 => {
+                            if pv >= from - 1e-9 && pv <= p1 + 1e-9 {
+                                v("grow_1").unwrap_or(1.0)
+                            } else if pv > p1 && pv <= p2 + 1e-9 {
+                                v("grow_2").unwrap_or(1.0)
+                            } else {
+                                1.0
+                            }
+                        }
+                        _ => 1.0,
+                    }
+                } else {
+                    1.0
+                };
+                (l * grow, w * grow)
+            })
+        } else {
+            None
+        };
+        let smax = if by0802 {
+            // 6.3.7: the greatest area of a storey, length times width
+            size_0802.map(|(l, w)| l * w)
+        } else if no_risk || value(risk, "no_smax_area").is_none_or(|v| s <= v) {
             None
         } else {
             let a_c = a.clamp(
@@ -621,10 +900,17 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                 _ => None,
             }
         };
-        let z_key = format!("z_{}", system.chars().next().unwrap_or('N'));
+        let z_key = format!("z_{sys}");
         let storeys_max = value(risk, &z_key)
-            .filter(|_| pv > 0.0)
-            .map(|v| (v / pv).floor().max(1.0) as u32);
+            .filter(|_| pv > 0.0 && !incomplete)
+            .map(|v| {
+                if by0802 {
+                    // 6.3.2 b), 6.3.3: rounded, at least 1 (6.3.4)
+                    (v / pv).round().max(1.0) as u32
+                } else {
+                    (v / pv).floor().max(1.0) as u32
+                }
+            });
         out.push(ZoneRisk {
             code: z.code,
             first,
@@ -653,6 +939,9 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
             ps_assumed,
             unlisted,
             missing,
+            size_0802,
+            c,
+            incomplete,
         });
     }
     out
@@ -838,6 +1127,9 @@ mod tests {
             ps_assumed: vec![],
             unlisted: vec![],
             missing: vec![],
+            size_0802: None,
+            c: 1.0,
+            incomplete: false,
         };
         assert!(z.too_large(), "400 m² on one storey is over 350");
         let z = ZoneRisk {
@@ -1061,5 +1353,99 @@ mod tests {
         );
         assert_eq!(combustible_by_kind("", "Hliníkový profil"), Some(false));
         assert_eq!(combustible_by_kind("", "Iné"), None);
+    }
+
+    /// A change by STN 73 0802 reads that norm's twin of a table and the
+    /// room types' column of its annex A; any other project the tables
+    /// for a new building (made-up values).
+    #[test]
+    fn a_change_by_0802_reads_its_own_tables() {
+        use creabim_core::firesetup::{FireSetup, Work};
+        let tables = "#table fire_load\n#columns item\tname\tan\tpn\tnote\nT1\tNew\t1,0\t40\t\n\
+            #table fire_load_0802\n#columns item\tname\tan\tpn\tnote\nT1\tOld\t1,0\t30\t\n\
+            #table room_type_uses\n#columns type\toccupancy\tfire_load\twhen\tfire_load_0802\n\
+            Spálňa\tU1\tT1\t\tT2\n";
+        let mut m = Model::default();
+        let mut info = creabim_core::ProjectInfo {
+            fire_params: fireparams::parse(tables),
+            ..Default::default()
+        };
+        creabim_core::set_project(&m, info.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert!(!by_0802(&m));
+        assert_eq!(table_id(&m, FIRE_LOAD), "fire_load");
+        assert_eq!(table(&m, FIRE_LOAD).unwrap().rows[0][1], "New");
+        info.fire_setup = FireSetup {
+            work: Work::Change,
+            pbs_by_2000: true,
+            ..Default::default()
+        };
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        assert!(by_0802(&m));
+        assert_eq!(table_id(&m, FIRE_LOAD), "fire_load_0802");
+        assert_eq!(table(&m, FIRE_LOAD).unwrap().rows[0][1], "Old");
+        // a table with no twin stays itself
+        assert_eq!(table_id(&m, ROOM_TYPE_USES), ROOM_TYPE_USES);
+        let bed = creabim_core::Room::default();
+        let level = Element::new(
+            "1.NP",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let r = creabim_core::Room {
+            level: level.id,
+            ..Default::default()
+        };
+        Transaction::new("r")
+            .insert(level)
+            .insert(Element::new("Spálňa", ElementKind::Room(r)))
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(AutoUses::new(&m).fire_load(&bed, "Spálňa"), "T2");
+    }
+
+    /// 5.7.1 b) of STN 73 0802 as it is worded (made-up limits 3,5 / 7,5
+    /// / 1,1 in the shape of its table).
+    #[test]
+    fn no_risk_by_0802_is_read_as_worded() {
+        let t = |pv, a| no_risk_0802(pv, a, Some(3.5), Some(7.5), Some(1.1));
+        assert!(t(5.0, 1.3));
+        assert!(t(3.5, 0.8));
+        assert!(!t(7.5, 0.8));
+        assert!(t(2.0, 1.2));
+        // pv under 3,5 with a up to 1,1 is not named by the article
+        assert!(!t(2.0, 1.0));
+        assert!(!no_risk_0802(5.0, 1.0, None, Some(7.5), Some(1.1)));
+    }
+
+    /// Tables 10 to 12 of STN 73 0802 in their shape (made-up sizes):
+    /// read between the rows of a, the group by the storeys, hp and the
+    /// ground.
+    #[test]
+    fn the_greatest_sizes_by_0802_take_their_group() {
+        let tables = "#table fire_size_0802\n#columns system\ta\tsingle_l\tsingle_w\tmulti_l\tmulti_w\thigh_l\thigh_w\tunder_l\tunder_w\n\
+            N\t0,5\t100\t50\t80\t40\t60\t30\t60\t30\n\
+            N\t1,0\t60\t30\t40\t20\t30\t15\t30\t15\n\
+            H\t0,5\t30\t20\t20\t10\t20\t10\t-\t-\n";
+        let mut m = Model::default();
+        let info = creabim_core::ProjectInfo {
+            fire_params: fireparams::parse(tables),
+            ..Default::default()
+        };
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let mut miss = vec![];
+        let mut s = |sys, a, single, hp, under| size_0802(&m, sys, a, single, hp, under, &mut miss);
+        assert_eq!(s('N', 0.5, true, 0.0, false), Some((100.0, 50.0)));
+        assert_eq!(s('N', 0.75, true, 0.0, false), Some((80.0, 40.0)));
+        assert_eq!(s('N', 0.3, false, 6.0, false), Some((80.0, 40.0)));
+        assert_eq!(s('N', 1.3, false, 6.0, false), Some((40.0, 20.0)));
+        assert_eq!(s('N', 1.0, false, 30.0, false), Some((30.0, 15.0)));
+        assert_eq!(s('N', 1.0, false, 0.0, true), Some((30.0, 15.0)));
+        // no combustible zone under ground
+        assert_eq!(s('H', 0.5, false, 0.0, true), None);
+        assert!(miss.is_empty());
     }
 }

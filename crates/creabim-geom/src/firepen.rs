@@ -316,10 +316,17 @@ fn construction_cell(
     let fh = crate::firezones::fire_height(model).ok_or_else(|| "fire height".to_string())?;
     let column = if fh.above <= 1 && fh.below == 0 {
         if !wall {
-            // items 12 to 14 name no fire ceiling
-            return Err("fire ceiling of a single-storey building".into());
+            // STN 73 0802 7.1.1: a single-storey building by the last
+            // storey above ground
+            if crate::firerisk::by_0802(model) {
+                "last"
+            } else {
+                // items 12 to 14 name no fire ceiling
+                return Err("fire ceiling of a single-storey building".into());
+            }
+        } else {
+            "single"
         }
-        "single"
     } else {
         let elev = |id: ElementId| model.level(id).map(|l| l.elevation);
         match (elev(level), elev(fh.first)) {

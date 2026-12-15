@@ -61,7 +61,7 @@ fn system(model: &Model) -> (char, bool) {
 pub fn grade_rule(model: &Model) -> Option<(Option<u32>, u32)> {
     let t = crate::firerisk::table(model, FIRE_GRADE)?;
     let given = value(Some(t), "grade")
-        .filter(|g| (1.0..=5.0).contains(g))
+        .filter(|g| (1.0..=7.0).contains(g))
         .map(|g| g.round() as u32);
     let rule = value(Some(t), "rule").map_or(2, |v| v.round() as u32);
     Some((given, rule))
@@ -94,6 +94,10 @@ pub enum Basis {
     Garage,
     /// 3.2, table 1: production; not worked out by the program.
     Production,
+    /// STN 73 0802, 6.2.1, table 9: every zone of a change by that norm.
+    Table9,
+    /// STN 73 0802, 6.2.3: a zone without fire risk, grade I.
+    NoRisk0802,
 }
 
 impl Basis {
@@ -107,6 +111,8 @@ impl Basis {
             Basis::GarageSingle => "single garage of group 1: grade I (3.5)",
             Basis::Garage => "row or mass garage: table 4 (3.5)",
             Basis::Production => "production building: table 1 (3.2)",
+            Basis::Table9 => "STN 73 0802: table 9 by pv, the structures and the height of the building (6.2.1)",
+            Basis::NoRisk0802 => "zone without fire risk: grade I (STN 73 0802, 6.2.3)",
         }
     }
 }
@@ -168,10 +174,8 @@ pub fn grade(model: &Model, pv: f64, a: Option<f64>) -> Option<u32> {
 pub fn zone_grade(model: &Model, z: &crate::firerisk::ZoneRisk) -> ZoneGrade {
     let pv = if z.no_risk {
         0.0
-    } else if z.missing.is_empty() {
-        z.pv
     } else {
-        f64::NAN
+        z.pv_known().unwrap_or(f64::NAN)
     };
     let facts = Facts {
         pv,
@@ -278,7 +282,7 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
             missing: if g.is_none() { missing } else { None },
         }
     };
-    if let Some(g) = value(Some(t), "grade").filter(|g| (1.0..=5.0).contains(g)) {
+    if let Some(g) = value(Some(t), "grade").filter(|g| (1.0..=7.0).contains(g)) {
         return ZoneGrade {
             grade: Some(g.round() as u32),
             basis: Basis::Given,
@@ -286,8 +290,17 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
             missing: None,
         };
     }
+    let by0802 = crate::firerisk::by_0802(model);
     if f.no_risk {
-        return done(Some(1), Basis::NoRisk, None);
+        return done(
+            Some(1),
+            if by0802 {
+                Basis::NoRisk0802
+            } else {
+                Basis::NoRisk
+            },
+            None,
+        );
     }
     let s = crate::firecheck::setup(model);
     let (sys, b) = system(model);
@@ -298,14 +311,23 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
         );
     };
     let pv_missing = "the zone's design fire load pv: fill in the fire load item of each of its rooms (Room properties, Fire safety)";
+    let basis2 = if by0802 {
+        Basis::Table9
+    } else {
+        Basis::NonProd
+    };
     let tab2 = |f: &Facts| -> ZoneGrade {
         if f.pv.is_nan() {
-            return none(Basis::NonProd, pv_missing);
+            return none(basis2, pv_missing);
         }
         let Some(tab) = crate::firerisk::table(model, FIRE_GRADE_NONPROD) else {
             return none(
-                Basis::NonProd,
-                "the table fire_grade_nonprod (STN 92 0201-2, table 2) is not in the project: load the norm tables (pbs-tabulky)",
+                basis2,
+                if by0802 {
+                    "the table fire_grade_nonprod_0802 (STN 73 0802, table 9) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later"
+                } else {
+                    "the table fire_grade_nonprod (STN 92 0201-2, table 2) is not in the project: load the norm tables (pbs-tabulky)"
+                },
             );
         };
         let h = match f.under {
@@ -314,7 +336,7 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
         };
         let Some(h) = h else {
             return none(
-                Basis::NonProd,
+                basis2,
                 "the keys under_* of the table fire_grade (STN 92 0201-2, 3.3.1) are missing: load the norm tables (pbs-tabulky) of version 1.0-1 or later",
             );
         };
@@ -323,10 +345,18 @@ fn find(model: &Model, f: &Facts) -> ZoneGrade {
         let g = nonprod(tab, sys, b, f.pv, h, single, low_a);
         done(
             g,
-            Basis::NonProd,
-            Some("no grade of table 2 allows this fire load and fire height with this structural system: change the zone or the structural system"),
+            basis2,
+            Some(if by0802 {
+                "no grade of table 9 allows this fire load and height of the building with these structures: change the zone or the structures"
+            } else {
+                "no grade of table 2 allows this fire load and fire height with this structural system: change the zone or the structural system"
+            }),
         )
     };
+    // STN 73 0802 has one table for every zone (6.2.1)
+    if by0802 {
+        return tab2(f);
+    }
     let garage = s.kind == Kind::Garage || f.garage;
     match s.kind {
         Kind::Unset => {
@@ -565,7 +595,7 @@ fn nonprod(
         .filter(|(up_to, _)| pv <= *up_to + 1e-9)
         .min_by(|a, b| a.0.total_cmp(&b.0))?
         .1;
-    (0..5).find_map(|g| {
+    (0..row.len().saturating_sub(2)).find_map(|g| {
         let cell = row.get(2 + g)?.trim().to_lowercase();
         // "18(12)": the bracketed value for a mixed system by 2.6.4 b)
         let cell = match (cell.split_once('('), b) {
@@ -593,7 +623,8 @@ fn nonprod(
 /// items 12 to 14 ask nothing of its roof).
 pub fn roof_required(model: &Model, grade: u32) -> Option<f64> {
     let fh = crate::firezones::fire_height(model)?;
-    if fh.above <= 1 && fh.below == 0 {
+    // STN 73 0802 asks of every roof covering (table 13 item 11, 7.1.1)
+    if fh.above <= 1 && fh.below == 0 && !crate::firerisk::by_0802(model) {
         return None;
     }
     let t = crate::firerisk::table(model, FIRE_ROOF)?;
