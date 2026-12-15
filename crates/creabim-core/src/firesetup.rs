@@ -339,12 +339,6 @@ impl Regime {
     pub fn by_old_norm(self) -> bool {
         matches!(self, Regime::Change0834 | Regime::Change0802)
     }
-
-    /// A change whose own procedure the program does not have yet (STN
-    /// 73 0802:2023; STN 73 0834's is in [`Regime::Change0834`]).
-    pub fn procedure_missing(self) -> bool {
-        self == Regime::Change0802
-    }
 }
 
 #[cfg(test)]

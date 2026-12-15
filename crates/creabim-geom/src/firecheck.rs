@@ -192,8 +192,253 @@ pub fn check(model: &Model) -> Vec<Finding> {
     routes(model, &s, &mut out);
     access(model, &s, &mut out);
     water(model, &s, &mut out);
+    if s.regime() == Regime::Change0802 {
+        for f in &mut out {
+            if let Some(a) = art_0802(&f.article) {
+                f.article = a.into();
+            }
+        }
+    }
     out.sort_by_key(|f| f.step);
     out
+}
+
+/// In a change by STN 73 0802 the fire load, the grades, the zones' sizes
+/// and the structures' fire resistance come from that norm: the articles
+/// of the norms for a new building those rows name are its articles.
+fn art_0802(article: &str) -> Option<&'static str> {
+    Some(match article {
+        "STN 92 0201-1" => "STN 73 0802, 5 a 6",
+        "STN 92 0201-1, 4.2.3" => "STN 73 0802, 5.3.3, príloha A",
+        "STN 92 0201-1, 4.3.1, tab. 1" => "STN 73 0802, 5.3.8, tab. 2",
+        "STN 92 0201-2, tab. 5" => "STN 73 0802, tab. 13",
+        "STN 92 0201-2, 3" | "STN 92 0201-2, 3.2 až 3.6" => "STN 73 0802, 6.2",
+        "STN 92 0201-4, 4.1.3 (Z3, Z3/Oa); ČSN 73 0824, tab. 1" => {
+            "STN 73 0802, 7.2.4.11 b), 7.2.4.13; ČSN 73 0824, tab. 1"
+        }
+        _ => return None,
+    })
+}
+
+/// An unprotected escape route of a change by STN 73 0802: its length
+/// (tab. 18), its lanes (19) with K of tab. 19 and s of tab. 21, a
+/// single route (tab. 17 item 3 a), 8.2.1.3) and the height it may join
+/// storeys over (8.1.8.1 b)).
+fn routes_0802(
+    model: &Model,
+    s: &FireSetup,
+    e: &crate::fireescape::Evacuation,
+    what: &str,
+    first: Option<f64>,
+    out: &mut Vec<Finding>,
+) {
+    use crate::fireescape as fe;
+    use creabim_core::firesetup::Mobility;
+    let here = level_elevation(model, e.level);
+    let under = match (here, first) {
+        (Some(l), Some(f)) => l < f - 1e-9,
+        _ => false,
+    };
+    let at = e.narrowest.map_or(e.level, |n| n.0);
+    let route = if e.single {
+        tr("one escape route")
+    } else {
+        tr("more escape routes")
+    };
+    let n = match fe::nuc_0802(model, s, e, under) {
+        Ok(n) => n,
+        Err(missing) => {
+            let (verdict, need) = match missing.as_str() {
+                "a" => (
+                    Verdict::NeedsInput,
+                    tr("the fire zones of its rooms with their data (a)"),
+                ),
+                "u" => (
+                    Verdict::NeedsInput,
+                    tr("the doors on the route with their widths"),
+                ),
+                t => (Verdict::NeedsNorm, format!("{} {t}", tr("table"))),
+            };
+            out.push(
+                Finding::new(Step::Routes, verdict, what.to_string())
+                    .need(need)
+                    .article("STN 73 0802, 8.2"),
+            );
+            return;
+        }
+    };
+    let ok = |b: bool| if b { Verdict::Complies } else { Verdict::Fails };
+    // the length, tab. 18
+    let long = e.length > n.length_max + 1e-9;
+    out.push(
+        Finding::new(
+            Step::Routes,
+            ok(!long),
+            format!("{what}: {}", tr("length of the unprotected escape route")),
+        )
+        .at(at)
+        .need(format!(
+            "{} {} m (a = {}, {route}{})",
+            tr("at most"),
+            num(n.length_max, 1),
+            num(n.a, 2),
+            if under {
+                format!(", {}", tr("storey under ground"))
+            } else {
+                String::new()
+            }
+        ))
+        .have(format!("lu = {} m", num(e.length, 1)))
+        .article("STN 73 0802, 8.2.2, tab. 18"),
+    );
+    if long {
+        out.push(
+            Finding::new(
+                Step::Routes,
+                Verdict::Info,
+                format!("{what}: {}", tr("length of the unprotected escape route")),
+            )
+            .need(tr("the limit may be raised by 8.2.2.6 (fire alarm, ground level with substitute escape, a second route through a neighbouring zone, at most 10 persons) up to the values of 8.2.2.7: the program does not count them"))
+            .article("STN 73 0802, 8.2.2.6, 8.2.2.7"),
+        );
+    }
+    // the lanes, (19)
+    out.push(
+        Finding::new(
+            Step::Routes,
+            ok(n.u_have + 1e-9 >= n.u_need),
+            format!("{what}: {}", tr("escape lanes")),
+        )
+        .at(at)
+        .need(match n.k {
+            Some(k) => format!(
+                "u = E·s/K = {} · {} / {} = {} ({}, a = {})",
+                e.persons,
+                num(n.s, 1),
+                num(k, 0),
+                num(n.u_need, 2),
+                route,
+                num(n.a, 2)
+            ),
+            None => format!(
+                "{} {} (tab. 19 {})",
+                tr("at least"),
+                num(n.u_need, 1),
+                tr("note a)")
+            ),
+        })
+        .have(format!(
+            "u = {} ({} {} m)",
+            num(n.u_have, 1),
+            tr("narrowest place"),
+            num(e.narrowest.map_or(0.0, |x| x.1), 2)
+        ))
+        .article("STN 73 0802, 8.2.3.5, tab. 19, tab. 21"),
+    );
+    // one route, tab. 17 item 3 a), 8.2.1.3
+    if let Some(max) = n.single_max {
+        let few = fe::value_0802(model, "single_few").unwrap_or(0.0);
+        let fine = (e.persons as f64) <= max + 1e-9 && n.single_a_ok;
+        out.push(
+            Finding::new(Step::Routes, ok(fine), what.to_string())
+                .at(e.level)
+                .need(format!(
+                    "{} E ≤ {}, a ≤ 1,1 {} E ≤ {}",
+                    tr("one escape route only where"),
+                    num(max, 0),
+                    tr("or"),
+                    num(few, 0)
+                ))
+                .have(format!(
+                    "{}: E = {}, a = {}",
+                    tr("one escape route"),
+                    e.persons,
+                    num(n.a, 2)
+                ))
+                .article("STN 73 0802, 8.2.1.2, tab. 17 pol. 3 a)"),
+        );
+        let by_chance = matches!(
+            s.kind,
+            Kind::HousingA
+                | Kind::HousingB
+                | Kind::Hotel
+                | Kind::Lodging
+                | Kind::Assembly
+                | Kind::Shop
+        );
+        if s.mobility != Mobility::Able && !by_chance {
+            out.push(
+                Finding::new(Step::Routes, Verdict::Fails, what.to_string())
+                    .at(e.level)
+                    .need(tr("not one escape route from zones and buildings for persons unable to move on their own or with a limited ability to move, unless they are there only by chance or at least 90 % of the persons can move on their own"))
+                    .have(tr("one escape route"))
+                    .article("STN 73 0802, 8.2.1.3"),
+            );
+        }
+    }
+    // 8.1.8.1 b): an unprotected route joins storeys above ground only
+    // over at most 9 m
+    if !under {
+        if let (Some(h), Some(x), Some(limit)) = (
+            here,
+            level_elevation(model, e.exit_level),
+            fe::value_0802(model, "nuc_height"),
+        ) {
+            let d = (h - x).abs();
+            if d > 1e-6 {
+                out.push(
+                    Finding::new(
+                        Step::Routes,
+                        ok(d <= limit + 1e-9),
+                        format!("{what}: {}", tr("unprotected route between storeys")),
+                    )
+                    .at(e.level)
+                    .need(format!(
+                        "{} {} m, {}",
+                        tr("height difference at most"),
+                        num(limit, 1),
+                        tr("else a protected escape route (table 16)")
+                    ))
+                    .have(format!("{} m", num(d, 2)))
+                    .article("STN 73 0802, 8.1.8.1 b), 8.1.8.2, tab. 16"),
+                );
+            }
+        }
+    }
+}
+
+/// What a change by STN 73 0802 takes from that norm and what not yet.
+fn rows_0802(out: &mut Vec<Finding>) {
+    let row = |what: &str, have: &str, article: &str| {
+        Finding::new(Step::Setup, Verdict::Info, tr(what))
+            .have(tr(have))
+            .article(article)
+    };
+    out.push(row(
+        "The change is designed by STN 73 0802 in its whole extent",
+        "fire load by annex A, pv = p·a·b·c (5), grades by table 9 (6.2), greatest sizes of the zones by tables 10 to 12 (6.3), fire resistance of the structures by table 13 (7)",
+        "vyhl. 94/2004 § 98 ods. 2; STN 73 0802",
+    ));
+    out.push(row(
+        "Factor c of the fire safety measures",
+        "c = 1: the measures of 5.6 lowering it are not counted",
+        "STN 73 0802, 5.6",
+    ));
+    out.push(row(
+        "Greatest sizes of the zones: lowering by 6.3.8",
+        "a zone reached by the fire brigade from one side only may have at most 0,85 of the sizes of tables 10 to 12: check it",
+        "STN 73 0802, 6.3.8",
+    ));
+    out.push(row(
+        "Escape routes of the change",
+        "unprotected routes by chapter 8 (tables 17 to 19 and 21) instead of the evacuation time; protected routes are not drawn in the model: their type by table 16 and their lanes by table 20",
+        "STN 73 0802, 8",
+    ));
+    out.push(row(
+        "Separation distances of the change",
+        "by chapter 9 and annex E: the zone's whole wall in the plane, partly fire-open areas a quarter, at least 0,37·hc; no dwelling tables, no single openings of STN 92 0201-4",
+        "STN 73 0802, 9",
+    ));
 }
 
 fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
@@ -203,15 +448,8 @@ fn setup_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             .have(tr(regime.label()))
             .article("vyhl. 94/2004 § 98 ods. 2"),
     );
-    if regime.procedure_missing() {
-        out.push(
-            Finding::new(
-                Step::Setup,
-                Verdict::NeedsNorm,
-                tr("The change's own procedure (groups I to III, eased requirements) is not in the program yet: the rows below are by the rules for a new building and only informative"),
-            )
-            .article("STN 73 0802"),
-        );
+    if regime == Regime::Change0802 {
+        rows_0802(out);
     }
     if regime == Regime::Change0834 {
         change_rows(model, s, out);
@@ -543,12 +781,22 @@ fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 Verdict::NeedsNorm,
                 tr("How the fire safety grades are found"),
             )
-            .need(tr("the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters"))
+            .need(tr(if s.regime() == Regime::Change0802 {
+                "the table fire_grade_0802 (STN 73 0802) is not in the project: load the norm tables (pbs-tabulky) of version 1.0-2 or later in Fire calculation parameters"
+            } else {
+                "the table fire_grade (STN 92 0201-2) is not in the project: load the norm tables (pbs-tabulky) in Fire calculation parameters"
+            }))
             .article("STN 92 0201-2, 3"),
         );
         return;
     };
+    let by0802 = s.regime() == Regime::Change0802;
     let how: String = match (given, s.kind) {
+        (None, _) if by0802 => format!(
+            "{}; {}",
+            tr(Basis::Table9.label()),
+            tr(Basis::NoRisk0802.label())
+        ),
         (Some(g), _) => format!(
             "{} {}",
             tr("given by the designer in the parameter tables:"),
@@ -578,7 +826,7 @@ fn grade_rows(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         (None, _) => tr(Basis::NonProd.label()),
     };
     let mut how = how;
-    if given.is_none() {
+    if given.is_none() && !by0802 {
         how = format!("{how}; {}", tr(Basis::NoRisk.label()));
     }
     out.push(
@@ -1041,7 +1289,11 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                 )
                 .at(room)
                 .need(tr("its item of the fire load table (annex A)"))
-                .have(tr("none: taken as the remaining corridor area (4.2.5)"))
+                .have(tr(if z.incomplete {
+                    "none: the zone's pv is not worked out"
+                } else {
+                    "none: taken as the remaining corridor area (4.2.5)"
+                }))
                 .article("STN 92 0201-1, 4.2.3"),
             );
         }
@@ -1094,13 +1346,27 @@ fn zones(model: &Model, out: &mut Vec<Finding>) {
                     format!("{} {}", tr("Fire zone"), z.code),
                 )
                 .at(z.first)
-                .need(format!(
-                    "{} {} m²",
-                    tr("fire storey at most"),
-                    num(z.smax.unwrap_or(0.0), 0)
-                ))
+                .need(match z.size_0802 {
+                    Some((l, w)) => format!(
+                        "{} {} m² ({} {} × {} m, 6.3.7)",
+                        tr("fire storey at most"),
+                        num(z.smax.unwrap_or(0.0), 0),
+                        tr("length × width"),
+                        num(l, 1),
+                        num(w, 1)
+                    ),
+                    None => format!(
+                        "{} {} m²",
+                        tr("fire storey at most"),
+                        num(z.smax.unwrap_or(0.0), 0)
+                    ),
+                })
                 .have(format!("{} m²", num(z.storey_area, 1)))
-                .article("STN 92 0201-1"),
+                .article(if z.size_0802.is_some() {
+                    "STN 73 0802, 6.3.2 a), 6.3.7, tab. 10 až 12"
+                } else {
+                    "STN 92 0201-1"
+                }),
             );
         }
         if z.too_tall() {
@@ -1492,6 +1758,10 @@ fn distances(model: &Model, out: &mut Vec<Finding>) {
         t => format!("tab. {t}"),
     };
     let mut seen: Vec<(String, u32, i64)> = vec![];
+    if crate::firerisk::by_0802(model) {
+        distances_0802(model, out);
+        return;
+    }
     for p in crate::firedistance::spaces(model, None, None) {
         let Some((t, d)) = p.other else {
             continue;
@@ -1524,6 +1794,64 @@ fn distances(model: &Model, out: &mut Vec<Finding>) {
             .article("STN 92 0201-4, 5.6.1, 5.6.2"),
         );
     }
+}
+
+/// A change by STN 73 0802: each plane's separation distance as annex
+/// E gives it for the zone's whole wall (9.4.7), and what 9.4 asks
+/// beyond it.
+fn distances_0802(model: &Model, out: &mut Vec<Finding>) {
+    let mut seen: Vec<(String, i64, i64)> = vec![];
+    for p in crate::firedistance::spaces(model, None, None) {
+        let key = (
+            p.zone.clone(),
+            (p.d * 100.0).round() as i64,
+            (p.lu * 100.0).round() as i64,
+        );
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(
+            Finding::new(
+                Step::Walls,
+                Verdict::Info,
+                format!("{} {}", tr("Separation distance of fire zone"), p.zone),
+            )
+            .at(p.opening)
+            .need(tr("annex E by the zone's whole wall in the plane: l, hu and po = Spo/Sp; partly fire-open areas a quarter; at least 0,37·hc"))
+            .have(format!(
+                "l = {} m, hu = {} m, po = {} %, pv = {}; d = {} m",
+                num(p.lu, 2),
+                num(p.hu, 2),
+                num(p.po, 1),
+                p.pv.map_or("–".into(), |v| num(v, 1)),
+                num(p.d, 2)
+            ))
+            .article("STN 73 0802, 9.4.3, 9.4.5, 9.4.7, príloha E"),
+        );
+    }
+    if let Some((f, hc)) = crate::firedistance::falling_0802(model) {
+        out.push(
+            Finding::new(Step::Walls, Verdict::Info, tr("Falling parts of the building"))
+                .need(tr("the separation distance at least 0,37·hc, hc from the first storey's floor to the eave (pitch under 30°) or the ridge"))
+                .have(format!(
+                    "{} · {} = {} m",
+                    num(f, 2),
+                    num(hc, 2),
+                    num(f * hc, 2)
+                ))
+                .article("STN 73 0802, 9.4.5, 9.4.8"),
+        );
+    }
+    out.push(
+        Finding::new(
+            Step::Walls,
+            Verdict::Info,
+            tr("Separation distances of the change"),
+        )
+        .need(tr("in one plane with fire-open areas far apart, d also for each area on its own, the greater holds (9.4.1); areas over 30 m above the first storey's floor are not counted (9.4.2); 0,37·hc not with non-combustible walls and roofs (9.4.6 a)): check them"))
+        .article("STN 73 0802, 9.4.1, 9.4.2, 9.4.6"),
+    );
 }
 
 fn doors(model: &Model, out: &mut Vec<Finding>) {
@@ -1650,6 +1978,8 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     }
     let one_zone = crate::firezones::zones(model).len() == 1;
     let m = |v: f64| num(v, 2);
+    let by0802 = s.regime() == Regime::Change0802;
+    let first = crate::firezones::fire_height(model).and_then(|h| level_elevation(model, h.first));
     for e in &evs {
         let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
         if let Some((id, w)) = e.narrowest {
@@ -1711,7 +2041,12 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         } else {
             tr("more escape routes")
         };
-        match fe::time(model, s, e) {
+        if by0802 {
+            if p.table {
+                routes_0802(model, s, e, &what, first, out);
+            }
+        } else {
+            match fe::time(model, s, e) {
             // with no persons counted the time says nothing
             _ if !p.table => {}
             Ok(t) => out.push(
@@ -1765,6 +2100,7 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 );
             }
         }
+        }
         // § 72 (1): stairs for more than 50 persons
         if e.persons > 50 {
             for st in &e.stairs {
@@ -1792,9 +2128,9 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             }
         }
     }
-    // the building as a whole, by each way out
-    let first = crate::firezones::fire_height(model).and_then(|h| level_elevation(model, h.first));
-    for e in evs.iter().filter(|e| e.single && p.table) {
+    // the building as a whole, by each way out (STN 73 0802: tab. 17 in
+    // routes_0802)
+    for e in evs.iter().filter(|e| e.single && p.table && !by0802) {
         let what = format!("{} {}", tr("Escape route from"), level_name(model, e.level));
         let es_s = fe::time(model, s, e).ok().map(|t| (t.es, t.s));
         {
@@ -2575,7 +2911,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_by_stn_73_0802_says_its_procedure_is_missing() {
+    fn a_change_by_stn_73_0802_says_what_it_takes_from_the_norm() {
         let m = with_setup(FireSetup {
             work: Work::Change,
             pbs_by_2000: true,
@@ -2584,10 +2920,19 @@ mod tests {
             ..Default::default()
         });
         let r = rows(&m, Step::Setup);
-        assert!(r
+        assert!(!r
             .iter()
             .any(|f| f.verdict == Verdict::NeedsNorm && f.article == "STN 73 0802"));
+        assert!(r
+            .iter()
+            .any(|f| f.verdict == Verdict::Info
+                && f.article == "vyhl. 94/2004 § 98 ods. 2; STN 73 0802"));
+        assert!(r.iter().any(|f| f.article == "STN 73 0802, 8"));
         assert!(r.iter().any(|f| f.article == "vyhl. 94/2004 § 98 ods. 1"));
+        // the grades come from the norm's own table
+        assert!(r
+            .iter()
+            .any(|f| f.need.contains("fire_grade_0802") && f.article == "STN 73 0802, 6.2"));
     }
 
     /// A made-up table in the layout of `change_0834` (not the norm's

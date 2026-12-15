@@ -201,6 +201,174 @@ pub fn time(model: &Model, setup: &FireSetup, e: &Evacuation) -> Result<Time, St
     })
 }
 
+/// STN 73 0802's own escape tables (a change of a building by it):
+/// tab. 18 lengths, tab. 19 K, tab. 21 s and the single values of
+/// chapter 8.
+pub const ESCAPE_LENGTH_0802: &str = "escape_length_0802";
+pub const ESCAPE_K_0802: &str = "escape_k_0802";
+pub const ESCAPE_S_0802: &str = "escape_s_0802";
+pub const ESCAPE_0802: &str = "escape_0802";
+pub const TABLES_0802: [&str; 4] = [
+    ESCAPE_LENGTH_0802,
+    ESCAPE_K_0802,
+    ESCAPE_S_0802,
+    ESCAPE_0802,
+];
+
+/// An unprotected escape route by STN 73 0802 chapter 8.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nuc0802 {
+    pub a: f64,
+    pub under: bool,
+    /// Tab. 18: the greatest length, m.
+    pub length_max: f64,
+    /// Tab. 19 K and tab. 21 s, u = E·s/K (19); `k` none where tab. 19
+    /// allows no single route (a over 1,1).
+    pub k: Option<f64>,
+    pub s: f64,
+    pub u_need: f64,
+    pub u_have: f64,
+    /// Tab. 17 item 3 a): the persons a single route takes, and whether
+    /// a lets it (a <= 1,1 or E <= 10, note d)).
+    pub single_max: Option<f64>,
+    pub single_a_ok: bool,
+}
+
+/// A single value of [`ESCAPE_0802`].
+pub fn value_0802(model: &Model, key: &str) -> Option<f64> {
+    cell(model, ESCAPE_0802, key, "value")
+}
+
+/// A row read between the columns its header names by numbers (a):
+/// `None` where the cell met is "-".
+fn by_a(t: &fireparams::ParamTable, row: &[String], a: f64) -> Option<Option<f64>> {
+    let mut pts: Vec<(f64, Option<f64>)> = t
+        .columns
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, c)| Some((fireparams::number(c)?, fireparams::number(row.get(i)?))))
+        .collect();
+    pts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let first = pts.first()?;
+    if a <= first.0 {
+        return Some(first.1);
+    }
+    for w in pts.windows(2) {
+        if a <= w[1].0 + 1e-9 {
+            return Some(match (w[0].1, w[1].1) {
+                (Some(x), Some(y)) => {
+                    let f = (a - w[0].0) / (w[1].0 - w[0].0);
+                    Some(x + (y - x) * f)
+                }
+                // "-" on either side: none, but the exact column itself
+                (Some(x), None) if (a - w[0].0).abs() < 1e-9 => Some(x),
+                (None, Some(y)) if (a - w[1].0).abs() < 1e-9 => Some(y),
+                _ => None,
+            });
+        }
+    }
+    Some(pts.last()?.1)
+}
+
+/// Tab. 18 of STN 73 0802: the length limit at `a`.
+fn length_0802(model: &Model, a: f64, single: bool, under: bool) -> Option<f64> {
+    let t = crate::firerisk::table(model, ESCAPE_LENGTH_0802)?;
+    let col = t.column(match (single, under) {
+        (true, false) => "single",
+        (true, true) => "single_under",
+        (false, false) => "multi",
+        (false, true) => "multi_under",
+    })?;
+    let mut rows: Vec<(f64, f64)> = t
+        .rows
+        .iter()
+        .filter_map(|r| {
+            Some((
+                fireparams::number(r.first()?)?,
+                fireparams::number(r.get(col)?)?,
+            ))
+        })
+        .collect();
+    rows.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let first = rows.first()?;
+    if a <= first.0 {
+        return Some(first.1);
+    }
+    for w in rows.windows(2) {
+        if a <= w[1].0 + 1e-9 {
+            let f = (a - w[0].0) / (w[1].0 - w[0].0);
+            return Some(w[0].1 + (w[1].1 - w[0].1) * f);
+        }
+    }
+    rows.last().map(|r| r.1)
+}
+
+/// The figures of STN 73 0802 chapter 8 for `e`, or the table or value
+/// that is missing ("a", "u" as in [`time`]).
+pub fn nuc_0802(
+    model: &Model,
+    setup: &FireSetup,
+    e: &Evacuation,
+    under: bool,
+) -> Result<Nuc0802, String> {
+    let a = e.a.ok_or_else(|| "a".to_string())?;
+    let length_max = length_0802(model, a, e.single, under)
+        .ok_or_else(|| format!("{ESCAPE_LENGTH_0802} (STN 73 0802, tab. 18)"))?;
+    let kt = crate::firerisk::table(model, ESCAPE_K_0802)
+        .ok_or_else(|| format!("{ESCAPE_K_0802} (STN 73 0802, tab. 19)"))?;
+    let key = format!(
+        "{}_{}",
+        if e.single { "single" } else { "multi" },
+        e.way.key()
+    );
+    let row = kt
+        .rows
+        .iter()
+        .find(|r| r.first().is_some_and(|k| k.trim() == key))
+        .ok_or_else(|| format!("{ESCAPE_K_0802} {key} (STN 73 0802, tab. 19)"))?;
+    let k = by_a(kt, row, a).ok_or_else(|| format!("{ESCAPE_K_0802} (STN 73 0802, tab. 19)"))?;
+    let s = cell(model, ESCAPE_S_0802, setup.mobility.key(), "nuc")
+        .ok_or_else(|| format!("{ESCAPE_S_0802} (STN 73 0802, tab. 21)"))?;
+    let v =
+        |k: &str| value_0802(model, k).ok_or_else(|| format!("{ESCAPE_0802} {k} (STN 73 0802, 8)"));
+    let few = v("single_few")?;
+    let u_have = e.lanes();
+    if u_have <= 0.0 {
+        return Err("u".into());
+    }
+    let persons = e.persons as f64;
+    let u_need = match k {
+        Some(k) if k > 0.0 => persons * s / k,
+        // a single route at a over 1,1 (tab. 19 note a)): 1,5 lanes
+        _ => v("single_min_lanes")?,
+    };
+    let (single_max, single_a_ok) = if e.single {
+        let max = v(if under {
+            "single_nuc_below"
+        } else {
+            "single_nuc_above"
+        })?;
+        (
+            Some(max),
+            a <= v("single_a")? + 1e-9 || persons <= few + 1e-9,
+        )
+    } else {
+        (None, true)
+    };
+    Ok(Nuc0802 {
+        a,
+        under,
+        length_max,
+        k,
+        s,
+        u_need,
+        u_have,
+        single_max,
+        single_a_ok,
+    })
+}
+
 /// A stair's part of a route.
 fn stair_part(model: &Model, id: ElementId, s: &creabim_core::Stair) -> StairPart {
     let lay = s.layout(s.rise(model));
@@ -393,5 +561,63 @@ mod tests {
                 assert_eq!(e.way, Way::Down);
             }
         }
+    }
+
+    /// STN 73 0802 chapter 8 in made-up tables of its shape: the length,
+    /// K read between the columns of a, the lanes and a single route.
+    #[test]
+    fn a_route_of_a_change_by_0802_takes_its_tables() {
+        let tables =
+            "#table escape_length_0802\n#columns a\tsingle\tsingle_under\tmulti\tmulti_under\n\
+            0,5\t40\t30\t80\t40\n1,0\t20\t20\t40\t40\n\
+            #table escape_k_0802\n#columns key\t1,3\t1,1\t1,0\t0,5\n\
+            single_flat\t-\t40\t60\t100\nmulti_flat\t50\t80\t100\t150\n\
+            #table escape_s_0802\n#columns key\tnuc\nable\t1,0\nlimited\t2,0\n\
+            #table escape_0802\n#columns key\tvalue\tnote\n\
+            single_nuc_above\t100\t\nsingle_nuc_below\t20\t\nsingle_a\t1,1\t\n\
+            single_few\t10\t\nsingle_min_lanes\t1,5\t\n";
+        let mut m = Model::default();
+        let info = creabim_core::ProjectInfo {
+            fire_params: fireparams::parse(tables),
+            ..Default::default()
+        };
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let mut e = Evacuation {
+            level: ElementId::new(),
+            exit_level: ElementId::new(),
+            length: 10.0,
+            stairs: vec![],
+            persons: 30,
+            area: 100.0,
+            way: Way::Flat,
+            single: true,
+            narrowest: Some((ElementId::new(), 0.8)),
+            a: Some(0.75),
+        };
+        let setup = FireSetup::default();
+        let n = nuc_0802(&m, &setup, &e, false).unwrap();
+        assert!((n.length_max - 30.0).abs() < 1e-9);
+        assert!((n.k.unwrap() - 80.0).abs() < 1e-9);
+        assert!((n.u_need - 30.0 / 80.0).abs() < 1e-9);
+        assert_eq!(n.u_have, 1.5);
+        assert_eq!(n.single_max, Some(100.0));
+        assert!(n.single_a_ok);
+        // under ground
+        assert_eq!(
+            nuc_0802(&m, &setup, &e, true).unwrap().single_max,
+            Some(20.0)
+        );
+        // a over 1,1 with a single route: no K, 1,5 lanes, more than 10
+        // persons not allowed
+        e.a = Some(1.2);
+        let n = nuc_0802(&m, &setup, &e, false).unwrap();
+        assert_eq!(n.k, None);
+        assert_eq!(n.u_need, 1.5);
+        assert!(!n.single_a_ok);
+        // more routes: K between the columns 1,1 and 1,3
+        e.single = false;
+        let n = nuc_0802(&m, &setup, &e, false).unwrap();
+        assert!((n.k.unwrap() - 65.0).abs() < 1e-9);
+        assert_eq!(n.single_max, None);
     }
 }

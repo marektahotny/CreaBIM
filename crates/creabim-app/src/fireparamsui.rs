@@ -25,7 +25,10 @@ pub(super) struct FireParamsDraft {
 
 /// What a table is for, as the window names it.
 fn title(t: &ParamTable) -> String {
-    let what = match t.id.as_str() {
+    // STN 73 0802's twins of the tables are named as theirs, the norm
+    // shown after the name tells them apart
+    let id = t.id.strip_suffix("_0802").unwrap_or(&t.id);
+    let what = match id {
         OCCUPANCY => crate::i18n::t("Occupancy by persons").to_string(),
         FIRE_LOAD => crate::i18n::t("Fire load of the spaces").to_string(),
         FIRE_FIXED_LOAD => crate::i18n::t("Fixed fire load").to_string(),
@@ -95,7 +98,13 @@ fn title(t: &ParamTable) -> String {
         fireparams::ROOM_TYPE_USES => {
             crate::i18n::t("Room types for the fire calculations").to_string()
         }
-        other => other.to_string(),
+        "fire_n" => crate::i18n::t("Auxiliary value n (annex C)").to_string(),
+        "escape_length" => crate::i18n::t("Length of unprotected escape routes").to_string(),
+        "escape_k" => crate::i18n::t("Persons in one escape lane K").to_string(),
+        "escape_s" => crate::i18n::t("Evacuation conditions factor s").to_string(),
+        "escape" => crate::i18n::t("Escape routes, single values").to_string(),
+        "fire_size" => crate::i18n::t("Greatest length and width of the zones").to_string(),
+        _ => t.id.clone(),
     };
     if own(t) && !fireparams::app_tables().is_empty() {
         format!("{what} ({}) · {}", t.norm, crate::i18n::t("project's own"))
