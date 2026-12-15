@@ -49,9 +49,16 @@ pub struct ProjectInfo {
     pub cadastre: String,
     /// The fire separation distances of the building's sides, m: eight,
     /// north first and on clockwise; nothing where none is given. They
-    /// are the designer's, read from the norm's tables.
+    /// are the designer's, read from the norm's tables, and count only
+    /// where the sides are given by hand (`fire_distances_by_hand`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fire_distances: Vec<f64>,
+    /// Whether the sides' separation distances come from the fire safety
+    /// calculation (true) or are typed by hand (false); none in projects
+    /// from before it: by hand where any distance was typed (George
+    /// 2026-12-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_distances_auto: Option<bool>,
     /// The norms' tables the fire calculations run on, read from the
     /// designer's parameter file and kept with the project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -523,6 +530,15 @@ pub fn pad_to_markdown(
 }
 
 impl ProjectInfo {
+    /// Whether the sides' separation distances are the designer's typed
+    /// ones rather than the fire safety calculation's.
+    pub fn fire_distances_by_hand(&self) -> bool {
+        match self.fire_distances_auto {
+            Some(auto) => !auto,
+            None => self.fire_distances.iter().any(|d| *d > 0.0),
+        }
+    }
+
     /// The revision as it is written: "00" until one is given.
     pub fn revision_or_first(&self) -> String {
         match self.revision.trim() {

@@ -12289,5 +12289,11 @@
  "portable fire extinguisher, powder": "přenosný hasicí přístroj práškový",
  "portable fire extinguisher, water": "přenosný hasicí přístroj vodní",
  "portable fire extinguisher, CO2 (snow)": "přenosný hasicí přístroj CO2 (sněhový)",
- "portable fire extinguisher, foam": "přenosný hasicí přístroj pěnový"
+ "portable fire extinguisher, foam": "přenosný hasicí přístroj pěnový",
+ "From the fire safety calculation": "Z výpočtu PBŘ",
+ "Typed by hand": "Zadané ručně",
+ "Each side's distance is the farthest fire-dangerous space the fire safety check works out in front of it (STN 92 0201-4, for a change of a building STN 73 0802 annex E), from the fire-open areas of every fire zone and storey; it follows every change of the model. A side with no windows or doors, or only zones without fire risk, has none. Plans with the fire zones switched on draw the spaces as the norm does.": "Vzdálenost každé strany je největší požárně nebezpečný prostor, který před ní vypočte Kontrola PBŘ (STN 92 0201-4, při změně stavby STN 73 0802 příloha E), z požárně otevřených ploch každého požárního úseku a podlaží; přepočítá se při každé změně modelu. Strana bez oken a dveří nebo jen s úseky bez požárního rizika nemá žádnou. Půdorysy se zapnutými požárními úseky kreslí prostory tak, jak je kreslí norma.",
+ "No fire-dangerous space in front of this side": "Před touto stranou není požárně nebezpečný prostor",
+ "Take the calculated distances": "Převzít vzdálenosti z výpočtu",
+ "Fill the fields with what the fire safety calculation works out, to change them from there": "Vyplní pole hodnotami z výpočtu PBŘ, aby se daly odtud upravit"
 }
