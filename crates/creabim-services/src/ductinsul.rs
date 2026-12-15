@@ -38,6 +38,12 @@
 //!   (technical sheet 12/2024, ROCKWOOL Slovensko): MW-EN
 //!   14303-T4-ST(+)50-WS1-MV2, λ10 0,039, λ50 0,050 W/(m·K), A2-s1,d0,
 //!   sd ≥ 200 m, at most 50 °C on the foil; rolls 20, 30, 40, 50 mm.
+//! - glass wool lamella mat with reinforced aluminium foil: ISOVER ML-3
+//!   (technical sheet 1. 10. 2026, isover.cz; the ventilation maker's
+//!   catalogue R336030): λD 50 °C 0,044, 100 °C 0,056 W/(m·K) (its 0 °C
+//!   value is "not for design"; held at 0,044 below 50 °C), A2-s1,d0;
+//!   20, 30, 40, 50, 60, 80, 100 mm. The recuperation design wraps the
+//!   outdoor ducts and those over the ceiling under the cold attic in it.
 
 use crate::thermcheck::Psat;
 use creabim_core::{ElementId, ElementKind, Model};
@@ -50,16 +56,22 @@ pub enum Product {
     #[default]
     Elastomer,
     MineralWoolFoil,
+    GlassWoolLamella,
 }
 
 impl Product {
-    pub const ALL: [Product; 2] = [Product::Elastomer, Product::MineralWoolFoil];
+    pub const ALL: [Product; 3] = [
+        Product::Elastomer,
+        Product::MineralWoolFoil,
+        Product::GlassWoolLamella,
+    ];
 
     /// What it is, in English: the app translates it.
     pub fn name(self) -> &'static str {
         match self {
             Product::Elastomer => "Synthetic rubber (elastomer), closed cells",
             Product::MineralWoolFoil => "Mineral wool with aluminium foil",
+            Product::GlassWoolLamella => "Glass wool lamella mat with aluminium foil",
         }
     }
 
@@ -68,6 +80,7 @@ impl Product {
         match self {
             Product::Elastomer => &[6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0, 40.0, 50.0],
             Product::MineralWoolFoil => &[20.0, 30.0, 40.0, 50.0],
+            Product::GlassWoolLamella => &[20.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0],
         }
     }
 
@@ -78,6 +91,14 @@ impl Product {
             Product::Elastomer if s <= 25.0 => ((0.0, 0.033), (40.0, 0.037)),
             Product::Elastomer => ((0.0, 0.036), (40.0, 0.040)),
             Product::MineralWoolFoil => ((10.0, 0.039), (50.0, 0.050)),
+            // its lowest design value is at 50 °C: held below
+            Product::GlassWoolLamella => {
+                return if tm <= 50.0 {
+                    0.044
+                } else {
+                    0.044 + (0.056 - 0.044) * (tm - 50.0) / 50.0
+                };
+            }
         };
         l0 + (l1 - l0) * (tm - t0) / (t1 - t0)
     }
@@ -243,14 +264,36 @@ fn room_at(model: &Model, at: DVec3) -> Option<(ElementId, String, f64)> {
         .map(|(e, l)| (e.id, l.elevation, l.height))
         .collect();
     levels.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let (level, floor, height) = levels.iter().rev().find(|l| l.1 <= at.z + 1e-6).copied()?;
-    let top = levels
+    let in_storey =
+        |level: ElementId| -> Option<(ElementId, String, f64)> { room_on(model, level, at) };
+    let found = levels
         .iter()
-        .find(|l| l.1 > floor + 1e-6)
-        .map_or(floor + height, |l| l.1);
-    if at.z > top + 1e-6 {
-        return None;
-    }
+        .rev()
+        .find(|l| l.1 <= at.z + 1e-6)
+        .copied()
+        .and_then(|(level, floor, height)| {
+            let top = levels
+                .iter()
+                .find(|l| l.1 > floor + 1e-6)
+                .map_or(floor + height, |l| l.1);
+            (at.z <= top + 1e-6).then(|| in_storey(level)).flatten()
+        });
+    // a duct laid in the floor's layers, under a storey's ±0: in the room
+    // over it
+    found.or_else(|| {
+        levels
+            .iter()
+            .find(|l| l.1 > at.z && l.1 - at.z <= FLOOR_LAYERS)
+            .and_then(|l| in_storey(l.0))
+    })
+}
+
+/// How deep a floor's layers reach under its level, m: a duct in them is
+/// in the room over it.
+const FLOOR_LAYERS: f64 = 0.3;
+
+/// The room of storey `level` over plan point `at`.
+fn room_on(model: &Model, level: ElementId, at: DVec3) -> Option<(ElementId, String, f64)> {
     model.iter().find_map(|e| {
         let ElementKind::Room(r) = &e.kind else {
             return None;
@@ -421,6 +464,176 @@ pub fn check(model: &Model, psat: &Psat, te: f64, ti: f64, phi_i: f64, o: Opts) 
         let (ka, kb) = (key(a), key(b));
         ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
+    out
+}
+
+/// The extract air on its way to the unit through unheated space: it
+/// cools, and where it cools below its own dew point water condenses in
+/// the duct (George 2026-12-15: hoses over the ceiling under the cold
+/// attic). One row a terminal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cooling {
+    pub terminal: ElementId,
+    pub name: String,
+    pub flow: f64,
+    /// How long its way runs outside the heated rooms, m.
+    pub cold_length: f64,
+    /// The air at the terminal and where it leaves the cold space, °C,
+    /// and its dew point.
+    pub t_start: f64,
+    pub t_end: f64,
+    pub dew: f64,
+    /// The thickness on its cold ducts (the least of them), mm, the least
+    /// that keeps the air over its dew point and the product's next; None
+    /// where none up to 200 mm will.
+    pub drawn_mm: f64,
+    pub least_mm: Option<f64>,
+    pub proposed_mm: Option<f64>,
+    /// Its ducts outside the heated rooms.
+    pub cold: Vec<ElementId>,
+}
+
+impl Cooling {
+    pub fn ok(&self) -> bool {
+        self.t_end >= self.dew - 1e-9
+    }
+}
+
+/// The air of each extract terminal from the terminal to the unit: on
+/// every stretch outside the heated rooms it cools by STN EN ISO 12241
+/// kap. 5.2 (θ = θa + (θ0 − θa)·e^(−L/(R′·ṁ·cp)), ρ 1,2 kg/m³, cp 1 010
+/// J/(kg·K)) at the stretch's own flow; the air of the other branches it
+/// meets is not mixed in (each way as if alone). The air leaves the room
+/// at `ti` and φi; its dew point is the check.
+pub fn cooling(
+    model: &Model,
+    ho: &crate::heatloss::Opts,
+    psat: &Psat,
+    te: f64,
+    ti: f64,
+    phi_i: f64,
+    o: Opts,
+) -> Vec<Cooling> {
+    let Some(t) = crate::tree::build_air(model, "VZO") else {
+        return vec![];
+    };
+    let below = t.terminals_below();
+    let flow_of: Vec<f64> = t
+        .terminals
+        .iter()
+        .map(|x| crate::airbalance::terminal_flow(model, ho, x.id))
+        .collect();
+    // each stretch: its flow, and the cold space round it (None: in a room)
+    let info: Vec<(f64, Option<f64>, Section, f64)> = t
+        .stretches
+        .iter()
+        .enumerate()
+        .map(|(i, st)| {
+            let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
+            let mid = (st.a + st.b) / 2.0;
+            let around = match room_at(model, mid) {
+                Some((_, _, tr)) if tr >= ti - 5.0 => None,
+                Some((_, _, tr)) => Some(tr),
+                None => Some(te),
+            };
+            let p = &st.pipe;
+            let section = match p.height_mm {
+                Some(h) => Section::Rect(p.nominal_mm / 1000.0, h / 1000.0),
+                None => Section::Round(p.outer_mm.max(p.nominal_mm) / 1000.0),
+            };
+            (flow, around, section, p.insulation_mm)
+        })
+        .collect();
+    let dew = psat.dew_point(ti, phi_i);
+    // the air at the end of the way with `s` mm on every cold stretch
+    // (None: as drawn)
+    let end_of = |k: usize, s: Option<f64>| -> f64 {
+        let mut path = vec![];
+        let mut at = t.stretches.iter().position(|x| x.terminals.contains(&k));
+        while let Some(i) = at {
+            path.push(i);
+            at = t.stretches[i].parent;
+        }
+        let mut theta = ti;
+        for i in path {
+            let (flow, around, section, drawn) = info[i];
+            let Some(ta) = around else { continue };
+            let mcp = flow / 3600.0 * 1.2 * 1010.0;
+            if mcp <= 0.0 {
+                continue;
+            }
+            let (q, _) = through(section, o.product, s.unwrap_or(drawn), theta, ta, o.alpha_e);
+            // R′ = Δθ / q
+            if q.abs() < 1e-12 {
+                continue;
+            }
+            let r = (theta - ta) / q;
+            theta = ta + (theta - ta) * (-t.stretches[i].length() / (r * mcp)).exp();
+        }
+        theta
+    };
+    let mut out = vec![];
+    for (k, term) in t.terminals.iter().enumerate() {
+        let mut path = vec![];
+        let mut at = t.stretches.iter().position(|x| x.terminals.contains(&k));
+        while let Some(i) = at {
+            path.push(i);
+            at = t.stretches[i].parent;
+        }
+        let cold: Vec<usize> = path
+            .iter()
+            .copied()
+            .filter(|&i| info[i].1.is_some())
+            .collect();
+        if cold.is_empty() {
+            continue;
+        }
+        let cold_length: f64 = cold.iter().map(|&i| t.stretches[i].length()).sum();
+        let drawn = cold
+            .iter()
+            .map(|&i| info[i].3)
+            .fold(f64::INFINITY, f64::min);
+        let ok = |s: f64| end_of(k, Some(s)) >= dew - 1e-9;
+        let least_mm = if ok(0.0) {
+            Some(0.0)
+        } else if !ok(200.0) {
+            None
+        } else {
+            let (mut lo, mut hi) = (0.0, 200.0);
+            while hi - lo > 0.05 {
+                let mid = (lo + hi) / 2.0;
+                if ok(mid) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some((hi * 10.0).ceil() / 10.0)
+        };
+        let proposed_mm = least_mm.and_then(|m| {
+            if m <= 0.0 {
+                Some(0.0)
+            } else {
+                o.product.thicknesses().iter().copied().find(|s| *s >= m)
+            }
+        });
+        let mut ids: Vec<ElementId> = cold.iter().map(|&i| t.stretches[i].id).collect();
+        ids.dedup();
+        out.push(Cooling {
+            terminal: term.id,
+            name: term.name.clone(),
+            flow: flow_of[k],
+            cold_length,
+            t_start: ti,
+            t_end: end_of(k, None),
+            dew,
+            drawn_mm: drawn,
+            least_mm,
+            proposed_mm,
+            cold: ids,
+        });
+    }
+    out.sort_by(|a, b| (a.t_end - a.dew).total_cmp(&(b.t_end - b.dew)));
     out
 }
 
@@ -602,5 +815,67 @@ mod tests {
             10.0,
         );
         assert!((w.heat_w - 2.0 * q).abs() < 1e-6);
+    }
+
+    #[test]
+    fn extract_air_cools_along_its_way_through_the_attic() {
+        use crate::recuperation as rec;
+        // the starter house without its first floor's rooms: the extract
+        // hoses over the ground floor's ceiling run in the cold attic
+        let model = creabim_core::starter::starter_house();
+        let first: Vec<ElementId> = model
+            .iter()
+            .filter(|e| match &e.kind {
+                ElementKind::Room(r) => model.level(r.level).is_some_and(|l| l.elevation > 1.0),
+                _ => false,
+            })
+            .map(|e| e.id)
+            .collect();
+        let mut doc = creabim_core::Document::from_model(model);
+        doc.commit(
+            creabim_core::Transaction::new("no first floor")
+                .remove_all_cascade(doc.model(), &first),
+        )
+        .unwrap();
+        let ho = crate::heatloss::Opts::default();
+        let d = rec::design(doc.model(), &ho, &rec::Opts::default());
+        for c in &rec::objects(&d, &rec::Opts::default()) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = rec::apply(doc.model(), &d, &rec::Opts::default());
+        doc.commit(tx).unwrap();
+        let o = Opts {
+            product: Product::GlassWoolLamella,
+            ..Opts::default()
+        };
+        let ways = cooling(doc.model(), &ho, &psat(), -11.0, 20.0, 50.0, o);
+        assert!(!ways.is_empty());
+        let dew = psat().dew_point(20.0, 50.0);
+        for w in &ways {
+            assert!(w.cold_length > 0.0 && !w.cold.is_empty(), "{}", w.name);
+            // the air cools on its way, never below the attic
+            assert!(
+                w.t_end < w.t_start && w.t_end > -11.0,
+                "{} {}",
+                w.name,
+                w.t_end
+            );
+            assert!((w.dew - dew).abs() < 1e-9);
+            assert_eq!(w.drawn_mm, rec::ATTIC_INSULATION_MM);
+            // as drawn it holds exactly when the drawn mat is at least
+            // the least thickness the way needs
+            if let Some(least) = w.least_mm {
+                assert_eq!(w.ok(), w.drawn_mm + 0.1 >= least, "{} {least}", w.name);
+                let p = w.proposed_mm.unwrap();
+                assert!(
+                    p >= least && Product::GlassWoolLamella.thicknesses().contains(&p) || p == 0.0
+                );
+            }
+        }
+        // the worst way first
+        assert!(ways
+            .windows(2)
+            .all(|p| p[0].t_end - p[0].dew <= p[1].t_end - p[1].dew));
     }
 }

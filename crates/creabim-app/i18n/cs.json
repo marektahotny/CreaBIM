@@ -12326,5 +12326,11 @@
  "Each side's distance is the farthest fire-dangerous space the fire safety check works out in front of it (STN 92 0201-4, for a change of a building STN 73 0802 annex E), from the fire-open areas of every fire zone and storey; it follows every change of the model. A side with no windows or doors, or only zones without fire risk, has none. Plans with the fire zones switched on draw the spaces as the norm does.": "Vzdálenost každé strany je největší požárně nebezpečný prostor, který před ní vypočte Kontrola PBŘ (STN 92 0201-4, při změně stavby STN 73 0802 příloha E), z požárně otevřených ploch každého požárního úseku a podlaží; přepočítá se při každé změně modelu. Strana bez oken a dveří nebo jen s úseky bez požárního rizika nemá žádnou. Půdorysy se zapnutými požárními úseky kreslí prostory tak, jak je kreslí norma.",
  "No fire-dangerous space in front of this side": "Před touto stranou není požárně nebezpečný prostor",
  "Take the calculated distances": "Převzít vzdálenosti z výpočtu",
- "Fill the fields with what the fire safety calculation works out, to change them from there": "Vyplní pole hodnotami z výpočtu PBŘ, aby se daly odtud upravit"
+ "Fill the fields with what the fire safety calculation works out, to change them from there": "Vyplní pole hodnotami z výpočtu PBŘ, aby se daly odtud upravit",
+ "Glass wool lamella mat with aluminium foil": "Lamelová rohož ze skelné vlny s hliníkovou fólií",
+ "Extract air cooling on its way through unheated space": "Ochlazení odváděného vzduchu cestou přes nevytápěný prostor",
+ "L unheated": "L nevytápěné",
+ "θ at the end": "θ na konci",
+ "The air cools below its dew point: water condenses in the duct": "Vzduch se ochladí pod svůj rosný bod: ve vzduchovodu kondenzuje voda",
+ "The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct.": "Odváděný vzduch odchází z místnosti při její θint a φi a ochlazuje se na každém úseku mimo vytápěné místnosti (STN EN ISO 12241 kap. 5.2), každá trasa při vlastním průtoku bez přimíchání teplejšího vzduchu jiných větví; podkroví se bere při θe. Kde se ochladí pod svůj rosný bod, ve vzduchovodu kondenzuje voda."
 }

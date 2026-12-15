@@ -88,6 +88,15 @@ impl CreaBimApp {
                             limits.insul,
                         ),
                         ti,
+                        creabim_services::ductinsul::cooling(
+                            model,
+                            &o,
+                            &psat,
+                            o.te,
+                            ti,
+                            phi,
+                            limits.insul,
+                        ),
                     )),
                     _ => None,
                 }
@@ -405,7 +414,7 @@ impl CreaBimApp {
                             ui.visuals().warn_fg_color,
                             t("αe 10 W/(m²·K) as the web calculation aids take it: on a shiny aluminium foil the real one is lower, so the insulation may come out thinner than needed, until STN EN ISO 12241 is read."),
                         );
-                        let Some((rows, ti)) = insul.as_ref() else {
+                        let Some((rows, ti, cooling)) = insul.as_ref() else {
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
                                 t("The tables of STN 73 0540 are not loaded (Manage › Norm tables): the dew point cannot be worked out."),
@@ -474,13 +483,62 @@ impl CreaBimApp {
                                 format!("{} {wet}", t("Ducts on which water condenses:")),
                             );
                         }
-                        let change: Vec<(ElementId, f64)> = rows
+                        if !cooling.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(t("Extract air cooling on its way through unheated space")).strong());
+                            let cols = [
+                                Col::text("Terminal"),
+                                Col::num("V", "m³/h"),
+                                Col::num("L unheated", "m"),
+                                Col::num("θ at the end", "°C"),
+                                Col::num("Dew point", "°C"),
+                                Col::num("Least", "mm"),
+                                Col::num("Proposed", "mm"),
+                                Col::num("On it", "mm"),
+                            ];
+                            sheet::show(ui, "ducts.cooling", &cols, cooling.len(), |row, i| {
+                                let c = &cooling[i];
+                                row.cell(|ui| {
+                                    let name = if c.name.is_empty() { t("terminal") } else { c.name.clone() };
+                                    if ui.link(name).clicked() {
+                                        select = Some(c.terminal);
+                                    }
+                                });
+                                row.text(num(c.flow, 0));
+                                row.text(num(c.cold_length, 1));
+                                if c.ok() {
+                                    row.text(num(c.t_end, 1));
+                                } else {
+                                    row.cell(|ui| {
+                                        ui.colored_label(ui.visuals().error_fg_color, num(c.t_end, 1))
+                                            .on_hover_text(t("The air cools below its dew point: water condenses in the duct"));
+                                    });
+                                }
+                                row.text(num(c.dew, 1));
+                                row.text(c.least_mm.map_or(t("over 200"), |m| num(m, 1)));
+                                row.text(c.proposed_mm.map_or("—".to_string(), |m| num(m, 0)));
+                                row.text(num(c.drawn_mm, 0));
+                            }, None);
+                            ui.weak(t("The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct."));
+                        }
+                        let mut change: Vec<(ElementId, f64)> = rows
                             .iter()
                             .filter_map(|r| {
                                 let m = r.proposed_mm?;
                                 (m > r.drawn_mm + 0.5).then_some((r.id, m))
                             })
                             .collect();
+                        // the cold ducts of an extract way that sweats
+                        // inside: the thickest its ways want
+                        for c in cooling.iter().filter(|c| !c.ok()) {
+                            let Some(m) = c.proposed_mm else { continue };
+                            for id in &c.cold {
+                                match change.iter_mut().find(|x| x.0 == *id) {
+                                    Some(x) => x.1 = x.1.max(m),
+                                    None => change.push((*id, m)),
+                                }
+                            }
+                        }
                         if !change.is_empty()
                             && ui
                                 .button(format!("{} ({})", t("Set the proposed insulation"), change.len()))
