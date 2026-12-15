@@ -111,7 +111,7 @@ impl ZoneRisk {
 /// The tables STN 73 0802 has its own of: a change of a building by it
 /// (vyhl. 94/2004 § 98 (2)) reads `<id>_0802` in their place, never the
 /// tables of the norms for a new building.
-pub const TWINS_0802: [&str; 12] = [
+pub const TWINS_0802: [&str; 13] = [
     FIRE_LOAD,
     FIRE_FIXED_LOAD,
     FIRE_OPENING_K,
@@ -124,6 +124,7 @@ pub const TWINS_0802: [&str; 12] = [
     crate::fireexposure::FIRE_CLOSURE,
     crate::firepen::FIRE_WALL,
     crate::firedistance::FIRE_DISTANCE_D,
+    crate::firedistance::FIRE_DISTANCE,
 ];
 
 /// STN 73 0802's own tables only it has: the auxiliary value n (annex C)

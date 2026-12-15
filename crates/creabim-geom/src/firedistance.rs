@@ -428,6 +428,9 @@ pub fn spaces(model: &Model, level: Option<ElementId>, only: Option<ElementId>) 
         all: &all,
         roofs: &roofs,
         panels: &panels,
+        hc: reader
+            .falling
+            .and_then(|_| Reader::hc(model, &roofs, value(table, "falling_steep")?)),
     };
     let mut out = vec![];
     // a fire zone's face in each direction, in its reference planes
@@ -603,6 +606,8 @@ struct Ctx<'a> {
     all: &'a [Source],
     roofs: &'a [RoofPiece],
     panels: &'a [Panel],
+    /// STN 73 0802, 9.4.8: the building's whole height hc.
+    hc: Option<f64>,
 }
 
 impl Ctx<'_> {
@@ -848,7 +853,7 @@ impl Ctx<'_> {
         // 5.3.1: Sp the smallest rectangle holding the fire-open areas
         // of a group, Spo by 4.2.2, po the share, d off the table
         let combined = |group: &[usize], table: u32| -> Option<Group> {
-            let by_face = matches!(table, 6 | 7);
+            let by_face = matches!(table, 6 | 7 | TABLE_0802);
             let mut r = [
                 f64::INFINITY,
                 f64::NEG_INFINITY,
@@ -869,7 +874,9 @@ impl Ctx<'_> {
                     r[3].max(q[3]),
                 ];
                 match parts[i].pvm {
-                    Some(m) if parts[i].kind == PartKind::Full => {
+                    // STN 73 0802 has no concentrated loads (4.4.5 of
+                    // STN 92 0201-4)
+                    Some(m) if parts[i].kind == PartKind::Full && !reader.by_face => {
                         s2po += parts[i].area;
                         pvm = Some(pvm.map_or(m, |x: f64| x.max(m)));
                     }
@@ -886,7 +893,11 @@ impl Ctx<'_> {
             }
             let sp = lu * hu;
             let mut load = pv;
-            let open = if spo[1] + spo[2] > 0.0 {
+            let open = if let (Some(f), true) = (reader.partial_factor, reader.by_face) {
+                // STN 73 0802, 9.4.3 b): partly open areas (walls 7.2.4.11
+                // b), roofs 7.6.6) at a quarter of their area
+                spo[0] + f * (spo[1] + spo[2])
+            } else if spo[1] + spo[2] > 0.0 {
                 let (k10, k11) = reader.k(pv?)?;
                 let s2 = spo[0] + k10 * spo[1] + k11 * spo[2];
                 if s2 > sp {
@@ -917,7 +928,13 @@ impl Ctx<'_> {
             let po = (open / sp * 100.0).min(100.0);
             let d = match given {
                 Some(d) => Some(d),
-                None => reader.distance(table, lu, hu, po, load, storeys),
+                None => reader
+                    .distance(table, lu, hu, po, load, storeys)
+                    // STN 73 0802, 9.4.5: at least falling × hc
+                    .map(|d| match (reader.falling, self.hc) {
+                        (Some(f), Some(hc)) => d.max(f * hc),
+                        _ => d,
+                    }),
             }?;
             Some(Group {
                 members: group.to_vec(),
@@ -945,7 +962,7 @@ impl Ctx<'_> {
             // 2026-12-04)
             if let (None, false, [one], Some(t4)) = (
                 given,
-                matches!(table, 6 | 7),
+                matches!(table, 6 | 7 | TABLE_0802),
                 parts.as_slice(),
                 reader.single,
             ) {
@@ -973,7 +990,7 @@ impl Ctx<'_> {
             // whole face)
             if let (None, false, Some(limit), Some(k), Some(t4)) = (
                 given,
-                matches!(table, 6 | 7),
+                matches!(table, 6 | 7 | TABLE_0802),
                 reader.single_po,
                 reader.single_gap,
                 reader.single,
@@ -1080,7 +1097,9 @@ impl Ctx<'_> {
                     lu: g.lu,
                     hu: g.hu,
                     po: g.po,
-                    pv: (table == 3 || g.single).then_some(g.pv).flatten(),
+                    pv: (table == 3 || table == TABLE_0802 || g.single)
+                        .then_some(g.pv)
+                        .flatten(),
                     zone: p0.zone.clone(),
                     table: if g.single { 4 } else { table },
                     other,
@@ -1172,6 +1191,15 @@ fn storeys_of(model: &Model, zone: &str) -> usize {
 /// The norm's tables as the distances are read off them.
 struct Reader<'a> {
     table: u32,
+    /// STN 73 0802 (a change of a building by it, its settings table
+    /// `fire_distance_0802` with `by_face` 1): d off annex E by the
+    /// zone's whole wall in the plane (9.4.7: l, hu, po = Spo/Sp), the
+    /// partly open areas at `partial_factor` of their area (9.4.3 b)),
+    /// at least `falling` × hc (9.4.5) and no single openings, no
+    /// dwelling tables, no equation (3).
+    by_face: bool,
+    partial_factor: Option<f64>,
+    falling: Option<f64>,
     d3: bool,
     side_angle: f64,
     factors: (f64, f64),
@@ -1225,7 +1253,13 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(model: &'a Model, t: Option<&'a ParamTable>) -> Self {
-        let table = value(t, "table").map_or(3, |v| v.round() as u32);
+        let by_face = value(t, "by_face").is_some_and(|v| v > 0.5);
+        let table = if by_face {
+            TABLE_0802
+        } else {
+            value(t, "table").map_or(3, |v| v.round() as u32)
+        };
+        let t_new = t.filter(|_| !by_face);
         let items = |key: &str| -> Vec<String> {
             t.map(|t| t.cell(key, "value"))
                 .unwrap_or_default()
@@ -1236,8 +1270,11 @@ impl<'a> Reader<'a> {
         };
         Self {
             table,
-            dwelling_cells: t.and(crate::firerisk::table(model, FIRE_DISTANCE_DWELLING)),
-            lodging_cells: t.and(crate::firerisk::table(model, FIRE_DISTANCE_LODGING)),
+            by_face,
+            partial_factor: value(t, "partial_factor").filter(|_| by_face),
+            falling: value(t, "falling").filter(|_| by_face),
+            dwelling_cells: t_new.and(crate::firerisk::table(model, FIRE_DISTANCE_DWELLING)),
+            lodging_cells: t_new.and(crate::firerisk::table(model, FIRE_DISTANCE_LODGING)),
             dwelling_loads: items("dwelling_loads"),
             lodging_loads: items("lodging_loads"),
             d3: value(t, "d3").is_some_and(|v| v > 0.5),
@@ -1247,7 +1284,7 @@ impl<'a> Reader<'a> {
                 value(t, "three_storey").unwrap_or(1.0),
             ),
             d: t.and(crate::firerisk::table(model, FIRE_DISTANCE_D)),
-            single: t.and(crate::firerisk::table(model, FIRE_DISTANCE_SINGLE)),
+            single: t_new.and(crate::firerisk::table(model, FIRE_DISTANCE_SINGLE)),
             single_po: value(t, "single_po"),
             single_gap: value(t, "single_gap"),
             small: value(t, "small"),
@@ -1255,7 +1292,7 @@ impl<'a> Reader<'a> {
             protrusion_share: value(t, "protrusion_share"),
             protrusion_depth: value(t, "protrusion_depth"),
             protrusion_max: value(t, "protrusion_max"),
-            k: t.and(crate::firerisk::table(model, FIRE_DISTANCE_K)),
+            k: t_new.and(crate::firerisk::table(model, FIRE_DISTANCE_K)),
             pv_eq3: value(t, "pv_eq3"),
             partial: t
                 .map(|t| t.cell("partial_ratings", "value"))
@@ -1393,7 +1430,45 @@ impl<'a> Reader<'a> {
             _ => table3(self.d?, hu, lu, po, pv?),
         }
     }
+
+    /// STN 73 0802, 9.4.8: the building's whole height hc, from the
+    /// first storey's floor to the eave, or to the ridge of a roof of
+    /// `steep`° or more; none without roofs or storeys.
+    fn hc(model: &Model, roofs: &[RoofPiece], steep: f64) -> Option<f64> {
+        let fh = crate::firezones::fire_height(model)?;
+        let floor = model.level(fh.first).map(|l| l.elevation)?;
+        roofs
+            .iter()
+            .map(|r| {
+                let z = r.z.iter().copied();
+                if r.pitch >= steep - 1e-9 {
+                    z.fold(f64::NEG_INFINITY, f64::max)
+                } else {
+                    z.fold(f64::INFINITY, f64::min)
+                }
+            })
+            .filter(|z| z.is_finite())
+            .reduce(f64::max)
+            .map(|z| (z - floor).max(0.0))
+    }
 }
+
+/// STN 73 0802, 9.4.5 and 9.4.8: the factor and the building's whole
+/// height hc a change by that norm compares its distances with; none
+/// where its settings table asks no comparison.
+pub fn falling_0802(model: &Model) -> Option<(f64, f64)> {
+    let t = crate::firerisk::table(model, FIRE_DISTANCE);
+    if !value(t, "by_face").is_some_and(|v| v > 0.5) {
+        return None;
+    }
+    let f = value(t, "falling")?;
+    let hc = Reader::hc(model, &roof_pieces(model), value(t, "falling_steep")?)?;
+    Some((f, hc))
+}
+
+/// The table number [`Reader`] gives a change by STN 73 0802: annex E by
+/// the zone's whole wall.
+const TABLE_0802: u32 = 802;
 
 /// Where `x` falls among the sorted `keys`: the two around it and the
 /// share of the way from one to the other, held at the ends.
@@ -1426,6 +1501,7 @@ fn sorted(mut v: Vec<f64>) -> Vec<f64> {
 }
 
 /// Table 3: rows hu, lu, po, then a column for each pv.
+/// Annex E of STN 73 0802 reads the same way (its note 1).
 fn table3(t: &ParamTable, hu: f64, lu: f64, po: f64, pv: f64) -> Option<f64> {
     let n = |s: &str| fireparams::number(s);
     let rows: Vec<(f64, f64, f64, &Vec<String>)> = t
@@ -2153,5 +2229,46 @@ mod tests {
         );
         let found: Vec<f64> = spaces(&m, None, None).iter().map(|p| p.d).collect();
         assert_eq!(found, three);
+    }
+
+    /// A change by STN 73 0802 reads annex E by the zone's whole wall in
+    /// the plane (9.4.7) and at least falling × hc (9.4.5), made-up
+    /// values.
+    #[test]
+    fn a_change_by_0802_takes_the_zones_whole_wall() {
+        let mut m = creabim_core::starter::starter_house();
+        with_tables(&mut m, TABLES);
+        let new = spaces(&m, None, None);
+        assert!(!new.is_empty());
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_setup = creabim_core::firesetup::FireSetup {
+            work: creabim_core::firesetup::Work::Change,
+            pbs_by_2000: true,
+            ..Default::default()
+        };
+        creabim_core::set_project(&m, info).apply(&mut m).unwrap();
+        let twin = TABLES
+            .replace("#table fire_distance\n", "#table fire_distance_0802\n")
+            .replace("table\t3\t", "by_face\t1\t\npartial_factor\t0,25\t")
+            .replace("#table fire_distance_d\n", "#table fire_distance_d_0802\n");
+        with_tables(&mut m, &twin);
+        let old = spaces(&m, None, None);
+        assert!(!old.is_empty());
+        assert!(old.iter().all(|p| p.table == TABLE_0802 && p.pv.is_some()));
+        // the whole wall is at least as long and as high as the open
+        // areas' rectangle, so its po no higher
+        let most = |v: &[Pnp]| v.iter().map(|p| p.lu).fold(0.0, f64::max);
+        assert!(most(&old) >= most(&new) - 1e-9);
+        assert!(falling_0802(&m).is_none());
+        with_tables(
+            &mut m,
+            &twin.replace(
+                "by_face\t1\t",
+                "by_face\t1\t\nfalling\t0,37\t\nfalling_steep\t30\t",
+            ),
+        );
+        let (f, hc) = falling_0802(&m).unwrap();
+        assert!(hc > 0.0);
+        assert!(spaces(&m, None, None).iter().all(|p| p.d >= f * hc - 1e-9));
     }
 }

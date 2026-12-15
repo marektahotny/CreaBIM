@@ -213,6 +213,9 @@ fn art_0802(article: &str) -> Option<&'static str> {
         "STN 92 0201-1, 4.3.1, tab. 1" => "STN 73 0802, 5.3.8, tab. 2",
         "STN 92 0201-2, tab. 5" => "STN 73 0802, tab. 13",
         "STN 92 0201-2, 3" | "STN 92 0201-2, 3.2 až 3.6" => "STN 73 0802, 6.2",
+        "STN 92 0201-4, 4.1.3 (Z3, Z3/Oa); ČSN 73 0824, tab. 1" => {
+            "STN 73 0802, 7.2.4.11 b), 7.2.4.13; ČSN 73 0824, tab. 1"
+        }
         _ => return None,
     })
 }
@@ -433,7 +436,7 @@ fn rows_0802(out: &mut Vec<Finding>) {
     ));
     out.push(row(
         "Separation distances of the change",
-        "by the rules for a new building (STN 92 0201-4) until those of STN 73 0802 (9) are in the program",
+        "by chapter 9 and annex E: the zone's whole wall in the plane, partly fire-open areas a quarter, at least 0,37·hc; no dwelling tables, no single openings of STN 92 0201-4",
         "STN 73 0802, 9",
     ));
 }
@@ -1755,6 +1758,10 @@ fn distances(model: &Model, out: &mut Vec<Finding>) {
         t => format!("tab. {t}"),
     };
     let mut seen: Vec<(String, u32, i64)> = vec![];
+    if crate::firerisk::by_0802(model) {
+        distances_0802(model, out);
+        return;
+    }
     for p in crate::firedistance::spaces(model, None, None) {
         let Some((t, d)) = p.other else {
             continue;
@@ -1787,6 +1794,64 @@ fn distances(model: &Model, out: &mut Vec<Finding>) {
             .article("STN 92 0201-4, 5.6.1, 5.6.2"),
         );
     }
+}
+
+/// A change by STN 73 0802: each plane's separation distance as annex
+/// E gives it for the zone's whole wall (9.4.7), and what 9.4 asks
+/// beyond it.
+fn distances_0802(model: &Model, out: &mut Vec<Finding>) {
+    let mut seen: Vec<(String, i64, i64)> = vec![];
+    for p in crate::firedistance::spaces(model, None, None) {
+        let key = (
+            p.zone.clone(),
+            (p.d * 100.0).round() as i64,
+            (p.lu * 100.0).round() as i64,
+        );
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(
+            Finding::new(
+                Step::Walls,
+                Verdict::Info,
+                format!("{} {}", tr("Separation distance of fire zone"), p.zone),
+            )
+            .at(p.opening)
+            .need(tr("annex E by the zone's whole wall in the plane: l, hu and po = Spo/Sp; partly fire-open areas a quarter; at least 0,37·hc"))
+            .have(format!(
+                "l = {} m, hu = {} m, po = {} %, pv = {}; d = {} m",
+                num(p.lu, 2),
+                num(p.hu, 2),
+                num(p.po, 1),
+                p.pv.map_or("–".into(), |v| num(v, 1)),
+                num(p.d, 2)
+            ))
+            .article("STN 73 0802, 9.4.3, 9.4.5, 9.4.7, príloha E"),
+        );
+    }
+    if let Some((f, hc)) = crate::firedistance::falling_0802(model) {
+        out.push(
+            Finding::new(Step::Walls, Verdict::Info, tr("Falling parts of the building"))
+                .need(tr("the separation distance at least 0,37·hc, hc from the first storey's floor to the eave (pitch under 30°) or the ridge"))
+                .have(format!(
+                    "{} · {} = {} m",
+                    num(f, 2),
+                    num(hc, 2),
+                    num(f * hc, 2)
+                ))
+                .article("STN 73 0802, 9.4.5, 9.4.8"),
+        );
+    }
+    out.push(
+        Finding::new(
+            Step::Walls,
+            Verdict::Info,
+            tr("Separation distances of the change"),
+        )
+        .need(tr("in one plane with fire-open areas far apart, d also for each area on its own, the greater holds (9.4.1); areas over 30 m above the first storey's floor are not counted (9.4.2); 0,37·hc not with non-combustible walls and roofs (9.4.6 a)): check them"))
+        .article("STN 73 0802, 9.4.1, 9.4.2, 9.4.6"),
+    );
 }
 
 fn doors(model: &Model, out: &mut Vec<Finding>) {
