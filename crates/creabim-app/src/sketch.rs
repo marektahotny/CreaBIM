@@ -188,6 +188,31 @@ pub fn set_network(kind: Option<creabim_core::utility::NetKind>) {
     }
     if kind.is_some() {
         set_mark(None);
+        set_surface(None);
+    }
+}
+
+static SURFACE: std::sync::Mutex<Option<creabim_core::utility::SurfaceKind>> =
+    std::sync::Mutex::new(None);
+
+/// The kind of ground surface the sketch tool outlines now (the Cadastre
+/// tab's "Kind of surface" button), or none.
+pub fn surface() -> Option<creabim_core::utility::SurfaceKind> {
+    SURFACE.lock().map(|n| *n).unwrap_or(None)
+}
+
+/// Make the sketch tool outline ground surfaces of `kind`, or not.
+pub fn set_surface(kind: Option<creabim_core::utility::SurfaceKind>) {
+    if let Ok(mut n) = SURFACE.lock() {
+        *n = kind;
+    }
+    if kind.is_some() {
+        if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = MARK.lock() {
+            *n = None;
+        }
     }
 }
 
@@ -220,6 +245,9 @@ pub fn set_mark(m: Option<creabim_core::utility::SiteMark>) {
     }
     if m.is_some() {
         if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = SURFACE.lock() {
             *n = None;
         }
     }
@@ -502,6 +530,16 @@ impl SketchDraft {
                 kind,
                 state: net_state(),
                 ..Default::default()
+            });
+        } else if let Some(kind) = surface() {
+            // an outline of a surface is always closed
+            if sketch.points.len() < 3 && sketch.circle.is_none() {
+                return Ok(None);
+            }
+            sketch.closed = true;
+            sketch.surface = Some(creabim_core::utility::GroundSurface {
+                kind,
+                note: String::new(),
             });
         }
         let e = Element::new("Sketch", ElementKind::Sketch(sketch));
@@ -1128,6 +1166,59 @@ pub fn draw_marks_in_pane(
         }
     }
     draw_marks(painter, model, selection, &project, &show);
+}
+
+/// The sketch as an outline of a kind of ground surface (George
+/// 2026-12-15): its kind and what is written after it. The name of the
+/// change, if any.
+pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str> {
+    use creabim_core::utility::{GroundSurface, SurfaceKind};
+    if sk.net.is_some() || sk.mark.is_some() || !sk.closed {
+        return None;
+    }
+    let t = crate::i18n::t;
+    let mut label = None;
+    let width = ui.available_width().min(220.0);
+    let now = sk.surface.as_ref().map(|g| g.kind);
+    crate::app::helpui::combo(ui, "Kind of surface")
+        .selected_text(match now {
+            Some(k) => t(k.label()).to_string(),
+            None => t("– none –").to_string(),
+        })
+        .width(width)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), t("– none –")).clicked() && now.is_some() {
+                sk.surface = None;
+                label = Some("Kind of surface");
+            }
+            for k in SurfaceKind::ALL {
+                if ui.selectable_label(now == Some(k), t(k.label())).clicked() && now != Some(k) {
+                    let mut g = sk.surface.clone().unwrap_or(GroundSurface {
+                        kind: k,
+                        note: String::new(),
+                    });
+                    g.kind = k;
+                    sk.surface = Some(g);
+                    label = Some("Kind of surface");
+                }
+            }
+        })
+        .response
+        .on_hover_text(t(
+            "What the ground is inside this outline: the long profiles of the water and sewer connections split their row \"Kind of surface\" where the route crosses it. Not printed.",
+        ));
+    if let Some(g) = sk.surface.as_mut() {
+        crate::props::row(ui, "Description", |ui| {
+            if ui
+                .add(egui::TextEdit::singleline(&mut g.note).hint_text("cesta III. triedy č. 1295"))
+                .on_hover_text(t("Written after the kind in the long profile"))
+                .changed()
+            {
+                label = Some("Kind of surface");
+            }
+        });
+    }
+    label
 }
 
 /// The sketch as a utility network in the site plan (PilonDesigner's

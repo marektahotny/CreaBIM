@@ -474,12 +474,25 @@ fn from_above(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
                         Some(ElementKind::View(x)) if x.graphics.range.is_site())
                 });
                 if sk.net.is_some() || sk.mark.is_some() || drawn_here {
-                    // lines on the map, not a face over it
+                    // lines on the map, not a face over it; an outline of
+                    // a kind of surface is for working, not printed
+                    let quiet = sk.surface.is_some() && sk.net.is_none() && sk.mark.is_none();
                     items.extend(
                         crate::plan::sketch_items(e.id, sk, &|p| p)
                             .into_iter()
                             .filter(|it| {
                                 !matches!(it, PlanItem::Tint { .. } | PlanItem::Shade { .. })
+                            })
+                            .map(|mut it| {
+                                if quiet {
+                                    match &mut it {
+                                        PlanItem::Line { pen, .. } | PlanItem::Arc { pen, .. } => {
+                                            *pen = crate::plan::Pen::Underlay
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                it
                             }),
                     );
                 }

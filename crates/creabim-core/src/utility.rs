@@ -824,6 +824,77 @@ impl NetState {
     }
 }
 
+/// What the ground's surface is: the kinds the long profile of a
+/// connection names in its row "Druh povrchu" (George 2026-12-15: "aby
+/// som vedel programu dať vedieť, čo je cesta, čo je zelený pás, čo je
+/// chodník"), as his site plan of RD Baláž writes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SurfaceKind {
+    #[default]
+    AsphaltRoad,
+    ConcreteRoad,
+    Footpath,
+    PavedArea,
+    GreenStrip,
+    Lawn,
+    Gravel,
+    Ditch,
+    Unpaved,
+}
+
+impl SurfaceKind {
+    pub const ALL: [SurfaceKind; 9] = [
+        SurfaceKind::AsphaltRoad,
+        SurfaceKind::ConcreteRoad,
+        SurfaceKind::Footpath,
+        SurfaceKind::PavedArea,
+        SurfaceKind::GreenStrip,
+        SurfaceKind::Lawn,
+        SurfaceKind::Gravel,
+        SurfaceKind::Ditch,
+        SurfaceKind::Unpaved,
+    ];
+
+    /// Its name, as UI text.
+    pub fn label(self) -> &'static str {
+        match self {
+            SurfaceKind::AsphaltRoad => "Asphalt road",
+            SurfaceKind::ConcreteRoad => "Concrete road",
+            SurfaceKind::Footpath => "Footpath",
+            SurfaceKind::PavedArea => "Paved area",
+            SurfaceKind::GreenStrip => "Green strip",
+            SurfaceKind::Lawn => "Lawn, garden",
+            SurfaceKind::Gravel => "Gravel area",
+            SurfaceKind::Ditch => "Ditch",
+            SurfaceKind::Unpaved => "Unpaved ground",
+        }
+    }
+
+    /// Its name in a drawing's row, as UI text.
+    pub fn caps(self) -> &'static str {
+        match self {
+            SurfaceKind::AsphaltRoad => "ASPHALT ROAD",
+            SurfaceKind::ConcreteRoad => "CONCRETE ROAD",
+            SurfaceKind::Footpath => "FOOTPATH",
+            SurfaceKind::PavedArea => "PAVED AREA",
+            SurfaceKind::GreenStrip => "GREEN STRIP",
+            SurfaceKind::Lawn => "LAWN",
+            SurfaceKind::Gravel => "GRAVEL AREA",
+            SurfaceKind::Ditch => "DITCH",
+            SurfaceKind::Unpaved => "UNPAVED GROUND",
+        }
+    }
+}
+
+/// A sketch telling the ground's surface inside it: its kind and what
+/// is written after it ("cesta III. triedy č. 1295").
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GroundSurface {
+    pub kind: SurfaceKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
 /// A sketch drawn as a utility network.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UtilityLine {

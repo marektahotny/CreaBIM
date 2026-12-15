@@ -658,6 +658,8 @@ impl CreaBimApp {
         creabim_services::pipe_types::register_dss();
         // sheets show the maps and plot plans their views are drawn over
         creabim_geom::refs::set_provider(crate::trace::sheet_items);
+        // the long profiles name the parcels of the cadastre's map
+        creabim_geom::parcels::set_provider(creabim_exchange::kataster::model_parcels);
         crate::handles::set_grip_style(settings.grips);
         crate::modal::set_bar_by_pointer(settings.edit_bar == "pointer");
         crate::handles::set_edit_display(settings.edit_edge_width, settings.edit_vertex_size);
@@ -13135,6 +13137,11 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     if let Some(l) = crate::sketch::network_fields(ui, sk) {
                         label = l;
+                    }
+                    if sk.net.is_none() {
+                        if let Some(l) = crate::sketch::surface_fields(ui, sk) {
+                            label = l;
+                        }
                     }
                     ui.add_space(4.0);
                     if num(ui, "Plane X", &mut sk.plane.origin.x, -1e4, 1e4)

@@ -72,6 +72,7 @@ pub mod objects;
 pub mod occupancy;
 pub mod opening;
 pub mod paper;
+pub mod parcels;
 pub mod parts;
 pub mod pick;
 pub mod plan;

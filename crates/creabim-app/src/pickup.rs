@@ -178,6 +178,7 @@ pub fn settings_key(s: &PlanState) -> String {
     let other = (
         crate::sketch::network(),
         crate::sketch::mark(),
+        crate::sketch::surface(),
         s.grid_group,
     );
     format!("{types:?}{walls:?}{members:?}{parts:?}{objects:?}{details:?}{anno:?}{other:?}")
@@ -364,12 +365,14 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             s.anno.tag_material = t.material;
         }
         ElementKind::Note(n) => s.anno.note_style = n.style,
-        ElementKind::Sketch(k) => match (&k.net, k.mark) {
-            (Some(n), _) => crate::sketch::set_network(Some(n.kind)),
-            (None, Some(m)) => crate::sketch::set_mark(Some(m)),
-            (None, None) => {
+        ElementKind::Sketch(k) => match (&k.net, k.mark, &k.surface) {
+            (Some(n), _, _) => crate::sketch::set_network(Some(n.kind)),
+            (None, Some(m), _) => crate::sketch::set_mark(Some(m)),
+            (None, None, Some(g)) => crate::sketch::set_surface(Some(g.kind)),
+            (None, None, None) => {
                 crate::sketch::set_network(None);
                 crate::sketch::set_mark(None);
+                crate::sketch::set_surface(None);
             }
         },
         ElementKind::Grid(g) => s.grid_group = g.group,

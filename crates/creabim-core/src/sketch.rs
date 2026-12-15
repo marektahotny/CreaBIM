@@ -143,6 +143,11 @@ pub struct Sketch {
     /// showed in the 1st floor plan instead).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<ElementId>,
+    /// A closed outline of the site plan telling what the ground's surface
+    /// is there (a road, a green strip, a footpath), for the long profiles
+    /// of the connections (George 2026-12-15); not printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<crate::utility::GroundSurface>,
 }
 
 impl Sketch {
@@ -164,6 +169,7 @@ impl Sketch {
             net: None,
             mark: None,
             view: None,
+            surface: None,
         }
     }
 

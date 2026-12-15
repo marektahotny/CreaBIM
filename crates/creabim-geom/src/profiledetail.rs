@@ -20,14 +20,15 @@
 //!   the connection laid in the model, or, where it is only drawn as a
 //!   line of the site plan, that line, its bottom at the main as deep as
 //!   the main's and its end at the shaft's way in, in a straight grade.
-//! - The sewer connection runs from the public sewer up to the first
-//!   inspection chamber (Wavin Tegra) or, without one, up to where the
-//!   pipe in the ground turns up into the house: the KG pipes laid in the
+//! - The sewer connection runs from the public sewer, the cesspit or the
+//!   domestic treatment plant (ČOV) it ends in up to the first
+//!   inspection chamber (Wavin Tegra) or, without one, up to the house's
+//!   outer wall (George 2026-12-15): the KG pipes laid in the
 //!   model; a short stretch on to the public sewer's line, where the pipe
 //!   stops short of it, goes on in the grade of its first pipe.
 
 use crate::beddingdetail::{self, Kind, BED};
-use crate::cesspitdetail::{Pen2, CUT, EDGE, HEAD, TEXT, THIN, TITLE};
+use crate::cesspitdetail::{Pen2, ABOVE, CUT, EDGE, HEAD, TEXT, THIN, TITLE};
 use crate::paper::Anchor;
 use crate::plan::{PlanItem, PlanView};
 use creabim_core::mep::Pipe;
@@ -100,6 +101,11 @@ pub struct Profile {
     /// The public main's pipe bottom, m from ±0,000, and its depth, m.
     pub main: Option<(f64, f64)>,
     pub shaft: Option<Shaft>,
+    /// The tank the sewer connection ends in at its start, a cesspit or a
+    /// domestic wastewater treatment plant (George 2026-12-15: "od
+    /// kanalizačnej šachty po verejnú kanalizáciu, alebo po žumpu,
+    /// prípadne po ČOV"); none ends in the public main.
+    pub tank: Option<Shaft>,
     /// What the designer should know, as UI text.
     pub notes: Vec<String>,
     /// Its heights could not be worked out (the main's depth missing).
@@ -330,6 +336,7 @@ pub fn water(model: &Model) -> Option<Profile> {
             stretches,
             main,
             shaft,
+            tank: None,
             notes,
             unknown: false,
         };
@@ -413,6 +420,7 @@ pub fn water(model: &Model) -> Option<Profile> {
         stretches: vec![stretch; n],
         main,
         shaft,
+        tank: None,
         notes,
         unknown,
     };
@@ -514,20 +522,40 @@ pub fn sewer(model: &Model) -> Option<Profile> {
     if runs.is_empty() {
         return None;
     }
-    // the outfall: the lowest end joined to no other pipe
+    // the outfall: a free end in a cesspit or a treatment plant, or by
+    // the public sewer; else the lowest end joined to no other pipe
     let free = |q: DVec3, me: usize| {
         !runs
             .iter()
             .enumerate()
             .any(|(j, r)| j != me && r.ends.iter().any(|e| e.distance(q) < JOIN))
     };
-    let outfall = runs
+    let ends: Vec<DVec3> = runs
         .iter()
         .enumerate()
         .flat_map(|(i, r)| r.ends.iter().map(move |e| (i, *e)))
         .filter(|(i, e)| free(*e, *i))
-        .min_by(|a, b| a.1.z.total_cmp(&b.1.z))?
-        .1;
+        .map(|(_, e)| e)
+        .collect();
+    let tanks = tanks(model);
+    let tank_at = |q: DVec3| {
+        tanks
+            .iter()
+            .find(|t| creabim_core::polygon::contains(&t.2, q.truncate()))
+    };
+    let lowest = |a: &DVec3, b: &DVec3| a.z.total_cmp(&b.z);
+    let outfall = ends
+        .iter()
+        .filter(|e| tank_at(**e).is_some())
+        .min_by(|a, b| lowest(a, b))
+        .or_else(|| {
+            ends.iter()
+                .filter(|e| main_near(model, e.truncate(), false).is_some())
+                .min_by(|a, b| lowest(a, b))
+        })
+        .or_else(|| ends.iter().min_by(|a, b| lowest(a, b)))
+        .copied()?;
+    let tank = tank_at(outfall).and_then(|(e, mark, _)| shaft_box(model, e, mark));
     let rooms = chambers(model);
     let in_chamber = |q: DVec3| {
         rooms
@@ -553,10 +581,37 @@ pub fn sewer(model: &Model) -> Option<Profile> {
     if used.is_empty() {
         return None;
     }
+    let mut used = used;
+    // without a chamber it starts at the house: cut where it goes in under
+    // an outer wall (George 2026-12-15: "ak nie je kanalizačná šachta
+    // potrebná, tak vtedy to pôjde od domu")
+    if reached.get().is_none() {
+        let walls = house_walls(model);
+        if let Some((i, q)) = (0..pts.len() - 1)
+            .find_map(|i| enters(&walls, pts[i].truncate(), pts[i + 1].truncate()).map(|t| (i, t)))
+        {
+            let cut = pts[i].lerp(pts[i + 1], q);
+            if cut.truncate().distance(pts[i].truncate()) > 0.05 {
+                pts.truncate(i + 1);
+                pts.push(cut);
+                used.truncate(i + 1);
+            } else {
+                pts.truncate(i + 1);
+                used.truncate(i);
+            }
+        }
+        if used.is_empty() {
+            return None;
+        }
+    }
     let mut stretches: Vec<Stretch> = used.iter().map(|i| runs[*i].stretch.clone()).collect();
     let mut notes = vec![];
     // on to the public sewer, in the first pipe's grade
-    let near = main_near(model, outfall.truncate(), false);
+    let near = if tank.is_some() {
+        None
+    } else {
+        main_near(model, outfall.truncate(), false)
+    };
     let mut main = None;
     let mut unknown = false;
     match near {
@@ -577,10 +632,11 @@ pub fn sewer(model: &Model) -> Option<Profile> {
                 None => notes.push(tr("The depth of the public sewer is not entered: pick its line in the site plan and enter the depth of its pipe's bottom in Properties.")),
             }
         }
+        None if tank.is_some() => {}
         None => {
             unknown = false;
             notes.push(tr(
-                "No public sewer is drawn within 5 m of the pipe's end in the site plan.",
+                "No public sewer, cesspit or treatment plant is at the pipe's end in the site plan.",
             ));
         }
     }
@@ -595,6 +651,7 @@ pub fn sewer(model: &Model) -> Option<Profile> {
         stretches,
         main,
         shaft,
+        tank,
         notes,
         unknown,
     };
@@ -606,6 +663,90 @@ pub fn sewer(model: &Model) -> Option<Profile> {
         }
     }
     Some(p)
+}
+
+/// The tanks a sewer connection may end in: cesspits (KLARTEC) and
+/// domestic wastewater treatment plants (an object named ČOV, none in the
+/// catalogue yet): the element, its mark and its outline in plan, a
+/// little wider for a pipe stopping at its wall.
+fn tanks(model: &Model) -> Vec<(&Element, &'static str, Vec<DVec2>)> {
+    model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Object(o) = &e.kind else {
+                return None;
+            };
+            let t = type_of(model, e)?;
+            let key = t.catalogue.as_deref().unwrap_or("");
+            let mark = if creabim_core::catalogue::cesspit::is_cesspit(key) {
+                "ŽUMPA"
+            } else if is_wwtp(&e.name) {
+                "ČOV"
+            } else {
+                return None;
+            };
+            let (lo, hi) = t.bounds();
+            let m = 0.35;
+            let (c, s) = (o.rotation.to_radians().cos(), o.rotation.to_radians().sin());
+            let at = |x: f64, y: f64| o.position + DVec2::new(x * c - y * s, x * s + y * c);
+            let poly = vec![
+                at(lo.x - m, lo.y - m),
+                at(hi.x + m, lo.y - m),
+                at(hi.x + m, hi.y + m),
+                at(lo.x - m, hi.y + m),
+            ];
+            Some((e, mark, poly))
+        })
+        .collect()
+}
+
+/// Does a name say a domestic wastewater treatment plant (ČOV)?
+fn is_wwtp(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "čov" || w == "cov" || w == "dčov")
+        || n.contains("čistiar")
+        || n.contains("cistiar")
+        || n.contains("treatment plant")
+}
+
+/// The house's outer walls in plan, each as its outline.
+fn house_walls(model: &Model) -> Vec<Vec<DVec2>> {
+    let mut out = vec![];
+    for (l, _) in model.levels() {
+        for id in crate::sitefoot::outer_walls(model, l.id) {
+            let Some(ElementKind::Wall(w)) = model.get(id).map(|e| &e.kind) else {
+                continue;
+            };
+            let n = w.direction().perp() * (w.thickness / 2.0);
+            out.push(vec![w.start + n, w.end + n, w.end - n, w.start - n]);
+        }
+    }
+    out
+}
+
+/// How far along `a`→`b` it first enters one of `walls`, 0 to 1.
+fn enters(walls: &[Vec<DVec2>], a: DVec2, b: DVec2) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for w in walls {
+        if creabim_core::polygon::contains(w, a) {
+            return Some(0.0);
+        }
+        for k in 0..w.len() {
+            let (c, d) = (w[k], w[(k + 1) % w.len()]);
+            let (r, e) = (b - a, d - c);
+            let den = r.perp_dot(e);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let t = (c - a).perp_dot(e) / den;
+            let u = (c - a).perp_dot(r) / den;
+            if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+                best = Some(best.map_or(t, |x: f64| x.min(t)));
+            }
+        }
+    }
+    best
 }
 
 /// The profiles the model has: water, then sewer.
@@ -805,29 +946,59 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         .as_ref()
         .map(|i| i.cadastre.clone())
         .unwrap_or_default();
-    let parcels = info.as_ref().map(|i| i.parcels.clone()).unwrap_or_default();
-    let surface = surfaces(model, pr);
-    let mut head: Vec<(String, String, Anchor)> = vec![
-        (tr("CADASTRE"), cadastre, Anchor::Middle),
+    let parcels = parcel_bands(model, pr, info.as_ref().map(|i| i.parcels.as_str()));
+    let surface = surface_bands(model, pr);
+    let mut head: Vec<(String, Vec<Band>, Anchor)> = vec![
+        (
+            tr("CADASTRE"),
+            vec![(0.0, pr.length(), cadastre)],
+            Anchor::Middle,
+        ),
         (tr("PARCEL NUMBERS"), parcels, Anchor::Start),
         (tr("KIND OF SURFACE"), surface, Anchor::Middle),
     ];
     if pr.net == Net::Sewer {
-        head.push((tr("DISTANCE OF THE SHAFTS"), m2(pr.length()), Anchor::Start));
+        head.push((
+            tr("DISTANCE OF THE SHAFTS"),
+            vec![(0.0, pr.length(), m2(pr.length()))],
+            Anchor::Start,
+        ));
     }
-    for (label, value, anchor) in &head {
+    // a band's ends on the row: the profile's stations, stretched over
+    // the row's least width
+    let bx = |s: f64| gx + s / pr.length().max(1e-9) * box_w;
+    for (label, bands, anchor) in &head {
         p.text(
             DVec2::new(x0, y - row_h / 2.0 - 1.0),
             label,
             TEXT,
             Anchor::Start,
         );
-        p.rect(DVec2::new(gx, y - row_h), DVec2::new(gx + box_w, y), THIN);
-        let tx = match anchor {
-            Anchor::Middle => gx + box_w / 2.0,
-            _ => gx + 1.5,
-        };
-        p.text(DVec2::new(tx, y - row_h / 2.0 - 1.0), value, TEXT, *anchor);
+        for (a, b, value) in bands {
+            let (xa, xb) = (bx(*a), bx(*b));
+            p.rect(DVec2::new(xa, y - row_h), DVec2::new(xb, y), THIN);
+            // too long for its piece even small: the kind without its
+            // description
+            let room = xb - xa - 3.0;
+            let fits = |t: &str| t.chars().count() as f64 * 0.6 * fitting(t, room) <= room;
+            let value = match value.split_once(" – ") {
+                Some((kind, _)) if !fits(value) => kind.to_string(),
+                _ => value.clone(),
+            };
+            let value = &value;
+            let size = fitting(value, room);
+            let (tx, anchor) = match anchor {
+                Anchor::Middle => ((xa + xb) / 2.0, Anchor::Middle),
+                _ if bands.len() > 1 => ((xa + xb) / 2.0, Anchor::Middle),
+                _ => (xa + 1.5, Anchor::Start),
+            };
+            p.text(
+                DVec2::new(tx, y - row_h / 2.0 - size * 0.4),
+                value,
+                size,
+                anchor,
+            );
+        }
         y -= row_h;
     }
     if pr.net == Net::Sewer {
@@ -838,7 +1009,11 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
             TEXT,
             Anchor::Start,
         );
-        p.text(DVec2::new(gx, y), &tr("SEWER"), TEXT, Anchor::Start);
+        let start = pr
+            .tank
+            .as_ref()
+            .map_or_else(|| tr("SEWER"), |t| t.mark.clone());
+        p.text(DVec2::new(gx, y), &start, TEXT, Anchor::Start);
         let end = pr
             .shaft
             .as_ref()
@@ -887,11 +1062,11 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     if let Some((b, _)) = pr.main {
         lo = lo.min(b - 0.1);
     }
-    if let Some(s) = &pr.shaft {
+    for s in pr.shaft.iter().chain(pr.tank.iter()) {
         lo = lo.min(s.bottom);
     }
     let mut hi = grounds.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if let Some(s) = &pr.shaft {
+    for s in pr.shaft.iter().chain(pr.tank.iter()) {
         hi = hi.max(s.top);
     }
     // the comparison plane: whole metres, half a metre under the lowest
@@ -906,9 +1081,11 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
     ];
     let rh = 12.0;
     // room over the ground for the words written upright at the ends
-    let word = match pr.net {
-        Net::Water => tr("CONNECT TO THE PUBLIC WATER MAIN"),
-        Net::Sewer => tr("CONNECT TO THE PUBLIC SEWER"),
+    let word = match (pr.net, pr.tank.as_ref().map(|t| t.mark.as_str())) {
+        (Net::Water, _) => tr("CONNECT TO THE PUBLIC WATER MAIN"),
+        (Net::Sewer, Some("ŽUMPA")) => tr("INTO THE CESSPIT"),
+        (Net::Sewer, Some(_)) => tr("INTO THE WASTEWATER TREATMENT PLANT"),
+        (Net::Sewer, None) => tr("CONNECT TO THE PUBLIC SEWER"),
     };
     let end_word = pr
         .shaft
@@ -981,6 +1158,28 @@ fn profile(p: &mut Pen2, model: &Model, pr: &Profile, x0: f64) -> (f64, f64) {
         DVec2::new(x_main, g0 + 8.0),
         THIN,
     );
+    // the tank it runs into: its wall at the inlet, its top and bottom a
+    // little way back, open where it goes on
+    if let Some(t) = &pr.tank {
+        let back = (t.width * kx).min(12.0);
+        let (b, tp) = (zy(t.bottom), zy(t.top));
+        p.lines(
+            &[
+                DVec2::new(x_main - back, tp),
+                DVec2::new(x_main, tp),
+                DVec2::new(x_main, b),
+                DVec2::new(x_main - back, b),
+            ],
+            EDGE,
+        );
+        for y in [tp, b] {
+            p.line(
+                DVec2::new(x_main - back - 3.0, y),
+                DVec2::new(x_main - back, y),
+                ABOVE,
+            );
+        }
+    }
     upright(p, DVec2::new(x_main - 2.0, g0 + 10.0), &word, TEXT);
     // the shaft at the end
     let x_end = sx(last.s);
@@ -1279,38 +1478,151 @@ fn groups(pr: &Profile, key: impl Fn(usize) -> String) -> Vec<(usize, usize, usi
     out
 }
 
-/// The surfaces the route crosses: the site's paved areas by name, or
-/// the unpaved ground.
-fn surfaces(model: &Model, pr: &Profile) -> String {
-    let mut names: Vec<String> = vec![];
-    let mut open = false;
+/// A piece of a row: from and to, m along the profile, and its text.
+type Band = (f64, f64, String);
+
+/// The point `s` m along the profile, in plan.
+fn point_at(pr: &Profile, s: f64) -> DVec2 {
     for w in pr.stations.windows(2) {
-        let steps = ((w[1].s - w[0].s) / STEP).ceil().max(1.0) as usize;
-        for k in 0..=steps {
-            let at = w[0].at.lerp(w[1].at, k as f64 / steps as f64);
-            let area = model.iter().find_map(|e| match &e.kind {
-                ElementKind::Site(s) => match &s.form {
-                    creabim_core::site::SiteForm::Area { boundary, .. }
-                        if creabim_core::polygon::contains(boundary, at) =>
-                    {
-                        Some(e.name.clone())
-                    }
-                    _ => None,
-                },
-                _ => None,
-            });
-            match area {
-                Some(n) if !names.contains(&n) => names.push(n),
-                Some(_) => {}
-                None => open = true,
-            }
+        if s <= w[1].s + 1e-9 {
+            let t = ((s - w[0].s) / (w[1].s - w[0].s).max(1e-9)).clamp(0.0, 1.0);
+            return w[0].at.lerp(w[1].at, t);
         }
     }
-    let mut out: Vec<String> = names.iter().map(|n| n.to_uppercase()).collect();
-    if open {
-        out.push(tr("UNPAVED GROUND"));
+    pr.stations.last().map_or(DVec2::ZERO, |st| st.at)
+}
+
+/// The profile cut into pieces by what `key` says along it: each piece's
+/// start and end, m along, and its text; a change found to a centimetre.
+fn bands(pr: &Profile, key: &dyn Fn(DVec2) -> String) -> Vec<Band> {
+    let len = pr.length();
+    let mut out: Vec<Band> = vec![];
+    let steps = ((len / 0.1).ceil() as usize).max(1);
+    let mut at = 0.0;
+    let mut now = key(point_at(pr, 0.0));
+    for k in 1..=steps {
+        let s = len * k as f64 / steps as f64;
+        let here = key(point_at(pr, s));
+        if here != now {
+            // where it changes, between the last step and this one
+            let (mut lo, mut hi) = (len * (k - 1) as f64 / steps as f64, s);
+            for _ in 0..12 {
+                let mid = (lo + hi) / 2.0;
+                if key(point_at(pr, mid)) == now {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            out.push((at, hi, now));
+            at = hi;
+            now = here;
+        }
     }
-    out.join(", ")
+    out.push((at, len, now));
+    // a sliver under 10 cm (a boundary drawn a hair off) goes to its
+    // neighbour
+    while out.len() > 1 {
+        let Some(i) = out.iter().position(|(a, b, _)| b - a < 0.1) else {
+            break;
+        };
+        if i > 0 {
+            out[i - 1].1 = out[i].1;
+        } else {
+            out[1].0 = out[0].0;
+        }
+        out.remove(i);
+        out.dedup_by(|b, a| {
+            if a.2 == b.2 {
+                a.1 = b.1;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    out
+}
+
+/// The parcels the route crosses, from the cadastre's map in the model
+/// ([`crate::parcels`]); without a map, the parcels of the project's
+/// information over its whole length.
+fn parcel_bands(model: &Model, pr: &Profile, info: Option<&str>) -> Vec<Band> {
+    let parcels = crate::parcels::of_model(model);
+    let whole = || vec![(0.0, pr.length(), info.unwrap_or_default().to_string())];
+    if parcels.is_empty() {
+        return whole();
+    }
+    let key = |at: DVec2| {
+        parcels
+            .iter()
+            .filter(|(_, ring)| creabim_core::polygon::contains(ring, at))
+            .min_by(|a, b| {
+                let area = |r: &[DVec2]| creabim_core::polygon::signed_area2(r).abs();
+                area(&a.1).total_cmp(&area(&b.1))
+            })
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default()
+    };
+    let out = bands(pr, &key);
+    if out.iter().all(|b| b.2.is_empty()) {
+        return whole();
+    }
+    out
+}
+
+/// The surfaces outlined in the site plan ("Druh povrchu", George
+/// 2026-12-15): each closed outline's polygon in plan and its text.
+pub fn surface_areas(model: &Model) -> Vec<(Vec<DVec2>, String)> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Sketch(sk) => {
+                let g = sk.surface.as_ref()?;
+                let pts: Vec<DVec2> = sk
+                    .outline()
+                    .iter()
+                    .map(|p| sk.plane.to_model(*p).truncate())
+                    .collect();
+                if !sk.closed || pts.len() < 3 {
+                    return None;
+                }
+                let mut text = tr(g.kind.caps());
+                if !g.note.trim().is_empty() {
+                    text = format!("{text} – {}", g.note.trim().to_uppercase());
+                }
+                Some((pts, text))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The surfaces the route crosses: the outlines of the kind of surface
+/// drawn in the site plan, then the site's paved areas by name, else the
+/// unpaved ground.
+fn surface_bands(model: &Model, pr: &Profile) -> Vec<Band> {
+    let outlined = surface_areas(model);
+    let paved: Vec<(Vec<DVec2>, String)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Site(s) => match &s.form {
+                creabim_core::site::SiteForm::Area { boundary, .. } => {
+                    Some((boundary.clone(), e.name.to_uppercase()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let key = |at: DVec2| {
+        outlined
+            .iter()
+            .chain(paved.iter())
+            .find(|(poly, _)| creabim_core::polygon::contains(poly, at))
+            .map_or_else(|| tr("UNPAVED GROUND"), |(_, t)| t.clone())
+    };
+    bands(pr, &key)
 }
 
 #[cfg(test)]
@@ -1397,6 +1709,98 @@ mod tests {
         let d = drawing(ElementId::new(), m);
         assert!(d.items.len() > 30);
         assert!(schedule(m).rows.len() == 3);
+    }
+
+    #[test]
+    fn the_sewer_profile_ends_in_the_cesspit_even_with_a_lower_free_end() {
+        let (mut doc, l) = doc();
+        // a cesspit KL AN 6 (2,7 m long) its wall by x = -30, the pipe ending
+        // in it there
+        let t = creabim_core::catalogue::cesspit::by_code("KL AN 6").unwrap();
+        let c = creabim_core::catalogue::cesspit::cesspit(t, "B125");
+        let (tx, _) =
+            creabim_core::objects::place(doc.model(), &c, l, DVec2::new(-31.3, -30.0), 0.0);
+        doc.commit(tx).unwrap();
+        let mut tx = Transaction::new("t");
+        tx = tx.insert(pipe(
+            l,
+            "KG",
+            [-20.0, -30.0, -1.0],
+            [-30.0, -30.0, -1.2],
+            160.0,
+            150.6,
+        ));
+        // a branch from the same joint ending lower, not in the tank
+        tx = tx.insert(pipe(
+            l,
+            "KG",
+            [-20.0, -30.0, -1.0],
+            [-20.0, -24.0, -1.6],
+            160.0,
+            150.6,
+        ));
+        doc.commit(tx).unwrap();
+        let p = sewer(doc.model()).unwrap();
+        assert!(
+            (p.stations[0].at - DVec2::new(-30.0, -30.0)).length() < 1e-9,
+            "{p:?}"
+        );
+        assert_eq!(p.tank.as_ref().map(|t| t.mark.as_str()), Some("ŽUMPA"));
+        assert!(p.main.is_none());
+        // no word of a missing public sewer
+        assert!(p.notes.is_empty(), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn the_rows_split_where_the_route_crosses_an_outlined_surface() {
+        let (mut doc, l) = doc();
+        let tx = Transaction::new("t").insert(pipe(
+            l,
+            "KG",
+            [-20.0, -30.0, -1.0],
+            [-30.0, -30.0, -1.2],
+            160.0,
+            150.6,
+        ));
+        // a green strip from x = -27 to -24 across the route
+        let ring = vec![
+            DVec2::new(-27.0, -35.0),
+            DVec2::new(-24.0, -35.0),
+            DVec2::new(-24.0, -25.0),
+            DVec2::new(-27.0, -25.0),
+        ];
+        let mut sk = Sketch::polyline(None, Workplane::ground(0.0), ring, true);
+        sk.surface = Some(creabim_core::utility::GroundSurface {
+            kind: creabim_core::utility::SurfaceKind::GreenStrip,
+            note: String::new(),
+        });
+        let tx = tx.insert(Element::new("surface", ElementKind::Sketch(sk)));
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let p = sewer(m).unwrap();
+        // the route runs from x = -30: 3 m unpaved, 3 m green, 4 m unpaved
+        let b = surface_bands(m, &p);
+        assert_eq!(b.len(), 3, "{b:?}");
+        assert!(
+            (b[0].1 - 3.0).abs() < 0.01 && (b[1].1 - 6.0).abs() < 0.01,
+            "{b:?}"
+        );
+        assert_eq!(b[1].2, "GREEN STRIP");
+        assert_eq!(b[0].2, b[2].2);
+    }
+
+    #[test]
+    fn a_sewer_without_a_chamber_starts_at_the_houses_outer_wall() {
+        let walls = vec![vec![
+            DVec2::new(0.0, -0.2),
+            DVec2::new(10.0, -0.2),
+            DVec2::new(10.0, 0.2),
+            DVec2::new(0.0, 0.2),
+        ]];
+        // a pipe from outside at y = -5 running in under the wall
+        let t = enters(&walls, DVec2::new(5.0, -5.0), DVec2::new(5.0, 5.0)).unwrap();
+        assert!((t - 0.48).abs() < 1e-9, "{t}");
+        assert!(enters(&walls, DVec2::new(5.0, -5.0), DVec2::new(5.0, -1.0)).is_none());
     }
 
     #[test]
