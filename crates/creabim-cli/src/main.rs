@@ -456,6 +456,14 @@ fn main() -> ExitCode {
             if sheets(&m).is_empty() {
                 return Err("the model has no sheets".into());
             }
+            // the drawings' face, as the app's (CREABIM_FONT: its file)
+            if let Some(f) = std::env::var("CREABIM_FONT")
+                .ok()
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(creabim_geom::font::DrawingFont::parse)
+            {
+                creabim_geom::font::set_setup(Some(std::sync::Arc::new(f)), 1.0);
+            }
             std::fs::write(out, sheets_pdf(&m, &info(input))).map_err(|e| e.to_string())
         }),
         // the roof trusses laid out on each roof (and saved), and their

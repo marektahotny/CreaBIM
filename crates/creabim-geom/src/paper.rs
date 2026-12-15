@@ -879,6 +879,9 @@ struct PageData {
     /// The glyphs of the drawings' face this page shows, and the
     /// character of each.
     glyphs: std::collections::BTreeMap<u16, char>,
+    /// Those of the [`crate::font::fallback`] face (/F14): letters the
+    /// drawings' face or the standard faces can't set, as λ.
+    spare: std::collections::BTreeMap<u16, char>,
 }
 
 /// One page of a [`PdfWriter`], drawn in millimetres.
@@ -937,6 +940,7 @@ impl PdfWriter {
             images: vec![],
             setup: self.setup.clone(),
             glyphs: Default::default(),
+            spare: Default::default(),
         });
         PdfPage {
             page: self.pages.last_mut().expect("just pushed"),
@@ -1012,6 +1016,17 @@ impl PdfWriter {
         if face.is_some() {
             let _ = write!(fonts, "/F{} {next} 0 R ", PDF_FONTS.len() + 1);
         }
+        // the spare face's, after it
+        let spare_used: std::collections::BTreeMap<u16, char> = self
+            .pages
+            .iter()
+            .flat_map(|p| p.spare.iter().map(|(g, c)| (*g, *c)))
+            .collect();
+        let spare = crate::font::fallback().filter(|_| !spare_used.is_empty());
+        let spare_at = next + if face.is_some() { 5 } else { 0 };
+        if spare.is_some() {
+            let _ = write!(fonts, "/F{} {spare_at} 0 R ", PDF_FONTS.len() + 2);
+        }
         for (page, (id, images)) in self.pages.iter().zip(&ids) {
             let xobjects: String = images
                 .iter()
@@ -1052,6 +1067,11 @@ impl PdfWriter {
         }
         if let Some(f) = &face {
             for body in embedded_font(f, &used, next) {
+                obj(&mut out, &body);
+            }
+        }
+        if let Some(f) = spare {
+            for body in embedded_font(f, &spare_used, spare_at) {
                 obj(&mut out, &body);
             }
         }
@@ -1232,7 +1252,13 @@ impl PdfPage<'_> {
         // baseline sits a little below the middle of capital letters
         let (dir, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
         let stretch = self.page.setup.stretch * look.stretch;
-        let Some(face) = self.page.setup.face(look.font).cloned() else {
+        let user = self.page.setup.face(look.font).cloned();
+        // what the standard faces set: Latin-1 (WinAnsi); a text with
+        // other letters (č, λ) is set in the spare face whole
+        let latin = |c: char| matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}');
+        let spare = crate::font::fallback();
+        let whole_spare = user.is_none() && spare.is_some() && !text.chars().all(latin);
+        let Some(face) = user.or_else(|| spare.filter(|_| whole_spare).cloned()) else {
             let o = at + dir * along - up * size * 0.35;
             let color = match look.rgb {
                 Some([r, g, b]) => format!("{r:.3} {g:.3} {b:.3} rg"),
@@ -1255,14 +1281,13 @@ impl PdfPage<'_> {
         };
         // the drawings' own face: by its glyphs, its capitals' middle on
         // the point; one weight and no slant in the file, so bold is the
-        // letters outlined as well as filled and italic is a lean
-        let o = at + dir * along - up * size * face.cap_height / face.units / 2.0;
-        let mut codes = String::with_capacity(text.len() * 4 + 2);
-        for c in text.chars() {
-            let (g, _) = face.glyph(c);
-            self.page.glyphs.entry(g).or_insert(c);
-            let _ = write!(codes, "{g:04X}");
-        }
+        // letters outlined as well as filled and italic is a lean. What
+        // it lacks (λ) runs in the spare face on the same baseline
+        let o = if whole_spare {
+            at + dir * along - up * size * 0.35
+        } else {
+            at + dir * along - up * size * face.cap_height / face.units / 2.0
+        };
         let (fill, line) = match look.rgb {
             Some([r, g, b]) => (
                 format!("{r:.3} {g:.3} {b:.3} rg"),
@@ -1276,17 +1301,54 @@ impl PdfPage<'_> {
             String::new()
         };
         let lean = if look.italic { dir * 0.2 } else { DVec2::ZERO };
-        let _ = writeln!(
-            self.page.content,
-            "q {fill} {bold}BT /F{} {size:.3} Tf {:.5} {:.5} {:.5} {:.5} {:.3} {:.3} Tm <{codes}> Tj ET Q",
-            PDF_FONTS.len() + 1,
-            dir.x * stretch,
-            dir.y * stretch,
-            up.x + lean.x,
-            up.y + lean.y,
-            o.x,
-            o.y,
-        );
+        let own = if whole_spare {
+            PDF_FONTS.len() + 2
+        } else {
+            PDF_FONTS.len() + 1
+        };
+        // runs of one face each: (spare?, glyph codes, advance mm)
+        let mut runs: Vec<(bool, String, f64)> = vec![];
+        for c in text.chars() {
+            let other = !whole_spare && face.falls_back(c);
+            let (g, adv, units) = match spare {
+                Some(f) if other => {
+                    let (g, a) = f.glyph(c);
+                    self.page.spare.entry(g).or_insert(c);
+                    (g, a, f.units)
+                }
+                _ => {
+                    let (g, a) = face.glyph(c);
+                    if whole_spare {
+                        self.page.spare.entry(g).or_insert(c);
+                    } else {
+                        self.page.glyphs.entry(g).or_insert(c);
+                    }
+                    (g, a, face.units)
+                }
+            };
+            if runs.last().is_none_or(|r| r.0 != other) {
+                runs.push((other, String::new(), 0.0));
+            }
+            let r = runs.last_mut().expect("just pushed");
+            let _ = write!(r.1, "{g:04X}");
+            r.2 += f64::from(adv) / units * size;
+        }
+        let mut x = 0.0;
+        for (other, codes, adv) in runs {
+            let p = o + dir * x * stretch;
+            x += adv;
+            let _ = writeln!(
+                self.page.content,
+                "q {fill} {bold}BT /F{} {size:.3} Tf {:.5} {:.5} {:.5} {:.5} {:.3} {:.3} Tm <{codes}> Tj ET Q",
+                if other { PDF_FONTS.len() + 2 } else { own },
+                dir.x * stretch,
+                dir.y * stretch,
+                up.x + lean.x,
+                up.y + lean.y,
+                p.x,
+                p.y,
+            );
+        }
     }
 }
 
@@ -1445,6 +1507,51 @@ mod tests {
         let mut plain = PdfWriter::with_setup(ubuntu(1.0));
         plain.page(DVec2::new(210.0, 297.0));
         assert!(!String::from_utf8_lossy(&plain.finish()).contains("/Type0"));
+    }
+
+    /// λ in a face without it, or in the standard faces, is set in the
+    /// spare face, not a box or a "?" (George 2026-12-15).
+    #[test]
+    fn letters_a_face_lacks_are_set_in_the_spare_face() {
+        let lambda = "Hydroizolácia – fólia PVC, λ = 0,160 W/(m·K)";
+        // the drawings' face without λ: its own letters and the spare λ
+        let f = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec())
+            .expect("a font")
+            .without('λ');
+        assert!(f.falls_back('λ') && !f.falls_back('a'));
+        // λ measured in the spare face, not as two spaces
+        let spare = crate::font::fallback().expect("the spare face");
+        let w = f.width("λ", 10.0);
+        assert!((w - spare.width("λ", 10.0)).abs() < 1e-9, "{w}");
+        let mut pdf = PdfWriter::with_setup(TextSetup {
+            font: Some(Arc::new(f)),
+            stretch: 1.0,
+        });
+        pdf.page(DVec2::new(210.0, 297.0))
+            .text(DVec2::new(20.0, 20.0), 3.0, lambda, Anchor::Start);
+        let s = String::from_utf8_lossy(&pdf.finish()).to_string();
+        assert!(s.contains("/F13 ") && s.contains("/F14 "), "{s}");
+        assert!(s.contains("> <03BB>"), "λ found again by a search");
+        assert!(!s.contains("<0000> <03BB>"), "λ not the missing glyph");
+        // two faces carried, every object where the table says
+        assert_eq!(s.matches("/Subtype /Type0").count(), 2);
+        // no face: Helvetica for Latin-1, the spare face for a text it
+        // can't set, whole
+        let mut pdf = PdfWriter::with_setup(TextSetup::default());
+        {
+            let mut p = pdf.page(DVec2::new(210.0, 297.0));
+            p.text(DVec2::new(20.0, 20.0), 3.0, "Izba", Anchor::Start);
+            p.text(DVec2::new(20.0, 30.0), 3.0, lambda, Anchor::Start);
+        }
+        let s = String::from_utf8_lossy(&pdf.finish()).to_string();
+        assert!(s.contains("(Izba) Tj"));
+        assert!(!s.contains("/F13 ") && s.contains("/F14 "), "{s}");
+        assert!(!s.contains("Hydroizol"), "not in Helvetica with a ?");
+        assert!(
+            s.contains("> <03BB>") && s.contains("> <2013>"),
+            "λ and the dash"
+        );
+        assert_eq!(s.matches("/Subtype /Type0").count(), 1);
     }
 
     #[test]

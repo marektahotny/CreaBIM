@@ -123,6 +123,22 @@ impl Family {
         }
     }
 
+    /// What the pieces are, in words, before their names in the legend of
+    /// the sections (George 2026-12-15): `Nosný pórobetónový preklad
+    /// PORFIX NP 1500/125`. The makers' own words: PORFIX's handbook
+    /// "nosné / nenosné preklady" of aerated concrete, its U-profiles
+    /// filled with concrete; Wienerberger's ceramic KP lintels, KP 11,5
+    /// and 14,5 flat.
+    pub fn legend(self) -> &'static str {
+        match self {
+            Family::PorfixNp => "Load-bearing aerated concrete lintel PORFIX",
+            Family::PorfixP => "Non-load-bearing aerated concrete lintel PORFIX",
+            Family::PorfixU => "Lintel of PORFIX U-profiles cast with reinforced concrete",
+            Family::Kp115 | Family::Kp145 => "Flat ceramic lintel Porotherm",
+            Family::Kp7 | Family::KpVario | Family::KpXl => "Load-bearing ceramic lintel Porotherm",
+        }
+    }
+
     /// Where its pieces' data are printed (see the module's notes).
     pub fn source(self) -> &'static str {
         match self {
