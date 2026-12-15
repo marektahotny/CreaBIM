@@ -167,7 +167,7 @@ impl CreaBimApp {
                     }
                 });
                 ui.add_space(4.0);
-                ui.weak(t("The fire equipment is checked against decree 94/2004 Z. z. § 87, § 88 and § 90, the portable fire extinguishers are counted by STN 92 0202:2026, the escape routes against § 63 to § 74 and STN 92 0201-3 (the unprotected routes the plans draw), the fire brigade's access against § 83 to § 86 and the water for fire fighting against decree 699/2004 Z. z. and STN 92 0400; the persons are counted by the occupancy table (STN 92 0241), the fire height from the storeys. Click an element to show it. The required fire resistance of each construction and the change procedures of STN 73 0834 and 73 0802 follow in the next steps."));
+                ui.weak(t("The fire equipment is checked against decree 94/2004 Z. z. § 87, § 88 and § 90, the portable fire extinguishers are counted by STN 92 0202:2026, the escape routes against § 63 to § 74 and STN 92 0201-3 (the unprotected routes the plans draw), the fire brigade's access against § 83 to § 86 and the water for fire fighting against decree 699/2004 Z. z. and STN 92 0400; the persons are counted by the occupancy table (STN 92 0241), the fire height from the storeys. Click an element to show it. The fire safety grades are found by the kind of building (STN 92 0201-2, 3.2 to 3.6); a change by STN 73 0834 is sorted into group I to III from the renovation states. The change procedure of STN 73 0802 follows in a next step."));
             });
         if let Some(id) = show {
             self.selection.only(id);

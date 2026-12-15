@@ -72,15 +72,7 @@ pub fn zone_grade(model: &Model, zones: &[crate::firerisk::ZoneRisk], code: &str
         return None;
     }
     let z = zones.iter().find(|z| z.code == code)?;
-    // a grade given by rule or by hand needs no pv
-    let pv = if z.no_risk {
-        0.0
-    } else if z.missing.is_empty() {
-        z.pv
-    } else {
-        f64::NAN
-    };
-    firegrade::grade(model, pv, Some(z.a))
+    firegrade::zone_grade(model, z).grade
 }
 
 /// Which storey row of table 5 a storey falls in.
