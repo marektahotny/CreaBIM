@@ -316,17 +316,14 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
         at(SOCKET_W / 2.0, h1),
         at(-SOCKET_W / 2.0, h1),
     ];
-    p.lines(
-        &[socket[0], socket[1], socket[2], socket[3], socket[0]],
-        CUT,
-    );
     let body = [
         at(-BODY_W / 2.0, 0.0),
         at(BODY_W / 2.0, 0.0),
         at(BODY_W / 2.0, h1 - SOCKET),
         at(-BODY_W / 2.0, h1 - SOCKET),
     ];
-    p.lines(&[body[0], body[1], body[2], body[3], body[0]], CUT);
+    // one moulding: its outline without the joint of socket and body
+    crate::cesspitdetail::merged_outline(&mut p, &[socket.to_vec(), body.to_vec()], CUT);
     // the seals of the riser in the socket
     for side in [-1.0, 1.0] {
         let c = at(side * (RISER_OUT / 2.0 + 0.004), h1 - SOCKET + 0.07);
