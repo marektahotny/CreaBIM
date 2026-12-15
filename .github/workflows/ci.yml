@@ -21,6 +21,11 @@ env:
   # builds of each platform.
   KEEP_EXE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe') }}
   KEEP_MAC: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'exe-mac') }}
+  # label `release` (beside `exe`): the build is published as a full release,
+  # marked latest, with the notes of packaging/release-notes/<version>.md; the
+  # cleanup keeps it (it prunes pre-releases only) and the in-app update finds
+  # it as any build (same tag form)
+  FULL_RELEASE: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release') }}
 
 jobs:
   test:
@@ -165,7 +170,7 @@ jobs:
         shell: bash
         # shown as George numbers it: 0.5.1 is 0.5-1, 0.6.0 is 0.6
         run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/; s/^([0-9]+\.[0-9]+)\.([1-9][0-9]*)$/\1-\2/')" >> "$GITHUB_ENV"
-      - name: Publish the app as a pre-release
+      - name: Publish the app (a pre-release, or with label release a full release)
         if: env.KEEP_EXE == 'true'
         shell: bash
         env:
@@ -185,10 +190,19 @@ jobs:
           # notes name the commit actually built.
           base=$(git rev-list --no-merges --max-count=100 "$SHA" | while read -r c; do
             git diff --quiet "$c^" "$c" -- .github/workflows && { echo "$c"; break; }; done)
+          built="Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Unzip and run creabim-app.exe."
+          if [ "$FULL_RELEASE" = true ]; then
+            notes="packaging/release-notes/$VERSION.md"
+            { [ -f "$notes" ] && cat "$notes" && echo; echo "---"; echo "$built"; } > release-notes.md
+            kind=(--latest)
+            title="CreaBIM $VERSION Windows"
+          else
+            echo "$built" > release-notes.md
+            kind=(--prerelease --latest=false)
+            title="CreaBIM $VERSION Windows ($(date -u +%Y-%m-%d))"
+          fi
           url=$(gh release create "$tag" "$name.zip" --repo "$GITHUB_REPOSITORY" \
-            --target "$base" --prerelease --latest=false \
-            --title "CreaBIM $VERSION Windows ($(date -u +%Y-%m-%d))" \
-            --notes "Build of $BRANCH ($SHA), CI run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Unzip and run creabim-app.exe.")
+            --target "$base" "${kind[@]}" --title "$title" --notes-file release-notes.md)
           echo "Download: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Apple Silicon (M1 and later) only, built for its own cores: drawing
