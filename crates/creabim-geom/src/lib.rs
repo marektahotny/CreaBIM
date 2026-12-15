@@ -33,6 +33,7 @@ pub mod etics;
 pub mod firechange;
 pub mod firecheck;
 pub mod firedistance;
+pub mod fireequip;
 pub mod fireescape;
 pub mod fireexposure;
 pub mod fireext;

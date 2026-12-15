@@ -15,6 +15,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 pub mod cesspit;
 mod entourage;
+pub mod fire;
 mod fixtures;
 pub mod heat;
 mod jika;
@@ -311,7 +312,7 @@ impl Build {
         let m = d.truncate();
         for s in &mut self.symbol {
             match s {
-                SymbolItem::Loop(p) | SymbolItem::Net { points: p, .. } => {
+                SymbolItem::Loop(p) | SymbolItem::Net { points: p, .. } | SymbolItem::Fill(p) => {
                     p.iter_mut().for_each(|q| *q += m)
                 }
                 SymbolItem::Line(a, b) => {
@@ -363,6 +364,7 @@ impl Build {
                 symbol: std::mem::take(&mut self.symbol),
                 catalogue: Some(key),
                 supply: None,
+                fire: None,
             },
             materials: std::mem::take(&mut self.materials),
         }
@@ -1692,6 +1694,7 @@ fn make_starters() -> Vec<CatalogueObject> {
     .chain(soakaway::starters())
     .chain(heat::starters())
     .chain(entourage::starters())
+    .chain(fire::starters())
     .collect()
 }
 

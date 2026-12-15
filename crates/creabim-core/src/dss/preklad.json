@@ -1,6 +1,6 @@
 {
  "popis": "CreaBIM: triedy DSS, ktoré program používa, a slovenský preklad názvov vlastností. Vlastnosti tried a povinné vlastnosti pre fázy berie program zo súboru dss.json (Datový standard staveb, dss.ardit.cz). Nový dss.json stačí nahrať do priečinka DSS pri programe; vlastnosť bez prekladu sa ukáže po česky.",
- "verzia": "2026-12-11",
+ "verzia": "2026-12-15",
  "skupiny": {
   "E": "dss_templates_construction_entity",
   "P": "dss_templates_space",
@@ -369,6 +369,11 @@
    "nazov": "výtoková armatúra"
   },
   {
+   "kod": "FMD002",
+   "skupina": "K",
+   "nazov": "prenosný hasiaci prístroj"
+  },
+  {
    "kod": "RNA006",
    "skupina": "K",
    "nazov": "hydrant – vnútorné odberné miesto"
@@ -625,6 +630,8 @@
   }
  ],
  "vlastnosti": {
+  "hasicí schopnost": "hasiaca schopnosť",
+  "výška rukojeti nad podlahou": "výška rukoväte nad podlahou",
   "DS standard": "DS štandard",
   "Reference materiálu": "referencia materiálu",
   "Reference výrobku": "referencia výrobku",

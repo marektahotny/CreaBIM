@@ -737,6 +737,7 @@ impl Trade {
         match self {
             Trade::Plumbing => {
                 (family.is_some() && !heat)
+                    || t.fire.as_ref().is_some_and(|f| f.is_hose())
                     || matches!(t.category, C::Plumbing | C::Toilet)
                     || matches!(class.as_str(), "ifcsanitaryterminal" | "ifcwasteterminal")
             }
@@ -755,6 +756,8 @@ impl Trade {
             Belongs::Trade(t) | Belongs::Device(t) => t == self,
             Belongs::Building | Belongs::Plant => true,
             Belongs::Architect => false,
+            // a hose system: its fire main is the plumber's
+            Belongs::Fire { hose } => hose && self == Trade::Plumbing,
         }
     }
 }
@@ -812,6 +815,23 @@ pub enum Belongs {
     /// "v ZTI nechcem vidieť prestup z VZT a ASR"). The architect's and
     /// the structural engineer's drawings and the coordination show it.
     Architect,
+    /// Fire equipment (an extinguisher, a hose reel, a wall hydrant): the
+    /// fire safety plans (PBS) and the coordination show it, a hose
+    /// system the plumber's drawings too (its fire main); no other
+    /// drawing (George 2026-12-15).
+    Fire { hose: bool },
+}
+
+impl Belongs {
+    /// Is it left out of an architect's or structural drawing that is no
+    /// fire safety plan: a trade's, or fire equipment.
+    pub fn off_building_drawing(self, fire_plan: bool) -> bool {
+        match self {
+            Belongs::Trade(_) => true,
+            Belongs::Fire { .. } => !fire_plan,
+            _ => false,
+        }
+    }
 }
 
 /// The name the heat recovery design gives the holes it makes for its
@@ -909,6 +929,9 @@ pub fn belongs(model: &crate::Model, e: &crate::Element) -> Belongs {
             let Some(t) = crate::objects::type_of(model, e) else {
                 return Belongs::Building;
             };
+            if let Some(f) = &t.fire {
+                return Belongs::Fire { hose: f.is_hose() };
+            }
             if is_room_hrv(t) {
                 return Belongs::Device(Trade::Ventilation);
             }

@@ -329,6 +329,7 @@ pub(super) fn from_selection(
             symbol: vec![],
             catalogue: Some(key.to_string()),
             supply: None,
+            fire: None,
         },
         materials,
     })

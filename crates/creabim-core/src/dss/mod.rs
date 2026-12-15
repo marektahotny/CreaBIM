@@ -905,6 +905,8 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         ("IfcSanitaryTerminal", "URINAL") => "XKC001",
         ("IfcSanitaryTerminal", _) => "XKA001",
         ("IfcWasteTerminal", _) => "XKE001",
+        ("IfcFireSuppressionTerminal", "HOSEREEL" | "FIREHYDRANT") => "RNA006",
+        ("IfcFireSuppressionTerminal", _) if key.contains("php") => "FMD002",
         ("IfcValve", "FAUCET") => "RNA003",
         // a medical gas zone valve box
         ("IfcValve", _) if key.contains("med-") => "RNB001",
@@ -1105,6 +1107,15 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             }) =>
         {
             Some("EMA004")
+        }
+        // fire equipment (George 2026-12-15): a portable extinguisher, an
+        // inner hydrant (a hose reel or a wall hydrant)
+        ElementKind::Object(_)
+            if crate::objects::type_of(model, e).is_some_and(|t| t.fire.is_some()) =>
+        {
+            crate::objects::type_of(model, e)
+                .and_then(|t| t.fire.as_ref())
+                .map(|f| if f.is_hose() { "RNA006" } else { "FMD002" })
         }
         ElementKind::Object(_) => crate::objects::type_of(model, e).and_then(|t| {
             object_class(
@@ -1535,6 +1546,41 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             }
             if let Some(t) = e.of_type.as_ref().and_then(|t| model.get(t.id)) {
                 put(&mut out, "typové označenie", Known::Text(t.name.clone()));
+            }
+            // fire equipment: its data sheet's figures
+            if let Some(f) = crate::objects::type_of(model, e).and_then(|t| t.fire.as_ref()) {
+                if f.is_hose() {
+                    if f.hose_m > 0.0 {
+                        put(&mut out, "dĺžka hadice [m]", Known::Len(f.hose_m));
+                    }
+                    if f.hose_mm > 0.0 {
+                        put(
+                            &mut out,
+                            "menovitý priemer hadice",
+                            Known::Len(f.hose_mm / 1000.0),
+                        );
+                    }
+                } else {
+                    use crate::objects::FireAgent as A;
+                    let agent = match f.agent {
+                        A::Powder => "prášok",
+                        A::Water => "voda",
+                        A::Co2 => "CO2",
+                        A::Foam => "pena",
+                    };
+                    put(&mut out, "druh hasiva", Known::Text(agent.into()));
+                    if !f.rating.is_empty() {
+                        put(&mut out, "hasiaca schopnosť", Known::Text(f.rating.clone()));
+                    }
+                    // its top, where its handle is, above its floor
+                    if let (ElementKind::Object(o), Some(t)) =
+                        (&e.kind, crate::objects::type_of(model, e))
+                    {
+                        let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+                        let top = crate::objects::base_z_of(model, o, t) - floor + t.bounds().1.z;
+                        put(&mut out, "výška rukoväte nad podlahou", Known::Len(top));
+                    }
+                }
             }
             // a KORADO radiator or towel radiator: its output at
             // 75/65/20 °C from KORADO's tables
@@ -2240,6 +2286,40 @@ mod tests {
             }
         }
         assert!(none.is_empty(), "no class: {none:#?}");
+    }
+
+    #[test]
+    fn fire_equipment_is_classified_with_its_data_sheet() {
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut ids = vec![];
+        for key in ["starter/po/php-p6-ce-2", "starter/po/navijak-d25-cervinka"] {
+            let c = crate::catalogue::starter(key).unwrap();
+            let (tx, t) = crate::objects::add_to_model(doc.model(), &c);
+            doc.commit(tx).unwrap();
+            let e = crate::objects::instance(t, "F", level, glam::DVec2::new(1.0, 1.0), 0.0);
+            ids.push(e.id);
+            doc.commit(crate::Transaction::new("f").insert(e)).unwrap();
+        }
+        let m = doc.model();
+        let cx = Ctx::new(m);
+        let (c, props) = filled(m, &cx, m.get(ids[0]).unwrap()).unwrap();
+        assert_eq!(c.code, "FMD002");
+        let text = |props: &[Filled], name: &str| {
+            props
+                .iter()
+                .find(|f| f.prop.name == name)
+                .and_then(|f| f.value.clone())
+                .map(|v| format!("{:?}", v.0))
+                .unwrap_or_default()
+        };
+        assert!(text(&props, "hasiaca schopnosť").contains("34A 183B C"));
+        assert!(text(&props, "druh hasiva").contains("prášok"));
+        assert!(text(&props, "výška rukoväte nad podlahou").contains("0.53"));
+        let (c, props) = filled(m, &cx, m.get(ids[1]).unwrap()).unwrap();
+        assert_eq!(c.code, "RNA006");
+        assert!(text(&props, "dĺžka hadice [m]").contains("30"));
+        assert!(text(&props, "menovitý priemer hadice").contains("25"));
     }
 
     #[test]

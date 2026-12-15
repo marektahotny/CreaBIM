@@ -324,6 +324,7 @@ fn whole_file(
         symbol: vec![],
         catalogue: Some(key.clone()),
         supply: None,
+        fire: None,
     };
     settle(&mut object);
     // one product: its own name; several: the file's

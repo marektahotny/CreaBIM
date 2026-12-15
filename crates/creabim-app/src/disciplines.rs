@@ -415,6 +415,7 @@ impl CreaBimApp {
                     "electrical" => Some(ObjectCategory::Electrical),
                     "lighting" => Some(ObjectCategory::Lighting),
                     "site" => Some(ObjectCategory::Site),
+                    "fire" => Some(ObjectCategory::Fire),
                     _ => None,
                 };
                 self.open_catalogue_at(c);

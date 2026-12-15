@@ -125,6 +125,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "fire-check",
                 "One list of what the model fails in fire safety, what data it lacks and which norm is missing: the fire equipment the decree asks of the kind of building (EPS, fixed extinguishing, voice alarm), fire zones, outer walls, doors and penetrations",
             ),
+            act(
+                "catalogue.cat:fire",
+                "Fire extinguishers and hose reels",
+                "fire-extinguisher",
+                "Portable fire extinguishers, hose reels and wall hydrants of real makers' data sheets, with their ratings and sizes and the plan symbols of fire protection; the fire safety check counts their fire units, how far the hoses reach and how high they hang",
+            ),
             Sep,
             T(Tool::Object),
             act(

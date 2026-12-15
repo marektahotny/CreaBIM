@@ -1093,6 +1093,7 @@ fn equipment(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
 /// zone needs on each storey, made with the designer's extinguisher.
 fn extinguishers(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     use crate::fireext::{level_label, Basis};
+    extinguisher_heights(model, out);
     if s.kind == Kind::Unset {
         return;
     }
@@ -1210,6 +1211,7 @@ fn extinguishers(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 .article(p.article),
         );
     }
+    extinguishers_placed(model, &plan, out);
     for (zone, room, article) in &plan.exempt {
         out.push(
             Finding::new(
@@ -1250,6 +1252,481 @@ fn extinguishers(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             )
             .need(tr(&n.text))
             .article(n.article),
+        );
+    }
+}
+
+/// The extinguishers drawn against what each fire zone needs on each
+/// storey (STN 92 0202:2026, 5.1.2, (1): ΣHJsk ≥ ΣHJ, at least one,
+/// 4.13; where the norm counts pieces of at least 21A, those).
+fn extinguishers_placed(model: &Model, plan: &crate::fireext::Plan, out: &mut Vec<Finding>) {
+    use crate::fireequip::{self, rating_number, units_a};
+    use crate::fireext::Basis;
+    if plan.places.is_empty() {
+        return;
+    }
+    let placed: Vec<fireequip::Placed> = fireequip::placed(model)
+        .into_iter()
+        .filter(|p| !p.fire.is_hose())
+        .collect();
+    if placed.is_empty() {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::NeedsInput,
+                tr("Portable fire extinguishers placed"),
+            )
+            .need(tr(
+                "place them in the fire safety plans from the catalogue (Fire protection)",
+            ))
+            .article("STN 92 0202, 5.1.2"),
+        );
+        return;
+    }
+    let table = crate::firerisk::table(model, fireequip::EXTINGUISHER_HJ).is_some();
+    let units_needed = plan
+        .places
+        .iter()
+        .any(|p| matches!(p.basis, Basis::Units { .. }));
+    if units_needed && !table {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::NeedsNorm,
+                tr("Portable fire extinguishers placed"),
+            )
+            .need(tr("the table extinguisher_hj (STN 92 0202, table 1: the fire units of a rating) in the designer's tables (pbs-tabulky 1.0-2 or newer)"))
+            .article("STN 92 0202, tab. 1"),
+        );
+    }
+    for p in &plan.places {
+        let here: Vec<&fireequip::Placed> = placed
+            .iter()
+            .filter(|x| {
+                x.level == p.level
+                    && if p.zone.is_empty() {
+                        x.room == Some(p.room)
+                    } else {
+                        x.zone == p.zone
+                    }
+            })
+            .collect();
+        let what = if p.zone.is_empty() {
+            tr("Portable fire extinguishers placed on the stairs")
+        } else {
+            format!(
+                "{} {}, {}",
+                tr("Portable fire extinguishers placed"),
+                p.zone,
+                level_name(model, p.level)
+            )
+        };
+        let list = |hj: &dyn Fn(&fireequip::Placed) -> String| -> String {
+            if here.is_empty() {
+                return tr("none");
+            }
+            here.iter()
+                .map(|x| {
+                    // the rating once: the catalogue's names carry it
+                    let mut parts = vec![];
+                    if !x.fire.rating.is_empty() && !x.name.contains(x.fire.rating.trim()) {
+                        parts.push(x.fire.rating.clone());
+                    }
+                    let units = hj(x);
+                    let units = units.trim_start_matches(", ");
+                    if !units.is_empty() {
+                        parts.push(units.to_string());
+                    }
+                    if parts.is_empty() {
+                        x.name.clone()
+                    } else {
+                        format!("{} ({})", x.name, parts.join(", "))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let row = match &p.basis {
+            Basis::Units { sum, .. } => {
+                if !table {
+                    continue;
+                }
+                let have: f64 = here.iter().filter_map(|x| units_a(model, &x.fire)).sum();
+                let ok = !here.is_empty() && have + 1e-9 >= *sum;
+                Finding::new(
+                    Step::Extinguishers,
+                    if ok {
+                        Verdict::Complies
+                    } else {
+                        Verdict::Fails
+                    },
+                    what,
+                )
+                .need(format!(
+                    "ΣHJsk ≥ ΣHJ = {} HJ, {}",
+                    num(*sum, 2),
+                    tr("at least one")
+                ))
+                .have(format!(
+                    "ΣHJsk = {} HJ: {}",
+                    num(have, 0),
+                    list(&|x| match units_a(model, &x.fire) {
+                        Some(h) => format!(", {} HJ", num(h, 0)),
+                        None => format!(", {}", tr("no class A units")),
+                    })
+                ))
+                .article("STN 92 0202, 5.1.2, (1), tab. 1")
+            }
+            _ => {
+                let good = here
+                    .iter()
+                    .filter(|x| {
+                        x.fire
+                            .class_rating('A')
+                            .and_then(|r| rating_number(&r))
+                            .is_some_and(|n| n >= 21.0)
+                    })
+                    .count() as u32;
+                Finding::new(
+                    Step::Extinguishers,
+                    if good >= p.count {
+                        Verdict::Complies
+                    } else {
+                        Verdict::Fails
+                    },
+                    what,
+                )
+                .need(format!("{} × {}", p.count, tr("at least 21A")))
+                .have(format!(
+                    "{} × {}: {}",
+                    good,
+                    tr("at least 21A"),
+                    list(&|_| String::new())
+                ))
+                .article(p.article)
+            }
+        };
+        out.push(row.at(p.room));
+    }
+    let lost: Vec<&fireequip::Placed> = placed.iter().filter(|x| x.room.is_none()).collect();
+    for x in lost {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::NeedsInput,
+                format!("{} {}", tr("Portable fire extinguisher"), x.name),
+            )
+            .at(x.id)
+            .need(tr("inside a room of a fire zone"))
+            .have(tr("outside every room: not counted")),
+        );
+    }
+}
+
+/// vyhl. 347/2022 § 6 ods. 9: an extinguisher's handle at most 1.5 m
+/// above the floor; its top is where its handle is.
+fn extinguisher_heights(model: &Model, out: &mut Vec<Finding>) {
+    use crate::fireequip::{self, HANDLE_MAX};
+    let placed: Vec<fireequip::Placed> = fireequip::placed(model)
+        .into_iter()
+        .filter(|p| !p.fire.is_hose())
+        .collect();
+    if placed.is_empty() {
+        return;
+    }
+    let need = format!(
+        "{} {} m {}",
+        tr("handle at most"),
+        num(HANDLE_MAX, 1),
+        tr("above the floor")
+    );
+    let mut highest = 0.0f64;
+    let mut bad = 0;
+    for x in &placed {
+        highest = highest.max(x.top);
+        if x.top > HANDLE_MAX + 1e-6 {
+            bad += 1;
+            out.push(
+                Finding::new(
+                    Step::Extinguishers,
+                    Verdict::Fails,
+                    format!("{} {}", tr("Height of the extinguisher"), x.name),
+                )
+                .at(x.id)
+                .need(need.clone())
+                .have(format!("{} {} m", tr("top with the handle"), num(x.top, 2)))
+                .article("vyhl. 347/2022 § 6 ods. 9"),
+            );
+        }
+    }
+    if bad == 0 {
+        out.push(
+            Finding::new(
+                Step::Extinguishers,
+                Verdict::Complies,
+                tr("Height of the extinguishers"),
+            )
+            .need(need)
+            .have(format!(
+                "{} {}, {} {} m",
+                placed.len(),
+                tr("placed"),
+                tr("highest top with the handle"),
+                num(highest, 2)
+            ))
+            .article("vyhl. 347/2022 § 6 ods. 9"),
+        );
+    }
+}
+
+/// The hose systems drawn (vyhl. 699/2004 § 12 ods. 3, 4, STN 92 0400,
+/// 5.3, 5.3.2, 5.5, 5.7): on every storey of each zone that needs them,
+/// every place of it within reach of one of the zone's along the hose's
+/// way, and of the kind the zone asks.
+fn hose_placement(
+    model: &Model,
+    wanted: &[&crate::firerisk::ZoneRisk],
+    required: Option<(Option<f64>, bool, &'static str)>,
+    out: &mut Vec<Finding>,
+) {
+    use crate::fireequip::{self, HYDRANT_REACH, REEL_REACH};
+    use creabim_core::objects::FireKind;
+    let devices: Vec<fireequip::Placed> = fireequip::placed(model)
+        .into_iter()
+        .filter(|p| p.fire.is_hose())
+        .collect();
+    if devices.is_empty() {
+        out.push(
+            Finding::new(Step::Water, Verdict::NeedsInput, tr("Hose devices placed"))
+                .need(tr("place hose reels or wall hydrants in the fire safety plans (catalogue Fire protection) or hydrants on the fire main"))
+                .article("vyhl. 699/2004 § 12 ods. 3, 4"),
+        );
+        return;
+    }
+    let need = format!(
+        "{} {} m {} {} m {}",
+        tr("the farthest place of the zone at most"),
+        num(REEL_REACH, 0),
+        tr("from a hose reel or"),
+        num(HYDRANT_REACH, 0),
+        tr("from a wall hydrant along the hose, through the doors (no farther than the hose is long)")
+    );
+    for z in wanted {
+        let mut levels: Vec<ElementId> = vec![];
+        for id in &z.rooms {
+            if let Some(ElementKind::Room(r)) = model.get(*id).map(|e| &e.kind) {
+                if !levels.contains(&r.level) {
+                    levels.push(r.level);
+                }
+            }
+        }
+        for level in levels {
+            let rooms: Vec<ElementId> = z
+                .rooms
+                .iter()
+                .copied()
+                .filter(|id| {
+                    // a balcony, loggia or terrace is the open air, in no
+                    // zone
+                    model.get(*id).is_some_and(|e| {
+                        matches!(&e.kind, ElementKind::Room(r) if r.level == level
+                            && !creabim_core::room::is_open_air(&e.name, r))
+                    })
+                })
+                .collect();
+            let own: Vec<&fireequip::Placed> = devices
+                .iter()
+                .filter(|d| d.level == level && d.zone == z.code)
+                .collect();
+            let sources: Vec<(glam::DVec2, f64)> = own.iter().map(|d| (d.at, d.reach())).collect();
+            let reach = crate::fireplan::hose_reach(model, level, &sources, &rooms);
+            let over = |r: &crate::fireplan::Reach| {
+                if r.distance.is_finite() {
+                    r.distance - r.limit
+                } else {
+                    f64::INFINITY
+                }
+            };
+            let worst = reach.iter().max_by(|a, b| over(a).total_cmp(&over(b)));
+            let what = format!(
+                "{} {}, {}",
+                tr("Reach of the hose devices"),
+                z.code,
+                level_name(model, level)
+            );
+            let Some(w) = worst else {
+                continue;
+            };
+            let ok = over(w) <= 1e-6;
+            let have = if own.is_empty() {
+                tr("no hose device of the zone on this storey")
+            } else if !w.distance.is_finite() {
+                format!(
+                    "{} {}",
+                    model
+                        .get(w.room)
+                        .map(|e| e.name.clone())
+                        .unwrap_or_default(),
+                    tr("cannot be reached through the doors")
+                )
+            } else {
+                format!(
+                    "{} {} m {} {} m ({}: {}; {}: {})",
+                    tr("farthest place"),
+                    num(w.distance, 1),
+                    tr("from the nearest, which reaches"),
+                    num(w.limit, 0),
+                    model
+                        .get(w.room)
+                        .map(|e| e.name.clone())
+                        .unwrap_or_default(),
+                    tr("worst served"),
+                    tr("hose devices of the zone on the storey"),
+                    own.len()
+                )
+            };
+            out.push(
+                Finding::new(
+                    Step::Water,
+                    if ok {
+                        Verdict::Complies
+                    } else {
+                        Verdict::Fails
+                    },
+                    what,
+                )
+                .at(w.room)
+                .need(need.clone())
+                .have(have)
+                .article("vyhl. 699/2004 § 12 ods. 4; STN 92 0400, 5.3.2, 5.7"),
+            );
+            // the kind the zone asks (5.5.1 to 5.5.3)
+            if let Some((reel, hydrant_ok, article)) = required {
+                for d in &own {
+                    let fits = match d.fire.kind {
+                        FireKind::WallHydrant => hydrant_ok,
+                        _ => reel.is_none_or(|mm| d.fire.hose_mm + 1e-9 >= mm),
+                    };
+                    if !fits {
+                        out.push(
+                            Finding::new(
+                                Step::Water,
+                                Verdict::Fails,
+                                format!("{} {}", tr("Kind of hose device"), d.name),
+                            )
+                            .at(d.id)
+                            .need(match reel {
+                                Some(mm) => format!(
+                                    "{} {} mm{}",
+                                    tr("hose reel with a hose of inner diameter"),
+                                    num(mm, 0),
+                                    if hydrant_ok {
+                                        format!(" {}", tr("or a wall hydrant"))
+                                    } else {
+                                        String::new()
+                                    }
+                                ),
+                                None => tr("hose reel"),
+                            })
+                            .have(if d.fire.kind == FireKind::WallHydrant {
+                                tr("wall hydrant")
+                            } else {
+                                format!("{} {} mm", tr("hose"), num(d.fire.hose_mm, 0))
+                            })
+                            .article(article),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// vyhl. 699/2004 § 12 ods. 6 (STN 92 0400, 5.3): a hose system's valve
+/// at most 1.3 m above the floor. A hydrant on the fire main: its valve's
+/// height; a cabinet of the catalogue: its valve is inside it, so a
+/// cabinet whose top is not higher meets it, one whose underside is
+/// higher does not, and in between the maker's drawing tells.
+fn hose_heights(model: &Model, out: &mut Vec<Finding>) {
+    use crate::fireequip::{self, VALVE_MAX};
+    let devices: Vec<fireequip::Placed> = fireequip::placed(model)
+        .into_iter()
+        .filter(|p| p.fire.is_hose())
+        .collect();
+    if devices.is_empty() {
+        return;
+    }
+    let need = format!(
+        "{} {} m {}",
+        tr("valve at most"),
+        num(VALVE_MAX, 1),
+        tr("above the floor")
+    );
+    let mut all_ok = true;
+    for d in &devices {
+        let (verdict, have) = if d.on_pipe {
+            (
+                if d.top <= VALVE_MAX + 1e-6 {
+                    Verdict::Complies
+                } else {
+                    Verdict::Fails
+                },
+                format!("{} {} m", tr("valve"), num(d.top, 2)),
+            )
+        } else if d.top <= VALVE_MAX + 1e-6 {
+            (
+                Verdict::Complies,
+                format!("{} {} m", tr("top of the cabinet"), num(d.top, 2)),
+            )
+        } else if d.bottom > VALVE_MAX + 1e-6 {
+            (
+                Verdict::Fails,
+                format!("{} {} m", tr("underside of the cabinet"), num(d.bottom, 2)),
+            )
+        } else {
+            (
+                Verdict::NeedsInput,
+                format!(
+                    "{} {}–{} m: {}",
+                    tr("cabinet"),
+                    num(d.bottom, 2),
+                    num(d.top, 2),
+                    tr("check the valve's height in the maker's drawing, or set the cabinet lower")
+                ),
+            )
+        };
+        if verdict != Verdict::Complies {
+            all_ok = false;
+            out.push(
+                Finding::new(
+                    Step::Water,
+                    verdict,
+                    format!("{} {}", tr("Height of the hose device"), d.name),
+                )
+                .at(d.id)
+                .need(need.clone())
+                .have(have)
+                .article("vyhl. 699/2004 § 12 ods. 6; STN 92 0400, 5.3"),
+            );
+        }
+    }
+    if all_ok {
+        let highest = devices.iter().map(|d| d.top).fold(0.0, f64::max);
+        out.push(
+            Finding::new(
+                Step::Water,
+                Verdict::Complies,
+                tr("Height of the hose devices"),
+            )
+            .need(need)
+            .have(format!(
+                "{} {}, {} {} m",
+                devices.len(),
+                tr("placed"),
+                tr("highest valve or cabinet top"),
+                num(highest, 2)
+            ))
+            .article("vyhl. 699/2004 § 12 ods. 6; STN 92 0400, 5.3"),
         );
     }
 }
@@ -2683,10 +3160,15 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             .iter()
             .map(|z| format!("{} p × S = {}", z.code, num(z.p * z.area, 0)))
             .collect();
+        // a hose device placed in the plans is a designed one too
+        let designed = s.hose_device
+            || crate::fireequip::placed(model)
+                .iter()
+                .any(|d| d.fire.is_hose());
         out.push(
             Finding::new(
                 Step::Water,
-                if s.hose_device {
+                if designed {
                     Verdict::Complies
                 } else {
                     Verdict::Fails
@@ -2698,13 +3180,10 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             } else {
                 format!("{} p × S > 10 000: {}", tr("needed where"), why.join(", "))
             })
-            .have(tr(if s.hose_device {
-                "designed"
-            } else {
-                "not designed"
-            }))
+            .have(tr(if designed { "designed" } else { "not designed" }))
             .article("vyhl. 699/2004 § 10 ods. 2 písm. c)"),
         );
+        let mut required: Option<(Option<f64>, bool, &'static str)> = None;
         if let Some(t) = crate::firerisk::table(model, "hose_device") {
             // STN 92 0400 (Z1) 5.5.1 to 5.5.3: the size by the zones'
             // coefficient a and load p, and by the kind of building
@@ -2747,6 +3226,11 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 c("reel_q"),
                 tr("at 0,2 MPa")
             );
+            required = Some((
+                fireparams::number(&c("reel_hose")),
+                fireparams::number(&c("hydrant_q")).is_some(),
+                article,
+            ));
             if fireparams::number(&c("hydrant_q")).is_some() {
                 text += &format!(
                     "; {} {} mm, Q = {} l/min",
@@ -2761,14 +3245,16 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                     .article(article),
             );
         }
-        if s.hose_device {
+        if designed {
             out.push(
                 Finding::new(Step::Water, Verdict::Info, tr("Hose devices"))
                     .need(tr("the farthest place of the zone at most 20 m from a wall hydrant or 30 m from a hose reel along the hose; valve at most 1,3 m above the floor; at least 0,2 MPa at the least favourable outlet; protected from frost"))
                     .article("vyhl. 699/2004 § 10 ods. 4, § 12 ods. 4, 6, 7"),
             );
         }
+        hose_placement(model, &wanted, required, out);
     }
+    hose_heights(model, out);
     // § 8 (9): the hydrants of the site plan
     let hydrants: Vec<(ElementId, glam::DVec2)> = model
         .iter()
@@ -3250,7 +3736,7 @@ mod escape_tests {
 
     /// Every room taken at one person a square metre (a test item of
     /// the occupancy table): a crowded building.
-    fn crowded(setup: FireSetup) -> Model {
+    pub(super) fn crowded(setup: FireSetup) -> Model {
         let mut m = house(setup);
         let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
         creabim_core::fireparams::merge(
@@ -3519,5 +4005,107 @@ mod escape_tests {
                 .any(|f| f.verdict == Verdict::NeedsNorm && f.need.contains("school")),
             "{found:#?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+
+    fn rows(m: &Model, step: Step) -> Vec<Finding> {
+        check(m).into_iter().filter(|f| f.step == step).collect()
+    }
+
+    /// The starter house as a dwelling house of group B with the catalogue
+    /// item `key` placed in a room of its ground floor, its underside at
+    /// `offset` above the floor.
+    fn with(key: &str, offset: f64) -> Model {
+        let mut m = super::escape_tests::crowded(FireSetup {
+            kind: Kind::HousingB,
+            hose_device: true,
+            ..Default::default()
+        });
+        // the largest room of the lowest storey with rooms
+        let rooms: Vec<(ElementId, f64, glam::DVec2)> = m
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Room(r) => {
+                    let s = creabim_core::room::shape(&m, e.id)?;
+                    Some((
+                        r.level,
+                        creabim_core::polygon::signed_area2(&s.outline).abs(),
+                        r.at,
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        let level = creabim_core::levels::sorted(&m)
+            .into_iter()
+            .map(|l| l.0)
+            .find(|l| rooms.iter().any(|r| r.0 == *l))
+            .unwrap();
+        let at = rooms
+            .iter()
+            .filter(|r| r.0 == level)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .2;
+        let c = creabim_core::catalogue::starter(key).unwrap();
+        let (tx, t) = creabim_core::objects::add_to_model(&m, &c);
+        tx.apply(&mut m).unwrap();
+        let mut e = creabim_core::objects::instance(t, &c.name, level, at, 0.0);
+        if let ElementKind::Object(o) = &mut e.kind {
+            o.offset = offset;
+        }
+        creabim_core::Transaction::new("p")
+            .insert(e)
+            .apply(&mut m)
+            .unwrap();
+        m
+    }
+
+    #[test]
+    fn an_extinguisher_hung_too_high_fails() {
+        let low = rows(&with("starter/po/php-p6-ce-2", 0.87), Step::Extinguishers);
+        assert!(
+            low.iter().any(|f| f.verdict == Verdict::Complies
+                && f.article == "vyhl. 347/2022 § 6 ods. 9"),
+            "{low:#?}"
+        );
+        let high = rows(&with("starter/po/php-p6-ce-2", 1.2), Step::Extinguishers);
+        assert!(high
+            .iter()
+            .any(|f| f.verdict == Verdict::Fails && f.article == "vyhl. 347/2022 § 6 ods. 9"));
+    }
+
+    #[test]
+    fn a_hose_reach_is_checked_on_every_storey_of_the_zone() {
+        let m = with("starter/po/navijak-d25-cervinka", 0.65);
+        let r = rows(&m, Step::Water);
+        let reach: Vec<&Finding> = r
+            .iter()
+            .filter(|f| f.what.starts_with(&tr("Reach of the hose devices")))
+            .collect();
+        // the ground floor within 30 m of the reel, the upper floor with
+        // none of its own
+        assert!(
+            reach.iter().any(|f| f.verdict == Verdict::Complies),
+            "{reach:#?}"
+        );
+        assert!(
+            reach.iter().any(|f| f.verdict == Verdict::Fails
+                && f.have == tr("no hose device of the zone on this storey")),
+            "{reach:#?}"
+        );
+        // its cabinet's top at 1,3 m: the valve inside is no higher
+        assert!(r
+            .iter()
+            .any(|f| f.what == tr("Height of the hose devices") && f.verdict == Verdict::Complies));
+        let m = with("starter/po/navijak-d25-cervinka", 1.0);
+        assert!(rows(&m, Step::Water)
+            .iter()
+            .any(|f| f.verdict == Verdict::NeedsInput
+                && f.article == "vyhl. 699/2004 § 12 ods. 6; STN 92 0400, 5.3"));
     }
 }
