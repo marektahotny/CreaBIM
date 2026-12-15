@@ -317,6 +317,59 @@ fn room_on(model: &Model, level: ElementId, at: DVec3) -> Option<(ElementId, Str
     })
 }
 
+/// A duct laid in the build-up of the top storey's ceiling, under the
+/// cold attic (on its vapour barrier, the ceiling's insulation over it):
+/// the temperature round its axis from the steady 1-D profile through the
+/// build-up, θ = θi − (θi − θe)·(Rsi + R under it)/RT (STN EN ISO 6946
+/// resistances, the build-up's own layers and λ), and the room under it.
+/// None where the point is in no such build-up, or a layer's λ is unknown.
+/// The attic's own resistance is left out (on the safe side).
+fn in_ceiling(model: &Model, at: DVec3, te: f64) -> Option<(String, f64)> {
+    let top = crate::recuperation::top_storey(model)?;
+    model.iter().find_map(|e| {
+        let ElementKind::Ceiling(c) = &e.kind else {
+            return None;
+        };
+        if c.level != top {
+            return None;
+        }
+        let asm = match model.get(c.assembly?).map(|x| &x.kind) {
+            Some(ElementKind::Assembly(a)) => a,
+            _ => return None,
+        };
+        let base = model.level(c.level)?.elevation + c.height;
+        let total: f64 = asm.layers.iter().map(|l| l.thickness).sum();
+        let depth = at.z - base;
+        if depth <= 0.0 || depth >= total {
+            return None;
+        }
+        if !creabim_core::polygon::contains(&c.outline(model)?, DVec2::new(at.x, at.y)) {
+            return None;
+        }
+        let th = creabim_core::thermal::of_assembly(model, asm, None);
+        th.u?;
+        // the room under it; over a wall between rooms, the one beside
+        let (_, label, ti) = [DVec3::ZERO, DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y]
+            .iter()
+            .find_map(|d| room_on(model, c.level, at + *d * 0.3))?;
+        // up from its underside (the layers are listed from the top)
+        let mut left = depth;
+        let mut r = th.rsi;
+        for l in th.layers.iter().rev() {
+            if left <= 0.0 {
+                break;
+            }
+            let d = left.min(l.thickness);
+            if !l.skipped {
+                r += d / l.lambda?;
+            }
+            left -= d;
+        }
+        let theta = ti - (ti - te) * r / th.r_total;
+        Some((format!("v strope nad {label}"), theta))
+    })
+}
+
 /// Check the ducts of the model: those of VZC and VZE through rooms for
 /// condensation, those of VZP and VZO outside the heated rooms for the heat
 /// they lose. `te` is the outdoor design temperature, `ti` the air the
@@ -348,12 +401,15 @@ pub fn check(model: &Model, psat: &Psat, te: f64, ti: f64, phi_i: f64, o: Opts) 
         };
         // along it every half metre: the rooms it passes
         let n = (length / 0.5).ceil().max(1.0) as usize;
-        let mut places: Vec<(Option<String>, f64)> = vec![];
+        let mut places: Vec<(Option<String>, f64, bool)> = vec![];
         for k in 0..=n {
             let at = a + (b - a) * (k as f64 / n as f64);
-            let place = match room_at(model, at) {
-                Some((_, label, t)) => (Some(label), t),
-                None => (None, te),
+            let place = match in_ceiling(model, at, te) {
+                Some((label, t)) => (Some(label), t, true),
+                None => match room_at(model, at) {
+                    Some((_, label, t)) => (Some(label), t, false),
+                    None => (None, te, false),
+                },
             };
             if !places.contains(&place) {
                 places.push(place);
@@ -366,7 +422,7 @@ pub fn check(model: &Model, psat: &Psat, te: f64, ti: f64, phi_i: f64, o: Opts) 
         };
         if cold {
             // the warmest room it passes: its dew point is the highest
-            let Some((room, t_around)) = places
+            let Some((room, t_around, _)) = places
                 .iter()
                 .filter(|p| p.0.is_some())
                 .max_by(|x, y| {
@@ -406,9 +462,9 @@ pub fn check(model: &Model, psat: &Psat, te: f64, ti: f64, phi_i: f64, o: Opts) 
             });
         } else {
             // outside the heated rooms: the coldest place it passes
-            let Some((room, t_around)) = places
+            let Some((room, t_around, _)) = places
                 .iter()
-                .filter(|p| p.1 < ti - 5.0)
+                .filter(|p| p.2 || p.1 < ti - 5.0)
                 .min_by(|x, y| x.1.total_cmp(&y.1))
                 .cloned()
             else {
@@ -531,10 +587,11 @@ pub fn cooling(
         .map(|(i, st)| {
             let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
             let mid = (st.a + st.b) / 2.0;
-            let around = match room_at(model, mid) {
-                Some((_, _, tr)) if tr >= ti - 5.0 => None,
-                Some((_, _, tr)) => Some(tr),
-                None => Some(te),
+            let around = match (in_ceiling(model, mid, te), room_at(model, mid)) {
+                (Some((_, t)), _) => Some(t),
+                (None, Some((_, _, tr))) if tr >= ti - 5.0 => None,
+                (None, Some((_, _, tr))) => Some(tr),
+                (None, None) => Some(te),
             };
             let p = &st.pipe;
             let section = match p.height_mm {

@@ -12332,5 +12332,9 @@
  "L unheated": "L nevykurované",
  "θ at the end": "θ na konci",
  "The air cools below its dew point: water condenses in the duct": "Vzduch sa ochladí pod svoj rosný bod: vo vzduchovode kondenzuje voda",
- "The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct.": "Odvádzaný vzduch odchádza z miestnosti pri jej θint a φi a ochladzuje sa na každom úseku mimo vykurovaných miestností (STN EN ISO 12241 kap. 5.2), každá trasa pri vlastnom prietoku bez primiešania teplejšieho vzduchu iných vetiev; podkrovie sa berie pri θe. Kde sa ochladí pod svoj rosný bod, vo vzduchovode kondenzuje voda."
+ "The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct.": "Odvádzaný vzduch odchádza z miestnosti pri jej θint a φi a ochladzuje sa na každom úseku mimo vykurovaných miestností (STN EN ISO 12241 kap. 5.2), každá trasa pri vlastnom prietoku bez primiešania teplejšieho vzduchu iných vetiev; podkrovie sa berie pri θe. Kde sa ochladí pod svoj rosný bod, vo vzduchovode kondenzuje voda.",
+ "Over the top storey's ceiling, under the cold attic": "Nad stropom najvyššieho podlažia (studené podkrovie)",
+ "in the ceiling's insulation, on its vapour barrier": "v izolácii stropu na parozábrane",
+ "The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them.": "Potrubie leží v teplej časti skladby stropu; Dimenzovanie potrubí VZT overí vzduch pri teplote, ktorú okolo neho dáva skladba stropu.",
+ "over the insulation, wrapped in the mat": "nad izoláciou, obalené rohožou"
 }

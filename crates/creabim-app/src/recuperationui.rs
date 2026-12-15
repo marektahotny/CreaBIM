@@ -67,6 +67,12 @@ impl CreaBimApp {
                     ui.selectable_value(&mut o.route, Route::Split, t("supply in the floor, extract above the ceiling"));
                     ui.selectable_value(&mut o.route, Route::Floor, t("in the floor"));
                     ui.selectable_value(&mut o.route, Route::Ceiling, t("above the ceiling"));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Over the top storey's ceiling, under the cold attic"));
+                    ui.selectable_value(&mut o.attic, rec::Attic::InCeiling, t("in the ceiling's insulation, on its vapour barrier"))
+                        .on_hover_text(t("The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them."));
+                    ui.selectable_value(&mut o.attic, rec::Attic::Wrapped, t("over the insulation, wrapped in the mat"));
                     ui.separator();
                     ui.label(t("Unit"));
                     ui.selectable_value(&mut o.series, "Pro-V".to_string(), t("at a wall (Pro-V)"));

@@ -495,9 +495,24 @@ pub enum Route {
     Split,
 }
 
+/// How ducts over the top storey's ceiling, under the cold attic, are
+/// laid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attic {
+    /// On the ceiling's vapour barrier, under its insulation: in the
+    /// warm part of the build-up (George 2026-12-15); the duct sizing
+    /// checks the air at the temperature the build-up gives round them.
+    InCeiling,
+    /// Over the ceiling's insulation, each wrapped in the mineral wool mat
+    /// with Al foil like the outdoor air ducts.
+    Wrapped,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opts {
     pub route: Route,
+    /// Ducts over the top storey's ceiling.
+    pub attic: Attic,
     /// The unit's series: "Pro-V" or "Slim" (at a wall), "Pro" or "Easy2" (under the ceiling).
     pub series: String,
     /// The most air one duct Ø75 carries, m³/h (GP: 15–50 recommended
@@ -562,6 +577,7 @@ impl Default for Opts {
     fn default() -> Self {
         Self {
             route: Route::Split,
+            attic: Attic::InCeiling,
             series: "Pro-V".into(),
             per_duct: 45.0,
             runs_per_valve: 1,
@@ -728,6 +744,9 @@ pub struct Design {
     pub z: f64,
     /// The height the extract side runs at, m (`z` unless split).
     pub z_extract: f64,
+    /// The ducts over the ceiling run in the cold attic wrapped in the mat
+    /// (none for those laid in the ceiling's insulation).
+    pub attic_wrap: bool,
 }
 
 struct RoomGeo {
@@ -1549,9 +1568,36 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     d.z_extract = if o.route == Route::Split { ceiling } else { z };
     // over the top storey's ceiling is the unheated attic
     if o.route != Route::Floor && central && d.level.is_some() && d.level == top_storey(model) {
-        d.warnings.push(
-            "Potrubie nad stropom najvyššieho podlažia vedie nevykurovaným podkrovím: hadice, rozdeľovač aj prípojka sú obalené rohožou z minerálnej vlny s Al fóliou hr. 30 mm ako potrubie vonkajšieho vzduchu; tepelnú stratu ukáže Dimenzovanie potrubí VZT › Izolácia potrubí a kondenzácia.".into(),
-        );
+        let laid_in = match (o.attic, d.level) {
+            (Attic::InCeiling, Some(level)) => {
+                ceiling_bed(model, level, unit_room.map(|i| geo[i].outline.clone()))
+            }
+            _ => None,
+        };
+        match laid_in {
+            Some(bed) => {
+                // on the vapour barrier, the GP hose's axis its radius over it
+                let axis = bed + GP_OUTER / 2.0;
+                if o.route == Route::Ceiling {
+                    d.z = axis;
+                }
+                d.z_extract = axis;
+                d.warnings.push(
+                    "Potrubie nad stropom najvyššieho podlažia leží na parozábrane stropu pod jeho tepelnou izoláciou: prestupy parozábranou utesniť; teplotu okolo potrubia zo skladby stropu a ochladenie vzduchu ukáže Dimenzovanie potrubí VZT › Izolácia potrubí a kondenzácia.".into(),
+                );
+            }
+            None => {
+                d.attic_wrap = true;
+                if o.attic == Attic::InCeiling {
+                    d.warnings.push(
+                        "Strop najvyššieho podlažia nemá skladbu s tepelnou izoláciou: potrubie nad ním nemožno uložiť do izolácie stropu, je obalené rohožou.".into(),
+                    );
+                }
+                d.warnings.push(
+                    "Potrubie nad stropom najvyššieho podlažia vedie nevykurovaným podkrovím: hadice, rozdeľovač aj prípojka sú obalené rohožou z minerálnej vlny s Al fóliou hr. 30 mm ako potrubie vonkajšieho vzduchu; tepelnú stratu a ochladenie vzduchu ukáže Dimenzovanie potrubí VZT › Izolácia potrubí a kondenzácia.".into(),
+                );
+            }
+        }
     }
     if central {
         match unit_room {
@@ -2398,6 +2444,49 @@ fn hole(model: &Model, wall: ElementId, p: DVec2, z: f64, size: f64) -> Option<E
     ))
 }
 
+/// The outer diameter of a GP hose, m (Ø90/75).
+const GP_OUTER: f64 = 0.09;
+
+/// Where a duct laid on the vapour barrier of the ceiling over storey
+/// `level` rests, m above the level: the ceiling's underside and its
+/// layers under the lowest insulation layer of its build-up. The ceiling
+/// over `over` (a room's outline) when it has one, else any of the
+/// storey's; None without a build-up with insulation.
+fn ceiling_bed(model: &Model, level: ElementId, over: Option<Vec<DVec2>>) -> Option<f64> {
+    use creabim_core::assembly::LayerFunction;
+    let beds: Vec<(f64, Option<Vec<DVec2>>)> = model
+        .iter()
+        .filter_map(|e| {
+            let ElementKind::Ceiling(c) = &e.kind else {
+                return None;
+            };
+            if c.level != level {
+                return None;
+            }
+            let ElementKind::Assembly(a) = &model.get(c.assembly?)?.kind else {
+                return None;
+            };
+            // layers from the top: the lowest insulation, and all under it
+            let k = a
+                .layers
+                .iter()
+                .rposition(|l| l.function == LayerFunction::Insulation)?;
+            let under: f64 = a.layers[k + 1..].iter().map(|l| l.thickness).sum();
+            Some((c.height + under, c.outline(model)))
+        })
+        .collect();
+    let centre = over
+        .as_ref()
+        .map(|o| o.iter().fold(DVec2::ZERO, |s, p| s + *p) / o.len().max(1) as f64);
+    beds.iter()
+        .find(|(_, o)| match (o, centre) {
+            (Some(o), Some(c)) => creabim_core::polygon::contains(o, c),
+            _ => false,
+        })
+        .or(beds.first())
+        .map(|b| b.0)
+}
+
 /// The insulation of the ducts over the ceiling under the cold attic,
 /// mm: the catalogue's mineral wool mat with aluminium foil, 30 mm
 /// (ATREA R336030, ISOVER ML 3, λD 0,044 W/(m·K) at 50 °C, technical
@@ -2517,7 +2606,7 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
     // over the top storey's ceiling is the unheated attic: the ducts laid
     // there are wrapped like the outdoor ones (George 2026-12-15: "tam
     // treba navrhnúť izolované hadice")
-    let attic = Some(level) == top_storey(model);
+    let attic = d.attic_wrap && Some(level) == top_storey(model);
     let attic_insulation = |z: f64| {
         if attic && z > 0.5 {
             ATTIC_INSULATION_MM
@@ -3715,6 +3804,118 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_extract_lies_in_the_ceiling_s_insulation_where_it_has_some() {
+        use creabim_core::{Assembly, AssemblyUse, Layer, LayerFunction, Material};
+        // the starter house without its first floor, its ground floor's
+        // ceilings a plasterboard, a foil and 370 mm of wool (as RD Baláž)
+        let model = creabim_core::starter::starter_house();
+        let first: Vec<ElementId> = model
+            .iter()
+            .filter(|e| match &e.kind {
+                ElementKind::Room(r) => model.level(r.level).is_some_and(|l| l.elevation > 1.0),
+                _ => false,
+            })
+            .map(|e| e.id)
+            .collect();
+        let mut doc = creabim_core::Document::from_model(model);
+        doc.commit(Transaction::new("no first floor").remove_all_cascade(doc.model(), &first))
+            .unwrap();
+        let mat = |name: &str, lambda: f64| {
+            Element::new(
+                name,
+                ElementKind::Material(Material {
+                    lambda: Some(lambda),
+                    ..Material::default()
+                }),
+            )
+        };
+        let (wool, foil, board) = (mat("vlna", 0.035), mat("PE", 0.35), mat("SDK", 0.25));
+        let asm = Element::new(
+            "Podhľad",
+            ElementKind::Assembly(Assembly {
+                usage: AssemblyUse::Ceiling,
+                layers: vec![
+                    Layer::new(LayerFunction::Insulation, Some(wool.id), 0.37),
+                    Layer::new(LayerFunction::Membrane, Some(foil.id), 0.001),
+                    Layer::new(LayerFunction::Finish, Some(board.id), 0.015),
+                ],
+                ..Assembly::default()
+            }),
+        );
+        let asm_id = asm.id;
+        let mut tx = Transaction::new("ceiling build-up")
+            .insert(wool)
+            .insert(foil)
+            .insert(board)
+            .insert(asm);
+        let top = top_storey(doc.model()).unwrap();
+        let mut height = None;
+        for e in doc.model().iter() {
+            if let ElementKind::Ceiling(c) = &e.kind {
+                if c.level == top {
+                    let mut e2 = e.clone();
+                    if let ElementKind::Ceiling(c2) = &mut e2.kind {
+                        c2.assembly = Some(asm_id);
+                        height = Some(c2.height);
+                    }
+                    tx = tx.replace(e.clone(), e2);
+                }
+            }
+        }
+        doc.commit(tx).unwrap();
+        let height = height.expect("a ceiling over the ground floor");
+        let ho = heatloss::Opts::default();
+        let d = design(doc.model(), &ho, &Opts::default());
+        assert!(!d.attic_wrap);
+        assert!(d.warnings.iter().any(|w| w.contains("leží na parozábrane")));
+        // on the foil: its underside, the board and the foil, the hose's radius
+        assert!(
+            (d.z_extract - (height + 0.016 + 0.045)).abs() < 1e-9,
+            "{}",
+            d.z_extract
+        );
+        for c in &objects(&d, &Opts::default()) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = apply(doc.model(), &d, &Opts::default());
+        doc.commit(tx).unwrap();
+        let over = over_ceiling(doc.model());
+        assert!(over.iter().any(|p| p.pipe_type == "GP"));
+        assert!(over.iter().all(|p| p.insulation_mm == 0.0));
+        // round them the build-up's warm part: the air stays over its dew point
+        let t = creabim_core::fireparams::parse(
+            "#table vzorce\n#columns key\tvzorec\n\
+             p_sat_plus\t610,5·exp(17,269·θ/(237,3+θ))\n\
+             p_sat_minus\t610,5·exp(21,875·θ/(265,5+θ))\n",
+        );
+        let psat = crate::thermcheck::Psat::of(&t).unwrap();
+        // (the starter house has the build-up only over three small rooms:
+        // the hoses past them are taken as in the open attic)
+        let rows =
+            crate::ductinsul::check(doc.model(), &psat, -11.0, 20.0, 50.0, Default::default());
+        let r = rows
+            .iter()
+            .find(|r| {
+                r.system == "VZO"
+                    && r.room
+                        .as_deref()
+                        .is_some_and(|x| x.starts_with("v strope nad"))
+            })
+            .expect("a hose in the ceiling's build-up");
+        // θ = θi − (θi − θe)·(Rsi + R under the axis)/RT
+        let rb = 0.10 + 0.015 / 0.25 + 0.001 / 0.35 + 0.045 / 0.035;
+        let rt = 0.10 + 0.015 / 0.25 + 0.001 / 0.35 + 0.37 / 0.035 + 0.04;
+        let ti = (r.t_around * rt + 11.0 * rb) / (rt - rb);
+        assert!(
+            [15.0, 20.0, 24.0].iter().any(|x| (ti - x).abs() < 1e-6),
+            "{} → θi {ti}",
+            r.t_around
+        );
+        assert!(r.t_around > psat.dew_point(20.0, 50.0), "{}", r.t_around);
     }
 
     #[test]

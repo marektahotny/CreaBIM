@@ -12332,5 +12332,9 @@
  "L unheated": "L nevytápěné",
  "θ at the end": "θ na konci",
  "The air cools below its dew point: water condenses in the duct": "Vzduch se ochladí pod svůj rosný bod: ve vzduchovodu kondenzuje voda",
- "The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct.": "Odváděný vzduch odchází z místnosti při její θint a φi a ochlazuje se na každém úseku mimo vytápěné místnosti (STN EN ISO 12241 kap. 5.2), každá trasa při vlastním průtoku bez přimíchání teplejšího vzduchu jiných větví; podkroví se bere při θe. Kde se ochladí pod svůj rosný bod, ve vzduchovodu kondenzuje voda."
+ "The extract air leaves the room at its θint and φi and cools on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2), each way at its own flow without the warmer air of other branches mixed in; the attic is taken at θe. Where it cools below its dew point, water condenses inside the duct.": "Odváděný vzduch odchází z místnosti při její θint a φi a ochlazuje se na každém úseku mimo vytápěné místnosti (STN EN ISO 12241 kap. 5.2), každá trasa při vlastním průtoku bez přimíchání teplejšího vzduchu jiných větví; podkroví se bere při θe. Kde se ochladí pod svůj rosný bod, ve vzduchovodu kondenzuje voda.",
+ "Over the top storey's ceiling, under the cold attic": "Nad stropem nejvyššího podlaží (studené podkroví)",
+ "in the ceiling's insulation, on its vapour barrier": "v izolaci stropu na parozábraně",
+ "The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them.": "Potrubí leží v teplé části skladby stropu; Dimenzování potrubí VZT ověří vzduch při teplotě, kterou kolem něj dává skladba stropu.",
+ "over the insulation, wrapped in the mat": "nad izolací, obalené rohoží"
 }
