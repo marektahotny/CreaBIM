@@ -212,7 +212,7 @@ impl CreaBimApp {
                                 ui.add_space(6.0);
                                 return;
                             };
-                            creabim_services::calcresults::ducts(&mut found, code, &rows);
+                            creabim_services::calcresults::ducts(&mut found, code, rows);
                             let change: Vec<(ElementId, f64)> = rows
                                 .iter()
                                 .filter_map(|r| {
