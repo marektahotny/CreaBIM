@@ -160,9 +160,13 @@ pub fn beside(model: &Model, view: ElementId) -> Vec<&creabim_core::View> {
     out
 }
 
-/// The makers of the system lintels (PORFIX, Wienerberger…) a cut
-/// section on the legend's sheets shows, when the model has any.
-fn system_makers_cut(model: &Model, view: ElementId) -> Vec<&'static str> {
+/// The system lintels a cut section on the legend's sheets shows, when
+/// the model has any: one row each kind, its pieces by the maker's names,
+/// `Nosný pórobetónový preklad PORFIX NP 1200/125, NP 1500/250` (George
+/// 2026-12-15: say which lintel it is). Only the pieces the sections cut,
+/// when they are known; every piece of the model else.
+fn system_lintels_cut(model: &Model, view: ElementId) -> Vec<String> {
+    use creabim_core::masonry::{products, Family};
     let sheets: Vec<ElementId> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -180,22 +184,52 @@ fn system_makers_cut(model: &Model, view: ElementId) -> Vec<&'static str> {
     if !cut_section {
         return vec![];
     }
-    let mut out = vec![];
+    // the pieces the sections beside the legend cut
+    let mut cut: Vec<ElementId> = vec![];
+    for s in sections_of(model, view) {
+        for (id, _) in crate::section::cut_fills(model, s).iter() {
+            if !cut.contains(id) {
+                cut.push(*id);
+            }
+        }
+    }
+    let mut pieces: Vec<(Family, usize)> = vec![];
+    let mut all: Vec<(Family, usize)> = vec![];
     for e in model.iter() {
         let ElementKind::Beam(b) = &e.kind else {
             continue;
         };
-        let Some(p) = b
+        let Some(i) = b
             .lintel
             .as_ref()
             .filter(|l| l.cast.is_none())
-            .and_then(|l| creabim_core::masonry::product(&l.product))
+            .and_then(|l| products().iter().position(|p| p.id == l.product))
         else {
             continue;
         };
-        let m = p.family.maker();
-        if !out.contains(&m) {
-            out.push(m);
+        let piece = (products()[i].family, i);
+        if !all.contains(&piece) {
+            all.push(piece);
+        }
+        if cut.contains(&e.id) && !pieces.contains(&piece) {
+            pieces.push(piece);
+        }
+    }
+    if pieces.is_empty() {
+        pieces = all;
+    }
+    // by kind in the tool's order, each kind's pieces as the maker lists
+    // them
+    pieces.sort_by_key(|(f, i)| (Family::ALL.iter().position(|x| x == f), *i));
+    let mut out = vec![];
+    for f in Family::ALL {
+        let names: Vec<&str> = pieces
+            .iter()
+            .filter(|(pf, _)| *pf == f)
+            .map(|(_, i)| products()[*i].name)
+            .collect();
+        if !names.is_empty() {
+            out.push(format!("{} {}", tr(f.legend()), names.join(", ")));
         }
     }
     out
@@ -261,6 +295,10 @@ pub fn rows_cut_by(model: &Model, sections: &[ElementId]) -> Vec<Row> {
     let mut shown: std::collections::HashMap<ElementId, Vec<Hatch>> = Default::default();
     for s in sections {
         for (id, h) in crate::section::cut_fills(model, *s).iter() {
+            // (a crossed system lintel: its own row, not a hatch's)
+            if *h == Hatch::Empty {
+                continue;
+            }
             let hs = shown.entry(*id).or_default();
             if !hs.contains(h) {
                 hs.push(*h);
@@ -783,10 +821,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     } else {
         rows_of_view(model, view)
     };
-    let makers = if foundations {
+    let lintels = if foundations {
         vec![]
     } else {
-        system_makers_cut(model, view)
+        system_lintels_cut(model, view)
     };
     if foundations {
         let (footings, outlines) = foundation_rows(model, view);
@@ -832,7 +870,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     }
     // beside sections only, the system lintels show crossed, not hatched:
     // their material row gives way to the crossed mark's
-    if !makers.is_empty() && beside(model, view).is_empty() {
+    if !lintels.is_empty() && beside(model, view).is_empty() {
         let lintel_materials: Vec<ElementId> = model
             .iter()
             .filter_map(|e| match &e.kind {
@@ -878,10 +916,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     }
     // beside sections that cut system lintels: their mark, a thin outline
     // crossed corner to corner (George 2026-11-25)
-    if !makers.is_empty() {
-        let line =
-            tr("System element (lintel), each piece crossed: {}").replace("{}", &makers.join(", "));
-        let lines = wrap(&line, tw, TEXT);
+    for line in &lintels {
+        let lines = wrap(line, tw, TEXT);
         let h = PATCH.y.max(lines.len() as f64 * LINE);
         let top = y - (h - PATCH.y) / 2.0;
         let patch = [

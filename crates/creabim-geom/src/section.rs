@@ -1341,6 +1341,20 @@ fn note_cut_fills(model: &Model, view: ElementId, d: &Drawing) -> CutFills {
                 out.push((*id, *hatch));
             }
         }
+        // a system lintel cut is crossed, not filled: noted without a
+        // hatch, for the legend to name the pieces (George 2026-12-15)
+        if let PlanItem::Polygon {
+            id,
+            pen: Pen::Symbol,
+            ..
+        } = it
+        {
+            let system = matches!(model.get(*id).map(|e| &e.kind),
+                Some(ElementKind::Beam(b)) if b.lintel.as_ref().is_some_and(|l| l.cast.is_none()));
+            if system && !out.contains(&(*id, Hatch::Empty)) {
+                out.push((*id, Hatch::Empty));
+            }
+        }
     }
     let fills = std::sync::Arc::new(out);
     let rev = model.drawing_revision();

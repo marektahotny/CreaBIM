@@ -104,8 +104,9 @@ fn cut_beside(model: &Model, view: ElementId) -> Option<Vec<ElementId>> {
     }
     let mut out: Vec<ElementId> = vec![];
     for s in &sections {
-        for (id, _) in crate::section::cut_fills(model, *s).iter() {
-            if !out.contains(id) {
+        for (id, h) in crate::section::cut_fills(model, *s).iter() {
+            // (a crossed system lintel has no build-up)
+            if *h != creabim_core::Hatch::Empty && !out.contains(id) {
                 out.push(*id);
             }
         }

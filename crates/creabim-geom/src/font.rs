@@ -108,14 +108,50 @@ impl DrawingFont {
         })
     }
 
+    /// Does the face draw `c`?
+    pub fn has(&self, c: char) -> bool {
+        self.glyphs.contains_key(&c)
+    }
+
+    /// Is `c` set in the [`fallback`] face, this one not having it (λ in
+    /// a face of Latin letters only, George 2026-12-15)?
+    pub fn falls_back(&self, c: char) -> bool {
+        !self.has(c)
+            && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2009}')
+            && fallback().is_some_and(|f| !std::ptr::eq(f.as_ref(), self) && f.has(c))
+    }
+
+    /// How far `c` advances, font units: in the fallback face's measure
+    /// when it is set there.
+    fn advance(&self, c: char) -> f64 {
+        match fallback() {
+            Some(f) if self.falls_back(c) => f64::from(f.glyph(c).1) / f.units * self.units,
+            _ => f64::from(self.glyph(c).1),
+        }
+    }
+
+    /// The face without `c`: as one of Latin letters only lacks λ.
+    #[cfg(test)]
+    pub(crate) fn without(mut self, c: char) -> Self {
+        self.glyphs.remove(&c);
+        self
+    }
+
     /// Width of `text` set `size` high (its em), unstretched.
     pub fn width(&self, text: &str, size: f64) -> f64 {
-        text.chars()
-            .map(|c| f64::from(self.glyph(c).1))
-            .sum::<f64>()
-            / self.units
-            * size
+        text.chars().map(|c| self.advance(c)).sum::<f64>() / self.units * size
     }
+}
+
+/// The face for the letters the drawings' face has not (Greek λ, …) and
+/// for those the standard PDF faces can't set: Ubuntu, the screen's own,
+/// which falls back to it the same way.
+pub fn fallback() -> Option<&'static Arc<DrawingFont>> {
+    static FACE: std::sync::OnceLock<Option<Arc<DrawingFont>>> = std::sync::OnceLock::new();
+    FACE.get_or_init(|| {
+        DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec()).map(Arc::new)
+    })
+    .as_ref()
 }
 
 /// How the drawings' text is set: the face in place of Sans, and the

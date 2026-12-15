@@ -667,6 +667,22 @@ mod tests {
         }
     }
 
+    /// The legend of the sections names each lintel kind in words
+    /// (George 2026-12-15): every kind's are translated.
+    #[test]
+    fn lintel_kinds_in_the_legend_are_translated() {
+        let sk = parse(Lang::Sk.source()).unwrap();
+        let cs = parse(Lang::Cs.source()).unwrap();
+        for f in creabim_core::masonry::Family::ALL {
+            assert!(
+                sk.contains_key(f.legend()),
+                "no Slovak for {:?}",
+                f.legend()
+            );
+            assert!(cs.contains_key(f.legend()), "no Czech for {:?}", f.legend());
+        }
+    }
+
     #[test]
     fn slovak_and_czech_cover_the_same_text() {
         // a text translated in one and not the other is easy to miss
