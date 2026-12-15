@@ -83,7 +83,9 @@ impl CreaBimApp {
                 if found.is_empty() {
                     ui.weak(t("Nothing found on the routes drawn."));
                 }
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| {
                     for c in found.iter() {
                         ui.horizontal_wrapped(|ui| {
                             let what = match &c.problem {

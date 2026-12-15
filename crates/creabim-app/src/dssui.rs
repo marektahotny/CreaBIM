@@ -493,7 +493,9 @@ impl CreaBimApp {
                         recheck = true;
                     }
                 });
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| {
                     // the building
                     egui::CollapsingHeader::new("Budova").default_open(false).show(ui, |ui| {
                         let mut d = data.clone();

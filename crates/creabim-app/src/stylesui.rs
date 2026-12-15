@@ -1000,7 +1000,9 @@ impl CreaBimApp {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::both().max_height(420.0).show(ui, |ui| match self.gstyles.page {
+                // all of it in sight: the window scrolls, no short box of its
+                // own inside it (George 2026-12-15)
+                ui.scope(|ui| match self.gstyles.page {
                     Page::Objects => {
                         if objects_page(ui, &mut pack) {
                             label = "Object style";
