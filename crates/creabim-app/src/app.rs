@@ -10700,6 +10700,8 @@ crate::props::row(ui, "File names", |ui| {
         let show_visibility = matches!(e.kind, ElementKind::View(_));
         let mut object_type = false;
         let mut cesspit_ask: Option<cesspitui::CesspitAsk> = None;
+        let mut shaft_drawing = false;
+        let mut chamber_drawing = false;
         let mut manhole_cut = false;
         // a placed view's new scale: (its view, the scale)
         let mut rescale: Option<(ElementId, f64)> = None;
@@ -13357,6 +13359,14 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(c) = cesspitui::cesspit_fields(ui, self.doc.model(), &e) {
                         cesspit_ask = Some(c);
                     }
+                    // a water meter shaft: its drawing for the ZTI
+                    // (George 2026-12-14)
+                    if cesspitui::chamber_drawing_button(ui, self.doc.model(), &e) {
+                        chamber_drawing = true;
+                    }
+                    if cesspitui::shaft_drawing_button(ui, self.doc.model(), &e) {
+                        shaft_drawing = true;
+                    }
                     // a sewer manhole: the drain drawn across it cut by its
                     // two connections (George 2026-12-12)
                     if crate::trimtool::manhole_ends(self.doc.model(), &e).is_some()
@@ -13708,6 +13718,12 @@ crate::props::row(ui, "File names", |ui| {
             }
             Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
             None => {}
+        }
+        if chamber_drawing {
+            self.chamber_drawing(id);
+        }
+        if shaft_drawing {
+            self.shaft_drawing(id);
         }
         if manhole_cut {
             let model = self.doc.model();

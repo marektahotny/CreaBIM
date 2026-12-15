@@ -2112,6 +2112,7 @@ mod tests {
                 kind,
                 state,
                 note: String::new(),
+                depth: None,
             });
             tx = tx.insert(Element::new("n", ElementKind::Sketch(sk)));
         }

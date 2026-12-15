@@ -385,6 +385,7 @@ pub fn ground_net(model: &Model, id: ElementId) -> Option<UtilityLine> {
             Some(short) => format!("{short} {size}"),
             None => size,
         },
+        depth: None,
     })
 }
 
@@ -471,6 +472,7 @@ mod tests {
             kind,
             state,
             note: "DN 150".into(),
+            depth: None,
         });
         let e = Element::new("K", ElementKind::Sketch(sk));
         let id = e.id;

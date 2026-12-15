@@ -1014,6 +1014,10 @@ spec_enum! {
         RebarDetail = "rebar_detail",
         RebarList = "rebar_list",
         CesspitDetail = "cesspit_detail",
+        ShaftDetail = "shaft_detail",
+        PipeBedding = "pipe_bedding",
+        ConnectionProfile = "connection_profile",
+        ChamberDetail = "chamber_detail",
     }
 }
 

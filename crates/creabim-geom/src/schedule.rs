@@ -420,6 +420,18 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::CesspitDetail {
         return crate::cesspitdetail::schedule(model);
     }
+    if category == ScheduleCategory::ShaftDetail {
+        return crate::shaftdetail::schedule(model);
+    }
+    if category == ScheduleCategory::ChamberDetail {
+        return crate::tegradetail::schedule(model);
+    }
+    if category == ScheduleCategory::ConnectionProfile {
+        return crate::profiledetail::schedule(model);
+    }
+    if category == ScheduleCategory::PipeBedding {
+        return crate::beddingdetail::schedule(model);
+    }
     // the drawn lists' tables are the door and window schedules
     let category = match category {
         ScheduleCategory::WindowList => ScheduleCategory::Windows,
@@ -851,6 +863,10 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::RebarDetail
         | ScheduleCategory::RebarList
         | ScheduleCategory::CesspitDetail
+        | ScheduleCategory::ShaftDetail
+        | ScheduleCategory::PipeBedding
+        | ScheduleCategory::ConnectionProfile
+        | ScheduleCategory::ChamberDetail
         | ScheduleCategory::BuildUpLegend
         | ScheduleCategory::GasList => {
             unreachable!("the take-offs and the list of documentation are built on their own")

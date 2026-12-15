@@ -41,7 +41,7 @@ fn elev(model: &Model, level: creabim_core::ElementId) -> f64 {
 
 /// The ground's height at `p`, absolute: the highest drawn terrain over
 /// it; none where no terrain is drawn.
-fn ground(model: &Model, p: DVec2) -> Option<f64> {
+pub fn ground(model: &Model, p: DVec2) -> Option<f64> {
     model
         .iter()
         .filter_map(|e| match &e.kind {

@@ -904,6 +904,10 @@ What a schedule lists.
 - `"rebar_detail"`
 - `"rebar_list"`
 - `"cesspit_detail"`
+- `"shaft_detail"`
+- `"pipe_bedding"`
+- `"connection_profile"`
+- `"chamber_detail"`
 
 ### Callout
 
