@@ -574,6 +574,21 @@ pub fn spaces(model: &Model, level: Option<ElementId>, only: Option<ElementId>) 
     out
 }
 
+/// The farthest fire-dangerous space in front of each side of the
+/// building, north first and on clockwise (the project information's
+/// eight sides), over every fire zone and storey: none where no space
+/// faces the side (no fire-open area, no fire risk, no tables).
+pub fn sides(model: &Model) -> [Option<Pnp>; 8] {
+    let mut out: [Option<Pnp>; 8] = Default::default();
+    for p in spaces(model, None, None) {
+        let side = crate::firezones::facing_of(model, p.outward);
+        if out[side].as_ref().is_none_or(|q| p.d > q.d + 1e-9) {
+            out[side] = Some(p);
+        }
+    }
+    out
+}
+
 /// One fire-open area of a reference plane: an opening or a roof's
 /// share of it, as a rectangle in the plane (along, from..to,
 /// bottom..top) and how open it is.
@@ -826,7 +841,7 @@ impl Ctx<'_> {
         let pv = pv.map(|v| v + reader.pv_add(model));
         let storeys = storeys_of(model, &p0.zone);
         let table = reader.table_of(model, &p0.zone);
-        let given = crate::firezones::distance_of(model, p0.facing);
+        let given = crate::firezones::given_of(model, p0.facing);
         // table 6 and 7 read d by the length of the fire zone (their
         // heads) and the share of its face that is fire-open (5.6.1,
         // 5.6.2): the zone's stretches in this plane end to end, as high
@@ -1468,7 +1483,7 @@ pub fn falling_0802(model: &Model) -> Option<(f64, f64)> {
 
 /// The table number [`Reader`] gives a change by STN 73 0802: annex E by
 /// the zone's whole wall.
-const TABLE_0802: u32 = 802;
+pub const TABLE_0802: u32 = 802;
 
 /// Where `x` falls among the sorted `keys`: the two around it and the
 /// share of the way from one to the other, held at the ends.
@@ -1785,6 +1800,40 @@ mod tests {
 
     /// One space for each plane of the face, running on over all its
     /// openings, those of the storey over it shared.
+    /// The project information's sides take the farthest space the
+    /// calculation finds in front of each, until the designer types
+    /// them; the plan's strips are drawn only for typed ones (George
+    /// 2026-12-15).
+    #[test]
+    fn the_sides_take_the_calculated_distances_until_typed() {
+        let mut m = creabim_core::starter::starter_house();
+        with_tables(&mut m, TABLES);
+        let all = spaces(&m, None, None);
+        let sides = crate::firezones::side_distances(&m);
+        assert!(sides.iter().any(Option::is_some));
+        for (i, d) in sides.iter().enumerate() {
+            let most = all
+                .iter()
+                .filter(|p| crate::firezones::facing_of(&m, p.outward) == i)
+                .map(|p| p.d)
+                .fold(None, |a: Option<f64>, d| Some(a.map_or(d, |a| a.max(d))));
+            assert_eq!(*d, most, "side {i}");
+        }
+        assert!(crate::firezones::distance_items(&m, 0.05).is_empty());
+        // typed: those, for the spaces too
+        given(&mut m, 7.0);
+        assert_eq!(crate::firezones::side_distances(&m), [Some(7.0); 8]);
+        assert!(!crate::firezones::distance_items(&m, 0.05).is_empty());
+        assert!(spaces(&m, None, None).iter().all(|p| p.d == 7.0));
+        // back to the calculation, the typed ones kept for later
+        let mut info = m.project_info().map(|p| p.1.clone()).unwrap();
+        info.fire_distances_auto = Some(true);
+        let tx = creabim_core::set_project(&m, info);
+        tx.apply(&mut m).unwrap();
+        assert_eq!(crate::firezones::side_distances(&m), sides);
+        assert!(crate::firezones::distance_items(&m, 0.05).is_empty());
+    }
+
     #[test]
     fn a_plane_of_the_face_gets_one_space_over_all_its_openings() {
         let mut m = creabim_core::starter::starter_house();

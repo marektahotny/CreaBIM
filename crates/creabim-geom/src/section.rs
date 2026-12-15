@@ -2677,8 +2677,21 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // a plan that shows the fire zones shows the fire-dangerous space
     // about the building too
     if v.fire_zones && matches!(kind, creabim_core::ViewKind::Plan { .. }) {
-        d.items
-            .extend(crate::firezones::distance_items(model, v.scale / 1000.0));
+        // the sides' typed distances as strips; worked out by the fire
+        // safety calculation, its spaces as the norm draws them (George
+        // 2026-12-15), unless the view draws them anyway
+        if crate::firezones::distances_by_hand(model) {
+            d.items
+                .extend(crate::firezones::distance_items(model, v.scale / 1000.0));
+        } else if let (false, creabim_core::ViewKind::Plan { level, .. }) = (v.fire_distances, kind)
+        {
+            d.items.extend(crate::firedistance::items(
+                model,
+                *level,
+                None,
+                v.scale / 1000.0,
+            ));
+        }
         // and the pipes through its fire walls and ceilings, with the
         // fire resistance their seals need (decree 94/2004 § 40)
         if let creabim_core::ViewKind::Plan { level, .. } = kind {

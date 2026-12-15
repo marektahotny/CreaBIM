@@ -674,11 +674,7 @@ pub fn outer_walls(model: &Model) -> Vec<OuterWall<'_>> {
             continue;
         }
         let outward = if left { -n } else { n };
-        // clockwise from true north, which is `true_north` anticlockwise
-        // from the drawings' up
-        let up = DVec2::from_angle(north).rotate(DVec2::Y);
-        let angle = up.angle_to(outward);
-        let facing = ((-angle.to_degrees()).rem_euclid(360.0) / 45.0).round() as usize % 8;
+        let facing = facing_way(north, outward);
         out.push(OuterWall {
             id: e.id,
             wall: w,
@@ -689,12 +685,59 @@ pub fn outer_walls(model: &Model) -> Vec<OuterWall<'_>> {
     out
 }
 
-/// The separation distance given for the side facing `facing`, m.
-pub fn distance_of(model: &Model, facing: usize) -> Option<f64> {
+/// Where the way `outward` faces, 0 north, on clockwise to 7, with the
+/// north `north` radians anticlockwise from the drawings' up.
+fn facing_way(north: f64, outward: DVec2) -> usize {
+    // clockwise from true north, which is `true_north` anticlockwise
+    // from the drawings' up
+    let up = DVec2::from_angle(north).rotate(DVec2::Y);
+    let angle = up.angle_to(outward);
+    ((-angle.to_degrees()).rem_euclid(360.0) / 45.0).round() as usize % 8
+}
+
+/// Where the way `outward` of the model's drawings faces, 0 north, on
+/// clockwise to 7.
+pub fn facing_of(model: &Model, outward: DVec2) -> usize {
+    let north = model
+        .project_info()
+        .map_or(0.0, |p| p.1.true_north)
+        .to_radians();
+    facing_way(north, outward)
+}
+
+/// Whether the sides' separation distances are typed by hand in the
+/// project information rather than worked out by the fire safety
+/// calculation.
+pub fn distances_by_hand(model: &Model) -> bool {
     model
         .project_info()
+        .is_some_and(|p| p.1.fire_distances_by_hand())
+}
+
+/// The separation distance typed by hand for the side facing `facing`,
+/// m: none where the sides come from the calculation.
+pub fn given_of(model: &Model, facing: usize) -> Option<f64> {
+    model
+        .project_info()
+        .filter(|p| p.1.fire_distances_by_hand())
         .and_then(|p| p.1.fire_distances.get(facing).copied())
         .filter(|d| d.is_finite() && *d > 0.0)
+}
+
+/// The separation distance of each side, m, north first and on
+/// clockwise: the typed ones, or the farthest fire-dangerous space the
+/// calculation finds in front of the side (STN 92 0201-4, STN 73 0802).
+pub fn side_distances(model: &Model) -> [Option<f64>; 8] {
+    if distances_by_hand(model) {
+        std::array::from_fn(|i| given_of(model, i))
+    } else {
+        crate::firedistance::sides(model).map(|s| s.map(|s| s.d))
+    }
+}
+
+/// The separation distance of the side facing `facing`, m.
+pub fn distance_of(model: &Model, facing: usize) -> Option<f64> {
+    side_distances(model)[facing]
 }
 
 /// The colour the fire-dangerous space is drawn in.
@@ -706,12 +749,15 @@ pub const DANGER: [f32; 3] = [0.86, 0.2, 0.16];
 /// of the side. `mm` is metres to a paper millimetre.
 pub fn distance_items(model: &Model, mm: f64) -> Vec<PlanItem> {
     use crate::plan::Pen;
+    if !distances_by_hand(model) {
+        return vec![];
+    }
     let walls = outer_walls(model);
     let mut items = vec![];
     let mut seen: Vec<[DVec2; 2]> = vec![];
     let mut longest: [Option<(f64, ElementId, DVec2, DVec2)>; 8] = [None; 8];
     for o in &walls {
-        let Some(d) = distance_of(model, o.facing) else {
+        let Some(d) = given_of(model, o.facing) else {
             continue;
         };
         let w = o.wall;
@@ -745,7 +791,7 @@ pub fn distance_items(model: &Model, mm: f64) -> Vec<PlanItem> {
         }
     }
     for (facing, l) in longest.iter().enumerate() {
-        let (Some((_, id, at, outward)), Some(d)) = (l, distance_of(model, facing)) else {
+        let (Some((_, id, at, outward)), Some(d)) = (l, given_of(model, facing)) else {
             continue;
         };
         items.push(PlanItem::Text {
@@ -825,6 +871,7 @@ pub fn facade_schedule(model: &Model) -> Schedule {
         col("Separation distance", 30.0, true),
     ];
     let units = model.units();
+    let sides = side_distances(model);
     let rows: Vec<Row> = facades(model)
         .into_iter()
         .map(|f| Row {
@@ -837,7 +884,7 @@ pub fn facade_schedule(model: &Model) -> Schedule {
                 units.area(f.area),
                 units.area(f.open),
                 format!("{:.0} %", f.open_percent()),
-                distance_of(model, f.facing)
+                sides[f.facing]
                     .map(|d| format!("{d:.2} m").replace('.', ","))
                     .unwrap_or_default(),
             ],

@@ -1280,6 +1280,21 @@ impl CreaBimApp {
             .map(|(_, p)| p.clone())
             .unwrap_or_default();
         let mut draft = self.project_draft.take().unwrap_or_else(|| current.clone());
+        // the sides' separation distances the fire safety calculation
+        // works out, once a change of the model (George 2026-12-15)
+        let fire_sides = {
+            let model = self.doc.model();
+            self.memo.get("project.fire_sides", model, (), || {
+                creabim_geom::firedistance::sides(model)
+            })
+        };
+        let level_names: Vec<(creabim_core::ElementId, String)> = self
+            .doc
+            .model()
+            .iter()
+            .filter(|e| matches!(e.kind, creabim_core::ElementKind::Level(_)))
+            .map(|e| (e.id, creabim_core::words::tr(&e.name)))
+            .collect();
         let mut open = true;
         let mut apply = false;
         let mut close = false;
@@ -1932,34 +1947,124 @@ impl CreaBimApp {
                     }
                 }
                 crate::props::section(ui, "Fire separation distances");
-                ui.label(
-                    egui::RichText::new(crate::i18n::t(
-                        "The distance of each side of the building, as the norm's tables give it. Plans with the fire zones switched on draw the fire-dangerous space from it.",
-                    ))
-                    .weak(),
-                );
-                draft.fire_distances.resize(8, 0.0);
-                egui::Grid::new("project.fire_distances")
-                    .num_columns(4)
-                    .spacing([8.0, 4.0])
-                    .show(ui, |ui| {
-                        for (i, d) in draft.fire_distances.iter_mut().enumerate() {
-                            let side = creabim_core::words::tr(creabim_geom::firezones::FACING[i]);
-                            ui.label(side);
-                            ui.add(
-                                egui::DragValue::new(d)
-                                    .range(0.0..=200.0)
-                                    .speed(0.05)
-                                    .max_decimals(2)
-                                    .suffix(" m"),
-                            );
-                            if i % 2 == 1 {
-                                ui.end_row();
+                // worked out by the fire safety calculation, or typed
+                let mut auto = !draft.fire_distances_by_hand();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .radio_value(&mut auto, true, crate::i18n::t("From the fire safety calculation"))
+                        .changed()
+                        | ui.radio_value(&mut auto, false, crate::i18n::t("Typed by hand")).changed()
+                    {
+                        draft.fire_distances_auto = Some(auto);
+                    }
+                });
+                if auto {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t(
+                            "Each side's distance is the farthest fire-dangerous space the fire safety check works out in front of it (STN 92 0201-4, for a change of a building STN 73 0802 annex E), from the fire-open areas of every fire zone and storey; it follows every change of the model. A side with no windows or doors, or only zones without fire risk, has none. Plans with the fire zones switched on draw the spaces as the norm does.",
+                        ))
+                        .weak(),
+                    );
+                    egui::Grid::new("project.fire_distances")
+                        .num_columns(4)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            for (i, p) in fire_sides.iter().enumerate() {
+                                let side =
+                                    creabim_core::words::tr(creabim_geom::firezones::FACING[i]);
+                                ui.label(side);
+                                match p {
+                                    Some(p) => {
+                                        let level = level_names
+                                            .iter()
+                                            .find(|l| l.0 == p.level)
+                                            .map(|l| l.1.clone())
+                                            .unwrap_or_default();
+                                        let table = match p.table {
+                                            creabim_geom::firedistance::TABLE_0802 => {
+                                                "STN 73 0802, E".to_string()
+                                            }
+                                            t => format!("STN 92 0201-4, tab. {t}"),
+                                        };
+                                        let num = |v: f64, n: usize| {
+                                            format!("{v:.n$}").replace('.', ",")
+                                        };
+                                        let mut tip = format!(
+                                            "{} {} · {}\n{table}\nlu {} m · hu {} m · po {} %",
+                                            crate::i18n::t("Fire zone"),
+                                            if p.zone.is_empty() { "–" } else { &p.zone },
+                                            level,
+                                            num(p.lu, 2),
+                                            num(p.hu, 2),
+                                            num(p.po, 0),
+                                        );
+                                        if let Some(pv) = p.pv {
+                                            tip += &format!(" · pv {} kg/m²", num(pv, 2));
+                                        }
+                                        ui.add_sized(
+                                            [72.0, 20.0],
+                                            egui::Label::new(
+                                                egui::RichText::new(format!("{} m", num(p.d, 2)))
+                                                    .strong(),
+                                            ),
+                                        )
+                                        .on_hover_text(tip);
+                                    }
+                                    None => {
+                                        ui.add_sized([72.0, 20.0], egui::Label::new("–"))
+                                            .on_hover_text(crate::i18n::t(
+                                                "No fire-dangerous space in front of this side",
+                                            ));
+                                    }
+                                }
+                                if i % 2 == 1 {
+                                    ui.end_row();
+                                }
                             }
-                        }
-                    });
-                if draft.fire_distances.iter().all(|d| *d <= 0.0) {
-                    draft.fire_distances.clear();
+                        });
+                } else {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t(
+                            "The distance of each side of the building, as the norm's tables give it. Plans with the fire zones switched on draw the fire-dangerous space from it.",
+                        ))
+                        .weak(),
+                    );
+                    draft.fire_distances.resize(8, 0.0);
+                    egui::Grid::new("project.fire_distances")
+                        .num_columns(4)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            for (i, d) in draft.fire_distances.iter_mut().enumerate() {
+                                let side =
+                                    creabim_core::words::tr(creabim_geom::firezones::FACING[i]);
+                                ui.label(side);
+                                ui.add(
+                                    egui::DragValue::new(d)
+                                        .range(0.0..=200.0)
+                                        .speed(0.05)
+                                        .max_decimals(2)
+                                        .suffix(" m"),
+                                );
+                                if i % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    if ui
+                        .button(crate::i18n::t("Take the calculated distances"))
+                        .on_hover_text(crate::i18n::t(
+                            "Fill the fields with what the fire safety calculation works out, to change them from there",
+                        ))
+                        .clicked()
+                    {
+                        draft.fire_distances = fire_sides
+                            .iter()
+                            .map(|p| p.as_ref().map_or(0.0, |p| (p.d * 100.0).round() / 100.0))
+                            .collect();
+                    }
+                    if draft.fire_distances.iter().all(|d| *d <= 0.0) {
+                        draft.fire_distances.clear();
+                    }
                 }
                 }
                 }
