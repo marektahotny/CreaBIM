@@ -505,20 +505,31 @@ fn section(
         }
         v
     };
-    // behind the plane first, thin; then what it cuts, hatched
+    // behind the plane first, thin; then what it cuts, hatched, the
+    // pieces of one material as one body without joints
+    let mut cast: Vec<(Hatch, Vec<Vec<DVec2>>)> = vec![];
     for part in &s.parts {
         let cut = part.lo.y < yc && part.hi.y > yc;
         let behind = part.lo.y >= yc;
         match part.role {
             Role::Fitting => {}
+            Role::Step if cut => {
+                p.fill(pts(&part.side), part.hatch, None);
+                p.lines(&closed(pts(&part.side)), EDGE);
+            }
             _ if cut => {
                 p.fill(pts(&part.side), part.hatch, None);
-                let pen = if part.role == Role::Step { EDGE } else { CUT };
-                p.lines(&closed(pts(&part.side)), pen);
+                match cast.iter_mut().find(|c| c.0 == part.hatch) {
+                    Some(c) => c.1.push(pts(&part.side)),
+                    None => cast.push((part.hatch, vec![pts(&part.side)])),
+                }
             }
             _ if behind => p.lines(&closed(pts(&part.side)), THIN),
             _ => {}
         }
+    }
+    for (_, pieces) in &cast {
+        crate::cesspitdetail::merged_outline(p, pieces, CUT);
     }
     // the meter assembly and the service pipe, seen (in front of the
     // plane, as TP BVS Príloha č. 2 draws them)
@@ -668,14 +679,19 @@ fn plan(p: &mut Pen2, s: &Shape, k: f64, o: DVec2, numbers: &[(String, usize, us
         v
     };
     let floor = s.floor.unwrap_or(s.lo.z);
+    let mut cast: Vec<Vec<DVec2>> = vec![];
     for part in &s.parts {
         let cut = part.lo.z < zc && part.hi.z > zc;
         match part.role {
             // the bed lies under the floor: not seen
             Role::Bed => {}
-            Role::Shell | Role::Step if cut => {
+            Role::Step if cut => {
                 p.fill(pts(&part.top), part.hatch, None);
-                p.lines(&closed(pts(&part.top)), CUT);
+                p.lines(&closed(pts(&part.top)), EDGE);
+            }
+            Role::Shell if cut => {
+                p.fill(pts(&part.top), part.hatch, None);
+                cast.push(pts(&part.top));
             }
             Role::Shell if part.hi.z <= zc && part.hi.z > floor - 1e-6 => {
                 p.lines(&closed(pts(&part.top)), THIN)
@@ -694,6 +710,7 @@ fn plan(p: &mut Pen2, s: &Shape, k: f64, o: DVec2, numbers: &[(String, usize, us
             _ => {}
         }
     }
+    crate::cesspitdetail::merged_outline(p, &cast, CUT);
     // the pipe on outside, its axis
     for &(y, _) in &s.axes {
         p.line(at(s.lo.x - 0.6, y), at(s.lo.x, y), AXIS);

@@ -343,6 +343,56 @@ impl Pen2<'_> {
     }
 }
 
+/// The outline of cut pieces of one material drawn as one body (George
+/// 2026-12-15: "pri žumpe sú nejaké chybné hrúbky čiar"; the project's
+/// rule: one material, one surface, no seam): every edge of every piece
+/// with `pen`, less where it lies on another piece's edge, the joint
+/// between two pieces of one cast.
+pub(crate) fn merged_outline(p: &mut Pen2, pieces: &[Vec<DVec2>], pen: Pen) {
+    const EPS: f64 = 1e-6;
+    let edges = |poly: &Vec<DVec2>| -> Vec<(DVec2, DVec2)> {
+        (0..poly.len())
+            .map(|i| (poly[i], poly[(i + 1) % poly.len()]))
+            .filter(|(a, b)| a.distance(*b) > EPS)
+            .collect()
+    };
+    for (i, poly) in pieces.iter().enumerate() {
+        for (a, b) in edges(poly) {
+            let len = a.distance(b);
+            let dir = (b - a) / len;
+            // the stretches of this edge another piece's edge lies on
+            let mut covered: Vec<(f64, f64)> = vec![];
+            for (j, other) in pieces.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                for (c, d) in edges(other) {
+                    let off = |q: DVec2| (q - a).perp_dot(dir).abs();
+                    if off(c) > 1e-4 || off(d) > 1e-4 {
+                        continue;
+                    }
+                    let (t0, t1) = ((c - a).dot(dir), (d - a).dot(dir));
+                    let (t0, t1) = (t0.min(t1).max(0.0), t0.max(t1).min(len));
+                    if t1 - t0 > EPS {
+                        covered.push((t0, t1));
+                    }
+                }
+            }
+            covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut t = 0.0;
+            for (t0, t1) in covered {
+                if t0 > t + EPS {
+                    p.line(a + dir * t, a + dir * t0, pen);
+                }
+                t = f64::max(t, t1);
+            }
+            if len > t + EPS {
+                p.line(a + dir * t, b, pen);
+            }
+        }
+    }
+}
+
 /// A height as the drawings write it: "+0,150", "-2,070", "±0,000".
 pub(crate) fn level_text(z: f64) -> String {
     let s = format!("{:.3}", z.abs()).replace('.', ",");
@@ -453,10 +503,11 @@ fn section(p: &mut Pen2, t: &Tank, cover: &str, bottom: f64, k: f64, top: f64) -
         v
     };
     for (i, &(a, b)) in spans.iter().enumerate() {
-        // the bottom
-        let plate = vec![at(a, 0.0), at(b, 0.0), at(b, t.floor), at(a, t.floor)];
-        p.fill(plate, Hatch::Reinforced, None);
-        // the walls from the bottom to the slab, broken where pipes pass
+        // the tank's concrete cut: the bottom, the walls broken where
+        // pipes pass, the roof slab either side of its opening Ø 600; one
+        // cast, so one outline without joints
+        let mut cast: Vec<Vec<DVec2>> = vec![];
+        cast.push(vec![at(a, 0.0), at(b, 0.0), at(b, t.floor), at(a, t.floor)]);
         for right in [false, true] {
             let mut zs_list = vec![t.floor];
             for (lo, hi) in holes(i, right) {
@@ -467,39 +518,21 @@ fn section(p: &mut Pen2, t: &Tank, cover: &str, bottom: f64, k: f64, top: f64) -
             for piece in zs_list.chunks(2) {
                 let (z0, z1) = (piece[0], piece[1]);
                 let (w0, w1) = (t.wall_at(z0), t.wall_at(z1));
-                let pts = if right {
+                cast.push(if right {
                     vec![at(b, z0), at(b, z1), at(b - w1, z1), at(b - w0, z0)]
                 } else {
-                    vec![at(a, z0), at(a + w0, z0), at(a + w1, z1), at(a, z1)]
-                };
-                p.fill(pts.clone(), Hatch::Reinforced, None);
-                // its outer and inner faces
-                p.line(pts[0], pts[1], CUT);
-                p.line(pts[2], pts[3], CUT);
-                // the hole's edges
-                if z0 > t.floor + 1e-9 {
-                    p.line(pts[0], pts[3], THIN);
-                }
-                if z1 < zs - 1e-9 {
-                    p.line(pts[1], pts[2], THIN);
-                }
+                    vec![at(a, z0), at(a, z1), at(a + w1, z1), at(a + w0, z0)]
+                });
             }
         }
-        // the bottom's faces (the walls' outer faces start on its edge)
-        p.line(at(a, 0.0), at(b, 0.0), CUT);
-        p.line(at(a, 0.0), at(a, t.floor), CUT);
-        p.line(at(b, 0.0), at(b, t.floor), CUT);
-        let wb = t.wall_at(t.floor);
-        p.line(at(a + wb, t.floor), at(b - wb, t.floor), CUT);
-        // the roof slab either side of its opening Ø 600
         let oc = t.openings()[i].x;
         for (s0, s1) in [(a, oc - 0.3), (oc + 0.3, b)] {
-            let pts = vec![at(s0, zs), at(s1, zs), at(s1, h), at(s0, h)];
-            p.fill(pts.clone(), Hatch::Reinforced, None);
-            let mut ring = pts.clone();
-            ring.push(pts[0]);
-            p.lines(&ring, CUT);
+            cast.push(vec![at(s0, zs), at(s1, zs), at(s1, h), at(s0, h)]);
         }
+        for piece in &cast {
+            p.fill(piece.clone(), Hatch::Reinforced, None);
+        }
+        merged_outline(p, &cast, CUT);
         // the cover in its frame, on the slab, its top the ground
         let iron = Some([0.25, 0.25, 0.26]);
         for s in [-1.0, 1.0] {
@@ -514,7 +547,7 @@ fn section(p: &mut Pen2, t: &Tank, cover: &str, bottom: f64, k: f64, top: f64) -
             p.fill(flange.to_vec(), Hatch::Solid, iron);
             let mut ring = flange.to_vec();
             ring.push(flange[0]);
-            p.lines(&ring, THIN);
+            p.lines(&ring, EDGE);
         }
         p.rect(at(oc - 0.3, ground - 0.04), at(oc + 0.3, ground), EDGE);
         // the ground beside it
@@ -714,38 +747,25 @@ fn plan(p: &mut Pen2, t: &Tank, k: f64, o: DVec2) -> f64 {
                 }
             }
             cuts.push(0.0);
+            // the walls cut, one cast: one outline without joints
+            let mut cast: Vec<Vec<DVec2>> = vec![];
             for piece in cuts.chunks(2) {
                 let (y0, y1) = (piece[0], piece[1]);
-                let pts = vec![at(a, y0), at(a + wa, y0), at(a + wa, y1), at(a, y1)];
-                p.fill(pts.clone(), Hatch::Reinforced, None);
-                p.line(pts[0], pts[3], CUT);
-                p.line(pts[1], pts[2], CUT);
-                if y0 > -w + 1e-9 {
-                    p.line(pts[0], pts[1], THIN);
-                }
-                if y1 < -1e-9 {
-                    p.line(pts[2], pts[3], THIN);
-                }
+                cast.push(vec![at(a, y0), at(a + wa, y0), at(a + wa, y1), at(a, y1)]);
             }
-            let right = vec![at(b - wa, -w), at(b, -w), at(b, 0.0), at(b - wa, 0.0)];
-            p.fill(right, Hatch::Reinforced, None);
+            cast.push(vec![at(b - wa, -w), at(b, -w), at(b, 0.0), at(b - wa, 0.0)]);
             for (y, s) in [(-w, 1.0), (0.0, -1.0)] {
-                let pts = vec![
+                cast.push(vec![
                     at(a + wa, y),
                     at(b - wa, y),
                     at(b - wa, y + s * wa),
                     at(a + wa, y + s * wa),
-                ];
-                p.fill(pts, Hatch::Reinforced, None);
+                ]);
             }
-            p.line(at(b, -w), at(b, 0.0), CUT);
-            p.line(at(b - wa, -w + wa), at(b - wa, -wa), CUT);
-            p.line(at(a, -w), at(b, -w), CUT);
-            p.line(at(a, 0.0), at(b, 0.0), CUT);
-            p.line(at(a + wa, -w + wa), at(b - wa, -w + wa), CUT);
-            p.line(at(a + wa, -wa), at(b - wa, -wa), CUT);
-            p.line(at(a + wa, -w), at(a + wa, -w + wa), CUT);
-            p.line(at(a + wa, 0.0), at(a + wa, -wa), CUT);
+            for piece in &cast {
+                p.fill(piece.clone(), Hatch::Reinforced, None);
+            }
+            merged_outline(p, &cast, CUT);
         }
     }
     // the opening Ø 600 and the cover's frame above the cut, dashed
@@ -900,6 +920,44 @@ fn table(p: &mut Pen2, t: &Tank, cover: &str, y: f64) {
 mod tests {
     use super::*;
     use creabim_core::catalogue::cesspit::{cesspit, TANKS};
+
+    #[test]
+    fn pieces_of_one_cast_have_no_joint_drawn() {
+        // a bottom 4 × 1 and a wall 1 × 3 standing on its left end
+        let bottom = vec![
+            DVec2::new(0.0, 0.0),
+            DVec2::new(4.0, 0.0),
+            DVec2::new(4.0, 1.0),
+            DVec2::new(0.0, 1.0),
+        ];
+        let wall = vec![
+            DVec2::new(0.0, 1.0),
+            DVec2::new(1.0, 1.0),
+            DVec2::new(1.0, 4.0),
+            DVec2::new(0.0, 4.0),
+        ];
+        let mut items = vec![];
+        let mut p = Pen2 {
+            items: &mut items,
+            id: ElementId::new(),
+        };
+        merged_outline(&mut p, &[bottom, wall], CUT);
+        let lines: Vec<(DVec2, DVec2)> = items
+            .iter()
+            .filter_map(|i| match i {
+                crate::plan::PlanItem::Line { a, b, pen, .. } => {
+                    assert_eq!(*pen, CUT);
+                    Some((*a, *b))
+                }
+                _ => None,
+            })
+            .collect();
+        let total: f64 = lines.iter().map(|(a, b)| a.distance(*b)).sum();
+        // the L's outline: 4 + 1 + 3 + 3 + 1 + 4, the joint left out
+        assert!((total - 16.0).abs() < 1e-9, "{lines:?}");
+        let on_joint = |q: DVec2| (q.y - 1.0).abs() < 1e-9 && q.x < 1.0 - 1e-9;
+        assert!(!lines.iter().any(|(a, b)| on_joint((*a + *b) / 2.0)));
+    }
 
     fn texts(d: &PlanView) -> Vec<String> {
         d.items
