@@ -889,7 +889,7 @@ fn inputs(
                 }
             });
             ui.end_row();
-            soil_rows(ui, &mut s.soil, tables);
+            soil_rows(ui, &mut s.soil, &mut s.ground_rd, tables);
             ui.label(t("Grid of the load areas"));
             ui.add(
                 egui::DragValue::new(&mut s.step)
@@ -1205,6 +1205,7 @@ fn opt_value(
 fn soil_rows(
     ui: &mut egui::Ui,
     soil: &mut creabim_services::foundation::Soil,
+    ground_rd: &mut Option<f64>,
     tables: &[ParamTable],
 ) {
     use creabim_services::foundation;
@@ -1221,8 +1222,54 @@ fn soil_rows(
     );
     ui.end_row();
     ui.label(t("Assumed soil (no survey yet)"));
-    ui.checkbox(&mut soil.assumed, t("prescribed in the summary report B; to be verified before the footings are cast"))
-        .on_hover_text(t("The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model."));
+    if ui
+        .checkbox(&mut soil.assumed, t("prescribed in the summary report B; to be verified before the footings are cast"))
+        .on_hover_text(t("The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model."))
+        .changed()
+        && soil.assumed
+    {
+        // a statician's report: Rdt 250 kPa, min. 1,00 m into the
+        // original ground – what nothing else is given starts from
+        if ground_rd.is_none() {
+            *ground_rd = Some(foundation::PRESCRIBED_RD);
+        }
+        if soil.natural_depth.is_none() {
+            soil.natural_depth = Some(foundation::PRESCRIBED_DEPTH);
+        }
+    }
+    ui.end_row();
+    let presets = foundation::presets(tables);
+    if !presets.is_empty() {
+        ui.label(t("Fill the soil from guiding values"))
+            .on_hover_text(t("Guiding values by class and consistency or density (the withdrawn STN 73 1001:1987 and the GEO5 catalogue, as the source in each row says). The lower bound of a range is taken; what the source does not give is cleared and has to be entered."));
+        let mut chosen: Option<usize> = None;
+        egui::ComboBox::from_id_salt("statics.soil_preset")
+            .selected_text(t("choose…"))
+            .width(420.0)
+            .show_ui(ui, |ui| {
+                for (i, p) in presets.iter().enumerate() {
+                    if ui.selectable_label(false, p.label()).clicked() {
+                        chosen = Some(i);
+                    }
+                }
+            });
+        if let Some(i) = chosen {
+            presets[i].apply(soil);
+        }
+        ui.end_row();
+    }
+    ui.label(t("Least depth below the original ground"))
+        .on_hover_text(t("Prescribed with the bearing Rd: the underside at least this deep in the undisturbed ground (a statician's report: Rdt = 250 kPa at min. 1,00 m into the original ground). Measured from the original terrain, else the adjusted one."));
+    ui.horizontal(|ui| {
+        opt_value(
+            ui,
+            &mut soil.natural_depth,
+            0.1..=10.0,
+            0.05,
+            " m",
+            foundation::PRESCRIBED_DEPTH,
+        )
+    });
     ui.end_row();
     ui.label(t("Soil's description from the survey"));
     ui.add(egui::TextEdit::singleline(&mut soil.description).desired_width(320.0));

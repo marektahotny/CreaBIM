@@ -1089,6 +1089,13 @@ fn print_statics(m: &Model) {
     {
         s.soil = soil;
     }
+    // and the bearing Rd of a survey or a prescription (`CREABIM_RD=<kPa>`)
+    if let Some(rd) = std::env::var("CREABIM_RD")
+        .ok()
+        .and_then(|v| v.replace(',', ".").parse::<f64>().ok())
+    {
+        s.ground_rd = Some(rd);
+    }
     let t = creabim_geom::statics::tables(m);
     let td = statics::take_down(m, &s, &t);
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
@@ -1146,6 +1153,9 @@ fn print_statics(m: &Model) {
     }
     for x in &fc.notes {
         println!("  · {x}");
+    }
+    if let Some(text) = creabim_services::foundation::report_text(&s.soil, s.ground_rd, &fc, &t) {
+        println!("== Správa B, 7) Základy – základová pôda\n{text}");
     }
     let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
     if !cc.missing.is_empty() {

@@ -122,7 +122,19 @@ pub struct Soil {
     /// projektu, s čím bolo počítané a že ak nebude splnené pri
     /// realizácii, tak sa bude musieť prepočítať").
     pub assumed: bool,
+    /// The least depth of the footings' underside below the original
+    /// (undisturbed, "rastlý") terrain, m, prescribed with the bearing Rd
+    /// where no survey is at hand – a statician's report George sent
+    /// 2026-12-16: "Základové pásy sú navrhnuté pre únosnosť základovej
+    /// zeminy Rdt = 250 kPa v hĺbke min. 1,00 m do rastlého terénu."
+    pub natural_depth: Option<f64>,
 }
+
+/// What a soil assumed with no survey starts from: the bearing Rd, kPa,
+/// and the least depth below the original terrain, m, of the
+/// statician's report George sent 2026-12-16 (see [`Soil::natural_depth`]).
+pub const PRESCRIBED_RD: f64 = 250.0;
+pub const PRESCRIBED_DEPTH: f64 = 1.0;
 
 impl Default for Soil {
     fn default() -> Self {
@@ -146,6 +158,7 @@ impl Default for Soil {
             building: String::new(),
             category: 2,
             assumed: false,
+            natural_depth: None,
         }
     }
 }
@@ -160,6 +173,89 @@ impl Soil {
     pub fn coarse(&self) -> bool {
         matches!(self.class.trim(), "S1" | "S2" | "S3" | "G1" | "G2" | "G3")
     }
+}
+
+/// The guiding values of soils by class and state (the withdrawn STN 73
+/// 1001:1987 and the GEO5 catalogue, from secondary sources – see the
+/// table's #edition) to start a soil assumed with no survey from.
+pub const T_SOILS: &str = "stat_geo1987_soils";
+
+/// One row of [`T_SOILS`]: ranges min–max where the source gives one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoilPreset {
+    pub key: String,
+    pub class: String,
+    pub state: String,
+    pub name: String,
+    pub gamma: Option<f64>,
+    pub nu: Option<f64>,
+    pub phi: Option<(f64, f64)>,
+    pub c: Option<(f64, f64)>,
+    pub cu: Option<f64>,
+    pub edef: Option<(f64, f64)>,
+    pub source: String,
+}
+
+impl SoilPreset {
+    /// What the picker shows: "F6 tuhá – íl … (GEO5 podľa …)".
+    pub fn label(&self) -> String {
+        format!(
+            "{} {} – {} ({})",
+            self.class, self.state, self.name, self.source
+        )
+    }
+
+    /// Fill the soil with it: the cautious lower bounds of the ranges
+    /// (STN EN 1997-1, 2.4.5.2(2)); what the source does not give is
+    /// cleared, to be entered from the survey.
+    pub fn apply(&self, soil: &mut Soil) {
+        soil.class = self.class.clone();
+        soil.description = format!("{}, {} – {}", self.name, self.state, self.source);
+        soil.gamma = self.gamma;
+        soil.nu = self.nu;
+        soil.phi = self.phi.map(|r| r.0);
+        soil.c = self.c.map(|r| r.0);
+        soil.cu = self.cu;
+        soil.edef = self.edef.map(|r| r.0);
+        soil.soft = self.class.starts_with('F')
+            && (self.state.starts_with("mäkk") || self.state.starts_with("tuh"));
+    }
+}
+
+/// The rows of [`T_SOILS`].
+pub fn presets(tables: &[ParamTable]) -> Vec<SoilPreset> {
+    let Some(t) = tables.iter().find(|t| t.id == T_SOILS) else {
+        return vec![];
+    };
+    let col = |r: &Vec<String>, name: &str| -> String {
+        t.column(name)
+            .and_then(|i| r.get(i))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let num = |r: &Vec<String>, name: &str| creabim_core::fireparams::number(&col(r, name));
+    let range = |r: &Vec<String>, a: &str, b: &str| match (num(r, a), num(r, b)) {
+        (Some(x), Some(y)) => Some((x.min(y), x.max(y))),
+        (Some(x), None) | (None, Some(x)) => Some((x, x)),
+        _ => None,
+    };
+    t.rows
+        .iter()
+        .filter(|r| !r.is_empty() && !r[0].trim().is_empty())
+        .map(|r| SoilPreset {
+            key: r[0].trim().to_string(),
+            class: col(r, "class"),
+            state: col(r, "state"),
+            name: col(r, "name"),
+            gamma: num(r, "gamma"),
+            nu: num(r, "nu"),
+            phi: range(r, "phi_min", "phi_max"),
+            c: range(r, "c_min", "c_max"),
+            cu: num(r, "cu"),
+            edef: range(r, "edef_min", "edef_max"),
+            source: col(r, "source"),
+        })
+        .collect()
 }
 
 /// The soil classes to choose from: those of table 1 and the rocks.
@@ -705,7 +801,8 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
     let snow = statics::snow_psi_key(td.altitude);
     let survey_rd = s.ground_rd.filter(|r| *r > 0.0);
     // the soil's values the bearing needs
-    if soil.class.trim().is_empty() {
+    // a bearing Rd given (survey or prescribed) needs no class
+    if soil.class.trim().is_empty() && survey_rd.is_none() {
         out.missing
             .push("trieda zeminy podľa STN 72 1001 (z inžinierskogeologického prieskumu)".into());
     }
@@ -894,7 +991,33 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
         } else {
             r.depth_frost
         };
-        let depth_ok = soil.is_rock() || d + 1e-9 >= d_min;
+        let mut depth_ok = soil.is_rock() || d + 1e-9 >= d_min;
+        // the least depth below the original terrain, prescribed with Rd
+        let mut natural_short: Option<(f64, f64)> = None;
+        if let Some(req) = soil.natural_depth.filter(|v| *v > 0.0) {
+            let top = soil.original.unwrap_or(ground);
+            let dn = top - g.base;
+            let ok = dn + 1e-9 >= req;
+            lines.push((
+                "Hĺbka pod rastlým terénom (predpísaná)".into(),
+                format!(
+                    "{} m (terén {} m{}) – najmenej {} m – {}",
+                    f2(dn),
+                    f2(top),
+                    if soil.original.is_some() {
+                        ""
+                    } else {
+                        ", pôvodný nie je zadaný – upravený"
+                    },
+                    f2(req),
+                    if ok { "vyhovuje" } else { "NEVYHOVUJE" }
+                ),
+            ));
+            if !ok {
+                natural_short = Some((dn, req));
+            }
+            depth_ok &= ok;
+        }
         if !soil.is_rock() {
             lines.push((
                 "Najmenšia hĺbka (4.2.1.1.1)".into(),
@@ -907,7 +1030,14 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
         }
         // Rd
         let rd: Option<(f64, String)> = if let Some(rd) = survey_rd {
-            Some((rd, "z inžinierskogeologického prieskumu".into()))
+            Some((
+                rd,
+                if soil.assumed {
+                    "predpísaná (prieskum nebol k dispozícii)".into()
+                } else {
+                    "z inžinierskogeologického prieskumu".into()
+                },
+            ))
         } else if soil.is_rock() {
             match (
                 soil.sigma_c,
@@ -1023,6 +1153,12 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 lines.push(("Využitie σd / Rd".into(), format!("{} %", f1(u * 100.0))));
                 if u <= 1.0 + 1e-9 && depth_ok {
                     format!("VYHOVUJE – σd/Rd = {}", f2(u))
+                } else if let (false, Some((dn, req))) = (depth_ok, natural_short) {
+                    format!(
+                        "NEVYHOVUJE – hĺbka pod rastlým terénom {} m < {} m",
+                        f2(dn),
+                        f2(req)
+                    )
                 } else if !depth_ok {
                     format!("NEVYHOVUJE – hĺbka založenia {} m < {} m", f2(d), f2(d_min))
                 } else {
@@ -1292,13 +1428,57 @@ pub fn report_text(
         Some(w) => format!("hladina podzemnej vody na úrovni {} m", num(w, 2)),
         None => "podzemná voda v dosahu základov sa nepredpokladá".into(),
     });
+    let depth = soil.natural_depth.filter(|v| *v > 0.0);
     if let Some(rd) = ground_rd {
+        if !soil.assumed {
+            parts.push(format!(
+                "návrhová únosnosť základovej pôdy Rd = {} kPa",
+                num(rd, 0)
+            ));
+        }
+    }
+    if let (Some(dn), false) = (depth, soil.assumed && ground_rd.is_some()) {
         parts.push(format!(
-            "návrhová únosnosť základovej pôdy Rd = {} kPa",
-            num(rd, 0)
+            "základová škára najmenej {} m pod rastlým terénom",
+            num(dn, 2)
         ));
     }
-    let mut t = if soil.assumed {
+    let mut t = if let (true, Some(rd)) = (soil.assumed, ground_rd) {
+        // prescribed by its bearing, as a statician's report puts it
+        let mut t = format!(
+            "Inžinierskogeologický prieskum nebol k dispozícii. Základy sú navrhnuté (STN 73 1001, \
+             STN EN 1997-1/NA – návrhový prístup 2) pre návrhovú únosnosť základovej pôdy \
+             Rd = {} kPa",
+            num(rd, 0)
+        );
+        if let Some(dn) = depth {
+            t.push_str(&format!(
+                " v hĺbke min. {} m do rastlého terénu",
+                num(dn, 2)
+            ));
+        }
+        t.push_str(", čo sa predpisuje pre realizáciu.");
+        // the class and values, where given, too
+        let mut rest: Vec<String> = parts.clone();
+        let water = rest.pop();
+        if !rest.is_empty() {
+            t.push_str(&format!(
+                " Predpokladaná základová pôda: {}",
+                rest.join(", ")
+            ));
+            if let Some(w) = water {
+                t.push_str(&format!(", {w}"));
+            }
+            t.push('.');
+        } else if let Some(w) = water {
+            let mut w = w;
+            if let Some(f) = w.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            t.push_str(&format!(" {w}."));
+        }
+        t
+    } else if soil.assumed {
         format!(
             "Inžinierskogeologický prieskum nebol k dispozícii. Statický výpočet základov \
              (STN 73 1001, STN EN 1997-1/NA – návrhový prístup 2) predpokladá túto základovú \
@@ -1327,7 +1507,16 @@ pub fn report_text(
                 .map(|(s, r)| s / r)
         })
         .fold(None, |a: Option<f64>, v| Some(a.map_or(v, |a| a.max(v))));
-    if let (Some(rd), Some(u)) = (rd_min, util) {
+    if let (Some(_), Some(u), true, Some(_)) = (rd_min, util, soil.assumed, ground_rd) {
+        t.push_str(&format!(
+            " Najväčšie využitie únosnosti pod základmi σd/Rd = {}",
+            num(u, 2)
+        ));
+        if let Some(sm) = c.sm {
+            t.push_str(&format!(", priemerné sadanie {} mm", num(sm * 1000.0, 1)));
+        }
+        t.push('.');
+    } else if let (Some(rd), Some(u)) = (rd_min, util) {
         t.push_str(&format!(
             " Pri nej vychádza najmenšia návrhová únosnosť pod základmi Rd = {} kPa a najväčšie \
              využitie σd/Rd = {}",
@@ -1339,7 +1528,21 @@ pub fn report_text(
         }
         t.push('.');
     }
-    if soil.assumed {
+    if let (true, Some(rd)) = (soil.assumed, ground_rd) {
+        t.push_str(&format!(
+            "\n\nPred betonážou základov musí geotechnik alebo statik overiť základovú pôdu \
+             zastihnutú v základovej škáre a zápisom do stavebného denníka potvrdiť, že jej \
+             návrhová únosnosť je najmenej Rd = {} kPa{}. Ak to splnené nie je (nižšia únosnosť, \
+             násyp alebo ornica v škáre, podzemná voda), statický výpočet základov sa musí \
+             prepočítať a základy upraviť podľa skutočných pomerov.",
+            num(rd, 0),
+            if depth.is_some() {
+                " a škára je v rastlom teréne v predpísanej hĺbke"
+            } else {
+                ""
+            }
+        ));
+    } else if soil.assumed {
         t.push_str(
             "\n\nPred betonážou základov musí geotechnik alebo statik overiť základovú pôdu \
              zastihnutú v základovej škáre a zápisom do stavebného denníka potvrdiť, že zodpovedá \
@@ -1643,5 +1846,108 @@ pub(crate) mod tests {
         assert!(t.contains("prieskumu") && !t.contains("prepočítať"));
         // nothing given: nothing said
         assert!(report_text(&Soil::default(), None, &c, &test_tables()).is_none());
+    }
+
+    #[test]
+    fn a_preset_fills_the_cautious_bounds_and_clears_what_its_source_lacks() {
+        let tables = vec![t(
+            T_SOILS,
+            &[
+                "key", "class", "state", "name", "gamma", "nu", "phi_min", "phi_max", "c_min",
+                "c_max", "cu", "edef_min", "edef_max", "source",
+            ],
+            &[
+                &[
+                    "F5_stiff",
+                    "F5",
+                    "tuhá",
+                    "silt (ML, MI)",
+                    "20,0",
+                    "0,40",
+                    "19",
+                    "23",
+                    "8",
+                    "16",
+                    "60",
+                    "3",
+                    "5",
+                    "N",
+                ],
+                &[
+                    "G1_medium",
+                    "G1",
+                    "stredne uľahnutá",
+                    "štrk (GW)",
+                    "",
+                    "",
+                    "36",
+                    "41",
+                    "",
+                    "",
+                    "",
+                    "250",
+                    "390",
+                    "U",
+                ],
+            ],
+        )];
+        let p = presets(&tables);
+        assert_eq!(p.len(), 2);
+        let mut soil = Soil {
+            c: Some(12.0),
+            ..Default::default()
+        };
+        p[0].apply(&mut soil);
+        assert_eq!(soil.class, "F5");
+        assert_eq!(
+            (soil.phi, soil.c, soil.edef),
+            (Some(19.0), Some(8.0), Some(3.0))
+        );
+        assert_eq!(
+            (soil.gamma, soil.nu, soil.cu),
+            (Some(20.0), Some(0.4), Some(60.0))
+        );
+        assert!(soil.soft);
+        p[1].apply(&mut soil);
+        assert_eq!((soil.phi, soil.edef), (Some(36.0), Some(250.0)));
+        // the gravel's source gives no c, γ, ν: none is kept from before
+        assert_eq!(
+            (soil.c, soil.gamma, soil.nu, soil.cu),
+            (None, None, None, None)
+        );
+        assert!(!soil.soft);
+        assert!(p[1].label().starts_with("G1 stredne uľahnutá – štrk (GW)"));
+    }
+
+    #[test]
+    fn a_soil_prescribed_by_its_bearing_reads_as_a_staticians_report() {
+        // George 2026-12-16, a statician's report: "Rdt = 250 kPa v hĺbke
+        // min. 1,00 m do rastlého terénu"
+        let soil = Soil {
+            gamma: Some(19.0),
+            assumed: true,
+            natural_depth: Some(PRESCRIBED_DEPTH),
+            ..Default::default()
+        };
+        let c = Check {
+            rows: vec![Row {
+                id: ElementId::default(),
+                name: "Základový pás 01".into(),
+                strip: true,
+                verdict: String::new(),
+                sigma_d: Some(60.0),
+                rd: Some(PRESCRIBED_RD),
+                s: None,
+                lines: vec![],
+            }],
+            ..Default::default()
+        };
+        let t = report_text(&soil, Some(PRESCRIBED_RD), &c, &test_tables()).unwrap();
+        eprintln!("{t}");
+        assert!(t.contains("pre návrhovú únosnosť základovej pôdy Rd = 250 kPa v hĺbke min. 1,00 m do rastlého terénu"));
+        assert!(t.contains("objemová tiaž γ = 19,0 kN/m³, podzemná voda"));
+        assert!(t.contains("σd/Rd = 0,24"));
+        assert!(t.contains("najmenej Rd = 250 kPa a škára je v rastlom teréne"));
+        assert!(!t.contains("trieda"));
     }
 }
