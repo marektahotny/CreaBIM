@@ -1522,6 +1522,12 @@ fn opening_items(
             let (color, surface) = match (part, o.kind, material) {
                 (Part::Glass | Part::LeafGlass, ..) => (GLASS_COLOR, GLASS_SURFACE),
                 (Part::Handle, ..) => ([0.72, 0.73, 0.75], [0.3, 1.0, 1.0]),
+                // a door's lights and panels are of the leaf's material,
+                // the whole door one material (George 2026-12-16)
+                (Part::Panel, _, None) if o.door.is_some() => (
+                    o.door.as_ref().map_or([0.5; 3], |d| d.leaf.color()),
+                    PLAIN_SURFACE,
+                ),
                 (Part::Panel, _, None) => ([0.80, 0.80, 0.78], PLAIN_SURFACE),
                 // a door as joinery: its frame and leaf in their own colours
                 (Part::Frame, OpeningKind::Door, None) if o.door.is_some() => (
