@@ -271,9 +271,10 @@ fn duct_friction(gp: bool, flow_m3h: f64, d_mm: f64) -> f64 {
 /// (George 2026-12-16: "pozri atrea, alebo systemair"): the duct
 /// connections of Systemair's rectangular baffle silencer LDR, 30-15 to
 /// 120-50 (shop.systemair.com, LDR variants, B × H, 12/2026), and
-/// ATREA's flat galvanised floor channel PKP 200 × 50 (Katalóg prvkov
-/// 26/06, Podlahový kanál pozinkovaný).
+/// ATREA's flat galvanised floor channels PKP 160 × 40 and 200 × 50
+/// (Katalóg prvkov 26/06, Plochý podlahový rozvod).
 pub const RECT_SIZES: &[(f64, f64)] = &[
+    (160.0, 40.0),
     (200.0, 50.0),
     (300.0, 150.0),
     (400.0, 200.0),
@@ -307,7 +308,7 @@ pub fn rect_equivalent(w: f64, h: f64) -> f64 {
 /// `v_max`, for a duct drawn `drawn_h` mm high: the smallest section no
 /// higher than drawn (it keeps to the space the duct was drawn in), else
 /// the smallest of any height, else the largest made. The flat floor
-/// channel only for a duct drawn as flat as it.
+/// channels only for a duct drawn as flat as they (50 mm or less).
 pub fn rect_for(flow_m3h: f64, v_max: f64, drawn_h: f64) -> (f64, f64) {
     let sizes = || {
         RECT_SIZES
@@ -728,7 +729,8 @@ mod tests {
         assert_eq!(rect_for(1000.0, 3.0, 200.0), (500.0, 250.0));
         // 400×200 carries 576 m³/h at 2 m/s
         assert_eq!(rect_for(500.0, 2.0, 200.0), (400.0, 200.0));
-        // the flat channel only for a duct drawn as flat as it
+        // the flat channels only for a duct drawn as flat as they
+        assert_eq!(rect_for(60.0, 3.0, 50.0), (160.0, 40.0));
         assert_eq!(rect_for(80.0, 3.0, 50.0), (200.0, 50.0));
         assert_eq!(rect_for(80.0, 3.0, 200.0), (300.0, 150.0));
         // beyond the largest: the largest
