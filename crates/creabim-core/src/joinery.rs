@@ -1485,6 +1485,13 @@ pub struct DoorLayout {
     pub side_width: f64,
     pub top: bool,
     pub top_height: f64,
+    /// The solid frame round each light's glass, m: a light is no bare
+    /// glass but a panel with a pane in it (George 2026-12-16: "aspoň
+    /// cca 100 mm z každej strany musí byť pevný rám").
+    pub light_frame: f64,
+    /// The top light framed like the side lights; it need not be
+    /// (George 2026-12-16: "horný nemusí mať, ale môže mať").
+    pub top_frame: bool,
     /// How the leaves are glazed: none, or one of the layouts.
     pub glazing: Option<GlazingLayout>,
     /// What share of a leaf's height one pane or the stacked panes
@@ -1504,6 +1511,8 @@ impl Default for DoorLayout {
             side_width: 0.4,
             top: false,
             top_height: 0.4,
+            light_frame: LIGHT_FRAME,
+            top_frame: false,
             glazing: None,
             share: (2, 3),
             glass: Glass::default(),
@@ -1560,11 +1569,18 @@ impl DoorLayout {
                 glass: self.glazing.map(|_| self.glass),
             })
         };
-        let light = || {
+        let frame = (mm(self.light_frame.max(LIGHT_FRAME)) * 1000.0).round() as u16;
+        let light = |framed: bool| {
             FrameNode::Leaf(Sash {
                 op: LeafOp::Fixed,
-                panel: false,
-                glazing: None,
+                panel: framed,
+                glazing: framed.then_some(Glazing {
+                    left: frame,
+                    right: frame,
+                    top: frame,
+                    bottom: frame,
+                    ..Glazing::FULL
+                }),
                 glass: Some(self.glass),
             })
         };
@@ -1572,12 +1588,13 @@ impl DoorLayout {
             let (aw, ah) = allowance;
             return (leaf(0), mm(leaves[0] + aw), mm(lh + ah));
         }
-        let sw = self.side_width.max(0.1);
+        let least = 2.0 * self.light_frame.max(LIGHT_FRAME) + 0.1;
+        let sw = self.side_width.max(least);
         let mut sizes = vec![];
         let mut parts = vec![];
         if self.side.left() {
             sizes.push(sw);
-            parts.push(light());
+            parts.push(light(true));
         }
         for (i, w) in leaves.iter().enumerate() {
             sizes.push(*w);
@@ -1585,7 +1602,7 @@ impl DoorLayout {
         }
         if self.side.right() {
             sizes.push(sw);
-            parts.push(light());
+            parts.push(light(true));
         }
         let row_w: f64 = sizes.iter().sum();
         let row = if parts.len() == 1 {
@@ -1601,11 +1618,15 @@ impl DoorLayout {
         if !self.top {
             return (row, w, mm(lh + fw));
         }
-        let th = self.top_height.max(0.1);
+        let th = if self.top_frame {
+            self.top_height.max(least)
+        } else {
+            self.top_height.max(0.1)
+        };
         let node = FrameNode::Split {
             across: false,
             sizes: vec![mm(th), mm(lh)],
-            parts: vec![light(), row],
+            parts: vec![light(self.top_frame), row],
         };
         // the head, the light, the transom and the leaves
         (node, w, mm(fw + th + fw + lh))
@@ -1649,6 +1670,9 @@ impl DoorLayout {
             (false, true) => SideLights::Right,
             _ => SideLights::None,
         };
+        if let Some(g) = left.or(right).or(top).and_then(|f| f.sash.glazing) {
+            l.light_frame = mm(g.left as f64 / 1000.0).max(LIGHT_FRAME);
+        }
         if let Some(f) = left.or(right) {
             l.side_width = mm(f.x1 - f.x0);
             if sash.and_then(|s| s.glass).is_none() {
@@ -1659,11 +1683,16 @@ impl DoorLayout {
         }
         if let Some(f) = top {
             l.top = true;
+            l.top_frame = f.sash.panel && f.sash.glazing.is_some();
             l.top_height = mm(f.y1 - f.y0);
         }
         l
     }
 }
+
+/// The least solid frame round a side or top light's glass, m (George
+/// 2026-12-16: at least about 100 mm on every side).
+pub const LIGHT_FRAME: f64 = 0.1;
 
 /// The usual leaf heights, m: 1970 and the taller 2097 (Sepos, katalóg
 /// 2026 s. 4: "standardní výška 197 cm", "209,7 cm").
@@ -2158,6 +2187,39 @@ mod tests {
         assert!((back.side_width - 0.4).abs() < 1e-9);
         assert_eq!(back.glazing, Some(GlazingLayout::Pane));
         assert_eq!(back.glass.ug(), Some(0.5));
+        // every light is a solid frame at least 100 mm round its glass
+        // (George 2026-12-16), never bare glass
+        let lights: Vec<_> = fields.iter().filter(|f| !f.sash.op.is_door()).collect();
+        assert_eq!(lights.len(), 3);
+        // the top light bare glass unless framed (George: "nemusí mať")
+        let top_light = lights.iter().find(|f| f.y0 > 1.97).unwrap();
+        assert!(!top_light.sash.panel && top_light.sash.glazing.is_none());
+        assert!(!back.top_frame);
+        let l = DoorLayout {
+            top_frame: true,
+            ..l
+        };
+        let (node, w, h) = l.build(fw, (0.16, 0.08));
+        let (fields, _) = node.layout_of(true, w, h, fw);
+        let lights: Vec<_> = fields.iter().filter(|f| !f.sash.op.is_door()).collect();
+        let back = DoorLayout::read(&node, w, h, fw, (0.16, 0.08));
+        assert!(back.top_frame);
+        for f in &lights {
+            assert!(f.sash.panel && f.sash.has_glass());
+            let g = f.sash.glazing.unwrap();
+            assert_eq!((g.left, g.right, g.top, g.bottom), (100, 100, 100, 100));
+            let p = g.pane(f.x0, f.x1, f.y0, f.y1).unwrap();
+            assert!((p[0] - f.x0 - 0.1).abs() < 1e-9 && (f.y1 - p[3] - 0.1).abs() < 1e-9);
+        }
+        assert!((back.light_frame - 0.1).abs() < 1e-9);
+        let wide = DoorLayout {
+            light_frame: 0.15,
+            ..l.clone()
+        };
+        let (node2, w2, h2) = wide.build(fw, (0.16, 0.08));
+        assert!(
+            (DoorLayout::read(&node2, w2, h2, fw, (0.16, 0.08)).light_frame - 0.15).abs() < 1e-9
+        );
         // one leaf, nothing else: the leaf in its frame's allowance
         let (node, w, h) = DoorLayout::default().build(fw, (0.1, 0.05));
         assert!(matches!(node, FrameNode::Leaf(_)));

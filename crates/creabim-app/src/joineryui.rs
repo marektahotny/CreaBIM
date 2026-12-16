@@ -1286,7 +1286,7 @@ fn door_layout_ui(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
                     ui.end_row();
                     if l.side != SideLights::None {
                         ui.label(t("Side light width"));
-                        changed |= mm_drag(ui, &mut l.side_width, 100.0, 3000.0);
+                        changed |= mm_drag(ui, &mut l.side_width, 300.0, 3000.0);
                         ui.end_row();
                     }
                     ui.label(t("Top light"));
@@ -1295,6 +1295,15 @@ fn door_layout_ui(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
                     if l.top {
                         ui.label(t("Top light height"));
                         changed |= mm_drag(ui, &mut l.top_height, 100.0, 3000.0);
+                        ui.end_row();
+                        ui.label(t("Top light framed"));
+                        changed |= ui.checkbox(&mut l.top_frame, "").changed();
+                        ui.end_row();
+                    }
+                    if l.side != SideLights::None || (l.top && l.top_frame) {
+                        ui.label(t("Light frame"))
+                            .on_hover_text(t("The solid frame round the light's glass, at least 100 mm"));
+                        changed |= mm_drag(ui, &mut l.light_frame, 100.0, 500.0);
                         ui.end_row();
                     }
                     ui.label(t("Leaf glazing"));
