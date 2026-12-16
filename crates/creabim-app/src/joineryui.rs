@@ -489,7 +489,9 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
     };
     for f in &fields {
         let sw = sash(f);
-        let fill = if f.sash.op.is_door() {
+        // a door is one material: its lights' frames and panels are
+        // drawn like its leaves (George 2026-12-16)
+        let fill = if f.sash.op.is_door() || (s.door && f.sash.panel) {
             leaf
         } else if f.sash.panel {
             panel

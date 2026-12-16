@@ -476,7 +476,9 @@ pub(super) fn seat_fields(
                 });
             c
         });
-        changed |= crate::props::row(ui, "Leaf material", |ui| {
+        // one material for the whole door, its lights too; the frame its
+        // own (George 2026-12-16)
+        changed |= crate::props::row(ui, "Door material", |ui| {
             let mut c = false;
             egui::ComboBox::from_id_salt("door_leaf")
                 .icon(crate::props::combo_icon)
