@@ -1241,7 +1241,7 @@ fn soil_rows(
     let presets = foundation::presets(tables);
     if !presets.is_empty() {
         ui.label(t("Fill the soil from guiding values"))
-            .on_hover_text(t("Guiding values by class and consistency or density (the withdrawn STN 73 1001:1987 and the GEO5 catalogue, as the source in each row says). The lower bound of a range is taken; what the source does not give is cleared and has to be entered."));
+            .on_hover_text(t("Guiding values by class and consistency or density (the withdrawn STN 73 1001:1987 and the GEO5 catalogue, as the source in each row says). The lower bound of a range is taken; what the source does not give is cleared and has to be entered. With Rd ticked, a row's tabular Rdt replaces it."));
         let mut chosen: Option<usize> = None;
         egui::ComboBox::from_id_salt("statics.soil_preset")
             .selected_text(t("choose…"))
@@ -1255,6 +1255,11 @@ fn soil_rows(
             });
         if let Some(i) = chosen {
             presets[i].apply(soil);
+            // a prescribed Rd becomes the soil's tabular Rdt, where its
+            // source gives one
+            if let (Some(r), true) = (presets[i].rdt, ground_rd.is_some()) {
+                *ground_rd = Some(r);
+            }
         }
         ui.end_row();
     }

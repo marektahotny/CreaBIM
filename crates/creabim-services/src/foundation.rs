@@ -194,13 +194,21 @@ pub struct SoilPreset {
     pub cu: Option<f64>,
     pub edef: Option<(f64, f64)>,
     pub source: String,
+    /// The tabular design bearing Rdt, kPa, where the source gives one,
+    /// and what it holds for (depth, width).
+    pub rdt: Option<f64>,
+    pub rdt_note: String,
 }
 
 impl SoilPreset {
     /// What the picker shows: "F6 tuhá – íl … (GEO5 podľa …)".
     pub fn label(&self) -> String {
+        let rdt = self
+            .rdt
+            .map(|r| format!(", Rdt {r:.0} kPa"))
+            .unwrap_or_default();
         format!(
-            "{} {} – {} ({})",
+            "{} {} – {}{rdt} ({})",
             self.class, self.state, self.name, self.source
         )
     }
@@ -254,6 +262,8 @@ pub fn presets(tables: &[ParamTable]) -> Vec<SoilPreset> {
             cu: num(r, "cu"),
             edef: range(r, "edef_min", "edef_max"),
             source: col(r, "source"),
+            rdt: num(r, "rdt"),
+            rdt_note: col(r, "rdt_note"),
         })
         .collect()
 }
@@ -1854,7 +1864,7 @@ pub(crate) mod tests {
             T_SOILS,
             &[
                 "key", "class", "state", "name", "gamma", "nu", "phi_min", "phi_max", "c_min",
-                "c_max", "cu", "edef_min", "edef_max", "source",
+                "c_max", "cu", "edef_min", "edef_max", "source", "rdt", "rdt_note",
             ],
             &[
                 &[
@@ -1872,6 +1882,8 @@ pub(crate) mod tests {
                     "3",
                     "5",
                     "N",
+                    "200",
+                    "D ≤ 1,5 m",
                 ],
                 &[
                     "G1_medium",
@@ -1917,6 +1929,8 @@ pub(crate) mod tests {
         );
         assert!(!soil.soft);
         assert!(p[1].label().starts_with("G1 stredne uľahnutá – štrk (GW)"));
+        assert_eq!((p[0].rdt, p[1].rdt), (Some(200.0), None));
+        assert!(p[0].label().contains(", Rdt 200 kPa (N)"));
     }
 
     #[test]
