@@ -3031,6 +3031,125 @@ pub fn water_item(kind: Kind, area: f64, p: f64, one_storey: bool) -> Option<(u8
     Some(ROWS[i])
 }
 
+/// Annex 1's item, DN and tank, with the zone's code and area.
+type WorstZone = ((u8, u32, u32), String, f64);
+
+/// Annex 1, § 6 (2) of decree 699/2004: the zone that needs most water
+/// (its item, DN and tank, code and area), and whether a zone has no row.
+fn worst_water_zone(
+    model: &Model,
+    s: &FireSetup,
+    risks: &[crate::firerisk::ZoneRisk],
+) -> (Option<WorstZone>, bool) {
+    let p = persons(model);
+    let many = |limit: u32| {
+        matches!(
+            s.kind,
+            Kind::HousingB | Kind::Health | Kind::HealthBeds | Kind::Social
+        ) && p.total > limit
+    };
+    let one_storey = crate::firezones::fire_height(model).is_none_or(|h| h.above <= 1);
+    let mut worst: Option<WorstZone> = None;
+    let mut no_row = false;
+    for z in risks {
+        if z.no_risk || (z.area < 30.0 && !many(10)) {
+            continue;
+        }
+        match water_item(s.kind, z.area, z.p, one_storey) {
+            Some(item) => {
+                if worst.as_ref().is_none_or(|w| item.0 > w.0 .0) {
+                    worst = Some((item, z.code.clone(), z.area));
+                }
+            }
+            None => no_row = true,
+        }
+    }
+    (worst, no_row)
+}
+
+/// What the fire report says of the water for fire fighting: the item
+/// of annex 1 of decree 699/2004, the least DN and tank, Q at 0,8 and
+/// 1,5 m/s of STN 92 0400 tab. 2 where the tables are loaded, and the
+/// zone that sets it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaterNeed {
+    pub item: u8,
+    pub dn: u32,
+    pub tank: u32,
+    pub q: Option<(String, String)>,
+    pub zone: String,
+    pub area: f64,
+}
+
+/// The water for fire fighting the zones need; none where the kind of
+/// building is not set, there are no zones, or annex 1 has no row.
+pub fn water_need(model: &Model) -> Option<WaterNeed> {
+    let s = setup(model);
+    if s.kind == Kind::Unset {
+        return None;
+    }
+    let risks = crate::firerisk::zones(model);
+    let (worst, no_row) = worst_water_zone(model, &s, &risks);
+    if no_row {
+        return None;
+    }
+    let ((item, dn, tank), zone, area) = worst?;
+    let q = crate::firerisk::table(model, "fire_water_q").and_then(|t| {
+        let key = item.to_string();
+        t.row(&key)?;
+        Some((
+            t.cell(&key, "q08").to_string(),
+            t.cell(&key, "q15").to_string(),
+        ))
+    });
+    Some(WaterNeed {
+        item,
+        dn,
+        tank,
+        q,
+        zone,
+        area,
+    })
+}
+
+/// The hydrants drawn in the site plan, with their straight distance to
+/// the nearest outer wall's face, m.
+pub fn hydrant_distances(model: &Model) -> Vec<(ElementId, f64)> {
+    let walls = crate::firezones::outer_walls(model);
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Sketch(sk) => match sk.mark {
+                Some(
+                    creabim_core::utility::SiteMark::HydrantAbove
+                    | creabim_core::utility::SiteMark::HydrantBelow,
+                ) => sk
+                    .points
+                    .first()
+                    .map(|p| (e.id, sk.plane.to_model(*p).truncate())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .filter_map(|(id, at)| {
+            let d = walls
+                .iter()
+                .map(|w| {
+                    let (a, b) = (w.wall.start, w.wall.end);
+                    let ab = b - a;
+                    let t = if ab.length_squared() > 1e-12 {
+                        ((at - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    (a + ab * t).distance(at) - w.wall.thickness / 2.0
+                })
+                .fold(f64::INFINITY, f64::min);
+            d.is_finite().then_some((id, d))
+        })
+        .collect()
+}
+
 /// Water for fire fighting (decree 699/2004 Z. z.): the main and tank
 /// the zones ask (annex 1), hose devices (§ 10 (2)), the hydrants
 /// drawn in the site plan (§ 8 (9)).
@@ -3049,23 +3168,7 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             Kind::HousingB | Kind::Health | Kind::HealthBeds | Kind::Social
         ) && p.total > limit
     };
-    let one_storey = crate::firezones::fire_height(model).is_none_or(|h| h.above <= 1);
-    // annex 1, § 6 (2): the zone that needs most
-    let mut worst: Option<((u8, u32, u32), String, f64)> = None;
-    let mut no_row = false;
-    for z in &risks {
-        if z.no_risk || (z.area < 30.0 && !many(10)) {
-            continue;
-        }
-        match water_item(s.kind, z.area, z.p, one_storey) {
-            Some(item) => {
-                if worst.as_ref().is_none_or(|w| item.0 > w.0 .0) {
-                    worst = Some((item, z.code.clone(), z.area));
-                }
-            }
-            None => no_row = true,
-        }
-    }
+    let (worst, no_row) = worst_water_zone(model, s, &risks);
     if no_row {
         out.push(
             Finding::new(
@@ -3293,24 +3396,8 @@ fn water(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         );
         return;
     }
-    let walls = crate::firezones::outer_walls(model);
-    for (id, at) in &hydrants {
-        let d = walls
-            .iter()
-            .map(|w| {
-                let (a, b) = (w.wall.start, w.wall.end);
-                let ab = b - a;
-                let t = if ab.length_squared() > 1e-12 {
-                    ((*at - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                (a + ab * t).distance(*at) - w.wall.thickness / 2.0
-            })
-            .fold(f64::INFINITY, f64::min);
-        if !d.is_finite() {
-            continue;
-        }
+    for (id, d) in hydrant_distances(model) {
+        let id = &id;
         let ok = d >= near - 1e-6 && d <= far + 1e-6;
         out.push(
             Finding::new(

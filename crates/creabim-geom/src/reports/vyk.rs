@@ -101,23 +101,32 @@ pub fn source(cx: &Ctx) -> Vec<Block> {
             .find(|(k, _)| k.starts_with(key))
             .map(|(_, v)| v.clone())
     };
-    if let Some((u, e, _)) = outdoor.first() {
+    // the kind and its parameters, no maker (George 2026-12-16)
+    if let Some((u, _, _)) = outdoor.first() {
         let out_kw = param(u, "Tepelný výkon A-7/W35")
             .map(|v| format!(" s tepelným výkonom {v} pri A-7/W35"))
             .unwrap_or_default();
+        let what = if indoor
+            .iter()
+            .any(|(i, ..)| heat::tank_litres(i.kind).is_some())
+        {
+            "Na vykurovanie a prípravu TV"
+        } else {
+            "Na vykurovanie"
+        };
         text += &format!(
-            "Na vykurovanie a prípravu TV bolo navrhnuté tepelné čerpadlo vzduch-voda {}{out_kw}",
-            tzb::object_name(e)
+            "{what} bolo navrhnuté tepelné čerpadlo vzduch–voda v delenom vyhotovení (split) – \
+             vonkajšia jednotka{out_kw}"
         );
-        if let Some((_, ie, _)) = indoor.first() {
-            text += &format!(" s vnútornou jednotkou {}", tzb::object_name(ie));
+        if let Some((iu, ..)) = indoor.first() {
+            text += &format!(", a {}", iu.kind.neutral());
         }
         text += ".";
         if let Some(r) = param(u, "Chladivo") {
             text += &format!(" Chladivo {r}.");
         }
-    } else if let Some((_, e, _)) = indoor.first() {
-        text += &format!("Ako zdroj tepla je navrhnutý {}.", tzb::object_name(e));
+    } else if let Some((u, _, _)) = indoor.first() {
+        text += &format!("Ako zdroj tepla je navrhnutý {}.", u.kind.neutral());
     }
     if let Some((u, _, _)) = indoor.first() {
         if let Some(l) = heat::tank_litres(u.kind) {
@@ -203,9 +212,9 @@ pub fn system(cx: &Ctx) -> Vec<Block> {
             fill("rúrky podlahového vykurovania")
         } else {
             format!(
-                "{} {}",
-                and_list(&tzb::type_names(&pipes)),
-                tzb::sizes(&pipes).join(", ")
+                "{} – {}",
+                tzb::sizes(&pipes).join(", "),
+                and_list(&tzb::type_names(&pipes))
             )
         };
         let boards = tzb::ufh_boards(m);
@@ -229,7 +238,7 @@ pub fn system(cx: &Ctx) -> Vec<Block> {
         let mut t = format!(
             "Podlahové vykurovanie je navrhnuté na teplotný spád {}/{} °C{mixing}. Vykurovaciu \
              plochu tvoria vykurovacie rúrky {pipe} zabetónované v konštrukcii podlahy, uložené \
-             na systémovej doske {board}. Rozteč rúrok je {spacing} mm. Vykurovanie je \
+             na systémovej doske – {board}. Rozteč rúrok je {spacing} mm. Vykurovanie je \
              navrhnuté tak, že najdlhší vykurovací okruh má {} m rúrok. Pri všetkých prechodoch \
              podlahovej rúrky cez dilatačnú škáru alebo stenu, pod dverami, ako aj pri napojení \
              rúrky na teleso rozdeľovača, sa rúrka opatrí v mieste prechodu ochrannou rúrkou \
@@ -247,18 +256,23 @@ pub fn system(cx: &Ctx) -> Vec<Block> {
             n(f.power_kw, 2),
             f.loops
         );
+        // the manifolds by their circuits, no maker (George 2026-12-16)
         t += &if manifolds.is_empty() {
             ".".to_string()
         } else {
-            {
-                // "Rozdeľovač HERZ … – 13 okr." reads "z rozdeľovača HERZ …"
-                let names: Vec<String> = manifolds
-                    .iter()
-                    .map(|m| m.strip_prefix("Rozdeľovač ").unwrap_or(m).to_string())
-                    .collect();
-                let list = and_list(&tzb::counted(names));
-                let end = if list.ends_with('.') { "" } else { "." };
-                format!(", ktoré sú vyvedené z rozdeľovača {list}{end}")
+            let known: Vec<String> = manifolds.iter().flatten().map(|n| n.to_string()).collect();
+            let circuits = if known.len() == manifolds.len() {
+                format!(" s {} okruhmi", and_list(&known))
+            } else {
+                String::new()
+            };
+            if manifolds.len() == 1 {
+                format!(", ktoré sú vyvedené z rozdeľovača podlahového vykurovania{circuits}.")
+            } else {
+                format!(
+                    ", ktoré sú vyvedené z {} rozdeľovačov podlahového vykurovania{circuits}.",
+                    manifolds.len()
+                )
             }
         };
         if !f.short.is_empty() {
@@ -360,9 +374,11 @@ pub fn doc(cx: &Ctx) -> Doc {
     let material = if ukp.is_empty() {
         fill("rozvody ÚK – v modeli nie sú nakreslené")
     } else {
-        let insul = tzb::floor_heat(m)
-            .map(|f| f.insulation)
-            .unwrap_or_else(|| fill("výrobok izolácie"));
+        let insul = match tzb::floor_heat(m).map(|f| f.insulation) {
+            Some(k) if !k.is_empty() => format!(" {k}"),
+            Some(_) => String::new(),
+            None => format!(" {}", fill("materiál izolácie")),
+        };
         let thick = tzb::insulations(&mains)
             .iter()
             .map(|t| format!("{} mm", n(*t, 0)))
@@ -371,7 +387,7 @@ pub fn doc(cx: &Ctx) -> Doc {
         format!(
             "Celá vykurovacia sústava bude vyhotovená z rúr {} predpísanej dimenzie ({}) \
              spájaných lisovanými tvarovkami. Rozvody od zdroja tepla k rozdeľovačom a k \
-             vykurovacím telesám budú izolované izoláciou {insul}{}.",
+             vykurovacím telesám budú izolované tepelnou izoláciou{insul}{}.",
             and_list(&tzb::type_names(&ukp)),
             tzb::sizes(&mains).join(", "),
             if thick.is_empty() {
@@ -406,7 +422,39 @@ pub fn doc(cx: &Ctx) -> Doc {
                 .map(|w| format!(" (príkon {} kW)", n(w / 1000.0, 2)))
                 .unwrap_or_default()
         ),
-        None => fill("prívod pre zdroj tepla"),
+        // the units' own data sheets: their supply and the electric
+        // backup heater, where the maker gives its power
+        None => {
+            let param = |u: &heat::HeatUnit, key: &str| {
+                u.params
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+            };
+            let mut parts = vec![];
+            for (u, ..) in &units {
+                let Some(v) = param(u, "Napájanie") else {
+                    continue;
+                };
+                let what = if heat::is_hp_outdoor(u.kind) {
+                    "vonkajšiu jednotku tepelného čerpadla"
+                } else if u.kind.is_heat_pump() {
+                    "vnútornú jednotku tepelného čerpadla"
+                } else {
+                    "zdroj tepla"
+                };
+                let backup = param(u, "Elektrický dohrev")
+                    .filter(|b| b.starts_with(|c: char| c.is_ascii_digit()))
+                    .map(|b| format!(", elektrický dohrev {b}"))
+                    .unwrap_or_default();
+                parts.push(format!("{what} ({v}{backup})"));
+            }
+            if parts.is_empty() {
+                fill("prívod pre zdroj tepla")
+            } else {
+                format!("prívod so samostatným istením pre {}", and_list(&parts))
+            }
+        }
     };
     let tv = tzb::largest(&tzb::pipes(m, "TV")).unwrap_or_else(|| fill("dimenzia"));
     blocks.extend(cx.blocks(
@@ -435,7 +483,7 @@ pub fn doc(cx: &Ctx) -> Doc {
         "Skúšky",
         format!(
             "Po ukončení montážnych prác sa na dokončenom a nezakrytom systéme vykoná hydraulická \
-             tlaková skúška vodou v zmysle STN EN 14336 podľa postupu výrobcu rúrok (HERZ). Pred \
+             tlaková skúška vodou v zmysle STN EN 14336 podľa postupu výrobcu rúrok. Pred \
              skúškou sa zo systému demontujú meracie a bezpečnostné zariadenia (merače tepla, \
              tlakové expanzné nádoby, tlakové spínače), uzatvoria sa ventily na koncoch skúšaného \
              systému a otvoria všetky ventily v ňom; systém sa napustí vodou a riadne odvzdušní.\n\n\

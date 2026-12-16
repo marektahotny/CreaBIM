@@ -147,7 +147,21 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         format!("Parcely: {}", or_fill(&info.parcels)),
         format!("Katastrálne územie: {}", or_fill(&info.cadastre)),
         format!("Stavebník: {}", or_fill(&info.client)),
-        format!("Projektant časti PBS: {FILL}"),
+        format!(
+            "Projektant časti PBS: {}",
+            info.team
+                .iter()
+                .find(|m| m.profession.trim().eq_ignore_ascii_case("PBS"))
+                .map(|m| {
+                    let mut s = format!("{} {}", m.first.trim(), m.last.trim());
+                    if !m.licence.trim().is_empty() {
+                        s += &format!(", č. oprávnenia {}", m.licence.trim());
+                    }
+                    s.trim().to_string()
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| FILL.to_string())
+        ),
         "## Opis stavby".to_string(),
         storeys_sentence(
             fh.as_ref().map_or(f.above, |h| h.above),
@@ -164,7 +178,11 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             .collect();
         p.push(format!("{}: {}.", level_name(model, l), rooms.join(", ")));
     }
-    p.push(format!("Konštrukčné a dispozičné riešenie: {FILL}"));
+    let cx = crate::reports::Ctx::new(model);
+    p.push(format!(
+        "Konštrukčné a dispozičné riešenie: {}",
+        crate::reports::summary::structure_sentence(&cx).unwrap_or_else(|| FILL.to_string())
+    ));
     p.push("## Predpisy".to_string());
     p.push(
         match setup.regime() {
@@ -268,7 +286,9 @@ pub fn report(model: &Model) -> Vec<Chapter> {
     }
     p.extend(ups);
     p.push(format!(
-        "Opis konštrukcií (krov, podhľady, výplne otvorov): {FILL}"
+        "Opis konštrukcií (krov, podhľady, výplne otvorov): {}",
+        crate::reports::summary::constructions_sentence(&crate::reports::Ctx::new(model))
+            .unwrap_or_else(|| FILL.to_string())
     ));
     let borders = crate::firezones::border_doors(model);
     for g in &grades {
@@ -406,7 +426,8 @@ pub fn report(model: &Model) -> Vec<Chapter> {
                 }
             ));
         }
-        p.push("Požiadavky na ETICS podľa technologického predpisu ETICS (Weber), ktorý vychádza z STN 73 0802.".into());
+        // as the office's sample report for a family house words it
+        p.push("Kontaktný zatepľovací systém musí mať certifikát zhody podľa zákona NR SR č. 133/2013 Z. z. Použitá izolácia v zatepľovacom systéme musí zodpovedať požiadavkám STN EN 13501-1+A1.".into());
     }
     out.push(chapter("3. Stavebné konštrukcie", p));
 
@@ -542,9 +563,30 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             ));
         }
     }
-    p.push(format!(
-        "Požiarne nebezpečný priestor voči susedným pozemkom a stavbám: {FILL}"
-    ));
+    {
+        const SIDES: [&str; 8] = ["S", "SV", "V", "JV", "J", "JZ", "Z", "SZ"];
+        let d = crate::firezones::side_distances(model);
+        let given: Vec<String> = d
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| {
+                v.filter(|v| *v > 0.0)
+                    .map(|v| format!("{} {} m", SIDES[i], num(v, 2)))
+            })
+            .collect();
+        if given.is_empty() {
+            p.push(format!(
+                "Požiarne nebezpečný priestor voči susedným pozemkom a stavbám: {FILL}"
+            ));
+        } else {
+            p.push(format!(
+                "Požiarne nebezpečný priestor siaha od fasád do vzdialenosti: {}. Požiarne \
+                 nebezpečný priestor nesmie zasahovať na susedné pozemky ani stavby; \
+                 vzdialenosť fasád od hraníc pozemku a od susedných stavieb: {FILL}",
+                given.join(", ")
+            ));
+        }
+    }
     out.push(chapter("5. Odstupové vzdialenosti", p));
 
     // 6. Technické zariadenia
@@ -576,7 +618,13 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         {
             continue;
         }
-        let name = model.get(r.id).map(|t| t.name.clone()).unwrap_or_default();
+        // the kind, not the maker (George 2026-12-16)
+        let name = t
+            .catalogue
+            .as_deref()
+            .and_then(creabim_core::catalogue::heat::of_key)
+            .map(|k| k.0.neutral().to_string())
+            .unwrap_or_default();
         let line = match room_at(o.level, o.position) {
             Some(room) => format!("{name} – {room}"),
             None => format!("{name} – v exteriéri"),
@@ -659,13 +707,51 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             }
         }
     }
-    p.push(format!(
-        "Zásobovanie vodou na hasenie požiarov (STN 92 0400): {FILL}"
-    ));
+    p.push(match crate::firecheck::water_need(model) {
+        Some(w) => format!(
+            "Zásobovanie vodou na hasenie požiarov: pre požiarny úsek s najväčšou potrebou {} \
+             (S = {} m²) sa vyžaduje vodovodné potrubie najmenej DN {} (vyhl. 699/2004 Z. z., \
+             § 8 ods. 11), pri zásobovaní z nádrže jej objem najmenej {} m³ (§ 7 ods. 6); \
+             príloha 1, položka {}{}.",
+            w.zone,
+            num(w.area, 1),
+            w.dn,
+            w.tank,
+            w.item,
+            w.q.map_or(String::new(), |(q08, q15)| format!(
+                "; potrebný prietok Q = {q08} l/s pri rýchlosti 0,8 m/s, resp. {q15} l/s pri \
+                 1,5 m/s (STN 92 0400, tab. 2)"
+            ))
+        ),
+        None => format!("Zásobovanie vodou na hasenie požiarov (STN 92 0400): {FILL}"),
+    });
     p.push(if above + below > 0 {
-        format!(
-            "V situácii sú zakreslené vonkajšie hydranty: nadzemné {above}, podzemné {below}. Ich vzdialenosť od stavby: {FILL}"
-        )
+        let d = crate::firecheck::hydrant_distances(model);
+        let far = if crate::firecheck::setup(model).kind == creabim_core::firesetup::Kind::HousingA {
+            200.0
+        } else {
+            80.0
+        };
+        let ds: Vec<String> = d.iter().map(|(_, v)| format!("{} m", num(*v, 1))).collect();
+        let ok = d.iter().all(|(_, v)| *v >= 5.0 - 1e-6 && *v <= far + 1e-6);
+        if ds.is_empty() {
+            format!(
+                "V situácii sú zakreslené vonkajšie hydranty: nadzemné {above}, podzemné {below}. Ich vzdialenosť od stavby: {FILL}"
+            )
+        } else {
+            format!(
+                "V situácii sú zakreslené vonkajšie hydranty: nadzemné {above}, podzemné {below}. \
+                 Ich priama vzdialenosť od stavby je {}; požiadavka je 5 až {} m od stavby po \
+                 trase hadíc alebo príjazdu (vyhl. 699/2004 Z. z., § 8 ods. 9){}",
+                ds.join(", "),
+                num(far, 0),
+                if ok {
+                    ".".to_string()
+                } else {
+                    format!(" – nevyhovuje: {FILL}")
+                }
+            )
+        }
     } else {
         format!("Vonkajšie hydranty: {FILL}")
     });

@@ -16,6 +16,10 @@ fn p(t: impl Into<String>) -> Block {
 }
 
 pub(crate) fn lower_first(s: &str) -> String {
+    // an abbreviation stays as it is ("XPS", "PVC")
+    if s.chars().nth(1).is_some_and(|c| c.is_uppercase()) {
+        return s.to_string();
+    }
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_lowercase().chain(c).collect(),
@@ -286,6 +290,420 @@ pub(crate) fn roofs(cx: &Ctx) -> Vec<String> {
     out
 }
 
+/// The outer walls of every storey.
+fn outer_wall_ids(cx: &Ctx) -> std::collections::HashSet<creabim_core::ElementId> {
+    let m = cx.model;
+    let mut outer = std::collections::HashSet::new();
+    for (id, ..) in creabim_core::levels::sorted(m) {
+        outer.extend(crate::sitefoot::outer_walls(m, id));
+    }
+    outer
+}
+
+/// The load-bearing system the outer walls' structure layers make, by
+/// the largest wall area of one kind of material (the masonry of the
+/// storeys outweighs the concrete blocks of a plinth wall).
+fn bearing_system(cx: &Ctx) -> Option<&'static str> {
+    let m = cx.model;
+    let outer = outer_wall_ids(cx);
+    let mut by: Vec<(&'static str, f64)> = vec![];
+    let word = |mat: &creabim_core::Element| -> Option<&'static str> {
+        let ElementKind::Material(k) = &mat.kind else {
+            return None;
+        };
+        Some(match k.category.to_lowercase().as_str() {
+            "brick" | "block" | "masonry" | "stone" => "murovaným",
+            "wood" | "timber" => "dreveným",
+            "concrete" if mat.name.to_lowercase().contains("železobet") => "železobetónovým",
+            "concrete" => "betónovým",
+            "steel" => "oceľovým",
+            _ => return None,
+        })
+    };
+    for e in m.iter() {
+        let ElementKind::Wall(w) = &e.kind else {
+            continue;
+        };
+        if !outer.contains(&e.id) {
+            continue;
+        }
+        let area = w.start.distance(w.end) * w.height;
+        let mats: Vec<creabim_core::ElementId> = match creabim_core::assembly_of(m, e) {
+            Some((_, a)) => a
+                .layers
+                .iter()
+                .filter(|l| l.function == LayerFunction::Structure)
+                .filter_map(|l| l.material)
+                .collect(),
+            None => w.material.into_iter().collect(),
+        };
+        for id in mats {
+            let Some(k) = m.get(id).and_then(word) else {
+                continue;
+            };
+            match by.iter_mut().find(|x| x.0 == k) {
+                Some(x) => x.1 += area,
+                None => by.push((k, area)),
+            }
+        }
+    }
+    by.into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|x| x.0)
+}
+
+/// The paved areas of the site: "name area (surface)".
+fn paved_areas(cx: &Ctx) -> Vec<String> {
+    let m = cx.model;
+    let mut out = vec![];
+    for e in m.iter() {
+        let ElementKind::Site(s) = &e.kind else {
+            continue;
+        };
+        let creabim_core::site::SiteForm::Area {
+            boundary, holes, ..
+        } = &s.form
+        else {
+            continue;
+        };
+        let a = |p: &[glam::DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
+        let area = a(boundary) - holes.iter().map(|h| a(h)).sum::<f64>();
+        let name = creabim_core::words::sk(e.name.trim());
+        let surface = s
+            .material
+            .and_then(|id| m.get(id))
+            .map(|x| lower_first(&creabim_core::words::sk(x.name.trim())))
+            .filter(|x| !x.is_empty());
+        out.push(format!(
+            "{} {} m²{}",
+            lower_first(&name),
+            n(area, 2),
+            surface.map(|s| format!(" ({s})")).unwrap_or_default()
+        ));
+    }
+    out
+}
+
+/// The building's shape in plan from its roof's wall-plate outline:
+/// a rectangle, an L, a rectangle with one part set forward, else
+/// articulated. None without one roof to read it from.
+fn plan_shape(cx: &Ctx) -> Option<String> {
+    let roofs: Vec<&creabim_core::Roof> = cx
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Roof(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    let [r] = roofs.as_slice() else {
+        return None;
+    };
+    // the corners, without points in the middle of a straight side
+    let p = &r.boundary;
+    let k = p.len();
+    if k < 3 {
+        return None;
+    }
+    let mut c: Vec<glam::DVec2> = vec![];
+    for i in 0..k {
+        let a = p[(i + k - 1) % k];
+        let b = p[i];
+        let d = p[(i + 1) % k];
+        let (u, v) = (b - a, d - b);
+        if u.length() < 1e-6 || v.length() < 1e-6 {
+            continue;
+        }
+        if u.normalize().perp_dot(v.normalize()).abs() > 1e-3 {
+            c.push(b);
+        }
+    }
+    let k = c.len();
+    // right angles only
+    let square = (0..k).all(|i| {
+        let u = c[(i + 1) % k] - c[i];
+        let v = c[(i + 2) % k] - c[(i + 1) % k];
+        u.normalize().dot(v.normalize()).abs() < 0.02
+    });
+    if !square {
+        return Some("Pôdorys objektu je členitý.".into());
+    }
+    let ccw = creabim_core::polygon::signed_area2(&c) > 0.0;
+    let reflex: Vec<usize> = (0..k)
+        .filter(|&i| {
+            let u = c[i] - c[(i + k - 1) % k];
+            let v = c[(i + 1) % k] - c[i];
+            (u.perp_dot(v) > 0.0) != ccw
+        })
+        .collect();
+    Some(match (k, reflex.as_slice()) {
+        (4, _) => "Objekt má obdĺžnikový pôdorys.".into(),
+        (6, [_]) => "Objekt má pôdorys v tvare písmena L.".into(),
+        (8, [a, b]) if b - a == 3 || k + a - b == 3 => {
+            "Objekt má obdĺžnikový pôdorys s jednou predsunutou časťou.".into()
+        }
+        _ => "Pôdorys objektu je členitý.".into(),
+    })
+}
+
+/// The finishes of the walls: the facade's (outer walls' outermost
+/// finish layer), the plinth's, the inner plasters and the rooms'
+/// tiling with its heights.
+fn finishes(cx: &Ctx) -> Option<String> {
+    let m = cx.model;
+    let outer = outer_wall_ids(cx);
+    let name_of = |id: Option<creabim_core::ElementId>| {
+        id.and_then(|id| m.get(id))
+            .map(|x| lower_first(&creabim_core::words::sk(x.name.trim())))
+            .filter(|s| !s.is_empty())
+    };
+    let push = |v: &mut Vec<String>, s: String| {
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    };
+    let (mut facade, mut inner, mut plinth) = (vec![], vec![], vec![]);
+    for e in m.iter() {
+        let ElementKind::Wall(w) = &e.kind else {
+            continue;
+        };
+        let Some((_, a)) = creabim_core::assembly_of(m, e) else {
+            continue;
+        };
+        let is_outer = outer.contains(&e.id);
+        let k = a.layers.len();
+        for (i, l) in a.layers.iter().enumerate() {
+            if l.function != LayerFunction::Finish {
+                continue;
+            }
+            let Some(name) = name_of(l.material) else {
+                continue;
+            };
+            let s = format!("{name} hr. {} mm", n(l.thickness * 1000.0, 0));
+            // an outer wall's first layer faces out (its build-up runs
+            // from the outside in)
+            if is_outer && i == 0 && k > 1 {
+                push(&mut facade, s);
+            } else {
+                push(&mut inner, s);
+            }
+        }
+        if is_outer {
+            if let Some(p) = creabim_core::plinth::of_wall(m, w) {
+                let mut s = format!("do výšky {} mm nad upravený terén", n(p.above * 1000.0, 0));
+                if let Some(ins) = name_of(p.insulation) {
+                    s += &format!(
+                        ", tepelná izolácia {ins} hr. {} mm",
+                        n(p.thickness * 1000.0, 0)
+                    );
+                }
+                if let Some(mb) = name_of(p.membrane) {
+                    s += &format!(", za ňou {mb}");
+                }
+                if let Some(r) = name_of(p.render) {
+                    s += &format!(", povrchová úprava {r}");
+                }
+                push(&mut plinth, s);
+            }
+        }
+    }
+    // tiling, by its name and top, with the rooms it is in
+    let mut tiles: Vec<(String, String, Vec<String>)> = vec![];
+    for e in m.iter() {
+        let ElementKind::Room(r) = &e.kind else {
+            continue;
+        };
+        let room = e.name.trim().to_string();
+        for t in r.tilings() {
+            let name = if t.name.trim().is_empty() {
+                "keramický obklad".to_string()
+            } else {
+                lower_first(&creabim_core::words::sk(t.name.trim()))
+            };
+            let top = format!("do výšky {} m", n(t.top(), 2));
+            match tiles.iter_mut().find(|x| x.0 == name && x.1 == top) {
+                Some(x) => {
+                    if !room.is_empty() && !x.2.contains(&room) {
+                        x.2.push(room.clone())
+                    }
+                }
+                None => tiles.push((
+                    name,
+                    top,
+                    vec![room.clone()]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                )),
+            }
+        }
+    }
+    let mut out = vec![];
+    if !facade.is_empty() {
+        out.push(format!(
+            "Povrchová úprava fasády: {}.",
+            tzb::and_list(&facade)
+        ));
+    }
+    if !plinth.is_empty() {
+        out.push(format!("Sokel: {}.", plinth.join("; ")));
+    }
+    if !inner.is_empty() {
+        out.push(format!("Vnútorné omietky: {}.", tzb::and_list(&inner)));
+    }
+    if !tiles.is_empty() {
+        out.push(format!(
+            "Obklady stien: {}.",
+            tiles
+                .iter()
+                .map(|(nm, top, rooms)| if rooms.is_empty() {
+                    format!("{nm} {top}")
+                } else {
+                    format!("{nm} {top} ({})", rooms.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
+    (!out.is_empty()).then(|| out.join(" "))
+}
+
+/// The windows' and doors' make and finish, as the window and door list
+/// words them (in Slovak whatever the application's language):
+/// "okná – plastové okenné profily, plast (PVC) antracit RAL 7016 (8 ks)".
+fn joinery_words(cx: &Ctx) -> Option<String> {
+    use creabim_core::joinery::DoorMaterial;
+    use creabim_core::OpeningKind;
+    let m = cx.model;
+    let sk = creabim_core::words::sk;
+    let mut parts = vec![];
+    for (kind, word) in [(OpeningKind::Window, "okná"), (OpeningKind::Door, "dvere")] {
+        let mut kinds: Vec<(String, usize)> = vec![];
+        for e in m.iter() {
+            let ElementKind::Opening(o) = &e.kind else {
+                continue;
+            };
+            if o.kind != kind {
+                continue;
+            }
+            let make = if kind == OpeningKind::Window {
+                sk(crate::joinerylist::profiles(m, e.id))
+            } else {
+                let plastic = creabim_core::material_of(m, e)
+                    .is_some_and(|(_, k)| k.category.eq_ignore_ascii_case("plastic"));
+                sk(match o.door.as_ref().map(|d| d.leaf) {
+                    _ if plastic => "Plastic door",
+                    Some(DoorMaterial::Timber) => "Timber door",
+                    Some(DoorMaterial::Steel) => "Steel door",
+                    Some(DoorMaterial::Aluminium) => "Aluminium door",
+                    Some(DoorMaterial::Plastic) => "Plastic door",
+                    None => "Door",
+                })
+            };
+            let finish = creabim_core::material_of(m, e)
+                .map(|(x, _)| sk(x.name.trim()))
+                .unwrap_or_default();
+            let s = [make, finish]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .map(|s| lower_first(&s))
+                .collect::<Vec<_>>()
+                .join(", ");
+            match kinds.iter_mut().find(|x| x.0 == s) {
+                Some(x) => x.1 += 1,
+                None => kinds.push((s, 1)),
+            }
+        }
+        if !kinds.is_empty() {
+            parts.push(format!(
+                "{word} – {}",
+                kinds
+                    .iter()
+                    .map(|(s, c)| format!("{s} ({c} ks)"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// What the building stands on, as the reports word it ("betónových
+/// základových pásoch a pätkách").
+fn footing_words(m: &creabim_core::Model) -> Option<&'static str> {
+    use creabim_core::footing::FootingKind;
+    let ks: Vec<_> = m
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Footing(f) => Some(f.kind),
+            _ => None,
+        })
+        .collect();
+    if ks.contains(&FootingKind::Pile) {
+        Some("pilótach")
+    } else if ks.contains(&FootingKind::Strip) && ks.contains(&FootingKind::Pad) {
+        Some("betónových základových pásoch a pätkách")
+    } else if ks.contains(&FootingKind::Strip) {
+        Some("betónových základových pásoch")
+    } else if ks.contains(&FootingKind::Pad) {
+        Some("základových pätkách")
+    } else {
+        None
+    }
+}
+
+/// The structure in a few sentences, as the model has it: the bearing
+/// system, the footings, the roof and the shape in plan (the fire
+/// report's "Konštrukčné a dispozičné riešenie").
+pub(crate) fn structure_sentence(cx: &Ctx) -> Option<String> {
+    let m = cx.model;
+    let mut v = vec![];
+    if let Some(b) = bearing_system(cx) {
+        v.push(format!("Objekt s {b} nosným systémom"));
+    }
+    if let Some(f) = footing_words(m) {
+        if v.is_empty() {
+            v.push(format!("Objekt založený na {f}"));
+        } else {
+            v.push(format!("založený na {f}"));
+        }
+    }
+    let roof = m.iter().find_map(|e| match &e.kind {
+        ElementKind::Roof(r) => Some(roof_words(r.shape)),
+        _ => None,
+    });
+    if v.is_empty() {
+        return None;
+    }
+    let mut s = v.join(", ");
+    if let Some(r) = roof {
+        s += &format!(", prestrešený {r} strechou");
+    }
+    s.push('.');
+    if let Some(shape) = plan_shape(cx) {
+        s += &format!(" {shape}");
+    }
+    Some(s)
+}
+
+/// The roof, the ceilings' build-ups and the windows and doors, for
+/// the fire report's description of the constructions.
+pub(crate) fn constructions_sentence(cx: &Ctx) -> Option<String> {
+    let mut v = vec![];
+    let roof = roofs(cx);
+    if !roof.is_empty() {
+        v.push(format!("Strecha: {}.", roof.join(", ")));
+    }
+    let ceilings = build_ups(cx, |k| matches!(k, ElementKind::Ceiling(_)));
+    if !ceilings.is_empty() {
+        v.push(format!("Podhľady: {}.", ceilings.join("; ")));
+    }
+    if let Some(j) = joinery_words(cx) {
+        v.push(format!("Výplne otvorov: {j}."));
+    }
+    (!v.is_empty()).then(|| v.join(" "))
+}
+
 pub fn doc(cx: &Ctx) -> Doc {
     let m = cx.model;
     let i = &cx.info;
@@ -346,27 +764,9 @@ pub fn doc(cx: &Ctx) -> Doc {
         .map(|k| format!(" ({})", lower_first(&k)))
         .unwrap_or_default();
     let roof = roofs(cx);
-    let footing_kind = {
-        use creabim_core::footing::FootingKind;
-        let ks: Vec<_> = m
-            .iter()
-            .filter_map(|e| match &e.kind {
-                ElementKind::Footing(f) => Some(f.kind),
-                _ => None,
-            })
-            .collect();
-        if ks.contains(&FootingKind::Pile) {
-            "pilótach".to_string()
-        } else if ks.contains(&FootingKind::Strip) && ks.contains(&FootingKind::Pad) {
-            "betónových základových pásoch a pätkách".into()
-        } else if ks.contains(&FootingKind::Strip) {
-            "betónových základových pásoch".into()
-        } else if ks.contains(&FootingKind::Pad) {
-            "základových pätkách".into()
-        } else {
-            fill("založenie")
-        }
-    };
+    let footing_kind = footing_words(m)
+        .map(str::to_string)
+        .unwrap_or_else(|| fill("založenie"));
     let roof_shape = m
         .iter()
         .find_map(|e| match &e.kind {
@@ -375,7 +775,13 @@ pub fn doc(cx: &Ctx) -> Doc {
         })
         .unwrap_or_else(|| fill("zastrešenie"));
     let use_ = if i.building_use.trim().is_empty() {
-        fill("účel")
+        // the kind of building's code by decree 59/2025 (11xx are the
+        // residential buildings: bytové budovy) says what it is for
+        if i.building_kind.trim().starts_with("11") {
+            "bývanie".to_string()
+        } else {
+            fill("účel")
+        }
     } else {
         lower_first(i.building_use.trim())
     };
@@ -392,8 +798,20 @@ pub fn doc(cx: &Ctx) -> Doc {
             super::or_fill(&i.parcels),
             super::or_fill(&i.cadastre),
             fill("vzdialenosti od hraníc pozemku podľa situácie"),
-            fill("murovaným / dreveným"),
-            fill("spevnené plochy a oplotenie"),
+            bearing_system(cx)
+                .map(str::to_string)
+                .unwrap_or_else(|| fill("murovaným / dreveným")),
+            {
+                let paved = paved_areas(cx);
+                if paved.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "Súčasťou stavby sú spevnené plochy: {}.",
+                        tzb::and_list(&paved)
+                    )
+                }
+            },
         ),
     ));
 
@@ -562,10 +980,10 @@ pub fn doc(cx: &Ctx) -> Doc {
         }
         None => bal.push(("Potreba vody".into(), fill("výpočet vodovodu – osoby"))),
     }
-    if let Some((_, q)) = tzb::roof_runoff(m) {
+    if let Some(r) = tzb::roof_runoff(m) {
         bal.push((
             "Dažďové vody zo striech Q".into(),
-            format!("{} l/s", n(q, 2)),
+            format!("{} l/s", n(r.q_ls, 2)),
         ));
     }
     match tzb::heat_loss(m) {
@@ -641,7 +1059,7 @@ pub fn doc(cx: &Ctx) -> Doc {
             } else {
                 format!(" ({})", roof.join(", "))
             },
-            fill("tvar objektu v pôdoryse")
+            plan_shape(cx).unwrap_or_else(|| fill("tvar objektu v pôdoryse"))
         ),
     ));
     b.push(Block::Sub("Stavebno-technické riešenie stavby".into()));
@@ -721,7 +1139,7 @@ pub fn doc(cx: &Ctx) -> Doc {
     b.extend(cx.blocks(
         "b.7.omietky",
         "7) Omietky a povrchové úpravy",
-        fill("fasádne omietky, sokel, vnútorné omietky, obklady, kovania"),
+        finishes(cx).unwrap_or_else(|| fill("fasádne omietky, sokel, vnútorné omietky, obklady")),
     ));
     b.push(Block::Sub("Konštrukcie a práce PSV".into()));
     b.push(Block::Minor("Výplne otvorov".into()));
@@ -734,7 +1152,7 @@ pub fn doc(cx: &Ctx) -> Doc {
              Architektúry – Výpis okien a dverí.",
             f.windows,
             f.doors,
-            fill("materiál a farba okien a dverí")
+            joinery_words(cx).unwrap_or_else(|| fill("materiál a farba okien a dverí"))
         ),
     ));
     b.push(Block::Minor("Hydroizolácie".into()));
@@ -743,19 +1161,65 @@ pub fn doc(cx: &Ctx) -> Doc {
         |k| matches!(k, ElementKind::Slab(_)),
         LayerFunction::Membrane,
     );
-    b.extend(cx.blocks(
-        "b.7.hydro",
-        "7) Hydroizolácie",
-        if membranes.is_empty() {
-            fill("izolácia proti zemnej vlhkosti a radónu")
-        } else {
-            format!(
-                "Izoláciu objektu proti zemnej vlhkosti a radónu bude tvoriť {}, ktorá bude \
-                 vytiahnutá aj na obvodové murivo, a to minimálne 300 mm nad upravený terén.",
+    b.extend(cx.blocks("b.7.hydro", "7) Hydroizolácie", {
+        // the walls' own membranes and the walls they are in (a
+        // plinth wall's foil), else the slab's is turned up the walls
+        let mut walls_with: Vec<String> = vec![];
+        let mut wall_mem: Vec<String> = vec![];
+        for e in m.iter() {
+            if !matches!(e.kind, ElementKind::Wall(_)) {
+                continue;
+            }
+            let Some((ty, a)) = creabim_core::assembly_of(m, e) else {
+                continue;
+            };
+            for l in a
+                .layers
+                .iter()
+                .filter(|l| l.function == LayerFunction::Membrane)
+            {
+                let Some(mat) = l.material.and_then(|id| m.get(id)) else {
+                    continue;
+                };
+                let s = format!("{} hr. {} mm", mat.name.trim(), n(l.thickness * 1000.0, 0));
+                if !wall_mem.contains(&s) {
+                    wall_mem.push(s);
+                }
+                let w = lower_first(
+                    ty.name
+                        .split_once(['–', '-'])
+                        .map_or(ty.name.as_str(), |x| x.0)
+                        .trim(),
+                );
+                if !walls_with.contains(&w) {
+                    walls_with.push(w);
+                }
+            }
+        }
+        match (membranes.is_empty(), wall_mem.is_empty()) {
+            (true, true) => fill("izolácia proti zemnej vlhkosti a radónu"),
+            (false, true) => format!(
+                "Izoláciu objektu proti zemnej vlhkosti a radónu bude tvoriť {}, ktorá \
+                     bude vytiahnutá aj na obvodové murivo, a to minimálne 300 mm nad upravený \
+                     terén.",
                 tzb::and_list(&membranes)
-            )
-        },
-    ));
+            ),
+            (slabs_none, false) => format!(
+                "Izoláciu objektu proti zemnej vlhkosti a radónu bude tvoriť {}{} v \
+                     skladbe stien ({}).",
+                if slabs_none {
+                    String::new()
+                } else {
+                    format!(
+                        "{} v podlahe na teréne a ",
+                        lower_first(&tzb::and_list(&membranes))
+                    )
+                },
+                lower_first(&tzb::and_list(&wall_mem)),
+                walls_with.join(", ")
+            ),
+        }
+    }));
     b.push(Block::Minor("Tepelné a akustické izolácie".into()));
     let mut ins = vec![];
     for (label, list) in [
@@ -868,7 +1332,10 @@ pub fn doc(cx: &Ctx) -> Doc {
                  spôsobom, aby sa zabránilo nežiaducemu zmiešaniu podzemných vôd s odpadovými \
                  vodami alebo s vodou z povrchového odtoku. Splaškové vody zo staveniska sa budú \
                  odvádzať do projektovanej kanalizácie.\n\n{}",
-                fill("odvedenie dažďových vôd zo strešných rovín")
+                match tzb::rain_destination(m) {
+                    Some(d) => format!("Dažďové vody zo strešných rovín budú {d}."),
+                    None => fill("odvedenie dažďových vôd zo strešných rovín"),
+                }
             ),
         ),
         (
@@ -899,10 +1366,15 @@ pub fn doc(cx: &Ctx) -> Doc {
                     let mut v: Vec<String> = tzb::heat_units(m)
                         .iter()
                         .filter(|(u, ..)| creabim_core::catalogue::heat::is_hp_outdoor(u.kind))
-                        .map(|(_, e, _)| format!("vonkajšia jednotka tepelného čerpadla {}", tzb::object_name(e)))
+                        .map(|_| "vonkajšia jednotka tepelného čerpadla vzduch–voda".to_string())
                         .collect();
-                    v.push(fill("ďalšie zdroje hluku"));
-                    v.join(", ")
+                    v = tzb::counted(v);
+                    v.extend(tzb::vent_units(m));
+                    if v.is_empty() {
+                        fill("zdroje hluku")
+                    } else {
+                        v.join(", ")
+                    }
                 }
             ),
         ),
@@ -922,14 +1394,7 @@ pub fn doc(cx: &Ctx) -> Doc {
             "Vetranie",
             "b.7.vetranie",
             {
-                let fans: Vec<String> = tzb::objects(m)
-                    .into_iter()
-                    .filter(|(_, _, t)| {
-                        let k = tzb::catalogue_key(*t);
-                        k.contains("fan") || k.contains("ventil") || k.contains("rekuper") || k.contains("atrea") || k.contains("td-")
-                    })
-                    .map(|(e, ..)| tzb::object_name(e))
-                    .collect();
+                let fans = tzb::vent_units(m);
                 let ducts = ["VZP", "VZO", "VZC", "VZE"]
                     .iter()
                     .any(|c| !tzb::pipes(m, c).is_empty());
@@ -943,10 +1408,7 @@ pub fn doc(cx: &Ctx) -> Doc {
                         .to_string()
                 };
                 if !fans.is_empty() {
-                    t += &format!(
-                        " Nútené odvetranie zabezpečujú: {}.",
-                        tzb::and_list(&tzb::counted(fans))
-                    );
+                    t += &format!(" Nútené vetranie zabezpečujú: {}.", tzb::and_list(&fans));
                 }
                 t
             },

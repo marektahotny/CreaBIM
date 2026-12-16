@@ -331,6 +331,50 @@ fn sk(v: f64) -> String {
 }
 
 impl PipeType {
+    /// What it is by its material, without its maker or product line, as
+    /// the technical reports prescribe it (George 2026-12-15/16: no maker
+    /// named, public procurement; "stačí typ podľa materiálu"): the
+    /// built-in types by their material, size series and norm; a type of
+    /// the element library by its own name where it names no maker, else
+    /// by its material.
+    pub fn neutral_name(&self) -> String {
+        // worded to follow "z rúr": the material first
+        let s = match self.id.as_str() {
+            "HERZ" => "PE-RT/Al/PE-HD (viacvrstvové plasthliníkové, STN EN ISO 21003)",
+            "HERZT" => "PE-RT/Al/PE-HD v tyčiach (viacvrstvové plasthliníkové, STN EN ISO 21003)",
+            "HERZFH" => "plasthliník pre podlahové vykurovanie (viacvrstvové, STN EN ISO 21003)",
+            "WFHE" => {
+                "PE-RT/EVOH/PE-RT s kyslíkovou bariérou pre podlahové vykurovanie (STN EN ISO 22391)"
+            }
+            "HERZG" | "HERZGT" => "plasthliník pre plyn (viacvrstvové, žlté, STN EN 1775)",
+            "CUCH" => {
+                "meď – rúry chladiva (kvapalina + plyn, STN EN 12735-1) s izoláciou a \
+                 komunikačným káblom"
+            }
+            "WPPR" => "PP-R S 3,2 / PN 16 / SDR 7,4 (zvárané, STN EN ISO 15874)",
+            "WPPRCT" => "PP-RCT S 4 / SDR 9, od 160 S 5 / SDR 11 (zvárané, STN EN ISO 15874)",
+            "WPPRB" => "PP-RCT vystužené čadičovým vláknom S 3,2 / S 4 (STN EN ISO 15874)",
+            "WTIGK" => {
+                "PE-RT/Al/PE-RT (viacvrstvové, STN EN ISO 21003) s mosadznými lisovanými tvarovkami"
+            }
+            "WTIGM" => "PE-RT/Al/PE-RT (viacvrstvové, STN EN ISO 21003) s tvarovkami z PPSU",
+            "KG" => "PVC-U SN 4 (SDR 41, STN EN 1401-1)",
+            "WAS" => "PP s minerálnym plnivom, odhlučnená vnútorná kanalizácia (STN EN 14366)",
+            "WSI" => "trojvrstvové PP, odhlučnená vnútorná kanalizácia (STN EN 1451-1)",
+            "WHDPE" => "PE-HD vnútorná kanalizácia (zváraná, SDR 26, STN EN 1519-1)",
+            "PE100" => "PE 100 – plyn, s elektrotvarovkami (STN EN 1555-2)",
+            "CUMED" => {
+                "meď – medicinálne plyny (STN EN 13348), kapilárne tvarovky na tvrdé spájkovanie"
+            }
+            "NIROSAN" => "nerez 1.4404 – požiarna voda, lisovací systém (STN EN 10312)",
+            "DYM" => "PP/Al koaxiálny dymovod 60/100 a 80/125 pre kondenzačné kotly (STN EN 14471)",
+            "GP" => "PE-HD, flexibilné VZT potrubie s hladkým vnútorným povrchom (radiálny rozvod)",
+            _ if self.manufacturer.is_none() => return self.name.clone(),
+            _ => return self.material.clone(),
+        };
+        s.to_string()
+    }
+
     pub fn is_duct(&self) -> bool {
         self.shape.is_some()
     }

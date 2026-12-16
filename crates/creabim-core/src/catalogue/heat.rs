@@ -120,6 +120,33 @@ impl HeatKind {
         }
     }
 
+    /// What it is, without its maker, as the technical reports name it
+    /// (George 2026-12-16: no maker named, the kind and its parameters).
+    pub fn neutral(self) -> &'static str {
+        match self {
+            HeatKind::Cylinder => "nepriamo ohrievaný zásobník TV (stojatý)",
+            HeatKind::Boiler => "plynový kondenzačný kotol – systémový (s ohrevom zásobníka)",
+            HeatKind::BoilerCombi => {
+                "plynový kondenzačný kotol – kombinovaný (prietokový ohrev TV)"
+            }
+            HeatKind::HpOutdoor | HeatKind::HpOutdoorMidea => {
+                "tepelné čerpadlo vzduch–voda split – vonkajšia jednotka"
+            }
+            HeatKind::HpIndoor | HeatKind::HpIndoorMidea => {
+                "vnútorná jednotka tepelného čerpadla (nástenný hydromodul)"
+            }
+            HeatKind::HpIndoorCylinder => {
+                "vnútorná jednotka tepelného čerpadla s integrovaným zásobníkom TV"
+            }
+            HeatKind::HpIndoorMideaTank190 => {
+                "vnútorná jednotka tepelného čerpadla s integrovaným zásobníkom TV 190 l"
+            }
+            HeatKind::HpIndoorMideaTank240 => {
+                "vnútorná jednotka tepelného čerpadla s integrovaným zásobníkom TV 240 l"
+            }
+        }
+    }
+
     /// The sizes of its range: litres for a cylinder, else rated kW.
     pub fn sizes(self) -> &'static [u32] {
         match self {
