@@ -186,7 +186,7 @@ fn obstacles(items: &[PlanItem], mm: f64) -> Vec<(DVec2, DVec2, f64, usize)> {
         match it {
             PlanItem::Line { pen, a, b, .. } => {
                 let w = match pen {
-                    Pen::Guide | Pen::Underlay => continue,
+                    Pen::Guide | Pen::Underlay | Pen::Working => continue,
                     Pen::Cut => 3.0,
                     Pen::Grid => 2.0,
                     _ => 1.0,
@@ -194,7 +194,7 @@ fn obstacles(items: &[PlanItem], mm: f64) -> Vec<(DVec2, DVec2, f64, usize)> {
                 out.push((*a, *b, w, k));
             }
             PlanItem::Polygon { pen, points, .. } => {
-                if *pen == Pen::Guide || *pen == Pen::Underlay {
+                if matches!(pen, Pen::Guide | Pen::Underlay | Pen::Working) {
                     continue;
                 }
                 let w = if *pen == Pen::Cut { 3.0 } else { 1.0 };
@@ -210,7 +210,7 @@ fn obstacles(items: &[PlanItem], mm: f64) -> Vec<(DVec2, DVec2, f64, usize)> {
                 start,
                 end,
                 ..
-            } if *pen != Pen::Underlay => {
+            } if !matches!(pen, Pen::Underlay | Pen::Working) => {
                 let p = |i: usize| {
                     *center + DVec2::from_angle(start + (end - start) * i as f64 / 8.0) * *radius
                 };

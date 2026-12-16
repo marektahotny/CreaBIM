@@ -34,6 +34,12 @@ pub enum Pen {
     /// Another level traced under a plan: halftone, never printed, not
     /// picked, but snapped to.
     Underlay,
+    /// A working outline of the model's own (a kind of ground surface in
+    /// the site plan): halftone on screen like an underlay, never printed,
+    /// but picked, box-selected and edited by its points as its element's
+    /// own line (George 2026-12-16: everything drawn can be selected and
+    /// edited).
+    Working,
     /// A drafted line in a pen and line type of its own (the Line and
     /// Polyline tools).
     Drafted(creabim_core::LineLook),

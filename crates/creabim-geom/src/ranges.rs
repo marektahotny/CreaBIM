@@ -487,7 +487,7 @@ fn from_above(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
                                 if quiet {
                                     match &mut it {
                                         PlanItem::Line { pen, .. } | PlanItem::Arc { pen, .. } => {
-                                            *pen = crate::plan::Pen::Underlay
+                                            *pen = crate::plan::Pen::Working
                                         }
                                         _ => {}
                                     }

@@ -303,7 +303,7 @@ pub fn pen_stroke_with(pen: Pen, w: &LineWeights) -> Stroke {
             gray: 0.0,
             dash: Some([3.0, 1.5]),
         },
-        Pen::Underlay => Stroke {
+        Pen::Underlay | Pen::Working => Stroke {
             width: w.hatch,
             ..HATCH
         },
@@ -353,11 +353,12 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
         match it {
             // guides and underlays are for working, not for print
             PlanItem::Line {
-                pen: Pen::Guide | Pen::Underlay,
+                pen: Pen::Guide | Pen::Underlay | Pen::Working,
                 ..
             }
             | PlanItem::Arc {
-                pen: Pen::Underlay, ..
+                pen: Pen::Underlay | Pen::Working,
+                ..
             } => {}
             PlanItem::Fill {
                 id,

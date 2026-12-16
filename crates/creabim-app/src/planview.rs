@@ -7878,7 +7878,7 @@ fn draw_thin(painter: &egui::Painter, xf: &Xf, item: &PlanItem, o: &Ovr) -> Opti
     };
     match item {
         PlanItem::Line { pen, a, b, .. }
-            if !matches!(pen, Pen::Guide | Pen::Grid | Pen::Underlay) =>
+            if !matches!(pen, Pen::Guide | Pen::Grid | Pen::Underlay | Pen::Working) =>
         {
             line(&[xf.to_screen(*a), xf.to_screen(*b)], pen);
         }
@@ -7889,7 +7889,7 @@ fn draw_thin(painter: &egui::Painter, xf: &Xf, item: &PlanItem, o: &Ovr) -> Opti
             end,
             pen,
             ..
-        } if *pen != Pen::Underlay => {
+        } if !matches!(pen, Pen::Underlay | Pen::Working) => {
             line(&arc_points(xf, *center, *radius, *start, *end), pen);
         }
         PlanItem::Polygon { pen, points, .. } if *pen != Pen::Cut => {
@@ -8053,6 +8053,21 @@ pub fn draw_item_with(
                 Pen::Underlay => {
                     painter.line_segment([a, b], Stroke::new(1.0, UNDERLAY_COLOR));
                 }
+                // a working outline (kind of surface): halftone, but its
+                // element's own, so it shows when selected
+                Pen::Working => {
+                    let (w, c) = if selected {
+                        (2.0, highlight)
+                    } else {
+                        (1.2, UNDERLAY_COLOR)
+                    };
+                    painter.extend(egui::Shape::dashed_line(
+                        &[a, b],
+                        Stroke::new(w, c),
+                        8.0,
+                        3.0,
+                    ));
+                }
                 Pen::Projection => {
                     let (w, c) = if selected {
                         (2.0, highlight)
@@ -8196,7 +8211,7 @@ pub fn draw_item_with(
             pen,
             ..
         } => {
-            let ink = if *pen == Pen::Underlay {
+            let ink = if *pen == Pen::Underlay || (*pen == Pen::Working && !selected) {
                 UNDERLAY_COLOR
             } else {
                 ink
@@ -10943,9 +10958,11 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
     }
     for it in items.iter().rev() {
         match it {
+            // a working outline (kind of surface) is often drawn along a
+            // paved area's edge: its line wins over the fill it runs on
             PlanItem::Line {
                 id,
-                pen: Pen::Symbol,
+                pen: Pen::Symbol | Pen::Working,
                 a,
                 b,
             } if near_line(*a, *b) => found(*id),
@@ -12769,6 +12786,89 @@ mod tests {
         let e = doc.model().get(sel.active.unwrap()).unwrap();
         assert!(matches!(&e.kind, ElementKind::Opening(o) if o.kind == OpeningKind::Hole));
         assert!(e.of_type.is_none());
+    }
+
+    /// An outline of a kind of surface drawn in a site plan is picked by a
+    /// click on its line and by a box, is not printed, and its line wins
+    /// over a paved area's fill it runs on (George 2026-12-16: "čo som
+    /// definoval druh povrchu, neviem to vybrať a upraviť").
+    #[test]
+    fn a_surface_outline_is_picked_by_click_and_box_but_not_printed() {
+        use creabim_core::{Element, Sketch, Transaction, Workplane};
+        let mut m = creabim_core::starter::starter_house();
+        let site = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v)
+                    if matches!(v.kind, ViewKind::Plan { .. }) && !v.ceiling_plan =>
+                {
+                    Some(e.id)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let before = m.get(site).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::View(v) = &mut after.kind {
+            v.graphics.range.from_above = true;
+            v.graphics.range.footprint = true;
+        }
+        Transaction::new("site")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        let ring = vec![
+            DVec2::new(-27.0, -35.0),
+            DVec2::new(-24.0, -35.0),
+            DVec2::new(-24.0, -25.0),
+            DVec2::new(-27.0, -25.0),
+        ];
+        let mut sk = Sketch::polyline(None, Workplane::ground(0.0), ring, true);
+        sk.view = Some(site);
+        sk.surface = Some(creabim_core::utility::GroundSurface {
+            kind: creabim_core::utility::SurfaceKind::GreenStrip,
+            note: String::new(),
+        });
+        let e = Element::new("Sketch", ElementKind::Sketch(sk));
+        let id = e.id;
+        Transaction::new("t").insert(e).apply(&mut m).unwrap();
+        let items = creabim_geom::section::view_drawing(&m, site).unwrap().items;
+        let mine: Vec<&PlanItem> = items.iter().filter(|i| i.id() == id).collect();
+        assert_eq!(mine.len(), 4, "{mine:?}");
+        assert!(mine.iter().all(|i| matches!(
+            i,
+            PlanItem::Line {
+                pen: creabim_geom::plan::Pen::Working,
+                ..
+            }
+        )));
+        // a click on its edge, a box round it
+        assert_eq!(
+            hit_all(&items, DVec2::new(-25.5, -35.01), 0.05, 0.05).first(),
+            Some(&id)
+        );
+        assert!(mine
+            .iter()
+            .all(|i| !creabim_geom::plan::is_underlay(i) && i.bounds().is_some()));
+        let doc = creabim_core::Document::from_model(m);
+        assert!(box_selectable(&doc, id));
+        // over a fill, its line still goes first
+        let mut with_fill = items.clone();
+        with_fill.push(PlanItem::Fill {
+            id: ElementId::new(),
+            points: vec![
+                DVec2::new(-30.0, -40.0),
+                DVec2::new(-20.0, -40.0),
+                DVec2::new(-20.0, -20.0),
+                DVec2::new(-30.0, -20.0),
+            ],
+            hatch: creabim_geom::plan::Hatch::Solid,
+            rgb: None,
+        });
+        assert_eq!(
+            hit_all(&with_fill, DVec2::new(-25.5, -35.01), 0.05, 0.05).first(),
+            Some(&id)
+        );
     }
 
     /// A ceiling shows in a floor plan, its outline over the cut, and a

@@ -542,7 +542,13 @@ impl SketchDraft {
                 note: String::new(),
             });
         }
-        let e = Element::new("Sketch", ElementKind::Sketch(sketch));
+        // named for what it is, so it reads in Properties and lists
+        let name = if is_surface(&sketch) {
+            crate::i18n::t("Kind of surface").to_string()
+        } else {
+            "Sketch".to_string()
+        };
+        let e = Element::new(name, ElementKind::Sketch(sketch));
         let id = e.id;
         doc.commit(Transaction::new("Draw sketch").insert(e))?;
         Ok(Some(id))
@@ -1166,6 +1172,12 @@ pub fn draw_marks_in_pane(
         }
     }
     draw_marks(painter, model, selection, &project, &show);
+}
+
+/// Is it an outline of a kind of ground surface (the Cadastre tab's
+/// "Kind of surface"), not a network or a site symbol?
+pub fn is_surface(sk: &Sketch) -> bool {
+    sk.surface.is_some() && sk.net.is_none() && sk.mark.is_none()
 }
 
 /// The sketch as an outline of a kind of ground surface (George
