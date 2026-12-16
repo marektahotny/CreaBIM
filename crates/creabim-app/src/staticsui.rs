@@ -1220,6 +1220,10 @@ fn soil_rows(
         Some("not set"),
     );
     ui.end_row();
+    ui.label(t("Assumed soil (no survey yet)"));
+    ui.checkbox(&mut soil.assumed, t("prescribed in the summary report B; to be verified before the footings are cast"))
+        .on_hover_text(t("The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model."));
+    ui.end_row();
     ui.label(t("Soil's description from the survey"));
     ui.add(egui::TextEdit::singleline(&mut soil.description).desired_width(320.0));
     ui.end_row();

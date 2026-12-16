@@ -11796,7 +11796,7 @@
  "given by the survey": "zadáno z průzkumu",
  "From the engineering-geological survey; the footings are checked by STN 73 1001": "Z inženýrskogeologického průzkumu; základy se posuzují podle STN 73 1001",
  "Soil under the footings (STN 72 1001 class)": "Základová půda (třída podle STN 72 1001)",
- "Soil's description from the survey": "Popis zeminy z průzkumu",
+ "Soil's description from the survey": "Popis zeminy (z průzkumu nebo předpokládané)",
  "Unit weight of the soil γ": "Objemová tíha zeminy γ",
  "Rock strength σc / density of its joints": "Pevnost horniny σc / hustota diskontinuit",
  "Angle of internal friction φk / cohesion ck": "Úhel vnitřního tření φk / soudržnost ck",
@@ -12362,5 +12362,8 @@
  "Over the top storey's ceiling, under the cold attic": "Nad stropem nejvyššího podlaží (studené podkroví)",
  "in the ceiling's insulation, on its vapour barrier": "v izolaci stropu na parozábraně",
  "The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them.": "Potrubí leží v teplé části skladby stropu; Dimenzování potrubí VZT ověří vzduch při teplotě, kterou kolem něj dává skladba stropu.",
- "over the insulation, wrapped in the mat": "nad izolací, obalené rohoží"
+ "over the insulation, wrapped in the mat": "nad izolací, obalené rohoží",
+ "Assumed soil (no survey yet)": "Předpokládaná zemina (bez průzkumu)",
+ "prescribed in the summary report B; to be verified before the footings are cast": "předepíše se v souhrnné zprávě B; ověří se před betonáží základů",
+ "The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model.": "Zpráva B (7, Základy) uvede zeminu a hodnoty, se kterými se základy posoudily, a že se musí přepočítat, pokud zastižená půda neodpovídá. Bere nastavení zapsaná tlačítkem Zapsat výsledky do modelu."
 }

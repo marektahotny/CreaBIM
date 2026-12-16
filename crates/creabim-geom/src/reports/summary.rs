@@ -647,19 +647,31 @@ pub fn doc(cx: &Ctx) -> Doc {
     b.push(Block::Sub("Stavebno-technické riešenie stavby".into()));
     b.push(Block::Minor("Základy".into()));
     b.push(p(foundations(cx)));
-    b.extend(
-        cx.blocks(
-            "b.7.zaklady",
-            "7) Základy – geológia a pokyny",
-            "Inžiniersko-geologický a hydrogeologický prieskum nebol k dispozícii, pri zakladaní \
-         sme sa riadili osobnou obhliadkou daného územia. Základové konštrukcie sú uspôsobené \
+    // the soil the statics checked them with (George 2026-12-16: what
+    // was assumed is prescribed, to be recalculated if not met)
+    let soil = crate::statics::soil_text(cx.model);
+    let has_soil = soil.is_some();
+    if let Some(soil) = soil {
+        b.extend(cx.blocks("b.7.zemina", "7) Základy – základová pôda", soil));
+    }
+    // the survey (or its absence) is said with the soil when it is given
+    let survey = if has_soil {
+        ""
+    } else {
+        "Inžiniersko-geologický a hydrogeologický prieskum nebol k dispozícii, pri zakladaní \
+         sme sa riadili osobnou obhliadkou daného územia. "
+    };
+    b.extend(cx.blocks(
+        "b.7.zaklady",
+        "7) Základy – geológia a pokyny",
+        format!(
+            "{survey}Základové konštrukcie sú uspôsobené \
          daným základovým pomerom. Pri vyhĺbení jám pre základové konštrukcie a zistení \
          neúnosnej zeminy je potrebné základové pásy rozšíriť minimálne o 100 mm.\n\nPred \
          samotným zabetónovaním základových pásov je potrebné vynechať prestupy cez ne podľa \
          príslušných výkresov ZTI. Viď PD – časť profesie."
-                .to_string(),
         ),
-    );
+    ));
     b.push(Block::Minor("Murivá".into()));
     let walls = wall_types(cx);
     if walls.is_empty() {
