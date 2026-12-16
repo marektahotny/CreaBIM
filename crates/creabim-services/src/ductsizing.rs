@@ -267,30 +267,101 @@ fn duct_friction(gp: bool, flow_m3h: f64, d_mm: f64) -> f64 {
     }
 }
 
-/// The rectangular duct sizes the makers sell, width × height mm
-/// (George 2026-12-16: "pozri atrea, alebo systemair"): the duct
-/// connections of Systemair's rectangular baffle silencer LDR, 30-15 to
-/// 120-50 (shop.systemair.com, LDR variants, B × H, 12/2026), and
-/// ATREA's flat galvanised floor channels PKP 160 × 40 and 200 × 50
-/// (Katalóg prvkov 26/06, Plochý podlahový rozvod).
+/// The rectangular duct sizes made, width × height mm (George
+/// 2026-12-16: "pozri atrea, alebo systemair"; neither makes sheet
+/// rectangular ducts, so a duct maker's): ATREA's flat galvanised floor
+/// channels PKP 160 × 40 and 200 × 50 (Katalóg prvkov 26/06, Plochý
+/// podlahový rozvod), and the standard sizes of Lindab's rectangular
+/// duct system per EN 1505 (Product overview Rectangular, p. 7,
+/// "Technical data for standard sizes": a 200–2000 × b 100–2000, the
+/// cells it fills, a ≥ b).
 pub const RECT_SIZES: &[(f64, f64)] = &[
     (160.0, 40.0),
     (200.0, 50.0),
+    (200.0, 100.0),
+    (250.0, 100.0),
+    (300.0, 100.0),
+    (400.0, 100.0),
+    (200.0, 150.0),
+    (250.0, 150.0),
     (300.0, 150.0),
+    (400.0, 150.0),
+    (500.0, 150.0),
+    (600.0, 150.0),
+    (200.0, 200.0),
+    (250.0, 200.0),
+    (300.0, 200.0),
     (400.0, 200.0),
+    (500.0, 200.0),
+    (600.0, 200.0),
+    (800.0, 200.0),
+    (250.0, 250.0),
+    (300.0, 250.0),
+    (400.0, 250.0),
     (500.0, 250.0),
+    (600.0, 250.0),
+    (800.0, 250.0),
+    (1000.0, 250.0),
+    (300.0, 300.0),
+    (400.0, 300.0),
     (500.0, 300.0),
-    (500.0, 400.0),
     (600.0, 300.0),
-    (600.0, 350.0),
-    (700.0, 300.0),
-    (700.0, 400.0),
+    (800.0, 300.0),
+    (1000.0, 300.0),
+    (1200.0, 300.0),
+    (400.0, 400.0),
+    (500.0, 400.0),
+    (600.0, 400.0),
     (800.0, 400.0),
+    (1000.0, 400.0),
+    (1200.0, 400.0),
+    (1400.0, 400.0),
+    (1600.0, 400.0),
+    (500.0, 500.0),
+    (600.0, 500.0),
     (800.0, 500.0),
-    (900.0, 300.0),
     (1000.0, 500.0),
-    (1100.0, 300.0),
     (1200.0, 500.0),
+    (1400.0, 500.0),
+    (1600.0, 500.0),
+    (1800.0, 500.0),
+    (2000.0, 500.0),
+    (600.0, 600.0),
+    (800.0, 600.0),
+    (1000.0, 600.0),
+    (1200.0, 600.0),
+    (1400.0, 600.0),
+    (1600.0, 600.0),
+    (1800.0, 600.0),
+    (2000.0, 600.0),
+    (800.0, 800.0),
+    (1000.0, 800.0),
+    (1200.0, 800.0),
+    (1400.0, 800.0),
+    (1600.0, 800.0),
+    (1800.0, 800.0),
+    (2000.0, 800.0),
+    (1000.0, 1000.0),
+    (1200.0, 1000.0),
+    (1400.0, 1000.0),
+    (1600.0, 1000.0),
+    (1800.0, 1000.0),
+    (2000.0, 1000.0),
+    (1200.0, 1200.0),
+    (1400.0, 1200.0),
+    (1600.0, 1200.0),
+    (1800.0, 1200.0),
+    (2000.0, 1200.0),
+    (1400.0, 1400.0),
+    (1600.0, 1400.0),
+    (1800.0, 1400.0),
+    (2000.0, 1400.0),
+    (1600.0, 1600.0),
+    (1800.0, 1600.0),
+    (2000.0, 1600.0),
+    (1800.0, 1800.0),
+    (2000.0, 1800.0),
+    (2000.0, 2000.0),
 ];
 
 /// The air's velocity in a rectangular duct `w` × `h` mm, m/s.
@@ -305,7 +376,8 @@ pub fn rect_equivalent(w: f64, h: f64) -> f64 {
 }
 
 /// The rectangular size of [`RECT_SIZES`] for `flow_m3h` at or under
-/// `v_max`, for a duct drawn `drawn_h` mm high: the smallest section no
+/// `v_max`, for a duct drawn `drawn_h` mm high: the smallest section (of
+/// two as large the squarer, less sheet and friction) no
 /// higher than drawn (it keeps to the space the duct was drawn in), else
 /// the smallest of any height, else the largest made. The flat floor
 /// channels only for a duct drawn as flat as they (50 mm or less).
@@ -323,12 +395,22 @@ pub fn rect_for(flow_m3h: f64, v_max: f64, drawn_h: f64) -> (f64, f64) {
             .min_by(|a, b| {
                 (a.0 * a.1)
                     .total_cmp(&(b.0 * b.1))
-                    .then(a.1.total_cmp(&b.1))
+                    .then((a.0 + a.1).total_cmp(&(b.0 + b.1)))
             })
     };
     smallest(true)
         .or_else(|| smallest(false))
         .unwrap_or(RECT_SIZES[RECT_SIZES.len() - 1])
+}
+
+/// The height of [`RECT_SIZES`] made with width `w` nearest `want`, mm;
+/// none where no size is that wide.
+pub fn rect_height(w: f64, want: f64) -> Option<f64> {
+    RECT_SIZES
+        .iter()
+        .filter(|s| (s.0 - w).abs() < 0.5)
+        .map(|s| s.1)
+        .min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
 }
 
 /// The smallest diameter of the series that keeps `flow_m3h` at or under
@@ -733,20 +815,26 @@ mod tests {
     #[test]
     fn a_rectangular_duct_takes_the_smallest_made_size_under_the_velocity() {
         // 1000 m³/h at 3 m/s needs 0,093 m²: 400×200 = 0,08 is too small,
-        // 500×250 = 0,125 the smallest no higher than the drawn 300
-        assert_eq!(rect_for(1000.0, 3.0, 300.0), (500.0, 250.0));
-        assert!((rect_velocity(1000.0, 500.0, 250.0) - 2.22).abs() < 0.01);
-        // drawn only 200 high: the widest 200 high does not hold it, so
-        // the smallest of any height
-        assert_eq!(rect_for(1000.0, 3.0, 200.0), (500.0, 250.0));
-        // 400×200 carries 576 m³/h at 2 m/s
-        assert_eq!(rect_for(500.0, 2.0, 200.0), (400.0, 200.0));
+        // 400×250 = 0,1 the smallest no higher than the drawn 300
+        assert_eq!(rect_for(1000.0, 3.0, 300.0), (400.0, 250.0));
+        assert!((rect_velocity(1000.0, 400.0, 250.0) - 2.78).abs() < 0.01);
+        // drawn only 200 high: 500×200 = 0,1 keeps to it
+        assert_eq!(rect_for(1000.0, 3.0, 200.0), (500.0, 200.0));
+        // drawn only 100 high: 400×100 = 0,04 does not hold it, so the
+        // smallest of any height
+        assert_eq!(rect_for(1000.0, 3.0, 100.0), (400.0, 250.0));
+        // 151 m³/h at 4,5 m/s: 200×100
+        assert_eq!(rect_for(151.0, 4.5, 150.0), (200.0, 100.0));
         // the flat channels only for a duct drawn as flat as they
         assert_eq!(rect_for(60.0, 3.0, 50.0), (160.0, 40.0));
         assert_eq!(rect_for(80.0, 3.0, 50.0), (200.0, 50.0));
-        assert_eq!(rect_for(80.0, 3.0, 200.0), (300.0, 150.0));
+        assert_eq!(rect_for(80.0, 3.0, 200.0), (200.0, 100.0));
         // beyond the largest: the largest
-        assert_eq!(rect_for(50_000.0, 3.0, 500.0), (1200.0, 500.0));
+        assert_eq!(rect_for(100_000.0, 3.0, 500.0), (2000.0, 2000.0));
+        // the height made with a width nearest the one asked for
+        assert_eq!(rect_height(400.0, 230.0), Some(250.0));
+        assert_eq!(rect_height(160.0, 300.0), Some(40.0));
+        assert_eq!(rect_height(350.0, 200.0), None);
         // equivalent round diameter of 500×250 per the usual formula ≈ 381
         assert!((rect_equivalent(500.0, 250.0) - 381.0).abs() < 2.0);
     }

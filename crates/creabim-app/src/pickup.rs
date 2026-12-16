@@ -352,6 +352,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             draft.system = p.system.clone();
             draft.pipe_type = p.pipe_type.clone();
             draft.nominal_mm = p.nominal_mm;
+            draft.duct_h = p.height_mm;
             draft.height = p.start.z;
             draft.last_z = None;
             draft.height_set = false;
