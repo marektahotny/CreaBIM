@@ -1898,6 +1898,11 @@ fn by_d(table: &[(f64, f64)], d: f64) -> Option<(f64, &'static str)> {
         .map(|&(_, p)| bez_dph(p))
 }
 
+/// A Spiro reducer's price, € without VAT, where the shop lists it.
+pub fn reducer_price(d: f64, b: f64) -> Option<f64> {
+    by_dd(SPIRO_REDUCER, d, b).map(|p| p.0)
+}
+
 fn by_dd(table: &[(f64, f64, f64)], d: f64, b: f64) -> Option<(f64, &'static str)> {
     table
         .iter()

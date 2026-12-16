@@ -540,18 +540,79 @@ pub struct Route {
     /// Changes of diameter passed and what they lose, Pa.
     pub reducers: usize,
     pub reducers_pa: f64,
+    /// The terminal's design flow, m³/h.
+    pub flow: f64,
+    /// Its valve, when its maker gives the curves
+    /// ([`crate::airvalves`]), and what it loses fully open, Pa.
+    pub valve: Option<&'static crate::airvalves::AirValve>,
+    pub valve_pa: f64,
+    /// The box a radial hose system's terminal sits on, Pa.
+    pub box_pa: f64,
 }
 
 impl Route {
     pub fn total(&self) -> f64 {
-        self.friction + self.bends_pa + self.parts_pa + self.tees_pa + self.reducers_pa
+        self.friction
+            + self.bends_pa
+            + self.parts_pa
+            + self.tees_pa
+            + self.reducers_pa
+            + self.valve_pa
+            + self.box_pa
     }
+
+    /// The setting of its valve (mm) that throttles `extra` Pa more than
+    /// fully open: none without a valve curve; Err with the Pa still
+    /// missing when even the most closed setting throttles too little.
+    pub fn setting(&self, extra: f64) -> Option<Result<f64, f64>> {
+        let v = self.valve?;
+        let want = self.valve_pa + extra;
+        Some(
+            v.setting(self.flow, want)
+                .ok_or_else(|| want - v.dp(self.flow, v.closed())),
+        )
+    }
+
+    /// Where its valve, the most closed, still throttles too little: the
+    /// iris damper in its duct that takes the rest, and its setting (%)
+    /// or the Pa it still lacks closed. None where the valve does or no
+    /// damper's chart holds the flow.
+    pub fn damper(
+        &self,
+        extra: f64,
+    ) -> Option<(&'static crate::airvalves::Damper, Result<f64, f64>)> {
+        let Err(short) = self.setting(extra)? else {
+            return None;
+        };
+        let d = crate::airvalves::damper_for(self.flow)?;
+        Some((d, d.setting(self.flow, short)))
+    }
+}
+
+/// The iris dampers a radial hose system's terminals need besides their
+/// valves (the ducts as sized by default, the drawn hoses as they are).
+pub fn dampers(model: &Model) -> Vec<&'static crate::airvalves::Damper> {
+    let o = heatloss::Opts::default();
+    let mut out = vec![];
+    for code in ["VZP", "VZO"] {
+        let Some(rows) = size(model, code, &o, Limits::default()) else {
+            continue;
+        };
+        let ways = routes(model, code, &o, Limits::default(), &rows);
+        let extra = throttle(&ways);
+        for (w, x) in ways.iter().zip(&extra) {
+            if w.box_pa > 0.0 {
+                out.extend(w.damper(*x).map(|d| d.0));
+            }
+        }
+    }
+    out
 }
 
 /// What each terminal has to throttle away so that every one gets its
 /// design flow, Pa: the worst way's loss less its own (the index
-/// terminal, the worst, stays fully open with 0). The terminals' own
-/// losses fully open are not in it.
+/// terminal, the worst, stays fully open with 0). A terminal's own loss
+/// fully open is in the ways where its valve has a curve.
 pub fn throttle(routes: &[Route]) -> Vec<f64> {
     let worst = routes.iter().map(Route::total).fold(0.0, f64::max);
     routes
@@ -734,7 +795,18 @@ pub fn routes(
             tees_unknown: 0,
             reducers: 0,
             reducers_pa: 0.0,
+            flow: flow_of[k],
+            valve: None,
+            valve_pa: 0.0,
+            box_pa: 0.0,
         };
+        if crate::recuperation::terminal_neck(model, &term.valve).is_some() {
+            r.box_pa = crate::recuperation::box_loss(flow_of[k]);
+        }
+        if let Some(v) = crate::airvalves::of_terminal(model, &term.valve) {
+            r.valve = Some(v);
+            r.valve_pa = v.dp_open(flow_of[k]);
+        }
         let mut i = Some(last);
         while let Some(s) = i {
             let st = &t.stretches[s];
@@ -855,6 +927,10 @@ mod tests {
             tees_unknown: 0,
             reducers: 0,
             reducers_pa: 0.0,
+            flow: 60.0,
+            valve: None,
+            valve_pa: 0.0,
+            box_pa: 0.0,
         };
         let t = throttle(&[way(20.0, 5.0), way(30.0, 8.4), way(10.0, 0.0)]);
         assert_eq!(t.len(), 3);
@@ -862,6 +938,22 @@ mod tests {
         assert_eq!(t[1], 0.0);
         assert!((t[2] - 28.4).abs() < 1e-9);
         assert!(throttle(&[]).is_empty());
+        // with the extract valve Ø100 at 60 m³/h, fully open 17 Pa
+        let v = crate::airvalves::get("SA-EFF-100-SW");
+        let with = |friction: f64| Route {
+            valve: v,
+            valve_pa: v.unwrap().dp_open(60.0),
+            ..way(friction, 0.0)
+        };
+        let ways = [with(40.0), with(13.0)];
+        let t = throttle(&ways);
+        assert_eq!(ways[0].setting(t[0]), Some(Ok(10.0)));
+        // 27 Pa more: 44 Pa in all, the 0 mm setting
+        assert_eq!(ways[1].setting(t[1]), Some(Ok(0.0)));
+        // more than the most closed setting loses
+        let short = with(0.0).setting(500.0).unwrap().unwrap_err();
+        assert!((short - (517.0 - 137.0)).abs() < 1e-6);
+        assert_eq!(way(1.0, 0.0).setting(5.0), None);
     }
 
     #[test]

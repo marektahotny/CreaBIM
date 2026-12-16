@@ -1150,6 +1150,12 @@ const GP_LOSS: [(f64, f64); 11] = [
     (50.0, 5.17),
 ];
 
+/// The loss of a radial hose system terminal's box at the terminal's
+/// flow `q` m³/h, Pa ([`PKS_LOSS`]).
+pub fn box_loss(q: f64) -> f64 {
+    curve(&PKS_LOSS, q)
+}
+
 /// ATREA PKS (the ceiling / wall box of a plate valve): pressure loss
 /// against flow, read from the graph "PMI, KMI, PKS" of the ATREA
 /// element catalogue 26/06, p. 52 (m³/h, Pa).
@@ -2015,8 +2021,14 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             let (v, rpm) = gp_friction(flow);
             let bends = pts.len().saturating_sub(2) as u32 + 2;
             let dyn_p = 1.2 * v * v / 2.0;
-            // the plate valve's box PKS carries the terminal's whole air
-            let dp = rpm * length + o.zeta_bend * bends as f64 * dyn_p + curve(&PKS_LOSS, t.flow);
+            // the plate valve's box PKS and the valve fully open carry
+            // the terminal's whole air
+            let neck = if t.ducts >= 2 { 125.0 } else { 100.0 };
+            let valve = crate::airvalves::of_neck(supply, neck).map_or(0.0, |a| a.dp_open(t.flow));
+            let dp = rpm * length
+                + o.zeta_bend * bends as f64 * dyn_p
+                + curve(&PKS_LOSS, t.flow)
+                + valve;
             d.branches.push(Branch {
                 room: ri,
                 terminal: ti,
@@ -2110,7 +2122,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             // the outputs serve public procurement too)
             match d.duty {
                 Some(duty) if duty.ok() => d.warnings.push(format!(
-                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): vyhovuje, zostáva {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov.",
+                    "Jednotka podľa krivky ventilátora výrobcu: pri {:.0} m³/h má tlakovú rezervu {:.0} Pa, rozvody potrebujú {:.0} Pa (prívod {:.0}, odvod {:.0}): vyhovuje, zostáva {:.0} Pa na straty vývodov rozdeľovačov a tlmičov.",
                     duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract, duty.reserve - duty.need
                 )),
                 Some(duty) => d.warnings.push(format!(
@@ -2118,7 +2130,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                     duty.flow, duty.reserve, duty.need, d.dp_supply, d.dp_extract
                 )),
                 None if d.flow <= u.q_max && worst <= UNIT_PRESSURE_PA => d.warnings.push(format!(
-                    "Jednotka dáva {:.0} m³/h pri {:.0} Pa (technický list): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty tanierových ventilov, odbočiek a tlmičov. Krivku ventilátora tejto jednotky program nemá.",
+                    "Jednotka dáva {:.0} m³/h pri {:.0} Pa (technický list): pri {:.0} m³/h má rezervu aspoň {:.0} Pa na straty vývodov rozdeľovačov a tlmičov. Krivku ventilátora tejto jednotky program nemá.",
                     u.q_max, UNIT_PRESSURE_PA, d.flow, UNIT_PRESSURE_PA - worst
                 )),
                 None => d.warnings.push(format!(
@@ -3382,6 +3394,46 @@ fn line(group: &'static str, it: Option<&Item>, qty: f64) -> Option<Line> {
     })
 }
 
+/// The plan ends of the radial hoses (a step up over another run has no
+/// end of its own in plan).
+fn gp_ends(model: &Model) -> Vec<DVec2> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p)
+                if p.pipe_type == "GP"
+                    && matches!(p.system.as_str(), "VZP" | "VZO")
+                    && p.start.truncate().distance(p.end.truncate()) > 1e-6 =>
+            {
+                Some([p.start.truncate(), p.end.truncate()])
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The neck of a radial hose system's room terminal, mm: its transition
+/// box takes one hose to a Ø100 valve, two to a Ø125 one (ATREA Katalóg
+/// prvkov A2328 26/06, PKS). None for any other terminal.
+pub fn terminal_neck(model: &Model, x: &Valve) -> Option<f64> {
+    if !matches!(x.kind.as_str(), "vyustP" | "vyustO") {
+        return None;
+    }
+    let Some(ElementKind::Pipe(p)) = model.get(x.pipe).map(|y| &y.kind) else {
+        return None;
+    };
+    if p.pipe_type != "GP" {
+        return None;
+    }
+    let end = if x.t < 0.5 { p.start } else { p.end }.truncate();
+    let n = gp_ends(model)
+        .iter()
+        .filter(|g| g.distance(end) < 0.08)
+        .count();
+    Some(if n >= 2 { 125.0 } else { 100.0 })
+}
+
 /// The bill of the ventilation with heat recovery, as the model has it.
 pub fn bill(model: &Model) -> Bill {
     let cat = catalogue();
@@ -3504,9 +3556,10 @@ pub fn bill(model: &Model) -> Bill {
     // branch OBJ-T
     let (mut sil, mut runs) = (0.0, 0.0);
     let mut v = [[0.0; 2]; 2]; // [supply, extract][one run, two]
-                               // the ducts through the vapour barrier of the ceiling under the cold
-                               // attic, by their diameter (mm): the mains down into the unit's room,
-                               // the outdoor air and exhaust up to the roof, and the valves' necks
+    let mut valves: std::collections::BTreeMap<&str, f64> = Default::default();
+    // the ducts through the vapour barrier of the ceiling under the cold
+    // attic, by their diameter (mm): the mains down into the unit's room,
+    // the outdoor air and exhaust up to the roof, and the valves' necks
     let mut collars: Vec<f64> = model
         .iter()
         .filter(|e| e.name.starts_with(TAG))
@@ -3538,6 +3591,9 @@ pub fn bill(model: &Model) -> Bill {
                 }
                 let side = usize::from(x.kind == "vyustO");
                 v[side][two] += 1.0;
+                if let Some(a) = crate::airvalves::of_terminal(model, x) {
+                    *valves.entry(a.id).or_insert(0.0) += 1.0;
+                }
                 runs += if n >= 2 { 2.0 } else { 1.0 };
             }
             "tlmic" => sil += 1.0,
@@ -3564,13 +3620,81 @@ pub fn bill(model: &Model) -> Bill {
     };
     lines.extend(line("Rozvody", cat.item(branch), runs));
     lines.extend(line("Rozvody", cat.item("kryt"), 2.0 * manifolds as f64));
-    lines.extend(line("Rozvody", cat.item("sadaGP"), 2.0 * runs));
+    // iris dampers where a terminal's valve alone cannot balance it: cut
+    // into its hose, on the GP connection sets (DN100 fittings); a Ø80
+    // one through two reducers Ø100/80 and two couplings
+    let dampers = crate::ductsizing::dampers(model);
+    let sets = 2.0 * dampers.len() as f64;
+    lines.extend(line("Rozvody", cat.item("sadaGP"), 2.0 * runs + sets));
     lines.extend(line("Koncové prvky", cat.item("pks1"), v[0][0] + v[1][0]));
     lines.extend(line("Koncové prvky", cat.item("pks2"), v[0][1] + v[1][1]));
-    lines.extend(line("Koncové prvky", cat.item("ventilKI"), v[0][0]));
-    lines.extend(line("Koncové prvky", cat.item("ventilKI125"), v[0][1]));
-    lines.extend(line("Koncové prvky", cat.item("ventilKO"), v[1][0]));
-    lines.extend(line("Koncové prvky", cat.item("ventilKO125"), v[1][1]));
+    // the plate valves: supply ones first, by size
+    let mut ids: Vec<&str> = valves.keys().copied().collect();
+    ids.sort_by_key(|id| crate::airvalves::get(id).map(|a| (!a.supply, a.dn as i64)));
+    for id in ids {
+        let Some(a) = crate::airvalves::get(id) else {
+            continue;
+        };
+        lines.push(Line {
+            group: "Koncové prvky",
+            code: String::new(),
+            name: a.name.to_string(),
+            qty: valves[id],
+            unit: "ks".to_string(),
+            price: Some(a.price),
+            source: format!(
+                "nastavenie a cena podľa referenčného výrobku {} (č. {}): {}",
+                a.reference,
+                a.code,
+                crate::airvalves::source()
+            ),
+        });
+    }
+    let mut by_dn: Vec<(&crate::airvalves::Damper, f64)> = vec![];
+    for d in dampers {
+        match by_dn.iter_mut().find(|x| x.0.id == d.id) {
+            Some(x) => x.1 += 1.0,
+            None => by_dn.push((d, 1.0)),
+        }
+    }
+    by_dn.sort_by(|a, b| a.0.dn.total_cmp(&b.0.dn));
+    for (d, n) in &by_dn {
+        lines.push(Line {
+            group: "Koncové prvky",
+            code: String::new(),
+            name: d.name.to_string(),
+            qty: *n,
+            unit: "ks".to_string(),
+            price: Some(d.price),
+            source: format!(
+                "nastavenie a cena podľa referenčného výrobku {} (č. {}): {}",
+                d.reference,
+                d.code,
+                crate::airvalves::source()
+            ),
+        });
+        if d.dn < 100.0 - 0.5 {
+            let dn = d.dn;
+            lines.push(Line {
+                group: "Koncové prvky",
+                code: String::new(),
+                name: format!("Prechod Ø100/Ø{dn:.0} k regulačnej klapke"),
+                qty: 2.0 * n,
+                unit: "ks".to_string(),
+                price: crate::extractfans::reducer_price(100.0, dn),
+                source: crate::extractfans::SPIRO_FITTINGS_SOURCE.to_string(),
+            });
+            lines.push(Line {
+                group: "Koncové prvky",
+                code: String::new(),
+                name: format!("Spojka na tvarovku Ø{dn:.0} k regulačnej klapke"),
+                qty: 2.0 * n,
+                unit: "ks".to_string(),
+                price: None,
+                source: "cena na dopyt".to_string(),
+            });
+        }
+    }
     lines.extend(line("Rozvody", cat.item("spiro160"), (spiro * 1.05).ceil()));
     lines.extend(line(
         "Rozvody",
@@ -3847,7 +3971,54 @@ mod tests {
                         r.flow_m3h
                     );
                 }
+                // every terminal has its plate valve and box counted, and a
+                // setting that balances it
+                let ways = crate::ductsizing::routes(
+                    doc.model(),
+                    code,
+                    &heatloss::Opts::default(),
+                    crate::ductsizing::Limits::default(),
+                    &rows,
+                );
+                assert!(!ways.is_empty());
+                let extra = crate::ductsizing::throttle(&ways);
+                for (w, x) in ways.iter().zip(&extra) {
+                    let v = w.valve.expect("a terminal without its valve");
+                    assert_eq!(v.supply, code == "VZP");
+                    assert!(w.valve_pa > 0.0 && w.box_pa > 0.0);
+                    if let Some((d, set)) = w.damper(*x) {
+                        eprintln!(
+                            "{code} {} {:.0} m3/h damper Ø{} {:?}",
+                            w.name, w.flow, d.dn, set
+                        );
+                    }
+                    match w.setting(*x).unwrap() {
+                        Ok(s) => assert!(s >= v.closed() && s <= v.open()),
+                        // a plate valve at a small flow throttles little
+                        Err(short) => assert!(
+                            short > 0.0
+                                && (v.dp(w.flow, v.closed()) + short - w.valve_pa - x).abs() < 1e-6
+                        ),
+                    }
+                }
             }
+            // the bill lists the valves by the terminals
+            for l in b.lines.iter().filter(|l| l.group == "Koncové prvky") {
+                eprintln!("K: {} | {} | {:?}", l.name, l.qty, l.price);
+                assert!(!l.name.contains("Systemair"), "{}", l.name);
+            }
+            let valves: f64 = b
+                .lines
+                .iter()
+                .filter(|l| l.name.contains("Tanierový ventil"))
+                .map(|l| l.qty)
+                .sum();
+            let terminals = doc
+                .model()
+                .iter()
+                .filter(|e| matches!(&e.kind, ElementKind::Valve(v) if v.is_air_terminal()))
+                .count();
+            assert_eq!(valves, terminals as f64);
             // the starter house has a first floor over the ground floor's
             // ceiling: the extract runs there in heated space, bare
             assert!(!d
