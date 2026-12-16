@@ -12362,5 +12362,10 @@
  "Over the top storey's ceiling, under the cold attic": "Nad stropom najvyššieho podlažia (studené podkrovie)",
  "in the ceiling's insulation, on its vapour barrier": "v izolácii stropu na parozábrane",
  "The ducts lie in the warm part of the ceiling's build-up; the duct sizing checks the air at the temperature the build-up gives round them.": "Potrubie leží v teplej časti skladby stropu; Dimenzovanie potrubí VZT overí vzduch pri teplote, ktorú okolo neho dáva skladba stropu.",
- "over the insulation, wrapped in the mat": "nad izoláciou, obalené rohožou"
+ "over the insulation, wrapped in the mat": "nad izoláciou, obalené rohožou",
+ "From the pipe": "Z potrubia",
+ "Writes in the pipe's size (Ø160, 400/200)": "Vpíše rozmer potrubia (Ø160, 400/200)",
+ "Writes in the air's velocity in the duct, m/s": "Vpíše rýchlosť vzduchu v potrubí, m/s",
+ "Writes in the air flowing through the duct, m3/h": "Vpíše prietok vzduchu potrubím, m3/h",
+ "{Ø}, {v} and {Q} in the text are read from the pipe the arrow points at and follow every change of it; the velocity and flow come from the duct sizing (supply and extract air).": "{Ø}, {v} a {Q} v texte sa čítajú z potrubia, na ktoré ukazuje šípka, a menia sa s každou jeho zmenou; rýchlosť a prietok sú z dimenzovania potrubí (prívod a odvod vzduchu)."
 }

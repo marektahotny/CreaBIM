@@ -2968,6 +2968,81 @@ fn size_line(model: &Model, view: &View, id: ElementId, n: &Note) -> Vec<PlanIte
     out
 }
 
+/// The fields a note reads from the pipe its leader points at, as the
+/// pipe is now (George 2026-12-16: a duct's size and velocity written by
+/// the ordinary note, placed by hand): its size, the air's velocity in a
+/// duct and its flow.
+pub const PIPE_FIELDS: [&str; 3] = ["{Ø}", "{v}", "{Q}"];
+
+/// What a note on a duct reads by default.
+pub const DUCT_NOTE: &str = "{Ø}, v = {v}";
+
+/// The note's text has a field to read from its pipe.
+pub fn has_fields(text: &str) -> bool {
+    PIPE_FIELDS.iter().any(|f| text.contains(f))
+}
+
+/// Each duct's air: its flow, m³/h, and velocity as drawn, m/s.
+type AirOf = std::collections::HashMap<ElementId, (f64, f64)>;
+
+/// The air in the supply and extract ducts, as the duct sizing works it
+/// out with the project's heat loss settings (the rooms' air).
+fn air_of(model: &Model) -> AirOf {
+    let o = creabim_services::floorheat::heat_opts(model);
+    let limits = creabim_services::ductsizing::Limits::default();
+    ["VZP", "VZO"]
+        .iter()
+        .filter_map(|code| creabim_services::ductsizing::size(model, code, &o, limits))
+        .flatten()
+        .map(|r| (r.id, (r.flow_m3h, r.v_drawn)))
+        .collect()
+}
+
+/// `text` with its fields read off pipe `host`; a field it cannot read
+/// (no air worked out for the duct, not a pipe) reads "—".
+pub fn fill_fields(model: &Model, text: &str, host: ElementId, air: &mut Option<AirOf>) -> String {
+    let Some(ElementKind::Pipe(p)) = model.get(host).map(|e| &e.kind) else {
+        return PIPE_FIELDS
+            .iter()
+            .fold(text.to_string(), |t, f| t.replace(f, "—"));
+    };
+    let comma = |v: f64, places: usize| format!("{v:.places$}").replace('.', ",");
+    let whole = |v: f64| {
+        if (v - v.round()).abs() < 0.05 {
+            format!("{v:.0}")
+        } else {
+            comma(v, 1)
+        }
+    };
+    let duct = matches!(p.system.as_str(), "VZP" | "VZO" | "VZC" | "VZE");
+    let size = if duct {
+        match p.height_mm {
+            Some(h) => format!("{}/{}", whole(p.nominal_mm), whole(h)),
+            None => format!("Ø{}", whole(p.nominal_mm)),
+        }
+    } else {
+        crate::mep::pipe_text(p)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut out = text.replace("{Ø}", &size);
+    if out.contains("{v}") || out.contains("{Q}") {
+        let a = if duct && matches!(p.system.as_str(), "VZP" | "VZO") {
+            air.get_or_insert_with(|| air_of(model)).get(&host).copied()
+        } else {
+            None
+        };
+        let (v, q) = match a {
+            Some((q, v)) => (format!("{} m/s", comma(v, 1)), format!("{q:.0} m3/h")),
+            None => ("—".to_string(), "—".to_string()),
+        };
+        out = out.replace("{v}", &v).replace("{Q}", &q);
+    }
+    out
+}
+
 /// The notes written straight on a sheet, in paper millimetres.
 pub fn sheet_notes(model: &Model, sheet: ElementId) -> Vec<PlanItem> {
     model
@@ -2997,6 +3072,8 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
         && !view.room_air_off;
     let mut room_air: Option<std::collections::HashMap<ElementId, crate::vztlegend::RoomAir>> =
         None;
+    // the air in every duct, worked out once for the notes reading it
+    let mut air: Option<AirOf> = None;
     for e in model.iter() {
         match &e.kind {
             ElementKind::Detail(d) if d.view == view_id => {
@@ -3049,7 +3126,21 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
             }
             ElementKind::Note(n) if n.view == view_id => {
                 let leader = n.leader.and_then(|p| resolve(model, view, &p));
-                out.push(note_item(model, e.id, n, leader, view.scale / 1000.0));
+                // its fields read from the pipe its leader points at, as
+                // it is now (George 2026-12-16: "pri zmene parametrov nech
+                // sa anotácia automaticky zaktualizuje")
+                match n
+                    .leader
+                    .and_then(|p| p.host)
+                    .filter(|_| has_fields(&n.text))
+                {
+                    Some(host) => {
+                        let mut live = n.clone();
+                        live.text = fill_fields(model, &n.text, host, &mut air);
+                        out.push(note_item(model, e.id, &live, leader, view.scale / 1000.0));
+                    }
+                    None => out.push(note_item(model, e.id, n, leader, view.scale / 1000.0)),
+                }
             }
             ElementKind::Dimension(d) if d.view == view_id => {
                 out.extend(linear_items(model, view, e.id, d));
@@ -3839,6 +3930,106 @@ pub fn tag_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_on_a_duct_reads_its_size_velocity_and_flow_live() {
+        use creabim_core::{annotation::Note, Element, HostPoint, Transaction};
+        use creabim_services::recuperation as rec;
+        // the starter house with its heat recovery laid out
+        let mut doc = creabim_core::Document::from_model(creabim_core::starter::starter_house());
+        let ho = creabim_services::floorheat::heat_opts(doc.model());
+        let d = rec::design(doc.model(), &ho, &rec::Opts::default());
+        for c in &rec::objects(&d, &rec::Opts::default()) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = rec::apply(doc.model(), &d, &rec::Opts::default());
+        doc.commit(tx).unwrap();
+        // an extract main (Spiro) and the plan of its storey
+        let (pid, level) = doc
+            .model()
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Pipe(p)
+                    if p.system == "VZO" && p.pipe_type == "VZK" && !p.is_vertical() =>
+                {
+                    Some((e.id, p.level))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let view_id = doc
+            .model()
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v) if matches!(v.kind, ViewKind::Plan { level: l, .. } if l == level) => {
+                    Some(e.id)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let mut n = Note::new(view_id, DVec2::new(1.0, 1.0), format!("{DUCT_NOTE}, {{Q}}"));
+        n.leader = Some(HostPoint {
+            host: Some(pid),
+            ..HostPoint::free(DVec2::ZERO)
+        });
+        let note = Element::new("Note", ElementKind::Note(n));
+        let nid = note.id;
+        doc.commit(Transaction::new("note").insert(note)).unwrap();
+        let shown = |doc: &creabim_core::Document| -> String {
+            let ElementKind::View(view) = doc.model().get(view_id).unwrap().kind.clone() else {
+                unreachable!()
+            };
+            annotations(doc.model(), view_id, &view)
+                .iter()
+                .find_map(|i| match i {
+                    PlanItem::Annotation { id, item } if *id == nid => Some(item.text.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let row = |doc: &creabim_core::Document| {
+            creabim_services::ductsizing::size(doc.model(), "VZO", &ho, Default::default())
+                .unwrap()
+                .into_iter()
+                .find(|r| r.id == pid)
+                .unwrap()
+        };
+        let r = row(&doc);
+        assert!(r.flow_m3h > 0.0);
+        let want = |dn: f64, r: &creabim_services::ductsizing::Row| {
+            format!(
+                "Ø{dn:.0}, v = {} m/s, {:.0} m3/h",
+                format!("{:.1}", r.v_drawn).replace('.', ","),
+                r.flow_m3h
+            )
+        };
+        let ElementKind::Pipe(p) = &doc.model().get(pid).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(shown(&doc), want(p.nominal_mm, &r));
+        // the duct made wider: the note follows (George 2026-12-16)
+        doc.edit(pid, "wider", |e| {
+            if let ElementKind::Pipe(p) = &mut e.kind {
+                p.nominal_mm = 250.0;
+                p.inner_mm = 250.0;
+                p.outer_mm = 251.0;
+            }
+        })
+        .unwrap();
+        let r2 = row(&doc);
+        assert!(r2.v_drawn < r.v_drawn);
+        assert_eq!(shown(&doc), want(250.0, &r2));
+        // a note not on a pipe keeps its braces as typed
+        let mut doc2 = creabim_core::Document::from_model(doc.model().clone());
+        doc2.edit(nid, "free", |e| {
+            if let ElementKind::Note(n) = &mut e.kind {
+                n.leader = None;
+            }
+        })
+        .unwrap();
+        assert!(shown(&doc2).contains("{Ø}"));
+    }
 
     #[test]
     fn an_edge_level_reads_its_footing_live() {

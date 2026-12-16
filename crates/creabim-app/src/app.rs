@@ -12983,6 +12983,19 @@ crate::props::row(ui, "File names", |ui| {
                     if pop {
                         self.note_editor = Some(id);
                     }
+                    // pointing at a pipe: its size, velocity and flow
+                    // written in, read from the pipe as it is now
+                    let on_pipe = n.leader.and_then(|l| l.host).is_some_and(|h| {
+                        matches!(
+                            self.doc.model().get(h).map(|e| &e.kind),
+                            Some(ElementKind::Pipe(_))
+                        )
+                    });
+                    if on_pipe {
+                        if let Some(l) = crate::annotate::pipe_fields_ui(ui, n) {
+                            label = l;
+                        }
+                    }
                     if n.leader.is_some() {
                         if let Some(l) = crate::annotate::leader_ui(
                             ui,
