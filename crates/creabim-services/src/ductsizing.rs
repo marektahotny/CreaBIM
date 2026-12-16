@@ -466,6 +466,18 @@ impl Route {
     }
 }
 
+/// What each terminal has to throttle away so that every one gets its
+/// design flow, Pa: the worst way's loss less its own (the index
+/// terminal, the worst, stays fully open with 0). The terminals' own
+/// losses fully open are not in it.
+pub fn throttle(routes: &[Route]) -> Vec<f64> {
+    let worst = routes.iter().map(Route::total).fold(0.0, f64::max);
+    routes
+        .iter()
+        .map(|r| (worst - r.total()).max(0.0))
+        .collect()
+}
+
 /// A duct coming out of a tee is its straight way under this angle, °.
 const STRAIGHT_DEG: f64 = 20.0;
 
@@ -737,6 +749,31 @@ mod tests {
         assert_eq!(rect_for(50_000.0, 3.0, 500.0), (1200.0, 500.0));
         // equivalent round diameter of 500×250 per the usual formula ≈ 381
         assert!((rect_equivalent(500.0, 250.0) - 381.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn the_terminals_throttle_the_difference_to_the_worst_way() {
+        let way = |friction: f64, bends_pa: f64| Route {
+            terminal: ElementId::new(),
+            name: String::new(),
+            length: 0.0,
+            friction,
+            bends: 0,
+            bends_pa,
+            parts_pa: 0.0,
+            unknown: vec![],
+            tees: 0,
+            tees_pa: 0.0,
+            tees_unknown: 0,
+            reducers: 0,
+            reducers_pa: 0.0,
+        };
+        let t = throttle(&[way(20.0, 5.0), way(30.0, 8.4), way(10.0, 0.0)]);
+        assert_eq!(t.len(), 3);
+        assert!((t[0] - 13.4).abs() < 1e-9);
+        assert_eq!(t[1], 0.0);
+        assert!((t[2] - 28.4).abs() < 1e-9);
+        assert!(throttle(&[]).is_empty());
     }
 
     #[test]

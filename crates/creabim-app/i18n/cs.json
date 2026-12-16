@@ -12385,5 +12385,9 @@
  "The supply air leaves the unit at the temperature set above and cools (or warms) on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2) at its own flow, each way as if alone; the attic is taken at θe. The room then gets the air at the terminal's temperature: the heat lost is the heat the air no longer brings.": "Přiváděný vzduch opouští jednotku při teplotě nastavené výše a na každém úseku mimo vytápěné místnosti se ochlazuje (nebo ohřívá) podle STN EN ISO 12241 kap. 5.2 při svém průtoku, každá cesta jako samostatná; podkroví při θe. Do místnosti pak přichází vzduch s teplotou u vyústky: ztracené teplo je teplo, které vzduch už nepřinese.",
  "No supply duct leaves the heated rooms on its way to a terminal.": "Žádné přívodní potrubí cestou k vyústce neopouští vytápěné místnosti.",
  "The ducts already have the proposed sizes.": "Potrubí už má navržené rozměry.",
- "Set the proposed sizes": "Nastavit navržené rozměry"
+ "Set the proposed sizes": "Nastavit navržené rozměry",
+ "To throttle": "K vyregulování",
+ "fully open": "zcela otevřená",
+ "The index terminal: the worst way, nothing to throttle": "Rozhodující vyústka: nejnepříznivější trasa, nic se neškrtí",
+ "To throttle: what the terminal has to take away by closing (its setting) so that each one gets its design flow, the difference of its way to the worst one. The terminal's own loss fully open is not counted: the maker gives no curve of it. Set the terminals by the maker's chart for this pressure and the flow, then measure.": "K vyregulování: tlak, který musí vyústka uškrtit přivřením (nastavením), aby každá dostala návrhový průtok; je to rozdíl její trasy oproti nejnepříznivější. Vlastní ztráta zcela otevřené vyústky není započtena, výrobce její křivku neuvádí. Vyústky nastavte podle diagramu výrobce pro tento tlak a průtok, potom přeměřte."
 }
