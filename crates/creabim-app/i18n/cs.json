@@ -9961,7 +9961,7 @@
  "Wind zone": "Větrná oblast",
  "default": "výchozí",
  "filled in": "doplněno",
- "from the geological survey": "z geologického průzkumu",
+ "from the geological survey": "z průzkumu nebo předepsaná",
  "from the norm": "doplní se z normy",
  "gk": "gk",
  "gk (kN/m)": "gk (kN/m)",
@@ -11793,7 +11793,7 @@
  "The pipe now runs into the manhole and on out of it.": "Potrubí nyní vtéká do šachty a pokračuje z ní dál.",
  "Join the pipe through the manhole": "Napojit potrubí přes šachtu",
  "The drain pipe drawn across the manhole is cut at its two connections: in up to the one, out on from the other, its fall kept. The same: Trim/Extend › Split (Shift+X) and a click on the pipe in the manhole.": "Kanalizační potrubí nakreslené přes šachtu se rozdělí u jejích dvou přípojek: po přítok a od odtoku dál, spád zůstane. Totéž: Oříznout/Prodloužit › Rozdělit (Shift+X) a klik na potrubí v šachtě.",
- "given by the survey": "zadáno z průzkumu",
+ "given by the survey": "zadáno (průzkum nebo předpis)",
  "From the engineering-geological survey; the footings are checked by STN 73 1001": "Z inženýrskogeologického průzkumu; základy se posuzují podle STN 73 1001",
  "Soil under the footings (STN 72 1001 class)": "Základová půda (třída podle STN 72 1001)",
  "Soil's description from the survey": "Popis zeminy (z průzkumu nebo předpokládané)",
@@ -12400,5 +12400,10 @@
  "The valve closed the most; the damper in its duct takes the rest": "Ventil nejvíce přivřený; zbytek uškrtí klapka v jeho potrubí",
  "Even closed the most, the valve takes away less at this flow and no damper's chart holds it: adjust by measuring.": "Ani nejvíce přivřený ventil při tomto průtoku neuškrtí víc a diagram žádné klapky tento průtok nemá: doregulovat měřením.",
  "Valve and damper closed the most still take less at this small flow: adjust by measuring, or lay its hose longer.": "Ani nejvíce přivřený ventil a klapka při tomto malém průtoku neuškrtí dost: doregulovat měřením nebo prodloužit jeho hadici.",
- "Terminals that cannot be balanced fully even with a damper at their small flow (adjust by measuring)": "Koncové prvky, které ani s klapkou při malém průtoku nejdou zcela vyregulovat (doregulovat měřením)"
+ "Terminals that cannot be balanced fully even with a damper at their small flow (adjust by measuring)": "Koncové prvky, které ani s klapkou při malém průtoku nejdou zcela vyregulovat (doregulovat měřením)",
+ "Least depth below the original ground": "Nejmenší hloubka spáry pod rostlým terénem",
+ "Prescribed with the bearing Rd: the underside at least this deep in the undisturbed ground (a statician's report: Rdt = 250 kPa at min. 1,00 m into the original ground). Measured from the original terrain, else the adjusted one.": "Předepisuje se spolu s únosností Rd: základová spára nejméně v této hloubce v rostlém (neporušeném) terénu (vzor statické zprávy: Rdt = 250 kPa v hloubce min. 1,00 m do rostlého terénu). Měří se od původního terénu, není-li zadán, od upraveného.",
+ "Fill the soil from guiding values": "Předvyplnit zeminu ze směrných hodnot",
+ "choose…": "vyber…",
+ "Guiding values by class and consistency or density (c and Rdt in kPa, Edef in MPa). The lower bound of a range is taken; what a row does not give is cleared and has to be entered. With Rd ticked, a row's tabular Rdt replaces it.": "Směrné hodnoty podle třídy a konzistence nebo ulehlosti (c a Rdt v kPa, Edef v MPa). Z rozsahu se bere dolní mez; co řádek neuvádí, se vymaže a je třeba to zadat. Je-li zaškrtnuto Rd, nahradí ho tabulková Rdt řádku."
 }
