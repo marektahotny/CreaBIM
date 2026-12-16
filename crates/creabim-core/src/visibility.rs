@@ -138,6 +138,7 @@ impl Category {
                 OpeningKind::Hole => Category::Openings,
                 OpeningKind::Niche => Category::Walls,
             },
+            ElementKind::RoofWindow(_) => Category::Windows,
             ElementKind::Shaft(_) => Category::Openings,
             ElementKind::Part(p) if p.void => Category::Openings,
             _ if cutters.contains(&e.id) => Category::Openings,

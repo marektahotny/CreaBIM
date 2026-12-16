@@ -76,6 +76,7 @@ pub mod regions;
 pub mod reno;
 pub mod results;
 pub mod roofmetal;
+pub mod roofwindow;
 pub mod room;
 pub mod roomtype;
 pub mod routecheck;

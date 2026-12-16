@@ -1061,6 +1061,9 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             }
             crate::OpeningKind::Hole | crate::OpeningKind::Niche => None,
         },
+        // a roof window is a window (DSS "okno – vnější"); the IFC export
+        // gives it the predefined type SKYLIGHT
+        ElementKind::RoofWindow(_) => Some("QQA002"),
         ElementKind::Shaft(_) => Some("XTB001"),
         ElementKind::Column(_) => Some("ULD001"),
         ElementKind::Beam(_) => Some("ULE001"),
@@ -1408,6 +1411,51 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             }
             if o.is_joinery() {
                 joinery_values(&mut out, o);
+            }
+        }
+        // a roof window: its frame's size, how it opens and its glazing's
+        // values from the maker's data sheet
+        ElementKind::RoofWindow(w) => {
+            put(&mut out, "šírka", Known::Len(w.width));
+            put(&mut out, "výška", Known::Len(w.length));
+            put(&mut out, "počet krídel", Known::Raw(1.0));
+            if let Some(s) = w.series() {
+                put(
+                    &mut out,
+                    "typ otvárania",
+                    Known::Text(
+                        match s.opening {
+                            crate::roofwindow::Opening::Pivot => "kyvné",
+                            crate::roofwindow::Opening::TopHungPivot => "výklopno-kyvné",
+                        }
+                        .into(),
+                    ),
+                );
+            }
+            put(&mut out, "šírka aktívneho krídla", Known::Len(w.width));
+            let p = w.performance();
+            if let Some(u) = p.uw {
+                put(
+                    &mut out,
+                    "súčiniteľ prechodu tepla – navrhnutý",
+                    Known::Raw(u),
+                );
+            }
+            if let Some(g) = p.g {
+                put(&mut out, "solárny faktor", Known::Raw(g));
+            }
+            if let Some(t) = p.tv {
+                put(&mut out, "svetelný činiteľ prestupu", Known::Raw(t));
+            }
+            if let Some(r) = p.rw {
+                put(&mut out, "vážená nepriezvučnosť", Known::Raw(r));
+            }
+            for name in FIRE_CLOSURE {
+                put(
+                    &mut out,
+                    name,
+                    Known::NotApplicable("okno nie je požiarny uzáver"),
+                );
             }
         }
         ElementKind::Room(r) => {

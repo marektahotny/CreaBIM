@@ -27,6 +27,8 @@ pub struct Entry {
     pub execution: String,
     pub finish: String,
     pub note: String,
+    /// A roof window's kind: its catalogue data for the drawing.
+    pub roof: Option<creabim_core::roofwindow::RoofWindow>,
 }
 
 impl Entry {
@@ -225,6 +227,90 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
     (execution, finish, note)
 }
 
+/// A roof window as an opening of its frame's size, for the list's
+/// columns that read one.
+fn roof_opening(w: &creabim_core::roofwindow::RoofWindow) -> Opening {
+    Opening {
+        niche_depth: None,
+        host: ElementId::NIL,
+        kind: OpeningKind::Window,
+        offset: 0.0,
+        sill: 0.0,
+        width: w.width,
+        height: w.length,
+        material: w.material,
+        frame: Default::default(),
+        flip_hand: false,
+        flip_facing: false,
+        no_outer_sill: true,
+        no_inner_sill: true,
+        threshold: false,
+        threshold_material: None,
+        penetration: None,
+        setback: None,
+        reveal: None,
+        division: None,
+        door: None,
+        texts: w.texts.clone(),
+        performance: Some(w.performance()),
+    }
+}
+
+/// What the list says of a roof window: its kind by opening and
+/// material, its finish and cladding, its glazing and flashing; no maker
+/// (George 2026-12-16).
+fn roof_told(
+    model: &Model,
+    id: ElementId,
+    w: &creabim_core::roofwindow::RoofWindow,
+) -> (String, String, String) {
+    use creabim_core::roofwindow as rw;
+    let own = w.texts.clone().unwrap_or_default();
+    let execution = if own.execution.is_empty() {
+        rw::execution(w, tr)
+    } else {
+        own.execution
+    };
+    let finish = if !own.finish.is_empty() {
+        own.finish
+    } else {
+        let mut s = model
+            .get(id)
+            .and_then(|e| creabim_core::material_of(model, e))
+            .map(|(m, _)| tr(&m.name))
+            .unwrap_or_else(|| {
+                w.series()
+                    .map(|s| {
+                        let t = tr(s.finish.label());
+                        let mut c = t.chars();
+                        c.next()
+                            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default()
+            });
+        if let Some(c) = w
+            .series()
+            .map(|s| s.cladding.clone())
+            .filter(|c| !c.is_empty())
+        {
+            s.push_str(&format!(", {} {c}", tr("aluminium cladding")));
+        }
+        s
+    };
+    let note = if !own.note.is_empty() {
+        own.note
+    } else {
+        let mut s = rw::glazing_words(w, tr);
+        let rest = rw::note_words(w, tr);
+        if !rest.is_empty() {
+            s.push_str(&format!("; {rest}"));
+        }
+        s
+    };
+    (execution, finish, note)
+}
+
 /// The kinds of windows or doors of the model: those alike in size,
 /// division, joinery, material and texts are one kind.
 pub fn entries(model: &Model, kind: OpeningKind) -> Vec<Entry> {
@@ -266,6 +352,7 @@ pub fn entries(model: &Model, kind: OpeningKind) -> Vec<Entry> {
                         execution,
                         finish,
                         note,
+                        roof: None,
                     },
                     vec![],
                 ));
@@ -274,6 +361,44 @@ pub fn entries(model: &Model, kind: OpeningKind) -> Vec<Entry> {
         };
         out[i].1.ids.push(e.id);
         out[i].2.push((w.level, left));
+    }
+    // roof windows in the window list, numbered with the windows (George
+    // 2026-12-16): each kind once, counted on the storey under them
+    if kind == OpeningKind::Window {
+        for e in model.iter() {
+            let ElementKind::RoofWindow(w) = &e.kind else {
+                continue;
+            };
+            let key = creabim_core::roofwindow::kind_key(w);
+            let storey = creabim_core::roofwindow::place(model, w)
+                .and_then(|p| {
+                    creabim_core::roofwindow::floor_under(model, p.plane(p.point(p.s0, 0.0)))
+                })
+                .map_or(w.level, |(l, _)| l);
+            let i = match out.iter().position(|x| x.0 == key) {
+                Some(i) => i,
+                None => {
+                    let (execution, finish, note) = roof_told(model, e.id, w);
+                    out.push((
+                        key,
+                        Entry {
+                            mark: String::new(),
+                            ids: vec![],
+                            opening: roof_opening(w),
+                            counts: vec![],
+                            execution,
+                            finish,
+                            note,
+                            roof: Some(w.clone()),
+                        },
+                        vec![],
+                    ));
+                    out.len() - 1
+                }
+            };
+            out[i].1.ids.push(e.id);
+            out[i].2.push((storey, true));
+        }
     }
     let mut entries: Vec<Entry> = out
         .into_iter()
@@ -814,6 +939,43 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
     }
 }
 
+/// A roof window's drawing, seen from outside, up the slope: its frame,
+/// its sash, and how it opens: a centre-pivot sash its axis across the
+/// middle (dash and dot) with the halves' triangles, a top-hung one its
+/// triangle's point down (hinged at the top), dashed; its sizes.
+fn roof_scheme(
+    p: &mut Pencil,
+    model: &Model,
+    w: &creabim_core::roofwindow::RoofWindow,
+    at: DVec2,
+    k: f64,
+) {
+    let (ww, h) = (w.width, w.length);
+    let pt = |x: f64, y: f64| at + DVec2::new(x, y) * k;
+    p.rect(pt(0.0, 0.0), pt(ww, h), Pen::Cut);
+    let b = w.band();
+    p.rect(pt(b, b), pt(ww - b, h - b), Pen::Symbol);
+    let (x0, x1, y0, y1) = (b, ww - b, b, h - b);
+    let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    match w.series().map(|s| s.opening) {
+        Some(creabim_core::roofwindow::Opening::TopHungPivot) => {
+            p.line(pt(x0, y1), pt(xm, y0), Pen::Hidden);
+            p.line(pt(x1, y1), pt(xm, y0), Pen::Hidden);
+        }
+        _ => {
+            // the axis, and each half's triangle pointing at it
+            p.line(pt(x0 - b * 0.6, ym), pt(x1 + b * 0.6, ym), Pen::Grid);
+            p.line(pt(x0, y1), pt(xm, ym), Pen::Hidden);
+            p.line(pt(x1, y1), pt(xm, ym), Pen::Hidden);
+            p.line(pt(x0, y0), pt(xm, ym), Pen::Hidden);
+            p.line(pt(x1, y0), pt(xm, ym), Pen::Hidden);
+        }
+    }
+    let n = |v: f64| num(model, v);
+    p.dim(pt(0.0, 0.0), pt(ww, 0.0), -4.0, n(ww));
+    p.dim(pt(ww, 0.0), pt(ww, h), -4.5, n(h));
+}
+
 /// The scale of a list's drawings: 1:100, smaller where the drawing's
 /// column is too narrow for the widest.
 fn scale_of(es: &[Entry], cols: &[f64]) -> f64 {
@@ -1086,7 +1248,10 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
             x_of(2) + (cols[2] - o.width * k) / 2.0 - 4.0,
             y - row + (row - o.height * k) / 2.0 + 4.0,
         );
-        scheme(&mut p, model, o, at, k);
+        match &en.roof {
+            Some(w) => roof_scheme(&mut p, model, w, at, k),
+            None => scheme(&mut p, model, o, at, k),
+        }
         // how many on each level, the level's name on its side; the
         // totals boxed under them
         let n = en.counts.len().max(1) as f64;

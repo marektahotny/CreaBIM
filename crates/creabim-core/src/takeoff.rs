@@ -474,6 +474,19 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     0.0,
                 )
             }
+            // a roof window: pieces of its kind and size, the frame's size
+            // as area
+            ElementKind::RoofWindow(w) => (
+                "Windows",
+                w.level,
+                Quantity {
+                    area: w.width * w.length,
+                    volume: 0.0,
+                    length: 0.0,
+                    count: 1,
+                },
+                0.0,
+            ),
             // furniture and fixtures: pieces
             ElementKind::Object(o) => (
                 "Objects",
@@ -605,10 +618,12 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 quantity: whole,
                 perimeter: match &e.kind {
                     ElementKind::Opening(o) => 2.0 * (o.width + o.height),
+                    ElementKind::RoofWindow(w) => 2.0 * (w.width + w.length),
                     _ => 0.0,
                 },
                 label: lintel_label(model, e).or_else(|| match &e.kind {
                     ElementKind::Part(p) => p.chimney.map(|c| c.label()),
+                    ElementKind::RoofWindow(w) => Some(crate::roofwindow::takeoff_label(w)),
                     _ => None,
                 }),
             });

@@ -474,7 +474,11 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
         ElementKind::Roof(r) => {
             let holes = creabim_core::slab::holes_of(model, e);
             (
-                cut_holes(roof_mesh(r, r.base(model)), &holes),
+                crate::roofwindow::cut_roof(
+                    model,
+                    e,
+                    cut_holes(roof_mesh(r, r.base(model)), &holes),
+                ),
                 [0.66, 0.34, 0.26],
             )
         }
@@ -502,6 +506,13 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
             crate::flashing::COLOUR,
         ),
         ElementKind::Soffit(s) => (crate::soffit::mesh(model, s), crate::soffit::COLOUR),
+        // a roof window: its frame and glass as one body
+        ElementKind::RoofWindow(w) => {
+            let m = crate::roofwindow::meshes(model, w)?;
+            let mut body = m.frame;
+            body.append(&m.glass);
+            (body, crate::roofwindow::frame_color(w))
+        }
         _ => return None,
     })
 }

@@ -5726,7 +5726,7 @@ impl CreaBimApp {
                     (t, _) if t.draws_outline() || t == Tool::RoomSeparator || t == Tool::Tiling => {
                         self.plan.status.take().unwrap_or_default()
                     }
-                    (Tool::Column | Tool::Beam | Tool::Stair | Tool::Railing | Tool::Footing | Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet | Tool::Object | Tool::Sweep | Tool::Planting | Tool::Chimney, _) => self
+                    (Tool::Column | Tool::Beam | Tool::Stair | Tool::Railing | Tool::Footing | Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::RoofWindow | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet | Tool::Object | Tool::Sweep | Tool::Planting | Tool::Chimney, _) => self
                         .plan
                         .status
                         .take()
@@ -13524,6 +13524,12 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     crate::soffitui::fields(ui, self.doc.model(), so);
                 }
+                ElementKind::RoofWindow(w) => {
+                    let l = crate::roofwindowui::fields(ui, self.doc.model(), w);
+                    if !l.is_empty() {
+                        label = l;
+                    }
+                }
                 ElementKind::Flashing(f) => {
                     let l = crate::flashingui::fields(ui, self.doc.model(), id, f);
                     if !l.is_empty() {
@@ -16666,6 +16672,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
             creabim_core::flashing::FlashingItem::Outlet(_) => "roof-outlet",
         },
         ElementKind::Soffit(_) => "soffit",
+        ElementKind::RoofWindow(_) => "roof window",
         ElementKind::Valve(_) => "valve",
         ElementKind::Circuit(_) => "circuit",
         ElementKind::Ceiling(_) => "ceiling",

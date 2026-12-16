@@ -2024,6 +2024,9 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
                 creabim_core::RoofShape::Hip => ",$,.HIP_ROOF.",
             },
         ),
+        // a roof window: IFC4 IfcWindow SKYLIGHT ("a window in a roof"),
+        // one sash
+        ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
         ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),

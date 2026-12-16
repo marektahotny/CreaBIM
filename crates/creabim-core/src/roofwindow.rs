@@ -1,0 +1,1124 @@
+//! Roof windows (strešné okná), as the makers' catalogues and data sheets
+//! give them (George 2026-12-16): set only into a sloped roof, its
+//! build-up cut round the frame the way the makers' installation sheets
+//! show (the lower lining plumb, the upper one level), with the makers'
+//! sizes, ways of opening, materials, glazing and installation heights.
+//!
+//! The catalogue (`data/roof-windows.json`) keeps each maker's series
+//! for its data only: what is written out (lists, take-off, data
+//! standard, IFC) is the generic kind by opening and material, as the
+//! project prescribes it (George 2026-12-16 "stačí typ podľa materiálu,
+//! všeobecne").
+
+use crate::{ElementId, ElementKind, Model};
+use glam::{DVec2, DVec3};
+use serde::{Deserialize, Serialize};
+
+/// How a roof window opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Opening {
+    /// Kyvné: the sash turns on an axis across its middle.
+    #[default]
+    Pivot,
+    /// Výklopno-kyvné: hung at the top, and turning for cleaning.
+    TopHungPivot,
+}
+
+impl Opening {
+    pub fn label(self) -> &'static str {
+        match self {
+            Opening::Pivot => "Centre-pivot",
+            Opening::TopHungPivot => "Top-hung and pivot",
+        }
+    }
+}
+
+/// What its frame and sash are made of and how they are finished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Finish {
+    /// Pine, clear lacquer.
+    #[default]
+    WoodClear,
+    /// Pine, white acrylic lacquer.
+    WoodWhite,
+    /// Pine, white polyurethane lacquer (for humid rooms).
+    WoodPu,
+    /// White PVC profiles clad with aluminium.
+    Pvc,
+}
+
+impl Finish {
+    pub fn label(self) -> &'static str {
+        match self {
+            Finish::WoodClear => "timber, clear lacquer",
+            Finish::WoodWhite => "timber, white lacquer",
+            Finish::WoodPu => "timber, white polyurethane lacquer",
+            Finish::Pvc => "plastic (PVC), white",
+        }
+    }
+
+    pub fn is_timber(self) -> bool {
+        self != Finish::Pvc
+    }
+}
+
+/// Where the window is worked from: its handle or control bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Control {
+    #[default]
+    Top,
+    Bottom,
+}
+
+impl Control {
+    pub fn label(self) -> &'static str {
+        match self {
+            Control::Top => "control bar at the top",
+            Control::Bottom => "handle at the bottom",
+        }
+    }
+}
+
+/// A catalogue size: the frame's outside, mm (`h` up the slope).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Size {
+    pub code: String,
+    pub w: f64,
+    pub h: f64,
+    /// The glazing's effective daylight area, m².
+    #[serde(default)]
+    pub area: Option<f64>,
+}
+
+/// A glazing unit the series is made with, and the window's values with
+/// it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Glazing {
+    pub code: String,
+    /// Its panes and cavities, as the maker writes them.
+    #[serde(default)]
+    pub build: String,
+    /// In words: "trojsklo, argón".
+    #[serde(default)]
+    pub words: String,
+    #[serde(default)]
+    pub ug: Option<f64>,
+    #[serde(default)]
+    pub uw: Option<f64>,
+    /// Uw with the maker's insulating flashing (thermo) set.
+    #[serde(default)]
+    pub uw_thermo: Option<f64>,
+    #[serde(default)]
+    pub g: Option<f64>,
+    #[serde(default)]
+    pub tv: Option<f64>,
+    #[serde(default)]
+    pub rw: Option<f64>,
+    /// Sold only with the insulating flashing set.
+    #[serde(default)]
+    pub thermo_only: bool,
+}
+
+/// How deep the frame sits in the roofing: its rise over the standard.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Depth {
+    pub code: String,
+    /// m, up from the standard position.
+    pub offset: f64,
+}
+
+/// A flashing for a kind of roofing.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FlashingKind {
+    pub code: String,
+    /// "profiled", "high-profiled" or "flat".
+    pub roofing: String,
+    #[serde(default)]
+    pub max_profile_mm: Option<f64>,
+}
+
+impl FlashingKind {
+    pub fn label(&self) -> &'static str {
+        match self.roofing.as_str() {
+            "flat" => "flashing for flat roofing",
+            "high-profiled" => "flashing for high-profiled roofing",
+            _ => "flashing for profiled roofing",
+        }
+    }
+}
+
+/// One maker's series of roof windows: what the catalogue gives.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Series {
+    pub id: String,
+    pub opening: Opening,
+    pub finish: Finish,
+    pub control: Control,
+    /// The pitches it may be set in, degrees.
+    pub pitch: [f64; 2],
+    /// The clear gap between rafters it takes, beyond its width, m.
+    pub rafter_gap: [f64; 2],
+    #[serde(default)]
+    pub rafter_source: String,
+    pub depths: Vec<Depth>,
+    #[serde(default)]
+    pub depth_source: String,
+    pub flashings: Vec<FlashingKind>,
+    #[serde(default)]
+    pub flashing_source: String,
+    /// The cladding's colour.
+    #[serde(default)]
+    pub cladding: String,
+    pub sizes: Vec<Size>,
+    pub glazings: Vec<Glazing>,
+    /// Its bottom edge above the floor, m: from, to.
+    pub bottom: [f64; 2],
+    /// Its top edge above the floor, m: from, to (none: no upper limit).
+    pub top: [Option<f64>; 2],
+    #[serde(default)]
+    pub heights_source: String,
+    /// The catalogue and data sheets: for the program only, never
+    /// written out.
+    pub source: String,
+}
+
+impl Series {
+    pub fn size(&self, code: &str) -> Option<&Size> {
+        self.sizes.iter().find(|s| s.code == code)
+    }
+
+    pub fn glazing(&self, code: &str) -> Option<&Glazing> {
+        self.glazings.iter().find(|g| g.code == code)
+    }
+
+    pub fn depth(&self, code: &str) -> Option<&Depth> {
+        self.depths.iter().find(|d| d.code == code)
+    }
+
+    pub fn flashing(&self, code: &str) -> Option<&FlashingKind> {
+        self.flashings.iter().find(|d| d.code == code)
+    }
+
+    /// The generic kind, as the lists write it: "Kyvné strešné okno,
+    /// drevené, biely polyuretánový lak, ovládanie hore" (English keys,
+    /// each translated).
+    pub fn words(&self) -> [&'static str; 3] {
+        [
+            self.opening.label(),
+            self.finish.label(),
+            self.control.label(),
+        ]
+    }
+
+    /// The pitches it fits, degrees, in words: "15–90°".
+    pub fn pitch_range(&self) -> String {
+        format!("{}–{}°", self.pitch[0], self.pitch[1])
+    }
+}
+
+#[derive(Deserialize)]
+struct File {
+    series: Vec<Series>,
+}
+
+/// Every series the catalogue knows.
+pub fn catalogue() -> &'static [Series] {
+    static C: std::sync::OnceLock<Vec<Series>> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        serde_json::from_str::<File>(include_str!("../data/roof-windows.json"))
+            .expect("roof-windows.json")
+            .series
+    })
+}
+
+pub fn series(id: &str) -> Option<&'static Series> {
+    catalogue().iter().find(|s| s.id == id)
+}
+
+/// A roof window set into a sloped roof: the middle of its frame in
+/// plan, its catalogue series, size and glazing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoofWindow {
+    /// The roof it is set in.
+    pub roof: ElementId,
+    /// The roof's level, kept with it.
+    pub level: ElementId,
+    /// The middle of its frame, in plan.
+    pub at: DVec2,
+    /// Its series in the catalogue.
+    pub series: String,
+    /// Its size code in the series.
+    pub size: String,
+    /// The frame's outside across the slope and up it, m: the size's,
+    /// kept should the catalogue change.
+    pub width: f64,
+    pub length: f64,
+    /// Its glazing code in the series.
+    pub glazing: String,
+    /// Its installation depth's code in the series.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub depth: String,
+    /// Its flashing's code in the series.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub flashing: String,
+    /// With the maker's insulating frame and flashing (thermo / Energy).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thermo: bool,
+    /// No inner lining (ostenie) round it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_lining: bool,
+    /// Its material for the drawings and lists; none: by its finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    /// The list's texts typed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texts: Option<crate::joinery::JoineryTexts>,
+}
+
+impl RoofWindow {
+    /// A window of `series`' size `size` in `roof` at `at`, its first
+    /// glazing, depth and flashing.
+    pub fn new(
+        model: &Model,
+        roof: ElementId,
+        at: DVec2,
+        series: &str,
+        size: &str,
+    ) -> Option<Self> {
+        let s = self::series(series)?;
+        let z = s.size(size)?;
+        let level = match &model.get(roof)?.kind {
+            ElementKind::Roof(r) => r.level,
+            _ => return None,
+        };
+        // the best glazing that needs no insulating set of its own
+        let glazing = best_glazing(s)?;
+        Some(Self {
+            roof,
+            level,
+            at,
+            series: series.into(),
+            size: size.into(),
+            width: z.w / 1000.0,
+            length: z.h / 1000.0,
+            glazing,
+            depth: s.depths.first().map(|d| d.code.clone()).unwrap_or_default(),
+            flashing: s
+                .flashings
+                .first()
+                .map(|d| d.code.clone())
+                .unwrap_or_default(),
+            thermo: false,
+            no_lining: false,
+            material: None,
+            texts: None,
+        })
+    }
+
+    pub fn series(&self) -> Option<&'static Series> {
+        series(&self.series)
+    }
+
+    pub fn glazing(&self) -> Option<&'static Glazing> {
+        self.series()?.glazing(&self.glazing)
+    }
+
+    /// Its thermal and optical values: the glazing's, with the
+    /// insulating set's Uw where it has one.
+    pub fn performance(&self) -> crate::joinery::Performance {
+        let Some(g) = self.glazing() else {
+            return Default::default();
+        };
+        let thermo = self.thermo || g.thermo_only;
+        crate::joinery::Performance {
+            product: String::new(),
+            uw: if thermo { g.uw_thermo.or(g.uw) } else { g.uw },
+            g: g.g,
+            tv: g.tv,
+            rw: g.rw,
+        }
+    }
+
+    /// The size the frame's daylight comes through: the effective
+    /// glazing area, m².
+    pub fn glazed_area(&self) -> Option<f64> {
+        let s = self.series()?;
+        s.size(&self.size).and_then(|z| z.area).or_else(|| {
+            // a series that gives none: a pivot window of its maker's of
+            // the same size (the code's symbol in brackets)
+            catalogue()
+                .iter()
+                .filter(|o| o.id.ends_with(&s.id[s.id.len().saturating_sub(2)..]))
+                .find_map(|o| o.size(&self.size).and_then(|z| z.area))
+        })
+    }
+
+    /// How wide the frame and sash show round the glass, m: one band all
+    /// round that leaves the effective glazing area, as the maker's
+    /// sections give it (VELUX GGL: (Ew − Sw) / 2 = 89,5 mm, its CK02
+    /// area 0,22 m² → 90 mm).
+    pub fn band(&self) -> f64 {
+        let (w, h) = (self.width, self.length);
+        let Some(a) = self.glazed_area().filter(|a| *a > 0.0 && *a < w * h) else {
+            return 0.09_f64.min(w.min(h) / 4.0);
+        };
+        // (w − 2b)(h − 2b) = a
+        let p = w + h;
+        let disc = p * p - 4.0 * (w * h - a);
+        ((p - disc.max(0.0).sqrt()) / 4.0).clamp(0.0, w.min(h) / 3.0)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.width > 0.1 && self.length > 0.1 && self.width < 5.0 && self.length < 5.0) {
+            return Err("a roof window's size is out of range".into());
+        }
+        if !self.at.is_finite() {
+            return Err("a roof window needs a place".into());
+        }
+        Ok(())
+    }
+}
+
+impl RoofWindow {
+    /// Take size `code` of its series: its frame's outside with it.
+    pub fn set_size(&mut self, code: &str) -> bool {
+        let Some(z) = self.series().and_then(|s| s.size(code)) else {
+            return false;
+        };
+        self.size = z.code.clone();
+        self.width = z.w / 1000.0;
+        self.length = z.h / 1000.0;
+        true
+    }
+
+    /// Take series `id`: the size nearest its present one, the same
+    /// glazing, depth and flashing where the series has them, else its
+    /// best glazing and its first depth and flashing.
+    pub fn set_series(&mut self, id: &str) -> bool {
+        let Some(s) = self::series(id) else {
+            return false;
+        };
+        let (w, h) = (self.width * 1000.0, self.length * 1000.0);
+        let Some(z) = s.sizes.iter().min_by(|a, b| {
+            let d = |z: &Size| (z.w - w).abs() + (z.h - h).abs();
+            d(a).total_cmp(&d(b))
+        }) else {
+            return false;
+        };
+        self.series = s.id.clone();
+        self.set_size(&z.code.clone());
+        if s.glazing(&self.glazing).is_none() {
+            self.glazing = best_glazing(s).unwrap_or_default();
+        }
+        if s.depth(&self.depth).is_none() {
+            self.depth = s.depths.first().map(|d| d.code.clone()).unwrap_or_default();
+        }
+        if s.flashing(&self.flashing).is_none() {
+            self.flashing = s
+                .flashings
+                .first()
+                .map(|d| d.code.clone())
+                .unwrap_or_default();
+        }
+        true
+    }
+}
+
+/// A series' best glazing that needs no insulating set of its own.
+pub fn best_glazing(s: &Series) -> Option<String> {
+    s.glazings
+        .iter()
+        .filter(|g| !g.thermo_only && g.uw.is_some())
+        .min_by(|a, b| a.uw.unwrap_or(9.0).total_cmp(&b.uw.unwrap_or(9.0)))
+        .or(s.glazings.first())
+        .map(|g| g.code.clone())
+}
+
+/// Its grips, on the frame's top: the middle (moves it on its face; no
+/// direction), the bottom and top edges' middles and the two sides'
+/// middles (each slides along the direction given, the frame taking the
+/// series' size nearest, the opposite edge staying).
+pub fn grips(model: &Model, w: &RoofWindow) -> Vec<(DVec3, Option<DVec2>)> {
+    let Some(p) = place(model, w) else {
+        return vec![(w.at.extend(0.0), None)];
+    };
+    let t = w.width / 2.0;
+    let at = |s: f64, a: f64| {
+        let q = p.point(s, a);
+        q.extend(p.frame_top(q))
+    };
+    vec![
+        (at(0.0, 0.0), None),
+        (at(p.s0, 0.0), Some(p.up)),
+        (at(p.s1, 0.0), Some(p.up)),
+        (at(0.0, -t), Some(p.across)),
+        (at(0.0, t), Some(p.across)),
+    ]
+}
+
+/// Slide it up or down its slope so its frame's bottom edge stands `h`
+/// above the floor under it (the makers' installation height); false
+/// where it has no slope or floor.
+pub fn set_bottom(model: &Model, w: &mut RoofWindow, h: f64) -> bool {
+    let (Some(p), Some(now)) = (place(model, w), check(model, w).bottom) else {
+        return false;
+    };
+    if p.grad < 1e-6 {
+        return false;
+    }
+    w.at += p.up * ((h - now) / p.grad);
+    true
+}
+
+/// Grip `i` dragged to `now` (plan): see [`grips`].
+pub fn drag(model: &Model, w: &mut RoofWindow, i: usize, now: DVec2) -> Result<(), String> {
+    if i == 0 {
+        w.at = now;
+        return Ok(());
+    }
+    let p = place(model, w).ok_or("the roof window is off its roof's slope")?;
+    let s = w.series().ok_or("unknown roof window series")?;
+    let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    let (w0, h0) = (w.width * 1000.0, w.length * 1000.0);
+    let rel = now - p.at;
+    let (z, shift) = match i {
+        1 | 2 => {
+            // the edge dragged up or down the slope, the other staying
+            let fixed = if i == 1 { p.s1 } else { p.s0 };
+            let to = rel.dot(p.up);
+            let want = (fixed - to).abs() / cos * 1000.0;
+            let z = s
+                .sizes
+                .iter()
+                .filter(|z| (z.w - w0).abs() < 3.0)
+                .min_by(|a, b| (a.h - want).abs().total_cmp(&(b.h - want).abs()))
+                .ok_or("no other length of this width in the series")?;
+            let half = z.h / 2000.0 * cos;
+            let mid = if i == 1 { fixed - half } else { fixed + half };
+            (z, p.up * mid)
+        }
+        3 | 4 => {
+            let half = w.width / 2.0;
+            let fixed = if i == 3 { half } else { -half };
+            let to = rel.dot(p.across);
+            let want = (fixed - to).abs() * 1000.0;
+            let z = s
+                .sizes
+                .iter()
+                .filter(|z| (z.h - h0).abs() < 3.0)
+                .min_by(|a, b| (a.w - want).abs().total_cmp(&(b.w - want).abs()))
+                .ok_or("no other width of this length in the series")?;
+            let half = z.w / 2000.0;
+            let mid = if i == 3 { fixed - half } else { fixed + half };
+            (z, p.across * mid)
+        }
+        _ => return Err("no such handle".into()),
+    };
+    let code = z.code.clone();
+    w.set_size(&code);
+    w.at = p.at + shift;
+    Ok(())
+}
+
+/// What makes two roof windows alike (one kind in the window list, one
+/// mark): all but where they are and which roof they are in.
+pub fn kind_key(w: &RoofWindow) -> String {
+    let mut plain = w.clone();
+    plain.roof = ElementId::NIL;
+    plain.level = ElementId::NIL;
+    plain.at = DVec2::ZERO;
+    format!("roof {plain:?}")
+}
+
+/// Where a roof window lies: the face of its roof, the slope's frame and
+/// the heights it is set at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    /// Up the slope in plan, and across it (to the left looking up).
+    pub up: DVec2,
+    pub across: DVec2,
+    /// The slope, rise over run.
+    pub grad: f64,
+    /// The slope, degrees.
+    pub pitch: f64,
+    /// The frame's bottom and top edges along `up` from its middle, plan.
+    pub s0: f64,
+    pub s1: f64,
+    /// Heights at a point in plan: the roof's top, its underside, and
+    /// the window's plane (the frame's underside, on the top of the
+    /// rafters' layer), absolute.
+    top_c: f64,
+    under_c: f64,
+    plane_c: f64,
+    /// The frame's top above the roof's top, upright.
+    pub rise: f64,
+    pub at: DVec2,
+}
+
+impl Place {
+    fn along(&self, p: DVec2) -> f64 {
+        (p - self.at).dot(self.up)
+    }
+
+    /// The roof's top at `p`.
+    pub fn top(&self, p: DVec2) -> f64 {
+        self.top_c + self.grad * self.along(p)
+    }
+
+    /// The roof's underside at `p`.
+    pub fn under(&self, p: DVec2) -> f64 {
+        self.under_c + self.grad * self.along(p)
+    }
+
+    /// The window's plane at `p`: its frame's underside.
+    pub fn plane(&self, p: DVec2) -> f64 {
+        self.plane_c + self.grad * self.along(p)
+    }
+
+    /// The frame's top at `p`.
+    pub fn frame_top(&self, p: DVec2) -> f64 {
+        self.top(p) + self.rise
+    }
+
+    /// A point `s` up the slope (plan) and `t` across from the middle.
+    pub fn point(&self, s: f64, t: f64) -> DVec2 {
+        self.at + self.up * s + self.across * t
+    }
+
+    /// The point `s` up and `t` across on the window's plane, raised by
+    /// `lift` square to it.
+    pub fn on_plane(&self, s: f64, t: f64, lift: f64) -> DVec3 {
+        let p = self.point(s, t);
+        let n = self.normal();
+        p.extend(self.plane(p)) + n * lift
+    }
+
+    /// The slope's normal, out of the roof.
+    pub fn normal(&self) -> DVec3 {
+        (-self.up * self.grad).extend(1.0).normalize()
+    }
+
+    /// Up the slope as a 3D direction along the roof.
+    pub fn slope_dir(&self) -> DVec3 {
+        self.up.extend(self.grad).normalize()
+    }
+}
+
+/// The face of `roof` under `p` (plan), with the slope it climbs: none
+/// where `p` is off the roof.
+pub fn face_at(roof: &crate::Roof, p: DVec2) -> Option<crate::members::RoofFace> {
+    roof.faces()
+        .into_iter()
+        .find(|f| crate::polygon::contains(&f.outline, p))
+}
+
+/// How far below the roof's top (square to the slope) its rafters' layer
+/// begins: the layers above it (roofing, laths, counter-laths, membrane)
+/// together. None in the build-up: the whole roof.
+fn above_structure(model: &Model, roof: &crate::Element, r: &crate::Roof) -> f64 {
+    let Some((_, a)) = crate::assembly::assembly_of(model, roof) else {
+        return r.thickness;
+    };
+    let mut d = 0.0;
+    for l in &a.layers {
+        if matches!(
+            l.function,
+            crate::LayerFunction::Structure | crate::LayerFunction::Insulation
+        ) {
+            return d;
+        }
+        d += l.thickness;
+    }
+    0.0
+}
+
+/// Where `w` lies in its roof; none off a sloped face.
+pub fn place(model: &Model, w: &RoofWindow) -> Option<Place> {
+    let e = model.get(w.roof)?;
+    let ElementKind::Roof(r) = &e.kind else {
+        return None;
+    };
+    let f = face_at(r, w.at)?;
+    let grad = f.g.length();
+    if grad < 1e-3 {
+        return None;
+    }
+    let up = f.g / grad;
+    let cos = 1.0 / (1.0 + grad * grad).sqrt();
+    let base = r.base(model);
+    let under_c = base + f.z(w.at);
+    let tv = r.vertical_thickness();
+    let top_c = under_c + tv;
+    let plane_c = top_c - above_structure(model, e, r) / cos;
+    let offset = w
+        .series()
+        .and_then(|s| s.depth(&w.depth))
+        .map_or(0.0, |d| d.offset);
+    let h = w.length / 2.0 * cos;
+    Some(Place {
+        up,
+        across: up.perp(),
+        grad,
+        pitch: grad.atan().to_degrees(),
+        s0: -h,
+        s1: h,
+        top_c,
+        under_c,
+        plane_c,
+        rise: offset / cos,
+        at: w.at,
+    })
+}
+
+/// Its frame's outline in plan, counter-clockwise from the bottom left.
+pub fn outline(p: &Place, w: &RoofWindow) -> Vec<DVec2> {
+    let t = w.width / 2.0;
+    vec![
+        p.point(p.s0, -t),
+        p.point(p.s0, t),
+        p.point(p.s1, t),
+        p.point(p.s1, -t),
+    ]
+}
+
+/// What it cuts out of its roof's build-up, as boxes upright in plan
+/// (an outline, from, to): the frame's outline all through, and under
+/// the window's plane at its head on up the slope to where a level
+/// lining from its top edge meets the roof's underside (the makers'
+/// installation sheets: lower lining plumb, upper lining level). None
+/// with no lining: the frame's outline only.
+pub fn cuts(model: &Model, w: &RoofWindow) -> Vec<(Vec<DVec2>, f64, f64)> {
+    let Some(p) = place(model, w) else {
+        return vec![];
+    };
+    let t = w.width / 2.0;
+    let rect = |a: f64, b: f64| vec![p.point(a, -t), p.point(a, t), p.point(b, t), p.point(b, -t)];
+    let low = p.under(p.point(p.s0, 0.0)) - 0.05;
+    let high = p.frame_top(p.point(p.s1, 0.0)) + 0.05;
+    let mut out = vec![(rect(p.s0, p.s1), low, high)];
+    if !w.no_lining {
+        let head = p.point(p.s1, 0.0);
+        let zh = p.plane(head);
+        let run = (zh - p.under(head)) / p.grad;
+        if run > 1e-4 {
+            out.push((rect(p.s1 - 1e-4, p.s1 + run + 1e-3), low, zh));
+        }
+    }
+    out
+}
+
+/// The windows set in `roof`.
+pub fn in_roof(model: &Model, roof: ElementId) -> Vec<(&crate::Element, &RoofWindow)> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::RoofWindow(w) if w.roof == roof => Some((e, w)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every cut the windows of `roof` make in it.
+pub fn roof_cuts(model: &Model, roof: ElementId) -> Vec<(Vec<DVec2>, f64, f64)> {
+    in_roof(model, roof)
+        .into_iter()
+        .flat_map(|(_, w)| cuts(model, w))
+        .collect()
+}
+
+/// The floor under a roof window: the highest level at or below its
+/// bottom edge, and its height.
+pub fn floor_under(model: &Model, z: f64) -> Option<(ElementId, f64)> {
+    model
+        .levels()
+        .filter(|(_, l)| l.elevation <= z + 1e-6)
+        .max_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .map(|(e, l)| (e.id, l.elevation))
+}
+
+/// What is wrong with where a roof window is set, as English messages
+/// the app translates: a pitch out of the series' range, edges outside
+/// the makers' installation heights, a frame off its face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Check {
+    pub pitch: f64,
+    /// Its frame's bottom and top edges above the floor under it, m.
+    pub bottom: Option<f64>,
+    pub top: Option<f64>,
+    pub problems: Vec<String>,
+    /// What is worth knowing but not wrong.
+    pub notes: Vec<String>,
+    /// The rafters it meets.
+    pub rafters: Rafters,
+}
+
+pub fn check(model: &Model, w: &RoofWindow) -> Check {
+    let mut c = Check::default();
+    let Some(s) = w.series() else {
+        c.problems.push("Unknown roof window series".into());
+        return c;
+    };
+    let Some(p) = place(model, w) else {
+        c.problems
+            .push("A roof window must lie on a sloped face of its roof".into());
+        return c;
+    };
+    c.pitch = p.pitch;
+    if p.pitch < s.pitch[0] - 1e-6 || p.pitch > s.pitch[1] + 1e-6 {
+        c.problems.push(format!(
+            "Roof pitch {:.1}° is outside the window's range {}",
+            p.pitch,
+            s.pitch_range()
+        ));
+    }
+    // the whole frame on its face
+    if let Some(ElementKind::Roof(r)) = model.get(w.roof).map(|e| &e.kind) {
+        if let Some(f) = face_at(r, w.at) {
+            if !outline(&p, w)
+                .iter()
+                .all(|q| crate::polygon::contains(&f.outline, *q))
+            {
+                c.problems
+                    .push("The window reaches past its roof face".into());
+            }
+        }
+    }
+    let lo = p.point(p.s0, 0.0);
+    let hi = p.point(p.s1, 0.0);
+    let (zb, zt) = (p.plane(lo), p.plane(hi));
+    if let Some((_, floor)) = floor_under(model, zb) {
+        let (b, t) = (zb - floor, zt - floor);
+        c.bottom = Some(b);
+        c.top = Some(t);
+        if b < s.bottom[0] - 1e-3 || b > s.bottom[1] + 1e-3 {
+            c.problems.push(format!(
+                "Bottom edge {:.2} m above the floor; the maker sets it {:.2}–{:.2} m",
+                b, s.bottom[0], s.bottom[1]
+            ));
+        }
+        match s.top {
+            [Some(a), Some(z)] if t < a - 1e-3 || t > z + 1e-3 => c.problems.push(format!(
+                "Top edge {:.2} m above the floor; the maker sets it {:.2}–{:.2} m",
+                t, a, z
+            )),
+            [Some(a), None] if t < a - 1e-3 => c.problems.push(format!(
+                "Top edge {:.2} m above the floor; the maker sets it at least {:.2} m",
+                t, a
+            )),
+            _ => {}
+        }
+    }
+    // the rafters it meets: none through its frame, and the clear gap
+    // between those either side the window's width plus the maker's
+    // allowance
+    let r = rafters(model, w);
+    if !r.through.is_empty() {
+        c.problems.push(format!(
+            "{} rafters run through the frame: they need trimmers",
+            r.through.len()
+        ));
+    }
+    if let Some(gap) = r.gap {
+        let (lo, hi) = (w.width + s.rafter_gap[0], w.width + s.rafter_gap[1]);
+        if gap < lo - 1e-3 {
+            c.problems.push(format!(
+                "Clear gap between the rafters {:.3} m; the window needs {:.3}–{:.3} m",
+                gap, lo, hi
+            ));
+        } else if gap > hi + 1e-3 {
+            c.notes.push(format!(
+                "Clear gap between the rafters {:.3} m is wider than {:.3}–{:.3} m: pack the frame out at the sides",
+                gap, lo, hi
+            ));
+        }
+    }
+    c.rafters = r;
+    if let Some(limit) = crate::joinery::over_requirement(&w.performance(), false) {
+        c.problems.push(format!(
+            "Uw {:.2} is over the project's requirement {:.2} W/(m²K)",
+            w.performance().uw.unwrap_or(0.0),
+            limit
+        ));
+    }
+    c
+}
+
+/// The rafters a roof window's frame meets, and the clear gap of those
+/// either side of it (George: "správne začistiť"; the makers: the clear
+/// gap is the window's width plus a little, else trimmers).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rafters {
+    /// Rafters running through the frame: trimmers needed.
+    pub through: Vec<ElementId>,
+    /// The clear gap between the nearest rafters either side, m.
+    pub gap: Option<f64>,
+}
+
+pub fn rafters(model: &Model, w: &RoofWindow) -> Rafters {
+    let mut out = Rafters::default();
+    let Some(p) = place(model, w) else {
+        return out;
+    };
+    let half = w.width / 2.0;
+    let (mut left, mut right): (Option<f64>, Option<f64>) = (None, None);
+    for e in model.iter() {
+        let ElementKind::Beam(b) = &e.kind else {
+            continue;
+        };
+        let Some(f) = crate::framing::of(e) else {
+            continue;
+        };
+        if f.role != crate::framing::Role::Rafter {
+            continue;
+        }
+        let (a, z) = (b.start, b.end);
+        let d = z - a;
+        // a rafter along this slope: square to the across direction
+        if d.length() < 1e-6 || d.normalize().dot(p.across).abs() > 0.05 {
+            continue;
+        }
+        // where it runs past the window's middle height
+        let k = (p.at - a).dot(d) / d.length_squared();
+        if !(-0.01..=1.01).contains(&k) {
+            continue;
+        }
+        let t = (a - p.at).dot(p.across);
+        let bw = b.width;
+        if t.abs() < half + bw / 2.0 - 1e-6 {
+            out.through.push(e.id);
+        } else if t > 0.0 {
+            let inner = t - bw / 2.0;
+            right = Some(right.map_or(inner, |r: f64| r.min(inner)));
+        } else {
+            let inner = -t - bw / 2.0;
+            left = Some(left.map_or(inner, |l: f64| l.min(inner)));
+        }
+    }
+    if let (Some(l), Some(r)) = (left, right) {
+        out.gap = Some(l + r);
+    }
+    out
+}
+
+/// The kind of window in the list's words: "Kyvné strešné okno, drevené,
+/// biely polyuretánový lak, ovládanie hore" (`tr` translates each word).
+pub fn execution(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
+    let Some(s) = w.series() else {
+        return tr("Roof window");
+    };
+    let [a, b, c] = s.words();
+    format!(
+        "{} {}, {}, {}",
+        tr(a),
+        tr("roof window").to_lowercase(),
+        tr(b),
+        tr(c)
+    )
+}
+
+/// The glazing in the list's words: "Zasklenie: trojsklo, kryptón
+/// (6,8 – 12 Kr – 3 – 12 Kr – 4), Ug 0,4, Uw 0,83 W/(m²K), g 0,44, τv 0,62,
+/// Rw 38 dB".
+pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
+    let Some(g) = w.glazing() else {
+        return String::new();
+    };
+    let p = w.performance();
+    let num = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
+    let mut parts = vec![];
+    let mut head = format!("{}: {}", tr("Glazing"), g.words);
+    if !g.build.is_empty() {
+        head.push_str(&format!(" ({})", g.build));
+    }
+    parts.push(head);
+    if let Some(u) = g.ug {
+        parts.push(format!("Ug {}", num(u, 1)));
+    }
+    if let Some(u) = p.uw {
+        parts.push(format!("Uw {} W/(m²K)", num(u, 2)));
+    }
+    if let Some(v) = p.g {
+        parts.push(format!("g {}", num(v, 2)));
+    }
+    if let Some(v) = p.tv {
+        parts.push(format!("τv {}", num(v, 2)));
+    }
+    if let Some(v) = p.rw {
+        parts.push(format!("Rw {} dB", num(v, 0)));
+    }
+    parts.join(", ")
+}
+
+/// Its line in the take-off: its kind, size and glazing, "Kyvné strešné
+/// okno, drevené, … – 780 × 1178 mm, Uw 1,10 W/(m²K)".
+pub fn takeoff_label(w: &RoofWindow) -> String {
+    let tr = crate::words::tr;
+    let mut s = format!(
+        "{} – {:.0} × {:.0} mm",
+        execution(w, tr),
+        w.width * 1000.0,
+        w.length * 1000.0
+    );
+    if let Some(u) = w.performance().uw {
+        s.push_str(&format!(
+            ", Uw {} W/(m²K)",
+            format!("{u:.2}").replace('.', ",")
+        ));
+    }
+    if let Some(f) = w.series().and_then(|s| s.flashing(&w.flashing)) {
+        s.push_str(&format!(", {}", tr(f.label())));
+    }
+    s
+}
+
+/// Its flashing and lining in the list's words.
+pub fn note_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
+    let Some(s) = w.series() else {
+        return String::new();
+    };
+    let mut parts = vec![];
+    if let Some(f) = s.flashing(&w.flashing) {
+        let mut t = tr(f.label());
+        if let Some(mm) = f.max_profile_mm {
+            t.push_str(&format!(" {} {mm:.0} mm", tr("profile up to")));
+        }
+        parts.push(t);
+    }
+    if !s.cladding.is_empty() {
+        parts.push(format!("{} {}", tr("aluminium cladding"), s.cladding));
+    }
+    if w.thermo {
+        parts.push(tr("insulating frame and collar round the window"));
+    }
+    if !w.no_lining {
+        parts.push(tr("inner lining: lower plumb, upper level"));
+    }
+    parts.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Element, Level, Roof, RoofShape, Transaction};
+
+    fn model_with_roof(pitch: f64) -> (Model, ElementId, ElementId) {
+        let mut m = Model::new();
+        use crate::{Assembly, AssemblyUse, Layer, LayerFunction};
+        let asm = Element::new(
+            "Strecha",
+            ElementKind::Assembly(Assembly::new(
+                AssemblyUse::Roof,
+                vec![
+                    Layer::new(LayerFunction::Finish, None, 0.06),
+                    Layer::new(LayerFunction::AirGap, None, 0.05),
+                    Layer::new(LayerFunction::Structure, None, 0.18),
+                    Layer::new(LayerFunction::Finish, None, 0.0125),
+                ],
+            )),
+        );
+        let aid = asm.id;
+        let level = Element::new(
+            "Podkrovie",
+            ElementKind::Level(Level {
+                elevation: 3.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut r = Roof::new(
+            lid,
+            crate::polygon::rectangle(DVec2::ZERO, DVec2::new(10.0, 8.0)),
+            if pitch > 0.0 {
+                RoofShape::Gable
+            } else {
+                RoofShape::Flat
+            },
+        );
+        r.pitch = if pitch > 0.0 { pitch } else { 30.0 };
+        r.assembly = Some(aid);
+        r.overhang = 0.0;
+        r.thickness = 0.3025;
+        let roof = Element::new("Strecha", ElementKind::Roof(r));
+        let rid = roof.id;
+        Transaction::new("t")
+            .insert(asm)
+            .insert(level)
+            .insert(roof)
+            .apply(&mut m)
+            .unwrap();
+        (m, lid, rid)
+    }
+
+    #[test]
+    fn the_catalogue_reads_and_every_series_has_sizes_and_glazing() {
+        let c = catalogue();
+        assert!(c.len() >= 8);
+        for s in c {
+            assert!(!s.sizes.is_empty(), "{}", s.id);
+            assert!(!s.glazings.is_empty(), "{}", s.id);
+            assert!(s.pitch[0] >= 15.0 && s.pitch[1] <= 90.0, "{}", s.id);
+            assert!(!s.source.is_empty());
+        }
+        // only the four-pane thermo window meets Uw ≤ 0,60
+        let meets: Vec<_> = c
+            .iter()
+            .flat_map(|s| s.glazings.iter().map(move |g| (s, g)))
+            .filter(|(_, g)| g.uw.is_some_and(|u| u <= 0.6))
+            .collect();
+        assert_eq!(meets.len(), 1);
+        assert_eq!(meets[0].1.code, "U8");
+    }
+
+    #[test]
+    fn a_window_lies_on_its_slope_and_cuts_a_level_head() {
+        let (m, _, rid) = model_with_roof(40.0);
+        let s = &catalogue()[0];
+        let z = &s.sizes[5];
+        // on the slope rising from y = 0 (gable along the long edge)
+        let ElementKind::Roof(r) = &m.get(rid).unwrap().kind else {
+            unreachable!()
+        };
+        let at = r
+            .faces()
+            .iter()
+            .find(|f| f.g.length() > 0.1)
+            .map(|f| f.outline.iter().copied().sum::<DVec2>() / f.outline.len() as f64)
+            .unwrap();
+        let w = RoofWindow::new(&m, rid, at, &s.id, &z.code).unwrap();
+        let p = place(&m, &w).unwrap();
+        assert!((p.pitch - 40.0).abs() < 1e-6);
+        // the plan length is the frame's times the cosine
+        let o = outline(&p, &w);
+        let along = (o[3] - o[0]).length();
+        assert!((along - w.length * 40f64.to_radians().cos()).abs() < 1e-9);
+        let cuts = cuts(&m, &w);
+        assert_eq!(cuts.len(), 2);
+        // the head's box ends at the plane's height at the top edge
+        let head = p.point(p.s1, 0.0);
+        assert!((cuts[1].2 - p.plane(head)).abs() < 1e-9);
+        // with a pitch of 40° the bottom edge is lower than the top
+        let c = check(&m, &w);
+        assert!(c.bottom.unwrap() < c.top.unwrap());
+    }
+
+    #[test]
+    fn a_flat_roof_takes_no_roof_window() {
+        let (m, _, rid) = model_with_roof(0.0);
+        let s = &catalogue()[0];
+        let w = RoofWindow::new(&m, rid, DVec2::new(5.0, 4.0), &s.id, &s.sizes[0].code).unwrap();
+        assert!(place(&m, &w).is_none());
+        assert!(!check(&m, &w).problems.is_empty());
+    }
+
+    #[test]
+    fn the_band_leaves_the_effective_glazing() {
+        let (m, _, rid) = model_with_roof(40.0);
+        let s = series("pivot-wood-pu-top-a").unwrap();
+        let w = RoofWindow::new(&m, rid, DVec2::new(5.0, 2.0), &s.id, "CK02").unwrap();
+        let b = w.band();
+        assert!((b - 0.0896).abs() < 0.002, "{b}");
+    }
+}

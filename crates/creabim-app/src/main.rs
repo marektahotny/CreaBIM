@@ -51,6 +51,7 @@ mod props;
 mod pumpui;
 mod refscale;
 mod render3d;
+mod roofwindowui;
 mod roomtool;
 mod schedulepane;
 mod selection;

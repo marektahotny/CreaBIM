@@ -419,6 +419,8 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                 *p = t.point2(*p);
             }
         }
+        // a roof window slides on its roof
+        ElementKind::RoofWindow(w) => w.at = t.point2(w.at),
         // a valve rides its pipe
         ElementKind::Valve(_) => {}
         // a circuit is nowhere
@@ -735,6 +737,10 @@ pub fn pivot(model: &Model, id: ElementId) -> Option<DVec3> {
         },
         ElementKind::Guide(g) => (g.a + g.b) / 2.0 + DVec3::Z * elevation(g.level),
         ElementKind::Pipe(p) => (p.start + p.end) / 2.0 + DVec3::Z * elevation(Some(p.level)),
+        ElementKind::RoofWindow(w) => {
+            let z = crate::roofwindow::place(model, w).map_or(0.0, |p| p.plane(w.at));
+            w.at.extend(z)
+        }
         ElementKind::Soffit(s) => {
             let z = crate::soffit::trusses_bottom(model, s.roof).unwrap_or(0.0);
             (s.trace.iter().copied().sum::<DVec2>() / s.trace.len().max(1) as f64).extend(z)
@@ -921,7 +927,7 @@ pub fn copy_set(model: &Model, ids: &[ElementId]) -> Vec<ElementId> {
         let id = out[i];
         for d in model.dependents(id) {
             match model.get(d).map(|e| &e.kind) {
-                Some(ElementKind::Opening(_)) => push(d, &mut out),
+                Some(ElementKind::Opening(_) | ElementKind::RoofWindow(_)) => push(d, &mut out),
                 Some(ElementKind::Cut(c)) if c.target == id => {
                     push(c.cutter, &mut out);
                     push(d, &mut out);
