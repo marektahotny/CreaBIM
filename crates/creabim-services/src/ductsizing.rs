@@ -2,8 +2,8 @@
 //! every stretch carries the air of the terminals beyond it
 //! ([`crate::airbalance::terminal_flow`]); a round duct takes the
 //! smallest diameter of the series (STN EN 1506) that keeps the air at
-//! or under the velocity recommended, a rectangular one is checked as it
-//! is. The velocities are table "Doporučené rychlosti proudění ve
+//! or under the velocity recommended, a rectangular one the smallest
+//! size the makers sell no higher than drawn ([`rect_for`]). The velocities are table "Doporučené rychlosti proudění ve
 //! vzduchovodech" (Chyský, Hemzal: Technický průvodce Větrání a
 //! klimatizace, after the ASHRAE Guide; George 2026-12-04, also on
 //! hazmuka.com), from the user's table `duct_velocities` when loaded:
@@ -199,7 +199,7 @@ pub struct Row {
     pub length: f64,
     /// It ends at a terminal: the branch's velocity applies.
     pub branch: bool,
-    /// A rectangular duct: checked as drawn.
+    /// A rectangular duct as drawn, width × height mm.
     pub rect: Option<(f64, f64)>,
     /// An ATREA GP flexible duct (Ø75 of its system): kept as drawn,
     /// its friction from the maker's graph.
@@ -211,6 +211,9 @@ pub struct Row {
     /// The diameter proposed, mm, the velocity and the friction loss in
     /// it, Pa/m; none for a rectangular duct.
     pub proposed_mm: Option<f64>,
+    /// A rectangular duct's size proposed, width × height mm
+    /// ([`rect_for`]).
+    pub proposed_rect: Option<(f64, f64)>,
     pub v: f64,
     pub r_pa_m: f64,
     /// The velocity sized for, and the most the table allows, m/s.
@@ -262,6 +265,69 @@ fn duct_friction(gp: bool, flow_m3h: f64, d_mm: f64) -> f64 {
     } else {
         friction(flow_m3h, d_mm)
     }
+}
+
+/// The rectangular duct sizes the makers sell, width × height mm
+/// (George 2026-12-16: "pozri atrea, alebo systemair"): the duct
+/// connections of Systemair's rectangular baffle silencer LDR, 30-15 to
+/// 120-50 (shop.systemair.com, LDR variants, B × H, 12/2026), and
+/// ATREA's flat galvanised floor channel PKP 200 × 50 (Katalóg prvkov
+/// 26/06, Podlahový kanál pozinkovaný).
+pub const RECT_SIZES: &[(f64, f64)] = &[
+    (200.0, 50.0),
+    (300.0, 150.0),
+    (400.0, 200.0),
+    (500.0, 250.0),
+    (500.0, 300.0),
+    (500.0, 400.0),
+    (600.0, 300.0),
+    (600.0, 350.0),
+    (700.0, 300.0),
+    (700.0, 400.0),
+    (800.0, 400.0),
+    (800.0, 500.0),
+    (900.0, 300.0),
+    (1000.0, 500.0),
+    (1100.0, 300.0),
+    (1200.0, 500.0),
+];
+
+/// The air's velocity in a rectangular duct `w` × `h` mm, m/s.
+pub fn rect_velocity(flow_m3h: f64, w: f64, h: f64) -> f64 {
+    flow_m3h / 3600.0 / (w * h / 1.0e6)
+}
+
+/// The diameter of a round duct with the same friction as a rectangular
+/// one `w` × `h` mm, mm.
+pub fn rect_equivalent(w: f64, h: f64) -> f64 {
+    1.3 * (w * h).powf(0.625) / (w + h).powf(0.25)
+}
+
+/// The rectangular size of [`RECT_SIZES`] for `flow_m3h` at or under
+/// `v_max`, for a duct drawn `drawn_h` mm high: the smallest section no
+/// higher than drawn (it keeps to the space the duct was drawn in), else
+/// the smallest of any height, else the largest made. The flat floor
+/// channel only for a duct drawn as flat as it.
+pub fn rect_for(flow_m3h: f64, v_max: f64, drawn_h: f64) -> (f64, f64) {
+    let sizes = || {
+        RECT_SIZES
+            .iter()
+            .copied()
+            .filter(|&(_, h)| h > 50.0 || drawn_h <= 50.0 + 0.5)
+    };
+    let smallest = |low: bool| {
+        sizes()
+            .filter(|&(w, h)| rect_velocity(flow_m3h, w, h) <= v_max + 1e-9)
+            .filter(|&(_, h)| !low || h <= drawn_h + 0.5)
+            .min_by(|a, b| {
+                (a.0 * a.1)
+                    .total_cmp(&(b.0 * b.1))
+                    .then(a.1.total_cmp(&b.1))
+            })
+    };
+    smallest(true)
+        .or_else(|| smallest(false))
+        .unwrap_or(RECT_SIZES[RECT_SIZES.len() - 1])
 }
 
 /// The smallest diameter of the series that keeps `flow_m3h` at or under
@@ -324,11 +390,8 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
         };
         let rect = pipe.height_mm.map(|h| (pipe.nominal_mm, h));
         let (drawn_mm, v_drawn) = match rect {
-            Some((w, h)) => {
-                // the equivalent diameter for the same friction
-                let de = 1.3 * (w * h).powf(0.625) / (w + h).powf(0.25);
-                (de, flow / 3600.0 / (w * h / 1.0e6))
-            }
+            // the equivalent diameter for the same friction
+            Some((w, h)) => (rect_equivalent(w, h), rect_velocity(flow, w, h)),
             None => (pipe.nominal_mm, velocity(flow, pipe.nominal_mm.max(1.0))),
         };
         let gp = pipe.pipe_type == "GP";
@@ -339,7 +402,13 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             .fold(0.0, f64::max);
         let proposed_mm =
             (rect.is_none() && !gp && flow > 0.0).then(|| round_for(flow, limit).max(floor));
-        let d = proposed_mm.unwrap_or(drawn_mm);
+        let proposed_rect = rect
+            .filter(|_| flow > 0.0)
+            .map(|(_, h)| rect_for(flow, limit, h));
+        let d = match proposed_rect {
+            Some((w, h)) => rect_equivalent(w, h),
+            None => proposed_mm.unwrap_or(drawn_mm),
+        };
         rows.push(Row {
             id,
             flow_m3h: flow,
@@ -350,10 +419,11 @@ pub fn size(model: &Model, code: &str, o: &heatloss::Opts, limits: Limits) -> Op
             drawn_mm,
             v_drawn,
             proposed_mm,
-            v: if rect.is_some() {
-                v_drawn
-            } else {
-                velocity(flow, d)
+            proposed_rect,
+            v: match (proposed_rect, rect) {
+                (Some((w, h)), _) => rect_velocity(flow, w, h),
+                (None, Some(_)) => v_drawn,
+                (None, None) => velocity(flow, d),
             },
             r_pa_m: duct_friction(gp, flow, d),
             limit,
@@ -645,6 +715,26 @@ mod tests {
         // 300 m³/h at 4 m/s needs 163 mm: 200
         assert_eq!(round_for(300.0, 4.0), 200.0);
         assert_eq!(round_for(0.0, 2.5), 63.0);
+    }
+
+    #[test]
+    fn a_rectangular_duct_takes_the_smallest_made_size_under_the_velocity() {
+        // 1000 m³/h at 3 m/s needs 0,093 m²: 400×200 = 0,08 is too small,
+        // 500×250 = 0,125 the smallest no higher than the drawn 300
+        assert_eq!(rect_for(1000.0, 3.0, 300.0), (500.0, 250.0));
+        assert!((rect_velocity(1000.0, 500.0, 250.0) - 2.22).abs() < 0.01);
+        // drawn only 200 high: the widest 200 high does not hold it, so
+        // the smallest of any height
+        assert_eq!(rect_for(1000.0, 3.0, 200.0), (500.0, 250.0));
+        // 400×200 carries 576 m³/h at 2 m/s
+        assert_eq!(rect_for(500.0, 2.0, 200.0), (400.0, 200.0));
+        // the flat channel only for a duct drawn as flat as it
+        assert_eq!(rect_for(80.0, 3.0, 50.0), (200.0, 50.0));
+        assert_eq!(rect_for(80.0, 3.0, 200.0), (300.0, 150.0));
+        // beyond the largest: the largest
+        assert_eq!(rect_for(50_000.0, 3.0, 500.0), (1200.0, 500.0));
+        // equivalent round diameter of 500×250 per the usual formula ≈ 381
+        assert!((rect_equivalent(500.0, 250.0) - 381.0).abs() < 2.0);
     }
 
     #[test]
