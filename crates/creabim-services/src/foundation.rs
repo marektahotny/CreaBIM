@@ -117,6 +117,11 @@ pub struct Soil {
     pub building: String,
     /// The geotechnical category, 1 or 2 (3.2).
     pub category: u8,
+    /// No survey yet: the soil is the designer's assumption, prescribed
+    /// for the construction (George 2026-12-16: "predpíšeme ju do
+    /// projektu, s čím bolo počítané a že ak nebude splnené pri
+    /// realizácii, tak sa bude musieť prepočítať").
+    pub assumed: bool,
 }
 
 impl Default for Soil {
@@ -140,6 +145,7 @@ impl Default for Soil {
             unstable: false,
             building: String::new(),
             category: 2,
+            assumed: false,
         }
     }
 }
@@ -591,6 +597,8 @@ pub struct Check {
     pub notes: Vec<String>,
     /// The geotechnical category used.
     pub category: u8,
+    /// The mean settlement, m.
+    pub sm: Option<f64>,
 }
 
 /// The adjusted terrain at `p`, absolute m: the model's terrain over it,
@@ -1122,6 +1130,7 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             .collect();
         if !got.is_empty() {
             let sm = got.iter().map(|x| x.1).sum::<f64>() / got.len() as f64;
+            out.sm = Some(sm);
             // the worst |Δs| / L between two footings
             let mut worst: Option<(f64, usize, usize)> = None;
             for a in 0..got.len() {
@@ -1210,11 +1219,136 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             "1. geotechnická kategória: medzný stav používateľnosti (sadanie) sa neposudzuje (STN 73 1001, 4.2.2(2)).".into(),
         );
     }
+    if soil.assumed {
+        out.notes.push(
+            "Základová pôda je predpokladaná (bez prieskumu): predpisuje sa v súhrnnej technickej správe (B, 7) Základy); pred betonážou ju treba overiť, inak sa základy prepočítajú.".into(),
+        );
+    }
     out.notes.push(
         "Zaťaženie centrické, zvislé: momenty a vodorovné sily do základov sa zatiaľ neprenášajú (i = 1, posunutie sa neposudzuje); terén vodorovný (j = 1).".into(),
     );
     out.rows = rows;
     out
+}
+
+/// The soil the footings were checked with, as the report says it: what
+/// was assumed (or found by the survey), the resistance and settlement it
+/// gave, and – for a soil assumed – that it is to be verified before the
+/// footings are cast and the footings recalculated where it differs.
+/// None while no soil (nor the survey's Rd) is given.
+pub fn report_text(
+    soil: &Soil,
+    ground_rd: Option<f64>,
+    c: &Check,
+    tables: &[ParamTable],
+) -> Option<String> {
+    let ground_rd = ground_rd.filter(|r| *r > 0.0);
+    if soil.class.trim().is_empty() && ground_rd.is_none() {
+        return None;
+    }
+    let mut parts: Vec<String> = vec![];
+    if !soil.class.trim().is_empty() {
+        let mut cl = format!("trieda {}", soil.class.trim());
+        if !soil.description.trim().is_empty() {
+            cl = format!("{cl} ({})", soil.description.trim());
+        }
+        parts.push(cl);
+    }
+    let num = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
+    if let Some(g) = soil.gamma {
+        parts.push(format!("objemová tiaž γ = {} kN/m³", num(g, 1)));
+    }
+    if soil.is_rock() {
+        if let Some(sc) = soil.sigma_c {
+            parts.push(format!("pevnosť horniny σc = {} MPa", num(sc, 1)));
+        }
+        if let Some((_, t)) = statics::keys(tables, T_ROCK_P)
+            .into_iter()
+            .find(|k| k.0 == soil.joints.trim())
+        {
+            parts.push(format!("hustota diskontinuít: {t}"));
+        }
+    } else {
+        if let Some(v) = soil.phi {
+            parts.push(format!("uhol vnútorného trenia φk = {}°", num(v, 1)));
+        }
+        if let Some(v) = soil.c {
+            parts.push(format!("súdržnosť ck = {} kPa", num(v, 1)));
+        }
+        if let Some(v) = soil.cu {
+            parts.push(format!(
+                "neodvodnená šmyková pevnosť cu = {} kPa",
+                num(v, 1)
+            ));
+        }
+        if let Some(v) = soil.edef {
+            parts.push(format!("modul pretvárnosti Edef = {} MPa", num(v, 1)));
+        }
+        if let Some(v) = soil.nu {
+            parts.push(format!("Poissonovo číslo ν = {}", num(v, 2)));
+        }
+    }
+    parts.push(match soil.water {
+        Some(w) => format!("hladina podzemnej vody na úrovni {} m", num(w, 2)),
+        None => "podzemná voda v dosahu základov sa nepredpokladá".into(),
+    });
+    if let Some(rd) = ground_rd {
+        parts.push(format!(
+            "návrhová únosnosť základovej pôdy Rd = {} kPa",
+            num(rd, 0)
+        ));
+    }
+    let mut t = if soil.assumed {
+        format!(
+            "Inžinierskogeologický prieskum nebol k dispozícii. Statický výpočet základov \
+             (STN 73 1001, STN EN 1997-1/NA – návrhový prístup 2) predpokladá túto základovú \
+             pôdu, ktorá sa predpisuje pre realizáciu: {}.",
+            parts.join(", ")
+        )
+    } else {
+        format!(
+            "Základy sú posúdené podľa STN 73 1001 a STN EN 1997-1/NA (návrhový prístup 2) na \
+             základovú pôdu podľa inžinierskogeologického prieskumu: {}.",
+            parts.join(", ")
+        )
+    };
+    let rd_min = c
+        .rows
+        .iter()
+        .filter_map(|r| r.rd)
+        .fold(None, |a: Option<f64>, v| Some(a.map_or(v, |a| a.min(v))));
+    let util = c
+        .rows
+        .iter()
+        .filter_map(|r| {
+            r.sigma_d
+                .zip(r.rd)
+                .filter(|x| x.1 > 0.0)
+                .map(|(s, r)| s / r)
+        })
+        .fold(None, |a: Option<f64>, v| Some(a.map_or(v, |a| a.max(v))));
+    if let (Some(rd), Some(u)) = (rd_min, util) {
+        t.push_str(&format!(
+            " Pri nej vychádza najmenšia návrhová únosnosť pod základmi Rd = {} kPa a najväčšie \
+             využitie σd/Rd = {}",
+            num(rd, 1),
+            num(u, 2)
+        ));
+        if let Some(sm) = c.sm {
+            t.push_str(&format!(", priemerné sadanie {} mm", num(sm * 1000.0, 1)));
+        }
+        t.push('.');
+    }
+    if soil.assumed {
+        t.push_str(
+            "\n\nPred betonážou základov musí geotechnik alebo statik overiť základovú pôdu \
+             zastihnutú v základovej škáre a zápisom do stavebného denníka potvrdiť, že zodpovedá \
+             predpokladu. Ak mu nezodpovedá (iná trieda alebo konzistencia, horšie parametre, \
+             podzemná voda), statický výpočet základov sa musí prepočítať a základy upraviť podľa \
+             skutočných pomerov.",
+        );
+    }
+    Some(t)
 }
 
 #[cfg(test)]
@@ -1462,5 +1596,52 @@ pub(crate) mod tests {
     fn fractions_are_read() {
         assert!((fraction("1/3").unwrap() - 1.0 / 3.0).abs() < 1e-12);
         assert_eq!(fraction("0,8"), Some(0.8));
+    }
+
+    #[test]
+    fn an_assumed_soil_is_prescribed_with_its_recalculation() {
+        let soil = Soil {
+            class: "F4".into(),
+            description: "íl piesčitý, tuhý".into(),
+            phi: Some(21.0),
+            c: Some(12.0),
+            gamma: Some(19.5),
+            edef: Some(5.0),
+            nu: Some(0.35),
+            assumed: true,
+            ..Default::default()
+        };
+        let c = Check {
+            rows: vec![Row {
+                id: ElementId::default(),
+                name: "Základový pás 01".into(),
+                strip: true,
+                verdict: String::new(),
+                sigma_d: Some(60.0),
+                rd: Some(300.0),
+                s: None,
+                lines: vec![],
+            }],
+            sm: Some(0.0024),
+            ..Default::default()
+        };
+        let t = report_text(&soil, None, &c, &test_tables()).unwrap();
+        eprintln!("{t}");
+        assert!(t.contains("predpokladá"));
+        assert!(t.contains("trieda F4 (íl piesčitý, tuhý)"));
+        assert!(t.contains("φk = 21,0°"));
+        assert!(t.contains("Rd = 300,0 kPa"));
+        assert!(t.contains("σd/Rd = 0,20"));
+        assert!(t.contains("2,4 mm"));
+        assert!(t.contains("prepočítať"));
+        // from a survey: no prescription
+        let survey = Soil {
+            assumed: false,
+            ..soil
+        };
+        let t = report_text(&survey, None, &c, &test_tables()).unwrap();
+        assert!(t.contains("prieskumu") && !t.contains("prepočítať"));
+        // nothing given: nothing said
+        assert!(report_text(&Soil::default(), None, &c, &test_tables()).is_none());
     }
 }

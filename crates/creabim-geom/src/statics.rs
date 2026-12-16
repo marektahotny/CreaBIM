@@ -35,6 +35,19 @@ pub fn tables(model: &Model) -> Vec<fireparams::ParamTable> {
         .unwrap_or_else(|| fireparams::app_tables().to_vec())
 }
 
+/// The soil the footings were checked with, for the summary report (B,
+/// 7) Základy): none while no soil is given in the statics' settings.
+pub fn soil_text(model: &Model) -> Option<String> {
+    let s = settings(model);
+    if s.soil.class.trim().is_empty() && s.ground_rd.is_none_or(|r| r <= 0.0) {
+        return None;
+    }
+    let t = tables(model);
+    let td = statics::take_down(model, &s, &t);
+    let c = creabim_services::foundation::check(model, &td, &t, &s);
+    creabim_services::foundation::report_text(&s.soil, s.ground_rd, &c, &t)
+}
+
 /// The list of loads.
 pub fn load_schedule(model: &Model) -> Schedule {
     use creabim_core::words::tr;
