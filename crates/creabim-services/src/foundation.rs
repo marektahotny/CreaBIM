@@ -203,14 +203,32 @@ pub struct SoilPreset {
 impl SoilPreset {
     /// What the picker shows: "F6 tuhá – íl … (GEO5 podľa …)".
     pub fn label(&self) -> String {
-        let rdt = self
-            .rdt
-            .map(|r| format!(", Rdt {r:.0} kPa"))
-            .unwrap_or_default();
-        format!(
-            "{} {} – {}{rdt} ({})",
-            self.class, self.state, self.name, self.source
-        )
+        // no source shown (George 2026-12-16 "zdroje nemusíš písať"): the
+        // values themselves tell rows of one class and state apart
+        let num = |v: f64| {
+            let t = format!("{v:.2}");
+            t.trim_end_matches('0')
+                .trim_end_matches('.')
+                .replace('.', ",")
+        };
+        let mut v: Vec<String> = vec![];
+        if let Some(p) = self.phi {
+            v.push(format!("φ {}°", num(p.0)));
+        }
+        if let Some(c) = self.c {
+            v.push(format!("c {}", num(c.0)));
+        }
+        if let Some(e) = self.edef {
+            v.push(format!("Edef {}", num(e.0)));
+        }
+        if let Some(r) = self.rdt {
+            v.push(format!("Rdt {}", num(r)));
+        }
+        let mut t = format!("{} {} – {}", self.class, self.state, self.name);
+        if !v.is_empty() {
+            t = format!("{t}: {}", v.join(", "));
+        }
+        t
     }
 
     /// Fill the soil with it: the cautious lower bounds of the ranges
@@ -218,7 +236,7 @@ impl SoilPreset {
     /// cleared, to be entered from the survey.
     pub fn apply(&self, soil: &mut Soil) {
         soil.class = self.class.clone();
-        soil.description = format!("{}, {} – {}", self.name, self.state, self.source);
+        soil.description = format!("{}, {}", self.name, self.state);
         soil.gamma = self.gamma;
         soil.nu = self.nu;
         soil.phi = self.phi.map(|r| r.0);
@@ -1930,7 +1948,11 @@ pub(crate) mod tests {
         assert!(!soil.soft);
         assert!(p[1].label().starts_with("G1 stredne uľahnutá – štrk (GW)"));
         assert_eq!((p[0].rdt, p[1].rdt), (Some(200.0), None));
-        assert!(p[0].label().contains(", Rdt 200 kPa (N)"));
+        assert_eq!(
+            p[0].label(),
+            "F5 tuhá – silt (ML, MI): φ 19°, c 8, Edef 3, Rdt 200"
+        );
+        assert!(!p[1].label().contains('U'));
     }
 
     #[test]
