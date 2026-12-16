@@ -23455,6 +23455,11 @@
     "outerMm": 150
    },
    {
+    "nominalMm": 160,
+    "innerMm": 160,
+    "outerMm": 160
+   },
+   {
     "nominalMm": 200,
     "innerMm": 200,
     "outerMm": 200

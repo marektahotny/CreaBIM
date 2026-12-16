@@ -31,7 +31,11 @@ pub fn set_size(p: &mut Pipe, t: &PipeType, nominal_mm: f64) {
         p.outer_mm = s.outer_mm;
         p.inner_mm = s.inner_mm;
         p.height_mm = match t.shape {
-            Some(pipe_types::DuctShape::Rect) => Some(p.height_mm.unwrap_or(s.nominal_mm / 2.0)),
+            // a height made with this width (the series of the duct sizing)
+            Some(pipe_types::DuctShape::Rect) => {
+                let want = p.height_mm.unwrap_or(s.nominal_mm / 2.0);
+                Some(creabim_services::ductsizing::rect_height(s.nominal_mm, want).unwrap_or(want))
+            }
             _ => None,
         };
     }
@@ -701,7 +705,23 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
                 }
             }
         });
-    if let Some(t) = this {
+    if let Some(t) = this.filter(|t| t.shape == Some(pipe_types::DuctShape::Rect)) {
+        // a rectangular duct: only the sizes made, width × height together
+        crate::app::helpui::combo(ui, "Size")
+            .selected_text(size_label(p))
+            .width(width)
+            .show_ui(ui, |ui| {
+                for &(w, h) in creabim_services::ductsizing::RECT_SIZES {
+                    let on = (w - p.nominal_mm).abs() < 0.5
+                        && p.height_mm.is_some_and(|x| (x - h).abs() < 0.5);
+                    if ui.selectable_label(on, t.size_label(w, Some(h))).clicked() {
+                        set_size(p, t, w);
+                        p.height_mm = Some(h);
+                        label = "Pipe size";
+                    }
+                }
+            });
+    } else if let Some(t) = this {
         crate::app::helpui::combo(ui, "Size")
             .selected_text(size_label(p))
             .width(width)
@@ -717,13 +737,6 @@ pub fn pipe_fields(ui: &mut egui::Ui, p: &mut Pipe, floor: f64) -> &'static str 
                     }
                 }
             });
-        if let Some(h) = &mut p.height_mm {
-            let mut m = *h / 1000.0;
-            if num(ui, "Duct height", &mut m, 0.05, 3.0) {
-                *h = (m * 1000.0).round();
-                label = "Duct height";
-            }
-        }
     }
     // insulation: its system's (for the schedule), or a thickness picked
     if p.height_mm.is_none() {
@@ -1005,6 +1018,9 @@ pub struct PipeDraft {
     pub system: String,
     pub pipe_type: String,
     pub nominal_mm: f64,
+    /// A rectangular duct's height, mm (its width is `nominal_mm`): a
+    /// size made, [`creabim_services::ductsizing::RECT_SIZES`].
+    pub duct_h: Option<f64>,
     /// Height of the axis above the floor where a run starts, m.
     pub height: f64,
     /// Where the run's last pipe ended, so the next starts there (a drain
@@ -1145,6 +1161,7 @@ impl PipeDraft {
             system: s.code.into(),
             pipe_type: s.pipe_type.into(),
             nominal_mm: s.nominal_mm,
+            duct_h: None,
             height: s.height,
             last_z: None,
             height_set: false,
@@ -1206,8 +1223,20 @@ impl PipeDraft {
     pub fn size_label(&self) -> String {
         self.pipe_type().map_or_else(
             || format!("{:.0}", self.nominal_mm),
-            |t| t.size_label(self.nominal_mm, None),
+            |t| t.size_label(self.nominal_mm, self.rect_h()),
         )
+    }
+
+    /// The height of the rectangular duct drawn, mm: the one picked, else
+    /// the one made with its width; none for a round pipe.
+    pub fn rect_h(&self) -> Option<f64> {
+        let rect = self.pipe_type()?.shape == Some(pipe_types::DuctShape::Rect);
+        rect.then(|| {
+            self.duct_h.unwrap_or_else(|| {
+                let w = self.nominal_mm;
+                creabim_services::ductsizing::rect_height(w, w / 2.0).unwrap_or(w / 2.0)
+            })
+        })
     }
 
     /// The height the run is at now, m above the floor.
@@ -1265,6 +1294,7 @@ impl PipeDraft {
             turn45: None,
         };
         if let Some(t) = self.pipe_type() {
+            p.height_mm = self.rect_h();
             set_size(&mut p, t, self.nominal_mm);
         }
         p
@@ -1351,6 +1381,8 @@ pub struct PipeNode {
     pub system: String,
     pub pipe_type: String,
     pub nominal_mm: f64,
+    /// A rectangular duct's height, mm.
+    pub height_mm: Option<f64>,
 }
 
 /// The place on a pipe of `level` a click at `p` joins: an end within
@@ -1406,6 +1438,7 @@ pub fn pipe_node_picking(
                 system: piece.system.clone(),
                 pipe_type: piece.pipe_type.clone(),
                 nominal_mm: piece.nominal_mm,
+                height_mm: piece.height_mm,
             },
         )
     });
@@ -1433,6 +1466,7 @@ pub fn pipe_node_picking(
             system: q.system.clone(),
             pipe_type: q.pipe_type.clone(),
             nominal_mm: q.nominal_mm,
+            height_mm: q.height_mm,
         };
         let (a, b) = (q.start.truncate(), q.end.truncate());
         if a.distance(b) < 1e-6 {
@@ -2154,6 +2188,7 @@ pub fn click(
                 // the pipe as big as the fixture's connection
                 if c.dn > 0.0 && draft.inherit_size {
                     draft.nominal_mm = c.dn;
+                    draft.duct_h = None;
                 }
                 // not taking its height: up or down to the Height set there
                 draft.height_set = !draft.inherit_height;
@@ -2173,6 +2208,7 @@ pub fn click(
                 if n.system == draft.system && !tee && draft.inherit_size {
                     draft.pipe_type = n.pipe_type.clone();
                     draft.nominal_mm = n.nominal_mm;
+                    draft.duct_h = n.height_mm;
                 }
                 draft.last_z = Some(n.at.z);
                 // from a terminal's duct end: on at the height set
@@ -2508,6 +2544,21 @@ pub fn menu_items(draft: &PipeDraft, key: &str) -> Option<Vec<(String, String, b
         "pipe.size" => draft
             .pipe_type()
             .map(|t| {
+                // a rectangular duct: the sizes made, width × height
+                if t.shape == Some(pipe_types::DuctShape::Rect) {
+                    let h = draft.rect_h();
+                    return creabim_services::ductsizing::RECT_SIZES
+                        .iter()
+                        .map(|&(w, hh)| {
+                            (
+                                format!("pipe.size:{w}x{hh}"),
+                                t.size_label(w, Some(hh)),
+                                (w - draft.nominal_mm).abs() < 0.5
+                                    && h.is_some_and(|x| (x - hh).abs() < 0.5),
+                            )
+                        })
+                        .collect();
+                }
                 t.sizes
                     .iter()
                     .map(|s| {
@@ -2619,6 +2670,18 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
                 if let Some(s) = t.closest_outer(outer) {
                     draft.nominal_mm = s.nominal_mm;
                 }
+                draft.duct_h = None;
+                // a rectangular duct: the nearest width made
+                if t.shape == Some(pipe_types::DuctShape::Rect) {
+                    let w = draft.nominal_mm;
+                    if let Some(&(ww, _)) = creabim_services::ductsizing::RECT_SIZES
+                        .iter()
+                        .filter(|s| s.1 > 50.0)
+                        .min_by(|a, b| (a.0 - w).abs().total_cmp(&(b.0 - w).abs()))
+                    {
+                        draft.nominal_mm = ww;
+                    }
+                }
             }
             return true;
         }
@@ -2628,8 +2691,13 @@ pub fn action(draft: &mut PipeDraft, head: &str, arg: &str) -> bool {
         // dimenzie"); the run ended there before, and going on from its
         // end took the old size back
         "pipe.size" => {
-            if let Ok(v) = arg.parse::<f64>() {
+            // "w" or a rectangular duct's "wxh"
+            let (w, h) = arg
+                .split_once('x')
+                .map_or((arg, None), |(w, h)| (w, Some(h)));
+            if let Ok(v) = w.parse::<f64>() {
                 draft.nominal_mm = v;
+                draft.duct_h = h.and_then(|h| h.parse::<f64>().ok());
             }
             return true;
         }
@@ -3293,6 +3361,30 @@ mod tool_tests {
         d.last_z = Some(p.end.z);
         let q = d.pipe(l, DVec2::new(5.0, 0.0), DVec2::new(5.0, 2.0));
         assert!((q.start.z - p.end.z).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_rectangular_duct_is_drawn_in_the_sizes_made() {
+        let mut d = PipeDraft::default();
+        action(&mut d, "pipe.system", "VZP");
+        action(&mut d, "pipe.type", "VZH");
+        // width × height together, only the ones made
+        let sizes = menu_items(&d, "pipe.size").unwrap();
+        assert!(sizes
+            .iter()
+            .any(|(a, t, _)| a == "pipe.size:200x100" && t == "200×100"));
+        assert!(!sizes.iter().any(|(_, t, _)| t == "350×175"));
+        assert_eq!(sizes.iter().filter(|(.., on)| *on).count(), 1);
+        action(&mut d, "pipe.size", "400x200");
+        assert_eq!(d.size_label(), "400×200");
+        let p = d.pipe(ElementId::new(), DVec2::ZERO, DVec2::new(2.0, 0.0));
+        assert_eq!((p.nominal_mm, p.height_mm), (400.0, Some(200.0)));
+        // a round one again has no height
+        action(&mut d, "pipe.type", "VZK");
+        assert_eq!(
+            d.pipe(ElementId::new(), DVec2::ZERO, DVec2::X).height_mm,
+            None
+        );
     }
 
     #[test]
