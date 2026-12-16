@@ -3620,7 +3620,12 @@ pub fn bill(model: &Model) -> Bill {
     };
     lines.extend(line("Rozvody", cat.item(branch), runs));
     lines.extend(line("Rozvody", cat.item("kryt"), 2.0 * manifolds as f64));
-    lines.extend(line("Rozvody", cat.item("sadaGP"), 2.0 * runs));
+    // iris dampers where a terminal's valve alone cannot balance it: cut
+    // into its hose, on the GP connection sets (DN100 fittings); a Ø80
+    // one through two reducers Ø100/80 and two couplings
+    let dampers = crate::ductsizing::dampers(model);
+    let sets = 2.0 * dampers.len() as f64;
+    lines.extend(line("Rozvody", cat.item("sadaGP"), 2.0 * runs + sets));
     lines.extend(line("Koncové prvky", cat.item("pks1"), v[0][0] + v[1][0]));
     lines.extend(line("Koncové prvky", cat.item("pks2"), v[0][1] + v[1][1]));
     // the plate valves: supply ones first, by size
@@ -3632,13 +3637,63 @@ pub fn bill(model: &Model) -> Bill {
         };
         lines.push(Line {
             group: "Koncové prvky",
-            code: a.code.to_string(),
-            name: format!("{} (Systemair)", a.name),
+            code: String::new(),
+            name: a.name.to_string(),
             qty: valves[id],
             unit: "ks".to_string(),
             price: Some(a.price),
-            source: crate::airvalves::source().to_string(),
+            source: format!(
+                "nastavenie a cena podľa referenčného výrobku {} (č. {}): {}",
+                a.reference,
+                a.code,
+                crate::airvalves::source()
+            ),
         });
+    }
+    let mut by_dn: Vec<(&crate::airvalves::Damper, f64)> = vec![];
+    for d in dampers {
+        match by_dn.iter_mut().find(|x| x.0.id == d.id) {
+            Some(x) => x.1 += 1.0,
+            None => by_dn.push((d, 1.0)),
+        }
+    }
+    by_dn.sort_by(|a, b| a.0.dn.total_cmp(&b.0.dn));
+    for (d, n) in &by_dn {
+        lines.push(Line {
+            group: "Koncové prvky",
+            code: String::new(),
+            name: d.name.to_string(),
+            qty: *n,
+            unit: "ks".to_string(),
+            price: Some(d.price),
+            source: format!(
+                "nastavenie a cena podľa referenčného výrobku {} (č. {}): {}",
+                d.reference,
+                d.code,
+                crate::airvalves::source()
+            ),
+        });
+        if d.dn < 100.0 - 0.5 {
+            let dn = d.dn;
+            lines.push(Line {
+                group: "Koncové prvky",
+                code: String::new(),
+                name: format!("Prechod Ø100/Ø{dn:.0} k regulačnej klapke"),
+                qty: 2.0 * n,
+                unit: "ks".to_string(),
+                price: crate::extractfans::reducer_price(100.0, dn),
+                source: crate::extractfans::SPIRO_FITTINGS_SOURCE.to_string(),
+            });
+            lines.push(Line {
+                group: "Koncové prvky",
+                code: String::new(),
+                name: format!("Spojka na tvarovku Ø{dn:.0} k regulačnej klapke"),
+                qty: 2.0 * n,
+                unit: "ks".to_string(),
+                price: None,
+                source: "cena na dopyt".to_string(),
+            });
+        }
     }
     lines.extend(line("Rozvody", cat.item("spiro160"), (spiro * 1.05).ceil()));
     lines.extend(line(
@@ -3931,6 +3986,12 @@ mod tests {
                     let v = w.valve.expect("a terminal without its valve");
                     assert_eq!(v.supply, code == "VZP");
                     assert!(w.valve_pa > 0.0 && w.box_pa > 0.0);
+                    if let Some((d, set)) = w.damper(*x) {
+                        eprintln!(
+                            "{code} {} {:.0} m3/h damper Ø{} {:?}",
+                            w.name, w.flow, d.dn, set
+                        );
+                    }
                     match w.setting(*x).unwrap() {
                         Ok(s) => assert!(s >= v.closed() && s <= v.open()),
                         // a plate valve at a small flow throttles little
@@ -3942,6 +4003,10 @@ mod tests {
                 }
             }
             // the bill lists the valves by the terminals
+            for l in b.lines.iter().filter(|l| l.group == "Koncové prvky") {
+                eprintln!("K: {} | {} | {:?}", l.name, l.qty, l.price);
+                assert!(!l.name.contains("Systemair"), "{}", l.name);
+            }
             let valves: f64 = b
                 .lines
                 .iter()

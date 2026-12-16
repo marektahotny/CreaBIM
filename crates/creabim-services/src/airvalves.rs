@@ -18,7 +18,11 @@
 #[derive(Clone, Debug, PartialEq)]
 pub struct AirValve {
     pub id: &'static str,
+    /// What it is, without its maker (the outputs serve public
+    /// procurement too, George 2026-12-16).
     pub name: &'static str,
+    /// The reference product its curves and price are of.
+    pub reference: &'static str,
     /// The maker's article number.
     pub code: &'static str,
     pub dn: f64,
@@ -38,7 +42,8 @@ const SOURCE: &str = "Systemair DESIGN (design.systemair.com, SK), 16. 12. 2026"
 pub const VALVES: &[AirValve] = &[
     AirValve {
         id: "SA-TFF-080-SW",
-        name: "Tanierový ventil prívodný TFF-080-SW",
+        name: "Tanierový ventil prívodný Ø80, nastaviteľný",
+        reference: "Systemair TFF-080-SW",
         code: "161779",
         dn: 80.0,
         supply: true,
@@ -53,7 +58,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-TFF-100-SW",
-        name: "Tanierový ventil prívodný TFF-100-SW",
+        name: "Tanierový ventil prívodný Ø100, nastaviteľný",
+        reference: "Systemair TFF-100-SW",
         code: "161929",
         dn: 100.0,
         supply: true,
@@ -68,7 +74,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-TFF-125-SW",
-        name: "Tanierový ventil prívodný TFF-125-SW",
+        name: "Tanierový ventil prívodný Ø125, nastaviteľný",
+        reference: "Systemair TFF-125-SW",
         code: "161930",
         dn: 125.0,
         supply: true,
@@ -83,7 +90,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-TFF-150-SW",
-        name: "Tanierový ventil prívodný TFF-150-SW",
+        name: "Tanierový ventil prívodný Ø150, nastaviteľný",
+        reference: "Systemair TFF-150-SW",
         code: "189623",
         dn: 150.0,
         supply: true,
@@ -98,7 +106,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-TFF-160-SW",
-        name: "Tanierový ventil prívodný TFF-160-SW",
+        name: "Tanierový ventil prívodný Ø160, nastaviteľný",
+        reference: "Systemair TFF-160-SW",
         code: "161931",
         dn: 160.0,
         supply: true,
@@ -113,7 +122,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-TFF-200-SW",
-        name: "Tanierový ventil prívodný TFF-200-SW",
+        name: "Tanierový ventil prívodný Ø200, nastaviteľný",
+        reference: "Systemair TFF-200-SW",
         code: "161932",
         dn: 200.0,
         supply: true,
@@ -128,7 +138,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-EFF-080-SW",
-        name: "Tanierový ventil odvodný EFF-080-SW",
+        name: "Tanierový ventil odvodný Ø80, nastaviteľný",
+        reference: "Systemair EFF-080-SW",
         code: "161774",
         dn: 80.0,
         supply: false,
@@ -145,7 +156,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-EFF-100-SW",
-        name: "Tanierový ventil odvodný EFF-100-SW",
+        name: "Tanierový ventil odvodný Ø100, nastaviteľný",
+        reference: "Systemair EFF-100-SW",
         code: "161775",
         dn: 100.0,
         supply: false,
@@ -186,7 +198,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-EFF-125-SW",
-        name: "Tanierový ventil odvodný EFF-125-SW",
+        name: "Tanierový ventil odvodný Ø125, nastaviteľný",
+        reference: "Systemair EFF-125-SW",
         code: "161776",
         dn: 125.0,
         supply: false,
@@ -203,7 +216,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-EFF-160-SW",
-        name: "Tanierový ventil odvodný EFF-160-SW",
+        name: "Tanierový ventil odvodný Ø160, nastaviteľný",
+        reference: "Systemair EFF-160-SW",
         code: "161777",
         dn: 160.0,
         supply: false,
@@ -220,7 +234,8 @@ pub const VALVES: &[AirValve] = &[
     },
     AirValve {
         id: "SA-EFF-200-SW",
-        name: "Tanierový ventil odvodný EFF-200-SW",
+        name: "Tanierový ventil odvodný Ø200, nastaviteľný",
+        reference: "Systemair EFF-200-SW",
         code: "161778",
         dn: 200.0,
         supply: false,
@@ -347,6 +362,273 @@ impl AirValve {
     }
 }
 
+/// An iris damper set in a terminal's duct, for what its valve alone
+/// cannot throttle: per flow (m³/h, rising) its setting in % (100 open,
+/// 0 the most it takes) against the loss it makes (Pa, rising), as the
+/// maker's calculator gives them (the last pair of each flow: the most
+/// it takes there).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Damper {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub reference: &'static str,
+    pub code: &'static str,
+    pub dn: f64,
+    pub price: f64,
+    pub rows: &'static [(f64, &'static [(f64, f64)])],
+}
+
+pub const DAMPERS: &[Damper] = &[
+    Damper {
+        id: "SA-SPI-080",
+        name: "Irisová regulačná klapka Ø80",
+        reference: "Systemair SPI-080 C",
+        code: "7621",
+        dn: 80.0,
+        price: 47.00,
+        rows: &[
+            (
+                25.0,
+                &[
+                    (0.2, 100.0),
+                    (0.5, 97.0),
+                    (1.0, 89.0),
+                    (2.0, 79.0),
+                    (3.0, 72.0),
+                    (5.0, 60.0),
+                    (8.0, 46.0),
+                    (12.0, 31.0),
+                    (20.0, 5.0),
+                    (22.0, 0.0),
+                ],
+            ),
+            (
+                30.0,
+                &[
+                    (0.5, 100.0),
+                    (1.0, 93.0),
+                    (2.0, 85.0),
+                    (3.0, 79.0),
+                    (5.0, 69.0),
+                    (8.0, 57.0),
+                    (12.0, 44.0),
+                    (20.0, 23.0),
+                    (30.0, 0.0),
+                ],
+            ),
+            (
+                35.0,
+                &[
+                    (1.0, 100.0),
+                    (2.0, 89.0),
+                    (3.0, 83.0),
+                    (5.0, 75.0),
+                    (8.0, 65.0),
+                    (12.0, 54.0),
+                    (20.0, 35.0),
+                    (30.0, 16.0),
+                    (39.0, 0.0),
+                ],
+            ),
+            (
+                40.0,
+                &[
+                    (1.0, 100.0),
+                    (2.0, 92.0),
+                    (3.0, 87.0),
+                    (5.0, 79.0),
+                    (8.0, 70.0),
+                    (12.0, 61.0),
+                    (20.0, 45.0),
+                    (30.0, 28.0),
+                    (45.0, 6.0),
+                    (49.0, 0.0),
+                ],
+            ),
+            (
+                50.0,
+                &[
+                    (1.0, 100.0),
+                    (2.0, 97.0),
+                    (3.0, 93.0),
+                    (5.0, 86.0),
+                    (8.0, 79.0),
+                    (12.0, 71.0),
+                    (20.0, 58.0),
+                    (30.0, 45.0),
+                    (45.0, 28.0),
+                    (70.0, 3.0),
+                    (73.0, 0.0),
+                ],
+            ),
+            (
+                60.0,
+                &[
+                    (2.0, 100.0),
+                    (3.0, 96.0),
+                    (5.0, 91.0),
+                    (8.0, 85.0),
+                    (12.0, 78.0),
+                    (20.0, 67.0),
+                    (30.0, 57.0),
+                    (45.0, 43.0),
+                    (70.0, 23.0),
+                    (100.0, 1.0),
+                    (101.0, 0.0),
+                ],
+            ),
+            (
+                80.0,
+                &[
+                    (4.0, 100.0),
+                    (5.0, 97.0),
+                    (8.0, 92.0),
+                    (12.0, 87.0),
+                    (20.0, 79.0),
+                    (30.0, 71.0),
+                    (45.0, 61.0),
+                    (70.0, 47.0),
+                    (100.0, 31.0),
+                    (140.0, 13.0),
+                    (167.0, 0.0),
+                ],
+            ),
+        ],
+    },
+    Damper {
+        id: "SA-SPI-100",
+        name: "Irisová regulačná klapka Ø100",
+        reference: "Systemair SPI-100 C",
+        code: "6750",
+        dn: 100.0,
+        price: 53.00,
+        rows: &[
+            (
+                35.0,
+                &[
+                    (0.5, 94.0),
+                    (2.0, 76.0),
+                    (3.0, 67.0),
+                    (5.0, 54.0),
+                    (8.0, 38.0),
+                    (12.0, 20.0),
+                    (17.0, 0.0),
+                ],
+            ),
+            (
+                50.0,
+                &[
+                    (1.0, 94.0),
+                    (2.0, 87.0),
+                    (3.0, 81.0),
+                    (5.0, 71.0),
+                    (8.0, 60.0),
+                    (12.0, 48.0),
+                    (20.0, 27.0),
+                    (30.0, 4.0),
+                    (32.0, 0.0),
+                ],
+            ),
+            (
+                70.0,
+                &[
+                    (1.0, 100.0),
+                    (2.0, 94.0),
+                    (3.0, 90.0),
+                    (5.0, 83.0),
+                    (8.0, 75.0),
+                    (12.0, 66.0),
+                    (20.0, 52.0),
+                    (30.0, 37.0),
+                    (45.0, 16.0),
+                    (58.0, 0.0),
+                ],
+            ),
+            (
+                100.0,
+                &[
+                    (2.0, 100.0),
+                    (3.0, 97.0),
+                    (5.0, 92.0),
+                    (8.0, 86.0),
+                    (12.0, 80.0),
+                    (20.0, 70.0),
+                    (30.0, 60.0),
+                    (45.0, 47.0),
+                    (70.0, 28.0),
+                    (100.0, 6.0),
+                    (108.0, 0.0),
+                ],
+            ),
+        ],
+    },
+];
+
+/// The damper for a terminal's flow: the smallest whose chart holds it
+/// (Ø80 from 25 m³/h, Ø100 past Ø80's 80 m³/h).
+pub fn damper_for(q: f64) -> Option<&'static Damper> {
+    DAMPERS.iter().find(|d| d.holds(q))
+}
+
+/// The setting (%) on one flow's points for a loss `dp`: open below the
+/// first, none past the last.
+fn row_pct(pts: &[(f64, f64)], dp: f64) -> Option<f64> {
+    let (first, last) = (pts[0], pts[pts.len() - 1]);
+    if dp <= first.0 {
+        return Some(first.1);
+    }
+    if dp > last.0 + 1e-9 {
+        return None;
+    }
+    let i = pts.windows(2).position(|w| dp <= w[1].0)?;
+    let ((d0, p0), (d1, p1)) = (pts[i], pts[i + 1]);
+    let k = (dp / d0).ln() / (d1 / d0).ln();
+    Some(p0 + (p1 - p0) * k)
+}
+
+impl Damper {
+    /// Its chart holds this flow.
+    pub fn holds(&self, q: f64) -> bool {
+        let (lo, hi) = (self.rows[0].0, self.rows[self.rows.len() - 1].0);
+        q >= lo - 1e-9 && q <= hi + 1e-9
+    }
+
+    /// The two flows of its chart `q` lies between, and how far.
+    fn span(&self, q: f64) -> (usize, usize, f64) {
+        let r = self.rows;
+        let q = q.clamp(r[0].0, r[r.len() - 1].0);
+        let i = r
+            .windows(2)
+            .position(|w| q <= w[1].0)
+            .unwrap_or(r.len().saturating_sub(2));
+        if r.len() < 2 {
+            return (0, 0, 0.0);
+        }
+        (i, i + 1, (q - r[i].0) / (r[i + 1].0 - r[i].0))
+    }
+
+    /// The most it takes at `q`, closed, Pa.
+    pub fn most(&self, q: f64) -> f64 {
+        let (a, b, k) = self.span(q);
+        let end = |i: usize| self.rows[i].1[self.rows[i].1.len() - 1].0;
+        (end(a).ln() * (1.0 - k) + end(b).ln() * k).exp()
+    }
+
+    /// Its setting (%, to 1) that takes `dp` Pa at `q`; Err with the Pa
+    /// it still lacks closed.
+    pub fn setting(&self, q: f64, dp: f64) -> Result<f64, f64> {
+        let most = self.most(q);
+        if dp > most + 1e-9 {
+            return Err(dp - most);
+        }
+        let (a, b, k) = self.span(q);
+        // past a flow's own most: closed there
+        let pa = row_pct(self.rows[a].1, dp).unwrap_or(0.0);
+        let pb = row_pct(self.rows[b].1, dp).unwrap_or(0.0);
+        Ok((pa * (1.0 - k) + pb * k).round())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +682,20 @@ mod tests {
         assert_eq!(of_neck(true, 100.0).unwrap().id, "SA-TFF-100-SW");
         assert_eq!(of_neck(false, 125.0).unwrap().id, "SA-EFF-125-SW");
         assert!(of_neck(true, 90.0).is_none());
+    }
+    #[test]
+    fn a_damper_takes_what_the_valve_cannot() {
+        let d = damper_for(25.0).unwrap();
+        assert_eq!(d.dn, 80.0);
+        assert_eq!(d.setting(25.0, 12.0), Ok(31.0));
+        assert_eq!(d.setting(30.0, 12.0), Ok(44.0));
+        // between two flows of the chart
+        assert_eq!(d.setting(27.5, 12.0), Ok(38.0));
+        // more than closed takes: what it lacks
+        let short = d.setting(25.0, 30.0).unwrap_err();
+        assert!((short - 8.0).abs() < 1e-9);
+        assert!(damper_for(20.0).is_none());
+        assert_eq!(damper_for(90.0).unwrap().dn, 100.0);
+        assert!(damper_for(120.0).is_none());
     }
 }

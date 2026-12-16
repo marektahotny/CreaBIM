@@ -354,6 +354,7 @@ impl CreaBimApp {
                                     Col::num("Total", "Pa"),
                                     Col::num("To throttle", "Pa"),
                                     Col::text("Valve setting"),
+                                    Col::text("Iris damper"),
                                 ];
                                 let throttle = ductsizing::throttle(routes);
                                 sheet::show(ui, ("ducts.routes", code), &cols, routes.len(), |row, i| {
@@ -414,13 +415,19 @@ impl CreaBimApp {
                                                 }
                                             });
                                         }
+                                        (Some(v), Some(Err(_))) if r.damper(throttle[i]).is_some() => {
+                                            row.cell(|ui| {
+                                                ui.label(mm(v.closed(), v.supply))
+                                                    .on_hover_text(t("The valve closed the most; the damper in its duct takes the rest"));
+                                            });
+                                        }
                                         (Some(v), Some(Err(short))) => {
                                             row.cell(|ui| {
                                                 ui.colored_label(
                                                     ui.visuals().warn_fg_color,
                                                     format!("{} · {} {} Pa", mm(v.closed(), v.supply), t("short by"), num(short, 1)),
                                                 )
-                                                .on_hover_text(t("Even closed the most, the valve takes away less at this flow: throttle the rest in the duct before it (a regulating insert), then measure."));
+                                                .on_hover_text(t("Even closed the most, the valve takes away less at this flow and no damper's chart holds it: adjust by measuring."));
                                             });
                                         }
                                         _ => {
@@ -429,19 +436,33 @@ impl CreaBimApp {
                                             });
                                         }
                                     }
+                                    match r.damper(throttle[i]) {
+                                        Some((d, Ok(p))) => row.text(format!("Ø{:.0} · {} %", d.dn, num(p, 0))),
+                                        Some((d, Err(short))) => row.cell(|ui| {
+                                            ui.colored_label(
+                                                ui.visuals().warn_fg_color,
+                                                format!("Ø{:.0} · 0 % · {} {} Pa", d.dn, t("short by"), num(short, 1)),
+                                            )
+                                            .on_hover_text(t("Valve and damper closed the most still take less at this small flow: adjust by measuring, or lay its hose longer."));
+                                        }),
+                                        None => row.text("—"),
+                                    }
                                 }, None);
-                                ui.weak(t("Terminal fully open: the plate valve and its box at the design flow, by the makers' curves. To throttle: what the valve has to take away more by closing so that each terminal gets its design flow, the difference of its way to the worst one. Valve setting: the opening by the maker's calculator, supply valve the gap of its plate (5 to 20 mm, 20 fully open), extract valve the turn of its cone from the middle (−15 to +10 mm, +10 fully open). Then measure the flows."));
+                                ui.weak(t("Terminal: the plate valve fully open and its box at the design flow. To throttle: what has to be taken away more by closing so that each terminal gets its design flow, the difference of its way to the worst one. Valve setting: supply valve the gap of its plate (5 to 20 mm, 20 fully open), extract valve the turn of its cone from the middle (−15 to +10 mm, +10 fully open). Iris damper: where even the most closed valve takes too little at a small flow, a damper cut into the terminal's duct takes the rest, its setting in % (100 open). The losses and settings are those of reference products; another product is set by its own chart for the same pressure and flow. Then measure the flows."));
                                 let short = routes
                                     .iter()
                                     .zip(&throttle)
-                                    .filter(|(r, x)| matches!(r.setting(**x), Some(Err(_))))
+                                    .filter(|(r, x)| {
+                                        matches!(r.setting(**x), Some(Err(_)))
+                                            && !matches!(r.damper(**x), Some((_, Ok(_))))
+                                    })
                                     .count();
                                 if short > 0 {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
                                         format!(
                                             "{}: {short}",
-                                            t("Terminals whose valve alone cannot throttle enough at their small flow (the rest in the duct before it by a regulating insert, then measure)")
+                                            t("Terminals that cannot be balanced fully even with a damper at their small flow (adjust by measuring)")
                                         ),
                                     );
                                 }

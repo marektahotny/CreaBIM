@@ -572,6 +572,41 @@ impl Route {
                 .ok_or_else(|| want - v.dp(self.flow, v.closed())),
         )
     }
+
+    /// Where its valve, the most closed, still throttles too little: the
+    /// iris damper in its duct that takes the rest, and its setting (%)
+    /// or the Pa it still lacks closed. None where the valve does or no
+    /// damper's chart holds the flow.
+    pub fn damper(
+        &self,
+        extra: f64,
+    ) -> Option<(&'static crate::airvalves::Damper, Result<f64, f64>)> {
+        let Err(short) = self.setting(extra)? else {
+            return None;
+        };
+        let d = crate::airvalves::damper_for(self.flow)?;
+        Some((d, d.setting(self.flow, short)))
+    }
+}
+
+/// The iris dampers a radial hose system's terminals need besides their
+/// valves (the ducts as sized by default, the drawn hoses as they are).
+pub fn dampers(model: &Model) -> Vec<&'static crate::airvalves::Damper> {
+    let o = heatloss::Opts::default();
+    let mut out = vec![];
+    for code in ["VZP", "VZO"] {
+        let Some(rows) = size(model, code, &o, Limits::default()) else {
+            continue;
+        };
+        let ways = routes(model, code, &o, Limits::default(), &rows);
+        let extra = throttle(&ways);
+        for (w, x) in ways.iter().zip(&extra) {
+            if w.box_pa > 0.0 {
+                out.extend(w.damper(*x).map(|d| d.0));
+            }
+        }
+    }
+    out
 }
 
 /// What each terminal has to throttle away so that every one gets its
