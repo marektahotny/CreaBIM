@@ -351,7 +351,9 @@ impl CreaBimApp {
                                     Col::text("Changes of diameter"),
                                     Col::num("Dampers", "Pa"),
                                     Col::num("Total", "Pa"),
+                                    Col::num("To throttle", "Pa"),
                                 ];
+                                let throttle = ductsizing::throttle(routes);
                                 sheet::show(ui, ("ducts.routes", code), &cols, routes.len(), |row, i| {
                                     let r = &routes[i];
                                     row.cell(|ui| {
@@ -379,7 +381,16 @@ impl CreaBimApp {
                                     } else {
                                         row.text(num(r.total(), 1));
                                     }
+                                    if i == worst {
+                                        row.cell(|ui| {
+                                            ui.label(t("fully open"))
+                                                .on_hover_text(t("The index terminal: the worst way, nothing to throttle"));
+                                        });
+                                    } else {
+                                        row.text(num(throttle[i], 1));
+                                    }
                                 }, None);
+                                ui.weak(t("To throttle: what the terminal has to take away by closing (its setting) so that each one gets its design flow, the difference of its way to the worst one. The terminal's own loss fully open is not counted: the maker gives no curve of it. Set the terminals by the maker's chart for this pressure and the flow, then measure."));
                                 let w = &routes[worst];
                                 if w.tees_unknown > 0 {
                                     ui.colored_label(
