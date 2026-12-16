@@ -987,9 +987,7 @@ pub fn note_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
         }
         parts.push(t);
     }
-    if !s.cladding.is_empty() {
-        parts.push(format!("{} {}", tr("aluminium cladding"), s.cladding));
-    }
+    // its cladding is in the finish's column
     if w.thermo {
         parts.push(tr("insulating frame and collar round the window"));
     }
