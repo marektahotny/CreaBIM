@@ -391,6 +391,24 @@ pub(super) fn leaf_fields(ui: &mut egui::Ui, o: &mut Opening) -> &'static str {
         .door
         .clone()
         .unwrap_or_else(|| DoorSpec::fitting(DoorFrame::Lining, o.width, o.height));
+    // a door divided into leaves and lights: its leaves are sized in the
+    // door editor, here only shown (no whole-opening "leaf")
+    if !matches!(joinery::division_of(o), joinery::FrameNode::Leaf(_)) {
+        let text = joinery::leaf_size_text(o, &d, &|v| format!("{:.0}", v * 1000.0));
+        crate::props::row(ui, "Leaf", |ui| {
+            ui.label(format!("{text} mm")).on_hover_text(t(
+                "Leaves and lights of a divided door are sized in the door editor.",
+            ))
+        });
+        crate::props::row(ui, "Structural opening", |ui| {
+            ui.label(format!(
+                "{:.0} × {:.0} mm",
+                o.width * 1000.0,
+                o.height * 1000.0
+            ))
+        });
+        return "";
+    }
     let mut changed = false;
     changed |= crate::props::row(ui, "Leaf width", |ui| {
         crate::props::fill(ui, crate::units::drag(&mut d.nom_width).range(0.3..=5.0))
@@ -458,7 +476,9 @@ pub(super) fn seat_fields(
                 });
             c
         });
-        changed |= crate::props::row(ui, "Leaf material", |ui| {
+        // one material for the whole door, its lights too; the frame its
+        // own (George 2026-12-16)
+        changed |= crate::props::row(ui, "Door material", |ui| {
             let mut c = false;
             egui::ComboBox::from_id_salt("door_leaf")
                 .icon(crate::props::combo_icon)
