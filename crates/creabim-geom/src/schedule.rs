@@ -544,7 +544,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                     if joinery {
                         match &o.door {
                             Some(d) => cells.extend([
-                                format!("{} × {}", mm(d.nom_width), mm(d.nom_height)),
+                                creabim_core::joinery::leaf_size_text(o, d, &|v| mm(v)),
                                 d.frame.label().to_string(),
                                 d.leaf.label().to_string(),
                                 d.fire.as_ref().map(|f| f.label()).unwrap_or_default(),

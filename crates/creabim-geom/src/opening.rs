@@ -397,33 +397,74 @@ fn field_boxes(
     };
     // seen from outside its left is at the far x, unless turned across
     let low_x = |left: bool| left == across;
-    // a pane set in `lo`..`hi` (a leaf or a panel), from `rail` round
-    // it: the pane where the field's glazing puts it, x as drawn
-    let pane_in = |lo: DVec3, hi: DVec3| -> Option<(f64, f64, f64, f64)> {
+    // the panes set in `lo`..`hi` (a leaf or a panel), with `rail` round
+    // and between them: where the field's glazing puts them, x as drawn
+    // (each pane x0, x1, z0, z1)
+    type Pane = (f64, f64, f64, f64);
+    let panes_in = |lo: DVec3, hi: DVec3| -> Option<Vec<Pane>> {
         let (fa, fb) = (x_of(lo.x), x_of(hi.x));
         // the leaf's edges in the field's own (drawn) x, left to right
         let (d0, d1) = (fa.min(fb), fa.max(fb));
-        let p = fl.sash.glazing?.pane(d0, d1, lo.z, hi.z)?;
-        let (pa, pb) = (x_of(p[0]), x_of(p[1]));
-        Some((pa.min(pb), pa.max(pb), p[2], p[3]))
+        let ps = fl.sash.glazing?.panes(d0, d1, lo.z, hi.z);
+        (!ps.is_empty()).then(|| {
+            ps.iter()
+                .map(|p| {
+                    let (pa, pb) = (x_of(p[0]), x_of(p[1]));
+                    (pa.min(pb), pa.max(pb), p[2], p[3])
+                })
+                .collect()
+        })
     };
     let glazed = |add: &mut dyn FnMut(Part, DVec3, DVec3),
                   rail: Part,
                   glass: Part,
                   lo: DVec3,
                   hi: DVec3,
-                  p: (f64, f64, f64, f64)| {
-        let (px0, px1, pz0, pz1) = p;
+                  ps: &[Pane]| {
+        // the panes' bounds: stiles and rails round them
+        let px0 = ps.iter().map(|p| p.0).fold(f64::MAX, f64::min);
+        let px1 = ps.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        let pz0 = ps.iter().map(|p| p.2).fold(f64::MAX, f64::min);
+        let pz1 = ps.iter().map(|p| p.3).fold(f64::MIN, f64::max);
         add(rail, lo, b(px0, hi.y, hi.z));
         add(rail, b(px1, lo.y, lo.z), hi);
         add(rail, b(px0, lo.y, lo.z), b(px1, hi.y, pz0));
         add(rail, b(px0, lo.y, pz1), b(px1, hi.y, hi.z));
+        // between the panes: a rail under each row but the lowest, a
+        // stile between panes side by side
+        let mut rows: Vec<(f64, f64)> = vec![];
+        for p in ps {
+            if !rows.iter().any(|r| (r.0 - p.2).abs() < 1e-6) {
+                rows.push((p.2, p.3));
+            }
+        }
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in rows.windows(2) {
+            if w[1].0 - w[0].1 > 1e-6 {
+                add(rail, b(px0, lo.y, w[0].1), b(px1, hi.y, w[1].0));
+            }
+        }
+        for (z0, z1) in &rows {
+            let mut xs: Vec<(f64, f64)> = ps
+                .iter()
+                .filter(|p| (p.2 - z0).abs() < 1e-6)
+                .map(|p| (p.0, p.1))
+                .collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for w in xs.windows(2) {
+                if w[1].0 - w[0].1 > 1e-6 {
+                    add(rail, b(w[0].1, lo.y, *z0), b(w[1].0, hi.y, *z1));
+                }
+            }
+        }
         let ym = (lo.y + hi.y) / 2.0;
-        add(
-            glass,
-            b(px0, ym - GLASS / 2.0, pz0),
-            b(px1, ym + GLASS / 2.0, pz1),
-        );
+        for p in ps {
+            add(
+                glass,
+                b(p.0, ym - GLASS / 2.0, p.2),
+                b(p.1, ym + GLASS / 2.0, p.3),
+            );
+        }
     };
     if op.is_door() {
         let gap = 0.004;
@@ -431,10 +472,10 @@ fn field_boxes(
             b(xa + gap, hd - leaf_t, z0 + if on_sill { gap } else { 0.01 }),
             b(xb - gap, hd, z1 - gap),
         );
-        match pane_in(lo, hi) {
-            Some(p) => {
+        match panes_in(lo, hi) {
+            Some(ps) => {
                 add(Part::LeafOutline, lo, hi);
-                glazed(add, Part::LeafRail, Part::LeafGlass, lo, hi, p);
+                glazed(add, Part::LeafRail, Part::LeafGlass, lo, hi, &ps);
             }
             None => add(Part::Leaf, lo, hi),
         }
@@ -471,8 +512,8 @@ fn field_boxes(
     if op == LeafOp::Fixed {
         let (lo, hi) = (b(xa, -GLASS / 2.0, z0), b(xb, GLASS / 2.0, z1));
         // a solid panel may hold a pane
-        match pane_in(lo, hi).filter(|_| fill == Part::Panel) {
-            Some(p) => glazed(add, Part::Panel, Part::Glass, lo, hi, p),
+        match panes_in(lo, hi).filter(|_| fill == Part::Panel) {
+            Some(ps) => glazed(add, Part::Panel, Part::Glass, lo, hi, &ps),
             None => add(fill, lo, hi),
         }
         return;
@@ -861,6 +902,38 @@ mod tests {
             texts: None,
             performance: None,
         }
+    }
+
+    /// A door leaf glazed with three panes one above the other is built
+    /// with three panes and rails between them, a side light and a top
+    /// light as glass (George 2026-12-16).
+    #[test]
+    fn a_door_with_stacked_panes_and_lights_is_built_with_each_pane() {
+        use creabim_core::joinery::{DoorLayout, GlazingLayout, SideLights};
+        let l = DoorLayout {
+            leaves: vec![0.8],
+            glazing: Some(GlazingLayout::Stacked),
+            side: SideLights::Left,
+            top: true,
+            ..DoorLayout::default()
+        };
+        let (node, w, h) = l.build(0.05, (0.1, 0.05));
+        let mut o = opening(OpeningKind::Door, OpeningFrame::default());
+        o.width = w;
+        o.height = h;
+        o.division = Some(node);
+        let boxes = opening_boxes(&o, &wall(), None);
+        let panes: Vec<_> = boxes.iter().filter(|b| b.part == Part::LeafGlass).collect();
+        assert_eq!(panes.len(), 3);
+        // the two rails between them, besides the four round them
+        let rails = boxes.iter().filter(|b| b.part == Part::LeafRail).count();
+        assert_eq!(rails, 6);
+        // panes one above the other, 100 mm apart
+        let mut z: Vec<(f64, f64)> = panes.iter().map(|b| (b.lo.z, b.hi.z)).collect();
+        z.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!((z[1].0 - z[0].1 - 0.1).abs() < 1e-6);
+        // the side light and the top light: glass in the frame
+        assert_eq!(boxes.iter().filter(|b| b.part == Part::Glass).count(), 2);
     }
 
     fn count(boxes: &[PartBox], part: Part) -> usize {

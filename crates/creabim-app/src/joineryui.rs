@@ -6,7 +6,10 @@
 //! hinges.
 
 use super::CreaBimApp;
-use creabim_core::joinery::{division_of, sash_symbol, Field, FrameNode, Sash};
+use creabim_core::joinery::{
+    division_of, sash_symbol, DoorLayout, DoorSpec, Field, FrameNode, Glass, GlassBuild, GlassKind,
+    GlassSafety, GlazingLayout, Sash, SideLights,
+};
 use creabim_core::{ElementId, ElementKind, LeafOp, OpeningKind, Transaction};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -30,6 +33,15 @@ pub(super) struct JoineryEdit {
     /// A size being typed on its dimension in the drawing, and the text
     /// typed so far; applied on Enter or the tick, not before.
     typing: Option<(Target, String)>,
+    /// A door leading outside (an entrance door): its glass may be
+    /// insulating glazing with Ug; an inner door's is single glass.
+    outside: bool,
+    /// A door put together from leaves, lights and glazing: what the
+    /// layout section shows and builds the division from.
+    layout: DoorLayout,
+    /// The leaf, frame and fire rating a ready variant set, made the
+    /// door's on Done.
+    spec: Option<DoorSpec>,
 }
 
 /// What a dimension in the editor's drawing measures, to be typed on.
@@ -106,6 +118,10 @@ struct Subject {
     /// A door's frame allowance: what its opening is wider and higher
     /// than its leaf.
     allow: Option<(f64, f64)>,
+    /// A fire door: its glass is fire-resistant glass.
+    fire: bool,
+    /// The frame a door's layout is built in, at each jamb.
+    build_fw: f64,
 }
 
 /// The frame a door's leaf is reckoned with: its own, or a lining.
@@ -113,6 +129,18 @@ fn door_frame(o: &creabim_core::Opening) -> creabim_core::joinery::DoorFrame {
     o.door
         .as_ref()
         .map_or(creabim_core::joinery::DoorFrame::Lining, |d| d.frame)
+}
+
+/// A door's frame at each jamb (and head) as its division is laid out,
+/// and what its opening is wider and higher than its single leaf: the
+/// frame's allowance, or both jambs as typed (Šírka rámu).
+fn door_frame_of(spec: Option<&DoorSpec>, o: &creabim_core::Opening) -> (f64, (f64, f64)) {
+    let frame = spec.map_or_else(|| door_frame(o), |d| d.frame);
+    let (aw, ah) = frame.allowance();
+    match spec.and_then(|d| d.jamb) {
+        Some(j) if j.is_finite() && j > 0.0 => (j, (2.0 * j, ah)),
+        _ => (aw / 2.0, (aw, ah)),
+    }
 }
 
 impl CreaBimApp {
@@ -124,20 +152,34 @@ impl CreaBimApp {
         if o.kind == OpeningKind::Hole {
             return;
         }
+        let model = self.doc.model();
+        // a door with a room on one side only, else one in an outer wall
+        let outside = o.kind == OpeningKind::Door
+            && creabim_geom::joinerylist::leads_outside(model, id).unwrap_or_else(|| {
+                model.levels().any(|(l, _)| {
+                    creabim_geom::sitefoot::outer_walls(model, l.id).contains(&o.host)
+                })
+            });
+        let node = if o.kind == OpeningKind::Door {
+            // a door's turning leaves are its door leaves
+            division_of(o).as_door()
+        } else {
+            division_of(o)
+        };
+        let (fw, allow) = door_frame_of(o.door.as_ref(), o);
+        let layout = DoorLayout::read(&node, o.width, o.height, fw, allow);
         self.joinery = Some(JoineryEdit {
             id,
-            // a door's turning leaves are its door leaves
-            node: if o.kind == OpeningKind::Door {
-                division_of(o).as_door()
-            } else {
-                division_of(o)
-            },
+            node,
             sel: None,
             mode: Mode::Select,
             inside: false,
             w: o.width,
             h: o.height,
             typing: None,
+            outside,
+            layout,
+            spec: None,
         });
     }
 
@@ -172,8 +214,11 @@ impl CreaBimApp {
             Some(e) => match &e.kind {
                 ElementKind::Opening(o) => {
                     let door = o.kind == OpeningKind::Door;
-                    let fw = match (&o.door, door) {
-                        (Some(d), true) => d.members(ed.w, ed.h).0,
+                    // a door's frame as it will be once done: its leaf the
+                    // opening less the frame's allowance
+                    let spec = ed.spec.as_ref().or(o.door.as_ref());
+                    let fw = match (spec, door) {
+                        (Some(_), true) => door_frame_of(spec, o).0,
                         _ => o.frame.fitted(ed.w, ed.h, 1.0).width,
                     };
                     Subject {
@@ -185,7 +230,9 @@ impl CreaBimApp {
                         w: ed.w,
                         h: ed.h,
                         fw,
-                        allow: door.then(|| door_frame(o).allowance()),
+                        allow: door.then(|| door_frame_of(spec, o).1),
+                        fire: spec.is_some_and(|d| d.fire.is_some()),
+                        build_fw: door_frame_of(spec, o).0,
                     }
                 }
                 _ => return,
@@ -224,8 +271,8 @@ impl CreaBimApp {
         super::shell::window(title)
             .id(egui::Id::new("joinery.edit"))
             .open(&mut open)
-            .default_pos(area.center() - Vec2::new(430.0, 330.0))
-            .default_size(crate::app::shell::at_least(Vec2::new(860.0, 660.0)))
+            .default_pos(area.center() - Vec2::new(470.0, 350.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(940.0, 700.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -265,10 +312,16 @@ impl CreaBimApp {
                 ui.horizontal_top(|ui| {
                     draw(ui, &mut ed, &subject);
                     ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_width(250.0);
-                        side(ui, &mut ed, &subject, &others);
-                    });
+                    // all of it reachable by scrolling (George 2026-12-15)
+                    egui::ScrollArea::vertical()
+                        .id_salt("joinery.side")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(330.0);
+                                side(ui, &mut ed, &subject, &others);
+                            });
+                        });
                 });
             });
         // Esc ends typing on a dimension first, the editor only after
@@ -293,6 +346,7 @@ impl CreaBimApp {
                 FrameNode::Leaf(s) => {
                     !s.panel
                         && s.glazing.is_none()
+                        && s.glass.is_none()
                         && if door {
                             s.op == LeafOp::DoorLeft
                         } else {
@@ -304,20 +358,33 @@ impl CreaBimApp {
                 _ => false,
             };
             o.division = if plain { None } else { Some(ed.node.clone()) };
+            // a ready variant's leaf, frame and fire rating
+            if let Some(spec) = &ed.spec {
+                let mut d = spec.clone();
+                if let Some(old) = &o.door {
+                    if old.frame == d.frame {
+                        d.jamb = old.jamb;
+                    }
+                }
+                o.door = Some(d);
+            }
             // the whole size typed here; a door's leaf keeps its frame's
             // allowance
             let (dw, dh) = (ed.w - o.width, ed.h - o.height);
-            if dw.abs() > 1e-6 || dh.abs() > 1e-6 {
+            if dw.abs() > 1e-6 || dh.abs() > 1e-6 || (door && ed.spec.is_some()) {
                 if door {
                     // a door is its leaf: the opening follows from it
                     let frame = door_frame(o);
-                    let (aw, ah) = frame.allowance();
+                    let (aw, ah) = door_frame_of(o.door.as_ref(), o).1;
                     let mut d = o.door.clone().unwrap_or_else(|| {
                         creabim_core::joinery::DoorSpec::fitting(frame, o.width, o.height)
                     });
                     d.nom_width = (ed.w - aw).max(0.3);
                     d.nom_height = (ed.h - ah).max(1.0);
                     creabim_core::joinery::apply_door(o, d);
+                    // the opening stays as typed, whatever the frame
+                    o.width = ed.w;
+                    o.height = ed.h;
                 } else {
                     o.width = ed.w;
                     o.height = ed.h;
@@ -389,6 +456,7 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
     };
     let line = Stroke::new(1.0, Color32::from_gray(if dark { 40 } else { 70 }));
     let glass = Color32::from_rgb(168, 205, 228);
+    let frosted = Color32::from_rgb(222, 230, 236);
     let panel = Color32::from_gray(150);
     let leaf = Color32::from_rgb(170, 128, 88);
     let accent = vis.selection.stroke.color;
@@ -436,18 +504,32 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
                 egui::StrokeKind::Inside,
             );
         }
+        // matt glass drawn milky, clear glass blue
+        let glass_of = |g: Option<creabim_core::joinery::Glass>| {
+            if g.is_some_and(|g| !g.kind.clear()) {
+                frosted
+            } else {
+                glass
+            }
+        };
+        let fill = if fill == glass {
+            glass_of(f.sash.glass)
+        } else {
+            fill
+        };
         let inner = rect(f.x0 + sw, f.y0 + sw, f.x1 - sw, f.y1 - sw);
         painter.rect_filled(inner, 0.0, fill);
         painter.rect_stroke(inner, 0.0, line, egui::StrokeKind::Inside);
-        // the pane set into a leaf or a panel
-        if let Some(p) = f
+        // the panes set into a leaf or a panel
+        for p in f
             .sash
             .glazing
             .filter(|_| f.sash.op.is_door() || f.sash.panel)
-            .and_then(|g| g.pane(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw))
+            .map(|g| g.panes(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw))
+            .unwrap_or_default()
         {
             let r = rect(p[0], p[2], p[1], p[3]);
-            painter.rect_filled(r, 0.0, glass);
+            painter.rect_filled(r, 0.0, glass_of(f.sash.glass));
             painter.rect_stroke(r, 0.0, line, egui::StrokeKind::Inside);
         }
         // how it opens, dashed (George: as on paper)
@@ -725,6 +807,10 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
             .weak(),
         );
     }
+    if s.door {
+        ui.add_space(8.0);
+        door_layout_ui(ui, ed, s);
+    }
     ui.add_space(8.0);
     let sel = ed.sel.clone();
     let picked = sel
@@ -737,6 +823,7 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
                 mut op,
                 mut panel,
                 mut glazing,
+                mut glass,
             } = f.sash;
             let mut changed = false;
             egui::ComboBox::from_id_salt("joinery.op")
@@ -755,14 +842,48 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
             // glass set into a door leaf or a panel: none, whole, or a
             // pane given from each edge (George 2026-11-22)
             if op.is_door() || panel {
-                changed |= glazing_ui(ui, &mut glazing);
+                changed |= glazing_ui(ui, &mut glazing, f.x1 - f.x0, f.y1 - f.y0);
             } else {
                 glazing = None;
             }
-            if changed {
-                if let Some(n) = ed.node.at_mut(&path) {
-                    *n = FrameNode::Leaf(Sash { op, panel, glazing });
+            // the glass of what the field holds (George 2026-12-16)
+            let holds_glass = Sash {
+                op,
+                panel,
+                glazing,
+                glass,
+            }
+            .has_glass();
+            let mut same_for_all = false;
+            if holds_glass {
+                let mut g = glass.unwrap_or_else(|| default_glass(s, ed.outside));
+                if glass_ui(ui, &mut g, s, ed.outside, "joinery.field.glass") {
+                    glass = Some(g);
+                    changed = true;
                 }
+                same_for_all = ui
+                    .button(t("The same glass in every field"))
+                    .on_hover_text(t("Give every glazed field of it this glass."))
+                    .clicked();
+                if same_for_all {
+                    glass = Some(g);
+                }
+            } else {
+                glass = None;
+            }
+            if changed || same_for_all {
+                if let Some(n) = ed.node.at_mut(&path) {
+                    *n = FrameNode::Leaf(Sash {
+                        op,
+                        panel,
+                        glazing,
+                        glass,
+                    });
+                }
+            }
+            if same_for_all {
+                set_glass_everywhere(&mut ed.node, glass);
+                ed.layout.glass = glass.unwrap_or_default();
             }
             ui.label(format!(
                 "{} {} × {} mm",
@@ -871,49 +992,405 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
     );
 }
 
-/// The glazing of a door leaf or a panel: a choice of none, glazed
-/// whole, or a pane set in from each edge by the mm typed.
-fn glazing_ui(ui: &mut egui::Ui, g: &mut Option<creabim_core::joinery::Glazing>) -> bool {
+/// Every glazed field of `node` given `glass`.
+fn set_glass_everywhere(node: &mut FrameNode, glass: Option<Glass>) {
+    match node {
+        FrameNode::Leaf(s) => {
+            if s.has_glass() {
+                s.glass = glass;
+            }
+        }
+        FrameNode::Split { parts, .. } => {
+            for p in parts {
+                set_glass_everywhere(p, glass);
+            }
+        }
+    }
+}
+
+/// The glass a field starts with: a fire door's fire-resistant glass,
+/// an entrance door's insulating triple glazing, else clear single glass.
+fn default_glass(s: &Subject, outside: bool) -> Glass {
+    Glass {
+        kind: if s.fire {
+            GlassKind::FireResistant
+        } else {
+            GlassKind::Clear
+        },
+        build: if s.door && outside && !s.fire {
+            GlassBuild::Triple
+        } else if s.door {
+            GlassBuild::Single
+        } else {
+            GlassBuild::Triple
+        },
+        ..Glass::default()
+    }
+}
+
+/// The glass of a field or of a door's layout: its look, its panes (an
+/// inner door's is always single glass), safety glass and an outer
+/// door's or window's Ug as its maker gives it.
+fn glass_ui(ui: &mut egui::Ui, g: &mut Glass, s: &Subject, outside: bool, salt: &str) -> bool {
+    let t = crate::i18n::tr;
+    let mut changed = false;
+    // an inner door: single glass only (George 2026-12-16)
+    let single_only = s.door && !outside;
+    if single_only && (g.build != GlassBuild::Single || g.ug_centi.is_some()) {
+        *g = g.single();
+        changed = true;
+    }
+    egui::Grid::new(salt).num_columns(2).show(ui, |ui| {
+        ui.label(t("Glass"));
+        egui::ComboBox::from_id_salt((salt, "kind"))
+            .selected_text(t(g.kind.label()))
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for k in GlassKind::ALL {
+                    changed |= ui.selectable_value(&mut g.kind, k, t(k.label())).changed();
+                }
+            });
+        ui.end_row();
+        ui.label(t("Glazing unit"));
+        ui.add_enabled_ui(!single_only, |ui| {
+            egui::ComboBox::from_id_salt((salt, "build"))
+                .selected_text(t(g.build.label()))
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for b in GlassBuild::ALL {
+                        changed |= ui.selectable_value(&mut g.build, b, t(b.label())).changed();
+                    }
+                })
+                .response
+                .on_disabled_hover_text(t("An inner door has single glass."));
+        });
+        ui.end_row();
+        ui.label(t("Safety glass"));
+        egui::ComboBox::from_id_salt((salt, "safety"))
+            .selected_text(t(g.safety.label()))
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for x in GlassSafety::ALL {
+                    changed |= ui
+                        .selectable_value(&mut g.safety, x, t(x.label()))
+                        .changed();
+                }
+            });
+        ui.end_row();
+        if g.build.insulating() {
+            ui.label("Ug");
+            ui.horizontal(|ui| {
+                let mut typed = g.ug_centi.is_some();
+                if ui
+                    .checkbox(&mut typed, "")
+                    .on_hover_text(t("Ug of the glazing as its maker's data sheet gives it."))
+                    .changed()
+                {
+                    g.set_ug(typed.then_some(0.5));
+                    changed = true;
+                }
+                if let Some(mut u) = g.ug() {
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut u)
+                                .range(0.1..=6.0)
+                                .speed(0.01)
+                                .max_decimals(2)
+                                .update_while_editing(false)
+                                .suffix(" W/(m²K)"),
+                        )
+                        .changed()
+                    {
+                        g.set_ug(Some(u));
+                        changed = true;
+                    }
+                } else {
+                    ui.label(egui::RichText::new(t("not given")).weak());
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if s.fire && g.kind != GlassKind::FireResistant {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            t("A fire door's glazing must be fire-resistant glass of the door's class."),
+        );
+    }
+    changed
+}
+
+/// The door put together: a ready variant, its leaves, side and top
+/// lights, how its leaves are glazed and its glass (George 2026-12-16).
+/// A change builds the division and the opening anew.
+fn door_layout_ui(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
+    let t = crate::i18n::tr;
+    let mut l = ed.layout.clone();
+    let mut changed = false;
+    egui::CollapsingHeader::new(egui::RichText::new(t("Door layout")).strong())
+        .id_salt("joinery.door.layout")
+        .default_open(true)
+        .show(ui, |ui| {
+            // ready variants, by group
+            egui::ComboBox::from_id_salt("joinery.door.preset")
+                .selected_text(t("Ready variants…"))
+                .width(230.0)
+                .show_ui(ui, |ui| {
+                    let mut group = "";
+                    for p in creabim_core::joinery::door_presets() {
+                        if p.group != group {
+                            group = p.group;
+                            ui.label(egui::RichText::new(t(group)).strong());
+                        }
+                        if ui.selectable_label(false, t(p.name)).clicked() {
+                            let keep = l.leaves.clone();
+                            let mut nl = p.layout.clone();
+                            // a single leaf keeps the width it has
+                            if nl.leaves.len() == 1 && keep.len() == 1 {
+                                nl.leaves = keep;
+                            }
+                            nl.hinge_left = l.hinge_left;
+                            if !ed.outside && p.fire.is_none() {
+                                nl.glass = nl.glass.single();
+                            }
+                            l = nl;
+                            let mut d = DoorSpec::fitting(p.frame, s.w, s.h);
+                            d.leaf = p.leaf;
+                            d.fire = p.fire.map(|r| creabim_core::joinery::FireDoor {
+                                rating: r.to_string(),
+                                self_closing: true,
+                                smoke_tight: false,
+                            });
+                            ed.spec = Some(d);
+                            changed = true;
+                        }
+                    }
+                });
+            if let Some(d) = &ed.spec {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}, {}{}",
+                        t(d.leaf.label()),
+                        t(d.frame.label()).to_lowercase(),
+                        d.fire
+                            .as_ref()
+                            .map(|f| format!(", {}", f.label()))
+                            .unwrap_or_default()
+                    ))
+                    .weak(),
+                );
+            }
+            let mm_drag = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64| -> bool {
+                let mut x = (*v * 1000.0).round();
+                let r = ui
+                    .add(
+                        egui::DragValue::new(&mut x)
+                            .range(lo..=hi)
+                            .speed(10.0)
+                            .max_decimals(0)
+                            .update_while_editing(false)
+                            .suffix(" mm"),
+                    )
+                    .changed();
+                if r {
+                    *v = x / 1000.0;
+                }
+                r
+            };
+            egui::Grid::new("joinery.door.layout.grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(t("Leaves"));
+                    ui.horizontal(|ui| {
+                        let mut two = l.leaves.len() > 1;
+                        changed |= ui.selectable_value(&mut two, false, t("one")).changed();
+                        changed |= ui.selectable_value(&mut two, true, t("two")).changed();
+                        if two && l.leaves.len() < 2 {
+                            l.leaves = creabim_core::joinery::DOUBLE_LEAVES[0].to_vec();
+                        } else if !two && l.leaves.len() > 1 {
+                            l.leaves.truncate(1);
+                        }
+                    });
+                    ui.end_row();
+                    for i in 0..l.leaves.len() {
+                        ui.label(if l.leaves.len() > 1 {
+                            format!("{} {}", t("Leaf width"), i + 1)
+                        } else {
+                            t("Leaf width")
+                        });
+                        ui.horizontal(|ui| {
+                            changed |= mm_drag(ui, &mut l.leaves[i], 200.0, 3000.0);
+                            egui::ComboBox::from_id_salt(("joinery.leaf.w", i))
+                                .selected_text("")
+                                .width(18.0)
+                                .show_ui(ui, |ui| {
+                                    for w in creabim_core::joinery::NOMINAL_WIDTHS {
+                                        if ui
+                                            .selectable_label(
+                                                (l.leaves[i] - w).abs() < 1e-6,
+                                                format!("{:.0}", w * 1000.0),
+                                            )
+                                            .clicked()
+                                        {
+                                            l.leaves[i] = w;
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
+                        ui.end_row();
+                    }
+                    ui.label(t("Leaf height"));
+                    ui.horizontal(|ui| {
+                        changed |= mm_drag(ui, &mut l.leaf_height, 1000.0, 4000.0);
+                        egui::ComboBox::from_id_salt("joinery.leaf.h")
+                            .selected_text("")
+                            .width(18.0)
+                            .show_ui(ui, |ui| {
+                                for h in creabim_core::joinery::NOMINAL_HEIGHTS {
+                                    if ui
+                                        .selectable_label(
+                                            (l.leaf_height - h).abs() < 1e-6,
+                                            format!("{:.0}", h * 1000.0),
+                                        )
+                                        .clicked()
+                                    {
+                                        l.leaf_height = h;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    ui.end_row();
+                    if l.leaves.len() == 1 {
+                        ui.label(t("Hinges"));
+                        ui.horizontal(|ui| {
+                            changed |= ui
+                                .selectable_value(&mut l.hinge_left, true, t("left"))
+                                .changed();
+                            changed |= ui
+                                .selectable_value(&mut l.hinge_left, false, t("right"))
+                                .changed();
+                        });
+                        ui.end_row();
+                    }
+                    ui.label(t("Side lights"));
+                    egui::ComboBox::from_id_salt("joinery.door.side")
+                        .selected_text(t(l.side.label()))
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for x in SideLights::ALL {
+                                changed |= ui.selectable_value(&mut l.side, x, t(x.label())).changed();
+                            }
+                        });
+                    ui.end_row();
+                    if l.side != SideLights::None {
+                        ui.label(t("Side light width"));
+                        changed |= mm_drag(ui, &mut l.side_width, 100.0, 3000.0);
+                        ui.end_row();
+                    }
+                    ui.label(t("Top light"));
+                    changed |= ui.checkbox(&mut l.top, "").changed();
+                    ui.end_row();
+                    if l.top {
+                        ui.label(t("Top light height"));
+                        changed |= mm_drag(ui, &mut l.top_height, 100.0, 3000.0);
+                        ui.end_row();
+                    }
+                    ui.label(t("Leaf glazing"));
+                    let label = |g: Option<GlazingLayout>| match g {
+                        None => t("No glazing"),
+                        Some(x) => t(x.label()),
+                    };
+                    egui::ComboBox::from_id_salt("joinery.door.glazing")
+                        .selected_text(label(l.glazing))
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            let mut pick = l.glazing;
+                            ui.selectable_value(&mut pick, None, label(None));
+                            for g in GlazingLayout::ALL {
+                                ui.selectable_value(&mut pick, Some(g), label(Some(g)));
+                            }
+                            if pick != l.glazing {
+                                l.glazing = pick;
+                                changed = true;
+                            }
+                        });
+                    ui.end_row();
+                    if matches!(
+                        l.glazing,
+                        Some(GlazingLayout::Pane | GlazingLayout::Stacked)
+                    ) {
+                        ui.label(t("Glazed share of the leaf"));
+                        ui.horizontal(|ui| {
+                            for (n, d) in [(1, 3), (2, 3), (3, 4)] {
+                                changed |= ui
+                                    .selectable_value(&mut l.share, (n, d), format!("{n}/{d}"))
+                                    .changed();
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+            let glazed = l.glazing.is_some() || l.side != SideLights::None || l.top;
+            if glazed {
+                changed |= glass_ui(ui, &mut l.glass, s, ed.outside, "joinery.door.glass");
+            }
+            ui.label(
+                egui::RichText::new(t(
+                    "Each change lays the door out anew; the panes' sizes are then set field by field.",
+                ))
+                .weak()
+                .small(),
+            );
+        });
+    if changed {
+        let allow = s.allow.unwrap_or((0.0, 0.0));
+        let (node, w, h) = l.build(s.build_fw, allow);
+        ed.node = node;
+        ed.w = w.clamp(0.3, 12.0);
+        ed.h = h.clamp(0.3, 6.0);
+        ed.sel = None;
+        ed.layout = l;
+    }
+}
+
+/// The glazing of a door leaf or a panel `w` × `h` (m): none, or one of
+/// the layouts after the makers' ranges, each sized by the mm typed:
+/// the panes' edges from the leaf's, how many panes and the rails or
+/// stiles between them.
+fn glazing_ui(
+    ui: &mut egui::Ui,
+    g: &mut Option<creabim_core::joinery::Glazing>,
+    w: f64,
+    h: f64,
+) -> bool {
     use creabim_core::joinery::Glazing;
     let t = crate::i18n::tr;
-    #[derive(PartialEq, Clone, Copy)]
-    enum Kind {
-        None,
-        Full,
-        Inset,
-    }
-    let kind = match g {
-        None => Kind::None,
-        Some(x) if x.is_full() => Kind::Full,
-        Some(_) => Kind::Inset,
+    let now = g.map(|x| x.layout());
+    let label = |k: Option<GlazingLayout>| match k {
+        None => t("No glazing"),
+        Some(x) => t(x.label()),
     };
-    let label = |k: Kind| match k {
-        Kind::None => t("No glazing"),
-        Kind::Full => t("Glazed whole"),
-        Kind::Inset => t("A pane set in from the edges"),
-    };
-    let mut pick = kind;
+    let mut pick = now;
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(t("Glazing"));
         egui::ComboBox::from_id_salt("joinery.glazing")
-            .selected_text(label(kind))
-            .width(200.0)
+            .selected_text(label(now))
+            .width(190.0)
             .show_ui(ui, |ui| {
-                for k in [Kind::None, Kind::Full, Kind::Inset] {
-                    ui.selectable_value(&mut pick, k, label(k));
+                ui.selectable_value(&mut pick, None, label(None));
+                for k in GlazingLayout::ALL {
+                    ui.selectable_value(&mut pick, Some(k), label(Some(k)));
                 }
             });
     });
-    if pick != kind {
-        *g = match pick {
-            Kind::None => None,
-            Kind::Full => Some(Glazing::FULL),
-            Kind::Inset => Some(Glazing::INSET),
-        };
+    if pick != now {
+        *g = pick.map(|k| Glazing::starting(k, w, h));
         changed = true;
     }
-    if let Some(x) = g.as_mut().filter(|x| !x.is_full() || pick == Kind::Inset) {
+    if let Some(x) = g.as_mut().filter(|x| !x.is_full()) {
         egui::Grid::new("joinery.glazing.insets")
             .num_columns(4)
             .show(ui, |ui| {
@@ -939,7 +1416,38 @@ fn glazing_ui(ui: &mut egui::Ui, g: &mut Option<creabim_core::joinery::Glazing>)
                         ui.end_row();
                     }
                 }
+                match x.layout() {
+                    GlazingLayout::Stacked => {
+                        ui.label(t("Panes"));
+                        changed |= ui
+                            .add(egui::DragValue::new(&mut x.rows).range(2..=8))
+                            .changed();
+                    }
+                    GlazingLayout::Strips => {
+                        ui.label(t("Strips"));
+                        changed |= ui
+                            .add(egui::DragValue::new(&mut x.cols).range(1..=6))
+                            .changed();
+                    }
+                    _ => {}
+                }
+                if x.rows > 1 || x.cols > 1 {
+                    ui.label(t("Between panes"));
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut x.gap)
+                                .range(10..=1000)
+                                .suffix(" mm")
+                                .update_while_editing(false),
+                        )
+                        .changed();
+                }
+                ui.end_row();
             });
+        // a strip that grew to several keeps its stiles between them
+        if x.strips && x.cols > 1 && x.gap == 0 {
+            x.gap = 100;
+        }
     }
     changed
 }

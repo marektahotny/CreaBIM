@@ -121,32 +121,217 @@ pub fn leads_outside(model: &Model, id: ElementId) -> Option<bool> {
     }
 }
 
-/// What the list says of `o` where its own texts say nothing, worded
-/// as PilonDesigner's list and the lists of Slovak practice: how it is
-/// made and opens, its finish (its material), and a note (a window's
-/// glazing and outer sill, a door's frame).
-fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
-    let own = o.texts.clone().unwrap_or_default();
-    let leaves = division_of(o).leaves();
-    let mut words: Vec<&str> = vec![];
-    for l in &leaves {
-        let w = op_word(l.op);
-        if !words.contains(&w) {
-            words.push(w);
+/// A length in mm as the lists write it: `1 100`.
+fn mm_text(m: f64) -> String {
+    crate::annotate::spaced(&format!("{:.0}", m * 1000.0))
+}
+
+/// How many fields, in a word: "two-part" (dvojdielne).
+fn fields_word(n: usize) -> String {
+    match n {
+        0 | 1 => tr("one-part"),
+        2 => tr("two-part"),
+        3 => tr("three-part"),
+        n => tr("{}-part").replace("{}", &n.to_string()),
+    }
+}
+
+/// A field's way of opening with its code, as the editor sets it:
+/// "tilt and turn (OS-L)".
+fn op_phrase(op: LeafOp) -> String {
+    format!("{} ({})", tr(op_word(op)).to_lowercase(), op.code())
+}
+
+/// A window's division in words, field by field as the editor has it:
+/// side by side joined by "+", bands one above the other top to bottom.
+fn division_words(n: &creabim_core::joinery::FrameNode) -> String {
+    use creabim_core::joinery::FrameNode;
+    match n {
+        FrameNode::Leaf(s) => {
+            let mut w = op_phrase(s.op);
+            if s.panel {
+                w.push_str(&format!(" {}", tr("with a solid panel")));
+            }
+            w
+        }
+        FrameNode::Split {
+            across: true,
+            parts,
+            ..
+        } => parts
+            .iter()
+            .map(|p| match p {
+                FrameNode::Split { .. } => format!("[{}]", division_words(p)),
+                _ => division_words(p),
+            })
+            .collect::<Vec<_>>()
+            .join(" + "),
+        FrameNode::Split { parts, .. } => {
+            let at: Vec<&str> = match parts.len() {
+                2 => vec!["top band", "bottom band"],
+                3 => vec!["top band", "middle band", "bottom band"],
+                _ => vec![],
+            };
+            parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| match at.get(i) {
+                    Some(a) => format!("{}: {}", tr(a), division_words(p)),
+                    None => division_words(p),
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
         }
     }
-    let ops = words
+}
+
+/// A door leaf's glazing in words with its pane sizes, mm: "glazed with
+/// one pane 500 × 1 100 mm", "without glazing".
+fn leaf_glazing_words(f: &creabim_core::joinery::Field) -> String {
+    use creabim_core::joinery::GlazingLayout as G;
+    let Some(g) = f.sash.glazing else {
+        return tr("without glazing");
+    };
+    let panes = g.panes(f.x0, f.x1, f.y0, f.y1);
+    let size = panes
+        .first()
+        .map(|p| format!("{} × {} mm", mm_text(p[1] - p[0]), mm_text(p[3] - p[2])))
+        .unwrap_or_default();
+    let n = panes.len();
+    match g.layout() {
+        G::Full => tr("glazed whole"),
+        G::Pane => format!("{} {size}", tr("glazed with one pane")),
+        G::Stacked => format!(
+            "{} {size}",
+            tr("glazed with {} panes one above the other").replace("{}", &n.to_string())
+        ),
+        G::Strips if n <= 1 => format!("{} {size}", tr("glazed with a vertical strip")),
+        G::Strips => format!(
+            "{} {size}",
+            tr("glazed with {} vertical strips").replace("{}", &n.to_string())
+        ),
+    }
+}
+
+/// A glass in words for the lists.
+fn glass_words(g: Option<creabim_core::joinery::Glass>) -> String {
+    g.unwrap_or_default().words(&|w| tr(w))
+}
+
+/// A door's make-up in words, exactly as the door editor has it: its
+/// leaves (with their widths when two), their glazing and glass, side
+/// lights and a top light with their glass (George 2026-12-16).
+fn door_words(o: &Opening) -> String {
+    let node = division_of(o);
+    let fw = creabim_core::joinery::frame_width(o);
+    let (fields, _) = node.layout_of(true, o.width, o.height, fw);
+    let doors: Vec<&creabim_core::joinery::Field> =
+        fields.iter().filter(|f| f.sash.op.is_door()).collect();
+    let mut out: Vec<String> = vec![];
+    let n = doors.len().max(1);
+    let mut leaves = leaves_word(n);
+    if doors.len() > 1 {
+        leaves.push_str(&format!(
+            " ({} {} mm)",
+            tr("leaves"),
+            doors
+                .iter()
+                .map(|f| mm_text(f.x1 - f.x0))
+                .collect::<Vec<_>>()
+                .join(" + ")
+        ));
+    }
+    out.push(leaves);
+    // the leaves' glazing: once when alike
+    let mut glaze: Vec<String> = vec![];
+    for f in &doors {
+        let mut w = leaf_glazing_words(f);
+        if f.sash.glazing.is_some() {
+            w.push_str(&format!(" ({})", glass_words(f.sash.glass)));
+        }
+        if !glaze.contains(&w) {
+            glaze.push(w);
+        }
+    }
+    out.extend(glaze);
+    if doors.is_empty() {
+        return out.join(", ");
+    }
+    let x0 = doors.iter().map(|f| f.x0).fold(f64::MAX, f64::min);
+    let x1 = doors.iter().map(|f| f.x1).fold(f64::MIN, f64::max);
+    let y1 = doors.iter().map(|f| f.y1).fold(f64::MIN, f64::max);
+    // a light's glass, unless the leaves' glass is the same
+    let leaf_glass: Vec<_> = doors
         .iter()
-        .map(|w| tr(w).to_lowercase())
-        .collect::<Vec<_>>()
-        .join(", ");
+        .filter(|f| f.sash.glazing.is_some())
+        .map(|f| f.sash.glass.unwrap_or_default())
+        .collect();
+    let light = |f: &creabim_core::joinery::Field| {
+        if f.sash.panel && f.sash.glazing.is_none() {
+            format!(" ({})", tr("solid panel"))
+        } else if leaf_glass.contains(&f.sash.glass.unwrap_or_default()) {
+            String::new()
+        } else {
+            format!(" ({})", glass_words(f.sash.glass))
+        }
+    };
+    let lights: Vec<&creabim_core::joinery::Field> =
+        fields.iter().filter(|f| !f.sash.op.is_door()).collect();
+    let left: Vec<_> = lights
+        .iter()
+        .filter(|f| f.x1 <= x0 + 1e-6 && f.y0 < y1 - 1e-6)
+        .collect();
+    let right: Vec<_> = lights
+        .iter()
+        .filter(|f| f.x0 >= x1 - 1e-6 && f.y0 < y1 - 1e-6)
+        .collect();
+    let top: Vec<_> = lights.iter().filter(|f| f.y0 >= y1 - 1e-6).collect();
+    let width = |f: &creabim_core::joinery::Field| mm_text(f.x1 - f.x0);
+    match (left.first(), right.first()) {
+        (Some(l), Some(r)) => out.push(format!(
+            "{} {} + {} mm{}",
+            tr("with side lights on both sides"),
+            width(l),
+            width(r),
+            light(l)
+        )),
+        (Some(l), None) => out.push(format!(
+            "{} {} mm{}",
+            tr("with a side light on the left"),
+            width(l),
+            light(l)
+        )),
+        (None, Some(r)) => out.push(format!(
+            "{} {} mm{}",
+            tr("with a side light on the right"),
+            width(r),
+            light(r)
+        )),
+        _ => {}
+    }
+    if let Some(t) = top.first() {
+        out.push(format!(
+            "{} {} mm{}",
+            tr("with a top light"),
+            mm_text(t.y1 - t.y0),
+            light(t)
+        ));
+    }
+    out.join(", ")
+}
+
+/// What the list says of `o` where its own texts say nothing, worded
+/// as PilonDesigner's list and the lists of Slovak practice: how it is
+/// made and opens, exactly as its editor divides it (George 2026-12-16),
+/// its finish (its material), and a note (a window's glazing and outer
+/// sill, a door's frame).
+fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
+    let own = o.texts.clone().unwrap_or_default();
+    let node = division_of(o);
+    let leaves = node.leaves();
     let execution = if !own.execution.is_empty() {
         own.execution
     } else if o.kind == OpeningKind::Door {
-        // glass in a leaf or a panel, or a field of glass beside them
-        let glazed = leaves
-            .iter()
-            .any(|l| l.glazing.is_some() || (o.division.is_some() && !l.op.is_door() && !l.panel));
         let plastic = model
             .get(id)
             .and_then(|e| creabim_core::material_of(model, e))
@@ -161,36 +346,41 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
             }),
             None => tr("Door"),
         };
-        s.push(' ');
-        s.push_str(&tr(if glazed { "glazed" } else { "without glazing" }));
         if let Some(out) = leads_outside(model, id) {
             s.push_str(&format!(
                 ", {}",
                 tr(if out { "external" } else { "internal" })
             ));
         }
-        let doors = leaves.iter().filter(|l| l.op.is_door()).count().max(1);
-        s.push_str(&format!(", {}", leaves_word(doors)));
-        if leaves.len() > doors {
-            s.push_str(&format!(" {}", tr("with a side light")));
-        }
-        s.push(' ');
-        s.push_str(&tr(if o.threshold {
-            "with a threshold"
-        } else {
-            "without a threshold"
-        }));
+        s.push_str(&format!(", {}", door_words(o)));
+        s.push_str(&format!(
+            ", {}",
+            tr(if o.threshold {
+                "with a threshold"
+            } else {
+                "without a threshold"
+            })
+        ));
         if let Some(f) = o.door.as_ref().and_then(|d| d.fire.as_ref()) {
             s.push_str(&format!(", {} {}", tr("fire door"), f.label()));
         }
         s
     } else {
+        let fields = leaves.len();
         let moving = leaves.iter().filter(|l| l.op != LeafOp::Fixed).count();
-        let mut s = format!("{}, {}", tr(profiles(model, id)), leaves_word(moving));
-        if !ops.is_empty() {
-            s.push_str(&format!(", {ops}"));
-        }
-        s
+        let head = if moving == 0 {
+            fields_word(fields)
+        } else if moving == fields {
+            leaves_word(moving)
+        } else {
+            format!("{}, {}", fields_word(fields), leaves_word(moving))
+        };
+        format!(
+            "{}, {}: {}",
+            tr(profiles(model, id)),
+            head,
+            division_words(&node)
+        )
     };
     let finish = if !own.finish.is_empty() {
         own.finish
@@ -209,9 +399,29 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
             .map(|d| tr(d.frame.label()))
             .unwrap_or_default()
     } else {
-        // the glazing PilonDesigner's list writes, and the outer sill
-        // by its mark in the list of sheet-metal work
-        let mut s = tr("Insulating triple glazing");
+        // the glazing as the editor sets it (PilonDesigner's list writes
+        // triple glazing where none is set), and the outer sill by its
+        // mark in the list of sheet-metal work
+        let mut glasses: Vec<String> = vec![];
+        for l in leaves.iter().filter(|l| l.has_glass()) {
+            let w = match l.glass {
+                Some(g) => {
+                    let w = g.words(&|w| tr(w));
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                        .unwrap_or_default()
+                }
+                None => tr("Insulating triple glazing"),
+            };
+            if !glasses.contains(&w) {
+                glasses.push(w);
+            }
+        }
+        if glasses.is_empty() {
+            glasses.push(tr("Insulating triple glazing"));
+        }
+        let mut s = glasses.join("; ");
         if let Some(k) = creabim_core::joinery::outer_sill_of(model, id) {
             s.push_str(&format!(
                 ", {} {}/{}",
@@ -714,6 +924,7 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
         _ => o.frame.fitted(w, h, 1.0).width,
     };
     let mut xs = vec![0.0, w];
+    let mut ys: Vec<f64> = vec![];
     if let Some(d) = spec {
         // the opening lightly, the leaf in it with its handle
         p.rect(pt(0.0, 0.0), pt(w, h), Pen::Fine);
@@ -749,14 +960,16 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
                 );
             }
             // the pane set into a leaf or a panel
-            let pane = f
+            let panes = f
                 .sash
                 .glazing
                 .filter(|_| op.is_door() || f.sash.panel)
-                .and_then(|g| g.pane(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw));
-            if let Some(q) = pane {
+                .map(|g| g.panes(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw))
+                .unwrap_or_default();
+            for q in &panes {
                 p.rect(pt(q[0], q[2]), pt(q[1], q[3]), Pen::Symbol);
-            } else if f.sash.panel {
+            }
+            if panes.is_empty() && f.sash.panel {
                 p.line(
                     pt(f.x0 + sw, f.y0 + sw),
                     pt(f.x1 - sw, f.y1 - sw),
@@ -778,12 +991,27 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
                 p.line(pt(x, y - 0.06), pt(x, y + 0.06), Pen::Cut);
             }
             // the fields along the bottom are measured, to the middle
-            // of the bars between them
+            // of the bars between them (a door's fields meet with none)
             if (f.y0 - bottom).abs() < 1e-6 && f.x1 < w - fw - 1e-6 {
-                xs.push(f.x1 + fw / 2.0);
+                xs.push(f.x1 + if door { 0.0 } else { fw / 2.0 });
             }
         }
         xs.sort_by(|a, b| a.total_cmp(b));
+        // the bands one above the other measured on the right, to the
+        // middle of the transoms between them (a top light over a door)
+        let right = fields.iter().map(|f| f.x1).fold(f64::MIN, f64::max);
+        let mut col: Vec<&creabim_core::joinery::Field> = fields
+            .iter()
+            .filter(|f| (f.x1 - right).abs() < 1e-6)
+            .collect();
+        col.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        if col.len() > 1 {
+            ys = vec![0.0, h];
+            for f in &col[..col.len() - 1] {
+                ys.push(f.y1 + fw / 2.0);
+            }
+            ys.sort_by(|a, b| a.total_cmp(b));
+        }
     }
     // sizes: the parts under it, the whole under those; heights on its
     // right
@@ -808,6 +1036,11 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
     if spec.is_some() && head > 1e-6 {
         p.dim(pt(w, 0.0), pt(w, h - head), -4.0, n(h - head));
         p.dim(pt(w, h - head), pt(w, h), -4.0, n(head));
+        p.dim(pt(w, 0.0), pt(w, h), -9.0, n(h));
+    } else if ys.len() > 2 {
+        for pair in ys.windows(2) {
+            p.dim(pt(w, pair[0]), pt(w, pair[1]), -4.0, n(pair[1] - pair[0]));
+        }
         p.dim(pt(w, 0.0), pt(w, h), -9.0, n(h));
     } else {
         p.dim(pt(w, 0.0), pt(w, h), -4.5, n(h));
@@ -1059,7 +1292,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
             Some(d) if door => {
                 p.text(
                     DVec2::new(mid_of(1), mid + LINE),
-                    &size(d.nom_width, d.nom_height),
+                    &creabim_core::joinery::leaf_size_text(o, d, &|v| num(model, v)),
                     TEXT,
                     Anchor::Middle,
                     false,
