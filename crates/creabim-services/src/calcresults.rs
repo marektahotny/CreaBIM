@@ -228,8 +228,13 @@ pub fn ducts(set: &mut ResultSet, code: &str, rows: &[ductsizing::Row]) {
             V::num(key::VELOCITY, "Rýchlosť", r.v_drawn, Unit::Ms),
             V::num("v_limit", "Najvyššia rýchlosť", r.limit, Unit::Ms),
         ];
-        if let Some(mm) = r.proposed_mm {
-            v.push(proposed(mm, ""));
+        let size = match (r.proposed_rect, r.proposed_mm) {
+            (Some((w, h)), _) => Some(proposed(w, &format!("{w:.0}×{h:.0}"))),
+            (None, Some(mm)) => Some(proposed(mm, "")),
+            (None, None) => None,
+        };
+        if let Some(size) = size {
+            v.push(size);
             v.push(V::num(
                 "velocity_proposed",
                 "Rýchlosť pri návrhu",

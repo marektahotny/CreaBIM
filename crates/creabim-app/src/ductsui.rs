@@ -145,7 +145,7 @@ impl CreaBimApp {
             "STN EN 1505",
         );
         let mut open = true;
-        let mut apply: Option<Vec<(ElementId, f64)>> = None;
+        let mut apply: Option<Vec<(ElementId, f64, Option<f64>)>> = None;
         let mut select = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         super::shell::window(t("Duct sizing"))
@@ -254,12 +254,17 @@ impl CreaBimApp {
                                 return;
                             };
                             creabim_services::calcresults::ducts(&mut found, code, rows);
-                            let change: Vec<(ElementId, f64)> = rows
+                            // (duct, width or Ø, a rectangular one's height)
+                            let change: Vec<(ElementId, f64, Option<f64>)> = rows
                                 .iter()
                                 .filter_map(|r| {
+                                    if let (Some((w, h)), Some((dw, dh))) = (r.proposed_rect, r.rect) {
+                                        let other = (w - dw).abs() > 0.5 || (h - dh).abs() > 0.5;
+                                        return other.then_some((r.id, w, Some(h)));
+                                    }
                                     let d = r.proposed_mm?;
                                     ((d - r.drawn_mm).abs() > 0.5 && r.flow_m3h > 0.0)
-                                        .then_some((r.id, d))
+                                        .then_some((r.id, d, None))
                                 })
                                 .collect();
                             let cols = [
@@ -320,10 +325,11 @@ impl CreaBimApp {
                                         ui.colored_label(color, v).on_hover_text(tip);
                                     });
                                 }
-                                row.text(match r.proposed_mm {
-                                    Some(d) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
-                                    None if r.gp => t("radial hose system, as drawn"),
-                                    None => "—".to_string(),
+                                row.text(match (r.proposed_mm, r.proposed_rect) {
+                                    (_, Some((w, h))) => format!("{w:.0}×{h:.0} · {} m/s", num(r.v, 1)),
+                                    (Some(d), _) => format!("Ø{d:.0} · {} m/s", num(r.v, 1)),
+                                    (None, None) if r.gp => t("radial hose system, as drawn"),
+                                    (None, None) => "—".to_string(),
                                 });
                                 row.text(num(r.r_pa_m, 2));
                             }, Some(&total));
@@ -406,11 +412,19 @@ impl CreaBimApp {
                             if rows.iter().all(|r| r.flow_m3h <= 0.0) {
                                 ui.weak(t("No air on these ducts yet: put diffusers or grilles on their ends and place rooms."));
                             } else if change.is_empty() {
-                                ui.weak(t("The round ducts already have the proposed diameters."));
+                                ui.weak(t(if rows.iter().any(|r| r.rect.is_some()) {
+                                    "The ducts already have the proposed sizes."
+                                } else {
+                                    "The round ducts already have the proposed diameters."
+                                }));
                             } else if ui
                                 .button(format!(
                                     "{} ({})",
-                                    t("Set the proposed diameters"),
+                                    t(if change.iter().any(|c| c.2.is_some()) {
+                                        "Set the proposed sizes"
+                                    } else {
+                                        "Set the proposed diameters"
+                                    }),
                                     change.len()
                                 ))
                                 .clicked()
@@ -420,7 +434,7 @@ impl CreaBimApp {
                         });
                         ui.add_space(8.0);
                     }
-                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts are checked as drawn. Friction for galvanised sheet (Colebrook, k = 0.15 mm). Bends, tees, changes of diameter and dampers with ζ from a duct maker's calculation aid: spiral-duct bends pressed with R ≈ 1·D up to Ø250, segment beyond; tees as symmetric with a sharp edge, their ζ to the velocity of the combined flow; a straight way within 20°. Terminals are not counted."));
+                    ui.weak(t("Round ducts take the smallest diameter of the series (STN EN 1506) that keeps the air under the velocity recommended (Chyský, Hemzal: main run as main risers, branches as floor branches, exhaust as exhaust air); rectangular ducts the smallest size the makers sell (duct connections of a maker's rectangular silencer series 300×150 to 1200×500, flat floor channels 160×40 and 200×50 for ducts drawn as flat) no higher than drawn, to keep to the space it was drawn in. Friction for galvanised sheet (Colebrook, k = 0.15 mm). Bends, tees, changes of diameter and dampers with ζ from a duct maker's calculation aid: spiral-duct bends pressed with R ≈ 1·D up to Ø250, segment beyond; tees as symmetric with a sharp edge, their ζ to the velocity of the combined flow; a straight way within 20°. Terminals are not counted."));
                     ui.add_space(8.0);
                     crate::sheet::section(ui, "ducts.insulation", t("Duct insulation and condensation"), |ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -659,7 +673,7 @@ impl CreaBimApp {
         }
         if let Some(change) = apply {
             let mut tx = Transaction::new("Size ducts");
-            for (id, d) in &change {
+            for (id, d, h) in &change {
                 if let Some(before) = self.doc.model().get(*id).cloned() {
                     let mut after = before.clone();
                     if let ElementKind::Pipe(p) = &mut after.kind {
@@ -667,6 +681,9 @@ impl CreaBimApp {
                         p.nominal_mm = *d;
                         p.outer_mm = *d + wall;
                         p.inner_mm = *d;
+                        if h.is_some() {
+                            p.height_mm = *h;
+                        }
                     }
                     tx = tx.replace(before, after);
                 }
