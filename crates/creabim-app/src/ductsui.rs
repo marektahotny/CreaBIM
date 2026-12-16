@@ -350,8 +350,10 @@ impl CreaBimApp {
                                     Col::text("Tees"),
                                     Col::text("Changes of diameter"),
                                     Col::num("Dampers", "Pa"),
+                                    Col::num("Terminal fully open", "Pa"),
                                     Col::num("Total", "Pa"),
                                     Col::num("To throttle", "Pa"),
+                                    Col::text("Valve setting"),
                                 ];
                                 let throttle = ductsizing::throttle(routes);
                                 sheet::show(ui, ("ducts.routes", code), &cols, routes.len(), |row, i| {
@@ -373,6 +375,13 @@ impl CreaBimApp {
                                     row.text(format!("{} · {} Pa", r.tees, num(r.tees_pa, 1)));
                                     row.text(format!("{} · {} Pa", r.reducers, num(r.reducers_pa, 1)));
                                     row.text(num(r.parts_pa, 1));
+                                    if r.valve.is_some() || r.box_pa > 0.0 {
+                                        row.text(num(r.valve_pa + r.box_pa, 1));
+                                    } else {
+                                        row.cell(|ui| {
+                                            ui.label("—").on_hover_text(t("No curve of this terminal: not counted"));
+                                        });
+                                    }
                                     if i == worst {
                                         row.cell(|ui| {
                                             ui.label(egui::RichText::new(num(r.total(), 1)).strong())
@@ -389,8 +398,53 @@ impl CreaBimApp {
                                     } else {
                                         row.text(num(throttle[i], 1));
                                     }
+                                    let mm = |s: f64, supply: bool| {
+                                        if supply || s.round() == 0.0 {
+                                            format!("{} mm", num(s, 0))
+                                        } else {
+                                            format!("{}{} mm", if s > 0.0 { "+" } else { "" }, num(s, 0))
+                                        }
+                                    };
+                                    match (r.valve, r.setting(throttle[i])) {
+                                        (Some(v), Some(Ok(s))) => {
+                                            row.cell(|ui| {
+                                                let label = ui.label(mm(s, v.supply));
+                                                if !v.in_range(r.flow) {
+                                                    label.on_hover_text(t("The flow is outside the maker's chart: read on the extended curve"));
+                                                }
+                                            });
+                                        }
+                                        (Some(v), Some(Err(short))) => {
+                                            row.cell(|ui| {
+                                                ui.colored_label(
+                                                    ui.visuals().warn_fg_color,
+                                                    format!("{} · {} {} Pa", mm(v.closed(), v.supply), t("short by"), num(short, 1)),
+                                                )
+                                                .on_hover_text(t("Even closed the most, the valve takes away less at this flow: throttle the rest in the duct before it (a regulating insert), then measure."));
+                                            });
+                                        }
+                                        _ => {
+                                            row.cell(|ui| {
+                                                ui.label("—").on_hover_text(t("No curve of this terminal: set it by its maker's chart"));
+                                            });
+                                        }
+                                    }
                                 }, None);
-                                ui.weak(t("To throttle: what the terminal has to take away by closing (its setting) so that each one gets its design flow, the difference of its way to the worst one. The terminal's own loss fully open is not counted: the maker gives no curve of it. Set the terminals by the maker's chart for this pressure and the flow, then measure."));
+                                ui.weak(t("Terminal fully open: the plate valve and its box at the design flow, by the makers' curves. To throttle: what the valve has to take away more by closing so that each terminal gets its design flow, the difference of its way to the worst one. Valve setting: the opening by the maker's calculator, supply valve the gap of its plate (5 to 20 mm, 20 fully open), extract valve the turn of its cone from the middle (−15 to +10 mm, +10 fully open). Then measure the flows."));
+                                let short = routes
+                                    .iter()
+                                    .zip(&throttle)
+                                    .filter(|(r, x)| matches!(r.setting(**x), Some(Err(_))))
+                                    .count();
+                                if short > 0 {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        format!(
+                                            "{}: {short}",
+                                            t("Terminals whose valve alone cannot throttle enough at their small flow (the rest in the duct before it by a regulating insert, then measure)")
+                                        ),
+                                    );
+                                }
                                 let w = &routes[worst];
                                 if w.tees_unknown > 0 {
                                     ui.colored_label(

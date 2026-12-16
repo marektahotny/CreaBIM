@@ -10737,7 +10737,7 @@
  "incl. VAT": "s DPH",
  "main": "hlavní",
  "Valve noise": "Hluk ventilu",
- "Valve noise: the sound power the extract valve radiates into the room at the flow it gets, fully open (+10 mm), from the maker's calculator (Systemair DESIGN); a valve throttled more is louder. – where the maker gives nothing for that flow.": "Hluk ventilu: akustický výkon, který odvodní ventil vyzařuje do místnosti při průtoku, který jím jde, zcela otevřený (+10 mm), z kalkulačky výrobce (Systemair DESIGN); více přiškrcený ventil je hlučnější. – kde výrobce pro daný průtok údaj nedává.",
+ "Valve noise: the sound power the extract valve radiates into the room at the flow it gets, fully open (+10 mm), from the maker's calculator; a valve throttled more is louder. – where the maker gives nothing for that flow.": "Hluk ventilu: akustický výkon, který odvodní ventil vyzařuje do místnosti při průtoku, který jím jde, zcela otevřený (+10 mm), z kalkulačky výrobce; více přiškrcený ventil je hlučnější. – kde výrobce pro daný průtok údaj nedává.",
  "Auto: no combustible outer layer": "Automaticky – bez hořlavé vrstvy",
  "Partly fire-open (set by hand)": "Částečně požárně otevřená (ručně)",
  "Not fire-open (set by hand)": "Není požárně otevřená (ručně)",
@@ -12389,5 +12389,13 @@
  "To throttle": "K vyregulování",
  "fully open": "zcela otevřená",
  "The index terminal: the worst way, nothing to throttle": "Rozhodující vyústka: nejnepříznivější trasa, nic se neškrtí",
- "To throttle: what the terminal has to take away by closing (its setting) so that each one gets its design flow, the difference of its way to the worst one. The terminal's own loss fully open is not counted: the maker gives no curve of it. Set the terminals by the maker's chart for this pressure and the flow, then measure.": "K vyregulování: tlak, který musí vyústka uškrtit přivřením (nastavením), aby každá dostala návrhový průtok; je to rozdíl její trasy oproti nejnepříznivější. Vlastní ztráta zcela otevřené vyústky není započtena, výrobce její křivku neuvádí. Vyústky nastavte podle diagramu výrobce pro tento tlak a průtok, potom přeměřte."
+ "To throttle: what the terminal has to take away by closing (its setting) so that each one gets its design flow, the difference of its way to the worst one. The terminal's own loss fully open is not counted: the maker gives no curve of it. Set the terminals by the maker's chart for this pressure and the flow, then measure.": "K vyregulování: tlak, který musí vyústka uškrtit přivřením (nastavením), aby každá dostala návrhový průtok; je to rozdíl její trasy oproti nejnepříznivější. Vlastní ztráta zcela otevřené vyústky není započtena, výrobce její křivku neuvádí. Vyústky nastavte podle diagramu výrobce pro tento tlak a průtok, potom přeměřte.",
+ "Terminal fully open": "Koncový prvek",
+ "Valve setting": "Nastavení ventilu",
+ "No curve of this terminal: not counted": "Křivka tohoto koncového prvku není k dispozici: nezapočteno",
+ "No curve of this terminal: set it by its maker's chart": "Křivka tohoto koncového prvku není k dispozici: nastavit podle diagramu jeho výrobce",
+ "The flow is outside the maker's chart: read on the extended curve": "Průtok je mimo diagram výrobce: odečteno na prodloužené křivce",
+ "Even closed the most, the valve takes away less at this flow: throttle the rest in the duct before it (a regulating insert), then measure.": "Ani nejvíce přivřený ventil při tomto průtoku neuškrtí víc: zbytek uškrtit v potrubí před ním (regulační vložkou), potom přeměřit.",
+ "Terminal fully open: the plate valve and its box at the design flow, by the makers' curves. To throttle: what the valve has to take away more by closing so that each terminal gets its design flow, the difference of its way to the worst one. Valve setting: the opening by the maker's calculator, supply valve the gap of its plate (5 to 20 mm, 20 fully open), extract valve the turn of its cone from the middle (−15 to +10 mm, +10 fully open). Then measure the flows.": "Koncový prvek: talířový ventil zcela otevřený a jeho box při návrhovém průtoku, podle křivek výrobců. K vyregulování: co musí ventil přivřením uškrtit navíc, aby každý koncový prvek dostal návrhový průtok; je to rozdíl jeho trasy oproti nejnepříznivější. Nastavení ventilu: otevření podle kalkulačky výrobce, přívodní ventil štěrbina talíře (5 až 20 mm, 20 zcela otevřený), odvodní ventil pootočení kužele od středu (−15 až +10 mm, +10 zcela otevřený). Potom průtoky přeměřit.",
+ "Terminals whose valve alone cannot throttle enough at their small flow (the rest in the duct before it by a regulating insert, then measure)": "Koncové prvky, jejichž ventil při jejich malém průtoku sám neuškrtí dost (zbytek v potrubí před ním regulační vložkou, potom přeměřit)"
 }
