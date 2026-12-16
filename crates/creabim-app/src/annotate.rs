@@ -915,10 +915,21 @@ pub fn click(
             } else {
                 hp
             };
-            // on an underfloor heating pipe: there, not where it snapped
+            // on an underfloor heating pipe: there, not where it snapped;
+            // only where the plan shows the heating, and never in place of
+            // another pipe clicked (a duct over the floor heating in a VZT
+            // plan, George 2026-12-16)
+            let on_pipe = hp
+                .host
+                .and_then(|h| model.get(h))
+                .is_some_and(|e| matches!(e.kind, ElementKind::Pipe(_)));
+            let heating = creabim_geom::annotate::label_trade(view)
+                .is_none_or(|t| t == creabim_core::viewmodes::Trade::Heating);
             let (hp, p) = match view.kind {
                 creabim_core::ViewKind::Plan { level, .. }
-                    if creabim_geom::heatplan::pipe_note(model, level, raw, tol).is_some() =>
+                    if heating
+                        && !on_pipe
+                        && creabim_geom::heatplan::pipe_note(model, level, raw, tol).is_some() =>
                 {
                     (attach(model, view, None, raw), raw)
                 }
@@ -1229,10 +1240,28 @@ fn place(
                 .and_then(|h| model.get(h))
                 .and_then(creabim_core::marks::manual)
                 .map(|m| m.to_string())
+                // on a duct its size and the air's velocity, read from it
+                // as it is now (George 2026-12-16)
+                .or_else(|| {
+                    target
+                        .0
+                        .host
+                        .and_then(|h| match model.get(h).map(|e| &e.kind) {
+                            Some(ElementKind::Pipe(p))
+                                if matches!(p.system.as_str(), "VZP" | "VZO" | "VZC" | "VZE") =>
+                            {
+                                Some(creabim_geom::annotate::DUCT_NOTE.to_string())
+                            }
+                            _ => None,
+                        })
+                })
                 // on an underfloor heating pipe in a plan its size, "iz"
                 // where it is insulated (George 2026-11-28)
                 .or_else(|| match view.kind {
-                    creabim_core::ViewKind::Plan { level, .. } => {
+                    creabim_core::ViewKind::Plan { level, .. }
+                        if creabim_geom::annotate::label_trade(view)
+                            .is_none_or(|t| t == creabim_core::viewmodes::Trade::Heating) =>
+                    {
                         creabim_geom::heatplan::pipe_note(model, level, target.1, 0.05)
                     }
                     _ => None,
@@ -2366,6 +2395,49 @@ pub fn offset_label(kind: DimensionKind) -> &'static str {
         DimensionKind::Slope => "Arrow offset",
         DimensionKind::Edges => "Offset",
     }
+}
+
+/// A note pointing at a pipe: buttons writing in the fields it reads from
+/// the pipe as the pipe is now, on the drawing (George 2026-12-16: a
+/// duct's size and velocity by the ordinary note, kept up to date).
+pub fn pipe_fields_ui(ui: &mut egui::Ui, n: &mut Note) -> Option<&'static str> {
+    let mut label = None;
+    crate::props::row(ui, "From the pipe", |ui| {
+        crate::props::flow(ui, |ui| {
+            for (field, name, tip) in [
+                ("{Ø}", "Size", "Writes in the pipe's size (Ø160, 400/200)"),
+                (
+                    "{v}",
+                    "Velocity",
+                    "Writes in the air's velocity in the duct, m/s",
+                ),
+                (
+                    "{Q}",
+                    "Air flow",
+                    "Writes in the air flowing through the duct, m3/h",
+                ),
+            ] {
+                if ui
+                    .button(crate::i18n::t(name))
+                    .on_hover_text(crate::i18n::t(tip))
+                    .clicked()
+                {
+                    if !n.text.is_empty() && !n.text.ends_with([' ', '\n']) {
+                        n.text.push_str(", ");
+                    }
+                    n.text.push_str(field);
+                    label = Some("Note text");
+                }
+            }
+        });
+    });
+    ui.label(
+        egui::RichText::new(crate::i18n::t(
+            "{Ø}, {v} and {Q} in the text are read from the pipe the arrow points at and follow every change of it; the velocity and flow come from the duct sizing (supply and extract air).",
+        ))
+        .weak(),
+    );
+    label
 }
 
 /// A note's text and leader. `unit` is a drawing unit's worth of a

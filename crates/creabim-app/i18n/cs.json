@@ -12365,5 +12365,10 @@
  "over the insulation, wrapped in the mat": "nad izolací, obalené rohoží",
  "Assumed soil (no survey yet)": "Předpokládaná zemina (bez průzkumu)",
  "prescribed in the summary report B; to be verified before the footings are cast": "předepíše se v souhrnné zprávě B; ověří se před betonáží základů",
- "The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model.": "Zpráva B (7, Základy) uvede zeminu a hodnoty, se kterými se základy posoudily, a že se musí přepočítat, pokud zastižená půda neodpovídá. Bere nastavení zapsaná tlačítkem Zapsat výsledky do modelu."
+ "The report B (7, Foundations) states the soil and its values the footings were checked with, and that they are to be recalculated if the soil found differs. It takes the settings written with Write the results into the model.": "Zpráva B (7, Základy) uvede zeminu a hodnoty, se kterými se základy posoudily, a že se musí přepočítat, pokud zastižená půda neodpovídá. Bere nastavení zapsaná tlačítkem Zapsat výsledky do modelu.",
+ "From the pipe": "Z potrubí",
+ "Writes in the pipe's size (Ø160, 400/200)": "Vepíše rozměr potrubí (Ø160, 400/200)",
+ "Writes in the air's velocity in the duct, m/s": "Vepíše rychlost vzduchu v potrubí, m/s",
+ "Writes in the air flowing through the duct, m3/h": "Vepíše průtok vzduchu potrubím, m3/h",
+ "{Ø}, {v} and {Q} in the text are read from the pipe the arrow points at and follow every change of it; the velocity and flow come from the duct sizing (supply and extract air).": "{Ø}, {v} a {Q} v textu se čtou z potrubí, na které ukazuje šipka, a mění se s každou jeho změnou; rychlost a průtok jsou z dimenzování potrubí (přívod a odvod vzduchu)."
 }
