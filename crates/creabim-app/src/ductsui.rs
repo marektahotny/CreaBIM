@@ -124,6 +124,15 @@ impl CreaBimApp {
             .clone()
             .unwrap_or_else(|| own.iter().map(|(k, v)| (k.clone(), num(*v, 2))).collect());
         let mut save_prices = false;
+        // the supply air's way to the terminals: needs no norm tables
+        let supply = self
+            .memo
+            .get("duct_supply_air", model, (o, limits.insul), || {
+                let ti = creabim_core::roomtype::RoomType::of("Obývacia izba", "")
+                    .needs()
+                    .temp;
+                creabim_services::ductinsul::supply(model, &o, o.te, ti, limits.insul)
+            });
         let mut insulate: Option<Vec<(ElementId, f64)>> = None;
         // the results are gathered while the window is drawn: the button
         // goes by what the last frame found
@@ -570,6 +579,67 @@ impl CreaBimApp {
                             insulate = Some(change);
                         }
                         ui.weak(t("The least thickness keeps the insulation's surface at or above the dew point of the room's air (STN EN ISO 12241 čl. 4.5; dew point by STN 73 0540-3, the room at its θint and φi of STN 73 0540-2 čl. 6.1.3). Round ducts as a cylinder, rectangular as ISO 12241 (Pe = Pi + 8s); the air inside and the duct's wall not counted (on the side of safety); λ at the mean temperature as the maker gives it. Outdoor and exhaust-to-outdoors air at θe; the heat of supply and extract ducts outside the heated rooms with the insulation on them."));
+                    });
+                    ui.add_space(8.0);
+                    crate::sheet::section(ui, "ducts.supply.air", t("Supply air on its way through unheated space"), |ui| {
+                        use crate::sheet::{self, Col};
+                        // the air the unit blows in: the rooms' θint
+                        // (after-heated), else as the designer sets it
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(t("Supply air from the unit"));
+                            let rooms = creabim_core::roomtype::RoomType::of("Obývacia izba", "")
+                                .needs()
+                                .temp;
+                            let mut as_rooms = limits.insul.t_supply.is_none();
+                            if ui
+                                .checkbox(&mut as_rooms, t("at the rooms' θint"))
+                                .on_hover_text(t("The unit after-heats the air to the rooms' temperature; untick to type the air it blows in (after heat recovery, a heater or a heat pump)."))
+                                .changed()
+                            {
+                                limits.insul.t_supply = (!as_rooms).then_some(rooms);
+                            }
+                            if let Some(v) = limits.insul.t_supply.as_mut() {
+                                ui.add(
+                                    egui::DragValue::new(v)
+                                        .range(-30.0..=60.0)
+                                        .speed(0.1)
+                                        .custom_formatter(|x, _| format!("{x:.1}").replace('.', ","))
+                                        .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                                        .suffix(" °C"),
+                                );
+                            } else {
+                                ui.weak(format!("{} °C", num(rooms, 1)));
+                            }
+                        });
+                        if supply.is_empty() {
+                            ui.weak(t("No supply duct leaves the heated rooms on its way to a terminal."));
+                        } else {
+                            let cols = [
+                                Col::text("Terminal"),
+                                Col::num("V", "m³/h"),
+                                Col::num("L unheated", "m"),
+                                Col::num("θ from the unit", "°C"),
+                                Col::num("θ at the terminal", "°C"),
+                                Col::num("Heat lost", "W"),
+                            ];
+                            sheet::show(ui, "ducts.supply", &cols, supply.len(), |row, i| {
+                                let c = &supply[i];
+                                row.cell(|ui| {
+                                    let name = if c.name.is_empty() { t("terminal") } else { c.name.clone() };
+                                    if ui.link(name).clicked() {
+                                        select = Some(c.terminal);
+                                    }
+                                });
+                                row.text(num(c.flow, 0));
+                                row.text(num(c.cold_length, 1));
+                                row.text(num(c.t_start, 1));
+                                row.text(num(c.t_end, 1));
+                                row.text(num(c.heat_w, 0));
+                            }, None);
+                            let lost: f64 = supply.iter().map(|c| c.heat_w).sum();
+                            ui.label(format!("{}: {} W", t("Heat the supply air loses on the way"), num(lost, 0)));
+                            ui.weak(t("The supply air leaves the unit at the temperature set above and cools (or warms) on every stretch outside the heated rooms (STN EN ISO 12241 kap. 5.2) at its own flow, each way as if alone; the attic is taken at θe. The room then gets the air at the terminal's temperature: the heat lost is the heat the air no longer brings."));
+                        }
                     });
                     ui.add_space(8.0);
                     // the Spiro ducts as they are drawn, with the shop's

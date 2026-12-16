@@ -243,6 +243,9 @@ pub struct Opts {
     pub product: Product,
     /// αe, W/(m²·K).
     pub alpha_e: f64,
+    /// The air the unit blows into the supply ducts, °C; None: the rooms'
+    /// θint (after-heated to it).
+    pub t_supply: Option<f64>,
 }
 
 impl Default for Opts {
@@ -250,6 +253,7 @@ impl Default for Opts {
         Opts {
             product: Product::Elastomer,
             alpha_e: 10.0,
+            t_supply: None,
         }
     }
 }
@@ -555,6 +559,138 @@ impl Cooling {
     }
 }
 
+/// Each stretch of tree `t`: its flow, the space round it (None: in a
+/// heated room, Some(θ) the unheated space's), its section and the
+/// insulation on it, mm.
+fn stretch_info(
+    model: &Model,
+    t: &crate::tree::Tree,
+    below: &[Vec<usize>],
+    flow_of: &[f64],
+    te: f64,
+    ti: f64,
+) -> Vec<(f64, Option<f64>, Section, f64)> {
+    t.stretches
+        .iter()
+        .enumerate()
+        .map(|(i, st)| {
+            let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
+            let mid = (st.a + st.b) / 2.0;
+            let around = match (in_ceiling(model, mid, te), room_at(model, mid)) {
+                (Some((_, t)), _) => Some(t),
+                (None, Some((_, _, tr))) if tr >= ti - 5.0 => None,
+                (None, Some((_, _, tr))) => Some(tr),
+                (None, None) => Some(te),
+            };
+            let p = &st.pipe;
+            let section = match p.height_mm {
+                Some(h) => Section::Rect(p.nominal_mm / 1000.0, h / 1000.0),
+                None => Section::Round(p.outer_mm.max(p.nominal_mm) / 1000.0),
+            };
+            (flow, around, section, p.insulation_mm)
+        })
+        .collect()
+}
+
+/// The air at `theta` after `len` m of a stretch (its `info`) with `s` mm
+/// of insulation (None: as drawn): STN EN ISO 12241 kap. 5.2, θ = θa +
+/// (θ0 − θa)·e^(−L/(R′·ṁ·cp)), ρ 1,2 kg/m³, cp 1 010 J/(kg·K). In a
+/// heated room it stays as it is.
+fn along(
+    theta: f64,
+    info: (f64, Option<f64>, Section, f64),
+    len: f64,
+    s: Option<f64>,
+    o: Opts,
+) -> f64 {
+    let (flow, around, section, drawn) = info;
+    let Some(ta) = around else { return theta };
+    let mcp = flow / 3600.0 * 1.2 * 1010.0;
+    if mcp <= 0.0 {
+        return theta;
+    }
+    let (q, _) = through(section, o.product, s.unwrap_or(drawn), theta, ta, o.alpha_e);
+    // R′ = Δθ / q
+    if q.abs() < 1e-12 {
+        return theta;
+    }
+    let r = (theta - ta) / q;
+    ta + (theta - ta) * (-len / (r * mcp)).exp()
+}
+
+/// The supply air on its way from the unit to a terminal through
+/// unheated space (George 2026-12-16, the heat the ducts lose or gain):
+/// the air at the unit and at the terminal, and the heat it lost on the
+/// way. One row a terminal whose way leaves the heated rooms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Supply {
+    pub terminal: ElementId,
+    pub name: String,
+    pub flow: f64,
+    /// How long its way runs outside the heated rooms, m.
+    pub cold_length: f64,
+    pub t_start: f64,
+    pub t_end: f64,
+    /// The heat the air lost on its way, W (negative: gained).
+    pub heat_w: f64,
+    /// Its ducts outside the heated rooms.
+    pub cold: Vec<ElementId>,
+}
+
+/// The air of each supply terminal from the unit to the terminal, at the
+/// unit at `o.t_supply` (else `ti`), each stretch outside the heated rooms
+/// as [`along`] at its own flow, the air of each way as if alone.
+pub fn supply(model: &Model, ho: &crate::heatloss::Opts, te: f64, ti: f64, o: Opts) -> Vec<Supply> {
+    let Some(t) = crate::tree::build_air(model, "VZP") else {
+        return vec![];
+    };
+    let below = t.terminals_below();
+    let flow_of: Vec<f64> = t
+        .terminals
+        .iter()
+        .map(|x| crate::airbalance::terminal_flow(model, ho, x.id))
+        .collect();
+    let info = stretch_info(model, &t, &below, &flow_of, te, ti);
+    let t0 = o.t_supply.unwrap_or(ti);
+    let mut out = vec![];
+    for (k, term) in t.terminals.iter().enumerate() {
+        // from the terminal up to the unit, then the air's way down
+        let mut path = vec![];
+        let mut at = t.stretches.iter().position(|x| x.terminals.contains(&k));
+        while let Some(i) = at {
+            path.push(i);
+            at = t.stretches[i].parent;
+        }
+        path.reverse();
+        let cold: Vec<usize> = path
+            .iter()
+            .copied()
+            .filter(|&i| info[i].1.is_some())
+            .collect();
+        if cold.is_empty() {
+            continue;
+        }
+        let mut theta = t0;
+        for &i in &path {
+            theta = along(theta, info[i], t.stretches[i].length(), None, o);
+        }
+        let mut ids: Vec<ElementId> = cold.iter().map(|&i| t.stretches[i].id).collect();
+        ids.dedup();
+        out.push(Supply {
+            terminal: term.id,
+            name: term.name.clone(),
+            flow: flow_of[k],
+            cold_length: cold.iter().map(|&i| t.stretches[i].length()).sum(),
+            t_start: t0,
+            t_end: theta,
+            heat_w: flow_of[k] / 3600.0 * 1.2 * 1010.0 * (t0 - theta),
+            cold: ids,
+        });
+    }
+    out.sort_by(|a, b| a.t_end.total_cmp(&b.t_end));
+    out
+}
+
 /// The air of each extract terminal from the terminal to the unit: on
 /// every stretch outside the heated rooms it cools by STN EN ISO 12241
 /// kap. 5.2 (θ = θa + (θ0 − θa)·e^(−L/(R′·ṁ·cp)), ρ 1,2 kg/m³, cp 1 010
@@ -579,28 +715,7 @@ pub fn cooling(
         .iter()
         .map(|x| crate::airbalance::terminal_flow(model, ho, x.id))
         .collect();
-    // each stretch: its flow, and the cold space round it (None: in a room)
-    let info: Vec<(f64, Option<f64>, Section, f64)> = t
-        .stretches
-        .iter()
-        .enumerate()
-        .map(|(i, st)| {
-            let flow: f64 = below[i].iter().map(|&k| flow_of[k]).sum();
-            let mid = (st.a + st.b) / 2.0;
-            let around = match (in_ceiling(model, mid, te), room_at(model, mid)) {
-                (Some((_, t)), _) => Some(t),
-                (None, Some((_, _, tr))) if tr >= ti - 5.0 => None,
-                (None, Some((_, _, tr))) => Some(tr),
-                (None, None) => Some(te),
-            };
-            let p = &st.pipe;
-            let section = match p.height_mm {
-                Some(h) => Section::Rect(p.nominal_mm / 1000.0, h / 1000.0),
-                None => Section::Round(p.outer_mm.max(p.nominal_mm) / 1000.0),
-            };
-            (flow, around, section, p.insulation_mm)
-        })
-        .collect();
+    let info = stretch_info(model, &t, &below, &flow_of, te, ti);
     let dew = psat.dew_point(ti, phi_i);
     // the air at the end of the way with `s` mm on every cold stretch
     // (None: as drawn)
@@ -613,19 +728,7 @@ pub fn cooling(
         }
         let mut theta = ti;
         for i in path {
-            let (flow, around, section, drawn) = info[i];
-            let Some(ta) = around else { continue };
-            let mcp = flow / 3600.0 * 1.2 * 1010.0;
-            if mcp <= 0.0 {
-                continue;
-            }
-            let (q, _) = through(section, o.product, s.unwrap_or(drawn), theta, ta, o.alpha_e);
-            // R′ = Δθ / q
-            if q.abs() < 1e-12 {
-                continue;
-            }
-            let r = (theta - ta) / q;
-            theta = ta + (theta - ta) * (-t.stretches[i].length() / (r * mcp)).exp();
+            theta = along(theta, info[i], t.stretches[i].length(), s, o);
         }
         theta
     };
@@ -934,5 +1037,29 @@ mod tests {
         assert!(ways
             .windows(2)
             .all(|p| p[0].t_end - p[0].dew <= p[1].t_end - p[1].dew));
+        // the supply air: from the unit at θint, cooler at the terminal
+        // by the heat it lost; warmer air from the unit loses more
+        let sup = supply(doc.model(), &ho, -11.0, 20.0, o);
+        assert!(!sup.is_empty());
+        for w in &sup {
+            assert!(w.cold_length > 0.0 && !w.cold.is_empty(), "{}", w.name);
+            assert_eq!(w.t_start, 20.0);
+            assert!(w.t_end < 20.0 && w.t_end > -11.0, "{} {}", w.name, w.t_end);
+            let heat = w.flow / 3600.0 * 1.2 * 1010.0 * (w.t_start - w.t_end);
+            assert!((w.heat_w - heat).abs() < 1e-9 && w.heat_w > 0.0);
+        }
+        let warm = supply(
+            doc.model(),
+            &ho,
+            -11.0,
+            20.0,
+            Opts {
+                t_supply: Some(35.0),
+                ..o
+            },
+        );
+        assert_eq!(warm.len(), sup.len());
+        let lost = |v: &[Supply]| v.iter().map(|w| w.heat_w).sum::<f64>();
+        assert!(lost(&warm) > lost(&sup));
     }
 }
