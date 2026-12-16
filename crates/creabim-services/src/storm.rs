@@ -119,9 +119,14 @@ fn roofs(model: &Model) -> Vec<(Vec<glam::DVec2>, f64, f64, f64)> {
     model
         .iter()
         .filter_map(|e| match &e.kind {
+            // the area the rain falls on: the roof's faces in plan, its
+            // overhangs too (its outline is the walls' line)
             ElementKind::Roof(r) if r.boundary.len() > 2 => Some((
                 r.boundary.clone(),
-                polygon::signed_area2(&r.boundary).abs() / 2.0,
+                r.faces()
+                    .iter()
+                    .map(|f| polygon::signed_area2(&f.outline).abs() / 2.0)
+                    .sum::<f64>(),
                 r.pitch,
                 r.overhang.max(0.0) + 0.3,
             )),

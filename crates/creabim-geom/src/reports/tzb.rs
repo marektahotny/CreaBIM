@@ -35,11 +35,77 @@ pub fn in_ground(p: &Pipe) -> bool {
     pipe_type(p).is_some_and(|t| t.in_ground)
 }
 
+/// A pipe lies out of the building: under no slab in plan (its middle).
+pub fn outside_building(model: &Model, p: &Pipe) -> bool {
+    let mid = (p.start.truncate() + p.end.truncate()) / 2.0;
+    !model.iter().any(|e| match &e.kind {
+        ElementKind::Slab(s) => {
+            s.boundary.len() > 2 && creabim_core::polygon::contains(&s.boundary, mid)
+        }
+        _ => false,
+    })
+}
+
+/// An inspection chamber by its kind and size, no maker (George
+/// 2026-12-16): "plastová revízna šachta Ø 425 mm" of `site-tegra-425`.
+pub fn chamber_kind(model: &Model, e: &Element) -> String {
+    let key = catalogue_key(creabim_core::objects::type_of(model, e));
+    match key
+        .strip_prefix("site-tegra-")
+        .and_then(|d| d.split('-').next())
+        .and_then(|d| d.parse::<u32>().ok())
+    {
+        Some(d) => format!("plastová revízna šachta Ø {d} mm"),
+        None => object_name(e),
+    }
+}
+
+/// The vent heads on the foul stacks, by the pipes they end: "vetracou
+/// hlavicou na potrubí 110x5,3"; none where none is drawn.
+pub fn vent_heads(model: &Model) -> Option<String> {
+    let mut on: Vec<(&Element, &Pipe)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Valve(v) = &e.kind else {
+            continue;
+        };
+        if v.kind != "hlavica" {
+            continue;
+        }
+        if let Some(pe) = model.get(v.pipe) {
+            if let ElementKind::Pipe(p) = &pe.kind {
+                on.push((pe, p));
+            }
+        }
+    }
+    if on.is_empty() {
+        return None;
+    }
+    let sizes = sizes(&on);
+    Some(if on.len() == 1 {
+        format!("vetracou hlavicou na potrubí {}", sizes.join(", "))
+    } else {
+        format!(
+            "vetracími hlavicami ({} ks) na potrubí {}",
+            on.len(),
+            sizes.join(", ")
+        )
+    })
+}
+
+/// The air admittance valves on the foul pipes.
+pub fn air_valves(model: &Model) -> usize {
+    model
+        .iter()
+        .filter(|e| matches!(&e.kind, ElementKind::Valve(v) if v.kind == "privzdus"))
+        .count()
+}
+
 /// The names of the pipe types of `pipes`, each once, in order.
 pub fn type_names(pipes: &[(&Element, &Pipe)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for (_, p) in pipes {
-        let name = pipe_type(p).map_or(p.pipe_type.clone(), |t| t.name.clone());
+        // by material, no maker named (George 2026-12-16)
+        let name = pipe_type(p).map_or(p.pipe_type.clone(), |t| t.neutral_name());
         if !name.is_empty() && !out.contains(&name) {
             out.push(name);
         }
@@ -130,6 +196,28 @@ pub fn catalogue_key(t: Option<&ObjectType>) -> &str {
     t.and_then(|t| t.catalogue.as_deref())
         .map(|c| c.rsplit('/').next().unwrap_or(c))
         .unwrap_or("")
+}
+
+/// The ventilation units and fans of the model by kind, without their
+/// makers (George 2026-12-16), counted: "4 ks decentrálna vetracia
+/// jednotka s rekuperáciou tepla".
+pub fn vent_units(model: &Model) -> Vec<String> {
+    let mut v = vec![];
+    for (_, _, t) in objects(model) {
+        let c = t.and_then(|t| t.catalogue.as_deref()).unwrap_or("");
+        let k = catalogue_key(t);
+        let name = if c.starts_with("vzt/dec/") {
+            "decentrálna vetracia jednotka s rekuperáciou tepla"
+        } else if c.starts_with("vzt/duplex/") || c.starts_with("vzt/rek/") {
+            "centrálna vetracia jednotka s rekuperáciou tepla"
+        } else if k.contains("fan") || k.starts_with("td-") {
+            "odsávací ventilátor"
+        } else {
+            continue;
+        };
+        v.push(name.to_string());
+    }
+    counted(v)
 }
 
 /// An object's name in Slovak.
@@ -332,23 +420,115 @@ pub fn sewage_line(w: &WaterDemand) -> String {
     )
 }
 
-/// The roofs' plan areas, m², and the storm water off them by STN EN
-/// 12056-3 with STN 73 6760 (i = 0,03 l/(s·m²), C = 1,0), as the
-/// storm water calculation reckons it.
-pub fn roof_runoff(model: &Model) -> Option<(f64, f64)> {
-    let area: f64 = model
+/// The roofs' rain water as the reports reckon it (STN EN 12056-3 with
+/// STN 73 6760, Q = i · A · C, i = 0,03 l/(s·m²), C = 1,0).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoofRunoff {
+    /// The roofs' plan projection with their overhangs (the eaves'
+    /// outline, the faces' plan areas), m²: what the rain falls on.
+    pub plan_m2: f64,
+    /// The roof planes' own (sloped) area, as the roof drawing's note
+    /// "Plocha strešných rovín" gives it, m².
+    pub planes_m2: f64,
+    pub coef: f64,
+    pub q_ls: f64,
+    /// Each downpipe drawn: its mark, the plan area draining to it by its
+    /// gutter (m²), its flow (l/s).
+    pub downpipes: Vec<(String, f64, f64)>,
+}
+
+/// The roofs' rain water. The plan area is the roof's whole projection,
+/// its overhangs too (the roof's own outline is the walls' line: on RD
+/// Baláž 177,14 m² against 223,06 m² of eaves, George 2026-12-16).
+pub fn roof_runoff(model: &Model) -> Option<RoofRunoff> {
+    let plan: f64 = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Roof(r) if r.boundary.len() > 2 => {
-                Some(creabim_core::polygon::signed_area2(&r.boundary).abs() / 2.0)
-            }
+            ElementKind::Roof(r) if r.boundary.len() > 2 => Some(
+                r.faces()
+                    .iter()
+                    .map(|f| creabim_core::polygon::signed_area2(&f.outline).abs() / 2.0)
+                    .sum::<f64>(),
+            ),
             _ => None,
         })
         .sum();
-    (area > 0.0).then(|| {
-        let c = creabim_services::storm::runoff_coef(0.0);
-        (area, creabim_services::storm::INTENSITY * area * c)
+    if plan <= 0.0 {
+        return None;
+    }
+    let c = creabim_services::storm::runoff_coef(0.0);
+    let i = creabim_services::storm::INTENSITY;
+    // the area each downpipe takes off its gutter
+    let mut areas: std::collections::HashMap<ElementId, f64> = Default::default();
+    for e in model.iter() {
+        if let ElementKind::Flashing(f) = &e.kind {
+            if matches!(f.item, creabim_core::flashing::FlashingItem::Gutter(_)) {
+                for (pipe, a) in creabim_core::flashing::catchment(model, e.id) {
+                    *areas.entry(pipe).or_default() += a;
+                }
+            }
+        }
+    }
+    let mut downpipes: Vec<(String, f64, f64)> = crate::rainplan::feet(model)
+        .into_iter()
+        .filter_map(|f| {
+            let a = *areas.get(&f.id)?;
+            Some((f.mark, a, i * a * c))
+        })
+        .collect();
+    downpipes.sort_by(|a, b| {
+        let k = |m: &str| {
+            m.trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u32>()
+                .unwrap_or(0)
+        };
+        k(&a.0).cmp(&k(&b.0)).then(a.0.cmp(&b.0))
+    });
+    Some(RoofRunoff {
+        plan_m2: plan,
+        planes_m2: creabim_core::flashing::roof_figures(model).area,
+        coef: c,
+        q_ls: i * plan * c,
+        downpipes,
     })
+}
+
+/// Where the downpipes drawn take the rain water, as a report says it
+/// after "zvody, ktoré budú …": onto the ground where no rainwater pipe
+/// leads a downpipe on from its foot (the ZTI plans write "Vyviesť nad
+/// rastlým terénom" there), into a soakaway or a retention tank placed
+/// where all are led on; none where no downpipe is drawn, or where the
+/// pipes led on reach nothing the model names.
+pub fn rain_destination(model: &Model) -> Option<String> {
+    let feet = crate::rainplan::feet(model);
+    if feet.is_empty() {
+        return None;
+    }
+    let marks = |v: Vec<&crate::rainplan::Foot>| {
+        and_list(&v.iter().map(|f| f.mark.clone()).collect::<Vec<_>>())
+    };
+    let free: Vec<_> = feet.iter().filter(|f| !f.led_away).collect();
+    let led: Vec<_> = feet.iter().filter(|f| f.led_away).collect();
+    let ground = "vyústené na terén (vyvedené nad rastlým terénom)";
+    let placed = objects(model).into_iter().find_map(|(_, _, t)| {
+        let k = catalogue_key(t);
+        if k.starts_with("site-retention") {
+            Some("do retenčnej nádrže")
+        } else if k.starts_with("site-soakaway") {
+            Some("do vsakovacieho systému")
+        } else {
+            None
+        }
+    });
+    let into = placed.map(|p| format!("zaústené dažďovým potrubím {p}"));
+    match (free.is_empty(), led.is_empty(), into) {
+        (false, true, _) => Some(ground.to_string()),
+        (true, false, Some(into)) => Some(into),
+        (false, false, Some(into)) => {
+            Some(format!("{} {ground}, {} {into}", marks(free), marks(led)))
+        }
+        _ => None,
+    }
 }
 
 /// The heat source's units: (catalogue unit, the object's element).
@@ -381,27 +561,54 @@ pub fn objects_of<'a>(
         .collect()
 }
 
-/// The radiators and towel rails placed (KORADO…): their names.
+/// The radiators and towel rails placed: what each is, by its kind and
+/// size, without its maker (George 2026-12-16), with its output at
+/// 75/65/20 °C by the maker's table.
 pub fn radiators(model: &Model) -> Vec<String> {
+    use creabim_core::catalogue::radiators::{cm, Heater};
     objects(model)
         .into_iter()
-        .filter(|(_, _, t)| {
-            let k = catalogue_key(*t);
-            k.contains("koralux")
+        .filter_map(|(e, _, t)| {
+            let k = catalogue_key(t);
+            let named = k.contains("koralux")
                 || k.contains("radik")
                 || k.contains("rebrik")
-                || k.contains("radiator")
+                || k.contains("radiator");
+            match Heater::of_key(k) {
+                Some(Heater::Panel(p)) => Some(format!(
+                    "doskové vykurovacie teleso typ {} {}×{} cm ({} W pri 75/65/20 °C)",
+                    p.kind.number(),
+                    cm(p.height),
+                    cm(p.length),
+                    thousands(p.nominal_w())
+                )),
+                Some(Heater::Towel(r)) => Some(format!(
+                    "kúpeľňové rebríkové vykurovacie teleso {}×{} cm ({} W pri 75/65/20 °C)",
+                    cm(r.height),
+                    cm(r.length),
+                    thousands(r.nominal_w())
+                )),
+                None if named => Some(object_name(e)),
+                None => None,
+            }
         })
-        .map(|(e, ..)| object_name(e))
         .collect()
 }
 
-/// The underfloor heating manifolds placed: their names.
-pub fn manifolds(model: &Model) -> Vec<String> {
+/// The underfloor heating manifolds placed: the number of circuits of
+/// each (its catalogue key `ufh-manifold-<range>-<n>[-wall|-bare][-right]`),
+/// none where the key does not tell.
+pub fn manifolds(model: &Model) -> Vec<Option<u32>> {
     objects(model)
         .into_iter()
         .filter(|(_, _, t)| catalogue_key(*t).starts_with("ufh-manifold"))
-        .map(|(e, ..)| object_name(e))
+        .map(|(_, _, t)| {
+            let mut k = catalogue_key(t);
+            for end in ["-right", "-wall", "-bare"] {
+                k = k.strip_suffix(end).unwrap_or(k);
+            }
+            k.rsplit('-').next().and_then(|n| n.parse().ok())
+        })
         .collect()
 }
 
@@ -430,10 +637,15 @@ pub fn ufh_boards(model: &Model) -> Vec<String> {
                 continue;
             };
             let low = m.name.to_lowercase();
-            if (low.contains("systémov") || low.contains("system board") || low.contains("noppen"))
-                && !out.contains(&m.name)
-            {
-                out.push(words::sk(&m.name));
+            if low.contains("systémov") || low.contains("system board") || low.contains("noppen") {
+                // what it is, its maker left out (George 2026-12-16)
+                let name = match creabim_services::floorheat::board_kind(&m.name) {
+                    Some(k) => format!("{k}, izolácia hr. {} mm", n(l.thickness * 1000.0, 0)),
+                    None => words::sk(&m.name),
+                };
+                if !out.contains(&name) {
+                    out.push(name);
+                }
             }
         }
     }
@@ -517,7 +729,7 @@ pub fn floor_heat(model: &Model) -> Option<FloorHeat> {
         return_c: s.supply_c - s.sigma_k,
         mixing: s.mixing,
         regulation: s.regulation,
-        insulation: words::sk(s.insulation.label()),
+        insulation: insulation_kind(s.insulation),
         head_kpa: system_num(model, "floorheat", "", "head"),
         has_radiators: !s.radiators.is_empty(),
         ..Default::default()
@@ -545,6 +757,16 @@ pub fn floor_heat(model: &Model) -> Option<FloorHeat> {
     }
     f.spacings_mm.sort_by(f64::total_cmp);
     Some(f)
+}
+
+/// What a pipe insulation is made of, its maker left out (George
+/// 2026-12-16): the built-in tubes (Tubolit DG Plus, MIRELON PRO) are
+/// both polyethylene foam; a tube of the element library by nothing.
+pub fn insulation_kind(p: creabim_services::pipeinsul::Product) -> String {
+    match p.of().id.as_str() {
+        "TubolitDgPlus" | "MirelonPro" => "z penového polyetylénu (PE)".into(),
+        _ => String::new(),
+    }
 }
 
 /// The rooms whose floor does not give the heat they lose. Rooms open to

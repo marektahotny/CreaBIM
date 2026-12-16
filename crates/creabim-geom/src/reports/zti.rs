@@ -18,20 +18,30 @@ fn p(t: impl Into<String>) -> Block {
 pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
     let m = cx.model;
     let all = tzb::pipes(m, "K");
+    // in the ground: under the lowest slab or out of the building, by
+    // where they lie (STN 73 6760 as the sewer check takes it), not by
+    // their type alone (the KG collector's type is no ground type)
+    let buried = creabim_services::drainnorm::in_ground(m);
     let ground: Vec<_> = all
         .iter()
         .copied()
-        .filter(|(_, p)| tzb::in_ground(p))
+        .filter(|(e, p)| tzb::in_ground(p) || buried.contains(&e.id))
+        .collect();
+    let outside: Vec<_> = ground
+        .iter()
+        .copied()
+        .filter(|(_, p)| tzb::outside_building(m, p))
         .collect();
     let inside: Vec<_> = all
         .iter()
         .copied()
-        .filter(|(_, p)| !tzb::in_ground(p))
+        .filter(|(e, p)| !(tzb::in_ground(p) || buried.contains(&e.id)))
         .collect();
+    let drops = creabim_services::drainnorm::drops(m);
     let stacks: Vec<_> = inside
         .iter()
         .copied()
-        .filter(|(_, p)| p.is_vertical())
+        .filter(|(e, p)| p.is_vertical() && !drops.contains(&e.id))
         .collect();
     let mut out = vec![];
     let sub = |t: &str| {
@@ -53,17 +63,17 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
             (l.contains("chamber") || l.contains("revízn") || l.contains("inspection"))
                 && !l.contains("water meter")
         })
-        .map(|(e, _)| tzb::object_name(e))
+        .map(|(e, _)| tzb::chamber_kind(m, e))
         .next();
-    let cesspit = tzb::site_objects(m, creabim_core::catalogue::cesspit::KEY)
+    let cesspit = tzb::objects(m)
         .into_iter()
-        .map(|(e, _)| tzb::object_name(e))
-        .next();
-    let connection = if ground.is_empty() {
-        fill("kanalizačná prípojka – v modeli nie je nakreslené potrubie kanalizácie v zemi")
+        .find_map(|(_, _, t)| creabim_core::catalogue::cesspit::of_key(tzb::catalogue_key(t)))
+        .map(|(t, _)| t);
+    let connection = if outside.is_empty() {
+        fill("kanalizačná prípojka – v modeli nie je nakreslené potrubie kanalizácie v zemi mimo objektu")
     } else {
-        let dn = tzb::largest(&ground).unwrap_or_default();
-        let fall = tzb::least_fall(&ground)
+        let dn = tzb::largest(&outside).unwrap_or_default();
+        let fall = tzb::least_fall(&outside)
             .map(|f| format!(" so sklonom min. {} %", n(f, 1)))
             .unwrap_or_default();
         let chamber = match &chamber {
@@ -79,10 +89,13 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
              Kanalizačná prípojka je vyhotovená z rúr {}.",
             // a cesspit on the plot takes the sewage (George 2026-12-11)
             match &cesspit {
-                Some(c) => format!("do vodotesnej akumulačnej nádrže – {c} na pozemku investora"),
+                Some(t) => format!(
+                    "do vodotesnej akumulačnej nádrže (žumpy) s objemom {} m³ na pozemku investora",
+                    t.volume_text()
+                ),
                 None => fill("kam: do verejnej splaškovej kanalizácie trasovanej v priľahlej komunikácii"),
             },
-            and_list(&tzb::type_names(&ground))
+            and_list(&tzb::type_names(&outside))
         )
     };
     out.extend(cx.blocks("zti.k.pripojka", "Kanalizačná prípojka", connection));
@@ -104,16 +117,24 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
         fill("odpadové potrubia – v modeli nie sú nakreslené stúpačky K")
     } else {
         format!(
-            "Odpadové potrubie ({}) bude vyvedené nad strešnú rovinu a ukončené vetracou \
-             hlavicou {}, čím sa zabezpečí odvetranie kanalizácie a zamedzí vzniku podtlaku v \
+            "Odpadové potrubie ({}) bude vyvedené nad strešnú rovinu a ukončené {}, čím sa zabezpečí odvetranie kanalizácie a zamedzí vzniku podtlaku v \
              zápachových uzávierkach zariaďovacích predmetov. Pripojovacie potrubia od \
              zariaďovacích predmetov k odpadovému potrubiu budú v jednotnom spáde 3 %. Všetky \
              zariaďovacie predmety budú vybavené vhodnými zápachovými uzávierkami. Na vertikálnom \
              splaškovom odpadovom potrubí bude osadená čistiaca tvarovka a to 1,0 m nad úrovňou \
              hotovej podlahy prízemia.",
             tzb::sizes(&stacks).join(", "),
-            fill("typ vetracej hlavice"),
+            tzb::vent_heads(m).unwrap_or_else(|| fill("vetracia hlavica – v modeli nie je")),
         )
+    };
+    let aav = tzb::air_valves(m);
+    let stack_text = if aav > 0 && !stacks.is_empty() {
+        format!(
+            "{stack_text} Odpadové potrubie, ktoré nie je vyvedené nad strechu, bude ukončené \
+             privzdušňovacím ventilom ({aav} ks)."
+        )
+    } else {
+        stack_text
     };
     out.extend(cx.blocks("zti.k.stupacky", "Odpadové potrubia a vetranie", stack_text));
     if !ground.is_empty() {
@@ -133,7 +154,7 @@ pub fn sewer(cx: &Ctx, numbered: bool) -> Vec<Block> {
         "zti.k.skusky",
         "Skúšky vnútornej kanalizácie",
         "Skúšky vnútornej kanalizácie sa vykonajú v zmysle STN 73 6760 (podľa technického \
-         manuálu Wavin AS+, 2019):\n\n\
+         manuálu výrobcu rúr):\n\n\
          - technická kontrola – vždy na nezakrytom systéme, o kontrole sa vyhotoví písomný záznam,\n\
          - skúška vodotesnosti – na novej vnútornej kanalizácii čistou vodou, potrubia nezakryté a \
          spoje prístupné; vyhovuje, ak únik vody na 10 m² vnútorného povrchu potrubia \
@@ -174,48 +195,76 @@ pub fn rain(cx: &Ctx, numbered: bool) -> Vec<Block> {
         .collect();
     let sizing: Option<creabim_core::catalogue::soakaway::Sizing> =
         creabim_core::results::settings_of(cx.model, "soakaway");
+    // where the drawn downpipes go (George 2026-12-16: "texty, ktoré
+    // treba preberať z nakresleného"); a sized soakaway or tank named
     let into = match (&sizing, placed.is_empty()) {
         (Some(s), false) if s.retention => format!(
-            "do retenčnej nádrže {} s regulovaným odtokom {} l/s do recipientu {}",
+            "zaústené do retenčnej nádrže {} s regulovaným odtokom {} l/s do recipientu {}",
             s.code.replace(" pcs)", " ks)"),
             n(s.outflow, 1),
             fill("recipient")
         ),
         (Some(s), false) => format!(
-            "do vsakovacieho systému {}",
+            "zaústené do vsakovacieho systému {}",
             s.code.replace(" pcs)", " ks)")
         ),
-        (None, false) => "do vsakovacieho systému".to_string(),
-        _ => fill("kam: na terén / do vsakovacieho systému / do dažďovej kanalizácie"),
+        _ => tzb::rain_destination(cx.model).unwrap_or_else(|| {
+            format!(
+                "zaústené {}",
+                fill("kam: na terén / do vsakovacieho systému / do dažďovej kanalizácie")
+            )
+        }),
+    };
+    let marks = crate::rainplan::feet(cx.model)
+        .into_iter()
+        .map(|f| f.mark)
+        .collect::<Vec<_>>();
+    let pipes = if marks.is_empty() {
+        "dažďové zvody".to_string()
+    } else {
+        format!("dažďové zvody ({})", marks.join(", "))
     };
     out.extend(cx.blocks(
         "zti.dazd",
         "Likvidácia dažďových vôd",
         format!(
-            "Na likvidáciu dažďových vôd zo strešných plôch sú navrhnuté dažďové zvody, ktoré \
-             budú zaústené {into}."
+            "Na likvidáciu dažďových vôd zo strešných plôch sú navrhnuté {pipes}, ktoré \
+             budú {into}."
         ),
     ));
     match tzb::roof_runoff(cx.model) {
-        Some((a, q)) => {
+        Some(r) => {
             out.push(Block::Para(vec![Run::bold(
                 "Výpočet množstva dažďových vôd (STN EN 12056-3, STN 73 6760, Q = i · A · C):",
             )]));
-            out.push(Block::Bullets(vec![
+            let mut b = vec![
                 vec![Run::plain(format!(
-                    "odvodňovaná plocha striech (pôdorysne) A = {} m²",
-                    n(a, 2)
+                    "odvodňovaná plocha striech – pôdorysný priemet striech vrátane presahov \
+                     A = {} m² (plocha strešných rovín {} m²)",
+                    n(r.plan_m2, 2),
+                    n(r.planes_m2, 2)
                 ))],
                 vec![Run::plain(format!(
                     "intenzita dažďa i = {} l/(s·m²), súčiniteľ odtoku C = {}",
                     n(creabim_services::storm::INTENSITY, 2),
-                    n(creabim_services::storm::runoff_coef(0.0), 1)
+                    n(r.coef, 1)
                 ))],
                 vec![
                     Run::plain("odtok dažďových vôd zo striech "),
-                    Run::bold(format!("Q = {} l/s", n(q, 2))),
+                    Run::bold(format!("Q = {} l/s", n(r.q_ls, 2))),
                 ],
-            ]));
+            ];
+            if !r.downpipes.is_empty() {
+                b.push(vec![Run::plain(format!(
+                    "na jednotlivé zvody podľa odvodňovaných plôch žľabov: {}",
+                    r.downpipes
+                        .iter()
+                        .map(|(m, a, q)| format!("{m} – A = {} m², Q = {} l/s", n(*a, 2), n(*q, 2)))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ))]);
+            }
+            out.push(Block::Bullets(b));
         }
         None => out.push(p(fill("odvodňovaná plocha – v modeli nie je strecha"))),
     }
@@ -380,7 +429,7 @@ pub fn water(cx: &Ctx, numbered: bool) -> Vec<Block> {
     let heater = tzb::heat_units(m)
         .into_iter()
         .find(|(u, ..)| creabim_core::catalogue::heat::tank_litres(u.kind).is_some())
-        .map(|(_, e, o)| (tzb::object_name(e), tzb::room_of(m, o)));
+        .map(|(u, _, o)| (u.kind.neutral().to_string(), tzb::room_of(m, o)));
     let room = heater
         .as_ref()
         .and_then(|h| h.1.clone())
@@ -433,14 +482,16 @@ pub fn water(cx: &Ctx, numbered: bool) -> Vec<Block> {
     let circulation = if c.is_empty() {
         " V objekte nie je uvažované s cirkuláciou TV.".to_string()
     } else {
-        match tzb::system_text(m, "circulation", "C", "pump_product") {
-            Some(pump) => format!(
+        // the pump by what it must give, no maker (George 2026-12-16)
+        match tzb::system_num(m, "circulation", "C", "pump") {
+            Some(kpa) => format!(
                 " V objekte je uvažované s cirkuláciou TV a bude ju zabezpečovať cirkulačné \
-                 čerpadlo {pump} s časovým spínačom pre prevádzku v odberných špičkách \
-                 (cirkulačný prietok {}).",
+                 čerpadlo pre pitnú vodu s potrebným dopravným tlakom {} kPa pri cirkulačnom \
+                 prietoku {}, s časovým spínačom pre prevádzku v odberných špičkách.",
+                n(kpa, 1),
                 tzb::system_num(m, "circulation", "C", "flow")
                     .map(|q| format!("{} l/s", n(q, 3)))
-                    .unwrap_or_default()
+                    .unwrap_or_else(|| fill("prietok"))
             ),
             None => format!(
                 " V objekte je uvažované s cirkuláciou TV, {}.",
@@ -467,16 +518,26 @@ pub fn water(cx: &Ctx, numbered: bool) -> Vec<Block> {
     if !(inside_sv.is_empty() && tv.is_empty()) {
         let mut hot = tv.clone();
         hot.extend(c.iter().copied());
+        // the circulation's heat loss is reckoned with polyethylene foam
+        // tubes (STN 73 6655 annex A, λ of the built-in tubes)
+        let hot_insulation = if tzb::system_num(m, "circulation", "C", "heat_loss").is_some() {
+            format!(
+                " {}",
+                tzb::insulation_kind(creabim_services::pipeinsul::Product::TubolitDgPlus)
+            )
+        } else {
+            format!(" {}", fill("materiál izolácie"))
+        };
         out.extend(cx.blocks(
             "zti.v.izolacie",
             "Izolácie rozvodov",
             format!(
                 "Rozvody budú zaizolované: SV proti roseniu izoláciou hr. {} a TV{} proti \
-                 tepelným stratám izoláciou hr. {} {}.",
+                 tepelným stratám izoláciou{} hr. {}.",
                 ins(&inside_sv),
                 if c.is_empty() { "" } else { " a C" },
+                hot_insulation,
                 ins(&hot),
-                fill("výrobok izolácie")
             ),
         ));
     }
@@ -527,10 +588,8 @@ pub fn doc(cx: &Ctx) -> Doc {
              {}. Objekt má {storeys}. Ako podklady slúžili výkresy architektúry v mierke 1:50 a \
              situácia daného územia.",
             cx.name(),
-            fill(
-                "splaškovou gravitačnou kanalizačnou prípojkou do verejnej splaškovej kanalizácie"
-            ),
-            fill("verejného vodovodu cez vodomernú šachtu"),
+            sewage_to(cx.model),
+            water_from(cx.model),
         ),
     ));
     blocks.push(Block::Chapter("1, Kanalizácia :".into()));
@@ -546,6 +605,39 @@ pub fn doc(cx: &Ctx) -> Doc {
         look: Look::Classic,
         header: cx.classic_header(),
         blocks,
+    }
+}
+
+/// Where the sewage goes, as the introduction says it, by what is
+/// drawn: a cesspit placed on the plot.
+fn sewage_to(m: &creabim_core::Model) -> String {
+    let cesspit = tzb::objects(m)
+        .into_iter()
+        .find_map(|(_, _, t)| creabim_core::catalogue::cesspit::of_key(tzb::catalogue_key(t)))
+        .map(|(t, _)| t);
+    match cesspit {
+        Some(t) => format!(
+            "gravitačnou kanalizačnou prípojkou do vodotesnej akumulačnej nádrže (žumpy) s \
+             objemom {} m³ na pozemku investora",
+            t.volume_text()
+        ),
+        None => {
+            fill("splaškovou gravitačnou kanalizačnou prípojkou do verejnej splaškovej kanalizácie")
+        }
+    }
+}
+
+/// Where the drinking water comes from, by what is drawn: a service pipe
+/// in the ground, through the water meter shaft placed.
+fn water_from(m: &creabim_core::Model) -> String {
+    let service = tzb::pipes(m, "SV")
+        .into_iter()
+        .any(|(_, p)| tzb::in_ground(p));
+    let shaft = !tzb::site_objects(m, "site-water-meter-shaft").is_empty();
+    match (service, shaft) {
+        (true, true) => "verejného vodovodu vodovodnou prípojkou cez vodomernú šachtu".into(),
+        (true, false) => "verejného vodovodu vodovodnou prípojkou".into(),
+        _ => fill("verejného vodovodu cez vodomernú šachtu"),
     }
 }
 

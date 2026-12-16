@@ -133,6 +133,10 @@ struct BoardRow {
     name: String,
     #[serde(default)]
     maker: String,
+    /// What it is, without its maker ("nopová systémová doska (EPS DEO
+    /// + čierna PS fólia 0,6 mm)").
+    #[serde(default)]
+    kind: String,
     #[serde(default)]
     ufh: Option<BoardSpec>,
 }
@@ -157,6 +161,16 @@ pub fn board_spec(name: &str) -> Option<(&'static str, &'static BoardSpec)> {
         .iter()
         .find(|b| b.name.trim() == name.trim())
         .and_then(|b| b.ufh.as_ref().map(|u| (b.maker.as_str(), u)))
+}
+
+/// What the system board named so is, without its maker (the reports,
+/// George 2026-12-16), where the program's table knows it.
+pub fn board_kind(name: &str) -> Option<&'static str> {
+    boards()
+        .iter()
+        .find(|b| b.name.trim() == name.trim())
+        .map(|b| b.kind.as_str())
+        .filter(|k| !k.trim().is_empty())
 }
 
 impl BoardSpec {

@@ -63,7 +63,7 @@ fn leaves_word(n: usize) -> String {
 
 /// What a window's profiles are made of, read from its material's name
 /// as PilonDesigner sorts them; plastic where the name tells nothing.
-fn profiles(model: &Model, id: ElementId) -> &'static str {
+pub(crate) fn profiles(model: &Model, id: ElementId) -> &'static str {
     let (name, category) = model
         .get(id)
         .and_then(|e| creabim_core::material_of(model, e))
