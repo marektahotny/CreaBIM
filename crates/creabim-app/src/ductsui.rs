@@ -101,6 +101,29 @@ impl CreaBimApp {
                     _ => None,
                 }
             });
+        // the Spiro bill, all the air systems' one after the other
+        let bill = self.memo.get("duct_bill", model, (), || {
+            ["VZP", "VZO", "VZC", "VZE"]
+                .into_iter()
+                .flat_map(|code| {
+                    creabim_services::extractfans::spiro_bill(model, code)
+                        .into_iter()
+                        .map(move |mut l| {
+                            l.name = format!("{code} · {}", l.name);
+                            l
+                        })
+                })
+                .collect::<Vec<_>>()
+        });
+        let own: std::collections::BTreeMap<String, f64> = model
+            .project_info()
+            .map(|(_, p)| p.prices.clone())
+            .unwrap_or_default();
+        let mut prices = self
+            .ducts_prices
+            .clone()
+            .unwrap_or_else(|| own.iter().map(|(k, v)| (k.clone(), num(*v, 2))).collect());
+        let mut save_prices = false;
         let mut insulate: Option<Vec<(ElementId, f64)>> = None;
         // the results are gathered while the window is drawn: the button
         // goes by what the last frame found
@@ -548,6 +571,17 @@ impl CreaBimApp {
                         }
                         ui.weak(t("The least thickness keeps the insulation's surface at or above the dew point of the room's air (STN EN ISO 12241 čl. 4.5; dew point by STN 73 0540-3, the room at its θint and φi of STN 73 0540-2 čl. 6.1.3). Round ducts as a cylinder, rectangular as ISO 12241 (Pe = Pi + 8s); the air inside and the duct's wall not counted (on the side of safety); λ at the mean temperature as the maker gives it. Outdoor and exhaust-to-outdoors air at θe; the heat of supply and extract ducts outside the heated rooms with the insulation on them."));
                     });
+                    ui.add_space(8.0);
+                    // the Spiro ducts as they are drawn, with the shop's
+                    // prices or the project's own (George 2026-12-16)
+                    crate::sheet::section(ui, "ducts.bill", t("Spiro ducts and fittings with prices"), |ui| {
+                        if bill.is_empty() {
+                            ui.weak(t("No round Spiro ducts drawn yet."));
+                        } else if super::extractui::priced_bill(ui, "ducts.bill.table", &bill, &mut prices, &own) {
+                            save_prices = true;
+                        }
+                        ui.weak(t("Counted from the drawn ducts: a bend where the way turns (45° steps), a tee where a duct joins another, a reducer where the diameter changes, a pipe coupling between the 1 m pieces the shop sells, a fitting coupling where two fittings meet. The whole bill of the ventilation (flexible hoses, insulation, valves, units) is in the schedule Výkaz materiálu VZT."));
+                    });
                 });
             });
         if let Some(id) = select {
@@ -588,6 +622,10 @@ impl CreaBimApp {
                 Ok(_) => self.status = format!("{}: {}", t("Ducts insulated"), change.len()),
                 Err(e) => self.status = format!("Couldn't do that: {e}"),
             }
+        }
+        self.ducts_prices = Some(prices.clone());
+        if (save_prices && self.save_own_prices(&prices)) || !open {
+            self.ducts_prices = None;
         }
         let found = found.with_settings(&start);
         if write_now {

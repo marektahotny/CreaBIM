@@ -41,6 +41,36 @@ impl Default for ExtractState {
 }
 
 impl CreaBimApp {
+    /// Keep the prices typed in a bill as the project's own; true when
+    /// they are saved.
+    pub(super) fn save_own_prices(
+        &mut self,
+        typed: &std::collections::BTreeMap<String, String>,
+    ) -> bool {
+        let t = crate::i18n::tr;
+        let Ok(m) = parse_prices(typed) else {
+            return false;
+        };
+        let mut info = self
+            .doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default();
+        info.prices = m;
+        let tx = creabim_core::set_project(self.doc.model(), info);
+        match self.doc.commit(tx) {
+            Ok(_) => {
+                self.status = t("Prices saved in the project. Ctrl+Z to undo.").to_string();
+                true
+            }
+            Err(e) => {
+                self.status = format!("Couldn't do that: {e}");
+                false
+            }
+        }
+    }
+
     /// `calc:extract` from the Ventilation tab: open the window.
     pub(super) fn extract_action(&mut self, head: &str, arg: &str) -> bool {
         if head != "calc" || arg != "extract" {
@@ -367,90 +397,17 @@ impl CreaBimApp {
                     ui.weak(t("The working point is where the fan's curve (maker's chart) meets the ducts' loss: Spiro friction (k 0.15 mm), bends, the valve and the outlet as the makers give them. Need: the room type's extract flow, or the flow typed on the valve. STN 73 4301 čl. 4.2.2.8 recommends forced extraction for bathrooms and WCs."));
                     ui.separator();
                     ui.label(egui::RichText::new(t("Bill")).strong());
-                    let bcols = [
-                        Col::text("Item"),
-                        Col::num("Qty", ""),
-                        Col::num("Catalogue price", ""),
-                        Col::num("Own price", "€ excl. VAT"),
-                        Col::num("Total", ""),
-                    ];
-                    sheet::show(ui, "vzt.extract.bill", &bcols, bill.len(), |row, i| {
-                        let b = &bill[i];
-                        row.cell(|ui| {
-                            ui.label(&b.name).on_hover_text(&b.source);
-                        });
-                        row.text(format!("{} {}", num(b.qty, if b.unit == "m" { 1 } else { 0 }), b.unit));
-                        row.text(b.catalogue.map_or(t("on request"), |(p, c)| format!("{} {c}", num(p, 2))));
-                        row.cell(|ui| {
-                            let text = prices.entry(b.key.clone()).or_default();
-                            ui.add(
-                                egui::TextEdit::singleline(text)
-                                    .desired_width(70.0)
-                                    .hint_text(t("catalogue")),
-                            )
-                            .on_hover_text(t("Your price per piece or metre, € without VAT; empty takes the catalogue's. Kept in the project once saved."));
-                        });
-                        row.text(
-                            b.price
-                                .map_or("–".into(), |(p, c)| format!("{} {c}", num(p * b.qty, 2))),
-                        );
-                    }, None);
-                    let typed = parse_prices(&prices);
-                    ui.horizontal_wrapped(|ui| {
-                        match &typed {
-                            Err(k) => {
-                                ui.colored_label(
-                                    ui.visuals().warn_fg_color,
-                                    format!("{}: {k}", t("Not a price")),
-                                );
-                            }
-                            Ok(m) if *m != own => {
-                                if ui.button(t("Save the prices in the project")).clicked() {
-                                    save_prices = true;
-                                }
-                            }
-                            Ok(_) => {}
-                        }
-                        let (with, without) = bill.iter().fold((0.0, 0.0), |(w, o), b| match b.price {
-                            Some((p, c)) if c.contains("s DPH") => (w + p * b.qty, o),
-                            Some((p, _)) => (w, o + p * b.qty),
-                            None => (w, o),
-                        });
-                        ui.label(format!(
-                            "{}: {} € {} + {} € {}",
-                            t("Total"),
-                            num(without, 2),
-                            t("excl. VAT"),
-                            num(with, 2),
-                            t("incl. VAT")
-                        ));
-                    });
-                    ui.weak(t("Catalogue prices are from the shops named in each item's source (move the mouse over it); a price you type replaces it in this project and is saved with it."));
+                    if priced_bill(ui, "vzt.extract.bill", bill, &mut prices, &own) {
+                        save_prices = true;
+                    }
                 });
             });
         if picked_now != picked {
             st.rooms = Some(picked_now.clone());
         }
-        let typed = parse_prices(&prices);
         st.prices = Some(prices);
-        if save_prices {
-            if let Ok(m) = typed {
-                let mut info = self
-                    .doc
-                    .model()
-                    .project_info()
-                    .map(|(_, p)| p.clone())
-                    .unwrap_or_default();
-                info.prices = m;
-                let tx = creabim_core::set_project(self.doc.model(), info);
-                match self.doc.commit(tx) {
-                    Ok(_) => {
-                        self.status = t("Prices saved in the project. Ctrl+Z to undo.").to_string();
-                        st.prices = None;
-                    }
-                    Err(e) => self.status = format!("Couldn't do that: {e}"),
-                }
-            }
+        if save_prices && self.save_own_prices(&st.prices.clone().unwrap_or_default()) {
+            st.prices = None;
         }
         if apply_recalc {
             let mut tx = Transaction::new("Recalculate the extract route");
@@ -532,6 +489,96 @@ impl CreaBimApp {
 
 /// The prices typed, by key: empty ones left out; the first that is no
 /// number given back.
+/// A bill with the shop's price and the project's own typed over it
+/// (George 2026-12-05): the table, the total and the button that keeps
+/// the prices typed in the project. True when it is pressed.
+pub(super) fn priced_bill(
+    ui: &mut egui::Ui,
+    id: &str,
+    bill: &[xf::BillLine],
+    prices: &mut std::collections::BTreeMap<String, String>,
+    own: &std::collections::BTreeMap<String, f64>,
+) -> bool {
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    use crate::sheet::{self, Col};
+    let mut save = false;
+    let bcols = [
+        Col::text("Item"),
+        Col::num("Qty", ""),
+        Col::num("Catalogue price", ""),
+        Col::num("Own price", "€ excl. VAT"),
+        Col::num("Total", ""),
+    ];
+    sheet::show(
+        ui,
+        id,
+        &bcols,
+        bill.len(),
+        |row, i| {
+            let b = &bill[i];
+            row.cell(|ui| {
+                ui.label(&b.name).on_hover_text(&b.source);
+            });
+            row.text(format!(
+                "{} {}",
+                num(b.qty, if b.unit == "m" { 1 } else { 0 }),
+                b.unit
+            ));
+            row.text(
+                b.catalogue
+                    .map_or(t("on request"), |(p, c)| format!("{} {c}", num(p, 2))),
+            );
+            row.cell(|ui| {
+            let text = prices.entry(b.key.clone()).or_default();
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .desired_width(70.0)
+                    .hint_text(t("catalogue")),
+            )
+            .on_hover_text(t("Your price per piece or metre, € without VAT; empty takes the catalogue's. Kept in the project once saved."));
+        });
+            row.text(
+                b.price
+                    .map_or("–".into(), |(p, c)| format!("{} {c}", num(p * b.qty, 2))),
+            );
+        },
+        None,
+    );
+    let typed = parse_prices(prices);
+    ui.horizontal_wrapped(|ui| {
+        match &typed {
+            Err(k) => {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("{}: {k}", t("Not a price")),
+                );
+            }
+            Ok(m) if m != own => {
+                if ui.button(t("Save the prices in the project")).clicked() {
+                    save = true;
+                }
+            }
+            Ok(_) => {}
+        }
+        let (with, without) = bill.iter().fold((0.0, 0.0), |(w, o), b| match b.price {
+            Some((p, c)) if c.contains("s DPH") => (w + p * b.qty, o),
+            Some((p, _)) => (w, o + p * b.qty),
+            None => (w, o),
+        });
+        ui.label(format!(
+            "{}: {} € {} + {} € {}",
+            t("Total"),
+            num(without, 2),
+            t("excl. VAT"),
+            num(with, 2),
+            t("incl. VAT")
+        ));
+    });
+    ui.weak(t("Catalogue prices are from the shops named in each item's source (move the mouse over it); a price you type replaces it in this project and is saved with it."));
+    save
+}
+
 fn parse_prices(
     typed: &std::collections::BTreeMap<String, String>,
 ) -> Result<std::collections::BTreeMap<String, f64>, String> {

@@ -577,6 +577,9 @@ pub struct CreaBimApp {
     /// The duct sizing's results, as the window found them last frame,
     /// are what the project holds.
     ducts_written: bool,
+    /// The prices being typed in the Duct sizing window's bill: the
+    /// project's own until changed.
+    ducts_prices: Option<std::collections::BTreeMap<String, String>>,
     /// The duct sizing window's velocities, while it is open.
     ducts: Option<creabim_services::ductsizing::Limits>,
     /// The heat recovery design window's options, while it is open.
@@ -853,6 +856,7 @@ impl CreaBimApp {
             cooling: None,
             air_balance: false,
             ducts_written: false,
+            ducts_prices: None,
             ducts: None,
             recuperation: None,
             extract: None,

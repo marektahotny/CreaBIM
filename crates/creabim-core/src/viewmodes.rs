@@ -720,6 +720,15 @@ impl Trade {
         if is_room_hrv(t) {
             return self == Trade::Ventilation;
         }
+        // so is the central unit and its duct box, though IFC calls the
+        // unit unitary equipment as it does a heat pump (its bill and
+        // colour: George 2026-12-16)
+        if t.catalogue
+            .as_deref()
+            .is_some_and(|k| k.starts_with(VZT_KEY))
+        {
+            return self == Trade::Ventilation;
+        }
         let class = t.ifc.class.to_ascii_lowercase();
         let family = crate::fixture::family_of_type(t);
         let heat = family.is_some_and(|f| {
@@ -860,6 +869,10 @@ pub fn penetration_trade(p: Option<&crate::Penetration>, name: &str) -> Option<T
 /// The catalogue key every decentral (room) heat recovery unit's type
 /// starts with, `vzt/dec/<code>`.
 pub const ROOM_HRV_KEY: &str = "vzt/dec/";
+
+/// What the catalogue keys of the ventilation's own units begin with
+/// (central unit, duct box, room unit).
+pub const VZT_KEY: &str = "vzt/";
 
 /// Is the object type `t` a decentral (room) heat recovery unit, one
 /// through the outer wall of its room ([`Belongs::Device`])?

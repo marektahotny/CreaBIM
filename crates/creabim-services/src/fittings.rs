@@ -271,6 +271,22 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 |t| t.size_label(p.nominal_mm, p.height_mm),
             )
         };
+        // a duct's sizes as its drawings write them (Ø125, 400/200), not
+        // its outside
+        let duct = t.is_some_and(|t| t.shape.is_some());
+        let szn = |v: f64| -> String {
+            match list.iter().find(|x| (x.pipe.outer_mm - v).abs() < 0.1) {
+                Some(x) if duct => size(x.pipe),
+                _ => sk(v),
+            }
+        };
+        // flexible hoses bend where they turn and meet only in the
+        // boxes at their ends (George 2026-12-16: no elbows or crosses
+        // in the bill of a radial hose system)
+        let flex = |p: &Pipe| pipe_types::by_id(&p.pipe_type).is_some_and(|t| t.flex);
+        if list.iter().all(|x| flex(x.pipe)) {
+            continue;
+        }
         let mut push = |kind, angle: Option<f64>, label: String, code: Option<&str>| {
             out.push(Fitting {
                 kind,
@@ -414,7 +430,7 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                     let it = item(t, "Reducer", d[0], Some(d[1]), None);
                     let label = match it {
                         Some(it) => format!("{} d{}/{}", it.name, sk(d[0]), sk(d[1])),
-                        None => format!("Redukcia {material} {}/{}", sk(d[0]), sk(d[1])),
+                        None => format!("Redukcia {material} {}/{}", szn(d[0]), szn(d[1])),
                     };
                     push(
                         FittingKind::Reducer,
@@ -488,7 +504,7 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                     let it = item(t, "Reducer", big, Some(small), None);
                     let label = match it {
                         Some(it) => format!("{} d{}/{}", it.name, sk(big), sk(small)),
-                        None => format!("Redukcia {material} {}/{}", sk(big), sk(small)),
+                        None => format!("Redukcia {material} {}/{}", szn(big), szn(small)),
                     };
                     push(
                         FittingKind::Reducer,
@@ -529,9 +545,9 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                             "T-kus".to_string()
                         },
                         if d[2] < d[0] - 0.1 {
-                            format!("{}/{}", sk(d[0]), sk(d[2]))
+                            format!("{}/{}", szn(d[0]), szn(d[2]))
                         } else {
-                            sk(d[0])
+                            szn(d[0])
                         }
                     ),
                 };
@@ -545,7 +561,7 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
             _ => push(
                 FittingKind::Cross,
                 None,
-                format!("Kríž {material} {}", sk(d[0])),
+                format!("Kríž {material} {}", szn(d[0])),
                 None,
             ),
         }

@@ -717,10 +717,15 @@ struct Graph {
 }
 
 fn graph(model: &Model) -> Graph {
+    graph_of(model, |p| p.kind() == SystemKind::AirExhaust)
+}
+
+/// The ducts `take` picks as a graph, with the valves on them.
+fn graph_of(model: &Model, take: impl Fn(&Pipe) -> bool) -> Graph {
     let pipes: Vec<(ElementId, &Pipe, DVec3, DVec3)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if p.kind() == SystemKind::AirExhaust && p.length() > 1e-6 => {
+            ElementKind::Pipe(p) if take(p) && p.length() > 1e-6 => {
                 let z = DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
                 Some((e.id, p, p.start + z, p.end + z))
             }
@@ -1915,11 +1920,14 @@ pub struct Fitting {
 /// has it, else a full tee and a reducer), a reducer where Ø changes,
 /// a pipe coupling between pieces of a straight run, and a fitting
 /// coupling where two fittings meet with no pipe between. Valves, the
-/// fan and the hood go straight into the duct.
-fn fittings(g: &Graph, on: &[bool]) -> Vec<Fitting> {
+/// fan and the hood go straight into the duct. Only what `mine` takes
+/// is counted: a fitting by the largest segment at it, a run's
+/// couplings by the run.
+fn fittings(g: &Graph, on: &[bool], mine: &dyn Fn(usize) -> bool) -> Vec<Fitting> {
     let mut out: Vec<Fitting> = vec![];
+    let allow = std::cell::Cell::new(true);
     let mut put = |key: String, name: String, price: Option<(f64, &'static str)>, n: f64| {
-        if n <= 0.0 {
+        if n <= 0.0 || !allow.get() {
             return;
         }
         match out.iter_mut().find(|f| f.key == key) {
@@ -1987,6 +1995,14 @@ fn fittings(g: &Graph, on: &[bool]) -> Vec<Fitting> {
         if valve_at[i] || ks.len() == 1 {
             continue;
         }
+        let owner = ks.iter().copied().fold(ks[0], |b, k| {
+            if g.segs[k].dn > g.segs[b].dn + 0.5 {
+                k
+            } else {
+                b
+            }
+        });
+        allow.set(mine(owner));
         if ks.len() == 2 {
             let (a, b) = (&g.segs[ks[0]], &g.segs[ks[1]]);
             let turn = (-away(i, ks[0]).dot(away(i, ks[1])))
@@ -2093,6 +2109,7 @@ fn fittings(g: &Graph, on: &[bool]) -> Vec<Fitting> {
             ends.push(kind[i]);
         }
         let d = g.segs[k0].dn;
+        allow.set(mine(k0));
         if len < 0.15 && ends.iter().all(|&e| e == 1) {
             put(
                 format!("spiro-spojka-tv-{d:.0}"),
@@ -2187,7 +2204,7 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             &format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
         );
     }
-    for f in fittings(&g, &on) {
+    for f in fittings(&g, &on, &|_| true) {
         add(
             &f.key,
             f.name,
@@ -2195,6 +2212,82 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             f.qty,
             f.price,
             &format!("počet z nakresleného potrubia; cena: {SPIRO_FITTINGS_SOURCE}"),
+        );
+    }
+    lines
+}
+
+/// The Spiro pipe type: round galvanised duct (STN EN 1506).
+pub const SPIRO_TYPE: &str = "VZK";
+
+/// The round Spiro ducts of the air system `system` (VZP, VZO, VZC,
+/// VZE) as they are drawn, for the take-off (George 2026-12-16, the
+/// whole of the ductwork, not only the extracts'): the duct by Ø and
+/// the fittings and couplings it is put together from, with the shop's
+/// price or the project's own.
+pub fn spiro_bill(model: &Model, system: &str) -> Vec<BillLine> {
+    // the Spiro of the air going the same way (supply, exhaust), so
+    // that a bend where one system's duct goes on as another's (the
+    // exhaust air out past the fan) is counted, once
+    let kind = creabim_core::mep::system(system).map(|s| s.kind);
+    let g = graph_of(model, |p| {
+        Some(p.kind()) == kind && p.pipe_type == SPIRO_TYPE && p.height_mm.is_none()
+    });
+    let ours: Vec<bool> = g
+        .segs
+        .iter()
+        .map(|s| {
+            matches!(model.get(s.pipe).map(|e| &e.kind),
+                Some(ElementKind::Pipe(p)) if p.system == system)
+        })
+        .collect();
+    let own = model.project_info().map(|(_, p)| &p.prices);
+    let mut lines: Vec<BillLine> = vec![];
+    let mut add = |key: String,
+                   name: String,
+                   unit: &'static str,
+                   qty: f64,
+                   catalogue: Option<(f64, &'static str)>,
+                   source: String| {
+        let mine = own.and_then(|m| m.get(&key)).copied();
+        lines.push(BillLine {
+            price: mine.map(|p| (p, OWN_PRICE)).or(catalogue),
+            own: mine.is_some(),
+            key,
+            name,
+            qty,
+            unit,
+            catalogue,
+            source,
+        });
+    };
+    let mut by_dn: Vec<(f64, f64)> = vec![];
+    for s in g.segs.iter().zip(&ours).filter(|x| *x.1).map(|x| x.0) {
+        match by_dn.iter_mut().find(|x| (x.0 - s.dn).abs() < 0.5) {
+            Some(x) => x.1 += s.len,
+            None => by_dn.push((s.dn, s.len)),
+        }
+    }
+    by_dn.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (d, l) in by_dn {
+        add(
+            duct_key(d),
+            format!("Potrubie Spiro Ø{d:.0} (pozink, STN EN 1506), bez tvaroviek"),
+            "m",
+            l,
+            spiro_price(d),
+            format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
+        );
+    }
+    let on = vec![true; g.points.len()];
+    for f in fittings(&g, &on, &|k| ours[k]) {
+        add(
+            f.key,
+            f.name,
+            "ks",
+            f.qty,
+            f.price,
+            format!("počet z nakresleného potrubia; cena: {SPIRO_FITTINGS_SOURCE}"),
         );
     }
     lines

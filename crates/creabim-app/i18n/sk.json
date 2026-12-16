@@ -12367,5 +12367,8 @@
  "Writes in the pipe's size (Ø160, 400/200)": "Vpíše rozmer potrubia (Ø160, 400/200)",
  "Writes in the air's velocity in the duct, m/s": "Vpíše rýchlosť vzduchu v potrubí, m/s",
  "Writes in the air flowing through the duct, m3/h": "Vpíše prietok vzduchu potrubím, m3/h",
- "{Ø}, {v} and {Q} in the text are read from the pipe the arrow points at and follow every change of it; the velocity and flow come from the duct sizing (supply and extract air).": "{Ø}, {v} a {Q} v texte sa čítajú z potrubia, na ktoré ukazuje šípka, a menia sa s každou jeho zmenou; rýchlosť a prietok sú z dimenzovania potrubí (prívod a odvod vzduchu)."
+ "{Ø}, {v} and {Q} in the text are read from the pipe the arrow points at and follow every change of it; the velocity and flow come from the duct sizing (supply and extract air).": "{Ø}, {v} a {Q} v texte sa čítajú z potrubia, na ktoré ukazuje šípka, a menia sa s každou jeho zmenou; rýchlosť a prietok sú z dimenzovania potrubí (prívod a odvod vzduchu).",
+ "Spiro ducts and fittings with prices": "Potrubie Spiro a tvarovky s cenami",
+ "No round Spiro ducts drawn yet.": "Zatiaľ nie je nakreslené žiadne kruhové potrubie Spiro.",
+ "Counted from the drawn ducts: a bend where the way turns (45° steps), a tee where a duct joins another, a reducer where the diameter changes, a pipe coupling between the 1 m pieces the shop sells, a fitting coupling where two fittings meet. The whole bill of the ventilation (flexible hoses, insulation, valves, units) is in the schedule Výkaz materiálu VZT.": "Spočítané z nakresleného potrubia: koleno, kde trasa zatáča (po 45°), T-kus, kde sa potrubie napája na iné, prechod, kde sa mení priemer, spojka na potrubie medzi 1 m kusmi, ako ich predáva obchod, a spojka na tvarovku, kde sa stretnú dve tvarovky. Celý výkaz VZT (flexibilné hadice, izolácia, ventily, jednotky) je vo výkaze „Výkaz materiálu VZT“."
 }
