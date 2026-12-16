@@ -144,8 +144,14 @@ fn bill(model: &Model, part: Part) -> Schedule {
         let mut sizes: Vec<(String, String, f64, f64, ElementId)> = vec![];
         // (kind's name, count, first valve)
         let mut valves: Vec<(String, usize, ElementId)> = vec![];
+        // the round Spiro ducts are billed as the shop sells them: the
+        // duct by Ø, its fittings and couplings (George 2026-12-16)
+        let mut spiro: Option<ElementId> = None;
         for e in model.iter() {
             match &e.kind {
+                ElementKind::Pipe(p) if p.system == s.code && is_spiro(p) => {
+                    spiro.get_or_insert(e.id);
+                }
                 // the underfloor heating's pipes are in its own bill
                 ElementKind::Pipe(p) if p.system == s.code && !creabim_core::mep::is_ufh(e) => {
                     let t = creabim_services::pipe_types::by_id(&p.pipe_type);
@@ -186,6 +192,16 @@ fn bill(model: &Model, part: Part) -> Schedule {
                             p.port_mm
                         );
                     }
+                    // an air valve, outlet or fan as the product chosen
+                    // on it (George 2026-12-16: the whole of the VZT's
+                    // bill to price)
+                    if let Some(title) = v.product.as_deref().and_then(|id| match v.kind.as_str() {
+                        "ventilator" => creabim_services::extractfans::fan(id)
+                            .map(|f| format!("{name} {} {}", f.maker, f.name)),
+                        _ => creabim_services::extractfans::valve(id).map(|a| a.title()),
+                    }) {
+                        name = title;
+                    }
                     // a drain accessory as the product it is, by its
                     // maker's code (George 2026-12-09)
                     if let Some(ElementKind::Pipe(p)) = model.get(v.pipe).map(|h| &h.kind) {
@@ -223,6 +239,18 @@ fn bill(model: &Model, part: Part) -> Schedule {
                 [system.clone(), name, size, metres(length), "m".into()],
             ));
         }
+        if let Some(id) = spiro {
+            for l in creabim_services::extractfans::spiro_bill(model, s.code) {
+                let qty = if l.unit == "m" {
+                    total += l.qty;
+                    metres(l.qty)
+                } else {
+                    format!("{:.0}", l.qty)
+                };
+                let unit = if l.unit == "m" { "m".into() } else { tr("pcs") };
+                rows.push(row(id, [system.clone(), l.name, String::new(), qty, unit]));
+            }
+        }
         // the fittings where its pipes meet (heating: George 2026-11-27);
         // a refrigerant set's soft copper is bent, not joined by elbows
         // and in water and gas their reducers, as the drawings mark them
@@ -233,6 +261,13 @@ fn bill(model: &Model, part: Part) -> Schedule {
             let found: Vec<creabim_services::fittings::Fitting> = fittings
                 .iter()
                 .filter(|f| f.system == s.code)
+                // a Spiro run's own are in its lines above
+                .filter(|f| {
+                    !f.pipes.iter().all(|id| {
+                        matches!(model.get(*id).map(|e| &e.kind),
+                            Some(ElementKind::Pipe(p)) if is_spiro(p))
+                    })
+                })
                 .cloned()
                 .collect();
             for l in creabim_services::fittings::summary(&found) {
@@ -302,6 +337,13 @@ fn bill(model: &Model, part: Part) -> Schedule {
     }
 }
 
+/// A round galvanised Spiro duct of an air system.
+fn is_spiro(p: &creabim_core::mep::Pipe) -> bool {
+    p.kind().is_air()
+        && p.pipe_type == creabim_services::extractfans::SPIRO_TYPE
+        && p.height_mm.is_none()
+}
+
 /// The rows of a split heat pump's refrigerant sets: each item of
 /// [`creabim_services::refrigerant::bill`] summed over the runs, the
 /// copper tubes counted in the total.
@@ -354,8 +396,8 @@ fn insulation_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
     let s: creabim_services::floorheat::Settings =
         creabim_core::results::settings_of(model, "floorheat").unwrap_or_default();
     let insulation = tr("Insulation");
-    // (item, size, length, first pipe)
-    let mut lines: Vec<(String, String, f64, ElementId)> = vec![];
+    // (item, size, quantity, first pipe, unit)
+    let mut lines: Vec<(String, String, f64, ElementId, &str)> = vec![];
     for e in model.iter() {
         let ElementKind::Pipe(p) = &e.kind else {
             continue;
@@ -365,6 +407,22 @@ fn insulation_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
         }
         let mm = p.insulation();
         if mm <= 0.0 || p.kind() == K::Refrigerant {
+            continue;
+        }
+        // a duct's is a mat wrapped round it, sold by its area: the
+        // outside of the mat (George 2026-12-16)
+        if p.kind().is_air() {
+            let t = mm / 1000.0;
+            let girth = match p.height_mm {
+                Some(h) => 2.0 * (p.nominal_mm + h) / 1000.0 + 8.0 * t,
+                None => std::f64::consts::PI * (p.outer_mm / 1000.0 + 2.0 * t),
+            };
+            let item = format!("{} {:.0} mm", insulation, mm);
+            let size = String::new();
+            match lines.iter_mut().find(|x| x.0 == item && x.4 == "m²") {
+                Some(x) => x.2 += p.length() * girth,
+                None => lines.push((item, size, p.length() * girth, e.id, "m²")),
+            }
             continue;
         }
         // the water's temperature, for the tube's λ
@@ -400,15 +458,18 @@ fn insulation_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
                 },
             ),
         };
-        match lines.iter_mut().find(|x| x.0 == item && x.1 == size) {
+        match lines
+            .iter_mut()
+            .find(|x| x.0 == item && x.1 == size && x.4 == "m")
+        {
             Some(x) => x.2 += p.length(),
-            None => lines.push((item, size, p.length(), e.id)),
+            None => lines.push((item, size, p.length(), e.id, "m")),
         }
     }
-    for (item, size, len, id) in lines {
+    for (item, size, len, id, unit) in lines {
         rows.push(row(
             id,
-            [insulation.clone(), item, size, metres(len), "m".into()],
+            [insulation.clone(), item, size, metres(len), unit.into()],
         ));
     }
 }
@@ -447,7 +508,16 @@ fn device_rows(model: &Model, part: Part, rows: &mut Vec<Row>) {
         if !ours {
             continue;
         }
-        let name = tr(&e.name);
+        // a ventilation unit by its product, not by the room it stands
+        // in ("… 1.02"), so that each is counted once by type
+        let vzt = creabim_core::objects::type_of(model, e).is_some_and(|t| {
+            t.catalogue
+                .as_deref()
+                .is_some_and(|k| k.starts_with(creabim_core::viewmodes::VZT_KEY))
+        });
+        let name = creabim_core::types::type_of(model, e)
+            .filter(|_| vzt)
+            .map_or_else(|| tr(&e.name), |(t, _)| tr(&t.name));
         match objects.iter_mut().find(|x| x.0 == name) {
             Some(x) => x.1 += 1,
             None => objects.push((name, 1, e.id)),
@@ -906,6 +976,93 @@ mod tests {
         // through the schedules' door too
         let by = crate::schedule::schedule(doc.model(), ScheduleCategory::PipeList);
         assert_eq!(by.rows.len(), s.rows.len());
+    }
+
+    /// A duct of `system` and `kind` from `a` to `b`, Ø `d` mm.
+    fn duct(level: ElementId, system: &str, kind: &str, a: DVec3, b: DVec3, d: f64) -> Element {
+        let gp = kind == "GP";
+        Element::new(
+            "Duct",
+            ElementKind::Pipe(Pipe {
+                level,
+                system: system.into(),
+                start: a,
+                end: b,
+                pipe_type: kind.into(),
+                nominal_mm: d,
+                outer_mm: if gp { 90.0 } else { d + 1.0 },
+                inner_mm: d,
+                height_mm: None,
+                insulation_mm: if gp { 0.0 } else { 30.0 },
+                insulation_set: true,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
+            }),
+        )
+    }
+
+    #[test]
+    fn the_ventilation_bills_its_spiro_as_sold_and_bends_its_hoses() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let (z, o) = (2.5 * DVec3::Z, DVec3::new(20.0, 20.0, 0.0));
+        let p = |x: f64, y: f64| o + z + DVec3::new(x, y, 0.0);
+        // an exhaust Spiro Ø125: 2,5 m straight on (two pieces), a
+        // square turn, 1 m on; out past the fan as the exhaust to
+        // outdoors Ø125 turning up
+        let mut tx = Transaction::new("ducts");
+        for (sys, a, b) in [
+            ("VZO", p(0.0, 0.0), p(1.5, 0.0)),
+            ("VZO", p(1.5, 0.0), p(2.5, 0.0)),
+            ("VZO", p(2.5, 0.0), p(2.5, 1.0)),
+            ("VZE", p(2.5, 1.0), p(2.5, 1.0) + DVec3::Z),
+        ] {
+            tx = tx.insert(duct(level, sys, "VZK", a, b, 125.0));
+        }
+        // a radial hose turning twice, drawn in three pieces
+        for (a, b) in [
+            (p(0.0, 5.0), p(2.0, 5.0)),
+            (p(2.0, 5.0), p(2.0, 7.0)),
+            (p(2.0, 7.0), p(4.0, 7.0)),
+        ] {
+            tx = tx.insert(duct(level, "VZO", "GP", a, b, 75.0));
+        }
+        doc.commit(tx).unwrap();
+        let s = pipes(
+            doc.model(),
+            Some(creabim_core::viewmodes::Trade::Ventilation),
+        );
+        let qty = |item: &str| {
+            s.rows
+                .iter()
+                .filter(|r| r.cells[1] == item)
+                .map(|r| r.cells[3].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            qty("Potrubie Spiro Ø125 (pozink, STN EN 1506), bez tvaroviek"),
+            ["3,5", "1,0"]
+        );
+        // the bend where the run turns, and the one where the exhaust
+        // goes on out to the outdoors, each once
+        assert_eq!(qty("Spiro koleno 90° Ø125"), ["2"]);
+        // 2,5 m in 1 m pieces, 1 m in one
+        assert_eq!(qty("Spiro spojka na potrubie Ø125"), ["2"]);
+        // the hose bends: no elbow, no cross of its own
+        assert!(
+            s.rows.iter().all(|r| !r.cells[1].contains("PE-HD")),
+            "{:?}",
+            s.rows
+        );
+        assert_eq!(
+            qty("VZT flexibilné PE potrubie ATREA GP (radiálny rozvod)"),
+            ["6,0"]
+        );
+        // the Spiro's mat by its area: π·(0,126 + 0,06)·4,5 m
+        let ins: Vec<&Row> = s.rows.iter().filter(|r| r.cells[4] == "m²").collect();
+        assert_eq!(ins.len(), 1);
+        assert_eq!(ins[0].cells[3], "2,6");
     }
 
     #[test]
