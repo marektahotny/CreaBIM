@@ -3513,11 +3513,12 @@ impl CreaBimApp {
                         }
                         // guides show as their own lines in 3D; underlays stay in the plan
                         PlanItem::Line {
-                            pen: Pen::Guide | Pen::Underlay,
+                            pen: Pen::Guide | Pen::Underlay | Pen::Working,
                             ..
                         }
                         | PlanItem::Arc {
-                            pen: Pen::Underlay, ..
+                            pen: Pen::Underlay | Pen::Working,
+                            ..
                         } => {}
                         PlanItem::Line { a, b, .. } => seg(*a, *b, c),
                         PlanItem::Arc {
@@ -13146,6 +13147,25 @@ crate::props::row(ui, "File names", |ui| {
                 ElementKind::GridGroup(g) => {
                     label = self.grid_group_properties(ui, id, g);
                 }
+                // an outline of a kind of surface (George 2026-12-16):
+                // only what it is, its description and its area; its
+                // outline is edited by its points in the site plan
+                ElementKind::Sketch(sk) if crate::sketch::is_surface(sk) => {
+                    if let Some(l) = crate::sketch::surface_fields(ui, sk) {
+                        label = l;
+                    }
+                    let area = creabim_core::polygon::signed_area2(&sk.outline()).abs() / 2.0;
+                    crate::props::row(ui, "Area", |ui| {
+                        ui.label(crate::units::area(area));
+                    });
+                    crate::props::row(ui, "Points", |ui| {
+                        ui.label(sk.points.len().to_string());
+                    });
+                    crate::props::note(
+                        ui,
+                        "Edit its outline in the site plan by its points: drag a corner or an edge's middle; right-click a corner for Remove corner, an edge for Add corner here, or use Insert point and Offset edge. Move, copy and delete it as any element. The long profiles of the connections follow every change.",
+                    );
+                }
                 ElementKind::Sketch(sk) => {
                     match crate::sketch::properties(ui, sk) {
                         crate::sketch::Edit::Done(l) => label = l,
@@ -13807,8 +13827,13 @@ crate::props::row(ui, "File names", |ui| {
         // what can be made from it, in a section of its own (MU40: it hung
         // glued under Settings): a profile of its shape (a sweep's Profile
         // section has Save as new for that), even parts of its length
-        let make =
-            !own_profile && creabim_core::profiles::from_shape(self.doc.model(), id).is_some();
+        // (not of an outline of a kind of surface: it is a site plan's
+        // working outline, nothing to make a profile of)
+        let surface = matches!(self.doc.model().get(id).map(|e| &e.kind),
+            Some(ElementKind::Sketch(sk)) if crate::sketch::is_surface(sk));
+        let make = !own_profile
+            && !surface
+            && creabim_core::profiles::from_shape(self.doc.model(), id).is_some();
         let divide = creabim_core::divide::span(self.doc.model(), id).is_some();
         if (make || divide) && self.prop_header(ui, "make", "Make from it", true, None) {
             if make

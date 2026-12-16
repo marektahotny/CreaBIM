@@ -12010,6 +12010,7 @@
  "GRAVEL AREA": "ŠTRKOVÁ PLOCHA",
  "DITCH": "RIGOL",
  "Kind of surface": "Druh povrchu",
+ "Edit its outline in the site plan by its points: drag a corner or an edge's middle; right-click a corner for Remove corner, an edge for Add corner here, or use Insert point and Offset edge. Move, copy and delete it as any element. The long profiles of the connections follow every change.": "Obrys upravíte v situácii po bodoch: ťahajte roh alebo stred hrany; pravým klikom na roh Odstrániť roh, na hranu Pridať roh sem, alebo Vložiť bod a Odsadiť hranu. Presúvate, kopírujete a mažete ho ako každý prvok. Pozdĺžne profily prípojok sa prepočítajú po každej zmene.",
  "– none –": "– žiadny –",
  "Written after the kind in the long profile": "Píše sa za druh povrchu v pozdĺžnom profile",
  "What the ground is inside this outline: the long profiles of the water and sewer connections split their row \"Kind of surface\" where the route crosses it. Not printed.": "Aký je terén vnútri tohto obrysu: pozdĺžne profily vodovodnej a kanalizačnej prípojky rozdelia riadok „Druh povrchu“ tam, kde ho trasa prechádza. Netlačí sa.",
