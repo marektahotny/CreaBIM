@@ -152,7 +152,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             &mut items,
             id,
             DVec2::new(mid(3), cy),
-            &if r.pieces.is_some() {
+            &if r.pieces.is_some() || r.developed_mm <= 0.0 {
                 "-".to_string()
             } else {
                 num(r.developed_mm)
@@ -797,6 +797,56 @@ fn sign(items: &mut Vec<PlanItem>, id: ElementId, row: &Row, c: DVec2, w: f64, h
                 l(apron[0], f0);
                 l(apron[1], f1);
             }
+            RowKind::DormerAbutment => {
+                // a cheek standing on the slope, the sheet turned up its
+                // face and out over the roof
+                let s = (w * 0.25).min(h * 0.4);
+                let fall = DVec2::new(1.0, -0.45).normalize();
+                let a = c + DVec2::new(-s * 1.6, s * 0.55);
+                let b = a + fall * s * 3.4;
+                l(a, b);
+                let foot = a + fall * s * 1.4;
+                let top = foot + DVec2::new(0.0, s * 1.4);
+                let back = foot + DVec2::new(-s * 0.35, 0.0) + fall * (-s * 0.35 * 0.45);
+                l(foot, top);
+                l(back, back + DVec2::new(0.0, s * 1.4 + s * 0.16));
+                l(top, back + DVec2::new(0.0, s * 1.4 + s * 0.16));
+                // the flashing: up the face, onto the roof
+                let up = foot + DVec2::new(s * 0.08, s * 0.45);
+                let low = foot + DVec2::new(s * 0.08, 0.0) + fall * (s * 0.9);
+                polyline(
+                    &mut l,
+                    &[
+                        up,
+                        foot + DVec2::new(s * 0.08, s * 0.05),
+                        low + DVec2::new(0.0, s * 0.05),
+                    ],
+                );
+            }
+            RowKind::DormerValley | RowKind::DormerJunction => {
+                // two slopes meeting, the sheet laid in the fold
+                let s = (w * 0.3).min(h * 0.45);
+                let deep = if kind == RowKind::DormerValley {
+                    s * 0.55
+                } else {
+                    s * 0.2
+                };
+                let (a, m, b) = (
+                    c + DVec2::new(-s * 1.5, s * 0.5),
+                    c + DVec2::new(0.0, s * 0.5 - deep),
+                    c + DVec2::new(s * 1.5, s * 0.5),
+                );
+                polyline(&mut l, &[a, m, b]);
+                let lift = DVec2::new(0.0, s * 0.08);
+                polyline(
+                    &mut l,
+                    &[a.lerp(m, 0.55) + lift, m + lift, m.lerp(b, 0.45) + lift],
+                );
+                l(a, a + BACK * s);
+                l(m, m + BACK * s);
+                l(b, b + BACK * s);
+                polyline(&mut l, &[a + BACK * s, m + BACK * s, b + BACK * s]);
+            }
             RowKind::Outlet => {
                 // the outlet's bowl seen from above and in front
                 let r = (w.min(h) * 0.25).min(5.0);
@@ -869,7 +919,11 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
             cells: vec![
                 r.mark.clone(),
                 r.description.clone(),
-                num(r.developed_mm),
+                if r.developed_mm > 0.0 {
+                    num(r.developed_mm)
+                } else {
+                    "-".into()
+                },
                 length_cell(&r),
                 note_lines(&r).join(", "),
             ],

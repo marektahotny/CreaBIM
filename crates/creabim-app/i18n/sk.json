@@ -12703,5 +12703,21 @@
  "Mansard roof": "Mansardová strecha",
  "Half-hips": "Polvalby",
  "Every gable end turned into a half-hip (polvalbová strecha): an upright gable below, a hip over it": "Každý štít zmenený na polvalbu (polvalbová strecha): dole zvislý štít, nad ním valba",
- "Half-hip roof": "Polvalbová strecha"
+ "Half-hip roof": "Polvalbová strecha",
+ "Arch": "Oblúk",
+ "Arched dormer": "Oblúkový vikier",
+ "Eyebrow dormer": "Vikier volské oko",
+ "Napoleon dormer": "Napoleonský vikier",
+ "Trapezoid dormer": "Trapézový vikier",
+ "Its shape (PREFA's chart of dormers): gable, hipped, shed, triangular, arched, eyebrow, Napoleon or trapezoid": "Tvar vikiera (podľa prehľadu PREFA): sedlový, valbový, pultový, štítový (trojboký), oblúkový, volské oko, napoleonský alebo trapézový",
+ "Rise of the arch": "Vzopätie oblúka",
+ "The arch's crown over its springing (half the width: a half-round)": "Výška vrcholu oblúka nad pätkami (polovica šírky = polkruh)",
+ "Side slopes": "Bočné roviny",
+ "The pitch of the slopes either side, running down onto the main roof": "Sklon bočných rovín, ktoré zbiehajú na hlavnú strechu",
+ "Dormer arch": "Oblúk vikiera",
+ "The arch's rise over its springing": "Vzopätie oblúka nad pätkami",
+ "The arch's span, springing to springing": "Rozpätie oblúka medzi pätkami",
+ "Barrel": "Valená",
+ "Both slopes one arch (valená strecha): a circular segment over the span, its rise under Slopes by edge": "Obe roviny ako jeden oblúk (valená strecha): kruhový úsek nad rozpätím, vzopätie v časti Sklony po hranách",
+ "Barrel roof": "Valená strecha"
 }

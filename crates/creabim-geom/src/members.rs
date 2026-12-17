@@ -626,6 +626,24 @@ fn varied_layer_mesh(
     }
     // the depths square to the slopes
     let (d0, d1) = (from / main, to / main);
+    // an arch's springing is cut square to it, not plumb: each depth's
+    // outline moves out there by d · sin θ (θ its first strip's slope)
+    let nb = r.boundary.len();
+    let radial: Vec<f64> = (0..eaves.len())
+        .map(|i| match (eaves.len() == nb, r.slope(i)) {
+            (true, members::RoofSlope::Arch { .. }) => {
+                r.edge_pitch(i).map_or(0.0, |p| p.to_radians().sin())
+            }
+            _ => 0.0,
+        })
+        .collect();
+    let outline = |d: f64| -> Vec<DVec2> {
+        if radial.iter().all(|s| *s == 0.0) {
+            return eaves.clone();
+        }
+        let by: Vec<f64> = radial.iter().map(|s| s * d).collect();
+        members::offset_edges(&eaves, &by)
+    };
     let shifted =
         |d: f64| -> Vec<(DVec2, f64)> { planes.iter().map(|(g, c)| (*g, c + d * k(*g))).collect() };
     let z = |p: DVec2, d: f64| {
@@ -638,6 +656,7 @@ fn varied_layer_mesh(
     let pieces = |d: f64| -> Vec<(Vec<DVec2>, DVec2)> {
         let pl = shifted(d);
         let mut out = vec![];
+        let eaves = outline(d);
         for (k, &(gi, ci)) in pl.iter().enumerate() {
             let mut poly = eaves.clone();
             for (m, &(gj, cj)) in pl.iter().enumerate() {
@@ -668,19 +687,27 @@ fn varied_layer_mesh(
     // the edges all round, broken wherever a fold of the top or the
     // underside meets them
     let ccw = crate::triangulate::signed_area2(&eaves) > 0.0;
-    let n = eaves.len();
+    let (lo_out, hi_out) = (outline(d0), outline(d1));
+    let n = eaves.len().min(lo_out.len()).min(hi_out.len());
     for i in 0..n {
-        let (a, b) = (eaves[i], eaves[(i + 1) % n]);
+        let (a, b) = (lo_out[i], lo_out[(i + 1) % n]);
+        let (a1, b1) = (hi_out[i], hi_out[(i + 1) % n]);
         let ab = b - a;
         let len2 = ab.length_squared();
         if len2 < 1e-12 {
             continue;
         }
         let mut ts = vec![0.0, 1.0];
-        for (pts, _) in lo.iter().chain(hi.iter()) {
+        for ((pts, _), (s, e)) in lo
+            .iter()
+            .map(|x| (x, (a, b)))
+            .chain(hi.iter().map(|x| (x, (a1, b1))))
+        {
+            let se = e - s;
+            let l2 = se.length_squared().max(1e-12);
             for p in pts {
-                let t = (*p - a).dot(ab) / len2;
-                if (0.0..=1.0).contains(&t) && p.distance(a + ab * t) < 1e-6 {
+                let t = (*p - s).dot(se) / l2;
+                if (0.0..=1.0).contains(&t) && p.distance(s + se * t) < 1e-6 {
                     ts.push(t);
                 }
             }
@@ -689,14 +716,16 @@ fn varied_layer_mesh(
         ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
         let e = ab.normalize();
         let out = if ccw { -e.perp() } else { e.perp() };
+        let ab1 = b1 - a1;
         for w in ts.windows(2) {
             let (p, q) = (a + ab * w[0], a + ab * w[1]);
+            let (p1, q1) = (a1 + ab1 * w[0], a1 + ab1 * w[1]);
             m.add_quad(
                 [
                     p.extend(z(p, d0)),
                     q.extend(z(q, d0)),
-                    q.extend(z(q, d1)),
-                    p.extend(z(p, d1)),
+                    q1.extend(z(q1, d1)),
+                    p1.extend(z(p1, d1)),
                 ],
                 out.extend(0.0),
             );

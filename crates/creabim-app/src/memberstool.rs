@@ -2112,6 +2112,7 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                                                 1 => RoofSlope::Pitch(rises.unwrap_or(r.pitch)),
                                                 3 => mansard(r),
                                                 4 => half_hip(r),
+                                                5 => arch(r, i),
                                                 _ => RoofSlope::Gable,
                                             };
                                             r.set_slope(i, s);
@@ -2136,7 +2137,12 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                         });
                     });
                     // a mansard's or half-hip's numbers on a line of their own
-                    if matches!(now, RoofSlope::Mansard { .. } | RoofSlope::HalfHip { .. }) {
+                    if matches!(
+                        now,
+                        RoofSlope::Mansard { .. }
+                            | RoofSlope::HalfHip { .. }
+                            | RoofSlope::Arch { .. }
+                    ) {
                         crate::props::row(ui, "", |ui| {
                             ui.horizontal(|ui| {
                                 if let RoofSlope::Mansard { lower, upper, at } = now {
@@ -2156,6 +2162,22 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                                         .changed();
                                     if c {
                                         r.set_slope(i, RoofSlope::Mansard { lower: lo, upper: up, at: h });
+                                        label = "Roof edge slope";
+                                    }
+                                }
+                                if let RoofSlope::Arch { rise, span } = now {
+                                    let (mut h, mut w) = (rise, span);
+                                    let mut c = false;
+                                    c |= ui
+                                        .add(crate::units::drag(&mut h).range(0.05..=20.0))
+                                        .on_hover_text(crate::i18n::t("The arch's rise over its springing"))
+                                        .changed();
+                                    c |= ui
+                                        .add(crate::units::drag(&mut w).range(0.5..=60.0))
+                                        .on_hover_text(crate::i18n::t("The arch's span, springing to springing"))
+                                        .changed();
+                                    if c {
+                                        r.set_slope(i, RoofSlope::Arch { rise: h.min(w / 2.0), span: w });
                                         label = "Roof edge slope";
                                     }
                                 }
@@ -2198,6 +2220,23 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                         }
                     }
                     label = "Mansard roof";
+                }
+                if r.shape == RoofShape::Gable
+                    && crate::props::action(
+                        ui,
+                        "",
+                        "Barrel",
+                        "Both slopes one arch (valená strecha): a circular segment over the span, its rise under Slopes by edge",
+                        true,
+                    )
+                    .clicked()
+                {
+                    for i in 0..n {
+                        if r.edge_pitch(i).is_some() {
+                            r.set_slope(i, arch(r, i));
+                        }
+                    }
+                    label = "Barrel roof";
                 }
                 let gables = (0..n).any(|i| r.edge_pitch(i).is_none());
                 if crate::props::action(
@@ -3844,6 +3883,26 @@ fn roof_glyph(p: &egui::Painter, r: egui::Rect, st: egui::Stroke, s: RoofShape) 
             ]);
             line(&[(0.2, 0.65), (0.2, 0.85), (0.8, 0.85), (0.8, 0.65)]);
         }
+    }
+}
+
+/// An arch to start from over edge `i` (the designer types the real
+/// rise): spanning to the farthest corner across, a quarter of the span
+/// high.
+fn arch(r: &creabim_core::Roof, i: usize) -> creabim_core::members::RoofSlope {
+    let n = r.boundary.len();
+    let a = r.boundary[i];
+    let inward = (r.boundary[(i + 1) % n] - a).normalize_or_zero().perp();
+    let span = r
+        .boundary
+        .iter()
+        .map(|p| (*p - a).dot(inward).abs())
+        .fold(0.0, f64::max)
+        .max(0.5);
+    let span = (span * 100.0).round() / 100.0;
+    creabim_core::members::RoofSlope::Arch {
+        rise: (span / 4.0 * 100.0).round() / 100.0,
+        span,
     }
 }
 

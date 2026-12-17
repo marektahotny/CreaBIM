@@ -106,7 +106,7 @@ pub fn click(
     let level_z = creabim_core::members::elevation(model, r.level);
     let pitch = if draft.pitch > 0.0 {
         draft.pitch
-    } else if draft.kind == DormerKind::Shed {
+    } else if matches!(draft.kind, DormerKind::Shed | DormerKind::Trapezoid) {
         SHED_PITCH
     } else {
         slope.pitch()
@@ -120,6 +120,8 @@ pub fn click(
         eave: slope.top_at(p) + draft.front - level_z,
         pitch: (pitch * 10.0).round() / 10.0,
         overhang: draft.overhang,
+        rise: 0.0,
+        side_pitch: 0.0,
         parts: Default::default(),
     };
     if let Some(why) = dormer::check(model, &d).into_iter().next() {
@@ -157,7 +159,7 @@ pub fn tool_options(d: &DormerDraft) -> Vec<serde_json::Value> {
         json!({
             "kind": "menu", "key": "dormer.kind", "label": "Dormer",
             "value": kind_label(d.kind),
-            "hint": "Its shape: gable, hipped, shed, or a triangular gable rising out of the roof",
+            "hint": "Its shape (PREFA's chart of dormers): gable, hipped, shed, triangular, arched, eyebrow, Napoleon or trapezoid",
         }),
         num(
             "dormer_width",
@@ -170,7 +172,7 @@ pub fn tool_options(d: &DormerDraft) -> Vec<serde_json::Value> {
             "Across the front wall's outer faces",
         ),
     ];
-    if d.kind.has_cheeks() {
+    if d.kind.has_eave() {
         out.push(num(
             "dormer_front",
             "Front height",
@@ -182,16 +184,18 @@ pub fn tool_options(d: &DormerDraft) -> Vec<serde_json::Value> {
             "The front wall's height over the main roof, up to the dormer's eave",
         ));
     }
-    out.push(num(
-        "dormer_pitch",
-        "Pitch",
-        d.pitch,
-        "°",
-        1.0,
-        0.0,
-        80.0,
-        "Its roof's pitch; 0 takes the main roof's (a shed dormer 15°, flatter than the main roof)",
-    ));
+    if d.kind.has_pitch() {
+        out.push(num(
+            "dormer_pitch",
+            "Pitch",
+            d.pitch,
+            "°",
+            1.0,
+            0.0,
+            80.0,
+            "Its roof's pitch; 0 takes the main roof's (a shed dormer 15°, flatter than the main roof)",
+        ));
+    }
     out.push(num(
         "dormer_overhang",
         "Overhang",
@@ -252,7 +256,7 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str 
             for k in DormerKind::ALL {
                 if ui.selectable_label(k == d.kind, kind_label(k)).clicked() && k != d.kind {
                     // a shed dormer flatter than the main roof
-                    if k == DormerKind::Shed {
+                    if matches!(k, DormerKind::Shed | DormerKind::Trapezoid) {
                         if let Some(s) = dormer::slope_under(model, d.roof, d.at) {
                             if d.pitch >= s.pitch() - 0.5 {
                                 d.pitch = SHED_PITCH.min(s.pitch() / 2.0);
@@ -283,7 +287,7 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str 
     }
     let level_z = creabim_core::members::elevation(model, d.level);
     let slope = dormer::slope_under(model, d.roof, d.at);
-    if d.kind.has_cheeks() {
+    if d.kind.has_eave() {
         if len(
             ui,
             "Eave above the floor",
@@ -310,18 +314,54 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str 
             }
         }
     }
-    if crate::props::row(ui, "Pitch", |ui| {
-        crate::props::fill(
+    if d.kind.arched() {
+        let mut rise = d.rise();
+        if len(
             ui,
-            egui::DragValue::new(&mut d.pitch)
-                .range(1.0..=80.0)
-                .speed(0.5)
-                .max_decimals(1)
-                .suffix("°"),
-        )
-        .on_hover_text(t("Its own roof's pitch"))
-        .changed()
-    }) {
+            "Rise of the arch",
+            &mut rise,
+            0.05,
+            (d.width / 2.0).max(0.05),
+            "The arch's crown over its springing (half the width: a half-round)",
+        ) {
+            d.rise = rise;
+            label = "Dormer arch";
+        }
+    }
+    if d.kind == DormerKind::Trapezoid {
+        let mut side = d.side_pitch();
+        if crate::props::row(ui, "Side slopes", |ui| {
+            crate::props::fill(
+                ui,
+                egui::DragValue::new(&mut side)
+                    .range(5.0..=85.0)
+                    .speed(0.5)
+                    .max_decimals(1)
+                    .suffix("°"),
+            )
+            .on_hover_text(t(
+                "The pitch of the slopes either side, running down onto the main roof",
+            ))
+            .changed()
+        }) {
+            d.side_pitch = side;
+            label = "Dormer pitch";
+        }
+    }
+    if d.kind.has_pitch()
+        && crate::props::row(ui, "Pitch", |ui| {
+            crate::props::fill(
+                ui,
+                egui::DragValue::new(&mut d.pitch)
+                    .range(1.0..=80.0)
+                    .speed(0.5)
+                    .max_decimals(1)
+                    .suffix("°"),
+            )
+            .on_hover_text(t("Its own roof's pitch"))
+            .changed()
+        })
+    {
         label = "Dormer pitch";
     }
     if len(
@@ -407,7 +447,7 @@ mod tests {
     fn the_bar_lists_every_kind_and_picks_one() {
         let mut d = DormerDraft::default();
         let items = menu_items(&d, "dormer.kind").unwrap();
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 8);
         let (act, _, _) = &items[2];
         let (head, arg) = act.split_once(':').unwrap();
         assert!(action(&mut d, head, arg));

@@ -527,15 +527,20 @@ pub enum RoofSlope {
     /// A half-hip (polvalba): an upright gable end up to `at` m above
     /// the wall plate, a hip at `pitch` degrees over it.
     HalfHip { pitch: f64, at: f64 },
+    /// Half of an arch (valená strecha, an arched or eyebrow dormer): a
+    /// circular segment `rise` m high over `span` m, from this edge to
+    /// the arch's crown, drawn as plane strips.
+    Arch { rise: f64, span: f64 },
 }
 
 impl RoofSlope {
-    pub const KINDS: [&'static str; 5] = [
+    pub const KINDS: [&'static str; 6] = [
         "As the shape",
         "Own pitch",
         "Gable end",
         "Mansard (two pitches)",
         "Half-hip",
+        "Arch",
     ];
 
     pub fn kind(self) -> usize {
@@ -545,7 +550,27 @@ impl RoofSlope {
             RoofSlope::Gable => 2,
             RoofSlope::Mansard { .. } => 3,
             RoofSlope::HalfHip { .. } => 4,
+            RoofSlope::Arch { .. } => 5,
         }
+    }
+
+    /// An arch's strips from its springing to its crown: (distance in
+    /// from the edge where the strip starts, height there over the wall
+    /// plate, its slope run per rise). A circular segment through the
+    /// edge, the crown `rise` up at `span / 2` and the far edge; its
+    /// chords, each under ~0,25 m wide, 4 to 16 a half.
+    pub fn arch_strips(rise: f64, span: f64) -> Vec<(f64, f64, f64)> {
+        let half = (span / 2.0).max(0.05);
+        let h = rise.clamp(0.01, half);
+        let r = (half * half + h * h) / (2.0 * h);
+        let n = ((half / 0.25).ceil() as usize).clamp(4, 16);
+        let z = |x: f64| (r * r - (half - x).powi(2)).max(0.0).sqrt() - (r - h);
+        (0..n)
+            .map(|j| {
+                let (x0, x1) = (half * j as f64 / n as f64, half * (j + 1) as f64 / n as f64);
+                (x0, z(x0), (z(x1) - z(x0)) / (x1 - x0))
+            })
+            .collect()
     }
 }
 
@@ -757,6 +782,10 @@ impl Roof {
             RoofSlope::Auto => auto.then_some(self.pitch),
             RoofSlope::Pitch(p) => Some(p.clamp(1.0, 85.0)),
             RoofSlope::Mansard { lower, .. } => Some(lower.clamp(1.0, 89.0)),
+            RoofSlope::Arch { rise, span } => {
+                let first = RoofSlope::arch_strips(rise, span)[0].2;
+                Some(first.atan().to_degrees().clamp(1.0, 89.0))
+            }
             RoofSlope::Gable | RoofSlope::HalfHip { .. } => None,
         };
         match self.shape {
@@ -786,19 +815,27 @@ impl Roof {
 
     /// The outline grown by the overhang: where the roof ends in plan.
     pub fn eave_outline(&self) -> Vec<DVec2> {
-        if self.butts.is_empty() {
+        let n = self.boundary.len();
+        if (0..n).all(|i| self.edge_overhang(i) == self.overhang) {
             return offset_polygon(&self.boundary, self.overhang);
         }
-        let by: Vec<f64> = (0..self.boundary.len())
-            .map(|i| {
-                if self.butts.contains(&i) {
-                    0.0
-                } else {
-                    self.overhang
-                }
-            })
-            .collect();
+        let by: Vec<f64> = (0..n).map(|i| self.edge_overhang(i)).collect();
         offset_edges(&self.boundary, &by)
+    }
+
+    /// How far the roof runs past edge `i`, m: none where it butts into
+    /// another roof, nor past an arch springing steeper than 60° (a
+    /// half-round ends flush with the wall under it).
+    pub fn edge_overhang(&self, i: usize) -> f64 {
+        if self.butts.contains(&i) {
+            return 0.0;
+        }
+        if let RoofSlope::Arch { rise, span } = self.slope(i) {
+            if RoofSlope::arch_strips(rise, span)[0].2 > 60f64.to_radians().tan() {
+                return 0.0;
+            }
+        }
+        self.overhang
     }
 
     /// The edges a slope rises from.
@@ -930,14 +967,14 @@ impl Roof {
             let inward = d.perp();
             (
                 inward * slope,
-                -inward.dot(a) * slope + (slope - main) * self.overhang,
+                -inward.dot(a) * slope + (slope - main) * self.edge_overhang(i),
             )
         };
         let edges = self.sloped_edges();
         // the planes past an edge's first: a mansard's upper slope, a
         // half-hip's hip over its gable
         let extra: Vec<(DVec2, f64)> = (0..n)
-            .filter_map(|i| {
+            .flat_map(|i| -> Vec<(DVec2, f64)> {
                 let a = self.boundary[i];
                 let inward = (self.boundary[(i + 1) % n] - a).normalize_or_zero().perp();
                 match self.slope(i) {
@@ -950,15 +987,26 @@ impl Roof {
                         let plate = c + g.dot(a);
                         let d_b = at.max(0.0) / tl.max(1e-6);
                         let z_b = plate + at.max(0.0);
-                        Some((inward * tu, z_b - tu * inward.dot(a) - tu * d_b))
+                        vec![(inward * tu, z_b - tu * inward.dot(a) - tu * d_b)]
+                    }
+                    RoofSlope::Arch { rise, span } if self.edge_pitch(i).is_some() => {
+                        // the strips past the first, each from where the
+                        // last ends, over the same wall plate
+                        let (g, c) = plane(i);
+                        let plate = c + g.dot(a);
+                        RoofSlope::arch_strips(rise, span)
+                            .into_iter()
+                            .skip(1)
+                            .map(|(x, z, t)| (inward * t, plate + z - t * inward.dot(a) - t * x))
+                            .collect()
                     }
                     RoofSlope::HalfHip { pitch, at }
                         if matches!(self.shape, RoofShape::Hip | RoofShape::Gable) =>
                     {
                         let tp = pitch.clamp(1.0, 85.0).to_radians().tan();
-                        Some((inward * tp, at.max(0.0) - tp * inward.dot(a)))
+                        vec![(inward * tp, at.max(0.0) - tp * inward.dot(a))]
                     }
-                    _ => None,
+                    _ => vec![],
                 }
             })
             .collect();
@@ -3640,6 +3688,36 @@ mod tests {
             .edges()
             .iter()
             .any(|e| e.faces == 2 && (e.za - 2.0).abs() < 1e-6 && (e.zb - 2.0).abs() < 1e-6));
+    }
+
+    /// PREFA "Valená strecha": a barrel, a circular segment over the span.
+    #[test]
+    fn a_barrel_roof_follows_its_arch() {
+        let (_, ground, _) = two_levels();
+        let mut r = Roof::new(ground, rect(10.0, 6.0), RoofShape::Gable);
+        r.overhang = 0.0;
+        for i in [0, 2] {
+            r.set_slope(
+                i,
+                RoofSlope::Arch {
+                    rise: 1.5,
+                    span: 6.0,
+                },
+            );
+        }
+        // the crown, and a point on the circle (r = 3,75 m) between
+        assert!((r.underside_at(DVec2::new(5.0, 3.0)) - 1.5).abs() < 1e-6);
+        let rad = (9.0 + 1.5 * 1.5) / 3.0;
+        let on = |y: f64| (rad * rad - (3.0 - y).powi(2)).sqrt() - (rad - 1.5);
+        for y in [0.4, 1.3, 2.2, 4.7] {
+            let z = r.underside_at(DVec2::new(5.0, y));
+            assert!(
+                z <= on(y) + 1e-9 && z > on(y) - 0.01,
+                "{y}: {z} vs {}",
+                on(y)
+            );
+        }
+        assert!(r.faces().len() >= 8, "{}", r.faces().len());
     }
 
     /// PREFA "Polvalbová strecha": an upright gable below, a hip over it.
