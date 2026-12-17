@@ -115,7 +115,7 @@ pub const ESKN: &str = "https://kataster.skgeodesy.sk/eskn/services/NR";
 
 /// The register of the cadastre asked: C (the parcels as they are used)
 /// or E (the parcels as they are owned).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Register {
     C,
     E,
@@ -288,8 +288,17 @@ fn is_parcel_number(s: &str) -> bool {
 
 /// The parcels a map package's drawing gives: each number of its
 /// cadastre with the smallest closed boundary of the same register
-/// round it, in the order the map writes them; one number once.
+/// round it, in the order the map writes them; one number once. A parcel
+/// the map's edge cuts (a road) gets the area its boundary pieces close
+/// with the edge ([`crate::mapfaces`]).
 pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
+    map_cadastre(d).0
+}
+
+/// [`map_parcels`], and the areas of the C register's lines in which no
+/// number of the map stands (a road whose number the map left out, as
+/// its label lies off the map): each as its ring.
+pub fn map_cadastre(d: &crate::dxf::DxfImport) -> (Vec<MapParcel>, Vec<Vec<glam::DVec2>>) {
     let rings: Vec<(Register, &Vec<glam::DVec2>)> = d
         .polys
         .iter()
@@ -299,6 +308,37 @@ pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
             _ => None,
         })
         .collect();
+    // the areas the lines close with the map's edge, per register, made
+    // only when asked for
+    let mut areas: std::collections::HashMap<Register, Vec<Vec<glam::DVec2>>> =
+        std::collections::HashMap::new();
+    let mut areas_of = |reg: Register| -> Vec<Vec<glam::DVec2>> {
+        areas
+            .entry(reg)
+            .or_insert_with(|| {
+                let lines: Vec<Vec<glam::DVec2>> = d
+                    .polys
+                    .iter()
+                    .filter(|p| kn_layer(&p.layer) == Some((false, reg)))
+                    .map(|p| {
+                        let mut pts = p.pts.clone();
+                        if p.closed && pts.len() > 2 {
+                            pts.push(pts[0]);
+                        }
+                        pts
+                    })
+                    .collect();
+                let all: Vec<glam::DVec2> =
+                    d.polys.iter().flat_map(|p| p.pts.iter().copied()).collect();
+                crate::mapfaces::faces(&lines, &all)
+            })
+            .clone()
+    };
+    let smallest = |list: &[Vec<glam::DVec2>], at: glam::DVec2| -> Option<usize> {
+        (0..list.len())
+            .filter(|&i| ring_holds(&list[i], at))
+            .min_by(|&a, &b| ring_area(&list[a]).total_cmp(&ring_area(&list[b])))
+    };
     let mut out: Vec<MapParcel> = vec![];
     for t in &d.texts {
         let Some((true, reg)) = kn_layer(&t.layer) else {
@@ -314,7 +354,11 @@ pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
             .filter(|(r, pts)| *r == reg && ring_holds(pts, t.p))
             .map(|(_, pts)| *pts)
             .min_by(|a, b| ring_area(a).total_cmp(&ring_area(b)))
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                let list = areas_of(reg);
+                smallest(&list, t.p).map(|i| list[i].clone())
+            });
         out.push(MapParcel {
             number,
             register: reg,
@@ -322,23 +366,167 @@ pub fn map_parcels(d: &crate::dxf::DxfImport) -> Vec<MapParcel> {
             ring,
         });
     }
-    out
+    // the C areas no C number stands in
+    let has_c = d
+        .polys
+        .iter()
+        .any(|p| kn_layer(&p.layer) == Some((false, Register::C)));
+    if !has_c {
+        return (out, vec![]);
+    }
+    let list = areas_of(Register::C);
+    let named: Vec<usize> = d
+        .texts
+        .iter()
+        .filter(|t| kn_layer(&t.layer) == Some((true, Register::C)))
+        .filter(|t| is_parcel_number(t.text.trim()))
+        .filter_map(|t| smallest(&list, t.p))
+        .collect();
+    let unnamed = (0..list.len())
+        .filter(|i| !named.contains(i))
+        .map(|i| list[i].clone())
+        .collect();
+    (out, unnamed)
+}
+
+/// The file beside a map package's drawing that keeps what the cadastre
+/// answered for its areas without a number: a line per area, the point
+/// asked at (the drawing's coordinates) and the parcel's number there.
+pub const ASKED_FILE: &str = "parcely-z-katastra.tsv";
+
+/// Where [`ASKED_FILE`] of the map drawing `dxf` is.
+pub fn asked_path(dxf: &str) -> std::path::PathBuf {
+    std::path::Path::new(dxf)
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join(ASKED_FILE)
+}
+
+/// The answers kept in `path`: each point and number.
+pub fn read_asked(path: &std::path::Path) -> Vec<(glam::DVec2, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![];
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let x = f.next()?.trim().parse::<f64>().ok()?;
+            let y = f.next()?.trim().parse::<f64>().ok()?;
+            let n = f.next()?.trim().to_string();
+            is_parcel_number(&n).then_some((glam::DVec2::new(x, y), n))
+        })
+        .collect()
+}
+
+/// Keep `got` (points and numbers) in `path` with the answers already
+/// there.
+pub fn write_asked(path: &std::path::Path, got: &[(glam::DVec2, String)]) -> std::io::Result<()> {
+    let mut all = read_asked(path);
+    for (p, n) in got {
+        if !all.iter().any(|(q, m)| m == n && (*q - *p).length() < 0.01) {
+            all.push((*p, n.clone()));
+        }
+    }
+    let mut text = String::from(
+        "# Čísla parciel registra C z katastra (ESKN) pre plochy mapy bez čísla: x, y výkresu mapy, číslo\n",
+    );
+    for (p, n) in &all {
+        text.push_str(&format!("{:.3}\t{:.3}\t{n}\n", p.x, p.y));
+    }
+    std::fs::write(path, text)
+}
+
+/// The map drawing `d` read for the long profiles: its C parcels with a
+/// boundary, then its areas without a number that the cadastre named
+/// (`asked`); and the points of those it has not named yet, where to ask
+/// it. All in the drawing's coordinates.
+pub fn named_areas(
+    d: &crate::dxf::DxfImport,
+    asked: &[(glam::DVec2, String)],
+) -> (Vec<(String, Vec<glam::DVec2>)>, Vec<glam::DVec2>) {
+    let (parcels, unnamed) = map_cadastre(d);
+    let mut out: Vec<(String, Vec<glam::DVec2>)> = parcels
+        .into_iter()
+        .filter(|p| p.register == Register::C)
+        .filter_map(|p| Some((p.number, p.ring?)))
+        .collect();
+    let mut to_ask = vec![];
+    for ring in unnamed {
+        match asked.iter().find(|(p, _)| ring_holds(&ring, *p)) {
+            Some((_, n)) => out.push((n.clone(), ring)),
+            None => to_ask.extend(crate::mapfaces::inner_point(&ring)),
+        }
+    }
+    (out, to_ask)
 }
 
 /// The C-register parcels of the map packages in `model` (its visible
-/// DXF references) with a closed boundary: each number and its boundary
-/// where the views show it, model metres. A map is read once per file and
-/// kept while the file stays as it was, so drawings that ask again stay
-/// quick. For [`creabim_geom::parcels::set_provider`].
+/// DXF references) with a boundary, and the areas without a number the
+/// cadastre named ([`ASKED_FILE`]): each number and its boundary where
+/// the views show it, model metres. A map is read once per file and kept
+/// while the file (and its answers) stay as they were, so drawings that
+/// ask again stay quick. For [`creabim_geom::parcels::set_provider`].
 pub fn model_parcels(model: &creabim_core::Model) -> Vec<(String, Vec<glam::DVec2>)> {
+    let mut out: Vec<(String, Vec<glam::DVec2>)> = vec![];
+    for (r, read) in map_reads(model) {
+        // a parcel two maps show is taken from the first
+        let before = out.len();
+        for (n, ring) in read.0.iter() {
+            if out[..before].iter().any(|(m, _)| m == n) {
+                continue;
+            }
+            out.push((n.clone(), ring.iter().map(|q| r.place(*q)).collect()));
+        }
+    }
+    out
+}
+
+/// The points of the visible map packages' areas without a number that
+/// the cadastre has not named yet: each map drawing's file, and its
+/// points in the drawing's coordinates and in the model.
+pub fn parcels_to_ask(
+    model: &creabim_core::Model,
+) -> Vec<(String, Vec<(glam::DVec2, glam::DVec2)>)> {
+    map_reads(model)
+        .into_iter()
+        .filter(|(_, read)| !read.1.is_empty())
+        .map(|(r, read)| {
+            let file = match &r.source {
+                creabim_core::reference::RefSource::Dxf { path, .. } => {
+                    creabim_core::refpath::resolved(path)
+                }
+                _ => String::new(),
+            };
+            (file, read.1.iter().map(|p| (*p, r.place(*p))).collect())
+        })
+        .collect()
+}
+
+/// A map drawing read by [`named_areas`].
+type MapRead = (Vec<(String, Vec<glam::DVec2>)>, Vec<glam::DVec2>);
+
+/// The visible DXF references of `model`, each with its drawing read by
+/// [`named_areas`] (cached per file and its answers' file).
+fn map_reads(
+    model: &creabim_core::Model,
+) -> Vec<(creabim_core::Reference, std::sync::Arc<MapRead>)> {
     use creabim_core::reference::RefSource;
     use creabim_core::ElementKind;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    type Key = (String, Option<std::time::SystemTime>, u64, Option<u64>);
-    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<Vec<MapParcel>>>>> = OnceLock::new();
+    type Stamp = (Option<std::time::SystemTime>, u64);
+    type Key = (String, Stamp, Stamp, Option<u64>);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Arc<MapRead>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
-    let mut out: Vec<(String, Vec<glam::DVec2>)> = vec![];
+    let stamp = |p: &std::path::Path| {
+        let meta = std::fs::metadata(p).ok();
+        (
+            meta.as_ref().and_then(|m| m.modified().ok()),
+            meta.as_ref().map_or(0, |m| m.len()),
+        )
+    };
+    let mut out = vec![];
     for e in model.iter() {
         let ElementKind::Reference(r) = &e.kind else {
             continue;
@@ -350,41 +538,30 @@ pub fn model_parcels(model: &creabim_core::Model) -> Vec<(String, Vec<glam::DVec
             continue;
         }
         let file = creabim_core::refpath::resolved(path);
-        let meta = std::fs::metadata(&file).ok();
+        let asked = asked_path(&file);
         let key: Key = (
             file.clone(),
-            meta.as_ref().and_then(|m| m.modified().ok()),
-            meta.as_ref().map_or(0, |m| m.len()),
+            stamp(std::path::Path::new(&file)),
+            stamp(&asked),
             unit.map(f64::to_bits),
         );
         let got = cache.lock().ok().and_then(|c| c.get(&key).cloned());
-        let parcels = match got {
+        let read = match got {
             Some(p) => p,
             None => {
                 let Ok(bytes) = std::fs::read(&file) else {
                     continue;
                 };
                 let d = crate::dxf::read(&crate::dxf::decode(&bytes), *unit);
-                let p = Arc::new(
-                    map_parcels(&d)
-                        .into_iter()
-                        .filter(|p| p.register == Register::C && p.ring.is_some())
-                        .collect::<Vec<_>>(),
-                );
+                let p = Arc::new(named_areas(&d, &read_asked(&asked)));
                 if let Ok(mut c) = cache.lock() {
+                    c.retain(|k, _| k.0 != key.0);
                     c.insert(key, p.clone());
                 }
                 p
             }
         };
-        for p in parcels.iter() {
-            if out.iter().any(|(n, _)| *n == p.number) {
-                continue;
-            }
-            if let Some(ring) = &p.ring {
-                out.push((p.number.clone(), ring.iter().map(|q| r.place(*q)).collect()));
-            }
-        }
+        out.push((r.clone(), read));
     }
     out
 }
@@ -487,6 +664,65 @@ mod tests {
         // the road runs off the map: its number, no boundary
         assert_eq!(p[2].ring, None);
         assert!(p.iter().all(|p| p.register == Register::C));
+    }
+
+    #[test]
+    fn a_road_the_maps_edge_cuts_gets_the_area_the_edge_closes() {
+        // the map as Pilon cuts it: contours reach the edge all round,
+        // the road's boundary ends on the edge
+        let mut d = kn_map();
+        d.polys[2].pts = vec![glam::DVec2::new(-60.0, -1.0), glam::DVec2::new(100.0, -1.0)];
+        d.polys.push(crate::dxf::Poly {
+            pts: [(-60.0, -20.0), (100.0, -20.0), (100.0, 40.0), (-60.0, 40.0)]
+                .iter()
+                .map(|&(x, y)| glam::DVec2::new(x, y))
+                .collect(),
+            closed: true,
+            layer: "TEREN_vrstevnice".into(),
+            dashed: false,
+            z: None,
+        });
+        let p = map_parcels(&d);
+        let road = p.iter().find(|p| p.number == "486").unwrap();
+        assert_eq!(road.drawn_area(), Some(160.0 * 19.0));
+        assert!(road.holds(glam::DVec2::new(90.0, -10.0)));
+        // its number left out of the map: an area to ask the cadastre for
+        d.texts.retain(|t| t.text != "486");
+        let (named, to_ask) = named_areas(&d, &[]);
+        assert!(named.iter().all(|(n, _)| n != "486"));
+        let at = to_ask
+            .iter()
+            .copied()
+            .find(|p| p.y < -1.0)
+            .expect("the road's area is asked for");
+        assert!(at.y < -2.0 && at.y > -19.0, "well inside: {at}");
+        // once the cadastre has named it, the profiles have it
+        let (named, to_ask) = named_areas(&d, &[(at, "486".into())]);
+        let ring = &named.iter().find(|(n, _)| n == "486").unwrap().1;
+        assert!(ring_holds(ring, glam::DVec2::new(-50.0, -15.0)));
+        assert!(to_ask.iter().all(|p| p.y > -1.0));
+    }
+
+    #[test]
+    fn the_cadastres_answers_are_kept_beside_the_map() {
+        let dir = std::env::temp_dir().join(format!("creabim-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dxf = dir.join("situacia.dxf");
+        let path = asked_path(dxf.to_str().unwrap());
+        assert_eq!(path.file_name().unwrap(), ASKED_FILE);
+        let _ = std::fs::remove_file(&path);
+        write_asked(&path, &[(glam::DVec2::new(1.5, -2.25), "486".into())]).unwrap();
+        write_asked(&path, &[(glam::DVec2::new(1.5, -2.25), "486".into())]).unwrap();
+        write_asked(&path, &[(glam::DVec2::new(7.0, 8.0), "225/3".into())]).unwrap();
+        let got = read_asked(&path);
+        assert_eq!(
+            got,
+            [
+                (glam::DVec2::new(1.5, -2.25), "486".to_string()),
+                (glam::DVec2::new(7.0, 8.0), "225/3".to_string())
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

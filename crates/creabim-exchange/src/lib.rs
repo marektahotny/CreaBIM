@@ -18,6 +18,7 @@ pub mod gltf_read;
 pub mod kataster;
 pub mod link;
 pub mod mapdl;
+pub mod mapfaces;
 pub mod materials;
 pub mod pdf;
 pub mod shape;
