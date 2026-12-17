@@ -12852,6 +12852,7 @@ mod tests {
         sk.surface = Some(creabim_core::utility::GroundSurface {
             kind: creabim_core::utility::SurfaceKind::GreenStrip,
             note: String::new(),
+            fire_access: None,
         });
         let e = Element::new("Sketch", ElementKind::Sketch(sk));
         let id = e.id;

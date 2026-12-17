@@ -1815,6 +1815,19 @@ impl CreaBimApp {
                         .on_hover_text(crate::i18n::t(
                             "Decree 699/2004 Z. z. § 10 (2): the check says where they are needed",
                         ));
+                    crate::props::switch(ui, &mut fs.access_exempt, "No access road for fire vehicles")
+                        .on_hover_text(crate::i18n::t(
+                            "Decree 94/2004 Z. z. § 82 (2): a free-standing building need not have one where it would cost out of proportion, or where it stands in a hard-to-reach or remote place; the fire brigade's authority must accept the reason, which the PBS report gives",
+                        ));
+                    if fs.access_exempt {
+                        crate::props::row_wrapped(ui, "Reason (§ 82 (2))", |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut fs.access_exempt_reason)
+                                    .desired_rows(2)
+                                    .desired_width(ui.available_width()),
+                            );
+                        });
+                    }
                     crate::props::row_wrapped(ui, "Persons on the escape routes", |ui| {
                         use creabim_core::firesetup::Mobility;
                         egui::ComboBox::from_id_salt("project.fire_mobility")

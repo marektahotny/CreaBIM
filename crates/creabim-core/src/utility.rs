@@ -870,6 +870,11 @@ impl SurfaceKind {
         }
     }
 
+    /// A road: an access road for fire vehicles unless told otherwise.
+    pub fn is_road(self) -> bool {
+        matches!(self, SurfaceKind::AsphaltRoad | SurfaceKind::ConcreteRoad)
+    }
+
     /// Its name in a drawing's row, as UI text.
     pub fn caps(self) -> &'static str {
         match self {
@@ -893,6 +898,19 @@ pub struct GroundSurface {
     pub kind: SurfaceKind,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Whether it is an access road for the fire brigade's vehicles
+    /// (decree 94/2004 Z. z. § 82: free width at least 3 m, at least
+    /// 80 kN on one axle); none takes the kind's default, roads yes
+    /// (George 2026-12-17: RD Baláž is some 54 m from the street).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_access: Option<bool>,
+}
+
+impl GroundSurface {
+    /// Fire vehicles drive it: as set, else a road.
+    pub fn is_fire_access(&self) -> bool {
+        self.fire_access.unwrap_or(self.kind.is_road())
+    }
 }
 
 /// A sketch drawn as a utility network.

@@ -165,6 +165,13 @@ pub struct FireSetup {
     /// A garage built into a building of another use (vstavaná), not
     /// standing free or attached (table 4).
     pub garage_built_in: bool,
+    /// No access road is built to this free-standing building (decree
+    /// 94/2004 Z. z. § 82 (2): its cost would be out of proportion, or
+    /// the place is hard to reach or remote); the report gives why.
+    pub access_exempt: bool,
+    /// Why, for the report (§ 82 (2)).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub access_exempt_reason: String,
 }
 
 /// The kinds of garage STN 92 0201-2 3.5 tells apart.

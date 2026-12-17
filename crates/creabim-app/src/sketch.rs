@@ -540,6 +540,7 @@ impl SketchDraft {
             sketch.surface = Some(creabim_core::utility::GroundSurface {
                 kind,
                 note: String::new(),
+                fire_access: None,
             });
         }
         // named for what it is, so it reads in Properties and lists
@@ -1208,6 +1209,7 @@ pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str
                     let mut g = sk.surface.clone().unwrap_or(GroundSurface {
                         kind: k,
                         note: String::new(),
+                        fire_access: None,
                     });
                     g.kind = k;
                     sk.surface = Some(g);
@@ -1229,6 +1231,16 @@ pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str
                 label = Some("Kind of surface");
             }
         });
+        let mut on = g.is_fire_access();
+        if crate::props::switch(ui, &mut on, "Access road for fire vehicles")
+            .on_hover_text(t(
+                "Decree 94/2004 Z. z. § 82 (3): a free width of at least 3 m and at least 80 kN on one axle, a parking lane not counted. A road counts unless switched off; switch it on for a drive on the plot only where it is built so. The fire safety check measures the distance to the building and its entrance from these.",
+            ))
+            .changed()
+        {
+            g.fire_access = if on == g.kind.is_road() { None } else { Some(on) };
+            label = Some("Kind of surface");
+        }
     }
     label
 }
