@@ -203,6 +203,11 @@ pub struct Item {
     pub price: Option<f64>,
     #[serde(rename = "zdroj", default)]
     pub source: String,
+    /// What it is without its maker, for the bill (the outputs serve
+    /// public procurement too, George 2026-12-16); the maker's product
+    /// is then only the reference its price is of.
+    #[serde(rename = "vseobecne", default)]
+    pub generic: String,
     /// A distribution box's outlets.
     #[serde(rename = "vystupy", default)]
     pub outlets: u32,
@@ -3383,15 +3388,74 @@ pub struct Bill {
 
 fn line(group: &'static str, it: Option<&Item>, qty: f64) -> Option<Line> {
     let it = it?;
-    (qty > 0.0).then(|| Line {
-        group,
-        code: it.code.clone(),
-        name: it.name.clone(),
-        qty,
-        unit: it.unit.clone(),
-        price: it.price,
-        source: it.source.clone(),
+    (qty > 0.0).then(|| {
+        if it.generic.is_empty() {
+            Line {
+                group,
+                code: it.code.clone(),
+                name: it.name.clone(),
+                qty,
+                unit: it.unit.clone(),
+                price: it.price,
+                source: it.source.clone(),
+            }
+        } else {
+            Line {
+                group,
+                code: String::new(),
+                name: it.generic.clone(),
+                qty,
+                unit: it.unit.clone(),
+                price: it.price,
+                source: reference(&it.name, &it.code, &it.source),
+            }
+        }
     })
+}
+
+/// A bill line's source naming the maker's product its price and data
+/// are of.
+pub fn reference(name: &str, code: &str, source: &str) -> String {
+    let code = if code.is_empty() {
+        String::new()
+    } else {
+        format!(" (č. {code})")
+    };
+    format!("referenčný výrobok {name}{code}; {source}")
+}
+
+impl Unit {
+    /// What it is without its maker, by what it does.
+    pub fn generic(&self) -> String {
+        let mut s = format!(
+            "Centrálna vetracia jednotka so spätným získavaním tepla, {:.0} m³/h pri externom tlaku 100 Pa, hrdlá Ø{:.0}",
+            self.q_max, self.spigot
+        );
+        if let Some(lw) = self.lw_case {
+            s.push_str(&format!(
+                ", akustický výkon plášťa do okolia {lw:.0} dB(A) pri referenčnom prietoku"
+            ));
+        }
+        s
+    }
+}
+
+impl RoomUnit {
+    /// What it is without its maker, by what it does.
+    pub fn generic(&self) -> String {
+        let heated = if self.name.to_lowercase().contains("vyhrievan") {
+            ", vyhrievaná vonkajšia mriežka"
+        } else {
+            ""
+        };
+        format!(
+            "Decentrálna reverzná vetracia jednotka do steny so spätným získavaním tepla, {:.0} m³/h v režime rekuperácie, prestup Ø{:.0} mm, stena {:.0}–{:.0} mm{heated}",
+            self.q_hr,
+            self.hole * 1000.0,
+            self.wall_min * 1000.0,
+            self.wall_max * 1000.0
+        )
+    }
 }
 
 /// The plan ends of the radial hoses (a step up over another run has no
@@ -3477,23 +3541,23 @@ pub fn bill(model: &Model) -> Bill {
     tally("Jednotka", &units, &|c| {
         cat.units.iter().find(|u| u.code == c).map(|u| Line {
             group: "",
-            code: u.code.clone(),
-            name: u.name.clone(),
+            code: String::new(),
+            name: u.generic(),
             qty: 0.0,
             unit: "ks".into(),
             price: u.price,
-            source: u.source.clone(),
+            source: reference(&u.name, &u.code, &u.source),
         })
     });
     tally("Decentrálna rekuperácia", &rooms, &|c| {
         cat.room_units.iter().find(|u| u.code == c).map(|u| Line {
             group: "",
-            code: u.code.clone(),
-            name: u.name.clone(),
+            code: String::new(),
+            name: u.generic(),
             qty: 0.0,
             unit: "ks".into(),
             price: u.price,
-            source: u.source.clone(),
+            source: reference(&u.name, &u.code, &u.source),
         })
     });
     tally("Rozvody", &boxes, &|c| {
@@ -4209,7 +4273,7 @@ mod tests {
         let mat = b
             .lines
             .iter()
-            .find(|l| l.code == "R336030")
+            .find(|l| l.source.contains("(č. R336030)"))
             .map_or(0.0, |l| l.qty);
         let gp_over: f64 = over
             .iter()

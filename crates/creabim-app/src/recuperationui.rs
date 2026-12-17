@@ -368,13 +368,12 @@ impl CreaBimApp {
                                 return;
                             }
                             egui::Grid::new("vzt.rec.billg").striped(true).show(ui, |ui| {
-                                for h in ["Group", "Code", "Item", "Qty", "Unit of measure", "€/unit", "€"] {
+                                for h in ["Group", "Item", "Qty", "Unit of measure", "€/unit", "€"] {
                                     ui.strong(t(h));
                                 }
                                 ui.end_row();
                                 for l in &bill.lines {
                                     ui.label(l.group);
-                                    ui.label(&l.code);
                                     ui.label(&l.name).on_hover_text(&l.source);
                                     ui.label(num(l.qty, if l.qty.fract() == 0.0 { 0 } else { 1 }));
                                     ui.label(&l.unit);
