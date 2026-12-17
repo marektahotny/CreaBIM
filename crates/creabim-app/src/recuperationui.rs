@@ -27,6 +27,11 @@ impl CreaBimApp {
                     && rec::wants_central(self.doc.model()),
                 ..Opts::default()
             }));
+            if std::env::var_os("CREABIM_SHOT_RECUP_HUMID").is_some() {
+                if let Some(o) = &mut self.recuperation {
+                    o.humid.kind = creabim_services::humidifier::Kind::Steam;
+                }
+            }
             if let Ok(k) = std::env::var("CREABIM_SHOT_RECUP_HEATER") {
                 if let Some(o) = &mut self.recuperation {
                     o.heater.kind = match k.as_str() {
@@ -61,7 +66,11 @@ impl CreaBimApp {
             .get("recuperation", self.doc.model(), (ho, o.clone()), || {
                 let model = self.doc.model();
                 let d = rec::design(model, &ho, &o);
-                let bill = rec::bill_with(model, d.heater.as_ref().map(|h| h.code));
+                let bill = rec::bill_with(
+                    model,
+                    d.heater.as_ref().map(|h| h.code),
+                    d.humid.as_ref().map(|h| h.code),
+                );
                 let set = rec::result_set(model, &d, &o);
                 (d, bill, set)
             });
@@ -509,7 +518,94 @@ fn heater_ui(ui: &mut egui::Ui, o: &mut Opts, d: &rec::Design, unit_has_eta: boo
     ui.scope(|ui| {
         ui.set_max_width(seen);
         heater_rows(ui, o, d, unit_has_eta);
+        humid_rows(ui, o, d);
     });
+}
+
+/// The steam humidifier (George 2026-12-17): on or off, the rooms'
+/// humidity, and what it comes to.
+fn humid_rows(ui: &mut egui::Ui, o: &mut Opts, d: &rec::Design) {
+    use creabim_services::humidifier::{self, Kind};
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let warn = |ui: &mut egui::Ui, text: &str| {
+        let c = ui.visuals().warn_fg_color;
+        ui.add(egui::Label::new(egui::RichText::new(text).color(c)).wrap());
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Humidification"));
+        ui.selectable_value(&mut o.humid.kind, Kind::None, t("none"));
+        ui.selectable_value(&mut o.humid.kind, Kind::Steam, t("electrode steam humidifier"));
+        if o.humid.kind == Kind::None {
+            return;
+        }
+        ui.separator();
+        ui.label(t("relative humidity in the rooms"));
+        let shown = o.humid.phi.or(d.humid.as_ref().map(|h| h.phi));
+        let mut phi = shown.unwrap_or(0.0);
+        if ui
+            .add(
+                egui::DragValue::new(&mut phi)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .custom_formatter(|v, _| crate::i18n::num(v, if v.fract() == 0.0 { 0 } else { 1 }))
+                    .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                    .suffix(" %"),
+            )
+            .on_hover_text(t("Set as φi of STN 73 0540-2 čl. 6.1.3 unless changed here; STN 73 0540-3 čl. 4.2.1 allows 30 to 70 % in ordinary rooms."))
+            .changed()
+        {
+            o.humid.phi = (phi > 0.0).then_some(phi);
+        }
+        if o.humid.phi.is_none() {
+            ui.weak("(STN 73 0540-2)");
+        } else if ui
+            .small_button("↺")
+            .on_hover_text(t("Take φi of STN 73 0540-2"))
+            .clicked()
+        {
+            o.humid.phi = None;
+        }
+    });
+    let Some(h) = &d.humid else {
+        if o.humid.kind != Kind::None {
+            for w in d.warnings.iter().filter(|w| w.starts_with("Zvlhčovanie")) {
+                warn(ui, w);
+            }
+        }
+        return;
+    };
+    let name = humidifier::by_code(h.code).map_or(String::new(), |x| x.generic());
+    if h.ok {
+        ui.label(egui::RichText::new(format!("✔ {name}")).strong());
+    } else {
+        ui.colored_label(ui.visuals().error_fg_color, format!("✘ {name}"));
+    }
+    let mut text = format!(
+        "{} {} °C, p = {} Pa, x = {} g/kg · {} {} °C, {} %, x = {} g/kg · {} {} kg/h",
+        t("outdoor air"),
+        num(h.te, 0),
+        num(h.p_e, 0),
+        num(h.x_e, 2),
+        t("supply air"),
+        num(h.ti, 1),
+        num(h.phi, 0),
+        num(h.x_i, 2),
+        t("steam needed"),
+        num(h.need, 2),
+    );
+    if let Some((dn, l)) = h.distributor {
+        text += &format!(
+            " · {} DN {} L = {} mm",
+            t("steam distributor"),
+            num(dn, 0),
+            num(l, 0)
+        );
+    }
+    ui.add(egui::Label::new(text).wrap());
+    for n in &h.notes {
+        warn(ui, n);
+    }
 }
 
 fn heater_rows(ui: &mut egui::Ui, o: &mut Opts, d: &rec::Design, unit_has_eta: bool) {

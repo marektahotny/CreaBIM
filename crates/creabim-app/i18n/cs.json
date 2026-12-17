@@ -12726,5 +12726,13 @@
  "Junction developed width": "R. š. napojení",
  "The developed width of its valleys' sheet (r. š.), mm: it counts in the table of sheet-metal items and in the take-off": "Rozvinutá šířka plechu úžlabí vikýře (r. š.), mm: počítá se v tabulce klempířských prvků i ve výkazu materiálu",
  "The developed width of the sheet where its roof joins the main roof level (r. š.), mm": "Rozvinutá šířka plechu vodorovného napojení střechy vikýře na hlavní střechu (r. š.), mm",
- "Dormer flashing": "Klempířské prvky vikýře"
+ "Dormer flashing": "Klempířské prvky vikýře",
+ "Humidification": "Zvlhčování",
+ "electrode steam humidifier": "parní elektrodový zvlhčovač",
+ "relative humidity in the rooms": "relativní vlhkost v místnostech",
+ "Set as φi of STN 73 0540-2 čl. 6.1.3 unless changed here; STN 73 0540-3 čl. 4.2.1 allows 30 to 70 % in ordinary rooms.": "Pokud ji zde nezměníš, platí φi podle STN 73 0540-2 čl. 6.1.3; STN 73 0540-3 čl. 4.2.1 připouští v běžných prostorech 30 až 70 %.",
+ "Take φi of STN 73 0540-2": "Převzít φi podle STN 73 0540-2",
+ "outdoor air": "venkovní vzduch",
+ "steam needed": "potřebná pára",
+ "steam distributor": "rozdělovač páry"
 }

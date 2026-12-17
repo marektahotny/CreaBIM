@@ -140,6 +140,10 @@ pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
             ObjectCategory::Lighting => DeviceKind::Light,
             ObjectCategory::Electrical => DeviceKind::Appliance,
             _ if class == "ifcelectricappliance" => DeviceKind::Appliance,
+            // a device of another trade fed with electricity (a steam
+            // humidifier, an electric towel rail): a load on its circuit
+            // (George 2026-12-17)
+            _ if t.supply.is_some_and(|s| s.power_w.is_some()) => DeviceKind::Appliance,
             _ => return None,
         },
     };

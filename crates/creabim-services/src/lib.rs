@@ -48,6 +48,7 @@ pub mod heatloss;
 pub mod herzdp;
 pub mod herzvalves;
 pub mod hpsizing;
+pub mod humidifier;
 pub mod hydraulics;
 pub mod jointcheck;
 pub mod libtables;
