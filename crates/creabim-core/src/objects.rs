@@ -832,6 +832,32 @@ impl Supply {
     /// The usual supply of an appliance of `t`'s kind (by its IFC type),
     /// none for what is not an appliance.
     pub fn usual(t: &ObjectType) -> Option<Supply> {
+        // a Midea heat pump's units: fed on their own circuits as the
+        // maker's manuals ask (MCA at 230 V taken as the power the circuit
+        // carries), whenever they were placed (George 2026-12-17)
+        if let Some(s) = t
+            .catalogue
+            .as_deref()
+            .and_then(crate::catalogue::heat::of_key)
+            .and_then(|(kind, size)| {
+                use crate::catalogue::{heat::HeatKind, midea};
+                match kind {
+                    HeatKind::HpOutdoorMidea => Some(midea::outdoor_supply(size)),
+                    HeatKind::HpIndoorMidea => Some(midea::indoor_supply(false)),
+                    HeatKind::HpIndoorMideaTank190 | HeatKind::HpIndoorMideaTank240 => {
+                        Some(midea::indoor_supply(true))
+                    }
+                    _ => None,
+                }
+            })
+        {
+            return Some(Supply {
+                power_w: Some(s.mca * 230.0),
+                three_phase: false,
+                own_circuit: true,
+                gas_kw: None,
+            });
+        }
         let class = t.ifc.class.to_ascii_lowercase();
         let kind = t.ifc.predefined.to_ascii_uppercase();
         Some(match (class.as_str(), kind.as_str()) {
@@ -2125,6 +2151,14 @@ mod tests {
         assert!(Supply::of(&t("sofa-3")).is_none());
         // the tall cabinet's built-in Bosch BFL524MS0 (1270 W) on a socket circuit; the
         // pantry takes nothing
+        // a Midea heat pump's units by their catalogue keys, as placed
+        let mut out = t("sofa-3");
+        out.catalogue = Some("starter/heat-tcvonkmidea-10".into());
+        let s = Supply::of(&out).unwrap();
+        assert_eq!(s.power_w, Some(17.0 * 230.0));
+        assert!(s.own_circuit && !s.three_phase);
+        out.catalogue = Some("starter/heat-tcvnutzasmidea240-10".into());
+        assert_eq!(Supply::of(&out).unwrap().power_w, Some(14.3 * 230.0));
         let mw = Supply::of(&t("tall-cabinet-microwave-600")).unwrap();
         assert_eq!(mw.power_w, Some(1_270.0));
         assert!(!mw.own_circuit && !mw.three_phase);
