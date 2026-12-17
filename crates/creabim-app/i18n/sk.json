@@ -12719,5 +12719,12 @@
  "The arch's span, springing to springing": "Rozpätie oblúka medzi pätkami",
  "Barrel": "Valená",
  "Both slopes one arch (valená strecha): a circular segment over the span, its rise under Slopes by edge": "Obe roviny ako jeden oblúk (valená strecha): kruhový úsek nad rozpätím, vzopätie v časti Sklony po hranách",
- "Barrel roof": "Valená strecha"
+ "Barrel roof": "Valená strecha",
+ "r. w.": "r. š.",
+ "Sheet-metal items": "Klampiarske prvky",
+ "Valley developed width": "R. š. úžľabia",
+ "Junction developed width": "R. š. napojenia",
+ "The developed width of its valleys' sheet (r. š.), mm: it counts in the table of sheet-metal items and in the take-off": "Rozvinutá šírka plechu úžľabí vikiera (r. š.), mm: počíta sa v tabuľke klampiarskych prvkov aj vo výkaze materiálu",
+ "The developed width of the sheet where its roof joins the main roof level (r. š.), mm": "Rozvinutá šírka plechu vodorovného napojenia strechy vikiera na hlavnú strechu (r. š.), mm",
+ "Dormer flashing": "Klampiarske prvky vikiera"
 }

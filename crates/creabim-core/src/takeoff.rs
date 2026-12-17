@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 27] = [
+pub const CATEGORY_ORDER: [&str; 28] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
@@ -168,6 +168,7 @@ pub const CATEGORY_ORDER: [&str; 27] = [
     "Objects",
     "Masses",
     "Paved areas",
+    "Sheet-metal items",
 ];
 
 /// Measured amounts, in metres, square metres and cubic metres.
@@ -796,7 +797,47 @@ pub fn lines(model: &Model) -> Vec<Line> {
     out.extend(dry);
     out.extend(grid_lines(model));
     out.extend(paving_lines(model));
+    out.extend(sheet_metal_lines(model));
     out
+}
+
+/// The table of sheet-metal items as take-off lines: each row its
+/// length and its sheet, developed width × length (George 2026-12-17:
+/// a developed width typed by hand must count in the material).
+fn sheet_metal_lines(model: &Model) -> Vec<Line> {
+    crate::flashing::rows(model)
+        .into_iter()
+        .filter_map(|r| {
+            let element = *r.members.first()?;
+            let label = if r.developed_mm > 0.0 {
+                format!(
+                    "{} {}, {} {} mm",
+                    r.mark,
+                    r.description,
+                    crate::words::tr("r. w."),
+                    crate::flashing::num(r.developed_mm)
+                )
+            } else {
+                format!("{} {}", r.mark, r.description)
+            };
+            Some(Line {
+                element,
+                category: "Sheet-metal items",
+                level: None,
+                material: None,
+                layer: None,
+                thickness: 0.0,
+                quantity: Quantity {
+                    area: r.developed_mm / 1000.0 * r.length,
+                    length: r.length,
+                    count: r.pieces.unwrap_or(r.members.len()),
+                    ..Default::default()
+                },
+                perimeter: 0.0,
+                label: Some(label),
+            })
+        })
+        .collect()
 }
 
 /// The hard landscape areas (George 2026-12-03): an area of a maker's

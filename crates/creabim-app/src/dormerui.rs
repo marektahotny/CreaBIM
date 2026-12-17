@@ -122,6 +122,8 @@ pub fn click(
         overhang: draft.overhang,
         rise: 0.0,
         side_pitch: 0.0,
+        valley_mm: 0.0,
+        junction_mm: 0.0,
         parts: Default::default(),
     };
     if let Some(why) = dormer::check(model, &d).into_iter().next() {
@@ -373,6 +375,43 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str 
         "How far its roof runs past the front and the cheeks",
     ) {
         label = "Dormer overhang";
+    }
+    // the sheet of its valleys and a level junction: the developed
+    // width typed by the designer, counted in the sheet-metal table and
+    // the take-off
+    if let Some(f) = dormer::flashing(model, d) {
+        for (len, v, text, tip) in [
+            (
+                f.valley,
+                &mut d.valley_mm,
+                "Valley developed width",
+                "The developed width of its valleys' sheet (r. š.), mm: it counts in the table of sheet-metal items and in the take-off",
+            ),
+            (
+                f.junction,
+                &mut d.junction_mm,
+                "Junction developed width",
+                "The developed width of the sheet where its roof joins the main roof level (r. š.), mm",
+            ),
+        ] {
+            if len < 1e-6 {
+                continue;
+            }
+            if crate::props::row(ui, text, |ui| {
+                crate::props::fill(
+                    ui,
+                    egui::DragValue::new(v)
+                        .range(0.0..=2000.0)
+                        .speed(5.0)
+                        .max_decimals(0)
+                        .suffix(" mm"),
+                )
+                .on_hover_text(t(tip))
+                .changed()
+            }) {
+                label = "Dormer flashing";
+            }
+        }
     }
     // what it came to
     let mut lines = vec![];
