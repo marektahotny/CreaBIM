@@ -366,6 +366,15 @@ impl CreaBimApp {
     /// model's heat loss now. With nothing kept, the defaults, the
     /// cylinder's loss by STN EN 15450 tab. 5 and, with nothing placed,
     /// the size the bivalence point asks.
+    /// The heating water's flow temperature the heat source window works
+    /// with (open, else as written), °C; none: never set.
+    pub(super) fn heat_flow_temp(&self) -> Option<f64> {
+        match &self.heat_source {
+            Some(c) => Some(c.input.t_flow),
+            None => self.saved_settings::<Kept>(CALC).map(|k| k.input.t_flow),
+        }
+    }
+
     pub(super) fn heat_source_loaded(&self) -> HeatSource {
         let model = self.doc.model();
         let mut c = HeatSource::default();

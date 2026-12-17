@@ -18,13 +18,23 @@ impl CreaBimApp {
             return false;
         }
         if self.recuperation.is_none() {
-            self.recuperation = Some(Opts {
+            // opened again: what the project keeps (George 2026-11-27)
+            let kept = rec::kept(self.doc.model()).map(|k| k.opts);
+            self.recuperation = Some(kept.unwrap_or_else(|| Opts {
                 // rooms marked for room units and no central unit yet:
                 // room units only (dev shots: CREABIM_SHOT_RECUP_ROOMONLY)
                 central: std::env::var_os("CREABIM_SHOT_RECUP_ROOMONLY").is_none()
                     && rec::wants_central(self.doc.model()),
                 ..Opts::default()
-            });
+            }));
+            if let Ok(k) = std::env::var("CREABIM_SHOT_RECUP_HEATER") {
+                if let Some(o) = &mut self.recuperation {
+                    o.heater.kind = match k.as_str() {
+                        "water" => creabim_services::airheater::Kind::Water,
+                        _ => creabim_services::airheater::Kind::Electric,
+                    };
+                }
+            }
         }
         true
     }
@@ -37,16 +47,27 @@ impl CreaBimApp {
         let t = crate::i18n::tr;
         let num = crate::i18n::num;
         let ho = self.heat_opts();
+        // the heater's target and water: the duct sizing's supply air
+        // temperature and the heat source's flow, set in their windows
+        let limits = self.duct_limits();
+        let ti = creabim_core::roomtype::RoomType::of("Obývacia izba", "")
+            .needs()
+            .temp;
+        o.t_supply = Some(limits.insul.t_supply.unwrap_or(ti));
+        o.t_flow = self.heat_flow_temp();
         // worked out again only when the model or the options changed
         let memo = self
             .memo
             .get("recuperation", self.doc.model(), (ho, o.clone()), || {
-                (
-                    rec::design(self.doc.model(), &ho, &o),
-                    rec::bill(self.doc.model()),
-                )
+                let model = self.doc.model();
+                let d = rec::design(model, &ho, &o);
+                let bill = rec::bill_with(model, d.heater.as_ref().map(|h| h.code));
+                let set = rec::result_set(model, &d, &o);
+                (d, bill, set)
             });
-        let (d, bill) = (&memo.0, &memo.1);
+        let (d, bill, set) = (&memo.0, &memo.1, &memo.2);
+        let written = self.is_written(set);
+        let mut write_now = false;
         let cat = rec::catalogue();
         let mut open = true;
         let mut select = None;
@@ -60,6 +81,9 @@ impl CreaBimApp {
             .default_size(crate::app::shell::at_least(Vec2::new(760.0, 680.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
+                if super::calcresultsui::write_button(ui, written) {
+                    write_now = true;
+                }
                 ui.checkbox(&mut o.central, t("Central unit for the rooms not marked for room units"))
                     .on_hover_text(t("Off: room units only, in the rooms ticked in the column Decentral; the other rooms are aired by their windows."));
                 ui.horizontal_wrapped(|ui| {
@@ -172,6 +196,9 @@ impl CreaBimApp {
                     } else {
                         ui.colored_label(ui.visuals().error_fg_color, format!("✘ {text}"));
                     }
+                }
+                if o.central {
+                    heater_ui(ui, &mut o, d, unit.and_then(|u| u.efficiency).is_some());
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     use crate::sheet::{self, Col};
@@ -433,6 +460,9 @@ impl CreaBimApp {
                 }
             }
         }
+        if write_now {
+            self.write_results(set.clone());
+        }
         if place {
             let mut ok = true;
             for c in rec::objects(d, &o) {
@@ -446,6 +476,9 @@ impl CreaBimApp {
                 let tx = rec::apply(self.doc.model(), d, &o);
                 match self.doc.commit(tx) {
                     Ok(_) => {
+                        // the settings and the heater go with what was placed
+                        let set = rec::result_set(self.doc.model(), d, &o);
+                        self.write_results(set);
                         self.status = format!(
                             "{}: {} {} · {} m³/h",
                             t("Recuperation placed"),
@@ -464,5 +497,139 @@ impl CreaBimApp {
             self.memo.forget("recuperation");
         }
         self.recuperation = if open { Some(o) } else { None };
+    }
+}
+
+/// The heater after the unit (George 2026-12-17: water from the heat
+/// source or electric): its kind, the unit's efficiency where the
+/// catalogue has none, the water's temperature, and what it comes to.
+fn heater_ui(ui: &mut egui::Ui, o: &mut Opts, d: &rec::Design, unit_has_eta: bool) {
+    // the window scrolls sideways too: kept to what is seen of it
+    let seen = (ui.clip_rect().right() - ui.min_rect().left() - 12.0).max(320.0);
+    ui.scope(|ui| {
+        ui.set_max_width(seen);
+        heater_rows(ui, o, d, unit_has_eta);
+    });
+}
+
+fn heater_rows(ui: &mut egui::Ui, o: &mut Opts, d: &rec::Design, unit_has_eta: bool) {
+    use creabim_services::airheater::{self, Kind};
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let warn = |ui: &mut egui::Ui, text: &str| {
+        let c = ui.visuals().warn_fg_color;
+        ui.add(egui::Label::new(egui::RichText::new(text).color(c)).wrap());
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Heater after the unit"));
+        ui.selectable_value(&mut o.heater.kind, Kind::None, t("none"));
+        ui.selectable_value(&mut o.heater.kind, Kind::Water, t("hot water from the heat source"));
+        ui.selectable_value(&mut o.heater.kind, Kind::Electric, t("electric"));
+        if o.heater.kind == Kind::None {
+            return;
+        }
+        ui.separator();
+        ui.label(t("Heat recovery efficiency"));
+        let mut e = o.heater.efficiency.unwrap_or(0.0);
+        let r = ui
+            .add(
+                egui::DragValue::new(&mut e)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .custom_formatter(|v, _| crate::i18n::num(v, if v.fract() == 0.0 { 0 } else { 1 }))
+                    .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                    .suffix(" %"),
+            )
+            .on_hover_text(t(if unit_has_eta {
+                "The unit's temperature efficiency on the supply side; 0: the catalogue's."
+            } else {
+                "The unit's temperature efficiency on the supply side, from its technical sheet: the catalogue has none."
+            }));
+        if r.changed() {
+            o.heater.efficiency = (e > 0.0).then_some(e);
+        }
+        if o.heater.kind == Kind::Water {
+            ui.label(t("water"));
+            let from_source = o.heater.t_water.is_none();
+            let mut tw = o
+                .heater
+                .t_water
+                .or(o.t_flow)
+                .unwrap_or(creabim_services::hpsizing::HpInput::default().t_flow);
+            if ui
+                .add(
+                    egui::DragValue::new(&mut tw)
+                        .range(20.0..=90.0)
+                        .speed(0.5)
+                        .custom_formatter(|v, _| crate::i18n::num(v, if v.fract() == 0.0 { 0 } else { 1 }))
+                        .custom_parser(|s| s.trim().replace(',', ".").parse().ok())
+                        .suffix(" °C"),
+                )
+                .on_hover_text(t("The heating water's flow temperature at the heater; set as the heat source's flow unless changed here."))
+                .changed()
+            {
+                o.heater.t_water = Some(tw);
+            }
+            if from_source {
+                ui.weak(t("(heat source)"));
+            } else if ui
+                .small_button("↺")
+                .on_hover_text(t("Take the heat source's flow temperature"))
+                .clicked()
+            {
+                o.heater.t_water = None;
+            }
+        }
+        ui.separator();
+        ui.label(format!(
+            "{} {} °C",
+            t("supply air"),
+            num(o.t_supply.unwrap_or(f64::NAN), 1)
+        ))
+        .on_hover_text(t("The supply air's temperature is set in the window Duct sizing (Supply air from the unit)."));
+    });
+    let Some(h) = &d.heater else {
+        for w in d.warnings.iter().filter(|w| w.starts_with("Ohrievač")) {
+            warn(ui, w);
+        }
+        return;
+    };
+    let name = airheater::by_code(h.code).map_or(String::new(), |x| x.generic());
+    if h.ok {
+        ui.label(egui::RichText::new(format!("✔ {name}")).strong());
+    } else {
+        ui.colored_label(ui.visuals().error_fg_color, format!("✘ {name}"));
+    }
+    let mut text = format!(
+        "{} {} °C, {} {} °C · {} {} W · {} {} W · {} {}",
+        t("air after the exchanger"),
+        num(h.t_in, 1),
+        t("heated to"),
+        num(h.t_target, 1),
+        t("needs"),
+        num(h.need, 0),
+        t(if h.kind == Kind::Electric {
+            "power"
+        } else {
+            "gives"
+        }),
+        num(h.power, 0),
+        t("air side loss"),
+        h.air_dp
+            .map_or(t("not given").to_string(), |p| format!("{} Pa", num(p, 0)))
+    );
+    if let (Some(w), Some(tout), Some(dp)) = (h.water_ls, h.t_water_out, h.water_dp) {
+        text += &format!(
+            " · {} {} l/s, {}/{} °C, {} kPa",
+            t("water"),
+            num(w, 3),
+            num(h.t_water, 0),
+            num(tout, 1),
+            num(dp, 1)
+        );
+    }
+    ui.add(egui::Label::new(text).wrap());
+    for n in &h.notes {
+        warn(ui, n);
     }
 }
