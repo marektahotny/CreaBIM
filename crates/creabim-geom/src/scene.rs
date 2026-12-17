@@ -249,9 +249,18 @@ fn layer_items(
         ElementKind::Ceiling(c) => {
             let outline = c.outline(model)?;
             let (_, top) = c.span(model);
+            // a sun tunnel's ceiling ring through it
+            let holes = creabim_core::roofwindow::tunnel_holes(model, e.id);
             assembly::depth_bands(a, c.thickness)
                 .into_iter()
-                .map(|b| (b, slab_mesh(&outline, top - b.s0, b.s1 - b.s0)))
+                .map(|b| {
+                    let m = if holes.is_empty() {
+                        slab_mesh(&outline, top - b.s0, b.s1 - b.s0)
+                    } else {
+                        slab_mesh_with_holes(&outline, &holes, top - b.s0, b.s1 - b.s0)
+                    };
+                    (b, m)
+                })
                 .collect()
         }
         ElementKind::Roof(r) => {
@@ -863,7 +872,13 @@ fn build_scene_unjoined(
                     continue;
                 };
                 let (_, top) = c.span(model);
-                (slab_mesh(&outline, top, c.thickness), [0.95, 0.95, 0.93])
+                let holes = creabim_core::roofwindow::tunnel_holes(model, e.id);
+                let m = if holes.is_empty() {
+                    slab_mesh(&outline, top, c.thickness)
+                } else {
+                    slab_mesh_with_holes(&outline, &holes, top, c.thickness)
+                };
+                (m, [0.95, 0.95, 0.93])
             }
             ElementKind::Opening(o) => {
                 let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
@@ -1085,6 +1100,17 @@ fn build_scene_unjoined(
                         ghost: false,
                         layer: None,
                         finish: Some("Kerb"),
+                    });
+                }
+                if !m.tube.indices.is_empty() {
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh: m.tube,
+                        color: crate::roofwindow::TUBE_COLOR,
+                        surface: METAL_SURFACE,
+                        ghost: false,
+                        layer: None,
+                        finish: Some("Tube"),
                     });
                 }
                 (m.frame, crate::roofwindow::frame_color(w))

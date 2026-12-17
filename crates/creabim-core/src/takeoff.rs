@@ -623,7 +623,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 },
                 label: lintel_label(model, e).or_else(|| match &e.kind {
                     ElementKind::Part(p) => p.chimney.map(|c| c.label()),
-                    ElementKind::RoofWindow(w) => Some(crate::roofwindow::takeoff_label(w)),
+                    ElementKind::RoofWindow(w) => Some(crate::roofwindow::takeoff_label(model, w)),
                     _ => None,
                 }),
             });

@@ -3796,6 +3796,191 @@
    "control": "none",
    "kerb": 0.15,
    "source": "DEC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "tunnel-tiles-v",
+   "finish": "pur",
+   "flashings": [
+    {
+     "code": "profiled",
+     "roofing": "profiled",
+     "max_profile_mm": 120
+    }
+   ],
+   "flashing_source": "VELUX UK katalóg 2025 (contenthub e786a-21bbc-2e47b): TWR pre škridlu do 120 mm profilu",
+   "glazings": [
+    {
+     "code": "93E",
+     "words": "tvrdené sklo",
+     "urc": 2.6,
+     "tv": 0.52,
+     "rw": 54,
+     "sizes": [
+      "0K14"
+     ]
+    },
+    {
+     "code": "93E-0K10",
+     "words": "tvrdené sklo",
+     "sizes": [
+      "0K10"
+     ]
+    }
+   ],
+   "reach": [
+    0.2,
+    0.9
+   ],
+   "kind": "tunnel",
+   "opening": "fixed",
+   "control": "none",
+   "pitch": [
+    15,
+    60
+   ],
+   "rafter_gap": [
+    -0.03,
+    0.01
+   ],
+   "rafter_source": "VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410: svetlá šírka B = rám − 30 až + 10 mm",
+   "sizes": [
+    {
+     "code": "0K10",
+     "w": 370,
+     "h": 370,
+     "opening": [
+      340,
+      350
+     ],
+     "tube": 250,
+     "ceiling_hole": 305
+    },
+    {
+     "code": "0K14",
+     "w": 470,
+     "h": 470,
+     "opening": [
+      440,
+      450
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "tube_length": [
+    0.9,
+    1.7
+   ],
+   "tube_max": 6.0,
+   "extensions": [
+    0.62,
+    1.24
+   ],
+   "tube_source": "VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m",
+   "source": "TWR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410; VELUX EPD TWR 0K14 2010 (contenthub 22336-280d1-a74c0): U 2,6 (EN 1873), τv 0,52, Rw 54, rám čierny polyuretán s integrovaným lemovaním, strop–laty 0,2–0,9 m"
+  },
+  {
+   "id": "tunnel-slate-v",
+   "finish": "unstated",
+   "flashings": [
+    {
+     "code": "flat",
+     "roofing": "flat",
+     "max_profile_mm": 8
+    }
+   ],
+   "flashing_source": "VELUX TL--VAS-602-0715: krytina bridlica max. 8 mm; UK katalóg: TLR pre bridlicu do 8 mm",
+   "glazings": [
+    {
+     "code": "93E",
+     "words": "tvrdené sklo"
+    }
+   ],
+   "reach": [
+    0.2,
+    0.9
+   ],
+   "kind": "tunnel",
+   "opening": "fixed",
+   "control": "none",
+   "pitch": [
+    15,
+    60
+   ],
+   "rafter_gap": [
+    -0.03,
+    0.01
+   ],
+   "rafter_source": "VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410: svetlá šírka B = rám − 30 až + 10 mm",
+   "sizes": [
+    {
+     "code": "0K10",
+     "w": 370,
+     "h": 370,
+     "opening": [
+      340,
+      350
+     ],
+     "tube": 250,
+     "ceiling_hole": 305
+    },
+    {
+     "code": "0K14",
+     "w": 470,
+     "h": 470,
+     "opening": [
+      440,
+      450
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "tube_length": [
+    0.9,
+    1.7
+   ],
+   "tube_max": 6.0,
+   "extensions": [
+    0.62,
+    1.24
+   ],
+   "tube_source": "VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m",
+   "source": "TLR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410; hodnoty U/τv/Rw len pre TWR (EPD), pre TLR nie sú"
+  },
+  {
+   "id": "tunnel-flat-v",
+   "kind": "tunnel",
+   "opening": "fixed",
+   "finish": "unstated",
+   "control": "none",
+   "pitch": [
+    0,
+    15
+   ],
+   "sizes": [
+    {
+     "code": "0K14",
+     "w": 600,
+     "h": 600,
+     "opening": [
+      400,
+      400
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glazings": [
+    {
+     "code": "kopula",
+     "words": ""
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "source": "TCR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX montážny návod TCR (product-guide 452417): otvor v streche 400×400 mm, otvor v strope 410 mm (0K14); dosah strop–strecha a dĺžky tubusu pre TCR v podkladoch nie sú"
   }
  ]
 }
