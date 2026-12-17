@@ -12601,5 +12601,20 @@
  "top above the roof": "vrch nad strechou",
  "with its kerb, EN 1873": "s podstavcom, EN 1873",
  "Kerb": "Podstavec",
- "frame of multi-chamber PVC profiles": "rám z viackomorových profilov PVC"
+ "frame of multi-chamber PVC profiles": "rám z viackomorových profilov PVC",
+ "Heater after the unit": "Ohrievač za jednotkou",
+ "hot water from the heat source": "teplovodný zo zdroja tepla",
+ "electric": "elektrický",
+ "Heat recovery efficiency": "Teplotná účinnosť rekuperácie",
+ "The unit's temperature efficiency on the supply side; 0: the catalogue's.": "Teplotná účinnosť jednotky na strane prívodu; 0: podľa katalógu.",
+ "The unit's temperature efficiency on the supply side, from its technical sheet: the catalogue has none.": "Teplotná účinnosť jednotky na strane prívodu z jej technického listu: katalóg ju neuvádza.",
+ "The heating water's flow temperature at the heater; set as the heat source's flow unless changed here.": "Teplota vykurovacej vody na vstupe do ohrievača; ak ju tu nezmeníš, platí teplota prívodu zo zdroja tepla.",
+ "(heat source)": "(zdroj tepla)",
+ "Take the heat source's flow temperature": "Prevziať teplotu prívodu zo zdroja tepla",
+ "supply air": "privádzaný vzduch",
+ "The supply air's temperature is set in the window Duct sizing (Supply air from the unit).": "Teplota privádzaného vzduchu sa nastavuje v okne Dimenzovanie potrubí VZT, časť „Privádzaný vzduch cestou cez nevykurovaný priestor“ (Prívodný vzduch z jednotky).",
+ "air after the exchanger": "vzduch za výmenníkom",
+ "power": "výkon",
+ "air side loss": "tlaková strata vzduchu",
+ "heated to": "ohriaty na"
 }
