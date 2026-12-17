@@ -142,8 +142,14 @@ pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
             _ if class == "ifcelectricappliance" => DeviceKind::Appliance,
             // a device of another trade fed with electricity (a steam
             // humidifier, an electric towel rail): a load on its circuit
-            // (George 2026-12-17)
-            _ if t.supply.is_some_and(|s| s.power_w.is_some()) => DeviceKind::Appliance,
+            // (George 2026-12-17); one on its own circuit whose power the
+            // maker doesn't give is a load all the same
+            _ if t
+                .supply
+                .is_some_and(|s| s.power_w.is_some() || s.own_circuit) =>
+            {
+                DeviceKind::Appliance
+            }
             _ => return None,
         },
     };

@@ -65,6 +65,20 @@ pub struct Unit {
     pub efficiency: Option<f64>,
     #[serde(rename = "prikon", default)]
     pub power_w: Option<f64>,
+    /// The whole unit's largest power input (both fans and the
+    /// controls at Qmax), W: what its electric supply is sized on.
+    #[serde(rename = "prikonMax", default, skip_serializing_if = "Option::is_none")]
+    pub power_max_w: Option<f64>,
+    /// Its condensate drain, DN (mm), where the maker's sheet says it.
+    #[serde(rename = "kondenzat", default, skip_serializing_if = "Option::is_none")]
+    pub drain_dn: Option<f64>,
+    /// Where `power_max_w` and `drain_dn` come from.
+    #[serde(
+        rename = "zdrojNapojenia",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub connections_source: String,
     /// The maker's fan curve: the most external pressure the unit has
     /// left for the ducts (its filters G4 in), Pa, by the flow, m³/h,
     /// the flow rising; empty where no curve is in hand.
@@ -359,6 +373,8 @@ impl crate::extlib::Device for Unit {
             ("lw", u.lw, 120.0),
             ("lwOkolie", u.lw_case, 120.0),
             ("prikon", u.power_w, 20000.0),
+            ("prikonMax", u.power_max_w, 20000.0),
+            ("kondenzat", u.drain_dn, 200.0),
         ] {
             if let Some(v) = v {
                 check_number(what, v, 0.0, max)?;
@@ -368,6 +384,12 @@ impl crate::extlib::Device for Unit {
             check_number("ucinnost", e, 0.0, 1.0)?;
         }
         check_curve(&u.curve, &u.curve_source)?;
+        crate::extlib::check_text(
+            "zdrojNapojenia",
+            &u.connections_source,
+            u.power_max_w.is_some() || u.drain_dn.is_some(),
+            1000,
+        )?;
         check_zdroj(&u.source)?;
         Ok(u)
     }
@@ -2822,14 +2844,24 @@ pub fn objects(d: &Design, o: &Opts) -> Vec<CatalogueObject> {
     let mut out = vec![];
     if let (Some(u), Some(_)) = (d.unit.map(|i| &cat.units[i]), d.unit_at) {
         let [w, dd, h] = u.size;
-        out.push(cat_objects::hrv_unit(
+        let mut c = cat_objects::hrv_unit(
             &format!("{UNIT_KEY}{}", u.code),
             &u.name,
             w,
             dd,
             h,
             u.on_ceiling(),
-        ));
+            u.drain_dn,
+        );
+        // its fans and controls at 230 V on their own circuit (the
+        // maker's sheet: 16 A char. C); its power where the sheet gives it
+        c.object.supply = Some(creabim_core::objects::Supply {
+            power_w: u.power_max_w,
+            three_phase: false,
+            own_circuit: true,
+            gas_kw: None,
+        });
+        out.push(c);
         if let Some(h) = d
             .humid
             .as_ref()
@@ -2857,13 +2889,19 @@ pub fn objects(d: &Design, o: &Opts) -> Vec<CatalogueObject> {
     }
     if let Some(ru) = cat.room_units.get(o.room_unit) {
         for r in &d.room_units {
-            out.push(cat_objects::room_hrv(
+            let mut c = cat_objects::room_hrv(
                 &format!("{ROOM_UNIT_KEY}{}", ru.code),
                 &ru.name,
                 ru.hole,
                 r.wall,
                 o.room_unit_at,
-            ));
+            );
+            // fed at 230 V from a lighting or socket circuit (no own
+            // circuit), its power input from the maker's sheet
+            if let Some(w) = ru.power_w {
+                c.object.supply = Some(creabim_core::objects::Supply::single(w, false));
+            }
+            out.push(c);
         }
     }
     out.dedup_by(|a, b| a.key == b.key);
@@ -4280,6 +4318,32 @@ mod tests {
         let sup = creabim_core::objects::Supply::of(t).unwrap();
         assert_eq!(sup.power_w, Some(3_000.0));
         assert!(sup.own_circuit);
+        // the unit: its condensate drain and its own circuit, both
+        // electrical loads
+        let unit = d.unit.map(|i| &catalogue().units[i]).unwrap();
+        let ue = m
+            .iter()
+            .find(|e| {
+                creabim_core::objects::type_of(m, e)
+                    .and_then(|t| t.catalogue.as_deref())
+                    .is_some_and(|k| k.starts_with(UNIT_KEY))
+            })
+            .expect("unit placed");
+        let drains: Vec<_> = connectors(m, ue)
+            .iter()
+            .filter(|c| c.kind == ConnKind::K)
+            .map(|c| c.dn)
+            .collect();
+        assert_eq!(drains, unit.drain_dn.into_iter().collect::<Vec<_>>());
+        let us = creabim_core::objects::Supply::of(creabim_core::objects::type_of(m, ue).unwrap())
+            .unwrap();
+        assert!(us.own_circuit && us.power_w == unit.power_max_w);
+        for e in [e, ue] {
+            assert_eq!(
+                creabim_core::electrical::device_kind(m, e),
+                Some(creabim_core::electrical::DeviceKind::Appliance)
+            );
+        }
         // the bill counts the placed one
         let b = bill_with(m, None, None);
         assert!(b
