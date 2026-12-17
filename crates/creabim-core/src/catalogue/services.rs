@@ -753,8 +753,18 @@ fn keyed(mut c: CatalogueObject, key: &str) -> CatalogueObject {
 /// A central heat-recovery unit, `w × d × h` m: standing on the floor
 /// against a wall, or (`ceiling`) hung under the ceiling. Its plan
 /// symbol is the exchanger's box with its cross, as STN EN 12792 draws
-/// a plate heat exchanger.
-pub fn hrv_unit(key: &str, name: &str, w: f64, d: f64, h: f64, ceiling: bool) -> CatalogueObject {
+/// a plate heat exchanger. `drain`: its condensate drain, DN (mm),
+/// where the maker says it, under the casing's middle (the sheets don't
+/// dimension where it comes out).
+pub fn hrv_unit(
+    key: &str,
+    name: &str,
+    w: f64,
+    d: f64,
+    h: f64,
+    ceiling: bool,
+    drain: Option<f64>,
+) -> CatalogueObject {
     let mut b = Build::new();
     b.add(
         "Casing",
@@ -762,6 +772,15 @@ pub fn hrv_unit(key: &str, name: &str, w: f64, d: f64, h: f64, ceiling: bool) ->
         soft_box(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h), 0.01, 0.005),
         true,
     );
+    if let Some(dn) = drain {
+        let r = (dn / 2000.0).max(0.008);
+        b.add(
+            &format!("Connection K DN{}", dn.round()),
+            look("PP, grey", "plastic", Hatch::Empty, [150, 150, 150], 0.5),
+            cuboid(v3(-r, -d / 2.0 - r, -0.05), v3(r, -d / 2.0 + r, 0.0)),
+            false,
+        );
+    }
     b.line(v2(-w / 2.0, -d), v2(w / 2.0, 0.0));
     b.line(v2(-w / 2.0, 0.0), v2(w / 2.0, -d));
     b.text(v2(0.0, -d - 0.15), "R");

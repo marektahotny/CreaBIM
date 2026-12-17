@@ -451,6 +451,7 @@ mod tests {
             0.4,
             0.7,
             false,
+            None,
         ));
         let m = doc.model();
         assert_eq!(
