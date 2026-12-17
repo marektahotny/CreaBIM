@@ -157,6 +157,9 @@ impl Element {
             ElementKind::Soffit(s) => vec![s.level, s.roof],
             // a roof window goes with its roof
             ElementKind::RoofWindow(w) => vec![w.level, w.roof],
+            // a dormer goes with its roof (its parts with it, see
+            // crate::dormer::settle)
+            ElementKind::Dormer(d) => vec![d.level, d.roof],
             // a downpipe goes with its gutter, a gutter with its roof
             ElementKind::Flashing(f) => std::iter::once(f.level)
                 .chain(match &f.item {
@@ -246,6 +249,7 @@ impl Element {
             },
             ElementKind::Soffit(_) => "IfcCovering",
             ElementKind::RoofWindow(_) => "IfcWindow",
+            ElementKind::Dormer(_) => "IfcElementAssembly",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -462,6 +466,7 @@ impl Element {
             ElementKind::Flashing(f) => f.validate(),
             ElementKind::Soffit(f) => f.validate(),
             ElementKind::RoofWindow(w) => w.validate(),
+            ElementKind::Dormer(d) => d.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -571,6 +576,9 @@ pub enum ElementKind {
     Soffit(crate::soffit::Soffit),
     /// A roof window set into a sloped roof (strešné okno).
     RoofWindow(crate::roofwindow::RoofWindow),
+    /// A dormer on a roof's slope (vikier): its walls and roof are
+    /// elements of their own, made by [`crate::dormer::settle`].
+    Dormer(crate::dormer::Dormer),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -643,6 +651,7 @@ impl ElementKind {
             ElementKind::Flashing(_) => "Flashing",
             ElementKind::Soffit(_) => "Soffit",
             ElementKind::RoofWindow(_) => "RoofWindow",
+            ElementKind::Dormer(_) => "Dormer",
             ElementKind::Circuit(_) => "Circuit",
         }
     }

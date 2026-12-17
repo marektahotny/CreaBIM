@@ -977,6 +977,10 @@ pub fn holes_of(model: &Model, e: &crate::Element) -> Vec<Vec<DVec2>> {
     if matches!(e.kind, ElementKind::Slab(_)) {
         holes.extend(crate::roofwindow::tunnel_holes(model, e.id));
     }
+    // a dormer's opening in the roof it stands on
+    if matches!(e.kind, ElementKind::Roof(_)) {
+        holes.extend(crate::dormer::roof_holes(model, e.id));
+    }
     holes.retain(|h| h.len() >= 3);
     holes
 }

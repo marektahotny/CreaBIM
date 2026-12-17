@@ -1297,10 +1297,24 @@ pub fn member_plan(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
             // the wall plate, where the roof meets the walls, dashed (not
             // over a floor plan's walls, under it)
             if r.overhang > 1e-6 && edge == Pen::Projection {
-                ring(&mut items, e, Pen::Hidden, &r.boundary);
+                // not where a dormer's roof runs into the main roof
+                let n = r.boundary.len();
+                for i in (0..n).filter(|i| !r.butts.contains(i)) {
+                    items.push(PlanItem::Line {
+                        id: e.id,
+                        pen: Pen::Hidden,
+                        a: r.boundary[i],
+                        b: r.boundary[(i + 1) % n],
+                    });
+                }
             }
-            // holes through it, crossed
+            // holes through it, crossed; not a dormer's opening, under the
+            // dormer's own roof
+            let dormers = creabim_core::dormer::roof_holes(model, e.id);
             for h in creabim_core::slab::holes_of(model, e) {
+                if dormers.contains(&h) {
+                    continue;
+                }
                 items.extend(crate::plan::hole_marks(e.id, &h, edge));
             }
             // seen from above the roof plan shows which way each face falls

@@ -428,6 +428,9 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                 w.angle = d.y.atan2(d.x);
             }
         }
+        // a dormer slides on its roof (it faces down the slope whatever
+        // turns it)
+        ElementKind::Dormer(d) => d.at = t.point2(d.at),
         // a valve rides its pipe
         ElementKind::Valve(_) => {}
         // a circuit is nowhere
