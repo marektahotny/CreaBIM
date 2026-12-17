@@ -254,6 +254,8 @@ pub struct MemberSettings {
     pub flashing: crate::flashingui::FlashingDraft,
     /// What the Roof window tool sets next (George 2026-12-16).
     pub roof_window: crate::roofwindowui::RoofWindowDraft,
+    /// What the Rooflight tool sets next.
+    pub rooflight: crate::roofwindowui::RoofWindowDraft,
     /// Heights and build-ups of new constructions (George 2026-11-24).
     pub place: crate::placement::Placement,
 }
@@ -303,6 +305,7 @@ impl Default for MemberSettings {
             pipe: Default::default(),
             flashing: Default::default(),
             roof_window: Default::default(),
+            rooflight: crate::roofwindowui::RoofWindowDraft::rooflight(),
             place: Default::default(),
         }
     }
@@ -620,7 +623,9 @@ pub fn click(
         Tool::Gutter => crate::flashingui::gutter_click(doc, level, p, state, selection),
         Tool::Downpipe => crate::flashingui::downpipe_click(doc, p, state, selection),
         Tool::Soffit => crate::soffitui::click(doc, level, p, state, selection),
-        Tool::RoofWindow => crate::roofwindowui::click(doc, level, p, state, selection),
+        Tool::RoofWindow | Tool::Rooflight => {
+            crate::roofwindowui::click(doc, level, tool, p, state, selection)
+        }
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
         }
@@ -3326,6 +3331,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         | Tool::RoofOutlet => crate::flashingui::tool_options(&m.flashing, state.tool),
         Tool::Soffit => crate::soffitui::tool_options(&m.flashing),
         Tool::RoofWindow => crate::roofwindowui::tool_options(&m.roof_window),
+        Tool::Rooflight => crate::roofwindowui::tool_options(&m.rooflight),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
             json!({

@@ -23,6 +23,12 @@ pub enum Opening {
     Pivot,
     /// Výklopno-kyvné: hung at the top, and turning for cleaning.
     TopHungPivot,
+    /// Neotváravý: a rooflight that does not open.
+    Fixed,
+    /// Opened by hand with a rod hooked onto it.
+    Rod,
+    /// Opened by an electric motor.
+    Electric,
 }
 
 impl Opening {
@@ -30,6 +36,9 @@ impl Opening {
         match self {
             Opening::Pivot => "Centre-pivot",
             Opening::TopHungPivot => "Top-hung and pivot",
+            Opening::Fixed => "Non-opening",
+            Opening::Rod => "Opened by a rod",
+            Opening::Electric => "Electrically opened",
         }
     }
 }
@@ -71,6 +80,8 @@ pub enum Control {
     #[default]
     Top,
     Bottom,
+    /// A rooflight: worked as it opens (rod, motor) or not at all.
+    None,
 }
 
 impl Control {
@@ -78,7 +89,29 @@ impl Control {
         match self {
             Control::Top => "control bar at the top",
             Control::Bottom => "handle at the bottom",
+            Control::None => "",
         }
+    }
+}
+
+/// What kind of roof light a series is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// A roof window, in the plane of a sloped roof.
+    #[default]
+    Pitched,
+    /// A rooflight with flat glazing on a kerb, for flat and low
+    /// roofs (strešný svetlík).
+    Flat,
+    /// A rooflight with a dome on a kerb.
+    Dome,
+}
+
+impl Kind {
+    /// A rooflight on a kerb, not a roof window in the roof's plane.
+    pub fn on_kerb(self) -> bool {
+        self != Kind::Pitched
     }
 }
 
@@ -91,6 +124,25 @@ pub struct Size {
     /// The glazing's effective daylight area, m².
     #[serde(default)]
     pub area: Option<f64>,
+    /// A rooflight's building opening (rozmer stavebného otvoru, the
+    /// size it is named by), mm: across, up.
+    #[serde(default)]
+    pub opening: Option<[f64; 2]>,
+    /// Its glazing's size, mm.
+    #[serde(default)]
+    pub glass: Option<[f64; 2]>,
+    /// The frame's height (flat glazing) or the whole window's (dome),
+    /// mm, from the kerb's top.
+    #[serde(default)]
+    pub height: Option<f64>,
+    /// The wedge adapter's low and high ends, mm.
+    #[serde(default)]
+    pub wedge: Option<[f64; 2]>,
+    /// The kerb's inside, and its outside with its flange, mm.
+    #[serde(default)]
+    pub kerb_in: Option<[f64; 2]>,
+    #[serde(default)]
+    pub flange: Option<[f64; 2]>,
 }
 
 /// A glazing unit the series is made with, and the window's values with
@@ -120,6 +172,19 @@ pub struct Glazing {
     /// Sold only with the insulating flashing set.
     #[serde(default)]
     pub thermo_only: bool,
+    /// A rooflight's U with its kerb (EN 1873, Urc).
+    #[serde(default)]
+    pub urc: Option<f64>,
+    /// The sizes it is made in; none: every size of the series.
+    #[serde(default)]
+    pub sizes: Vec<String>,
+}
+
+impl Glazing {
+    /// Whether it is made in size `code`.
+    pub fn made_in(&self, code: &str) -> bool {
+        self.sizes.is_empty() || self.sizes.iter().any(|c| c == code)
+    }
 }
 
 /// How deep the frame sits in the roofing: its rise over the standard.
@@ -154,18 +219,24 @@ impl FlashingKind {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Series {
     pub id: String,
+    /// A roof window or a rooflight on a kerb.
+    #[serde(default)]
+    pub kind: Kind,
     pub opening: Opening,
     pub finish: Finish,
     pub control: Control,
     /// The pitches it may be set in, degrees.
     pub pitch: [f64; 2],
     /// The clear gap between rafters it takes, beyond its width, m.
+    #[serde(default)]
     pub rafter_gap: [f64; 2],
     #[serde(default)]
     pub rafter_source: String,
+    #[serde(default)]
     pub depths: Vec<Depth>,
     #[serde(default)]
     pub depth_source: String,
+    #[serde(default)]
     pub flashings: Vec<FlashingKind>,
     #[serde(default)]
     pub flashing_source: String,
@@ -174,10 +245,23 @@ pub struct Series {
     pub cladding: String,
     pub sizes: Vec<Size>,
     pub glazings: Vec<Glazing>,
-    /// Its bottom edge above the floor, m: from, to.
-    pub bottom: [f64; 2],
-    /// Its top edge above the floor, m: from, to (none: no upper limit).
+    /// Its bottom edge above the floor, m: from, to (none: a rooflight,
+    /// no installation height).
+    #[serde(default)]
+    pub bottom: Option<[f64; 2]>,
+    /// Its top edge above the floor, m: from, to (none: no limit).
+    #[serde(default)]
     pub top: [Option<f64>; 2],
+    /// A rooflight's kerb, its height, m.
+    #[serde(default)]
+    pub kerb: Option<f64>,
+    /// A flat-glazed rooflight on a roof flatter than this (degrees)
+    /// sits on the maker's wedge adapter, so its glazing falls.
+    #[serde(default)]
+    pub wedge_below: Option<f64>,
+    /// What its glass or dome is, in words.
+    #[serde(default)]
+    pub glass_words: String,
     #[serde(default)]
     pub heights_source: String,
     /// The catalogue and data sheets: for the program only, never
@@ -205,12 +289,20 @@ impl Series {
     /// The generic kind, as the lists write it: "Kyvné strešné okno,
     /// drevené, biely polyuretánový lak, ovládanie hore" (English keys,
     /// each translated).
-    pub fn words(&self) -> [&'static str; 3] {
+    pub fn words(&self) -> Vec<&'static str> {
         [
             self.opening.label(),
             self.finish.label(),
             self.control.label(),
         ]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .collect()
+    }
+
+    /// The glazings made in size `code`.
+    pub fn glazings_in<'a>(&'a self, code: &'a str) -> impl Iterator<Item = &'a Glazing> {
+        self.glazings.iter().filter(move |g| g.made_in(code))
     }
 
     /// The pitches it fits, degrees, in words: "15–90°".
@@ -248,6 +340,10 @@ pub struct RoofWindow {
     pub level: ElementId,
     /// The middle of its frame, in plan.
     pub at: DVec2,
+    /// A rooflight on a level roof: which way its length runs in plan,
+    /// radians (on a slope it runs up the slope).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub angle: f64,
     /// Its series in the catalogue.
     pub series: String,
     /// Its size code in the series.
@@ -295,11 +391,12 @@ impl RoofWindow {
             _ => return None,
         };
         // the best glazing that needs no insulating set of its own
-        let glazing = best_glazing(s)?;
+        let glazing = best_glazing_in(s, size)?;
         Some(Self {
             roof,
             level,
             at,
+            angle: 0.0,
             series: series.into(),
             size: size.into(),
             width: z.w / 1000.0,
@@ -320,6 +417,24 @@ impl RoofWindow {
 
     pub fn series(&self) -> Option<&'static Series> {
         series(&self.series)
+    }
+
+    /// A rooflight on a kerb (flat glazing or a dome).
+    pub fn on_kerb(&self) -> bool {
+        self.series().is_some_and(|s| s.kind.on_kerb())
+    }
+
+    pub fn size(&self) -> Option<&'static Size> {
+        self.series()?.size(&self.size)
+    }
+
+    /// The size it is named and listed by, m: a rooflight's building
+    /// opening (the maker's "rozmer okna"), a roof window's frame.
+    pub fn nominal(&self) -> (f64, f64) {
+        match self.size().and_then(|z| z.opening) {
+            Some([a, b]) if self.on_kerb() => (a / 1000.0, b / 1000.0),
+            _ => (self.width, self.length),
+        }
     }
 
     pub fn glazing(&self) -> Option<&'static Glazing> {
@@ -391,6 +506,16 @@ impl RoofWindow {
         self.size = z.code.clone();
         self.width = z.w / 1000.0;
         self.length = z.h / 1000.0;
+        // a glazing not made in this size: the best that is
+        let s = self.series().expect("series");
+        if !s
+            .glazing(&self.glazing)
+            .is_some_and(|g| g.made_in(&self.size))
+        {
+            if let Some(g) = best_glazing_in(s, &self.size) {
+                self.glazing = g;
+            }
+        }
         true
     }
 
@@ -410,8 +535,11 @@ impl RoofWindow {
         };
         self.series = s.id.clone();
         self.set_size(&z.code.clone());
-        if s.glazing(&self.glazing).is_none() {
-            self.glazing = best_glazing(s).unwrap_or_default();
+        if !s
+            .glazing(&self.glazing)
+            .is_some_and(|g| g.made_in(&self.size))
+        {
+            self.glazing = best_glazing_in(s, &self.size).unwrap_or_default();
         }
         if s.depth(&self.depth).is_none() {
             self.depth = s.depths.first().map(|d| d.code.clone()).unwrap_or_default();
@@ -427,12 +555,27 @@ impl RoofWindow {
     }
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 /// A series' best glazing that needs no insulating set of its own.
 pub fn best_glazing(s: &Series) -> Option<String> {
     s.glazings
         .iter()
         .filter(|g| !g.thermo_only && g.uw.is_some())
         .min_by(|a, b| a.uw.unwrap_or(9.0).total_cmp(&b.uw.unwrap_or(9.0)))
+        .or(s.glazings.first())
+        .map(|g| g.code.clone())
+}
+
+/// The best glazing of a series made in size `code` (none made in it:
+/// the series' best).
+pub fn best_glazing_in(s: &Series, code: &str) -> Option<String> {
+    s.glazings_in(code)
+        .filter(|g| !g.thermo_only && g.uw.is_some())
+        .min_by(|a, b| a.uw.unwrap_or(9.0).total_cmp(&b.uw.unwrap_or(9.0)))
+        .or_else(|| s.glazings_in(code).next())
         .or(s.glazings.first())
         .map(|g| g.code.clone())
 }
@@ -466,7 +609,7 @@ pub fn set_bottom(model: &Model, w: &mut RoofWindow, h: f64) -> bool {
     let (Some(p), Some(now)) = (place(model, w), check(model, w).bottom) else {
         return false;
     };
-    if p.grad < 1e-6 {
+    if p.grad < 1e-6 || w.on_kerb() {
         return false;
     }
     w.at += p.up * ((h - now) / p.grad);
@@ -530,6 +673,7 @@ pub fn kind_key(w: &RoofWindow) -> String {
     plain.roof = ElementId::NIL;
     plain.level = ElementId::NIL;
     plain.at = DVec2::ZERO;
+    plain.angle = 0.0;
     format!("roof {plain:?}")
 }
 
@@ -556,6 +700,15 @@ pub struct Place {
     /// The frame's top above the roof's top, upright.
     pub rise: f64,
     pub at: DVec2,
+    /// A rooflight: its kerb's height, square to the roof, m (0: a roof
+    /// window).
+    pub kerb: f64,
+    /// A rooflight on the maker's wedge adapter: the adapter's height
+    /// at the low and the high end, m.
+    pub wedge: Option<(f64, f64)>,
+    /// A rooflight's frame (flat glazing) or whole height (dome) over
+    /// its kerb and wedge, m.
+    pub body: f64,
 }
 
 impl Place {
@@ -635,23 +788,62 @@ fn above_structure(model: &Model, roof: &crate::Element, r: &crate::Roof) -> f64
     0.0
 }
 
-/// Where `w` lies in its roof; none off a sloped face.
+/// Where `w` lies in its roof; none off a sloped face (a roof window)
+/// or off the roof (a rooflight, which takes a level face too).
 pub fn place(model: &Model, w: &RoofWindow) -> Option<Place> {
     let e = model.get(w.roof)?;
     let ElementKind::Roof(r) = &e.kind else {
         return None;
     };
     let f = face_at(r, w.at)?;
-    let grad = f.g.length();
-    if grad < 1e-3 {
+    let s = w.series();
+    let kerbed = s.is_some_and(|s| s.kind.on_kerb());
+    let mut grad = f.g.length();
+    let up = if grad >= 1e-3 {
+        f.g / grad
+    } else if kerbed {
+        grad = 0.0;
+        DVec2::from_angle(w.angle)
+    } else {
         return None;
-    }
-    let up = f.g / grad;
+    };
     let cos = 1.0 / (1.0 + grad * grad).sqrt();
     let base = r.base(model);
     let under_c = base + f.z(w.at);
     let tv = r.vertical_thickness();
     let top_c = under_c + tv;
+    if kerbed {
+        // a rooflight: on its kerb on the roof's top
+        let s = s?;
+        let z = s.size(&w.size);
+        let kerb = s.kerb.unwrap_or(0.0);
+        let pitch = grad.atan().to_degrees();
+        let wedge = match (s.wedge_below, z.and_then(|z| z.wedge)) {
+            (Some(below), Some([lo, hi])) if pitch < below - 1e-6 => {
+                Some((lo / 1000.0, hi / 1000.0))
+            }
+            _ => None,
+        };
+        let body = z.and_then(|z| z.height).unwrap_or(0.0) / 1000.0;
+        let h = w.length / 2.0 * cos;
+        let wedge_top = wedge.map_or(0.0, |(a, b)| a.max(b));
+        return Some(Place {
+            up,
+            across: up.perp(),
+            grad,
+            pitch,
+            s0: -h,
+            s1: h,
+            top_c,
+            under_c,
+            plane_c: top_c,
+            rise: (kerb + wedge_top + body) / cos,
+            at: w.at,
+            kerb,
+            wedge,
+            body,
+        });
+    }
     let plane_c = top_c - above_structure(model, e, r) / cos;
     let offset = w
         .series()
@@ -670,6 +862,9 @@ pub fn place(model: &Model, w: &RoofWindow) -> Option<Place> {
         plane_c,
         rise: offset / cos,
         at: w.at,
+        kerb: 0.0,
+        wedge: None,
+        body: 0.0,
     })
 }
 
@@ -694,6 +889,21 @@ pub fn cuts(model: &Model, w: &RoofWindow) -> Vec<(Vec<DVec2>, f64, f64)> {
     let Some(p) = place(model, w) else {
         return vec![];
     };
+    if w.on_kerb() {
+        // a rooflight: its building opening, plumb through the roof
+        let (a, b) = w.nominal();
+        let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+        let (t, h) = (a / 2.0, b / 2.0 * cos);
+        let o = vec![
+            p.point(-h, -t),
+            p.point(-h, t),
+            p.point(h, t),
+            p.point(h, -t),
+        ];
+        let low = o.iter().map(|q| p.under(*q)).fold(f64::MAX, f64::min) - 0.05;
+        let high = o.iter().map(|q| p.top(*q)).fold(f64::MIN, f64::max) + 0.05;
+        return vec![(o, low, high)];
+    }
     let t = w.width / 2.0;
     let rect = |a: f64, b: f64| vec![p.point(a, -t), p.point(a, t), p.point(b, t), p.point(b, -t)];
     let low = p.under(p.point(p.s0, 0.0)) - 0.05;
@@ -762,11 +972,24 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
         return c;
     };
     let Some(p) = place(model, w) else {
-        c.problems
-            .push("A roof window must lie on a sloped face of its roof".into());
+        c.problems.push(if s.kind.on_kerb() {
+            "A rooflight must lie on its roof".into()
+        } else {
+            "A roof window must lie on a sloped face of its roof".into()
+        });
         return c;
     };
     c.pitch = p.pitch;
+    if !s.glazing(&w.glazing).is_some_and(|g| g.made_in(&w.size)) {
+        c.problems
+            .push("The maker does not make this glazing in this size".into());
+    }
+    if p.wedge.is_some() {
+        c.notes.push(format!(
+            "Roof flatter than {:.0}°: the window sits on the maker's wedge adapter so its glazing falls",
+            s.wedge_below.unwrap_or(0.0)
+        ));
+    }
     if p.pitch < s.pitch[0] - 1e-6 || p.pitch > s.pitch[1] + 1e-6 {
         c.problems.push(format!(
             "Roof pitch {:.1}° is outside the window's range {}",
@@ -789,14 +1012,14 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
     let lo = p.point(p.s0, 0.0);
     let hi = p.point(p.s1, 0.0);
     let (zb, zt) = (p.plane(lo), p.plane(hi));
-    if let Some((_, floor)) = floor_under(model, zb) {
+    if let (Some(range), Some((_, floor))) = (s.bottom, floor_under(model, zb)) {
         let (b, t) = (zb - floor, zt - floor);
         c.bottom = Some(b);
         c.top = Some(t);
-        if b < s.bottom[0] - 1e-3 || b > s.bottom[1] + 1e-3 {
+        if b < range[0] - 1e-3 || b > range[1] + 1e-3 {
             c.problems.push(format!(
                 "Bottom edge {:.2} m above the floor; the maker sets it {:.2}–{:.2} m",
-                b, s.bottom[0], s.bottom[1]
+                b, range[0], range[1]
             ));
         }
         match s.top {
@@ -821,7 +1044,7 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
             r.through.len()
         ));
     }
-    if let Some(gap) = r.gap {
+    if let Some(gap) = r.gap.filter(|_| !s.kind.on_kerb()) {
         let (lo, hi) = (w.width + s.rafter_gap[0], w.width + s.rafter_gap[1]);
         if gap < lo - 1e-3 {
             c.problems.push(format!(
@@ -909,14 +1132,45 @@ pub fn execution(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
     let Some(s) = w.series() else {
         return tr("Roof window");
     };
-    let [a, b, c] = s.words();
-    format!(
-        "{} {}, {}, {}",
-        tr(a),
-        tr("roof window").to_lowercase(),
-        tr(b),
-        tr(c)
-    )
+    let words = s.words();
+    if s.kind.on_kerb() {
+        // "Strešný svetlík s rovným zasklením, neotváravý, plast (PVC),
+        // biely"
+        let lower = |t: String| {
+            let mut c = t.chars();
+            c.next()
+                .map(|f| f.to_lowercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        };
+        let mut out = tr("Rooflight");
+        if !s.glass_words.is_empty() {
+            out.push_str(&format!(" {}", tr(&s.glass_words)));
+        }
+        out.push_str(&format!(", {}", lower(tr(s.opening.label()))));
+        // its finish is in the list's own column; here its frame, as the
+        // maker's specification gives it
+        if s.finish == Finish::Pvc {
+            out.push_str(&format!(", {}", tr("frame of multi-chamber PVC profiles")));
+        }
+        return out;
+    }
+    let mut out = format!(
+        "{} {}",
+        tr(words[0]),
+        tr(if s.kind.on_kerb() {
+            "rooflight"
+        } else {
+            "roof window"
+        })
+        .to_lowercase()
+    );
+    if !s.glass_words.is_empty() {
+        out.push_str(&format!(" {}", tr(&s.glass_words)));
+    }
+    for w in &words[1..] {
+        out.push_str(&format!(", {}", tr(w)));
+    }
+    out
 }
 
 /// The glazing in the list's words: "Zasklenie: trojsklo, kryptón
@@ -931,7 +1185,13 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
     let mut parts = vec![];
     let mut head = format!("{}: {}", tr("Glazing"), g.words);
     if !g.build.is_empty() {
-        head.push_str(&format!(" ({})", g.build));
+        // a maker's "6H-18-4HT-18-44.2T" spaced so a list's column wraps it
+        let build = if g.build.contains(' ') {
+            g.build.clone()
+        } else {
+            g.build.replace('-', " – ")
+        };
+        head.push_str(&format!(" ({build})"));
     }
     parts.push(head);
     if let Some(u) = g.ug {
@@ -939,6 +1199,9 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
     }
     if let Some(u) = p.uw {
         parts.push(format!("Uw {} W/(m²K)", num(u, 2)));
+    }
+    if let Some(u) = g.urc {
+        parts.push(format!("Urc {} W/(m²K)", num(u, 2)));
     }
     if let Some(v) = p.g {
         parts.push(format!("g {}", num(v, 2)));
@@ -956,11 +1219,12 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
 /// okno, drevené, … – 780 × 1178 mm, Uw 1,10 W/(m²K)".
 pub fn takeoff_label(w: &RoofWindow) -> String {
     let tr = crate::words::tr;
+    let (a, b) = w.nominal();
     let mut s = format!(
         "{} – {:.0} × {:.0} mm",
         execution(w, tr),
-        w.width * 1000.0,
-        w.length * 1000.0
+        a * 1000.0,
+        b * 1000.0
     );
     if let Some(u) = w.performance().uw {
         s.push_str(&format!(
@@ -975,11 +1239,34 @@ pub fn takeoff_label(w: &RoofWindow) -> String {
 }
 
 /// Its flashing and lining in the list's words.
-pub fn note_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
+pub fn note_words(model: &Model, w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
     let Some(s) = w.series() else {
         return String::new();
     };
     let mut parts = vec![];
+    if s.kind.on_kerb() {
+        // a rooflight: its frame's outside, its kerb, its wedge
+        parts.push(format!(
+            "{} {:.0} × {:.0} mm",
+            tr("frame outside"),
+            w.width * 1000.0,
+            w.length * 1000.0
+        ));
+        if let Some(k) = s.kerb {
+            parts.push(format!(
+                "{} {:.0} mm",
+                tr("on an insulated kerb"),
+                k * 1000.0
+            ));
+        }
+        if place(model, w).is_some_and(|p| p.wedge.is_some()) {
+            parts.push(tr("on a wedge adapter so its glazing falls"));
+        }
+        if !w.no_lining {
+            parts.push(tr("inner lining plumb all round"));
+        }
+        return parts.join(", ");
+    }
     if let Some(f) = s.flashing(&w.flashing) {
         let mut t = tr(f.label());
         if let Some(mm) = f.max_profile_mm {
@@ -1057,7 +1344,23 @@ mod tests {
         for s in c {
             assert!(!s.sizes.is_empty(), "{}", s.id);
             assert!(!s.glazings.is_empty(), "{}", s.id);
-            assert!(s.pitch[0] >= 15.0 && s.pitch[1] <= 90.0, "{}", s.id);
+            if s.kind.on_kerb() {
+                // rooflights: flat and low roofs, every size with its
+                // building opening, glazing, kerb and frame or dome height
+                assert!(s.pitch[0] == 0.0 && s.pitch[1] <= 15.0, "{}", s.id);
+                assert!(s.kerb.is_some(), "{}", s.id);
+                for z in &s.sizes {
+                    assert!(z.opening.is_some() && z.glass.is_some() && z.height.is_some());
+                    assert!(
+                        s.glazings_in(&z.code).next().is_some(),
+                        "{} {}",
+                        s.id,
+                        z.code
+                    );
+                }
+            } else {
+                assert!(s.pitch[0] >= 15.0 && s.pitch[1] <= 90.0, "{}", s.id);
+            }
             assert!(!s.source.is_empty());
         }
         // only the four-pane thermo window meets Uw ≤ 0,60
@@ -1109,6 +1412,88 @@ mod tests {
         let w = RoofWindow::new(&m, rid, DVec2::new(5.0, 4.0), &s.id, &s.sizes[0].code).unwrap();
         assert!(place(&m, &w).is_none());
         assert!(!check(&m, &w).problems.is_empty());
+    }
+
+    #[test]
+    fn a_rooflight_sits_on_its_kerb_on_a_flat_roof_and_cuts_its_opening() {
+        let (m, _, rid) = model_with_roof(0.0);
+        let mut w = RoofWindow::new(&m, rid, DVec2::new(5.0, 4.0), "flat-fixed-b", "02K").unwrap();
+        // named by its building opening 600 × 900, its frame 820 × 1120
+        assert_eq!(w.nominal(), (0.6, 0.9));
+        assert!((w.width - 0.82).abs() < 1e-9 && (w.length - 1.12).abs() < 1e-9);
+        let p = place(&m, &w).unwrap();
+        assert_eq!(p.pitch, 0.0);
+        // a level roof: on the wedge adapter, 20 → 79 mm
+        assert_eq!(p.wedge, Some((0.02, 0.079)));
+        assert!((p.kerb - 0.15).abs() < 1e-9 && (p.body - 0.191).abs() < 1e-9);
+        // the opening cut plumb through the roof, 600 × 900
+        let c = cuts(&m, &w);
+        assert_eq!(c.len(), 1);
+        let o = &c[0].0;
+        assert!(((o[1] - o[0]).length() - 0.6).abs() < 1e-9);
+        assert!(((o[2] - o[1]).length() - 0.9).abs() < 1e-9);
+        let k = check(&m, &w);
+        assert!(k.bottom.is_none(), "no installation height");
+        assert!(k.notes.iter().any(|n| n.contains("wedge")));
+        // Uw 0,70 over the project's 0,60 is told
+        assert!(
+            k.problems.iter().any(|p| p.starts_with("Uw")),
+            "{:?}",
+            k.problems
+        );
+        // a quadruple glazing not made in 31K: the size takes the triple
+        w.set_series("flat-electric-b");
+        w.glazing = "DU8".into();
+        assert!(w.set_size("31K"));
+        assert_eq!(w.glazing, "DU6");
+        // a rooflight is a "světlík" in the data standard, a roof window
+        // an "okno"
+        let e = crate::Element::new("Svetlík", ElementKind::RoofWindow(w.clone()));
+        assert_eq!(
+            crate::dss::auto_class(&m, &e).map(|c| c.code),
+            Some("QQA003")
+        );
+        let s = &catalogue()[0];
+        let pitched =
+            RoofWindow::new(&m, rid, DVec2::new(5.0, 4.0), &s.id, &s.sizes[0].code).unwrap();
+        let e = crate::Element::new("Okno", ElementKind::RoofWindow(pitched));
+        assert_eq!(
+            crate::dss::auto_class(&m, &e).map(|c| c.code),
+            Some("QQA002")
+        );
+        // turned with the roof on a level face
+        w.angle = std::f64::consts::FRAC_PI_2;
+        let p = place(&m, &w).unwrap();
+        assert!((p.up - DVec2::Y).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_rooflight_on_a_low_slope_follows_it_and_a_steep_one_is_told() {
+        let (m, _, rid) = model_with_roof(10.0);
+        let ElementKind::Roof(r) = &m.get(rid).unwrap().kind else {
+            unreachable!()
+        };
+        let at = r
+            .faces()
+            .iter()
+            .find(|f| f.g.length() > 0.1)
+            .map(|f| f.outline.iter().copied().sum::<DVec2>() / f.outline.len() as f64)
+            .unwrap();
+        let w = RoofWindow::new(&m, rid, at, "dome-electric-b", "08K").unwrap();
+        let p = place(&m, &w).unwrap();
+        assert!((p.pitch - 10.0).abs() < 1e-6);
+        assert!(p.wedge.is_none());
+        assert!((p.body - 0.432).abs() < 1e-9);
+        assert!(check(&m, &w)
+            .problems
+            .iter()
+            .all(|q| !q.starts_with("Roof pitch")));
+        let (m, _, rid) = model_with_roof(30.0);
+        let w = RoofWindow::new(&m, rid, at, "dome-electric-b", "08K").unwrap();
+        assert!(check(&m, &w)
+            .problems
+            .iter()
+            .any(|q| q.starts_with("Roof pitch")));
     }
 
     #[test]

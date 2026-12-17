@@ -446,8 +446,8 @@ fn roof_opening(w: &creabim_core::roofwindow::RoofWindow) -> Opening {
         kind: OpeningKind::Window,
         offset: 0.0,
         sill: 0.0,
-        width: w.width,
-        height: w.length,
+        width: w.nominal().0,
+        height: w.nominal().1,
         material: w.material,
         frame: Default::default(),
         flip_hand: false,
@@ -512,7 +512,7 @@ fn roof_told(
         own.note
     } else {
         let mut s = rw::glazing_words(w, tr);
-        let rest = rw::note_words(w, tr);
+        let rest = rw::note_words(model, w, tr);
         if !rest.is_empty() {
             s.push_str(&format!("; {rest}"));
         }
@@ -1183,8 +1183,25 @@ fn roof_scheme(
     at: DVec2,
     k: f64,
 ) {
-    let (ww, h) = (w.width, w.length);
     let pt = |x: f64, y: f64| at + DVec2::new(x, y) * k;
+    if let Some(z) = w.size().filter(|_| w.on_kerb()) {
+        // a rooflight from above: its frame, its glazing (a dome's rim
+        // dashed round it) and its building opening's size it is named by
+        let (ww, h) = w.nominal();
+        let (fw, fh) = (w.width, w.length);
+        let (x0, y0) = ((ww - fw) / 2.0, (h - fh) / 2.0);
+        p.rect(pt(x0, y0), pt(x0 + fw, y0 + fh), Pen::Cut);
+        if let Some([gw, gh]) = z.glass {
+            let (gw, gh) = (gw / 1000.0, gh / 1000.0);
+            let (gx, gy) = ((ww - gw) / 2.0, (h - gh) / 2.0);
+            p.rect(pt(gx, gy), pt(gx + gw, gy + gh), Pen::Symbol);
+        }
+        let n = |v: f64| num(model, v);
+        p.dim(pt(0.0, y0), pt(ww, y0), -4.0, n(ww));
+        p.dim(pt(x0 + fw, 0.0), pt(x0 + fw, h), -4.5, n(h));
+        return;
+    }
+    let (ww, h) = (w.width, w.length);
     p.rect(pt(0.0, 0.0), pt(ww, h), Pen::Cut);
     let b = w.band();
     p.rect(pt(b, b), pt(ww - b, h - b), Pen::Symbol);

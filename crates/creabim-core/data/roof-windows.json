@@ -1663,6 +1663,2139 @@
    ],
    "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
    "source": "PPP-V preSelect: FAKRO Technical specification – top hung and pivot roof windows (fakro.com/att/COMMON/prof/architect/FAKRO_guide_technical_specification_top_hung_and_pivot_roof_windows.pdf), s. 3; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia; plochu zasklenia výrobca neuvádza (výkres rámu podľa kyvného okna rovnakej veľkosti)"
+  },
+  {
+   "id": "flat-fixed-b",
+   "kind": "flat",
+   "opening": "fixed",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "31K",
+     "w": 1120,
+     "h": 820,
+     "area": 0.37,
+     "opening": [
+      900,
+      600
+     ],
+     "glass": [
+      776,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      910,
+      610
+     ],
+     "flange": [
+      1320,
+      1020
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "32K",
+     "w": 1420,
+     "h": 1120,
+     "area": 0.83,
+     "opening": [
+      1200,
+      900
+     ],
+     "glass": [
+      1076,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      1210,
+      910
+     ],
+     "flange": [
+      1620,
+      1320
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    },
+    {
+     "code": "33K",
+     "w": 1720,
+     "h": 1220,
+     "area": 1.21,
+     "opening": [
+      1500,
+      1000
+     ],
+     "glass": [
+      1376,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1510,
+      1010
+     ],
+     "flange": [
+      1920,
+      1420
+     ]
+    },
+    {
+     "code": "34K",
+     "w": 2220,
+     "h": 1220,
+     "area": 1.64,
+     "opening": [
+      2000,
+      1000
+     ],
+     "glass": [
+      1876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      127
+     ],
+     "kerb_in": [
+      2010,
+      1010
+     ],
+     "flange": [
+      2420,
+      1420
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "09K",
+      "10K",
+      "11K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DXF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "flat-rod-b",
+   "kind": "flat",
+   "opening": "rod",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DMF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "flat-electric-b",
+   "kind": "flat",
+   "opening": "electric",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "31K",
+     "w": 1120,
+     "h": 820,
+     "area": 0.37,
+     "opening": [
+      900,
+      600
+     ],
+     "glass": [
+      776,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      910,
+      610
+     ],
+     "flange": [
+      1320,
+      1020
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "32K",
+     "w": 1420,
+     "h": 1120,
+     "area": 0.83,
+     "opening": [
+      1200,
+      900
+     ],
+     "glass": [
+      1076,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      1210,
+      910
+     ],
+     "flange": [
+      1620,
+      1320
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    },
+    {
+     "code": "33K",
+     "w": 1720,
+     "h": 1220,
+     "area": 1.21,
+     "opening": [
+      1500,
+      1000
+     ],
+     "glass": [
+      1376,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1510,
+      1010
+     ],
+     "flange": [
+      1920,
+      1420
+     ]
+    },
+    {
+     "code": "34K",
+     "w": 2220,
+     "h": 1220,
+     "area": 1.64,
+     "opening": [
+      2000,
+      1000
+     ],
+     "glass": [
+      1876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      127
+     ],
+     "kerb_in": [
+      2010,
+      1010
+     ],
+     "flange": [
+      2420,
+      1420
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DEF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "dome-fixed-b",
+   "kind": "dome",
+   "opening": "fixed",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DXC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "dome-rod-b",
+   "kind": "dome",
+   "opening": "rod",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DMC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "dome-electric-b",
+   "kind": "dome",
+   "opening": "electric",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    },
+    {
+     "code": "U8",
+     "build": "4H-10-4HT-12-4HT-12-33.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.3,
+     "uw": 0.72,
+     "urc": 0.55,
+     "g": 0.221,
+     "tv": 0.397,
+     "rw": 36,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DEC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
   }
  ]
 }

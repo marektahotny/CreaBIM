@@ -2026,6 +2026,10 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
         ),
         // a roof window: IFC4 IfcWindow SKYLIGHT ("a window in a roof"),
         // one sash
+        // a rooflight on a kerb: IfcWindow LIGHTDOME (DSS QQA003 světlík)
+        ElementKind::RoofWindow(w) if w.on_kerb() => {
+            ("IFCWINDOW", ",$,$,$,.LIGHTDOME.,.SINGLE_PANEL.,$")
+        }
         ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
         ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),

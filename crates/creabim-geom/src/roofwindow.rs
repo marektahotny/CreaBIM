@@ -90,10 +90,18 @@ pub struct Meshes {
     pub frame: TriMesh,
     pub glass: TriMesh,
     pub lining: TriMesh,
+    /// A rooflight's kerb (and wedge adapter) under its frame.
+    pub kerb: TriMesh,
 }
+
+/// A rooflight's kerb's colour.
+pub const KERB_COLOR: [f32; 3] = [0.62, 0.63, 0.64];
 
 pub fn meshes(model: &Model, w: &RoofWindow) -> Option<Meshes> {
     let p = roofwindow::place(model, w)?;
+    if w.on_kerb() {
+        return kerb_meshes(w, &p);
+    }
     let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
     // the frame from the window's plane up to its top, square to the slope
     let mid = p.point(0.0, 0.0);
@@ -172,7 +180,198 @@ pub fn meshes(model: &Model, w: &RoofWindow) -> Option<Meshes> {
         frame,
         glass,
         lining,
+        kerb: TriMesh::default(),
     })
+}
+
+/// A ring lying on the roof's plane between the rectangles `outer` and
+/// `inner` (each half-length up the slope in plan, half-width across),
+/// its underside and top `lift`ed square to the plane by the functions
+/// of `s` given (a wedge's top rises along the slope).
+fn ring(
+    p: &Place,
+    outer: (f64, f64),
+    inner: (f64, f64),
+    bottom: &dyn Fn(f64) -> f64,
+    top: &dyn Fn(f64) -> f64,
+) -> TriMesh {
+    let block = |s: [f64; 2], t: [f64; 2]| {
+        let q = |s: f64, t: f64, l: &dyn Fn(f64) -> f64| p.on_plane(s, t, l(s));
+        hexahedron([
+            q(s[0], t[0], bottom),
+            q(s[1], t[0], bottom),
+            q(s[1], t[1], bottom),
+            q(s[0], t[1], bottom),
+            q(s[0], t[0], top),
+            q(s[1], t[0], top),
+            q(s[1], t[1], top),
+            q(s[0], t[1], top),
+        ])
+    };
+    let (so, to) = outer;
+    let (si, ti) = inner;
+    let mut m = TriMesh::default();
+    m.append(&block([-so, -si], [-to, to]));
+    m.append(&block([si, so], [-to, to]));
+    m.append(&block([-si, si], [-to, -ti]));
+    m.append(&block([-si, si], [ti, to]));
+    m
+}
+
+/// A rooflight (George 2026-12-16 "strešné svetlíky … aj do plochej
+/// strechy"), as the maker's detailed sizes draw it: its kerb on the
+/// roof's top (the kerb's inside round the building opening, its outside
+/// under the frame), the wedge adapter on a roof too flat for its
+/// glazing, the frame and flat glazing or a dome over it, and the
+/// opening lined plumb all round up into the kerb.
+fn kerb_meshes(w: &RoofWindow, p: &Place) -> Option<Meshes> {
+    let s = w.series()?;
+    let z = w.size()?;
+    let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    let mm = |v: f64| v / 1000.0;
+    // half-sizes: up the slope in plan, across
+    let half = |a: f64, b: f64| (mm(b) / 2.0 * cos, mm(a) / 2.0);
+    let frame_out = (w.length / 2.0 * cos, w.width / 2.0);
+    let [ka, kb] = z.kerb_in.unwrap_or([z.w - 200.0, z.h - 200.0]);
+    let kerb_in = half(ka, kb);
+    let [ga, gb] = z.glass.unwrap_or([z.w - 340.0, z.h - 340.0]);
+    let glass_in = half(ga, gb);
+    // the kerb on the roof's top, then the wedge rising along the slope
+    let k = p.kerb;
+    let wedge = |s: f64| match p.wedge {
+        Some((lo, hi)) => lo + (hi - lo) * (s - p.s0) / (p.s1 - p.s0),
+        None => 0.0,
+    };
+    let mut kerb = ring(p, frame_out, kerb_in, &|_| 0.0, &|_| k);
+    if p.wedge.is_some() {
+        kerb.append(&ring(p, frame_out, kerb_in, &|_| k, &|s| k + wedge(s)));
+    }
+    // the frame: flat glazing's whole height, a dome's frame as tall as
+    // the flat one's (the same profile in the maker's sections)
+    let frame_h = match s.kind {
+        roofwindow::Kind::Dome => 0.191_f64.min(p.body),
+        _ => p.body,
+    };
+    let base = |s: f64| k + wedge(s);
+    let frame = ring(p, frame_out, glass_in, &base, &|s| base(s) + frame_h);
+    let glass = if s.kind == roofwindow::Kind::Dome {
+        // the dome from the frame's middle up to the window's height
+        let rim = (
+            (frame_out.0 + glass_in.0) / 2.0,
+            (frame_out.1 + glass_in.1) / 2.0,
+        );
+        let rise = (p.body - frame_h).max(0.02);
+        // polycarbonate 3 mm up to size 06, 4 mm from 07 (the maker)
+        let small = ["01K", "02K", "03K", "04K", "05K", "06K"].contains(&z.code.as_str());
+        let t = if small { 0.003 } else { 0.004 };
+        dome(p, rim, frame_h, rise, t)
+    } else {
+        // the glazing near the frame's top
+        let q = |s: f64, t: f64, l: f64| p.on_plane(s, t, base(s) + frame_h + l);
+        let (gs, gt) = glass_in;
+        hexahedron([
+            q(-gs, -gt, -0.035),
+            q(gs, -gt, -0.035),
+            q(gs, gt, -0.035),
+            q(-gs, gt, -0.035),
+            q(-gs, -gt, -0.011),
+            q(gs, -gt, -0.011),
+            q(gs, gt, -0.011),
+            q(-gs, gt, -0.011),
+        ])
+    };
+    let mut lining = TriMesh::default();
+    if !w.no_lining {
+        // the building opening lined plumb, from the roof's underside up
+        // into the kerb
+        let (a, b) = w.nominal();
+        let (os, ot) = (b / 2.0 * cos, a / 2.0);
+        let z_at = |s: f64| (p.under(p.point(s, 0.0)), p.top(p.point(s, 0.0)) + k);
+        let wall = |s0: f64, s1: f64, t0: f64, t1: f64| {
+            let (u0, h0) = z_at(s0);
+            let (u1, h1) = z_at(s1);
+            plate(p, [(s0, u0), (s1, u1), (s1, h1), (s0, h0)], t0, t1)
+        };
+        lining.append(&wall(-os, os, -ot, -ot + LINING));
+        lining.append(&wall(-os, os, ot - LINING, ot));
+        lining.append(&wall(-os, -os + LINING, -ot + LINING, ot - LINING));
+        lining.append(&wall(os - LINING, os, -ot + LINING, ot - LINING));
+    }
+    Some(Meshes {
+        frame,
+        glass,
+        lining,
+        kerb,
+    })
+}
+
+/// A dome's shell over the rectangle `rim` (half-sizes up the slope in
+/// plan and across) standing on the frame `base` over the kerb, rising
+/// `rise` in its middle, `t` thick: a closed shell.
+fn dome(p: &Place, rim: (f64, f64), base: f64, rise: f64, t: f64) -> TriMesh {
+    const N: usize = 16;
+    let k = p.kerb;
+    let lift0 = |s: f64| {
+        k + base
+            + match p.wedge {
+                Some((lo, hi)) => lo + (hi - lo) * (s - p.s0) / (p.s1 - p.s0),
+                None => 0.0,
+            }
+    };
+    let height = |u: f64, v: f64| rise * ((1.0 - u * u).max(0.0) * (1.0 - v * v).max(0.0)).sqrt();
+    let at = |i: usize, j: usize, inner: bool| {
+        let u = -1.0 + 2.0 * i as f64 / N as f64;
+        let v = -1.0 + 2.0 * j as f64 / N as f64;
+        let s = u * rim.0;
+        let h = height(u, v);
+        let l = if inner { (h - t).max(0.0) - t } else { h };
+        p.on_plane(s, v * rim.1, lift0(s) + l)
+    };
+    let centre = p.on_plane(0.0, 0.0, lift0(0.0) - rise);
+    let mut m = TriMesh::default();
+    let mut quad = |q: [DVec3; 4], out: bool| {
+        let mut n = (q[2] - q[0]).cross(q[3] - q[1]);
+        let mid = q.iter().copied().sum::<DVec3>() / 4.0;
+        if (n.dot(mid - centre) > 0.0) != out {
+            n = -n;
+        }
+        m.add_quad(q, n);
+    };
+    for i in 0..N {
+        for j in 0..N {
+            for inner in [false, true] {
+                quad(
+                    [
+                        at(i, j, inner),
+                        at(i + 1, j, inner),
+                        at(i + 1, j + 1, inner),
+                        at(i, j + 1, inner),
+                    ],
+                    !inner,
+                );
+            }
+        }
+    }
+    // the rim: the outer and inner edges joined all round
+    for i in 0..N {
+        for (a, b) in [
+            ((i, 0), (i + 1, 0)),
+            ((i, N), (i + 1, N)),
+            ((0, i), (0, i + 1)),
+            ((N, i), (N, i + 1)),
+        ] {
+            quad(
+                [
+                    at(a.0, a.1, false),
+                    at(b.0, b.1, false),
+                    at(b.0, b.1, true),
+                    at(a.0, a.1, true),
+                ],
+                true,
+            );
+        }
+    }
+    m
 }
 
 /// Every roof window's cut in the mesh of `roof`.
@@ -206,15 +405,29 @@ pub fn plan_items(model: &Model, e: &Element, w: &RoofWindow, z: f64) -> Vec<Pla
     };
     let outline = roofwindow::outline(&p, w);
     let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
-    let b = w.band();
-    let bs = b * cos;
-    let half = w.width / 2.0 - b;
-    let glass = vec![
-        p.point(p.s0 + bs, -half),
-        p.point(p.s0 + bs, half),
-        p.point(p.s1 - bs, half),
-        p.point(p.s1 - bs, -half),
-    ];
+    let glass = match w.size().and_then(|z| z.glass).filter(|_| w.on_kerb()) {
+        // a rooflight: its glazing's size from the maker's sections
+        Some([a, b]) => {
+            let (s, t) = (b / 2000.0 * cos, a / 2000.0);
+            vec![
+                p.point(-s, -t),
+                p.point(-s, t),
+                p.point(s, t),
+                p.point(s, -t),
+            ]
+        }
+        None => {
+            let b = w.band();
+            let bs = b * cos;
+            let half = w.width / 2.0 - b;
+            vec![
+                p.point(p.s0 + bs, -half),
+                p.point(p.s0 + bs, half),
+                p.point(p.s1 - bs, half),
+                p.point(p.s1 - bs, -half),
+            ]
+        }
+    };
     let mut out = vec![];
     for ring in [outline, glass] {
         for i in 0..ring.len() {
@@ -248,5 +461,63 @@ mod tests {
         let m = hexahedron(c);
         assert!(m.is_closed());
         assert!((m.volume() - 1.0).abs() < 1e-6);
+    }
+
+    fn flat_roof() -> (Model, creabim_core::ElementId) {
+        use creabim_core::{ElementKind, Level, Roof, RoofShape, Transaction};
+        let mut m = Model::new();
+        let level = Element::new(
+            "Strecha",
+            ElementKind::Level(Level {
+                elevation: 3.0,
+                height: 3.0,
+            }),
+        );
+        let lid = level.id;
+        let mut r = Roof::new(
+            lid,
+            creabim_core::polygon::rectangle(glam::DVec2::ZERO, glam::DVec2::new(10.0, 8.0)),
+            RoofShape::Flat,
+        );
+        r.overhang = 0.0;
+        r.thickness = 0.4;
+        let roof = Element::new("Strecha", ElementKind::Roof(r));
+        let rid = roof.id;
+        Transaction::new("t")
+            .insert(level)
+            .insert(roof)
+            .apply(&mut m)
+            .unwrap();
+        (m, rid)
+    }
+
+    #[test]
+    fn a_rooflight_has_a_kerb_a_frame_and_closed_glazing_or_dome() {
+        let (m, rid) = flat_roof();
+        for (series, size) in [("flat-fixed-b", "06K"), ("dome-electric-b", "08K")] {
+            let w = RoofWindow::new(&m, rid, glam::DVec2::new(5.0, 4.0), series, size).unwrap();
+            let ms = meshes(&m, &w).unwrap();
+            assert!(!ms.kerb.indices.is_empty());
+            assert!(ms.glass.is_closed(), "{series}");
+            assert!(ms.frame.is_closed(), "{series}");
+            // the dome's top at the window's height over the kerb
+            let top = ms
+                .glass
+                .positions
+                .iter()
+                .map(|p| p[2] as f64)
+                .fold(f64::MIN, f64::max);
+            let p = roofwindow::place(&m, &w).unwrap();
+            let roof_top = p.top(w.at);
+            let want = roof_top + p.kerb + p.wedge.map_or(0.0, |(a, b)| a.max(b)) + p.body;
+            if series.starts_with("dome") {
+                assert!((top - want).abs() < 0.005, "{top} {want}");
+            } else {
+                assert!(top < want + 1e-6);
+            }
+            // its plan: the frame and the glazing
+            let e = m.get(rid).unwrap();
+            assert_eq!(plan_items(&m, e, &w, 1.0).len(), 8);
+        }
     }
 }

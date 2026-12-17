@@ -572,7 +572,8 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                 ));
             }
             // roof windows, on the storey under them: the roof for the
-            // wall, the frame's length up the slope for the height, its
+            // wall, the frame's length up the slope for the height (a
+            // rooflight's building opening, as it is named), its
             // bottom edge above the floor for the sill
             if kind == OpeningKind::Window {
                 use creabim_core::roofwindow as rw;
@@ -598,8 +599,8 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                                 mark,
                                 name(storey),
                                 name(w.roof),
-                                mm(w.width),
-                                mm(w.length),
+                                mm(w.nominal().0),
+                                mm(w.nominal().1),
                                 c.bottom.map(mm).unwrap_or_default(),
                                 operation,
                                 "1".into(),
