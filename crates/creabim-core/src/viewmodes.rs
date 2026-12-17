@@ -763,6 +763,14 @@ impl Trade {
     /// ([`belongs`]); not another trade's pipes, devices and marks.
     pub fn shows_element(self, model: &crate::Model, id: crate::ElementId) -> bool {
         match belongs_id(model, id) {
+            // another trade's device fed with electricity (a fan, a room
+            // unit, a humidifier): the electrician's drawings show it too,
+            // where its supply goes (George 2026-12-17)
+            Belongs::Trade(t) | Belongs::Device(t) if t != self && self == Trade::Electrical => {
+                model.get(id).is_some_and(|e| {
+                    crate::electrical::device_kind(model, e).is_some_and(|k| k.is_load())
+                })
+            }
             Belongs::Trade(t) | Belongs::Device(t) => t == self,
             Belongs::Building | Belongs::Plant => true,
             Belongs::Architect => false,

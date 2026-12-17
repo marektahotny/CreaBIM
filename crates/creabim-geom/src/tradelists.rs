@@ -758,7 +758,11 @@ pub fn electrical(model: &Model) -> Schedule {
     let mut rows = vec![];
     // (kind, type's name, count, first)
     let mut devices: Vec<(el::DeviceKind, String, usize, ElementId)> = vec![];
-    for (e, _, kind) in el::devices(model) {
+    // another trade's devices are in its own bill
+    for (e, _, kind) in el::devices(model)
+        .into_iter()
+        .filter(|d| !el::is_others(model, d.0))
+    {
         let name = e
             .of_type
             .as_ref()

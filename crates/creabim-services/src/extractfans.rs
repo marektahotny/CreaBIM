@@ -628,6 +628,26 @@ pub fn fan_of(v: &Valve, free_end: bool) -> &'static Fan {
         .unwrap_or(if free_end { &fans()[1] } else { &fans()[0] })
 }
 
+/// The electric power input of the fan `v` on its duct, W: its maker's
+/// fastest speed (what its circuit must carry), the fan the check takes
+/// for it ([`fan_of`]: in the room where it ends a duct alone).
+pub fn fan_power(model: &Model, v: &Valve) -> Option<f64> {
+    let pipe = v.host(model)?;
+    let at = v.at(pipe);
+    let end = (v.t <= 1e-6 || v.t >= 1.0 - 1e-6)
+        && !model.iter().any(|e| match &e.kind {
+            ElementKind::Pipe(p) if e.id != v.pipe && p.level == pipe.level => {
+                p.start.distance(at) <= JOIN || p.end.distance(at) <= JOIN
+            }
+            _ => false,
+        });
+    fan_of(v, end)
+        .speeds
+        .iter()
+        .map(|s| s.watts)
+        .reduce(f64::max)
+}
+
 /// How the check is made.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Opts {
@@ -3134,6 +3154,42 @@ mod tests {
             marks: Vec::new(),
             turn45: None,
         }
+    }
+
+    #[test]
+    fn a_fan_on_its_duct_is_a_load_on_the_lights_and_in_the_wiring_plans() {
+        use creabim_core::electrical as el;
+        use creabim_core::viewmodes::Trade;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let a = DVec3::new(2.5, 3.0, 2.2);
+        let b = DVec3::new(4.5, 3.0, 2.2);
+        let p = Element::new("Duct", ElementKind::Pipe(duct(level, "VZO", a, b)));
+        let pid = p.id;
+        doc.commit(Transaction::new("duct").insert(p)).unwrap();
+        let mut v = Valve::new(pid, 0.0, "ventilator");
+        v.product = Some(fans()[0].id.to_string());
+        let ve = Element::new("Fan", ElementKind::Valve(v.clone()));
+        let vid = ve.id;
+        doc.commit(Transaction::new("fan").insert(ve)).unwrap();
+        let m = doc.model();
+        let devs = el::devices(m);
+        let (_, o, kind) = devs.iter().find(|d| d.0.id == vid).expect("fan a device");
+        assert_eq!(*kind, el::DeviceKind::Appliance);
+        assert!(o.position.distance(a.truncate()) < 1e-9 && (o.level == level));
+        let most = fans()[0].speeds.iter().map(|s| s.watts).fold(0.0, f64::max);
+        assert_eq!(fan_power(m, &v), Some(most));
+        let sup = crate::circuits::device_supply(m, m.get(vid).unwrap()).unwrap();
+        assert_eq!(sup.power_w, Some(most));
+        assert!(!sup.own_circuit);
+        // the electrician sees it, the plumber does not; nor is it in
+        // the wiring's own bill
+        assert!(Trade::Electrical.shows_element(m, vid));
+        assert!(Trade::Ventilation.shows_element(m, vid));
+        assert!(!Trade::Plumbing.shows_element(m, vid));
+        assert!(el::is_others(m, m.get(vid).unwrap()));
+        // the duct itself stays the ventilation's
+        assert!(!Trade::Electrical.shows_element(m, pid));
     }
 
     #[test]

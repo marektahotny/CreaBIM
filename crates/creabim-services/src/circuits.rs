@@ -65,17 +65,37 @@ const KITCHEN: [&str; 2] = ["kuch", "kitchen"];
 fn fed<'a>(
     model: &'a Model,
     c: &Circuit,
-) -> Vec<(&'a Element, &'a creabim_core::Object, DeviceKind, f64)> {
+) -> Vec<(
+    &'a Element,
+    std::borrow::Cow<'a, creabim_core::Object>,
+    DeviceKind,
+    f64,
+)> {
+    let all = core_el::devices(model);
     c.loads
         .iter()
         .filter_map(|l| {
-            let e = model.get(l.device)?;
-            let ElementKind::Object(o) = &e.kind else {
-                return None;
-            };
-            Some((e, o, core_el::device_kind(model, e)?, l.power_w))
+            let (e, o, k) = all.iter().find(|d| d.0.id == l.device)?;
+            Some((*e, o.clone(), *k, l.power_w))
         })
         .collect()
+}
+
+/// Where device `e` (`o` as it stands) is in height in the model.
+fn device_z(model: &Model, e: &Element, o: &creabim_core::Object) -> f64 {
+    creabim_core::objects::base_z(model, e)
+        .unwrap_or_else(|| model.level(o.level).map_or(0.0, |l| l.elevation) + o.offset)
+}
+
+/// A device's rated power input, W, and whether it is fed at 400 V 3N
+/// and on its own circuit: an object's from its type, a fan's on a duct
+/// from its maker's data (its fastest speed).
+pub fn device_supply(model: &Model, e: &Element) -> Option<creabim_core::objects::Supply> {
+    if let ElementKind::Valve(v) = &e.kind {
+        let w = crate::extractfans::fan_power(model, v)?;
+        return Some(creabim_core::objects::Supply::single(w, false));
+    }
+    creabim_core::objects::type_of(model, e).and_then(creabim_core::objects::Supply::of)
 }
 
 /// Why circuit `c` needs a 30 mA RCD, if it does.
@@ -109,7 +129,7 @@ pub fn measured_length(model: &Model, c: &Circuit) -> f64 {
     fed(model, c)
         .iter()
         .map(|(e, o, ..)| {
-            let z = creabim_core::objects::base_z(model, e).unwrap_or(0.0);
+            let z = device_z(model, e, o);
             let d = o.position - b.position;
             d.x.abs() + d.y.abs() + (z - zb).abs()
         })
@@ -318,19 +338,15 @@ pub fn propose(model: &Model, max_sockets: usize, method: Method) -> Result<Vec<
     }
     let mut n = core_el::circuits(model).len();
     let mut out: Vec<Element> = vec![];
-    let mut make = |devs: &[&(&Element, &creabim_core::Object, DeviceKind)],
-                    lighting: bool,
-                    out: &mut Vec<Element>| {
+    let mut make = |devs: &[&core_el::Device<'_>], lighting: bool, out: &mut Vec<Element>| {
         let level = devs[0].1.level;
         let board = boards
             .iter()
             .find(|b| b.1.level == level)
             .unwrap_or(&boards[0]);
         // an appliance's rated power and voltage, from its type
-        let supply = |d: &&(&Element, &creabim_core::Object, DeviceKind)| {
-            creabim_core::objects::type_of(model, d.0)
-                .and_then(creabim_core::objects::Supply::of)
-                .filter(|_| d.2 == DeviceKind::Appliance)
+        let supply = |d: &&core_el::Device<'_>| {
+            device_supply(model, d.0).filter(|_| d.2 == DeviceKind::Appliance)
         };
         let three_phase = devs
             .iter()
@@ -375,9 +391,12 @@ pub fn propose(model: &Model, max_sockets: usize, method: Method) -> Result<Vec<
             .filter(|d| d.1.level == level)
             .copied()
             .collect();
+        // a fan on its duct runs with the lights (switched with its
+        // room's light, its run-on in itself)
+        let is_fan = |d: &core_el::Device<'_>| matches!(&d.0.kind, ElementKind::Valve(v) if core_el::is_fan(&v.kind));
         let lights: Vec<_> = here
             .iter()
-            .filter(|d| d.2 == DeviceKind::Light)
+            .filter(|d| d.2 == DeviceKind::Light || is_fan(d))
             .copied()
             .collect();
         if !lights.is_empty() {
@@ -385,19 +404,15 @@ pub fn propose(model: &Model, max_sockets: usize, method: Method) -> Result<Vec<
         }
         // an appliance on its own circuit (a cooker, a washing machine);
         // one plugged in (a fridge, a television) goes with the sockets
-        let own = |d: &(&Element, &creabim_core::Object, DeviceKind)| {
-            creabim_core::objects::type_of(model, d.0)
-                .and_then(creabim_core::objects::Supply::of)
-                .is_none_or(|s| s.own_circuit)
-        };
+        let own = |d: &core_el::Device<'_>| device_supply(model, d.0).is_none_or(|s| s.own_circuit);
         for d in here
             .iter()
-            .filter(|d| d.2 == DeviceKind::Appliance && own(d))
+            .filter(|d| d.2 == DeviceKind::Appliance && !is_fan(d) && own(d))
         {
             make(&[*d], false, &mut out);
         }
         // sockets by rooms: 0 a bathroom, 1 a kitchen, 2 the rest
-        let special = |d: &(&Element, &creabim_core::Object, DeviceKind)| {
+        let special = |d: &core_el::Device<'_>| {
             if room_named(model, level, d.1.position, &BATH) {
                 0
             } else if room_named(model, level, d.1.position, &KITCHEN) {
@@ -408,14 +423,16 @@ pub fn propose(model: &Model, max_sockets: usize, method: Method) -> Result<Vec<
         };
         let mut socks: Vec<_> = here
             .iter()
-            .filter(|d| d.2 == DeviceKind::Socket || (d.2 == DeviceKind::Appliance && !own(d)))
+            .filter(|d| {
+                d.2 == DeviceKind::Socket || (d.2 == DeviceKind::Appliance && !is_fan(d) && !own(d))
+            })
             .map(|d| (special(d), *d))
             .collect();
         socks.sort_by(|a, b| {
             a.0.cmp(&b.0)
                 .then(a.1 .1.position.x.total_cmp(&b.1 .1.position.x))
         });
-        let mut acc: Vec<&(&Element, &creabim_core::Object, DeviceKind)> = vec![];
+        let mut acc: Vec<&core_el::Device<'_>> = vec![];
         let mut last = None;
         for (k, d) in socks {
             if !acc.is_empty() && (acc.len() >= max_sockets.max(1) || last != Some(k)) {

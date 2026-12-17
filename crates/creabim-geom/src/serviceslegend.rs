@@ -380,16 +380,38 @@ pub fn devices(model: &Model) -> Vec<DeviceRow> {
     use creabim_core::electrical as el;
     let mut found: Vec<(el::DeviceKind, String, DeviceRow)> = vec![];
     for (e, _, kind) in el::devices(model) {
-        let name = e
-            .of_type
-            .as_ref()
-            .and_then(|r| model.get(r.id))
-            .map_or(e.name.clone(), |t| t.name.clone());
+        // a fan on its duct: its kind's name and symbol
+        let fan = match &e.kind {
+            creabim_core::ElementKind::Valve(v) => Some(v.kind.as_str()),
+            _ => None,
+        };
+        let name = match fan {
+            Some(k) => {
+                creabim_core::mep::valve_kind(k).map_or(k.to_string(), |v| v.name.to_string())
+            }
+            None => e
+                .of_type
+                .as_ref()
+                .and_then(|r| model.get(r.id))
+                .map_or(e.name.clone(), |t| t.name.clone()),
+        };
         if let Some(d) = found.iter_mut().find(|d| d.0 == kind && d.1 == name) {
             d.2.count += 1;
             continue;
         }
         let mut symbol = vec![];
+        if let Some(k) = fan {
+            let s = crate::valves::symbol(k, DVec2::new(0.0, -0.15), DVec2::X, 0.15);
+            symbol.extend(s.segs.iter().map(|[a, b]| (*a, *b)));
+            for (o, r) in s.circles {
+                let n = 24;
+                for i in 0..n {
+                    let a = std::f64::consts::TAU * i as f64 / n as f64;
+                    let b = std::f64::consts::TAU * (i + 1) as f64 / n as f64;
+                    symbol.push((o + DVec2::from_angle(a) * r, o + DVec2::from_angle(b) * r));
+                }
+            }
+        }
         for s in creabim_core::objects::type_of(model, e)
             .map(|t| t.plan_symbol())
             .unwrap_or_default()

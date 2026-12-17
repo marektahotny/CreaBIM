@@ -119,6 +119,10 @@ impl DeviceKind {
 /// What the object `e` is to a circuit; none for anything not electrical.
 pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
     use crate::objects::ObjectCategory;
+    // an extract fan drawn on its duct: a load (George 2026-12-17)
+    if let ElementKind::Valve(v) = &e.kind {
+        return is_fan(&v.kind).then_some(DeviceKind::Appliance);
+    }
     let ElementKind::Object(_) = &e.kind else {
         return None;
     };
@@ -156,12 +160,46 @@ pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
     Some(kind)
 }
 
-/// The electrical devices of the model, in its order.
-pub fn devices(model: &Model) -> Vec<(&Element, &Object, DeviceKind)> {
+/// An electrical device: its element, the object it is (a fan on a
+/// duct as one standing where it is) and its kind.
+pub type Device<'a> = (&'a Element, std::borrow::Cow<'a, Object>, DeviceKind);
+
+/// Is device `e` another trade's (a fan on a duct, a ventilation unit,
+/// an electric towel rail): the electrician feeds it, its own trade
+/// supplies it and bills it.
+pub fn is_others(model: &Model, e: &Element) -> bool {
+    use crate::viewmodes::Trade;
+    !matches!(e.kind, ElementKind::Object(_))
+        || [
+            Trade::Ventilation,
+            Trade::Heating,
+            Trade::Plumbing,
+            Trade::MedGas,
+        ]
+        .iter()
+        .any(|t| t.owns(model, e))
+}
+
+/// Is a valve of this kind an electric fan on its duct?
+pub fn is_fan(kind: &str) -> bool {
+    kind == "ventilator"
+}
+
+/// The electrical devices of the model, in its order: objects, and the
+/// fans drawn on ducts, each as an object standing where it is.
+pub fn devices(model: &Model) -> Vec<Device<'_>> {
+    use std::borrow::Cow;
     model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Object(o) => Some((e, o, device_kind(model, e)?)),
+            ElementKind::Object(o) => Some((e, Cow::Borrowed(o), device_kind(model, e)?)),
+            ElementKind::Valve(v) if is_fan(&v.kind) => {
+                let pipe = v.host(model)?;
+                let at = v.at(pipe);
+                let mut o = Object::new(pipe.level, at.truncate(), 0.0);
+                o.offset = at.z;
+                Some((e, Cow::Owned(o), DeviceKind::Appliance))
+            }
             _ => None,
         })
         .collect()
