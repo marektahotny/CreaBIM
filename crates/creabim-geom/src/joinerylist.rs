@@ -1184,6 +1184,27 @@ fn roof_scheme(
     k: f64,
 ) {
     let pt = |x: f64, y: f64| at + DVec2::new(x, y) * k;
+    if let Some(d) = w.size().and_then(|z| z.tube).filter(|_| w.is_tunnel()) {
+        // a sun tunnel from above: its frame and its round module (the
+        // tube's diameter), its frame's sizes
+        let (ww, h) = (w.width, w.length);
+        p.rect(pt(0.0, 0.0), pt(ww, h), Pen::Cut);
+        let r = d / 2000.0;
+        let c = (ww / 2.0, h / 2.0);
+        for i in 0..32 {
+            let a0 = std::f64::consts::TAU * i as f64 / 32.0;
+            let a1 = std::f64::consts::TAU * (i + 1) as f64 / 32.0;
+            p.line(
+                pt(c.0 + r * a0.cos(), c.1 + r * a0.sin()),
+                pt(c.0 + r * a1.cos(), c.1 + r * a1.sin()),
+                Pen::Symbol,
+            );
+        }
+        let n = |v: f64| num(model, v);
+        p.dim(pt(0.0, 0.0), pt(ww, 0.0), -4.0, n(ww));
+        p.dim(pt(ww, 0.0), pt(ww, h), -4.5, n(h));
+        return;
+    }
     if let Some(z) = w.size().filter(|_| w.on_kerb()) {
         // a rooflight from above: its frame, its glazing (a dome's rim
         // dashed round it) and its building opening's size it is named by

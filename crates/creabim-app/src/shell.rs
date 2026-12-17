@@ -179,6 +179,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Soffit => "soffit",
         Tool::RoofWindow => "roof-window",
         Tool::Rooflight => "rooflight",
+        Tool::SunTunnel => "sun-tunnel",
         Tool::Capping => "capping",
         Tool::ChimneyFlashing => "chimney-flashing",
         Tool::RoofOutlet => "roof-outlet",
@@ -460,6 +461,13 @@ impl CreaBimApp {
             "units.menu" => self.unit_items(),
             "select.menu" => self.select_menu_items(),
             "sweep.library" => self.sweep_library_items(),
+            k if k.starts_with("tunnel.") => {
+                crate::roofwindowui::menu_items(&self.plan.members.sun_tunnel, k)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(a, t, on)| Item::new(a, t).checked(on))
+                    .collect()
+            }
             k if k.starts_with("rooflight.") => {
                 crate::roofwindowui::menu_items(&self.plan.members.rooflight, k)
                     .unwrap_or_default()
@@ -2931,6 +2939,7 @@ impl CreaBimApp {
             _ if self.pipe_action(head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.roof_window, head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.rooflight, head, arg) => {}
+            _ if crate::roofwindowui::action(&mut self.plan.members.sun_tunnel, head, arg) => {}
             _ if self.profiles_action(head, arg) => {}
             _ if self.masters_action(head, arg) => {}
             _ if self.log_action(ctx, head) => {}

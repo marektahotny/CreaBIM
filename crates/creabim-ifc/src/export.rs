@@ -2030,6 +2030,11 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
         ElementKind::RoofWindow(w) if w.on_kerb() => {
             ("IFCWINDOW", ",$,$,$,.LIGHTDOME.,.SINGLE_PANEL.,$")
         }
+        // a sun tunnel: IfcWindow, no predefined type (DSS QQA004
+        // světlovod gives none)
+        ElementKind::RoofWindow(w) if w.is_tunnel() => {
+            ("IFCWINDOW", ",$,$,$,.NOTDEFINED.,.SINGLE_PANEL.,$")
+        }
         ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
         ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),

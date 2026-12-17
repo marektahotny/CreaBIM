@@ -1,6 +1,6 @@
 {
  "popis": "CreaBIM: triedy DSS, ktoré program používa, a slovenský preklad názvov vlastností. Vlastnosti tried a povinné vlastnosti pre fázy berie program zo súboru dss.json (Datový standard staveb, dss.ardit.cz). Nový dss.json stačí nahrať do priečinka DSS pri programe; vlastnosť bez prekladu sa ukáže po česky.",
- "verzia": "2026-12-15",
+ "verzia": "2026-12-17",
  "skupiny": {
   "E": "dss_templates_construction_entity",
   "P": "dss_templates_space",
@@ -327,6 +327,11 @@
    "kod": "QQA003",
    "skupina": "K",
    "nazov": "svetlík"
+  },
+  {
+   "kod": "QQA004",
+   "skupina": "K",
+   "nazov": "svetlovod"
   },
   {
    "kod": "QQB002",

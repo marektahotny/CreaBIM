@@ -1065,6 +1065,8 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         // giving it the predefined type SKYLIGHT; a rooflight on a kerb is
         // a "světlík" (střešní světlík, IfcWindow LIGHTDOME)
         ElementKind::RoofWindow(w) if w.on_kerb() => Some("QQA003"),
+        // a sun tunnel: "světlovod"
+        ElementKind::RoofWindow(w) if w.is_tunnel() => Some("QQA004"),
         ElementKind::RoofWindow(_) => Some("QQA002"),
         ElementKind::Shaft(_) => Some("XTB001"),
         ElementKind::Column(_) => Some("ULD001"),
@@ -1417,6 +1419,36 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
         }
         // a roof window: its frame's size, how it opens and its glazing's
         // values from the maker's data sheet
+        // a sun tunnel: its frame, its tube's diameter and length, its
+        // U and light transmission from the maker's EPD
+        ElementKind::RoofWindow(w) if w.is_tunnel() => {
+            put(&mut out, "šírka", Known::Len(w.width));
+            put(&mut out, "výška", Known::Len(w.length));
+            if let Some(d) = w.size().and_then(|z| z.tube) {
+                put(&mut out, "priemer", Known::Len(d / 1000.0));
+            }
+            if let Some(l) = crate::roofwindow::tube(model, w).and_then(|t| t.length()) {
+                put(&mut out, "dĺžka", Known::Len(l));
+            }
+            if let Some(g) = w.glazing() {
+                if let Some(u) = g.urc {
+                    put(
+                        &mut out,
+                        "súčiniteľ prechodu tepla – navrhnutý",
+                        Known::Raw(u),
+                    );
+                }
+                if let Some(t) = g.tv {
+                    put(&mut out, "svetelný činiteľ prestupu", Known::Raw(t));
+                }
+                if let Some(r) = g.rw {
+                    put(&mut out, "vážená nepriezvučnosť", Known::Raw(r));
+                }
+                if !g.words.is_empty() {
+                    put(&mut out, "typ zasklenia", Known::Text(g.words.clone()));
+                }
+            }
+        }
         ElementKind::RoofWindow(w) => {
             put(&mut out, "šírka", Known::Len(w.width));
             put(&mut out, "výška", Known::Len(w.length));

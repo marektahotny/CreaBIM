@@ -72,6 +72,8 @@ pub enum Tool {
     RoofWindow,
     /// A rooflight on a kerb, set on a flat or low roof (strešný svetlík).
     Rooflight,
+    /// A sun tunnel through a roof down to the ceiling (svetlovod).
+    SunTunnel,
     /// A parapet's capping, clicked on the parapet wall.
     Capping,
     /// The flashing round a chimney, clicked on the chimney.
@@ -147,7 +149,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 66] = [
+    pub const ALL: [Tool; 67] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -168,6 +170,7 @@ impl Tool {
         Tool::Soffit,
         Tool::RoofWindow,
         Tool::Rooflight,
+        Tool::SunTunnel,
         Tool::Capping,
         Tool::ChimneyFlashing,
         Tool::RoofOutlet,
@@ -268,6 +271,7 @@ impl Tool {
             Tool::Soffit => "Roof soffit",
             Tool::RoofWindow => "Roof window",
             Tool::Rooflight => "Rooflight",
+            Tool::SunTunnel => "Sun tunnel",
             Tool::Capping => "Parapet capping",
             Tool::ChimneyFlashing => "Chimney flashing",
             Tool::RoofOutlet => "Roof outlet",
@@ -335,6 +339,7 @@ impl Tool {
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
             Tool::RoofWindow => "Click on a sloped roof face where the window's middle goes: it is set into the roof there, the build-up cut round it and lined. Pick its series, size and glazing in the bar; drag its edges to the next size.",
+            Tool::SunTunnel => "Click on a roof where the sun tunnel's middle goes: its frame lies on the roofing (a sloped roof 15–60° or a flat one up to 15°), its tube runs down to the ceiling under it and the ceiling gets its ring's hole. Pick its kind and size in the bar.",
             Tool::Rooflight => "Click on a roof where the rooflight's middle goes: on a flat or low roof (up to 15°) it stands on its kerb there, the opening cut through the roof and lined. Pick its kind, size and glazing in the bar; drag its edges to the next size.",
             Tool::Soffit => "Click along a truss roof's eave, corner by corner: the soffit closes the overhang under the trusses' bottom chords and at their ends, and the trusses are shortened by its thickness. Click the first point to go all the way round, or the last point again (or Enter) to finish.",
             Tool::Downpipe => "Click on a gutter to put a downpipe there; move it to slide it along. The gutter falls to its downpipes, its high points midway between them.",
@@ -5055,6 +5060,7 @@ fn plan_click(
         | Tool::Soffit
         | Tool::RoofWindow
         | Tool::Rooflight
+        | Tool::SunTunnel
         | Tool::Capping
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::memberstool::click(doc, level, tool, p, state, selection),

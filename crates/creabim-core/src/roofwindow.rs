@@ -56,6 +56,11 @@ pub enum Finish {
     WoodPu,
     /// White PVC profiles clad with aluminium.
     Pvc,
+    /// A black polyurethane frame with its flashing in one (a sun
+    /// tunnel's, the maker's EPD).
+    Pur,
+    /// Not given by the maker.
+    Unstated,
 }
 
 impl Finish {
@@ -65,11 +70,13 @@ impl Finish {
             Finish::WoodWhite => "timber, white lacquer",
             Finish::WoodPu => "timber, white polyurethane lacquer",
             Finish::Pvc => "plastic (PVC), white",
+            Finish::Pur => "black polyurethane frame with integrated flashing",
+            Finish::Unstated => "",
         }
     }
 
     pub fn is_timber(self) -> bool {
-        self != Finish::Pvc
+        matches!(self, Finish::WoodClear | Finish::WoodWhite | Finish::WoodPu)
     }
 }
 
@@ -106,11 +113,21 @@ pub enum Kind {
     Flat,
     /// A rooflight with a dome on a kerb.
     Dome,
+    /// A sun tunnel (svetlovod): a frame with its glass module on the
+    /// roof, a rigid tube down to the ceiling under it and a diffuser in
+    /// the ceiling (George 2026-12-17 "pozri na stránkach velux").
+    Tunnel,
 }
 
 impl Kind {
     /// A rooflight on a kerb, not a roof window in the roof's plane.
     pub fn on_kerb(self) -> bool {
+        matches!(self, Kind::Flat | Kind::Dome)
+    }
+
+    /// It rests on the roof's top (a rooflight, a sun tunnel), so it
+    /// takes a level face too; a roof window lies in the roof's plane.
+    pub fn on_top(self) -> bool {
         self != Kind::Pitched
     }
 }
@@ -143,6 +160,12 @@ pub struct Size {
     pub kerb_in: Option<[f64; 2]>,
     #[serde(default)]
     pub flange: Option<[f64; 2]>,
+    /// A sun tunnel's tube, its diameter, mm.
+    #[serde(default)]
+    pub tube: Option<f64>,
+    /// A sun tunnel's hole in the ceiling for its ring, its diameter, mm.
+    #[serde(default)]
+    pub ceiling_hole: Option<f64>,
 }
 
 /// A glazing unit the series is made with, and the window's values with
@@ -264,6 +287,21 @@ pub struct Series {
     pub glass_words: String,
     #[serde(default)]
     pub heights_source: String,
+    /// A sun tunnel: how far its basic set reaches from the ceiling's
+    /// face to the top of the battens (measured in the tunnel's middle),
+    /// m: from, to.
+    #[serde(default)]
+    pub reach: Option<[f64; 2]>,
+    /// A sun tunnel's basic tube, its length, m: from, to; the longest
+    /// with extensions; the extensions' lengths, m.
+    #[serde(default)]
+    pub tube_length: Option<[f64; 2]>,
+    #[serde(default)]
+    pub tube_max: Option<f64>,
+    #[serde(default)]
+    pub extensions: Vec<f64>,
+    #[serde(default)]
+    pub tube_source: String,
     /// The catalogue and data sheets: for the program only, never
     /// written out.
     pub source: String,
@@ -424,6 +462,16 @@ impl RoofWindow {
         self.series().is_some_and(|s| s.kind.on_kerb())
     }
 
+    /// A sun tunnel (svetlovod).
+    pub fn is_tunnel(&self) -> bool {
+        self.series().is_some_and(|s| s.kind == Kind::Tunnel)
+    }
+
+    /// Resting on the roof's top: a rooflight or a sun tunnel.
+    pub fn on_top(&self) -> bool {
+        self.series().is_some_and(|s| s.kind.on_top())
+    }
+
     pub fn size(&self) -> Option<&'static Size> {
         self.series()?.size(&self.size)
     }
@@ -460,7 +508,7 @@ impl RoofWindow {
     /// The size the frame's daylight comes through: the effective
     /// glazing area, m².
     pub fn glazed_area(&self) -> Option<f64> {
-        let s = self.series()?;
+        let s = self.series().filter(|s| s.kind != Kind::Tunnel)?;
         s.size(&self.size).and_then(|z| z.area).or_else(|| {
             // a series that gives none: a pivot window of its maker's of
             // the same size (the code's symbol in brackets)
@@ -609,7 +657,7 @@ pub fn set_bottom(model: &Model, w: &mut RoofWindow, h: f64) -> bool {
     let (Some(p), Some(now)) = (place(model, w), check(model, w).bottom) else {
         return false;
     };
-    if p.grad < 1e-6 || w.on_kerb() {
+    if p.grad < 1e-6 || w.on_top() {
         return false;
     }
     w.at += p.up * ((h - now) / p.grad);
@@ -797,7 +845,8 @@ pub fn place(model: &Model, w: &RoofWindow) -> Option<Place> {
     };
     let f = face_at(r, w.at)?;
     let s = w.series();
-    let kerbed = s.is_some_and(|s| s.kind.on_kerb());
+    // a rooflight or a sun tunnel rests on the roof's top
+    let kerbed = s.is_some_and(|s| s.kind.on_top());
     let mut grad = f.g.length();
     let up = if grad >= 1e-3 {
         f.g / grad
@@ -889,16 +938,28 @@ pub fn cuts(model: &Model, w: &RoofWindow) -> Vec<(Vec<DVec2>, f64, f64)> {
     let Some(p) = place(model, w) else {
         return vec![];
     };
-    if w.on_kerb() {
-        // a rooflight: its building opening, plumb through the roof
-        let (a, b) = w.nominal();
+    if w.on_top() {
+        // a rooflight: its building opening, plumb through the roof; a
+        // sun tunnel: its opening in the battens (across, up the slope)
+        // or in the flat roof
+        let (a, b) = match w.size().and_then(|z| z.opening) {
+            Some([a, b]) => (a / 1000.0, b / 1000.0),
+            None => w.nominal(),
+        };
         let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
         let (t, h) = (a / 2.0, b / 2.0 * cos);
+        // a sun tunnel's tube goes square to the slope through the
+        // build-up, so up the slope in plan as it goes down: the cut
+        // reaches to where it leaves the underside
+        let reach = match (w.is_tunnel(), model.get(w.roof).map(|e| &e.kind)) {
+            (true, Some(ElementKind::Roof(r))) => r.thickness * p.grad * cos,
+            _ => 0.0,
+        };
         let o = vec![
             p.point(-h, -t),
             p.point(-h, t),
-            p.point(h, t),
-            p.point(h, -t),
+            p.point(h + reach, t),
+            p.point(h + reach, -t),
         ];
         let low = o.iter().map(|q| p.under(*q)).fold(f64::MAX, f64::min) - 0.05;
         let high = o.iter().map(|q| p.top(*q)).fold(f64::MIN, f64::max) + 0.05;
@@ -947,6 +1008,171 @@ pub fn floor_under(model: &Model, z: f64) -> Option<(ElementId, f64)> {
         .filter(|(_, l)| l.elevation <= z + 1e-6)
         .max_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
         .map(|(e, l)| (e.id, l.elevation))
+}
+
+/// A sun tunnel's tube: square to the roof through its build-up, then
+/// plumb down to the ceiling under it (the maker's sections: the rigid
+/// tube turns at its elbow under the roof), and the hole in that ceiling
+/// for its ring and diffuser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tube {
+    /// Its axis: the middle on the roof's top, the elbow under the
+    /// roof, its end on the ceiling's face.
+    pub top: DVec3,
+    pub elbow: DVec3,
+    /// None: no ceiling under it.
+    pub end: Option<DVec3>,
+    /// The tube's diameter and the ceiling hole's, m.
+    pub d: f64,
+    pub hole: f64,
+    /// The slabs and ceilings it goes through to its end, top down.
+    pub through: Vec<ElementId>,
+    /// From the ceiling's face up to the top of the battens (the roof's
+    /// top less its roofing) in the tunnel's middle, m (the maker's
+    /// reach of the basic set).
+    pub reach: Option<f64>,
+}
+
+impl Tube {
+    /// Its length along its axis, m.
+    pub fn length(&self) -> Option<f64> {
+        Some((self.top - self.elbow).length() + (self.elbow - self.end?).length())
+    }
+}
+
+/// The extensions a sun tunnel needs beyond its basic set: how many of
+/// each length of the series (longest first), none within the basic
+/// set's reach.
+pub fn extensions(s: &Series, reach: f64) -> Vec<(f64, usize)> {
+    let Some([_, basic]) = s.reach else {
+        return vec![];
+    };
+    let mut need = reach - basic;
+    if need <= 1e-3 || s.extensions.is_empty() {
+        return vec![];
+    }
+    let mut lens = s.extensions.clone();
+    lens.sort_by(|a, b| b.total_cmp(a));
+    let longest = lens[0];
+    let mut out: Vec<(f64, usize)> = vec![];
+    let n = (need / longest).floor() as usize;
+    if n > 0 {
+        out.push((longest, n));
+        need -= n as f64 * longest;
+    }
+    if need > 1e-3 {
+        // the shortest that covers the rest, else one more of the longest
+        match lens.iter().rev().find(|l| **l + 1e-9 >= need) {
+            Some(l) if (*l - longest).abs() > 1e-9 => out.push((*l, 1)),
+            _ => match out.first_mut() {
+                Some(f) => f.1 += 1,
+                None => out.push((longest, 1)),
+            },
+        }
+    }
+    out
+}
+
+/// Where a sun tunnel's tube runs: none for another kind or off its
+/// roof.
+pub fn tube(model: &Model, w: &RoofWindow) -> Option<Tube> {
+    let s = w.series().filter(|s| s.kind == Kind::Tunnel)?;
+    let z = s.size(&w.size)?;
+    let p = place(model, w)?;
+    let e = model.get(w.roof)?;
+    let ElementKind::Roof(r) = &e.kind else {
+        return None;
+    };
+    let top = w.at.extend(p.top(w.at));
+    // square to the slope through the build-up, to its underside
+    let elbow = top - p.normal() * r.thickness;
+    let q = elbow.truncate();
+    // the slabs and ceilings under the elbow at its place, top down
+    let mut under: Vec<(ElementId, f64, f64, bool)> = vec![];
+    for x in model.iter() {
+        match &x.kind {
+            ElementKind::Slab(sl) => {
+                let Some(l) = model.level(sl.level) else {
+                    continue;
+                };
+                if !crate::polygon::contains(&sl.outline(), q) {
+                    continue;
+                }
+                let t = sl.top_at(l.elevation, q);
+                under.push((x.id, t - sl.vertical_thickness(), t, true));
+            }
+            ElementKind::Ceiling(c) => {
+                let Some(o) = c.outline(model) else {
+                    continue;
+                };
+                if !crate::polygon::contains(&o, q) {
+                    continue;
+                }
+                let (b, t) = c.span(model);
+                under.push((x.id, b, t, false));
+            }
+            _ => {}
+        }
+    }
+    under.retain(|u| u.2 <= elbow.z + 1e-6);
+    under.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // the first under it, and the ceilings hung under a slab (a slab
+    // further down is the room's floor)
+    let mut through = vec![];
+    let mut end = None;
+    for (i, (id, bottom, _, slab)) in under.iter().enumerate() {
+        if i > 0 && *slab {
+            break;
+        }
+        through.push(*id);
+        end = Some(*bottom);
+    }
+    // the top of the battens: the roof's top less its roofing (the first
+    // layer of its build-up, on a sloped roof)
+    let roofing = if p.grad > 1e-3 {
+        crate::assembly::assembly_of(model, e)
+            .and_then(|(_, a)| a.layers.first().map(|l| l.thickness))
+            .filter(|t| *t < r.thickness)
+            .unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    let battens = p.top(w.at) - roofing / cos;
+    let mm = |v: Option<f64>| v.unwrap_or(0.0) / 1000.0;
+    Some(Tube {
+        top,
+        elbow,
+        end: end.map(|z| q.extend(z)),
+        d: mm(z.tube),
+        hole: mm(z.ceiling_hole).max(mm(z.tube)),
+        through,
+        reach: end.map(|z| battens - z),
+    })
+}
+
+/// A circle's outline in plan, counter-clockwise.
+pub fn circle(at: DVec2, d: f64) -> Vec<DVec2> {
+    const N: usize = 32;
+    (0..N)
+        .map(|i| at + DVec2::from_angle(std::f64::consts::TAU * i as f64 / N as f64) * (d / 2.0))
+        .collect()
+}
+
+/// The holes the sun tunnels make in slab or ceiling `host`: each a
+/// circle of its ceiling hole.
+pub fn tunnel_holes(model: &Model, host: ElementId) -> Vec<Vec<DVec2>> {
+    model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::RoofWindow(w) => Some(w),
+            _ => None,
+        })
+        .filter(|w| w.is_tunnel())
+        .filter_map(|w| tube(model, w))
+        .filter(|t| t.through.contains(&host))
+        .map(|t| circle(t.elbow.truncate(), t.hole))
+        .collect()
 }
 
 /// What is wrong with where a roof window is set, as English messages
@@ -1044,7 +1270,10 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
             r.through.len()
         ));
     }
-    if let Some(gap) = r.gap.filter(|_| !s.kind.on_kerb()) {
+    if let Some(gap) = r
+        .gap
+        .filter(|_| !s.kind.on_kerb() && s.rafter_gap != [0.0, 0.0])
+    {
         let (lo, hi) = (w.width + s.rafter_gap[0], w.width + s.rafter_gap[1]);
         if gap < lo - 1e-3 {
             c.problems.push(format!(
@@ -1059,6 +1288,9 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
         }
     }
     c.rafters = r;
+    if s.kind == Kind::Tunnel {
+        tunnel_check(model, w, s, &mut c);
+    }
     if let Some(limit) = crate::joinery::over_requirement(&w.performance(), false) {
         c.problems.push(format!(
             "Uw {:.2} is over the project's requirement {:.2} W/(m²K)",
@@ -1067,6 +1299,54 @@ pub fn check(model: &Model, w: &RoofWindow) -> Check {
         ));
     }
     c
+}
+
+/// A sun tunnel's checks: a ceiling for its tube to end in, the basic
+/// set's reach from the ceiling up to the battens (the maker's EPD), the
+/// extensions it needs and the longest tube the maker allows.
+fn tunnel_check(model: &Model, w: &RoofWindow, s: &Series, c: &mut Check) {
+    let Some(t) = tube(model, w) else {
+        return;
+    };
+    let Some(reach) = t.reach else {
+        c.problems
+            .push("No ceiling under the sun tunnel for its tube to end in".into());
+        return;
+    };
+    if let Some([lo, hi]) = s.reach {
+        if reach < lo - 1e-3 {
+            c.problems.push(format!(
+                "Ceiling {:.2} m under the battens; the sun tunnel needs at least {:.2} m",
+                reach, lo
+            ));
+        } else if reach <= hi + 1e-3 {
+            c.notes.push(format!(
+                "Ceiling {:.2} m under the battens: the basic set reaches {:.2}–{:.2} m",
+                reach, lo, hi
+            ));
+        } else {
+            let ext = extensions(s, reach);
+            let words: Vec<String> = ext
+                .iter()
+                .map(|(l, n)| format!("{n}× {:.0} mm", l * 1000.0))
+                .collect();
+            c.notes.push(format!(
+                "Ceiling {:.2} m under the battens: tube extensions {}",
+                reach,
+                words.join(" + ")
+            ));
+            let added: f64 = ext.iter().map(|(l, n)| l * *n as f64).sum();
+            if let (Some([_, basic]), Some(max)) = (s.tube_length, s.tube_max) {
+                if basic + added > max + 1e-3 {
+                    c.problems.push(format!(
+                        "The tube would be {:.2} m long; the maker allows at most {:.2} m",
+                        basic + added,
+                        max
+                    ));
+                }
+            }
+        }
+    }
 }
 
 /// The rafters a roof window's frame meets, and the clear gap of those
@@ -1085,7 +1365,12 @@ pub fn rafters(model: &Model, w: &RoofWindow) -> Rafters {
     let Some(p) = place(model, w) else {
         return out;
     };
-    let half = w.width / 2.0;
+    // a sun tunnel's frame lies on the battens over its opening, which
+    // is all a rafter must keep out of
+    let half = match w.size().and_then(|z| z.opening).filter(|_| w.is_tunnel()) {
+        Some([a, _]) => a / 2000.0,
+        None => w.width / 2.0,
+    };
     let (mut left, mut right): (Option<f64>, Option<f64>) = (None, None);
     for e in model.iter() {
         let ElementKind::Beam(b) = &e.kind else {
@@ -1133,6 +1418,17 @@ pub fn execution(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
         return tr("Roof window");
     };
     let words = s.words();
+    if s.kind == Kind::Tunnel {
+        // "Svetlovod s pevným tubusom Ø 350 mm"
+        let mut out = tr("Sun tunnel");
+        if !s.glass_words.is_empty() {
+            out.push_str(&format!(" {}", tr(&s.glass_words)));
+        }
+        if let Some(d) = w.size().and_then(|z| z.tube) {
+            out.push_str(&format!(" Ø {d:.0} mm"));
+        }
+        return out;
+    }
     if s.kind.on_kerb() {
         // "Strešný svetlík s rovným zasklením, neotváravý, plast (PVC),
         // biely"
@@ -1183,6 +1479,12 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
     let p = w.performance();
     let num = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
     let mut parts = vec![];
+    if g.words.is_empty() && g.build.is_empty() {
+        // nothing the maker gives of it
+        if g.urc.is_none() && g.tv.is_none() && g.rw.is_none() && p.uw.is_none() {
+            return String::new();
+        }
+    }
     let mut head = format!("{}: {}", tr("Glazing"), g.words);
     if !g.build.is_empty() {
         // a maker's "6H-18-4HT-18-44.2T" spaced so a list's column wraps it
@@ -1201,7 +1503,9 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
         parts.push(format!("Uw {} W/(m²K)", num(u, 2)));
     }
     if let Some(u) = g.urc {
-        parts.push(format!("Urc {} W/(m²K)", num(u, 2)));
+        // a sun tunnel's U as the maker declares it (EN 1873)
+        let sym = if w.is_tunnel() { "U" } else { "Urc" };
+        parts.push(format!("{sym} {} W/(m²K)", num(u, 2)));
     }
     if let Some(v) = p.g {
         parts.push(format!("g {}", num(v, 2)));
@@ -1217,7 +1521,7 @@ pub fn glazing_words(w: &RoofWindow, tr: impl Fn(&str) -> String) -> String {
 
 /// Its line in the take-off: its kind, size and glazing, "Kyvné strešné
 /// okno, drevené, … – 780 × 1178 mm, Uw 1,10 W/(m²K)".
-pub fn takeoff_label(w: &RoofWindow) -> String {
+pub fn takeoff_label(model: &Model, w: &RoofWindow) -> String {
     let tr = crate::words::tr;
     let (a, b) = w.nominal();
     let mut s = format!(
@@ -1235,6 +1539,21 @@ pub fn takeoff_label(w: &RoofWindow) -> String {
     if let Some(f) = w.series().and_then(|s| s.flashing(&w.flashing)) {
         s.push_str(&format!(", {}", tr(f.label())));
     }
+    // a sun tunnel's tube extensions, each to be priced
+    if let (Some(sr), Some(r)) = (w.series(), tube(model, w).and_then(|t| t.reach)) {
+        let ext = extensions(sr, r);
+        if !ext.is_empty() {
+            let words: Vec<String> = ext
+                .iter()
+                .map(|(l, n)| format!("{n}× {:.0} mm", l * 1000.0))
+                .collect();
+            s.push_str(&format!(
+                ", {} {}",
+                tr("tube extensions"),
+                words.join(" + ")
+            ));
+        }
+    }
     s
 }
 
@@ -1244,6 +1563,44 @@ pub fn note_words(model: &Model, w: &RoofWindow, tr: impl Fn(&str) -> String) ->
         return String::new();
     };
     let mut parts = vec![];
+    if s.kind == Kind::Tunnel {
+        // a sun tunnel: its flashing, its frame's outside, its tube down
+        // to the ceiling and the hole there
+        if let Some(f) = s.flashing(&w.flashing) {
+            let mut t = tr(f.label());
+            if let Some(mm) = f.max_profile_mm {
+                t.push_str(&format!(" {} {mm:.0} mm", tr("profile up to")));
+            }
+            parts.push(t);
+        }
+        parts.push(format!(
+            "{} {:.0} × {:.0} mm",
+            tr("frame outside"),
+            w.width * 1000.0,
+            w.length * 1000.0
+        ));
+        if let Some(t) = tube(model, w) {
+            if let Some(l) = t.length() {
+                parts.push(format!("{} {:.2} m", tr("tube length about"), l).replace('.', ","));
+            }
+            if let Some(r) = t.reach {
+                let ext = extensions(s, r);
+                if !ext.is_empty() {
+                    let words: Vec<String> = ext
+                        .iter()
+                        .map(|(l, n)| format!("{n}× {:.0} mm", l * 1000.0))
+                        .collect();
+                    parts.push(format!("{} {}", tr("tube extensions"), words.join(" + ")));
+                }
+                parts.push(format!(
+                    "{} Ø {:.0} mm",
+                    tr("ceiling ring in a hole"),
+                    t.hole * 1000.0
+                ));
+            }
+        }
+        return parts.join(", ");
+    }
     if s.kind.on_kerb() {
         // a rooflight: its frame's outside, its kerb, its wedge
         parts.push(format!(
@@ -1358,6 +1715,12 @@ mod tests {
                         z.code
                     );
                 }
+            } else if s.kind == Kind::Tunnel {
+                // sun tunnels: every size with its tube, its opening and
+                // its ceiling hole
+                for z in &s.sizes {
+                    assert!(z.tube.is_some() && z.opening.is_some() && z.ceiling_hole.is_some());
+                }
             } else {
                 assert!(s.pitch[0] >= 15.0 && s.pitch[1] <= 90.0, "{}", s.id);
             }
@@ -1403,6 +1766,120 @@ mod tests {
         // with a pitch of 40° the bottom edge is lower than the top
         let c = check(&m, &w);
         assert!(c.bottom.unwrap() < c.top.unwrap());
+    }
+
+    #[test]
+    fn a_sun_tunnels_extensions_cover_what_the_basic_set_does_not_reach() {
+        let s = series("tunnel-tiles-v").unwrap();
+        assert!(extensions(s, 0.5).is_empty());
+        assert_eq!(extensions(s, 1.5), vec![(0.62, 1)]);
+        assert_eq!(extensions(s, 2.2), vec![(1.24, 1), (0.62, 1)]);
+        assert_eq!(extensions(s, 2.9), vec![(1.24, 2)]);
+        // the flat roof's has no reach from the maker: none worked out
+        assert!(extensions(series("tunnel-flat-v").unwrap(), 3.0).is_empty());
+    }
+
+    #[test]
+    fn a_sun_tunnel_runs_down_to_the_ceiling_and_cuts_its_hole() {
+        let (mut m, lid, rid) = model_with_roof(40.0);
+        let ElementKind::Roof(r) = &m.get(rid).unwrap().kind else {
+            unreachable!()
+        };
+        let at = r
+            .faces()
+            .iter()
+            .find(|f| f.g.length() > 0.1)
+            .map(|f| f.outline.iter().copied().sum::<DVec2>() / f.outline.len() as f64)
+            .unwrap();
+        let w = RoofWindow::new(&m, rid, at, "tunnel-tiles-v", "0K14").unwrap();
+        assert!(w.is_tunnel() && !w.on_kerb() && w.on_top());
+        // no ceiling under it yet
+        assert!(check(&m, &w)
+            .problems
+            .iter()
+            .any(|p| p.starts_with("No ceiling")));
+        // a ceiling slab 1,5 m under the roof's underside there
+        let p = place(&m, &w).unwrap();
+        let mut slab = crate::Slab::new(
+            lid,
+            crate::polygon::rectangle(DVec2::ZERO, DVec2::new(10.0, 8.0)),
+            0.25,
+        );
+        slab.top_offset = p.under(at) - 3.0 - 1.5;
+        let se = crate::Element::new("Strop", ElementKind::Slab(slab));
+        let sid = se.id;
+        let we = crate::Element::new("Svetlovod", ElementKind::RoofWindow(w.clone()));
+        Transaction::new("t")
+            .insert(se)
+            .insert(we)
+            .apply(&mut m)
+            .unwrap();
+        let t = tube(&m, &w).unwrap();
+        assert_eq!(t.through, vec![sid]);
+        let end = t.end.unwrap();
+        assert!((end.z - (p.under(at) - 1.5 - 0.25)).abs() < 1e-9);
+        assert!((t.d - 0.35).abs() < 1e-9 && (t.hole - 0.41).abs() < 1e-9);
+        // square to the slope through the roof, so up the slope in plan
+        assert!((t.elbow.truncate() - at).dot(p.up) > 0.1);
+        // the ceiling's hole: a circle of the ring's size in the slab
+        let holes = crate::slab::holes_of(&m, m.get(sid).unwrap());
+        assert_eq!(holes.len(), 1);
+        let d = holes[0]
+            .iter()
+            .map(|q| q.distance(end.truncate()))
+            .fold(0.0, f64::max);
+        assert!((d - 0.205).abs() < 1e-6);
+        // more than the basic set reaches: extensions told and priced
+        let c = check(&m, &w);
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        assert!(t.reach.unwrap() > 0.9);
+        assert!(c.notes.iter().any(|n| n.contains("tube extensions")));
+        assert!(takeoff_label(&m, &w).contains("tube extensions"));
+        // its roof opening reaches up the slope to where the tube leaves
+        // the underside
+        let cut = &cuts(&m, &w)[0];
+        let far = cut
+            .0
+            .iter()
+            .map(|q| (*q - at).dot(p.up))
+            .fold(f64::MIN, f64::max);
+        assert!(far > 0.45 / 2.0 * 40f64.to_radians().cos() + 0.1);
+        // a "světlovod" in the data standard
+        let e = crate::Element::new("Svetlovod", ElementKind::RoofWindow(w.clone()));
+        assert_eq!(
+            crate::dss::auto_class(&m, &e).map(|c| c.code),
+            Some("QQA004")
+        );
+        // a steep roof is past its range
+        let (m2, _, rid2) = model_with_roof(65.0);
+        let ElementKind::Roof(r2) = &m2.get(rid2).unwrap().kind else {
+            unreachable!()
+        };
+        let at2 = r2
+            .faces()
+            .iter()
+            .find(|f| f.g.length() > 0.1)
+            .map(|f| f.outline.iter().copied().sum::<DVec2>() / f.outline.len() as f64)
+            .unwrap();
+        let w2 = RoofWindow::new(&m2, rid2, at2, "tunnel-tiles-v", "0K14").unwrap();
+        assert!(check(&m2, &w2)
+            .problems
+            .iter()
+            .any(|p| p.starts_with("Roof pitch")));
+    }
+
+    #[test]
+    fn a_flat_roofs_sun_tunnel_goes_straight_down() {
+        let (m, _, rid) = model_with_roof(0.0);
+        let w = RoofWindow::new(&m, rid, DVec2::new(5.0, 4.0), "tunnel-flat-v", "0K14").unwrap();
+        let p = place(&m, &w).unwrap();
+        assert!(p.pitch.abs() < 1e-9);
+        let t = tube(&m, &w).unwrap();
+        assert!((t.elbow.truncate() - w.at).length() < 1e-9);
+        // its opening in the roof, 400 × 400 mm
+        let cut = &cuts(&m, &w)[0];
+        let span = cut.0.iter().map(|q| (q.x - 5.0).abs()).fold(0.0, f64::max);
+        assert!((span - 0.2).abs() < 1e-9);
     }
 
     #[test]

@@ -392,6 +392,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         | Tool::Soffit
         | Tool::RoofWindow
         | Tool::Rooflight
+        | Tool::SunTunnel
         | Tool::Downpipe
         | Tool::Capping
         | Tool::ChimneyFlashing
