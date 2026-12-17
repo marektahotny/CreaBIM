@@ -857,7 +857,6 @@ pub fn recuperation(model: &Model) -> Schedule {
             id: ElementId::NIL,
             cells: vec![
                 l.group.to_string(),
-                l.code.clone(),
                 l.name.clone(),
                 qty(l.qty),
                 l.unit.clone(),
@@ -882,7 +881,6 @@ pub fn recuperation(model: &Model) -> Schedule {
                 String::new(),
                 String::new(),
                 String::new(),
-                String::new(),
                 money(v),
             ],
             group: true,
@@ -892,8 +890,7 @@ pub fn recuperation(model: &Model) -> Schedule {
         category: ScheduleCategory::VentilationHrv,
         columns: vec![
             col("Group", 30.0, false),
-            col("Code", 26.0, false),
-            col("Item", 90.0, false),
+            col("Item", 116.0, false),
             col("Qty", 16.0, true),
             col("Unit of measure", 10.0, false),
             col("€/unit", 18.0, true),
@@ -902,7 +899,6 @@ pub fn recuperation(model: &Model) -> Schedule {
         rows,
         totals: vec![
             tr("with VAT"),
-            String::new(),
             String::new(),
             String::new(),
             String::new(),

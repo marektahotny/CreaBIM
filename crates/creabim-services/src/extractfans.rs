@@ -69,7 +69,32 @@ pub struct Fan {
     pub source: &'static str,
 }
 
+/// The first clause of a maker's description ("Potrubný diagonálny
+/// ventilátor Ø100, 230 V, …"), with the diameter if it has none.
+fn generic_of(about: &str, dn: f64) -> Option<String> {
+    let head = about.split(", ").next()?.split(" (").next()?.trim();
+    if head.is_empty() {
+        return None;
+    }
+    Some(if head.contains('Ø') {
+        head.to_string()
+    } else {
+        format!("{head} Ø{dn:.0}")
+    })
+}
+
 impl Fan {
+    /// What it is without its maker, for the bill.
+    pub fn generic(&self) -> String {
+        let s = &self.speeds[0];
+        let base = generic_of(self.about, self.dn)
+            .unwrap_or_else(|| format!("Ventilátor Ø{:.0}", self.dn));
+        format!(
+            "{base}, voľný prietok {:.0} m³/h, príkon {:.0} W",
+            s.q_free, s.watts
+        )
+    }
+
     pub fn speed(&self, name: Option<&str>) -> &'static Speed {
         name.and_then(|n| self.speeds.iter().find(|s| s.name == n))
             .unwrap_or(&self.speeds[0])
@@ -1426,6 +1451,16 @@ impl Accessory {
 
     /// "Dalap PS protidažďová strieška Ø160": maker, name and, for a
     /// product sold in sizes under one name, its size.
+    /// What it is without its maker, for the bill: the plate valve's
+    /// general name where its curves are known, else what the maker says
+    /// it is.
+    pub fn generic(&self) -> String {
+        if let Some(v) = crate::airvalves::get(self.id) {
+            return v.name.to_string();
+        }
+        generic_of(self.about, self.dn).unwrap_or_else(|| self.title())
+    }
+
     pub fn title(&self) -> String {
         let dn = format!("{:.0}", self.dn);
         if self.name.contains(&dn) {
@@ -2171,11 +2206,15 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
                 let f = fan_of(v, g.adj[*at].len() == 1);
                 add(
                     f.id,
-                    format!("Ventilátor {} {}", f.maker, f.name),
+                    f.generic(),
                     "ks",
                     1.0,
                     f.price,
-                    f.source,
+                    &crate::recuperation::reference(
+                        &format!("{} {}", f.maker, f.name),
+                        "",
+                        f.source,
+                    ),
                 );
                 for (i, r) in g.reach(*at).into_iter().enumerate() {
                     on[i] |= r;
@@ -2183,7 +2222,14 @@ pub fn bill(model: &Model) -> Vec<BillLine> {
             }
             "vyustO" | "vyfukVzt" => {
                 if let Some(a) = v.product.as_deref().and_then(valve) {
-                    add(a.id, a.title(), "ks", 1.0, a.price, a.source);
+                    add(
+                        a.id,
+                        a.generic(),
+                        "ks",
+                        1.0,
+                        a.price,
+                        &crate::recuperation::reference(&a.title(), "", a.source),
+                    );
                 }
             }
             _ => {}
