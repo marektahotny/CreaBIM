@@ -2080,7 +2080,11 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                     let text = format!("Edge {}", i + 1);
                     crate::props::row(ui, &text, |ui| {
                         ui.horizontal(|ui| {
-                            let w = (ui.available_width() * 0.62).max(60.0);
+                            let w = if matches!(now, RoofSlope::Pitch(_)) {
+                                (ui.available_width() * 0.62).max(60.0)
+                            } else {
+                                ui.available_width()
+                            };
                             let shown = match now {
                                 RoofSlope::Auto => format!(
                                     "{} · {}",
@@ -2106,6 +2110,8 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                                             let s = match k {
                                                 0 => RoofSlope::Auto,
                                                 1 => RoofSlope::Pitch(rises.unwrap_or(r.pitch)),
+                                                3 => mansard(r),
+                                                4 => half_hip(r),
                                                 _ => RoofSlope::Gable,
                                             };
                                             r.set_slope(i, s);
@@ -2129,6 +2135,87 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                             }
                         });
                     });
+                    // a mansard's or half-hip's numbers on a line of their own
+                    if matches!(now, RoofSlope::Mansard { .. } | RoofSlope::HalfHip { .. }) {
+                        crate::props::row(ui, "", |ui| {
+                            ui.horizontal(|ui| {
+                                if let RoofSlope::Mansard { lower, upper, at } = now {
+                                    let (mut lo, mut up, mut h) = (lower, upper, at);
+                                    let mut c = false;
+                                    c |= ui
+                                        .add(egui::DragValue::new(&mut lo).speed(0.5).range(1.0..=89.0).suffix("°"))
+                                        .on_hover_text(crate::i18n::t("The lower, steeper slope"))
+                                        .changed();
+                                    c |= ui
+                                        .add(egui::DragValue::new(&mut up).speed(0.5).range(1.0..=85.0).suffix("°"))
+                                        .on_hover_text(crate::i18n::t("The upper slope, over the break"))
+                                        .changed();
+                                    c |= ui
+                                        .add(crate::units::drag(&mut h).range(0.1..=20.0))
+                                        .on_hover_text(crate::i18n::t("The break's height above the wall plate"))
+                                        .changed();
+                                    if c {
+                                        r.set_slope(i, RoofSlope::Mansard { lower: lo, upper: up, at: h });
+                                        label = "Roof edge slope";
+                                    }
+                                }
+                                if let RoofSlope::HalfHip { pitch, at } = now {
+                                    let (mut p, mut h) = (pitch, at);
+                                    let mut c = false;
+                                    c |= ui
+                                        .add(egui::DragValue::new(&mut p).speed(0.5).range(1.0..=85.0).suffix("°"))
+                                        .on_hover_text(crate::i18n::t("The hip's pitch over the gable"))
+                                        .changed();
+                                    c |= ui
+                                        .add(crate::units::drag(&mut h).range(0.0..=20.0))
+                                        .on_hover_text(crate::i18n::t("The upright gable's height above the wall plate, where the hip starts"))
+                                        .changed();
+                                    if c {
+                                        r.set_slope(i, RoofSlope::HalfHip { pitch: p, at: h });
+                                        label = "Roof edge slope";
+                                    }
+                                }
+                            });
+                        });
+                    }
+                }
+            }
+            // whole roof shapes from PREFA's chart, at one go
+            if matches!(r.shape, RoofShape::Hip | RoofShape::Gable) && n >= 3 {
+                if crate::props::action(
+                    ui,
+                    "Roof shape",
+                    "Mansard",
+                    "Every slope steep at the bottom and flatter over a break (podkrovná, manzardová strecha); the pitches and the break's height per edge under Slopes by edge",
+                    true,
+                )
+                .clicked()
+                {
+                    let m = mansard(r);
+                    for i in 0..n {
+                        if r.edge_pitch(i).is_some() {
+                            r.set_slope(i, m);
+                        }
+                    }
+                    label = "Mansard roof";
+                }
+                let gables = (0..n).any(|i| r.edge_pitch(i).is_none());
+                if crate::props::action(
+                    ui,
+                    "",
+                    "Half-hips",
+                    "Every gable end turned into a half-hip (polvalbová strecha): an upright gable below, a hip over it",
+                    gables,
+                )
+                .clicked()
+                {
+                    let h = half_hip(r);
+                    for i in 0..n {
+                        if r.edge_pitch(i).is_none() && !matches!(r.slope(i), RoofSlope::HalfHip { .. }) {
+                            r.set_slope(i, h);
+                        }
+                    }
+                    label = "Half-hip roof";
                 }
             }
             weak(
@@ -3757,6 +3844,27 @@ fn roof_glyph(p: &egui::Painter, r: egui::Rect, st: egui::Stroke, s: RoofShape) 
             ]);
             line(&[(0.2, 0.65), (0.2, 0.85), (0.8, 0.85), (0.8, 0.65)]);
         }
+    }
+}
+
+/// A mansard slope to start from (the designer types the real ones): a
+/// steep 70° lower slope, the roof's own pitch over the break, the break
+/// 2,5 m over the wall plate (an attic storey's headroom).
+fn mansard(r: &creabim_core::Roof) -> creabim_core::members::RoofSlope {
+    creabim_core::members::RoofSlope::Mansard {
+        lower: 70.0,
+        upper: r.pitch.min(60.0),
+        at: 2.5,
+    }
+}
+
+/// A half-hip to start from: the roof's pitch, the hip starting at two
+/// thirds of the roof's height.
+fn half_hip(r: &creabim_core::Roof) -> creabim_core::members::RoofSlope {
+    let h = (r.peak() - r.vertical_thickness()).max(0.3);
+    creabim_core::members::RoofSlope::HalfHip {
+        pitch: r.pitch,
+        at: (h * 2.0 / 3.0 * 10.0).round() / 10.0,
     }
 }
 

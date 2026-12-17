@@ -540,6 +540,9 @@ pub fn roof_mesh(r: &Roof, base: f64) -> TriMesh {
 /// One layer of a layered roof: the part of the roof from `from` to `to`
 /// above its underside, measured upright.
 pub fn roof_layer_mesh(r: &Roof, base: f64, from: f64, to: f64, layer: Option<usize>) -> TriMesh {
+    if let Some(m) = varied_layer_mesh(r, base, from, to, layer) {
+        return m;
+    }
     let mut m = TriMesh::default();
     let tv = to - from;
     // a layer whose edges were moved by hand has eaves of its own
@@ -586,6 +589,120 @@ pub fn roof_layer_mesh(r: &Roof, base: f64, from: f64, to: f64, layer: Option<us
         }
     }
     m
+}
+
+/// A convex roof whose slopes differ (a mansard, a half-hip, an edge of
+/// its own pitch): each layer as thick square to every slope as the
+/// build-up says, its top and underside each the lowest of the planes
+/// moved out square to themselves. `None` where one upright thickness
+/// does (every slope alike) or the outline isn't convex.
+fn varied_layer_mesh(
+    r: &Roof,
+    base: f64,
+    from: f64,
+    to: f64,
+    layer: Option<usize>,
+) -> Option<TriMesh> {
+    let (eaves, faces) = match layer {
+        Some(i) => (r.layer_eaves(i), r.layer_faces(i)),
+        None => (r.eave_outline(), r.faces()),
+    };
+    let k = |g: DVec2| (1.0 + g.length_squared()).sqrt();
+    let main = r.vertical_thickness() / r.thickness.max(1e-9);
+    if faces.iter().all(|f| (k(f.g) - main).abs() < 1e-6)
+        || !members::is_convex(&eaves)
+        || !members::is_convex(&r.boundary)
+    {
+        return None;
+    }
+    let mut planes: Vec<(DVec2, f64)> = vec![];
+    for f in &faces {
+        if !planes
+            .iter()
+            .any(|(g, c)| g.distance(f.g) < 1e-9 && (c - f.c).abs() < 1e-9)
+        {
+            planes.push((f.g, f.c));
+        }
+    }
+    // the depths square to the slopes
+    let (d0, d1) = (from / main, to / main);
+    let shifted =
+        |d: f64| -> Vec<(DVec2, f64)> { planes.iter().map(|(g, c)| (*g, c + d * k(*g))).collect() };
+    let z = |p: DVec2, d: f64| {
+        shifted(d)
+            .iter()
+            .map(|(g, c)| c + g.dot(p))
+            .fold(f64::INFINITY, f64::min)
+            + base
+    };
+    let pieces = |d: f64| -> Vec<(Vec<DVec2>, DVec2)> {
+        let pl = shifted(d);
+        let mut out = vec![];
+        for (k, &(gi, ci)) in pl.iter().enumerate() {
+            let mut poly = eaves.clone();
+            for (m, &(gj, cj)) in pl.iter().enumerate() {
+                if k == m {
+                    continue;
+                }
+                let tie = if m < k { -1e-9 } else { 1e-9 };
+                poly = members::clip_half_plane(&poly, gi - gj, cj - ci + tie);
+                if poly.len() < 3 {
+                    break;
+                }
+            }
+            if poly.len() >= 3 && crate::triangulate::signed_area2(&poly).abs() > 1e-9 {
+                out.push((poly, gi));
+            }
+        }
+        out
+    };
+    let (lo, hi) = (pieces(d0), pieces(d1));
+    let mut m = TriMesh::default();
+    for (pieces, d, sign) in [(&lo, d0, -1.0), (&hi, d1, 1.0)] {
+        for (pts, g) in pieces.iter() {
+            let tris = triangulate(pts);
+            let at: Vec<DVec3> = pts.iter().map(|p| p.extend(z(*p, d))).collect();
+            m.add_polygon(&at, &tris, DVec3::new(-g.x, -g.y, 1.0) * sign);
+        }
+    }
+    // the edges all round, broken wherever a fold of the top or the
+    // underside meets them
+    let ccw = crate::triangulate::signed_area2(&eaves) > 0.0;
+    let n = eaves.len();
+    for i in 0..n {
+        let (a, b) = (eaves[i], eaves[(i + 1) % n]);
+        let ab = b - a;
+        let len2 = ab.length_squared();
+        if len2 < 1e-12 {
+            continue;
+        }
+        let mut ts = vec![0.0, 1.0];
+        for (pts, _) in lo.iter().chain(hi.iter()) {
+            for p in pts {
+                let t = (*p - a).dot(ab) / len2;
+                if (0.0..=1.0).contains(&t) && p.distance(a + ab * t) < 1e-6 {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+        let e = ab.normalize();
+        let out = if ccw { -e.perp() } else { e.perp() };
+        for w in ts.windows(2) {
+            let (p, q) = (a + ab * w[0], a + ab * w[1]);
+            m.add_quad(
+                [
+                    p.extend(z(p, d0)),
+                    q.extend(z(q, d0)),
+                    q.extend(z(q, d1)),
+                    p.extend(z(p, d1)),
+                ],
+                out.extend(0.0),
+            );
+        }
+    }
+    Some(m)
 }
 
 /// A side profile (along, up) extruded `width` across, centred on `origin`.
@@ -1720,6 +1837,43 @@ pub fn stair_lines(s: &Stair, rise: f64, line: &mut dyn FnMut(Pen, DVec2, DVec2,
 
 #[cfg(test)]
 mod tests {
+
+    /// A mansard's layers keep their thickness square to each slope: the
+    /// top over the flat upper slope sits t·√(1+g²) above its underside.
+    #[test]
+    fn a_mansards_layers_stay_square_to_each_slope() {
+        use creabim_core::{ElementId, Roof, RoofShape, RoofSlope};
+        let rect = vec![
+            DVec2::ZERO,
+            DVec2::new(10.0, 0.0),
+            DVec2::new(10.0, 8.0),
+            DVec2::new(0.0, 8.0),
+        ];
+        let mut r = Roof::new(ElementId::new(), rect, RoofShape::Gable);
+        r.overhang = 0.0;
+        r.pitch = 30.0;
+        r.thickness = 0.3;
+        for i in r.sloped_edges() {
+            r.set_slope(
+                i,
+                RoofSlope::Mansard {
+                    lower: 60.0,
+                    upper: 30.0,
+                    at: 2.0,
+                },
+            );
+        }
+        let m = super::roof_layer_mesh(&r, 0.0, 0.0, r.vertical_thickness(), None);
+        assert!(m.triangle_count() > 0);
+        let top = m
+            .positions
+            .iter()
+            .map(|p| p[2] as f64)
+            .fold(f64::MIN, f64::max);
+        let ridge = r.underside_at(DVec2::new(5.0, 4.0));
+        let want = ridge + 0.3 * (1.0 + 30f64.to_radians().tan().powi(2)).sqrt();
+        assert!((top - want).abs() < 1e-3, "{top} {want}");
+    }
 
     #[test]
     fn a_trusss_members_butt_one_another_and_never_overlap() {
