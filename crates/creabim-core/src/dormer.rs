@@ -40,14 +40,28 @@ pub enum DormerKind {
     /// Štítový (trojboký): a gable dormer without cheeks, its slopes
     /// rising straight out of the main roof; the front a triangle.
     Triangle,
+    /// Oblúkový: cheeks and a front wall, a half-round (barrel) roof.
+    Arched,
+    /// Volské oko: an eyebrow, a low arch rising out of the main roof,
+    /// no cheeks.
+    Eyebrow,
+    /// Napoleonský: a wide, flat eyebrow.
+    Napoleon,
+    /// Trapézový: a shed dormer whose sides are slopes running down onto
+    /// the main roof, its front wall a trapezoid.
+    Trapezoid,
 }
 
 impl DormerKind {
-    pub const ALL: [DormerKind; 4] = [
+    pub const ALL: [DormerKind; 8] = [
         DormerKind::Gable,
         DormerKind::Hip,
         DormerKind::Shed,
         DormerKind::Triangle,
+        DormerKind::Arched,
+        DormerKind::Eyebrow,
+        DormerKind::Napoleon,
+        DormerKind::Trapezoid,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,12 +70,38 @@ impl DormerKind {
             DormerKind::Hip => "Hipped dormer",
             DormerKind::Shed => "Shed dormer",
             DormerKind::Triangle => "Triangular gable dormer",
+            DormerKind::Arched => "Arched dormer",
+            DormerKind::Eyebrow => "Eyebrow dormer",
+            DormerKind::Napoleon => "Napoleon dormer",
+            DormerKind::Trapezoid => "Trapezoid dormer",
         }
+    }
+
+    /// Whether its roof is an arch.
+    pub fn arched(self) -> bool {
+        matches!(
+            self,
+            DormerKind::Arched | DormerKind::Eyebrow | DormerKind::Napoleon
+        )
+    }
+
+    /// Whether its own roof's pitch counts (an arch has a rise instead).
+    pub fn has_pitch(self) -> bool {
+        !self.arched()
+    }
+
+    /// Whether its eave height counts: the walls' top, or a trapezoid's
+    /// front.
+    pub fn has_eave(self) -> bool {
+        self.has_cheeks() || self == DormerKind::Trapezoid
     }
 
     /// Whether it has cheek walls either side.
     pub fn has_cheeks(self) -> bool {
-        self != DormerKind::Triangle
+        matches!(
+            self,
+            DormerKind::Gable | DormerKind::Hip | DormerKind::Shed | DormerKind::Arched
+        )
     }
 }
 
@@ -108,11 +148,50 @@ pub struct Dormer {
     pub pitch: f64,
     /// How far its roof runs past the front and the cheeks, in plan, m.
     pub overhang: f64,
+    /// An arched dormer's rise over its springing, m (0: as the kind
+    /// starts it, [`Dormer::rise`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rise: f64,
+    /// A trapezoid dormer's side slopes, degrees (0: [`SIDE_PITCH`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub side_pitch: f64,
     #[serde(default)]
     pub parts: DormerParts,
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// A trapezoid dormer's side slopes to start from, degrees (a design
+/// value, the designer types the real one).
+pub const SIDE_PITCH: f64 = 60.0;
+
 impl Dormer {
+    /// The arch's rise, m: as typed, else to start from (design values,
+    /// PREFA's chart drawn to scale): an arched dormer half its width (a
+    /// half-round), an eyebrow a fifth, a Napoleon dormer an eighth.
+    pub fn rise(&self) -> f64 {
+        if self.rise > 0.0 {
+            return self.rise.min(self.width / 2.0);
+        }
+        let share = match self.kind {
+            DormerKind::Arched => 0.5,
+            DormerKind::Eyebrow => 0.2,
+            _ => 0.125,
+        };
+        self.width * share
+    }
+
+    /// The trapezoid's side slopes, degrees.
+    pub fn side_pitch(&self) -> f64 {
+        if self.side_pitch > 0.0 {
+            self.side_pitch.clamp(5.0, 85.0)
+        } else {
+            SIDE_PITCH
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !self.at.is_finite() {
             return Err("a dormer needs a place".into());
@@ -264,10 +343,15 @@ pub fn layout(model: &Model, d: &Dormer, wall: f64, template: &Roof) -> Result<L
     } else {
         front_base
     };
-    if d.kind.has_cheeks() && eave < front_base + 0.1 {
+    if d.kind.has_eave() && level_z + d.eave < front_base + 0.1 {
         return Err("The dormer's eave is below the roof at its front".into());
     }
-    if d.kind == DormerKind::Shed && d.pitch >= slope.pitch() - 0.5 {
+    // a trapezoid's front stands up to the eave, its sides start on the
+    // main roof
+    let front_rise = level_z + d.eave - front_base;
+    let (span, rise) = (d.width, d.rise());
+    if matches!(d.kind, DormerKind::Shed | DormerKind::Trapezoid) && d.pitch >= slope.pitch() - 0.5
+    {
         return Err("A shed dormer's roof must be flatter than the main roof".into());
     }
     let back = |p: DVec2| p - dir * FAR;
@@ -286,17 +370,32 @@ pub fn layout(model: &Model, d: &Dormer, wall: f64, template: &Roof) -> Result<L
     provisional.butts.clear();
     provisional.slopes.clear();
     let (shape, edge) = match d.kind {
-        DormerKind::Gable | DormerKind::Triangle => (RoofShape::Gable, 1),
-        DormerKind::Hip => (RoofShape::Hip, 0),
+        DormerKind::Gable
+        | DormerKind::Triangle
+        | DormerKind::Arched
+        | DormerKind::Eyebrow
+        | DormerKind::Napoleon => (RoofShape::Gable, 1),
+        DormerKind::Hip | DormerKind::Trapezoid => (RoofShape::Hip, 0),
         DormerKind::Shed => (RoofShape::Shed, 0),
+    };
+    // edge `side`: 0 front, ±1 a side, None running into the main roof
+    let slope_of = |side: Option<i32>| match (d.kind, side) {
+        (_, None) => RoofSlope::Gable,
+        (DormerKind::Trapezoid, Some(0)) => RoofSlope::HalfHip {
+            pitch: d.pitch,
+            at: front_rise,
+        },
+        (DormerKind::Trapezoid, Some(_)) => RoofSlope::Pitch(d.side_pitch()),
+        (k, Some(0)) if k != DormerKind::Hip && k != DormerKind::Shed => RoofSlope::Gable,
+        (k, Some(_)) if k.arched() => RoofSlope::Arch { rise, span },
+        _ => RoofSlope::Auto,
     };
     provisional.shape = shape;
     provisional.edge = edge;
-    for i in 0..4 {
-        let s = match (d.kind, i) {
-            (DormerKind::Gable | DormerKind::Triangle, 0 | 2) => RoofSlope::Gable,
-            (DormerKind::Hip, 2) => RoofSlope::Gable,
-            _ => RoofSlope::Auto,
+    for (i, side) in [Some(0), Some(1), None, Some(-1)].into_iter().enumerate() {
+        let s = match (d.kind, side) {
+            (DormerKind::Shed, _) => RoofSlope::Auto,
+            _ => slope_of(side),
         };
         provisional.set_slope(i, s);
     }
@@ -355,19 +454,14 @@ pub fn layout(model: &Model, d: &Dormer, wall: f64, template: &Roof) -> Result<L
     roof.butts = (0..n).filter(|i| butt(kinds[*i])).collect();
     roof.slopes.clear();
     roof.edge = match d.kind {
-        DormerKind::Hip | DormerKind::Shed => front_edge,
-        DormerKind::Gable | DormerKind::Triangle => kinds
+        DormerKind::Hip | DormerKind::Shed | DormerKind::Trapezoid => front_edge,
+        _ => kinds
             .iter()
             .position(|k| matches!(k, Some(1) | Some(-1)))
             .ok_or("The dormer's roof is too short")?,
     };
     for (i, k) in kinds.iter().enumerate() {
-        let s = match (d.kind, k) {
-            (_, None) => RoofSlope::Gable,
-            (DormerKind::Gable | DormerKind::Triangle, Some(0)) => RoofSlope::Gable,
-            _ => RoofSlope::Auto,
-        };
-        roof.set_slope(i, s);
+        roof.set_slope(i, slope_of(*k));
     }
     // the walls' axes: the front's and cheeks' outer faces moved in by
     // half the wall
@@ -490,6 +584,51 @@ fn part_sizes(model: &Model, d: &Dormer) -> Option<(f64, Roof)> {
         },
     };
     Some((wall, template))
+}
+
+/// A dormer's sheet-metal lengths, m, along the main roof's top: where
+/// its front and cheeks stand on the roof (lemovanie, as round a
+/// chimney), its roof's valleys into the main roof (úžľabie), and a level
+/// junction (a shed dormer's back edge, napojenie).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DormerFlashing {
+    pub abutment: f64,
+    pub valley: f64,
+    pub junction: f64,
+}
+
+pub fn flashing(model: &Model, d: &Dormer) -> Option<DormerFlashing> {
+    let (wall, template) = part_sizes(model, d)?;
+    let lay = layout(model, d, wall, &template).ok()?;
+    // a line in plan, carried up onto the main roof's slope
+    let along = |a: DVec2, b: DVec2| {
+        let u = b - a;
+        let l = u.length();
+        if l < 1e-9 {
+            return (0.0, 0.0);
+        }
+        let rise = lay.slope.g.dot(u / l);
+        (l * (1.0 + rise * rise).sqrt(), rise.abs())
+    };
+    let mut out = DormerFlashing {
+        abutment: d.width,
+        ..Default::default()
+    };
+    for (a, b) in [lay.left, lay.right].into_iter().flatten() {
+        out.abutment += along(a, b).0;
+    }
+    let r = &lay.roof;
+    let n = r.boundary.len();
+    for &i in &r.butts {
+        let (a, b) = (r.boundary[i], r.boundary[(i + 1) % n]);
+        let (l, rise) = along(a, b);
+        if rise < 1e-3 {
+            out.junction += l;
+        } else {
+            out.valley += l;
+        }
+    }
+    Some(out)
 }
 
 /// The elements of dormer `id` as they should be: each part, new or
@@ -847,8 +986,14 @@ mod tests {
             at: DVec2::new(5.0, 1.5),
             width: 2.0,
             eave: 2.0,
-            pitch: if kind == DormerKind::Shed { 15.0 } else { 40.0 },
+            pitch: if matches!(kind, DormerKind::Shed | DormerKind::Trapezoid) {
+                15.0
+            } else {
+                40.0
+            },
             overhang: 0.3,
+            rise: 0.0,
+            side_pitch: 0.0,
             parts: Default::default(),
         }
     }
@@ -1028,6 +1173,85 @@ mod tests {
         let mut steep = d.clone();
         steep.pitch = 45.0;
         assert!(layout(doc.model(), &steep, 0.2, &t).is_err());
+    }
+
+    /// What goes into the table of sheet-metal items: the front and the
+    /// cheeks flashed onto the roof, the valleys, a shed's level junction.
+    #[test]
+    fn a_dormers_flashings_are_measured_on_the_main_roof() {
+        let (mut doc, lid, rid) = model();
+        let id = Element::new(
+            "Vikier",
+            ElementKind::Dormer(dormer(lid, rid, DormerKind::Gable)),
+        );
+        let did = id.id;
+        doc.commit(Transaction::new("d").insert(id)).unwrap();
+        let ElementKind::Dormer(d) = &doc.model().get(did).unwrap().kind else {
+            panic!()
+        };
+        let f = flashing(doc.model(), d).unwrap();
+        let ElementKind::Wall(w) = &doc.model().get(d.parts.left.unwrap()).unwrap().kind else {
+            panic!()
+        };
+        // the cheeks along the 40° fall, their plan length / cos 40°
+        let cheek = w.start.distance(w.end) / 40f64.to_radians().cos();
+        assert!((f.abutment - (2.0 + 2.0 * cheek)).abs() < 1e-6, "{f:?}");
+        assert!(f.valley > 0.5 && f.junction == 0.0, "{f:?}");
+        let rows = crate::flashing::rows(doc.model());
+        let abut = rows
+            .iter()
+            .find(|r| r.kind == crate::flashing::RowKind::DormerAbutment)
+            .unwrap();
+        assert_eq!(abut.developed_mm, 340.0);
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == crate::flashing::RowKind::DormerValley));
+        // a shed dormer's back edge lies level along the main roof
+        let mut s = dormer(lid, rid, DormerKind::Shed);
+        s.parts = Default::default();
+        let e = Element::new("Pult", ElementKind::Dormer(s));
+        let sid = e.id;
+        doc.commit(Transaction::new("s").insert(e)).unwrap();
+        let ElementKind::Dormer(s) = &doc.model().get(sid).unwrap().kind else {
+            panic!()
+        };
+        let f = flashing(doc.model(), s).unwrap();
+        assert!(f.junction > 1.9 && f.valley == 0.0, "{f:?}");
+    }
+
+    /// PREFA's oblúkový, volské oko, napoleonský and trapézový vikier.
+    #[test]
+    fn arched_eyebrow_napoleon_and_trapezoid_dormers_lay_out() {
+        let (doc, lid, rid) = model();
+        let mut t = Roof::new(lid, vec![], RoofShape::Gable);
+        t.thickness = 0.3;
+        let at = DVec2::new(5.0, 1.5);
+        let front = |lay: &Layout, x: f64| lay.roof.underside_at(DVec2::new(5.0 + x, at.y));
+        for (kind, rise) in [
+            (DormerKind::Arched, 1.0),
+            (DormerKind::Eyebrow, 0.4),
+            (DormerKind::Napoleon, 0.25),
+        ] {
+            let d = dormer(lid, rid, kind);
+            assert!((d.rise() - rise).abs() < 1e-9);
+            let lay = layout(doc.model(), &d, 0.2, &t).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            assert_eq!(lay.left.is_some(), kind == DormerKind::Arched);
+            // a circular arch over the front: springing at its corners,
+            // the crown `rise` over them
+            let crown = front(&lay, 0.0) - front(&lay, -1.0);
+            assert!((crown - rise).abs() < 1e-6, "{kind:?} {crown}");
+            assert!(lay.roof.faces().len() >= 8, "{kind:?}");
+            assert!(lay.hole.len() >= 3);
+        }
+        // a trapezoid: a level front at the eave, sides from the main roof
+        let d = dormer(lid, rid, DormerKind::Trapezoid);
+        let lay = layout(doc.model(), &d, 0.2, &t).unwrap();
+        assert!(lay.left.is_none());
+        let base = lay.roof.underside_at(DVec2::new(4.0, at.y));
+        assert!((front(&lay, 0.0) - base - (5.0 - lay.front_base)).abs() < 1e-6);
+        let side = 60f64.to_radians().tan();
+        assert!((front(&lay, -0.9) - base - 0.1 * side).abs() < 1e-6);
+        assert_eq!(lay.roof.faces().len(), 3, "{:?}", lay.roof.faces());
     }
 
     #[test]

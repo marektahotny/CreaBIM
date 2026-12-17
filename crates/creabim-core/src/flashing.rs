@@ -1228,14 +1228,33 @@ pub fn roof_figures(model: &Model) -> RoofFigures {
         // folds: an edge two faces share, a seam between two pieces of
         // one slope not counted (George 2026-12-14: a wing's seams were
         // added to the hips, its valleys too)
+        // an arch's strips fold into one another: no ridge there
+        let arches: Vec<DVec2> = (0..r.boundary.len())
+            .filter(|&i| matches!(r.slope(i), crate::members::RoofSlope::Arch { .. }))
+            .map(|i| (r.boundary[(i + 1) % r.boundary.len()] - r.boundary[i]).normalize_or_zero())
+            .collect();
         for edge in r.edges().into_iter().filter(|e| e.faces == 2) {
             let length = edge.a.extend(edge.za).distance(edge.b.extend(edge.zb));
+            let dir = (edge.b - edge.a).normalize_or_zero();
+            if (edge.za - edge.zb).abs() < 1e-6
+                && arches.iter().any(|u| u.dot(dir).abs() > 1.0 - 1e-6)
+            {
+                continue;
+            }
             if is_valley(&faces, &edge) {
                 out.valley += length;
             } else if (edge.za - edge.zb).abs() < 1e-6 {
                 out.ridge += length;
             } else {
                 out.hip += length;
+            }
+        }
+    }
+    // the dormers' valleys into the main roof
+    for e in model.iter() {
+        if let ElementKind::Dormer(d) = &e.kind {
+            if let Some(f) = crate::dormer::flashing(model, d) {
+                out.valley += f.valley;
             }
         }
     }
@@ -1301,6 +1320,9 @@ pub enum RowKind {
     Capping,
     CornerStrip,
     Chimney,
+    DormerAbutment,
+    DormerValley,
+    DormerJunction,
 }
 
 /// A bent aluminium outer sill's back flange turned up under the frame,
@@ -1483,6 +1505,62 @@ pub fn rows(model: &Model) -> Vec<Row> {
                 note: String::new(),
                 members: s.windows.clone(),
             }),
+        }
+    }
+    // the dormers' flashings, from their shape: each kind one row
+    let sheet = format!("{GALVANISED} hr. 0,6 mm {PAINTED}");
+    for e in model.iter() {
+        let ElementKind::Dormer(d) = &e.kind else {
+            continue;
+        };
+        let Some(f) = crate::dormer::flashing(model, d) else {
+            continue;
+        };
+        for (kind, length, what, developed, note) in [
+            (
+                RowKind::DormerAbutment,
+                f.abutment,
+                "Lemovanie vikiera (čelo a bočnice na strechu)",
+                // as round a chimney (George 2026-11-21): 150 up the
+                // wall, 150 onto the roof, a 20 mm hem each edge
+                340.0,
+                "",
+            ),
+            (
+                RowKind::DormerValley,
+                f.valley,
+                "Úžľabie vikiera",
+                0.0,
+                "r. š. doplniť",
+            ),
+            (
+                RowKind::DormerJunction,
+                f.junction,
+                "Napojenie strechy vikiera na hlavnú strechu",
+                0.0,
+                "r. š. doplniť",
+            ),
+        ] {
+            if length < 1e-6 {
+                continue;
+            }
+            match rows.iter_mut().find(|r| r.kind == kind) {
+                Some(r) => {
+                    r.length += length;
+                    r.members.push(e.id);
+                }
+                None => rows.push(Row {
+                    mark: String::new(),
+                    kind,
+                    description: format!("{what} {sheet}"),
+                    developed_mm: developed,
+                    length,
+                    extras: vec![],
+                    pieces: None,
+                    note: note.into(),
+                    members: vec![e.id],
+                }),
+            }
         }
     }
     rows.sort_by_key(|r| r.kind);
