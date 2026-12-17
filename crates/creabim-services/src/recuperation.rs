@@ -487,7 +487,7 @@ pub const TAG: &str = "Rekuperácia";
 // ---------------------------------------------------------------- options
 
 /// Where the flexible ducts are laid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Route {
     /// In the floor's insulation, under the screed.
     Floor,
@@ -502,7 +502,7 @@ pub enum Route {
 
 /// How ducts over the top storey's ceiling, under the cold attic, are
 /// laid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Attic {
     /// On the ceiling's vapour barrier, under its insulation: in the
     /// warm part of the build-up (George 2026-12-15); the duct sizing
@@ -513,7 +513,10 @@ pub enum Attic {
     Wrapped,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// The design's settings; kept in the project with what the window
+/// wrote (a field missing in what was kept takes its default).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Opts {
     pub route: Route,
     /// Ducts over the top storey's ceiling.
@@ -542,6 +545,18 @@ pub struct Opts {
     /// A central unit for the rooms not marked for room units; off: room
     /// units only, the other rooms aired by their windows.
     pub central: bool,
+    /// The heater after the unit (George 2026-12-17: water or electric,
+    /// chosen in the window).
+    pub heater: crate::airheater::Opts,
+    /// The supply air's temperature the heater brings it to, °C: the
+    /// duct sizing's setting, not kept here (none: the warmest supplied
+    /// room's θint).
+    #[serde(skip)]
+    pub t_supply: Option<f64>,
+    /// The heat source's flow temperature, °C, for a water heater set to
+    /// none: not kept here (none: the heat source's default).
+    #[serde(skip)]
+    pub t_flow: Option<f64>,
 }
 
 /// Whether a new design should have a central unit: yes where one is
@@ -593,6 +608,9 @@ impl Default for Opts {
             room_unit_at: 2.0,
             persons: 4,
             central: true,
+            heater: Default::default(),
+            t_supply: None,
+            t_flow: None,
         }
     }
 }
@@ -623,6 +641,8 @@ pub struct RoomAir {
     pub design: f64,
     pub ducts: u32,
     pub terminals: Vec<Terminal>,
+    /// Its design inside temperature θint, °C (the heat loss's).
+    pub ti: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -741,6 +761,9 @@ pub struct Design {
     pub dp_extract: f64,
     /// The unit's duty point on its fan curve, where the unit has one.
     pub duty: Option<Duty>,
+    /// The heater after the unit, sized for the design outside
+    /// temperature; its air side loss is in `dp_supply`.
+    pub heater: Option<crate::airheater::Sized>,
     pub transfers: Vec<Transfer>,
     pub room_units: Vec<RoomUnits>,
     pub warnings: Vec<String>,
@@ -758,6 +781,7 @@ struct RoomGeo {
     id: ElementId,
     outline: Vec<DVec2>,
     kind: RoomType,
+    ti: f64,
     decentral: bool,
     number: String,
     name: String,
@@ -1348,6 +1372,151 @@ fn level_of(model: &Model) -> Option<ElementId> {
 }
 
 /// Design the ventilation of the house's main storey.
+/// The calculation the recuperation window's settings and results are
+/// kept under in the project.
+pub const CALC: &str = "recuperation";
+
+/// What the project keeps of the window: its settings and the heater it
+/// sized (by article number), which the bills read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub opts: Opts,
+    pub heater: Option<String>,
+}
+
+/// What the window last wrote to the project.
+pub fn kept(model: &Model) -> Option<Kept> {
+    creabim_core::results::settings_of(model, CALC)
+}
+
+/// The design's results as the project keeps them: the unit's flow and
+/// pressures and the heater's, on the placed unit and for the building.
+pub fn result_set(model: &Model, d: &Design, o: &Opts) -> creabim_core::results::ResultSet {
+    use creabim_core::results::{CalcValue as V, ResultSet, Unit};
+    let kept = Kept {
+        opts: o.clone(),
+        heater: d.heater.as_ref().map(|h| h.code.to_string()),
+    };
+    let mut s = ResultSet::new(CALC, "Vetranie s rekuperáciou", "STN 73 4301").with_settings(&kept);
+    let mut v = vec![];
+    if d.unit.is_some() {
+        v.extend([
+            V::num("flow", "Prietok jednotky", d.flow, Unit::M3h),
+            V::num("dp_supply", "Tlaková strata prívodu", d.dp_supply, Unit::Pa),
+            V::num(
+                "dp_extract",
+                "Tlaková strata odvodu",
+                d.dp_extract,
+                Unit::Pa,
+            ),
+        ]);
+    }
+    if let Some(h) = &d.heater {
+        let what = crate::airheater::by_code(h.code).map_or(String::new(), |x| x.generic());
+        v.extend([
+            V::text("heater", "Ohrievač za jednotkou", what),
+            V::num("heater_t_in", "Vzduch pred ohrievačom", h.t_in, Unit::C),
+            V::num("heater_t_out", "Privádzaný vzduch", h.t_target, Unit::C),
+            V::num("heater_need", "Potrebný výkon ohrievača", h.need, Unit::W),
+            V::num("heater_power", "Výkon ohrievača", h.power, Unit::W),
+        ]);
+        if let Some(p) = h.air_dp {
+            v.push(V::num("heater_dp", "Tlaková strata ohrievača", p, Unit::Pa));
+        }
+        if let Some(w) = h.water_ls {
+            v.push(V::num(
+                "heater_water",
+                "Prietok vody ohrievača",
+                w,
+                Unit::Ls,
+            ));
+        }
+        if let Some(t) = h.t_water_out {
+            v.push(V::text(
+                "heater_regime",
+                "Teplota vody ohrievača",
+                format!("{:.0}/{:.0} °C", h.t_water, t),
+            ));
+        }
+    }
+    if v.is_empty() {
+        v.push(V::text("design", "Návrh", "bez centrálnej jednotky"));
+    }
+    let unit = model.iter().find(|e| {
+        matches!(e.kind, ElementKind::Object(_))
+            && creabim_core::objects::type_of(model, e)
+                .and_then(|t| t.catalogue.as_deref())
+                .is_some_and(|k| k.starts_with(UNIT_KEY))
+    });
+    if let Some(e) = unit {
+        s.put(e.id, v.clone());
+    }
+    s.put_system("", v);
+    s
+}
+
+/// The heater after the unit, as `o.heater` asks (George 2026-12-17):
+/// the exchanger warms the outdoor air at θe towards the extract air
+/// (the extract rooms' θint by their air), the heater brings it to the
+/// supply temperature; its air side loss joins the supply's.
+fn heat_supply(d: &mut Design, ho: &heatloss::Opts, o: &Opts) {
+    use crate::airheater::{self, Kind};
+    if o.heater.kind == Kind::None {
+        return;
+    }
+    let Some(u) = d.unit.map(|i| &catalogue().units[i]) else {
+        return;
+    };
+    let air = |role: Role| -> Option<f64> {
+        let (q, qt) = d
+            .rooms
+            .iter()
+            .filter(|r| r.role == role && r.design > 0.0)
+            .fold((0.0, 0.0), |(q, qt), r| {
+                (q + r.design, qt + r.design * r.ti)
+            });
+        (q > 0.0).then(|| qt / q)
+    };
+    let warmest = d
+        .rooms
+        .iter()
+        .filter(|r| r.role == Role::Supply)
+        .map(|r| r.ti)
+        .fold(f64::NAN, f64::max);
+    let target = o.t_supply.or((!warmest.is_nan()).then_some(warmest));
+    let (Some(t_ex), Some(target)) = (air(Role::Extract), target) else {
+        return;
+    };
+    // the catalogue's efficiency as a share or per cent
+    let eta = o
+        .heater
+        .efficiency
+        .or(u.efficiency.map(|e| if e <= 1.0 { e * 100.0 } else { e }));
+    let Some(eta) = eta else {
+        d.warnings.push(
+            "Ohrievač: zadaj teplotnú účinnosť rekuperácie z technického listu jednotky (katalóg ju neuvádza); bez nej sa teplota vzduchu za výmenníkom nedá určiť."
+                .into(),
+        );
+        return;
+    };
+    let t_in = airheater::inlet(ho.te, t_ex, eta);
+    let t_water = o
+        .heater
+        .t_water
+        .or(o.t_flow)
+        .unwrap_or(crate::hpsizing::HpInput::default().t_flow);
+    let Some(h) = airheater::size(o.heater.kind, u.spigot, d.flow, t_in, target, t_water) else {
+        d.warnings.push(format!(
+            "Ohrievač: pre hrdlo jednotky Ø{:.0} nie je v podkladoch ohrievač tohto druhu.",
+            u.spigot
+        ));
+        return;
+    };
+    d.dp_supply += h.air_dp.unwrap_or(0.0);
+    d.heater = Some(h);
+}
+
 pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
     let cat = catalogue();
     let mut d = Design::default();
@@ -1380,6 +1549,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             id: e.id,
             outline: shape.outline,
             kind: hl.kind,
+            ti: hl.ti,
             decentral: r.decentral_hrv,
             number: hl.number.clone(),
             name: hl.name.clone(),
@@ -1435,6 +1605,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             design: 0.0,
             ducts: 0,
             terminals: vec![],
+            ti: g.ti,
         });
     }
     // room units only (no central unit): the other rooms are aired by
@@ -2120,6 +2291,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
                 d.dp_extract = worst + main;
             }
         }
+        heat_supply(&mut d, ho, o);
         if let Some(u) = d.unit.map(|i| &cat.units[i]) {
             let worst = d.dp_supply.max(d.dp_extract);
             d.duty = u.duty(d.flow, worst);
@@ -3500,6 +3672,12 @@ pub fn terminal_neck(model: &Model, x: &Valve) -> Option<f64> {
 
 /// The bill of the ventilation with heat recovery, as the model has it.
 pub fn bill(model: &Model) -> Bill {
+    bill_with(model, kept(model).and_then(|k| k.heater).as_deref())
+}
+
+/// The bill, with the heater after the unit by its article number (the
+/// window's, before it is written).
+pub fn bill_with(model: &Model, heater: Option<&str>) -> Bill {
     let cat = catalogue();
     let mut lines: Vec<Line> = vec![];
     let mut count = |key: &str| -> Vec<(DVec2, String)> {
@@ -3565,6 +3743,17 @@ pub fn bill(model: &Model) -> Bill {
     });
     if !units.is_empty() {
         lines.extend(line("Jednotka", cat.item("ovladac"), units.len() as f64));
+        if let Some(h) = heater.and_then(crate::airheater::by_code) {
+            lines.push(Line {
+                group: "Jednotka",
+                code: String::new(),
+                name: h.generic(),
+                qty: units.len() as f64,
+                unit: "ks".into(),
+                price: Some(h.price),
+                source: h.source(),
+            });
+        }
     }
 
     // ducts
@@ -3932,6 +4121,88 @@ mod tests {
             .sum();
         assert!((s - d.flow).abs() < 1e-6);
         assert!(d.warnings.iter().any(|w| w.contains("4.2.2.2")));
+    }
+
+    fn kept_opts_of(model: &Model) -> Option<crate::airheater::Opts> {
+        kept(model).map(|k| k.opts.heater)
+    }
+
+    #[test]
+    fn the_heater_after_the_unit_is_sized_and_kept() {
+        use crate::airheater::Kind;
+        let model = creabim_core::starter::starter_house();
+        let ho = heatloss::Opts::default();
+        let plain = design(&model, &ho, &Opts::default());
+        assert!(plain.heater.is_none());
+        let mut o = Opts::default();
+        o.heater.kind = Kind::Electric;
+        // no efficiency in the catalogue and none entered: nothing sized
+        let d = design(&model, &ho, &o);
+        assert!(d.heater.is_none());
+        assert!(d.warnings.iter().any(|w| w.starts_with("Ohrievač")));
+        o.heater.efficiency = Some(75.0);
+        o.t_supply = Some(20.0);
+        let d = design(&model, &ho, &o);
+        let h = d.heater.clone().expect("sized");
+        let u = &catalogue().units[d.unit.unwrap()];
+        assert_eq!(h.dn, u.spigot);
+        assert!(
+            (h.t_in - crate::airheater::inlet(ho.te, 20.0, 75.0)).abs() < 2.0,
+            "{h:?}"
+        );
+        assert!(h.ok, "{h:?}");
+        // its loss is in the supply's
+        assert!(d.dp_supply >= plain.dp_supply + h.air_dp.unwrap_or(0.0) - 1e-9);
+        // the settings and the heater go to the project; the bill reads it
+        let set = result_set(&model, &d, &o);
+        let kept: Kept = serde_json::from_str(&set.settings).unwrap();
+        assert_eq!(kept.heater.as_deref(), Some(h.code));
+        assert_eq!(kept.opts.heater, o.heater);
+        // placed and written: the bill names the heater without its maker
+        let mut doc = creabim_core::Document::from_model(model.clone());
+        for c in &objects(&d, &o) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = apply(doc.model(), &d, &o);
+        doc.commit(tx).unwrap();
+        assert!(!bill(doc.model())
+            .lines
+            .iter()
+            .any(|l| l.name.contains("ohrievač")));
+        let set = result_set(doc.model(), &d, &o);
+        assert!(!set.elements.is_empty(), "on the placed unit");
+        let tx = creabim_core::results::write(doc.model(), set, "2026-12-17");
+        doc.commit(tx).unwrap();
+        let b = bill(doc.model());
+        let l = b
+            .lines
+            .iter()
+            .find(|l| {
+                l.name
+                    .starts_with("Elektrický ohrievač do kruhového potrubia")
+            })
+            .expect("heater in the bill");
+        assert_eq!(l.qty, 1.0);
+        assert!(l.price.is_some() && l.source.starts_with("referenčný výrobok"));
+        assert!(!l.name.contains("Systemair"));
+        assert_eq!(kept_opts_of(doc.model()), Some(o.heater));
+    }
+
+    #[test]
+    fn the_heater_after_the_unit_with_hot_water() {
+        use crate::airheater::Kind;
+        let model = creabim_core::starter::starter_house();
+        let ho = heatloss::Opts::default();
+        let mut o = Opts::default();
+        o.heater.efficiency = Some(75.0);
+        o.t_supply = Some(20.0);
+        // water: the coil of the spigot, water at the heat source's flow
+        o.heater.kind = Kind::Water;
+        o.t_flow = Some(35.0);
+        let w = design(&model, &ho, &o).heater.expect("water");
+        assert_eq!(w.t_water, 35.0);
+        assert!(w.water_ls.is_some() && w.air_dp.is_some());
     }
 
     #[test]
