@@ -226,6 +226,7 @@ window.ICONS = {
 "gutter": "<path d=\"M2 6h20\"></path><path d=\"M4 10a8 5 0 0 0 16 0\"></path><path d=\"M4 10h16\"></path><path d=\"M17 15v6\"></path><path d=\"M21 15v6\"></path>",
 "downpipe": "<path d=\"M6 3h12\"></path><path d=\"M10 3v5l4 4v9\"></path><path d=\"M14 3v5l4 4v9\"></path><path d=\"M12 21h8\"></path>",
 "roof-window": "<path d=\"M2 20 22 6\"></path><path d=\"M8 15.8 15 10.9 13.3 8.4 6.3 13.3z\"></path><path d=\"M7.15 14.55 14.15 9.65\" stroke-dasharray=\"1.5 1.2\"></path>",
+"rooflight": "<path d=\"M2 19h20\"></path><path d=\"M7 19v-4h10v4\"></path><path d=\"M6 15h12\"></path><path d=\"M7.5 15a4.5 4 0 0 1 9 0\"></path>",
 "soffit": "<path d=\"M2 3l20 9.5\"></path><path d=\"M2 11h16\"></path><path d=\"M18 12v3H4\"></path><path d=\"M21.5 13.5V18.5H4\"></path><path d=\"M4 15v3.5\"></path>",
 "capping": "<path d=\"M3 9l2-3h14l2 3\"></path><path d=\"M5 6v3\"></path><path d=\"M19 6v3\"></path><path d=\"M7 9v12\"></path><path d=\"M17 9v12\"></path>",
 "chimney-flashing": "<path d=\"M9 3h6v13H9z\"></path><path d=\"M3 20l6-4h6l6 4\"></path><path d=\"M7 17.5l2-1.5\"></path><path d=\"M17 17.5l-2-1.5\"></path>",

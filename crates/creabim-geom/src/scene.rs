@@ -1076,6 +1076,17 @@ fn build_scene_unjoined(
                         finish: Some("Lining"),
                     });
                 }
+                if !m.kerb.indices.is_empty() {
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh: m.kerb,
+                        color: crate::roofwindow::KERB_COLOR,
+                        surface: PLAIN_SURFACE,
+                        ghost: false,
+                        layer: None,
+                        finish: Some("Kerb"),
+                    });
+                }
                 (m.frame, crate::roofwindow::frame_color(w))
             }
         };

@@ -420,7 +420,14 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
             }
         }
         // a roof window slides on its roof
-        ElementKind::RoofWindow(w) => w.at = t.point2(w.at),
+        ElementKind::RoofWindow(w) => {
+            w.at = t.point2(w.at);
+            // a rooflight on a level roof turns with it
+            let d = t.direction(DVec2::from_angle(w.angle).extend(0.0));
+            if d.truncate().length() > 1e-9 {
+                w.angle = d.y.atan2(d.x);
+            }
+        }
         // a valve rides its pipe
         ElementKind::Valve(_) => {}
         // a circuit is nowhere

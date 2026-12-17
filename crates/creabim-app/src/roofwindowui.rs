@@ -4,6 +4,10 @@
 //! lined (lower lining plumb, upper level). Only into a sloped roof; the
 //! Properties show and check where it sits: the pitch, the makers'
 //! installation heights, the rafters either side and the Uw requirement.
+//!
+//! The Rooflight tool (strešný svetlík, George 2026-12-16 "aj do plochej
+//! strechy") sets the catalogue's rooflights the same way: on a flat or
+//! low roof, on their kerb, the building opening cut and lined plumb.
 
 use crate::planview::PlanState;
 use creabim_core::roofwindow::{self, RoofWindow, Series};
@@ -19,6 +23,8 @@ pub struct RoofWindowDraft {
     pub glazing: String,
     /// With the insulating frame and collar.
     pub thermo: bool,
+    /// The Rooflight tool's: rooflights on a kerb only.
+    pub rooflight: bool,
 }
 
 impl Default for RoofWindowDraft {
@@ -57,13 +63,54 @@ impl Default for RoofWindowDraft {
             size,
             glazing,
             thermo: false,
+            rooflight: false,
         }
     }
 }
 
 impl RoofWindowDraft {
+    /// The Rooflight tool's: a fixed rooflight with flat glazing, its
+    /// best glazing, 120 × 120 cm (the size the maker states Urc for).
+    pub fn rooflight() -> Self {
+        let s = roofwindow::catalogue()
+            .iter()
+            .find(|s| s.kind == roofwindow::Kind::Flat)
+            .or(roofwindow::catalogue().iter().find(|s| s.kind.on_kerb()));
+        let series = s.map(|s| s.id.clone()).unwrap_or_default();
+        let size = s
+            .and_then(|s| s.size("08K").or(s.sizes.first()))
+            .map(|z| z.code.clone())
+            .unwrap_or_default();
+        let glazing = s
+            .and_then(|s| roofwindow::best_glazing_in(s, &size))
+            .unwrap_or_default();
+        Self {
+            series,
+            size,
+            glazing,
+            thermo: false,
+            rooflight: true,
+        }
+    }
+
     fn series(&self) -> Option<&'static Series> {
         roofwindow::series(&self.series)
+    }
+
+    /// Its bar's keys' head.
+    fn prefix(&self) -> &'static str {
+        if self.rooflight {
+            "rooflight"
+        } else {
+            "roofwin"
+        }
+    }
+
+    /// The catalogue's series this tool sets.
+    fn catalogue(&self) -> impl Iterator<Item = &'static Series> + '_ {
+        roofwindow::catalogue()
+            .iter()
+            .filter(move |s| s.kind.on_kerb() == self.rooflight)
     }
 }
 
@@ -106,13 +153,14 @@ fn capital(s: String) -> String {
 /// A series in words, maker-free: "Kyvné, drevo – biely PU lak,
 /// ovládanie hore, 15–90°".
 pub fn series_label(s: &Series) -> String {
-    let [a, b, c] = s.words();
-    let mut t = format!(
-        "{}, {}, {}",
-        crate::i18n::tr(a),
-        crate::i18n::tr(b),
-        crate::i18n::tr(c)
-    );
+    let words = s.words();
+    let mut t = crate::i18n::tr(words[0]);
+    if !s.glass_words.is_empty() {
+        t.push_str(&format!(" {}", crate::i18n::tr(&s.glass_words)));
+    }
+    for w in &words[1..] {
+        t.push_str(&format!(", {}", crate::i18n::tr(w)));
+    }
     if s.id.contains("thermo") {
         t.push_str(&format!(", {}", crate::i18n::tr("energy-saving")));
     }
@@ -121,13 +169,25 @@ pub fn series_label(s: &Series) -> String {
 }
 
 fn size_label(z: &roofwindow::Size) -> String {
-    format!("{:.0} × {:.0} mm", z.w, z.h)
+    match z.opening {
+        // a rooflight by its building opening, its frame after it
+        Some([a, b]) => format!(
+            "{a:.0} × {b:.0} mm ({} {:.0} × {:.0})",
+            crate::i18n::tr("frame"),
+            z.w,
+            z.h
+        ),
+        None => format!("{:.0} × {:.0} mm", z.w, z.h),
+    }
 }
 
 fn glazing_label(g: &roofwindow::Glazing) -> String {
     let mut t = g.words.clone();
     if let Some(u) = g.uw {
         t.push_str(&format!(", Uw {}", crate::i18n::num(u, 2)));
+    }
+    if let Some(u) = g.urc {
+        t.push_str(&format!(", Urc {}", crate::i18n::num(u, 2)));
     }
     if g.thermo_only {
         t.push_str(&format!(
@@ -159,8 +219,13 @@ fn flashing_label(f: &roofwindow::FlashingKind) -> String {
 }
 
 /// The roof under `p` with a sloped face there (that on `level` first),
-/// or why none takes a window.
-fn roof_at(model: &Model, level: ElementId, p: DVec2) -> Result<ElementId, &'static str> {
+/// or why none takes a window; a rooflight takes a level face too.
+fn roof_at(
+    model: &Model,
+    level: ElementId,
+    p: DVec2,
+    rooflight: bool,
+) -> Result<ElementId, &'static str> {
     let mut flat = false;
     let mut found: Vec<(ElementId, bool)> = vec![];
     for e in model.iter() {
@@ -170,14 +235,16 @@ fn roof_at(model: &Model, level: ElementId, p: DVec2) -> Result<ElementId, &'sta
         let Some(f) = roofwindow::face_at(r, p) else {
             continue;
         };
-        if f.g.length() < 1e-3 {
+        if f.g.length() < 1e-3 && !rooflight {
             flat = true;
         } else {
             found.push((e.id, r.level == level));
         }
     }
     found.sort_by_key(|(_, here)| !here);
-    found.first().map(|f| f.0).ok_or(if flat {
+    found.first().map(|f| f.0).ok_or(if rooflight {
+        "Click on a roof: the rooflight is set on it there."
+    } else if flat {
         "A roof window goes only into a sloped roof: this face is flat."
     } else {
         "Click on a sloped face of a roof: the roof window is set into it there."
@@ -189,24 +256,33 @@ fn roof_at(model: &Model, level: ElementId, p: DVec2) -> Result<ElementId, &'sta
 pub fn click(
     doc: &mut Document,
     level: ElementId,
+    tool: crate::planview::Tool,
     p: DVec2,
     state: &mut PlanState,
     selection: &mut crate::selection::Selection,
 ) -> Result<(), creabim_core::ModelError> {
     let model = doc.model();
-    let roof = match roof_at(model, level, p) {
+    let rooflight = tool == crate::planview::Tool::Rooflight;
+    let roof = match roof_at(model, level, p, rooflight) {
         Ok(r) => r,
         Err(why) => {
             state.status = Some(why.into());
             return Ok(());
         }
     };
-    let d = &state.members.roof_window;
+    let d = if rooflight {
+        &state.members.rooflight
+    } else {
+        &state.members.roof_window
+    };
     let Some(mut w) = RoofWindow::new(model, roof, p, &d.series, &d.size) else {
         state.status = Some("Pick the roof window's series and size in the bar.".into());
         return Ok(());
     };
-    if d.series().is_some_and(|s| s.glazing(&d.glazing).is_some()) {
+    if d.series()
+        .and_then(|s| s.glazing(&d.glazing))
+        .is_some_and(|g| g.made_in(&w.size))
+    {
         w.glazing = d.glazing.clone();
     }
     w.thermo = d.thermo;
@@ -220,12 +296,18 @@ pub fn click(
         ));
         return Ok(());
     }
-    let e = Element::new("Roof window", ElementKind::RoofWindow(w));
+    let (name, undo) = if rooflight {
+        ("Rooflight", "Set rooflight")
+    } else {
+        ("Roof window", "Set roof window")
+    };
+    let e = Element::new(name, ElementKind::RoofWindow(w));
     let id = e.id;
-    doc.commit(creabim_core::Transaction::new("Set roof window").insert(e))?;
+    doc.commit(creabim_core::Transaction::new(undo).insert(e))?;
     selection.only(id);
     state.status = Some(match c.problems.first() {
         Some(p) => p.clone(),
+        None if rooflight => "Rooflight set: its Properties show the pitch, its kerb and its glazing's values.".into(),
         None => "Roof window set: its Properties show the pitch, the heights above the floor and the rafters either side.".into(),
     });
     Ok(())
@@ -235,62 +317,79 @@ pub fn click(
 pub fn tool_options(d: &RoofWindowDraft) -> Vec<serde_json::Value> {
     use serde_json::json;
     let s = d.series();
-    vec![
+    let k = d.prefix();
+    let mut out = vec![
+        if d.rooflight {
+            json!({
+                "kind": "menu", "key": format!("{k}.series"), "label": "Rooflight",
+                "value": s.map(series_label).unwrap_or_default(),
+                "hint": "How it opens, flat glazing or a dome, what it is made of, and the pitches it fits (from the makers' catalogues)",
+            })
+        } else {
+            json!({
+                "kind": "menu", "key": format!("{k}.series"), "label": "Roof window",
+                "value": s.map(series_label).unwrap_or_default(),
+                "hint": "How it opens, what it is made of, where it is worked from, and the pitches it fits (from the makers' catalogues)",
+            })
+        },
         json!({
-            "kind": "menu", "key": "roofwin.series", "label": "Roof window",
-            "value": s.map(series_label).unwrap_or_default(),
-            "hint": "How it opens, what it is made of, where it is worked from, and the pitches it fits (from the makers' catalogues)",
-        }),
-        json!({
-            "kind": "menu", "key": "roofwin.size", "label": "Size",
+            "kind": "menu", "key": format!("{k}.size"), "label": "Size",
             "value": s.and_then(|s| s.size(&d.size)).map(size_label).unwrap_or_default(),
-            "hint": "The frame's outside, across the slope × up it",
+            "hint": if d.rooflight {
+                "The building opening it is named by, across × along, and its frame's outside"
+            } else {
+                "The frame's outside, across the slope × up it"
+            },
         }),
         json!({
-            "kind": "menu", "key": "roofwin.glazing", "label": "Glazing",
+            "kind": "menu", "key": format!("{k}.glazing"), "label": "Glazing",
             "value": s.and_then(|s| s.glazing(&d.glazing)).map(glazing_label).unwrap_or_default(),
             "hint": "The glazing and the window's Uw by the maker's sheet",
         }),
-        json!({
+    ];
+    if !d.rooflight {
+        out.push(json!({
             "kind": "toggle", "id": "member:roofwin.thermo", "label": "Insulating set", "on": d.thermo,
             "icon": "layers",
             "hint": "With the maker's insulating frame and collar round the window: the lower Uw its sheet gives",
-        }),
-        json!({"kind": "sep"}),
-    ]
+        }));
+    }
+    out.push(json!({"kind": "sep"}));
+    out
 }
 
 /// The bar's drop-down lists: (action, text, ticked).
 pub fn menu_items(d: &RoofWindowDraft, key: &str) -> Option<Vec<(String, String, bool)>> {
     let s = d.series();
-    Some(match key {
-        "roofwin.series" => roofwindow::catalogue()
-            .iter()
+    let k = d.prefix();
+    let what = key.strip_prefix(k)?.strip_prefix('.')?;
+    Some(match what {
+        "series" => d
+            .catalogue()
             .map(|x| {
                 (
-                    format!("roofwin.series:{}", x.id),
+                    format!("{k}.series:{}", x.id),
                     series_label(x),
                     x.id == d.series,
                 )
             })
             .collect(),
-        "roofwin.size" => s?
+        "size" => s?
             .sizes
             .iter()
             .map(|z| {
                 (
-                    format!("roofwin.size:{}", z.code),
+                    format!("{k}.size:{}", z.code),
                     size_label(z),
                     z.code == d.size,
                 )
             })
             .collect(),
-        "roofwin.glazing" => s?
-            .glazings
-            .iter()
+        "glazing" => s?
+            .glazings_in(&d.size)
             .map(|g| {
                 (
-                    format!("roofwin.glazing:{}", g.code),
+                    format!("{k}.glazing:{}", g.code),
                     glazing_label(g),
                     g.code == d.glazing,
                 )
@@ -302,8 +401,14 @@ pub fn menu_items(d: &RoofWindowDraft, key: &str) -> Option<Vec<(String, String,
 
 /// A pick from the bar's lists; false when it isn't the tool's.
 pub fn action(d: &mut RoofWindowDraft, head: &str, arg: &str) -> bool {
-    match head {
-        "roofwin.series" => {
+    let Some(what) = head
+        .strip_prefix(d.prefix())
+        .and_then(|h| h.strip_prefix('.'))
+    else {
+        return false;
+    };
+    match what {
+        "series" => {
             let Some(s) = roofwindow::series(arg) else {
                 return true;
             };
@@ -319,13 +424,20 @@ pub fn action(d: &mut RoofWindowDraft, head: &str, arg: &str) -> bool {
             } else if s.size(&d.size).is_none() {
                 d.size = s.sizes.first().map(|z| z.code.clone()).unwrap_or_default();
             }
-            if s.glazing(&d.glazing).is_none() {
-                d.glazing = roofwindow::best_glazing(s).unwrap_or_default();
+            if !s.glazing(&d.glazing).is_some_and(|g| g.made_in(&d.size)) {
+                d.glazing = roofwindow::best_glazing_in(s, &d.size).unwrap_or_default();
             }
             d.series = s.id.clone();
         }
-        "roofwin.size" => d.size = arg.to_string(),
-        "roofwin.glazing" => d.glazing = arg.to_string(),
+        "size" => {
+            d.size = arg.to_string();
+            if let Some(s) = d.series() {
+                if !s.glazing(&d.glazing).is_some_and(|g| g.made_in(&d.size)) {
+                    d.glazing = roofwindow::best_glazing_in(s, &d.size).unwrap_or_default();
+                }
+            }
+        }
+        "glazing" => d.glazing = arg.to_string(),
         _ => return false,
     }
     true
@@ -350,10 +462,14 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
         crate::props::note(ui, t("Unknown roof window series"));
         return label;
     };
-    crate::props::Combo::new("Roof window")
+    let kerbed = s.kind.on_kerb();
+    crate::props::Combo::new(if kerbed { "Rooflight" } else { "Roof window" })
         .selected_text(series_label(s))
         .show_ui(ui, |ui| {
-            for x in roofwindow::catalogue() {
+            for x in roofwindow::catalogue()
+                .iter()
+                .filter(|x| x.kind.on_kerb() == kerbed)
+            {
                 if ui.selectable_label(x.id == s.id, series_label(x)).clicked()
                     && x.id != s.id
                     && w.set_series(&x.id)
@@ -381,7 +497,7 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
     crate::props::Combo::new("Glazing")
         .selected_text(s.glazing(&w.glazing).map(glazing_label).unwrap_or_default())
         .show_ui(ui, |ui| {
-            for g in &s.glazings {
+            for g in s.glazings_in(&w.size) {
                 if ui
                     .selectable_label(g.code == w.glazing, glazing_label(g))
                     .clicked()
@@ -408,37 +524,42 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
                 }
             });
     }
-    crate::props::Combo::new("Window flashing")
-        .selected_text(
-            s.flashing(&w.flashing)
-                .map(flashing_label)
-                .unwrap_or_default(),
-        )
-        .show_ui(ui, |ui| {
-            for f in &s.flashings {
-                if ui
-                    .selectable_label(f.code == w.flashing, flashing_label(f))
-                    .clicked()
-                    && f.code != w.flashing
-                {
-                    w.flashing = f.code.clone();
-                    label = "Roof window flashing";
+    if !s.flashings.is_empty() {
+        crate::props::Combo::new("Window flashing")
+            .selected_text(
+                s.flashing(&w.flashing)
+                    .map(flashing_label)
+                    .unwrap_or_default(),
+            )
+            .show_ui(ui, |ui| {
+                for f in &s.flashings {
+                    if ui
+                        .selectable_label(f.code == w.flashing, flashing_label(f))
+                        .clicked()
+                        && f.code != w.flashing
+                    {
+                        w.flashing = f.code.clone();
+                        label = "Roof window flashing";
+                    }
                 }
-            }
-        });
-    if crate::props::switch(ui, &mut w.thermo, t("Insulating set"))
-        .on_hover_text(t(
-            "With the maker's insulating frame and collar round the window: the lower Uw its sheet gives",
-        ))
-        .changed()
+            });
+    }
+    if !kerbed
+        && crate::props::switch(ui, &mut w.thermo, t("Insulating set"))
+            .on_hover_text(t(
+                "With the maker's insulating frame and collar round the window: the lower Uw its sheet gives",
+            ))
+            .changed()
     {
         label = "Roof window insulating set";
     }
     let mut lining = !w.no_lining;
     if crate::props::switch(ui, &mut lining, t("Inner lining"))
-        .on_hover_text(t(
-            "The lining round it inside (plasterboard): the lower one plumb, the upper one level, as the makers' installation sheets show",
-        ))
+        .on_hover_text(t(if kerbed {
+            "The building opening lined inside (plasterboard), plumb all round up into the kerb"
+        } else {
+            "The lining round it inside (plasterboard): the lower one plumb, the upper one level, as the makers' installation sheets show"
+        }))
         .changed()
     {
         w.no_lining = !lining;
@@ -446,6 +567,25 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
     }
     // where it sits, checked
     let c = roofwindow::check(model, w);
+    // a rooflight on a level roof turns in plan
+    if kerbed && c.pitch.abs() < 1e-6 && roofwindow::place(model, w).is_some() {
+        let mut deg = w.angle.to_degrees();
+        if crate::props::row(ui, "Rotation", |ui| {
+            crate::props::fill(
+                ui,
+                egui::DragValue::new(&mut deg)
+                    .range(-360.0..=360.0)
+                    .speed(1.0)
+                    .max_decimals(1)
+                    .suffix("°"),
+            )
+            .on_hover_text(t("Which way its length runs in plan, on a level roof"))
+            .changed()
+        }) {
+            w.angle = deg.to_radians();
+            label = "Rooflight rotation";
+        }
+    }
     if let Some(b) = c.bottom {
         let mut h = b;
         if crate::props::row(ui, "Bottom edge above the floor", |ui| {
@@ -487,14 +627,43 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
         [Some(a), None] => format!("≥ {} m", crate::i18n::num(a, 2)),
         _ => String::new(),
     };
-    lines.push(format!(
-        "{}: {}–{} m, {}: {}",
-        t("The maker sets the bottom edge"),
-        crate::i18n::num(s.bottom[0], 2),
-        crate::i18n::num(s.bottom[1], 2),
-        t("the top edge"),
-        top
-    ));
+    if let Some(range) = s.bottom {
+        lines.push(format!(
+            "{}: {}–{} m, {}: {}",
+            t("The maker sets the bottom edge"),
+            crate::i18n::num(range[0], 2),
+            crate::i18n::num(range[1], 2),
+            t("the top edge"),
+            top
+        ));
+    }
+    if kerbed {
+        // its frame's outside and its kerb, from the maker's sections
+        lines.push(format!(
+            "{}: {:.0} × {:.0} mm",
+            t("Frame outside"),
+            w.width * 1000.0,
+            w.length * 1000.0
+        ));
+        if let (Some(k), Some(p)) = (s.kerb, roofwindow::place(model, w)) {
+            let mut l = format!("{}: {:.0} mm", t("Kerb height"), k * 1000.0);
+            if let Some((a, b)) = p.wedge {
+                l.push_str(&format!(
+                    ", {} {:.0}–{:.0} mm",
+                    t("wedge adapter"),
+                    a * 1000.0,
+                    b * 1000.0
+                ));
+            }
+            let total = p.kerb + p.wedge.map_or(0.0, |(a, b)| a.max(b)) + p.body;
+            l.push_str(&format!(
+                ", {} {:.0} mm",
+                t("top above the roof"),
+                total * 1000.0
+            ));
+            lines.push(l);
+        }
+    }
     if let Some(a) = w.glazed_area() {
         lines.push(format!(
             "{}: {} m²",
@@ -505,7 +674,14 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
     if let Some(u) = p.uw {
         lines.push(format!("Uw: {} W/(m²K)", crate::i18n::num(u, 2)));
     }
-    if let Some(gap) = c.rafters.gap {
+    if let Some(u) = w.glazing().and_then(|g| g.urc) {
+        lines.push(format!(
+            "Urc: {} W/(m²K) ({})",
+            crate::i18n::num(u, 2),
+            t("with its kerb, EN 1873")
+        ));
+    }
+    if let Some(gap) = c.rafters.gap.filter(|_| !kerbed) {
         lines.push(format!(
             "{}: {} m ({} {}–{} m)",
             t("Clear gap between the rafters"),
@@ -575,6 +751,34 @@ mod tests {
         let z = other.size(&d.size).expect("a size of the new series");
         assert!((z.w - 780.0).abs() < 5.0 && (z.h - 1178.0).abs() < 5.0);
         assert!(other.glazing(&d.glazing).is_some());
+    }
+
+    #[test]
+    fn the_rooflight_tool_lists_only_rooflights_and_glazings_made_in_its_size() {
+        let mut d = RoofWindowDraft::rooflight();
+        assert!(d.series().unwrap().kind.on_kerb());
+        let series = menu_items(&d, "rooflight.series").unwrap();
+        assert!(!series.is_empty());
+        assert!(series
+            .iter()
+            .all(|(a, _, _)| roofwindow::series(a.split(':').nth(1).unwrap())
+                .unwrap()
+                .kind
+                .on_kerb()));
+        // the roof window tool's keys are not its
+        assert!(menu_items(&d, "roofwin.series").is_none());
+        assert!(!action(&mut d, "roofwin.size", "31K"));
+        // 90 × 60 is made with the triple glazing only
+        assert!(action(&mut d, "rooflight.series", "flat-electric-b"));
+        assert!(action(&mut d, "rooflight.glazing", "DU8"));
+        assert!(action(&mut d, "rooflight.size", "31K"));
+        assert_eq!(d.glazing, "DU6");
+        let g = menu_items(&d, "rooflight.glazing").unwrap();
+        assert_eq!(g.len(), 1);
+        // the bar has no insulating set
+        assert!(tool_options(&d)
+            .iter()
+            .all(|v| v["id"] != "member:roofwin.thermo"));
     }
 
     #[test]

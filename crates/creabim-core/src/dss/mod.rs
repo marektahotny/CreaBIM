@@ -1061,8 +1061,10 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             }
             crate::OpeningKind::Hole | crate::OpeningKind::Niche => None,
         },
-        // a roof window is a window (DSS "okno – vnější"); the IFC export
-        // gives it the predefined type SKYLIGHT
+        // a roof window is a window (DSS "okno – vnější"), the IFC export
+        // giving it the predefined type SKYLIGHT; a rooflight on a kerb is
+        // a "světlík" (střešní světlík, IfcWindow LIGHTDOME)
+        ElementKind::RoofWindow(w) if w.on_kerb() => Some("QQA003"),
         ElementKind::RoofWindow(_) => Some("QQA002"),
         ElementKind::Shaft(_) => Some("XTB001"),
         ElementKind::Column(_) => Some("ULD001"),
@@ -1427,12 +1429,19 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                         match s.opening {
                             crate::roofwindow::Opening::Pivot => "kyvné",
                             crate::roofwindow::Opening::TopHungPivot => "výklopno-kyvné",
+                            crate::roofwindow::Opening::Fixed => "neotváravé",
+                            crate::roofwindow::Opening::Rod => "otváravé ovládacou tyčou",
+                            crate::roofwindow::Opening::Electric => "otváravé elektricky",
                         }
                         .into(),
                     ),
                 );
             }
-            put(&mut out, "šírka aktívneho krídla", Known::Len(w.width));
+            if w.series()
+                .is_some_and(|s| s.opening != crate::roofwindow::Opening::Fixed)
+            {
+                put(&mut out, "šírka aktívneho krídla", Known::Len(w.width));
+            }
             let p = w.performance();
             if let Some(u) = p.uw {
                 put(

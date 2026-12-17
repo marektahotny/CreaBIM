@@ -315,6 +315,8 @@ FINAL={
  # a roof window (George 2026-12-16): a slope with a window lying in it,
  # its pivot axis across
  "roof-window": '<path d="M2 20 22 6" /><path d="M8 15.8 15 10.9 13.3 8.4 6.3 13.3z" /><path d="M7.15 14.55 14.15 9.65" stroke-dasharray="1.5 1.2" />',
+ # a rooflight (George 2026-12-16): a flat roof, a kerb on it and a dome
+ "rooflight": '<path d="M2 19h20" /><path d="M7 19v-4h10v4" /><path d="M6 15h12" /><path d="M7.5 15a4.5 4 0 0 1 9 0" />',
  # the roof soffit under trusses (George 2026-12-09): the roof, a bottom
  # chord, the sandwich wrapped round its end and underside
  "soffit": '<path d="M2 3l20 9.5" /><path d="M2 11h16" /><path d="M18 12v3H4" /><path d="M21.5 13.5V18.5H4" /><path d="M4 15v3.5" />',
