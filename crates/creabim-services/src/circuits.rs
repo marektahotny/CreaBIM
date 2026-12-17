@@ -92,7 +92,12 @@ fn device_z(model: &Model, e: &Element, o: &creabim_core::Object) -> f64 {
 /// from its maker's data (its fastest speed).
 pub fn device_supply(model: &Model, e: &Element) -> Option<creabim_core::objects::Supply> {
     if let ElementKind::Valve(v) = &e.kind {
-        let w = crate::extractfans::fan_power(model, v)?;
+        let w = if core_el::is_fan(&v.kind) {
+            crate::extractfans::fan_power(model, v)?
+        } else {
+            // a circulating pump: its maker's most power input
+            crate::circpump::by_id(v.product.as_deref()?)?.p1_w?.1
+        };
         return Some(creabim_core::objects::Supply::single(w, false));
     }
     creabim_core::objects::type_of(model, e).and_then(creabim_core::objects::Supply::of)

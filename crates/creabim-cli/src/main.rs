@@ -1299,6 +1299,9 @@ fn load(path: &str) -> Result<Model, String> {
         let _ = tx.apply(&mut m);
     }
     // and a VZT sheet with its legend (George 2026-12-14)
+    if let Some(tx) = creabim_services::recuperation::mend_supplies(&m) {
+        let _ = tx.apply(&mut m);
+    }
     if let Some(tx) = creabim_geom::docset::vzt_sheet_legends(&m) {
         let _ = tx.apply(&mut m);
     }
