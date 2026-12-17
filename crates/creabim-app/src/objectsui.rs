@@ -507,7 +507,16 @@ fn trade_fields(ui: &mut egui::Ui, o: &mut ObjectType) -> &'static str {
     let mut label = "";
     let family = fixture::family_of_type(o).filter(|f| fixture::is_sanitary(f));
     let supply = Supply::of(o);
-    if family.is_none() && supply.is_none() {
+    // a device of a trade without a supply yet: one can be given to it
+    // (George 2026-12-17: every device with several connections)
+    let device = {
+        use creabim_core::objects::ObjectCategory as C;
+        matches!(
+            o.category,
+            C::Hvac | C::Plumbing | C::Medical | C::Utility | C::Kitchen | C::Laundry
+        ) && !o.ifc.class.eq_ignore_ascii_case("IfcFurniture")
+    };
+    if family.is_none() && supply.is_none() && !device {
         return label;
     }
     if crate::props::subsection(ui, "object.trades", "Trades", true) {
@@ -533,6 +542,27 @@ fn trade_fields(ui: &mut egui::Ui, o: &mut ObjectType) -> &'static str {
                     ui.label(format!("DN {:.0}, DU {} l/s", r.drain_dn, num(r.du, 1)));
                 });
             }
+        }
+        let mut fed = supply.is_some_and(|s| s.power_w.is_some() || s.own_circuit);
+        if device || fed {
+            crate::props::row(ui, "Electric supply", |ui| {
+                if ui.checkbox(&mut fed, "").changed() {
+                    o.supply = if fed {
+                        Some(Supply::single(0.0, true))
+                    } else {
+                        Some(Supply {
+                            power_w: None,
+                            three_phase: false,
+                            own_circuit: false,
+                            gas_kw: supply.and_then(|s| s.gas_kw),
+                        })
+                    };
+                    label = "Object supply";
+                }
+            });
+        }
+        if !label.is_empty() {
+            return label;
         }
         let Some(mut s) = supply else {
             return label;
@@ -565,8 +595,8 @@ fn trade_fields(ui: &mut egui::Ui, o: &mut ObjectType) -> &'static str {
                     });
             });
         }
-        if let Some(w) = s.power_w {
-            let mut kw = w / 1000.0;
+        if s.power_w.is_some() || s.own_circuit {
+            let mut kw = s.power_w.unwrap_or(0.0) / 1000.0;
             crate::props::row(ui, "Rated power", |ui| {
                 if crate::props::fill(
                     ui,

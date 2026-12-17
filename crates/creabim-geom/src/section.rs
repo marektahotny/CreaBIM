@@ -2641,14 +2641,14 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         // the electrician's: small devices readable, each with its
         // circuit written at it
         if v.trade == Some(creabim_core::viewmodes::Trade::Electrical) {
-            // a fan on its duct over the ceiling, past the plan's range:
+            // a fan on its duct over the ceiling, a pump, past the plan's range:
             // the electrician feeds it from this storey, so it is drawn
             if let creabim_core::ViewKind::Plan { level, .. } = &kind {
                 for e in model.iter() {
                     let ElementKind::Valve(x) = &e.kind else {
                         continue;
                     };
-                    if creabim_core::electrical::is_fan(&x.kind)
+                    if creabim_core::electrical::is_powered(&x.kind)
                         && x.host(model).is_some_and(|p| p.level == *level)
                         && !d.items.iter().any(|it| it.id() == e.id)
                     {
