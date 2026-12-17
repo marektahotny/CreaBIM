@@ -12690,5 +12690,18 @@
  "The dormer's roof is too short": "Střecha vikýře je příliš krátká",
  "The dormer's cheeks would be too short": "Boční stěny vikýře by byly příliš krátké",
  "The dormer reaches past its roof slope": "Vikýř přesahuje střešní rovinu, na které stojí",
- "The dormer is not on its roof": "Vikýř není na své střeše"
+ "The dormer is not on its roof": "Vikýř není na své střeše",
+ "Mansard (two pitches)": "Mansarda (dva sklony)",
+ "Half-hip": "Polovalba",
+ "The lower, steeper slope": "Dolní, strmější rovina",
+ "The upper slope, over the break": "Horní rovina nad zlomem",
+ "The break's height above the wall plate": "Výška zlomu nad pozednicí",
+ "The hip's pitch over the gable": "Sklon valby nad štítem",
+ "The upright gable's height above the wall plate, where the hip starts": "Výška svislého štítu nad pozednicí, kde začíná valba",
+ "Mansard": "Mansarda",
+ "Every slope steep at the bottom and flatter over a break (podkrovná, manzardová strecha); the pitches and the break's height per edge under Slopes by edge": "Každá rovina dole strmá a nad zlomem plošší (mansardová střecha); sklony a výška zlomu u každé hrany v části Sklony po hranách",
+ "Mansard roof": "Mansardová střecha",
+ "Half-hips": "Polovalby",
+ "Every gable end turned into a half-hip (polvalbová strecha): an upright gable below, a hip over it": "Každý štít změněn na polovalbu (polovalbová střecha): dole svislý štít, nad ním valba",
+ "Half-hip roof": "Polovalbová střecha"
 }

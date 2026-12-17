@@ -520,16 +520,31 @@ pub enum RoofSlope {
     Pitch(f64),
     /// An upright gable end (štít): no slope rises from it.
     Gable,
+    /// A mansard slope (podkrovná, manzardová strecha, PREFA's chart of
+    /// roof shapes): `lower` degrees from the edge until it is `at` m
+    /// above the wall plate, then `upper` degrees.
+    Mansard { lower: f64, upper: f64, at: f64 },
+    /// A half-hip (polvalba): an upright gable end up to `at` m above
+    /// the wall plate, a hip at `pitch` degrees over it.
+    HalfHip { pitch: f64, at: f64 },
 }
 
 impl RoofSlope {
-    pub const KINDS: [&'static str; 3] = ["As the shape", "Own pitch", "Gable end"];
+    pub const KINDS: [&'static str; 5] = [
+        "As the shape",
+        "Own pitch",
+        "Gable end",
+        "Mansard (two pitches)",
+        "Half-hip",
+    ];
 
     pub fn kind(self) -> usize {
         match self {
             RoofSlope::Auto => 0,
             RoofSlope::Pitch(_) => 1,
             RoofSlope::Gable => 2,
+            RoofSlope::Mansard { .. } => 3,
+            RoofSlope::HalfHip { .. } => 4,
         }
     }
 }
@@ -741,7 +756,8 @@ impl Roof {
         let own = |auto: bool| match self.slope(i) {
             RoofSlope::Auto => auto.then_some(self.pitch),
             RoofSlope::Pitch(p) => Some(p.clamp(1.0, 85.0)),
-            RoofSlope::Gable => None,
+            RoofSlope::Mansard { lower, .. } => Some(lower.clamp(1.0, 89.0)),
+            RoofSlope::Gable | RoofSlope::HalfHip { .. } => None,
         };
         match self.shape {
             RoofShape::Flat => None,
@@ -918,14 +934,42 @@ impl Roof {
             )
         };
         let edges = self.sloped_edges();
-        if edges.is_empty() {
+        // the planes past an edge's first: a mansard's upper slope, a
+        // half-hip's hip over its gable
+        let extra: Vec<(DVec2, f64)> = (0..n)
+            .filter_map(|i| {
+                let a = self.boundary[i];
+                let inward = (self.boundary[(i + 1) % n] - a).normalize_or_zero().perp();
+                match self.slope(i) {
+                    RoofSlope::Mansard { upper, at, .. } if self.edge_pitch(i).is_some() => {
+                        let (g, c) = plane(i);
+                        let tl = tan(i);
+                        let tu = upper.clamp(1.0, 85.0).to_radians().tan();
+                        // the break: where the lower slope is `at` over
+                        // the wall plate
+                        let plate = c + g.dot(a);
+                        let d_b = at.max(0.0) / tl.max(1e-6);
+                        let z_b = plate + at.max(0.0);
+                        Some((inward * tu, z_b - tu * inward.dot(a) - tu * d_b))
+                    }
+                    RoofSlope::HalfHip { pitch, at }
+                        if matches!(self.shape, RoofShape::Hip | RoofShape::Gable) =>
+                    {
+                        let tp = pitch.clamp(1.0, 85.0).to_radians().tan();
+                        Some((inward * tp, at.max(0.0) - tp * inward.dot(a)))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        if edges.is_empty() && extra.is_empty() {
             return vec![RoofFace {
                 outline: eaves,
                 g: DVec2::ZERO,
                 c: 0.0,
             }];
         }
-        if edges.len() == 1 {
+        if edges.len() == 1 && extra.is_empty() {
             let (g, c) = plane(edges[0]);
             return vec![RoofFace {
                 outline: eaves,
@@ -970,16 +1014,20 @@ impl Roof {
                 .collect();
         }
         // a convex one: the underside is the lowest of the planes, each
-        // one where it is lowest
+        // one where it is lowest (a mansard's upper slopes and a
+        // half-hip's hips among them)
+        let planes: Vec<(DVec2, f64)> = edges
+            .iter()
+            .map(|&i| plane(i))
+            .chain(extra.iter().copied())
+            .collect();
         let mut out = Vec::new();
-        for (k, &i) in edges.iter().enumerate() {
-            let (gi, ci) = plane(i);
+        for (k, &(gi, ci)) in planes.iter().enumerate() {
             let mut poly = eaves.clone();
-            for (m, &j) in edges.iter().enumerate() {
-                if i == j {
+            for (m, &(gj, cj)) in planes.iter().enumerate() {
+                if k == m {
                     continue;
                 }
-                let (gj, cj) = plane(j);
                 // gi·p + ci <= gj·p + cj, ties to the earlier edge
                 let tie = if m < k { -1e-9 } else { 1e-9 };
                 poly = clip_half_plane(&poly, gi - gj, cj - ci + tie);
@@ -3562,6 +3610,61 @@ mod tests {
         let eaves = r2.eave_outline();
         let low: Vec<f64> = eaves.iter().map(|p| r2.underside_at(*p)).collect();
         assert!(low.iter().all(|z| (z - low[0]).abs() < 1e-6), "{low:?}");
+    }
+
+    /// PREFA "Mansardové strechy": steep below a break, flatter above.
+    #[test]
+    fn a_mansard_breaks_each_slope_at_its_height() {
+        let (_, ground, _) = two_levels();
+        let mut r = Roof::new(ground, rect(10.0, 8.0), RoofShape::Gable);
+        r.overhang = 0.0;
+        r.pitch = 30.0;
+        for i in r.sloped_edges() {
+            r.set_slope(
+                i,
+                RoofSlope::Mansard {
+                    lower: 60.0,
+                    upper: 30.0,
+                    at: 2.0,
+                },
+            );
+        }
+        assert_eq!(r.faces().len(), 4, "{:?}", r.faces());
+        let d_b = 2.0 / 60f64.to_radians().tan();
+        assert!((r.underside_at(DVec2::new(5.0, d_b)) - 2.0).abs() < 1e-6);
+        assert!((r.underside_at(DVec2::new(5.0, d_b / 2.0)) - 1.0).abs() < 1e-6);
+        let ridge = 2.0 + (4.0 - d_b) * 30f64.to_radians().tan();
+        assert!((r.underside_at(DVec2::new(5.0, 4.0)) - ridge).abs() < 1e-6);
+        // the break is a fold: lines run level along it
+        assert!(r
+            .edges()
+            .iter()
+            .any(|e| e.faces == 2 && (e.za - 2.0).abs() < 1e-6 && (e.zb - 2.0).abs() < 1e-6));
+    }
+
+    /// PREFA "Polvalbová strecha": an upright gable below, a hip over it.
+    #[test]
+    fn a_half_hip_stands_upright_then_hips() {
+        let (_, ground, _) = two_levels();
+        let mut r = Roof::new(ground, rect(10.0, 6.0), RoofShape::Gable);
+        r.overhang = 0.0;
+        r.pitch = 45.0;
+        for i in [1, 3] {
+            r.set_slope(
+                i,
+                RoofSlope::HalfHip {
+                    pitch: 45.0,
+                    at: 2.0,
+                },
+            );
+        }
+        assert_eq!(r.faces().len(), 4, "{:?}", r.faces());
+        // at the gable's top the hip starts 2 m over the wall plate
+        assert!((r.underside_at(DVec2::new(10.0, 3.0)) - 2.0).abs() < 1e-6);
+        assert!((r.underside_at(DVec2::new(0.0, 3.0)) - 2.0).abs() < 1e-6);
+        // the ridge, 3 m up, is shortened by the hips at both ends
+        assert!((r.underside_at(DVec2::new(5.0, 3.0)) - 3.0).abs() < 1e-6);
+        assert!((r.underside_at(DVec2::new(9.5, 3.0)) - 2.5).abs() < 1e-6);
     }
 
     #[test]
