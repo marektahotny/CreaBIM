@@ -155,6 +155,13 @@ pub struct Dormer {
     /// A trapezoid dormer's side slopes, degrees (0: [`SIDE_PITCH`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub side_pitch: f64,
+    /// The developed width of its valleys' sheet, mm, typed by the
+    /// designer (0: not yet given).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub valley_mm: f64,
+    /// The developed width of a level junction's sheet, mm (0: not yet).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub junction_mm: f64,
     #[serde(default)]
     pub parts: DormerParts,
 }
@@ -994,6 +1001,8 @@ mod tests {
             overhang: 0.3,
             rise: 0.0,
             side_pitch: 0.0,
+            valley_mm: 0.0,
+            junction_mm: 0.0,
             parts: Default::default(),
         }
     }
@@ -1217,6 +1226,30 @@ mod tests {
         };
         let f = flashing(doc.model(), s).unwrap();
         assert!(f.junction > 1.9 && f.valley == 0.0, "{f:?}");
+        // a valley's developed width typed: the row and the take-off's
+        // sheet follow it
+        let mut e = doc.model().get(did).unwrap().clone();
+        if let ElementKind::Dormer(d) = &mut e.kind {
+            d.valley_mm = 500.0;
+        }
+        let before = doc.model().get(did).unwrap().clone();
+        doc.commit(Transaction::new("rs").replace(before, e))
+            .unwrap();
+        let rows = crate::flashing::rows(doc.model());
+        let valley = rows
+            .iter()
+            .find(|r| r.kind == crate::flashing::RowKind::DormerValley)
+            .unwrap();
+        assert_eq!(valley.developed_mm, 500.0);
+        assert!(valley.note.is_empty());
+        let line = crate::takeoff::lines(doc.model())
+            .into_iter()
+            .find(|l| {
+                l.category == "Sheet-metal items"
+                    && l.label.as_deref().is_some_and(|t| t.contains("Úžľabie"))
+            })
+            .unwrap();
+        assert!((line.quantity.area - 0.5 * valley.length).abs() < 1e-9);
     }
 
     /// PREFA's oblúkový, volské oko, napoleonský and trapézový vikier.

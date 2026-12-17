@@ -1530,21 +1530,30 @@ pub fn rows(model: &Model) -> Vec<Row> {
                 RowKind::DormerValley,
                 f.valley,
                 "Úžľabie vikiera",
-                0.0,
-                "r. š. doplniť",
+                d.valley_mm.max(0.0),
+                "",
             ),
             (
                 RowKind::DormerJunction,
                 f.junction,
                 "Napojenie strechy vikiera na hlavnú strechu",
-                0.0,
-                "r. š. doplniť",
+                d.junction_mm.max(0.0),
+                "",
             ),
         ] {
             if length < 1e-6 {
                 continue;
             }
-            match rows.iter_mut().find(|r| r.kind == kind) {
+            // typed by the designer, per dormer: none yet asks for it
+            let note = if developed > 0.0 {
+                note
+            } else {
+                "r. š. doplniť"
+            };
+            match rows
+                .iter_mut()
+                .find(|r| r.kind == kind && (r.developed_mm - developed).abs() < 1e-6)
+            {
                 Some(r) => {
                     r.length += length;
                     r.members.push(e.id);
