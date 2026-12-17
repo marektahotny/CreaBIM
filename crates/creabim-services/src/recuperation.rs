@@ -478,6 +478,8 @@ impl crate::extlib::Device for Item {
 pub const UNIT_KEY: &str = "vzt/duplex/";
 pub const BOX_KEY: &str = "vzt/box/";
 pub const ROOM_UNIT_KEY: &str = creabim_core::viewmodes::ROOM_HRV_KEY;
+/// The steam humidifier the design places by the unit.
+pub const HUMID_KEY: &str = "vzt/zvlhcovac/";
 /// How far apart the GP runs branch off a manifold (OBJ-T Ø100 GP), m.
 const MANIFOLD_STEP: f64 = 0.15;
 /// The names the design gives what it places, so designing again
@@ -548,6 +550,9 @@ pub struct Opts {
     /// The heater after the unit (George 2026-12-17: water or electric,
     /// chosen in the window).
     pub heater: crate::airheater::Opts,
+    /// The steam humidifier of the supply air (George 2026-12-17: the
+    /// Slovak maker's electrode humidifiers).
+    pub humid: crate::humidifier::Opts,
     /// The supply air's temperature the heater brings it to, °C: the
     /// duct sizing's setting, not kept here (none: the warmest supplied
     /// room's θint).
@@ -609,6 +614,7 @@ impl Default for Opts {
             persons: 4,
             central: true,
             heater: Default::default(),
+            humid: Default::default(),
             t_supply: None,
             t_flow: None,
         }
@@ -764,6 +770,8 @@ pub struct Design {
     /// The heater after the unit, sized for the design outside
     /// temperature; its air side loss is in `dp_supply`.
     pub heater: Option<crate::airheater::Sized>,
+    /// The steam humidifier, sized for the design outside air.
+    pub humid: Option<crate::humidifier::Sized>,
     pub transfers: Vec<Transfer>,
     pub room_units: Vec<RoomUnits>,
     pub warnings: Vec<String>,
@@ -1383,6 +1391,8 @@ pub const CALC: &str = "recuperation";
 pub struct Kept {
     pub opts: Opts,
     pub heater: Option<String>,
+    /// The humidifier sized, by its type.
+    pub humid: Option<String>,
 }
 
 /// What the window last wrote to the project.
@@ -1397,6 +1407,7 @@ pub fn result_set(model: &Model, d: &Design, o: &Opts) -> creabim_core::results:
     let kept = Kept {
         opts: o.clone(),
         heater: d.heater.as_ref().map(|h| h.code.to_string()),
+        humid: d.humid.as_ref().map(|h| h.code.to_string()),
     };
     let mut s = ResultSet::new(CALC, "Vetranie s rekuperáciou", "STN 73 4301").with_settings(&kept);
     let mut v = vec![];
@@ -1440,6 +1451,19 @@ pub fn result_set(model: &Model, d: &Design, o: &Opts) -> creabim_core::results:
             ));
         }
     }
+    if let Some(h) = &d.humid {
+        let what = crate::humidifier::by_code(h.code).map_or(String::new(), |x| x.generic());
+        v.extend([
+            V::text("humid", "Zvlhčovač", what),
+            V::num("humid_need", "Potrebné množstvo pary", h.need, Unit::None),
+            V::num(
+                "humid_phi",
+                "Relatívna vlhkosť v miestnostiach",
+                h.phi,
+                Unit::Pct,
+            ),
+        ]);
+    }
     if v.is_empty() {
         v.push(V::text("design", "Návrh", "bez centrálnej jednotky"));
     }
@@ -1454,6 +1478,37 @@ pub fn result_set(model: &Model, d: &Design, o: &Opts) -> creabim_core::results:
     }
     s.put_system("", v);
     s
+}
+
+/// The steam humidifier, as `o.humid` asks: the supply air from the
+/// outdoor air at θe brought to φi at the supplied rooms' temperature;
+/// its steam distributor in the unit's supply main.
+fn humidify(d: &mut Design, model: &Model, ho: &heatloss::Opts, o: &Opts) {
+    use crate::humidifier;
+    if o.humid.kind == humidifier::Kind::None {
+        return;
+    }
+    let Some(u) = d.unit.map(|i| &catalogue().units[i]) else {
+        return;
+    };
+    let tables = crate::thermcheck::tables_of(model);
+    let Some(phi) = o.humid.phi.or_else(|| humidifier::phi_default(&tables)) else {
+        d.warnings.push("Zvlhčovanie: zadaj relatívnu vlhkosť v miestnostiach (v tabuľkách noriem chýba φi STN 73 0540-2).".into());
+        return;
+    };
+    let warmest = d
+        .rooms
+        .iter()
+        .filter(|r| r.role == Role::Supply)
+        .map(|r| r.ti)
+        .fold(f64::NAN, f64::max);
+    let Some(ti) = o.t_supply.or((!warmest.is_nan()).then_some(warmest)) else {
+        return;
+    };
+    match humidifier::size(&tables, d.flow, ho.te, ti, phi, u.spigot) {
+        Ok(h) => d.humid = Some(h),
+        Err(e) => d.warnings.push(e),
+    }
 }
 
 /// The heater after the unit, as `o.heater` asks (George 2026-12-17):
@@ -2292,6 +2347,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             }
         }
         heat_supply(&mut d, ho, o);
+        humidify(&mut d, model, ho, o);
         if let Some(u) = d.unit.map(|i| &cat.units[i]) {
             let worst = d.dp_supply.max(d.dp_extract);
             d.duty = u.duty(d.flow, worst);
@@ -2774,6 +2830,20 @@ pub fn objects(d: &Design, o: &Opts) -> Vec<CatalogueObject> {
             h,
             u.on_ceiling(),
         ));
+        if let Some(h) = d
+            .humid
+            .as_ref()
+            .and_then(|h| crate::humidifier::by_code(h.code))
+        {
+            let [w, hh, dd] = h.size;
+            out.push(cat_objects::steam_humidifier(
+                &format!("{HUMID_KEY}{}", h.code),
+                &h.generic(),
+                (w, hh, dd),
+                h.power_w,
+                h.phases == 3,
+            ));
+        }
         let b = box_item(d);
         if let Some(b) = b {
             out.push(cat_objects::duct_box(
@@ -2863,6 +2933,24 @@ pub fn apply(model: &Model, d: &Design, o: &Opts) -> Transaction {
             rot,
         ) {
             tx = tx.insert(e);
+        }
+        // the humidifier on the wall beside it, the maker's 280 mm
+        // between them (P17-01)
+        if let Some(h) = d
+            .humid
+            .as_ref()
+            .and_then(|h| crate::humidifier::by_code(h.code))
+        {
+            let along = DVec2::from_angle(rot.to_radians());
+            let side = u.size[0] / 2.0 + 0.28 + h.size[0] / 2.0;
+            if let Some(e) = place(
+                &format!("{HUMID_KEY}{}", h.code),
+                &format!("{TAG} – {}", h.generic()),
+                at + along * side,
+                rot,
+            ) {
+                tx = tx.insert(e);
+            }
         }
         // the manifolds: a Spiro of the unit's spigot along the wall, the
         // GP runs branching off it (OBJ-T) where they end, so every run is
@@ -3672,12 +3760,13 @@ pub fn terminal_neck(model: &Model, x: &Valve) -> Option<f64> {
 
 /// The bill of the ventilation with heat recovery, as the model has it.
 pub fn bill(model: &Model) -> Bill {
-    bill_with(model, kept(model).and_then(|k| k.heater).as_deref())
+    let k = kept(model).unwrap_or_default();
+    bill_with(model, k.heater.as_deref(), k.humid.as_deref())
 }
 
-/// The bill, with the heater after the unit by its article number (the
-/// window's, before it is written).
-pub fn bill_with(model: &Model, heater: Option<&str>) -> Bill {
+/// The bill, with the heater after the unit by its article number and
+/// the humidifier by its type (the window's, before they are written).
+pub fn bill_with(model: &Model, heater: Option<&str>, humid: Option<&str>) -> Bill {
     let cat = catalogue();
     let mut lines: Vec<Line> = vec![];
     let mut count = |key: &str| -> Vec<(DVec2, String)> {
@@ -3751,6 +3840,23 @@ pub fn bill_with(model: &Model, heater: Option<&str>) -> Bill {
                 qty: units.len() as f64,
                 unit: "ks".into(),
                 price: Some(h.price),
+                source: h.source(),
+            });
+        }
+        // the humidifier: placed by the design, else as the window sized it
+        let placed = count(HUMID_KEY);
+        let humid = match placed.first() {
+            Some((_, c)) => Some(c.as_str()),
+            None => humid,
+        };
+        if let Some(h) = humid.and_then(crate::humidifier::by_code) {
+            lines.push(Line {
+                group: "Jednotka",
+                code: String::new(),
+                name: h.generic(),
+                qty: placed.len().max(1) as f64,
+                unit: "ks".into(),
+                price: None,
                 source: h.source(),
             });
         }
@@ -4121,6 +4227,65 @@ mod tests {
             .sum();
         assert!((s - d.flow).abs() < 1e-6);
         assert!(d.warnings.iter().any(|w| w.contains("4.2.2.2")));
+    }
+
+    #[test]
+    fn the_humidifier_is_placed_with_its_water_waste_and_power() {
+        use creabim_core::fixture::{connectors, ConnKind};
+        let model = creabim_core::starter::starter_house();
+        let mut doc = creabim_core::Document::from_model(model);
+        // synthetic tables in the norms' form (not the norms' values)
+        let text = "#table vzorce\n#columns key\tvzorec\np_sat_plus\t610,5·exp(17,269·θ/(237,3+θ))\np_sat_minus\t610,5·exp(21,875·θ/(265,5+θ))\n\
+#table rocna_bilancia_vlhkosti\n#columns theta_e\tphi_e\tp_e_Pa\n-20\t90\t100\n20\t60\t1500\n\
+#table kondenzacia_konstanty_sk\n#columns key\tvalue\nphi_i_zakladna\t45\n";
+        let mut info = doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default();
+        info.fire_params = creabim_core::fireparams::parse(text);
+        let tx = creabim_core::set_project(doc.model(), info);
+        doc.commit(tx).unwrap();
+        let ho = heatloss::Opts::default();
+        let mut o = Opts::default();
+        o.humid.kind = crate::humidifier::Kind::Steam;
+        let d = design(doc.model(), &ho, &o);
+        let h = d
+            .humid
+            .clone()
+            .unwrap_or_else(|| panic!("{:?}", d.warnings));
+        assert_eq!(h.phi, 45.0);
+        assert!(h.need > 0.0 && h.ok);
+        for c in &objects(&d, &o) {
+            let (tx, _) = creabim_core::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+        }
+        let tx = apply(doc.model(), &d, &o);
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let e = m
+            .iter()
+            .find(|e| {
+                creabim_core::objects::type_of(m, e)
+                    .and_then(|t| t.catalogue.as_deref())
+                    .is_some_and(|k| k.starts_with(HUMID_KEY))
+            })
+            .expect("humidifier placed");
+        let kinds: Vec<_> = connectors(m, e).iter().map(|c| (c.kind, c.dn)).collect();
+        assert!(
+            kinds.contains(&(ConnKind::SV, 20.0)) && kinds.contains(&(ConnKind::K, 25.0)),
+            "{kinds:?}"
+        );
+        let t = creabim_core::objects::type_of(m, e).unwrap();
+        let sup = creabim_core::objects::Supply::of(t).unwrap();
+        assert_eq!(sup.power_w, Some(3_000.0));
+        assert!(sup.own_circuit);
+        // the bill counts the placed one
+        let b = bill_with(m, None, None);
+        assert!(b
+            .lines
+            .iter()
+            .any(|l| l.name.starts_with("Elektródový parný zvlhčovač 4 kg/h")));
     }
 
     fn kept_opts_of(model: &Model) -> Option<crate::airheater::Opts> {

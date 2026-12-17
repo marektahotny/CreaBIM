@@ -779,6 +779,63 @@ pub fn hrv_unit(key: &str, name: &str, w: f64, d: f64, h: f64, ceiling: bool) ->
     keyed(c, key)
 }
 
+/// An electrode steam humidifier on a wall, `w × h × d` m (width,
+/// height, depth), its underside 0,4 m over the floor (the maker's least
+/// clearance under it): water ¾" and waste DN 25 under its casing, fed
+/// at `power_w` W (`three_phase`: 400 V 3N) on its own circuit.
+pub fn steam_humidifier(
+    key: &str,
+    name: &str,
+    (w, h, d): (f64, f64, f64),
+    power_w: f64,
+    three_phase: bool,
+) -> CatalogueObject {
+    let mut b = Build::new();
+    b.add(
+        "Casing",
+        appliance_white(),
+        soft_box(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h), 0.01, 0.005),
+        true,
+    );
+    // the water inlet and the waste come out under the casing
+    b.add(
+        "Connection SV DN20",
+        stainless(),
+        cuboid(
+            v3(-0.08, -d / 2.0 - 0.015, -0.05),
+            v3(-0.05, -d / 2.0 + 0.015, 0.0),
+        ),
+        false,
+    );
+    b.add(
+        "Connection K DN25",
+        look("PP, grey", "plastic", Hatch::Empty, [150, 150, 150], 0.5),
+        cuboid(
+            v3(0.05, -d / 2.0 - 0.02, -0.05),
+            v3(0.09, -d / 2.0 + 0.02, 0.0),
+        ),
+        false,
+    );
+    b.outline(rrect(v2(0.0, -d / 2.0), w, d, 0.0, 4));
+    b.text(v2(0.0, -d / 2.0), "ZV");
+    b.at(0.4);
+    let mut c = b.finish(
+        "steam-humidifier",
+        name,
+        "Electrode steam humidifier, its steam into the supply duct",
+        ObjectCategory::Hvac,
+        ("IfcHumidifier", "STEAMINJECTION"),
+        Mount::Wall,
+    );
+    c.object.supply = Some(crate::objects::Supply {
+        power_w: Some(power_w),
+        three_phase,
+        own_circuit: true,
+        gas_kw: None,
+    });
+    keyed(c, key)
+}
+
 /// A distribution box of a radial duct system, laid in the floor or
 /// the ceiling, `w × d × h` m.
 pub fn duct_box(key: &str, name: &str, w: f64, d: f64, h: f64) -> CatalogueObject {
