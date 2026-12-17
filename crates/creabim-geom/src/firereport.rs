@@ -130,7 +130,13 @@ fn access_paragraphs(model: &Model, setup: &creabim_core::firesetup::FireSetup) 
             _ => String::new(),
         }
     };
-    let verdict = |d: f64| if d <= limit + 1e-6 { "vyhovuje" } else { "nevyhovuje" };
+    let verdict = |d: f64| {
+        if d <= limit + 1e-6 {
+            "vyhovuje"
+        } else {
+            "nevyhovuje"
+        }
+    };
     let mut first = format!(
         "Prístupová komunikácia musí viesť aspoň do vzdialenosti {} m od stavby a od vchodu, cez ktorý sa predpokladá zásah{} (vyhl. 94/2004 § 82 ods. 1). ",
         num(limit, 0),

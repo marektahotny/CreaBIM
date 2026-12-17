@@ -3120,7 +3120,11 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 } else {
                     Verdict::Fails
                 },
-                format!("{} – {}", tr(WHAT), tr("to the entrance for the intervention")),
+                format!(
+                    "{} – {}",
+                    tr(WHAT),
+                    tr("to the entrance for the intervention")
+                ),
             )
             .at(eid)
             .need(need.clone())
@@ -3131,7 +3135,11 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
             Finding::new(
                 Step::Access,
                 Verdict::NeedsInput,
-                format!("{} – {}", tr(WHAT), tr("to the entrance for the intervention")),
+                format!(
+                    "{} – {}",
+                    tr(WHAT),
+                    tr("to the entrance for the intervention")
+                ),
             )
             .need(format!(
                 "{}: {}",
@@ -3160,7 +3168,9 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         out.push(
             Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
                 .at(*id)
-                .need(tr("gateways onto it and passages on it at least 3,5 m wide and 4,5 m high"))
+                .need(tr(
+                    "gateways onto it and passages on it at least 3,5 m wide and 4,5 m high",
+                ))
                 .article("vyhl. 94/2004 § 82 ods. 4"),
         );
         out.push(
@@ -4284,7 +4294,11 @@ mod escape_tests {
 
     /// A road outline `gap` m west of the house's walls, an entrance mark
     /// on the house's west face, and the access rows.
-    fn road_rows(gap: f64, kind: creabim_core::utility::SurfaceKind, flag: Option<bool>) -> Vec<Finding> {
+    fn road_rows(
+        gap: f64,
+        kind: creabim_core::utility::SurfaceKind,
+        flag: Option<bool>,
+    ) -> Vec<Finding> {
         let mut m = house(FireSetup {
             kind: Kind::HousingA,
             ..Default::default()
@@ -4294,7 +4308,11 @@ mod escape_tests {
             .iter()
             .map(|w| w.wall.start.x.min(w.wall.end.x) - w.wall.thickness / 2.0)
             .fold(f64::INFINITY, f64::min);
-        let y = walls.iter().map(|w| w.wall.start.y).fold(f64::INFINITY, f64::min) + 1.0;
+        let y = walls
+            .iter()
+            .map(|w| w.wall.start.y)
+            .fold(f64::INFINITY, f64::min)
+            + 1.0;
         let x = west - gap;
         let mut road = creabim_core::Sketch::polyline(
             None,
@@ -4315,7 +4333,10 @@ mod escape_tests {
         let mut entry = creabim_core::Sketch::polyline(
             None,
             creabim_core::Workplane::ground(0.0),
-            vec![glam::DVec2::new(west - 1.0, y), glam::DVec2::new(west - 1.0, y + 1.0)],
+            vec![
+                glam::DVec2::new(west - 1.0, y),
+                glam::DVec2::new(west - 1.0, y + 1.0),
+            ],
             false,
         );
         entry.mark = Some(creabim_core::utility::SiteMark::EntryBuilding);
@@ -4340,14 +4361,18 @@ mod escape_tests {
         assert!(row.have.starts_with("54,0 m"), "{}", row.have);
         let entry = far
             .iter()
-            .find(|f| f.what.ends_with(&tr("to the entrance for the intervention")))
+            .find(|f| {
+                f.what
+                    .ends_with(&tr("to the entrance for the intervention"))
+            })
             .unwrap();
         assert_eq!(entry.verdict, Verdict::Fails);
         assert!(entry.have.starts_with("53,0 m"), "{}", entry.have);
         let near = road_rows(40.0, SurfaceKind::AsphaltRoad, None);
         assert!(near
             .iter()
-            .filter(|f| f.what.starts_with(&tr("Access road for fire vehicles")) && f.verdict != Verdict::Info)
+            .filter(|f| f.what.starts_with(&tr("Access road for fire vehicles"))
+                && f.verdict != Verdict::Info)
             .all(|f| f.verdict == Verdict::Complies));
         // a paved area is no access road until switched on
         let paved = road_rows(10.0, SurfaceKind::PavedArea, None);
