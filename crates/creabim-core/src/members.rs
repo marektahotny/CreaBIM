@@ -2482,6 +2482,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Pipe(p) => p.level,
         ElementKind::Flashing(f) => f.level,
         ElementKind::Soffit(s) => s.level,
+        ElementKind::RoofWindow(w) => w.level,
         _ => return None,
     })
 }
@@ -2500,6 +2501,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Pipe(p) => &mut p.level,
         ElementKind::Flashing(f) => &mut f.level,
         ElementKind::Soffit(s) => &mut s.level,
+        ElementKind::RoofWindow(w) => &mut w.level,
         _ => return None,
     })
 }
@@ -2798,6 +2800,15 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
             .into_iter()
             .map(|(g, _)| g)
             .collect(),
+        // a roof window: its middle across the plan, its edges along or
+        // across the slope (the series' sizes)
+        ElementKind::RoofWindow(w) => crate::roofwindow::grips(model, w)
+            .into_iter()
+            .map(|(at, d)| Grip {
+                at,
+                how: d.map_or(GripMove::Flat, GripMove::Along),
+            })
+            .collect(),
         // a pipe's or duct's two ends, of every trade
         ElementKind::Pipe(p) => {
             let z = DVec3::Z * elevation(model, p.level);
@@ -3055,6 +3066,7 @@ pub fn drag_grip(
             }
         },
         ElementKind::Footing(f) => drag_footing(model, f, i, d, now, step)?,
+        ElementKind::RoofWindow(w) => crate::roofwindow::drag(model, w, i, now.truncate())?,
         ElementKind::Railing(r) => {
             if r.stair.is_none() && i < r.path.len() {
                 let z = r.path[i].z;

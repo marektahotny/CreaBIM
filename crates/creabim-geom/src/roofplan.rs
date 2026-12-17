@@ -64,6 +64,19 @@ pub fn apply(model: &Model, items: &mut Vec<PlanItem>, structural: bool) {
     if faces.is_empty() {
         return;
     }
+    // the roof windows in its slopes, from whatever level: frame and
+    // glass, seen (George 2026-12-16)
+    items.retain(|it| {
+        !matches!(
+            model.get(it.id()).map(|e| &e.kind),
+            Some(ElementKind::RoofWindow(_))
+        )
+    });
+    for e in model.iter() {
+        if let ElementKind::RoofWindow(w) = &e.kind {
+            items.extend(crate::roofwindow::plan_items(model, e, w, f64::MAX));
+        }
+    }
     // what is seen, thin and solid
     for it in items.iter_mut() {
         let (PlanItem::Line { id, pen, .. }

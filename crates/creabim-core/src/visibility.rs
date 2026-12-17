@@ -138,6 +138,9 @@ impl Category {
                 OpeningKind::Hole => Category::Openings,
                 OpeningKind::Niche => Category::Walls,
             },
+            // a roof window goes with its roof: a roof plan hides the
+            // walls' windows, not those in its slopes
+            ElementKind::RoofWindow(_) => Category::Roofs,
             ElementKind::Shaft(_) => Category::Openings,
             ElementKind::Part(p) if p.void => Category::Openings,
             _ if cutters.contains(&e.id) => Category::Openings,

@@ -720,11 +720,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
 
 /// The tools behind the Roof button's menu: the roof, then its sheet
 /// metal (klampiarske výrobky), one button for them all.
-pub const ROOF_TOOLS: [Tool; 7] = [
+pub const ROOF_TOOLS: [Tool; 8] = [
     Tool::Roof,
     Tool::Gutter,
     Tool::Downpipe,
     Tool::Soffit,
+    Tool::RoofWindow,
     Tool::Capping,
     Tool::ChimneyFlashing,
     Tool::RoofOutlet,

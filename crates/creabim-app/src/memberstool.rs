@@ -252,6 +252,8 @@ pub struct MemberSettings {
     pub pipe: crate::pipesui::PipeDraft,
     /// What the Gutter and Downpipe tools draw next.
     pub flashing: crate::flashingui::FlashingDraft,
+    /// What the Roof window tool sets next (George 2026-12-16).
+    pub roof_window: crate::roofwindowui::RoofWindowDraft,
     /// Heights and build-ups of new constructions (George 2026-11-24).
     pub place: crate::placement::Placement,
 }
@@ -300,6 +302,7 @@ impl Default for MemberSettings {
             framing_pair: true,
             pipe: Default::default(),
             flashing: Default::default(),
+            roof_window: Default::default(),
             place: Default::default(),
         }
     }
@@ -617,6 +620,7 @@ pub fn click(
         Tool::Gutter => crate::flashingui::gutter_click(doc, level, p, state, selection),
         Tool::Downpipe => crate::flashingui::downpipe_click(doc, p, state, selection),
         Tool::Soffit => crate::soffitui::click(doc, level, p, state, selection),
+        Tool::RoofWindow => crate::roofwindowui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
         }
@@ -3321,6 +3325,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::flashingui::tool_options(&m.flashing, state.tool),
         Tool::Soffit => crate::soffitui::tool_options(&m.flashing),
+        Tool::RoofWindow => crate::roofwindowui::tool_options(&m.roof_window),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
             json!({
@@ -3647,6 +3652,9 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
     match what {
         "beam.onface" => m.beam_on_face = !m.beam_on_face,
         w if w.starts_with("flashing.") => crate::flashingui::toggle_option(&mut m.flashing, w),
+        w if w.starts_with("roofwin.") => {
+            crate::roofwindowui::toggle_option(&mut m.roof_window, w);
+        }
         "niche.inside" => m.niche_outside = false,
         "niche.outside" => m.niche_outside = true,
         "hole.auto" => m.hole_host = 0,

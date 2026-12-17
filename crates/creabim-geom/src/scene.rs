@@ -270,7 +270,9 @@ fn layer_items(
                         tv - b.s0 * k,
                         Some(b.index),
                     );
-                    (b, crate::members::cut_holes(m, &holes))
+                    let m = crate::members::cut_holes(m, &holes);
+                    // the roof windows' cuts, a level head (George 2026-12-16)
+                    (b, crate::roofwindow::cut_roof(model, e, m))
                 })
                 .collect()
         }
@@ -1046,6 +1048,36 @@ fn build_scene_unjoined(
                 (mesh, crate::members::railing_color(r))
             }
             ElementKind::Circuit(_) => continue,
+            // a roof window: its frame, its glass see-through and its
+            // inner lining (plasterboard) round the cut
+            ElementKind::RoofWindow(w) => {
+                let Some(m) = crate::roofwindow::meshes(model, w) else {
+                    continue;
+                };
+                if !m.glass.indices.is_empty() {
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh: m.glass,
+                        color: GLASS_COLOR,
+                        surface: GLASS_SURFACE,
+                        ghost: false,
+                        layer: None,
+                        finish: Some("Glass"),
+                    });
+                }
+                if !m.lining.indices.is_empty() {
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh: m.lining,
+                        color: [0.95, 0.95, 0.94],
+                        surface: PLAIN_SURFACE,
+                        ghost: false,
+                        layer: None,
+                        finish: Some("Lining"),
+                    });
+                }
+                (m.frame, crate::roofwindow::frame_color(w))
+            }
         };
         // a material's look wins over the element type's default; a
         // railing's stainless or aluminium shines

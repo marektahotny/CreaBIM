@@ -155,6 +155,8 @@ impl Element {
             ElementKind::Pipe(p) => vec![p.level],
             // a soffit goes with its roof
             ElementKind::Soffit(s) => vec![s.level, s.roof],
+            // a roof window goes with its roof
+            ElementKind::RoofWindow(w) => vec![w.level, w.roof],
             // a downpipe goes with its gutter, a gutter with its roof
             ElementKind::Flashing(f) => std::iter::once(f.level)
                 .chain(match &f.item {
@@ -243,6 +245,7 @@ impl Element {
                 crate::flashing::FlashingItem::Outlet(_) => "IfcFlowTerminal",
             },
             ElementKind::Soffit(_) => "IfcCovering",
+            ElementKind::RoofWindow(_) => "IfcWindow",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -458,6 +461,7 @@ impl Element {
             ElementKind::Pipe(p) => p.validate(),
             ElementKind::Flashing(f) => f.validate(),
             ElementKind::Soffit(f) => f.validate(),
+            ElementKind::RoofWindow(w) => w.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -565,6 +569,8 @@ pub enum ElementKind {
     Flashing(crate::flashing::Flashing),
     /// The soffit under a truss roof's overhang (podhľad strechy).
     Soffit(crate::soffit::Soffit),
+    /// A roof window set into a sloped roof (strešné okno).
+    RoofWindow(crate::roofwindow::RoofWindow),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -636,6 +642,7 @@ impl ElementKind {
             ElementKind::Valve(_) => "Valve",
             ElementKind::Flashing(_) => "Flashing",
             ElementKind::Soffit(_) => "Soffit",
+            ElementKind::RoofWindow(_) => "RoofWindow",
             ElementKind::Circuit(_) => "Circuit",
         }
     }

@@ -878,6 +878,21 @@ impl Modal {
                 kept.push((e.clone(), at));
             }
         }
+        // a roof's windows go with it, about the roof's own point
+        if matches!(mode, Mode::Move | Mode::Rotate | Mode::Mirror) {
+            let roofs: Vec<(ElementId, DVec3)> = kept
+                .iter()
+                .filter(|k| matches!(k.0.kind, ElementKind::Roof(_)))
+                .map(|k| (k.0.id, k.1))
+                .collect();
+            for (roof, at) in roofs {
+                for (e, _) in creabim_core::roofwindow::in_roof(model, roof) {
+                    if !kept.iter().any(|k| k.0.id == e.id) {
+                        kept.push((e.clone(), at));
+                    }
+                }
+            }
+        }
         let own: Vec<DVec3> = kept.iter().map(|k| k.1).collect();
         let n = own.len() as f64;
         let median = own.iter().copied().sum::<DVec3>() / n;

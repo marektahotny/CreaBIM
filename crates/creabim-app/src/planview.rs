@@ -68,6 +68,8 @@ pub enum Tool {
     Downpipe,
     /// A soffit traced along a truss roof's eave (podhľad strechy).
     Soffit,
+    /// A roof window set into a sloped roof face (strešné okno).
+    RoofWindow,
     /// A parapet's capping, clicked on the parapet wall.
     Capping,
     /// The flashing round a chimney, clicked on the chimney.
@@ -143,7 +145,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 64] = [
+    pub const ALL: [Tool; 65] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -162,6 +164,7 @@ impl Tool {
         Tool::Gutter,
         Tool::Downpipe,
         Tool::Soffit,
+        Tool::RoofWindow,
         Tool::Capping,
         Tool::ChimneyFlashing,
         Tool::RoofOutlet,
@@ -260,6 +263,7 @@ impl Tool {
             Tool::Gutter => "Gutter",
             Tool::Downpipe => "Downpipe",
             Tool::Soffit => "Roof soffit",
+            Tool::RoofWindow => "Roof window",
             Tool::Capping => "Parapet capping",
             Tool::ChimneyFlashing => "Chimney flashing",
             Tool::RoofOutlet => "Roof outlet",
@@ -326,6 +330,7 @@ impl Tool {
             Tool::Stair => "Click where the stair starts, then click the way it climbs; an L or a U turns where you click. It rises to the next level in equal risers.",
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
+            Tool::RoofWindow => "Click on a sloped roof face where the window's middle goes: it is set into the roof there, the build-up cut round it and lined. Pick its series, size and glazing in the bar; drag its edges to the next size.",
             Tool::Soffit => "Click along a truss roof's eave, corner by corner: the soffit closes the overhang under the trusses' bottom chords and at their ends, and the trusses are shortened by its thickness. Click the first point to go all the way round, or the last point again (or Enter) to finish.",
             Tool::Downpipe => "Click on a gutter to put a downpipe there; move it to slide it along. The gutter falls to its downpipes, its high points midway between them.",
             Tool::Capping => "Click on a parapet wall: its capping is laid along its whole top on an OSB board and XPS in a fall towards the roof, with the corner strip at its inner foot.",
@@ -5043,6 +5048,7 @@ fn plan_click(
         | Tool::Gutter
         | Tool::Downpipe
         | Tool::Soffit
+        | Tool::RoofWindow
         | Tool::Capping
         | Tool::ChimneyFlashing
         | Tool::RoofOutlet => crate::memberstool::click(doc, level, tool, p, state, selection),

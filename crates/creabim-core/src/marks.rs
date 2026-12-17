@@ -64,6 +64,8 @@ impl MarkClass {
                 OpeningKind::Window => MarkClass::Window,
                 OpeningKind::Hole | OpeningKind::Niche => return None,
             },
+            // a roof window is numbered with the windows (O-01…)
+            ElementKind::RoofWindow(_) => MarkClass::Window,
             ElementKind::Column(_) => MarkClass::Column,
             ElementKind::Beam(_) => MarkClass::Beam,
             ElementKind::Stair(_) => MarkClass::Stair,
@@ -332,6 +334,7 @@ fn plan_position(model: &Model, e: &Element) -> Option<DVec2> {
             ElementKind::Wall(w) => Some(w.start + w.direction() * (o.offset + o.width / 2.0)),
             _ => None,
         },
+        ElementKind::RoofWindow(w) => Some(w.at),
         ElementKind::Wall(w) => Some((w.start + w.end) / 2.0),
         ElementKind::Slab(s) => mid(&s.boundary),
         ElementKind::Roof(r) => mid(&r.boundary),
@@ -422,6 +425,9 @@ pub fn auto_marks(
                 let key = match model.get(item.3).map(|e| &e.kind) {
                     Some(ElementKind::Opening(o)) if rule.alike => {
                         Some(crate::joinery::kind_key(o))
+                    }
+                    Some(ElementKind::RoofWindow(w)) if rule.alike => {
+                        Some(crate::roofwindow::kind_key(w))
                     }
                     _ => None,
                 };
@@ -571,8 +577,12 @@ pub fn duplicates(model: &Model) -> Vec<(String, Vec<ElementId>)> {
             // types are counted through their objects; ceilings of one
             // build-up share their mark (PDH1, George 2026-11-23)
             None
-        } else if let (ElementKind::Opening(o), true) = (
-            &e.kind,
+        } else if let (Some(key), true) = (
+            match &e.kind {
+                ElementKind::Opening(o) => Some(crate::joinery::kind_key(o)),
+                ElementKind::RoofWindow(w) => Some(crate::roofwindow::kind_key(w)),
+                _ => None,
+            },
             MarkClass::of(&e.kind)
                 .and_then(|c| rules.rule(c))
                 .is_some_and(|r| r.alike),
@@ -581,7 +591,7 @@ pub fn duplicates(model: &Model) -> Vec<(String, Vec<ElementId>)> {
             marks
                 .get(&e.id)
                 .cloned()
-                .filter(|m| seen_alike.insert((m.clone(), crate::joinery::kind_key(o))))
+                .filter(|m| seen_alike.insert((m.clone(), key)))
         } else {
             marks.get(&e.id).cloned()
         };

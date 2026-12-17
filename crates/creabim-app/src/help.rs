@@ -390,6 +390,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         Tool::Stair | Tool::Railing => "stairs-railings",
         Tool::Gutter
         | Tool::Soffit
+        | Tool::RoofWindow
         | Tool::Downpipe
         | Tool::Capping
         | Tool::ChimneyFlashing
@@ -419,7 +420,10 @@ pub fn element_page(kind: &ElementKind) -> &'static str {
         ElementKind::Opening(o) if o.is_niche() => "holes#niches",
         ElementKind::Opening(_) => "doors-windows",
         ElementKind::Slab(_) => "slabs",
-        ElementKind::Roof(_) | ElementKind::Flashing(_) | ElementKind::Soffit(_) => "roofs",
+        ElementKind::Roof(_)
+        | ElementKind::Flashing(_)
+        | ElementKind::Soffit(_)
+        | ElementKind::RoofWindow(_) => "roofs",
         ElementKind::Column(_) | ElementKind::Beam(_) => "columns-beams",
         ElementKind::Stair(_) | ElementKind::Railing(_) => "stairs-railings",
         ElementKind::Footing(_) => "footings",

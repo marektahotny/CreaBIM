@@ -1991,6 +1991,19 @@ pub fn plan_view_with(
             // a pipe in the plan of the storey its height lies in, a riser
             // in every storey it passes (George 2026-11-30)
             ElementKind::Pipe(p) => crate::mep::pipe_shown(&storeys, p, level, window),
+            // a roof window in its roof's level's plan and in the plan of
+            // the storey under it (the attic's)
+            ElementKind::RoofWindow(w) => {
+                w.level == level
+                    || creabim_core::roofwindow::place(model, w)
+                        .and_then(|p| {
+                            creabim_core::roofwindow::floor_under(
+                                model,
+                                p.plane(p.point(p.s0, 0.0)),
+                            )
+                        })
+                        .is_some_and(|(l, _)| l == level)
+            }
             k => creabim_core::members::level_of(k) == Some(level),
         };
         if on_level && (targets.contains(&e.id) || matches!(e.kind, ElementKind::FreeMesh(_))) {
@@ -2422,6 +2435,12 @@ pub fn plan_view_with(
             ElementKind::Flashing(f) => {
                 let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
                 items.extend(crate::flashing::plan_items(model, e, f, z));
+            }
+            // a roof window: its frame and glass, over the cut a thin dash
+            // and two dots (George 2026-12-16)
+            ElementKind::RoofWindow(w) if on_level => {
+                let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
+                items.extend(crate::roofwindow::plan_items(model, e, w, z));
             }
             // a roof over the top of the range is not seen (George
             // 2026-11-21: the plan's "Horná hrana rezu" decides)
