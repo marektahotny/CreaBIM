@@ -2908,6 +2908,71 @@ pub fn objects(d: &Design, o: &Opts) -> Vec<CatalogueObject> {
     out
 }
 
+/// The electric supply a ventilation device of catalogue key `key` takes
+/// (George 2026-12-17: every device with several connections, in ELI too):
+/// a room unit's power from its sheet on an ordinary circuit; a central
+/// unit and a humidifier on their own, with their power where known.
+pub fn supply_of_key(key: &str) -> Option<creabim_core::objects::Supply> {
+    use creabim_core::objects::Supply;
+    let cat = catalogue();
+    if let Some(code) = key.strip_prefix(ROOM_UNIT_KEY) {
+        let w = cat.room_units.iter().find(|u| u.code == code)?.power_w?;
+        return Some(Supply::single(w, false));
+    }
+    if let Some(code) = key.strip_prefix(UNIT_KEY) {
+        let u = cat.units.iter().find(|u| u.code == code)?;
+        return Some(Supply {
+            power_w: u.power_max_w,
+            three_phase: false,
+            own_circuit: true,
+            gas_kw: None,
+        });
+    }
+    if let Some(code) = key.strip_prefix(HUMID_KEY) {
+        let h = crate::humidifier::by_code(code)?;
+        return Some(Supply {
+            power_w: Some(h.power_w),
+            three_phase: h.phases == 3,
+            own_circuit: true,
+            gas_kw: None,
+        });
+    }
+    None
+}
+
+/// Ventilation devices placed before they had an electric supply (a
+/// project drawn with an older version): their types get it, as the
+/// design places them now. None when there is nothing to mend.
+pub fn mend_supplies(model: &Model) -> Option<Transaction> {
+    use creabim_core::{ElementType, TypeParams};
+    let mut tx = Transaction::new("Napájanie zariadení VZT");
+    for e in model.iter() {
+        let ElementKind::ElementType(ElementType {
+            params: TypeParams::Object(t),
+            ..
+        }) = &e.kind
+        else {
+            continue;
+        };
+        if t.supply.is_some() {
+            continue;
+        }
+        let Some(s) = t.catalogue.as_deref().and_then(supply_of_key) else {
+            continue;
+        };
+        let mut after = e.clone();
+        if let ElementKind::ElementType(ElementType {
+            params: TypeParams::Object(t),
+            ..
+        }) = &mut after.kind
+        {
+            t.supply = Some(s);
+        }
+        tx = tx.replace(e.clone(), after);
+    }
+    (!tx.ops.is_empty()).then_some(tx)
+}
+
 /// The distribution box the most ducts on one side fit.
 fn box_item(d: &Design) -> Option<&'static Item> {
     let cat = catalogue();
@@ -4350,6 +4415,45 @@ mod tests {
             .lines
             .iter()
             .any(|l| l.name.starts_with("Elektródový parný zvlhčovač 4 kg/h")));
+    }
+
+    #[test]
+    fn units_placed_without_a_supply_get_it_on_opening() {
+        use creabim_core::{ElementType, TypeParams};
+        let cat = catalogue();
+        let ru = &cat.room_units[0];
+        let mut c = cat_objects::room_hrv(
+            &format!("{ROOM_UNIT_KEY}{}", ru.code),
+            &ru.name,
+            ru.hole,
+            0.4,
+            2.0,
+        );
+        c.object.supply = None;
+        let mut doc = creabim_core::Document::from_model(creabim_core::starter::starter_house());
+        let (tx, _) = creabim_core::objects::add_to_model(doc.model(), &c);
+        doc.commit(tx).unwrap();
+        let tx = mend_supplies(doc.model()).expect("a type to mend");
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        let t = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::ElementType(ElementType {
+                    params: TypeParams::Object(t),
+                    ..
+                }) if t
+                    .catalogue
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with(ROOM_UNIT_KEY)) =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(t.supply.and_then(|s| s.power_w), ru.power_w);
+        assert!(mend_supplies(m).is_none());
     }
 
     fn kept_opts_of(model: &Model) -> Option<crate::airheater::Opts> {

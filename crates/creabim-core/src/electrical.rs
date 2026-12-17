@@ -119,9 +119,10 @@ impl DeviceKind {
 /// What the object `e` is to a circuit; none for anything not electrical.
 pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
     use crate::objects::ObjectCategory;
-    // an extract fan drawn on its duct: a load (George 2026-12-17)
+    // an extract fan drawn on its duct, a circulating pump on its pipe:
+    // a load (George 2026-12-17)
     if let ElementKind::Valve(v) = &e.kind {
-        return is_fan(&v.kind).then_some(DeviceKind::Appliance);
+        return is_powered(&v.kind).then_some(DeviceKind::Appliance);
     }
     let ElementKind::Object(_) = &e.kind else {
         return None;
@@ -179,6 +180,12 @@ pub fn is_others(model: &Model, e: &Element) -> bool {
         .any(|t| t.owns(model, e))
 }
 
+/// Does a valve of this kind take electricity: a fan on its duct, a
+/// circulating pump on its pipe?
+pub fn is_powered(kind: &str) -> bool {
+    is_fan(kind) || kind == "cerpadlo"
+}
+
 /// Is a valve of this kind an electric fan on its duct?
 pub fn is_fan(kind: &str) -> bool {
     kind == "ventilator"
@@ -192,7 +199,7 @@ pub fn devices(model: &Model) -> Vec<Device<'_>> {
         .iter()
         .filter_map(|e| match &e.kind {
             ElementKind::Object(o) => Some((e, Cow::Borrowed(o), device_kind(model, e)?)),
-            ElementKind::Valve(v) if is_fan(&v.kind) => {
+            ElementKind::Valve(v) if is_powered(&v.kind) => {
                 let pipe = v.host(model)?;
                 let at = v.at(pipe);
                 let mut o = Object::new(pipe.level, at.truncate(), 0.0);

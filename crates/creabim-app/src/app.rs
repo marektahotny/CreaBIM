@@ -16554,6 +16554,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
         tx.ops.extend(t.ops);
         any = true;
     }
+    // ventilation devices placed before they had an electric supply
+    // (George 2026-12-17: VZT units in ELI)
+    if let Some(t) = creabim_services::recuperation::mend_supplies(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
     // footings named in Slovak, not "Strip footing" (George 2026-12-10)
     if let Some(t) = creabim_core::footing::mend_names(&model) {
         tx.ops.extend(t.ops);
