@@ -140,6 +140,8 @@ mod memo;
 mod normtablesui;
 #[path = "objectsui.rs"]
 mod objectsui;
+#[path = "parcelask.rs"]
+pub(crate) mod parcelask;
 #[path = "parkui.rs"]
 mod parkui;
 #[path = "printui.rs"]
@@ -631,6 +633,8 @@ pub struct CreaBimApp {
     project_draft: Option<creabim_core::ProjectInfo>,
     /// The map's parcels picked for the plot (Project information).
     pub(crate) plot_pick: Option<crate::plotpick::PlotPick>,
+    /// The cadastre asked for the parcels a map leaves without a number.
+    pub(crate) parcel_ask: parcelask::ParcelAsk,
     /// Export > IFC: the window asking how walls and slabs go out (MU20).
     ifc_dialog: bool,
     /// The New project window, with the classic panels.
@@ -888,6 +892,7 @@ impl CreaBimApp {
             schedule_export: None,
             project_draft: None,
             plot_pick: None,
+            parcel_ask: Default::default(),
             ifc_dialog: false,
             new_project_classic: false,
             recent_cards: Vec::new(),
@@ -15417,6 +15422,8 @@ impl eframe::App for CreaBimApp {
         if !ui.input(|i| i.pointer.any_down()) {
             self.keep_trade_tags();
         }
+        // the parcels a map leaves without a number, for the long profiles
+        self.ask_unnamed_parcels(&ui.ctx().clone());
         // never lose work to a close: unsaved changes ask first
         if ui.ctx().input(|i| i.viewport().close_requested()) && !self.close_ok && self.unsaved() {
             ui.ctx()

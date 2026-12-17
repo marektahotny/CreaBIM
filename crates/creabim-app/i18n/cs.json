@@ -11733,6 +11733,8 @@
  "no parcel there": "tam není parcela",
  "the cadastre has there no.": "katastr má na tom místě p. č.",
  "the cadastre's service is out of order for now": "služba katastru je dočasně nedostupná",
+ "The parcel numbers the map leaves out could not be asked from the cadastre": "Čísla parcel, která mapa neuvádí, se nepodařilo zjistit z katastru",
+ "Parcel numbers the map leaves out, from the cadastre:": "Čísla parcel, která mapa neuvádí, zjištěná z katastru:",
  "no connection to the cadastre": "není spojení s katastrem",
  "Cesspit Klartec": "Jímka Klartec",
  "Cesspit Klartec KL AN {} ({} m³)": "Jímka Klartec KL AN {} ({} m³)",
