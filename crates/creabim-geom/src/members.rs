@@ -512,6 +512,7 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
             let mut body = m.frame;
             body.append(&m.glass);
             body.append(&m.kerb);
+            body.append(&m.tube);
             (body, crate::roofwindow::frame_color(w))
         }
         _ => return None,

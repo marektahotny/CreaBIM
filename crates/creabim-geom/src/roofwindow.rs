@@ -20,7 +20,9 @@ pub fn frame_color(w: &RoofWindow) -> [f32; 3] {
         Some(roofwindow::Finish::WoodWhite)
         | Some(roofwindow::Finish::WoodPu)
         | Some(roofwindow::Finish::Pvc) => [0.94, 0.94, 0.92],
-        None => [0.80, 0.80, 0.80],
+        // a sun tunnel's black polyurethane frame (the maker's EPD)
+        Some(roofwindow::Finish::Pur) => [0.16, 0.16, 0.17],
+        Some(roofwindow::Finish::Unstated) | None => [0.80, 0.80, 0.80],
     }
 }
 
@@ -92,13 +94,21 @@ pub struct Meshes {
     pub lining: TriMesh,
     /// A rooflight's kerb (and wedge adapter) under its frame.
     pub kerb: TriMesh,
+    /// A sun tunnel's tube down to the ceiling, and its ring there.
+    pub tube: TriMesh,
 }
+
+/// A sun tunnel's tube's colour: its reflective inside, silvery.
+pub const TUBE_COLOR: [f32; 3] = [0.78, 0.79, 0.81];
 
 /// A rooflight's kerb's colour.
 pub const KERB_COLOR: [f32; 3] = [0.62, 0.63, 0.64];
 
 pub fn meshes(model: &Model, w: &RoofWindow) -> Option<Meshes> {
     let p = roofwindow::place(model, w)?;
+    if w.is_tunnel() {
+        return tunnel_meshes(model, w, &p);
+    }
     if w.on_kerb() {
         return kerb_meshes(w, &p);
     }
@@ -181,6 +191,7 @@ pub fn meshes(model: &Model, w: &RoofWindow) -> Option<Meshes> {
         glass,
         lining,
         kerb: TriMesh::default(),
+        tube: TriMesh::default(),
     })
 }
 
@@ -302,6 +313,121 @@ fn kerb_meshes(w: &RoofWindow, p: &Place) -> Option<Meshes> {
         glass,
         lining,
         kerb,
+        tube: TriMesh::default(),
+    })
+}
+
+/// A closed round disc (a short cylinder) from `a` to `b`, radius `r`.
+pub fn disc(a: DVec3, b: DVec3, r: f64) -> TriMesh {
+    // facets under 8° apart, so a view draws only the outline
+    const N: usize = 64;
+    let d = (b - a).normalize_or(DVec3::Z);
+    let u = d.any_orthonormal_vector();
+    let v = d.cross(u);
+    let at = |k: usize| {
+        let t = k as f64 / N as f64 * std::f64::consts::TAU;
+        u * t.cos() + v * t.sin()
+    };
+    let mut m = TriMesh::default();
+    for k in 0..N {
+        let (o0, o1) = (at(k), at(k + 1));
+        // the side
+        m.add_quad(
+            [a + o0 * r, a + o1 * r, b + o1 * r, b + o0 * r],
+            (o0 + o1).normalize(),
+        );
+        // the two caps, a triangle each
+        m.add_polygon(&[a, a + o1 * r, a + o0 * r], &[[0, 1, 2]], -d);
+        m.add_polygon(&[b, b + o0 * r, b + o1 * r], &[[0, 1, 2]], d);
+    }
+    m
+}
+
+/// How thick a sun tunnel's tube's wall is drawn: the maker gives none.
+const TUBE_WALL: f64 = 0.003;
+
+/// A closed hollow cylinder from `a` to `b`, outer radius `r`, its wall
+/// `t` thick.
+pub fn hollow(a: DVec3, b: DVec3, r: f64, t: f64) -> TriMesh {
+    // facets under 8° apart, so a view draws only the outline
+    const N: usize = 64;
+    let d = (b - a).normalize_or(DVec3::Z);
+    let u = d.any_orthonormal_vector();
+    let v = d.cross(u);
+    let at = |k: usize| {
+        let x = k as f64 / N as f64 * std::f64::consts::TAU;
+        u * x.cos() + v * x.sin()
+    };
+    let ri = (r - t).max(0.0);
+    let mut m = TriMesh::default();
+    for k in 0..N {
+        let (o0, o1) = (at(k), at(k + 1));
+        let n = (o0 + o1).normalize();
+        m.add_quad([a + o0 * r, a + o1 * r, b + o1 * r, b + o0 * r], n);
+        m.add_quad([a + o1 * ri, a + o0 * ri, b + o0 * ri, b + o1 * ri], -n);
+        m.add_quad([a + o0 * ri, a + o1 * ri, a + o1 * r, a + o0 * r], -d);
+        m.add_quad([b + o0 * r, b + o1 * r, b + o1 * ri, b + o0 * ri], d);
+    }
+    m
+}
+
+/// How thick a sun tunnel's frame and glass module are drawn: the maker
+/// gives no height over the roofing, so it lies thin on it.
+const TUNNEL_SKIN: f64 = 0.01;
+
+/// A sun tunnel (George 2026-12-17, the maker's sections and sheets): its
+/// square frame on the roofing round the opening, its round glass module
+/// in it, its tube square to the roof through the build-up and plumb down
+/// to the ceiling, and its ring in the ceiling's hole.
+fn tunnel_meshes(model: &Model, w: &RoofWindow, p: &Place) -> Option<Meshes> {
+    let z = w.size()?;
+    let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    let frame_out = (w.length / 2.0 * cos, w.width / 2.0);
+    let r = z.tube.unwrap_or(350.0) / 2000.0;
+    // the frame's inside: the round module's square
+    let frame_in = (r * cos, r);
+    let frame = ring(p, frame_out, frame_in, &|_| 0.0, &|_| TUNNEL_SKIN);
+    // the glass module: a disc square to the slope
+    let n = p.normal();
+    let c0 = w.at.extend(p.top(w.at));
+    let glass = disc(c0, c0 + n * TUNNEL_SKIN, r);
+    let mut tube = TriMesh::default();
+    if let Some(t) = roofwindow::tube(model, w) {
+        let end = t.end.unwrap_or(t.elbow);
+        let mut path = vec![t.top];
+        if (t.top - t.elbow).truncate().length() > 1e-4 {
+            path.push(t.elbow);
+        }
+        path.push(end);
+        // its thin wall, closed, so a section cuts two strips of it; at
+        // the elbow each part runs on past the bend's corner so they meet
+        // with no notch
+        let r = t.d / 2.0;
+        let bend = |i: usize| -> f64 {
+            if i == 0 || i + 1 >= path.len() {
+                return 0.0;
+            }
+            let a = (path[i] - path[i - 1]).normalize_or_zero();
+            let b = (path[i + 1] - path[i]).normalize_or_zero();
+            r * (a.angle_between(b) / 2.0).tan()
+        };
+        for i in 0..path.len() - 1 {
+            let dir = (path[i + 1] - path[i]).normalize_or_zero();
+            let a = path[i] - dir * bend(i);
+            let b = path[i + 1] + dir * bend(i + 1);
+            tube.append(&hollow(a, b, r, TUBE_WALL));
+        }
+        if t.end.is_some() {
+            // the ring and diffuser in the ceiling's hole, flush under it
+            tube.append(&disc(end, end - DVec3::Z * TUNNEL_SKIN, t.hole / 2.0));
+        }
+    }
+    Some(Meshes {
+        frame,
+        glass,
+        lining: TriMesh::default(),
+        kerb: TriMesh::default(),
+        tube,
     })
 }
 
@@ -405,6 +531,9 @@ pub fn plan_items(model: &Model, e: &Element, w: &RoofWindow, z: f64) -> Vec<Pla
     };
     let outline = roofwindow::outline(&p, w);
     let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    if w.is_tunnel() {
+        return tunnel_plan(model, e, w, &p, z, pen);
+    }
     let glass = match w.size().and_then(|z| z.glass).filter(|_| w.on_kerb()) {
         // a rooflight: its glazing's size from the maker's sections
         Some([a, b]) => {
@@ -430,6 +559,49 @@ pub fn plan_items(model: &Model, e: &Element, w: &RoofWindow, z: f64) -> Vec<Pla
     };
     let mut out = vec![];
     for ring in [outline, glass] {
+        for i in 0..ring.len() {
+            out.push(PlanItem::Line {
+                id: e.id,
+                pen,
+                a: ring[i],
+                b: ring[(i + 1) % ring.len()],
+            });
+        }
+    }
+    out
+}
+
+/// A sun tunnel in plan: its frame's outline and its round module on
+/// the roof, and its ring in the ceiling, each a thin dash and two dots
+/// over the cut.
+fn tunnel_plan(
+    model: &Model,
+    e: &Element,
+    w: &RoofWindow,
+    p: &Place,
+    z: f64,
+    pen: Pen,
+) -> Vec<PlanItem> {
+    let cos = 1.0 / (1.0 + p.grad * p.grad).sqrt();
+    let r = w.size().and_then(|z| z.tube).unwrap_or(350.0) / 2000.0;
+    let module: Vec<glam::DVec2> = (0..32)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / 32.0;
+            p.point(t.sin() * r * cos, t.cos() * r)
+        })
+        .collect();
+    let mut rings: Vec<(Vec<glam::DVec2>, Pen)> =
+        vec![(roofwindow::outline(p, w), pen), (module, pen)];
+    if let Some((end, t)) = roofwindow::tube(model, w).and_then(|t| Some((t.end?, t))) {
+        let ring_pen = if end.z > z + 1e-6 {
+            Pen::Overhead
+        } else {
+            Pen::Projection
+        };
+        rings.push((roofwindow::circle(end.truncate(), t.hole), ring_pen));
+    }
+    let mut out = vec![];
+    for (ring, pen) in rings {
         for i in 0..ring.len() {
             out.push(PlanItem::Line {
                 id: e.id,
@@ -519,5 +691,46 @@ mod tests {
             let e = m.get(rid).unwrap();
             assert_eq!(plan_items(&m, e, &w, 1.0).len(), 8);
         }
+    }
+
+    #[test]
+    fn a_sun_tunnel_has_its_frame_module_and_tube_to_the_ceiling() {
+        use creabim_core::{ElementKind, Slab, Transaction};
+        let (mut m, rid) = flat_roof();
+        let lid = match &m.get(rid).unwrap().kind {
+            ElementKind::Roof(r) => r.level,
+            _ => unreachable!(),
+        };
+        let mut slab = Slab::new(
+            lid,
+            creabim_core::polygon::rectangle(glam::DVec2::ZERO, glam::DVec2::new(10.0, 8.0)),
+            0.25,
+        );
+        slab.top_offset = -1.0;
+        let w =
+            RoofWindow::new(&m, rid, glam::DVec2::new(5.0, 4.0), "tunnel-flat-v", "0K14").unwrap();
+        let we = Element::new("Svetlovod", ElementKind::RoofWindow(w.clone()));
+        Transaction::new("t")
+            .insert(Element::new("Strop", ElementKind::Slab(slab)))
+            .insert(we)
+            .apply(&mut m)
+            .unwrap();
+        let ms = meshes(&m, &w).unwrap();
+        assert!(ms.glass.is_closed());
+        assert!(!ms.frame.indices.is_empty());
+        // the tube reaches down to the slab's underside
+        let low = ms
+            .tube
+            .positions
+            .iter()
+            .map(|p| p[2] as f64)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (low - (3.0 - 1.0 - 0.25 - TUNNEL_SKIN)).abs() < 1e-4,
+            "{low}"
+        );
+        // its plan: the frame, the round module and the ceiling's ring
+        let e = m.get(rid).unwrap();
+        assert_eq!(plan_items(&m, e, &w, 1.0).len(), 4 + 32 + 32);
     }
 }

@@ -25,6 +25,8 @@ pub struct RoofWindowDraft {
     pub thermo: bool,
     /// The Rooflight tool's: rooflights on a kerb only.
     pub rooflight: bool,
+    /// The Sun tunnel tool's: sun tunnels only.
+    pub tunnel: bool,
 }
 
 impl Default for RoofWindowDraft {
@@ -64,6 +66,7 @@ impl Default for RoofWindowDraft {
             glazing,
             thermo: false,
             rooflight: false,
+            tunnel: false,
         }
     }
 }
@@ -90,6 +93,31 @@ impl RoofWindowDraft {
             glazing,
             thermo: false,
             rooflight: true,
+            tunnel: false,
+        }
+    }
+
+    /// The Sun tunnel tool's: the rigid tunnel for profiled roofing,
+    /// its 350 mm tube (the size the maker's EPD gives values for).
+    pub fn tunnel() -> Self {
+        let s = roofwindow::catalogue()
+            .iter()
+            .find(|s| s.kind == roofwindow::Kind::Tunnel);
+        let series = s.map(|s| s.id.clone()).unwrap_or_default();
+        let size = s
+            .and_then(|s| s.size("0K14").or(s.sizes.first()))
+            .map(|z| z.code.clone())
+            .unwrap_or_default();
+        let glazing = s
+            .and_then(|s| roofwindow::best_glazing_in(s, &size))
+            .unwrap_or_default();
+        Self {
+            series,
+            size,
+            glazing,
+            thermo: false,
+            rooflight: false,
+            tunnel: true,
         }
     }
 
@@ -99,7 +127,9 @@ impl RoofWindowDraft {
 
     /// Its bar's keys' head.
     fn prefix(&self) -> &'static str {
-        if self.rooflight {
+        if self.tunnel {
+            "tunnel"
+        } else if self.rooflight {
             "rooflight"
         } else {
             "roofwin"
@@ -108,9 +138,13 @@ impl RoofWindowDraft {
 
     /// The catalogue's series this tool sets.
     fn catalogue(&self) -> impl Iterator<Item = &'static Series> + '_ {
-        roofwindow::catalogue()
-            .iter()
-            .filter(move |s| s.kind.on_kerb() == self.rooflight)
+        roofwindow::catalogue().iter().filter(move |s| {
+            if self.tunnel {
+                s.kind == roofwindow::Kind::Tunnel
+            } else {
+                s.kind != roofwindow::Kind::Tunnel && s.kind.on_kerb() == self.rooflight
+            }
+        })
     }
 }
 
@@ -169,6 +203,15 @@ pub fn series_label(s: &Series) -> String {
 }
 
 fn size_label(z: &roofwindow::Size) -> String {
+    if let Some(d) = z.tube {
+        // a sun tunnel by its tube, its frame after it
+        return format!(
+            "Ø {d:.0} mm ({} {:.0} × {:.0})",
+            crate::i18n::tr("frame"),
+            z.w,
+            z.h
+        );
+    }
     match z.opening {
         // a rooflight by its building opening, its frame after it
         Some([a, b]) => format!(
@@ -187,7 +230,16 @@ fn glazing_label(g: &roofwindow::Glazing) -> String {
         t.push_str(&format!(", Uw {}", crate::i18n::num(u, 2)));
     }
     if let Some(u) = g.urc {
-        t.push_str(&format!(", Urc {}", crate::i18n::num(u, 2)));
+        // a sun tunnel has no kerb: its U by EN 1873 as the maker writes it
+        let sym = if g.uw.is_none() && g.ug.is_none() {
+            "U"
+        } else {
+            "Urc"
+        };
+        t.push_str(&format!(", {sym} {}", crate::i18n::num(u, 2)));
+    }
+    if t.is_empty() {
+        t = crate::i18n::tr("not given by the maker");
     }
     if g.thermo_only {
         t.push_str(&format!(
@@ -262,15 +314,18 @@ pub fn click(
     selection: &mut crate::selection::Selection,
 ) -> Result<(), creabim_core::ModelError> {
     let model = doc.model();
+    let tunnel = tool == crate::planview::Tool::SunTunnel;
     let rooflight = tool == crate::planview::Tool::Rooflight;
-    let roof = match roof_at(model, level, p, rooflight) {
+    let roof = match roof_at(model, level, p, rooflight || tunnel) {
         Ok(r) => r,
         Err(why) => {
             state.status = Some(why.into());
             return Ok(());
         }
     };
-    let d = if rooflight {
+    let d = if tunnel {
+        &state.members.sun_tunnel
+    } else if rooflight {
         &state.members.rooflight
     } else {
         &state.members.roof_window
@@ -296,7 +351,9 @@ pub fn click(
         ));
         return Ok(());
     }
-    let (name, undo) = if rooflight {
+    let (name, undo) = if tunnel {
+        ("Sun tunnel", "Set sun tunnel")
+    } else if rooflight {
         ("Rooflight", "Set rooflight")
     } else {
         ("Roof window", "Set roof window")
@@ -307,6 +364,7 @@ pub fn click(
     selection.only(id);
     state.status = Some(match c.problems.first() {
         Some(p) => p.clone(),
+        None if tunnel => "Sun tunnel set: its Properties show its tube down to the ceiling, the hole there and the extensions it needs.".into(),
         None if rooflight => "Rooflight set: its Properties show the pitch, its kerb and its glazing's values.".into(),
         None => "Roof window set: its Properties show the pitch, the heights above the floor and the rafters either side.".into(),
     });
@@ -319,7 +377,13 @@ pub fn tool_options(d: &RoofWindowDraft) -> Vec<serde_json::Value> {
     let s = d.series();
     let k = d.prefix();
     let mut out = vec![
-        if d.rooflight {
+        if d.tunnel {
+            json!({
+                "kind": "menu", "key": format!("{k}.series"), "label": "Sun tunnel",
+                "value": s.map(series_label).unwrap_or_default(),
+                "hint": "For profiled or flat roofing on a sloped roof, or for a flat roof, and the pitches it fits (from the maker's sheets)",
+            })
+        } else if d.rooflight {
             json!({
                 "kind": "menu", "key": format!("{k}.series"), "label": "Rooflight",
                 "value": s.map(series_label).unwrap_or_default(),
@@ -335,7 +399,9 @@ pub fn tool_options(d: &RoofWindowDraft) -> Vec<serde_json::Value> {
         json!({
             "kind": "menu", "key": format!("{k}.size"), "label": "Size",
             "value": s.and_then(|s| s.size(&d.size)).map(size_label).unwrap_or_default(),
-            "hint": if d.rooflight {
+            "hint": if d.tunnel {
+                "The tube's diameter and the frame's outside"
+            } else if d.rooflight {
                 "The building opening it is named by, across × along, and its frame's outside"
             } else {
                 "The frame's outside, across the slope × up it"
@@ -347,7 +413,7 @@ pub fn tool_options(d: &RoofWindowDraft) -> Vec<serde_json::Value> {
             "hint": "The glazing and the window's Uw by the maker's sheet",
         }),
     ];
-    if !d.rooflight {
+    if !d.rooflight && !d.tunnel {
         out.push(json!({
             "kind": "toggle", "id": "member:roofwin.thermo", "label": "Insulating set", "on": d.thermo,
             "icon": "layers",
@@ -463,21 +529,27 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
         return label;
     };
     let kerbed = s.kind.on_kerb();
-    crate::props::Combo::new(if kerbed { "Rooflight" } else { "Roof window" })
-        .selected_text(series_label(s))
-        .show_ui(ui, |ui| {
-            for x in roofwindow::catalogue()
-                .iter()
-                .filter(|x| x.kind.on_kerb() == kerbed)
+    let tunnel = s.kind == roofwindow::Kind::Tunnel;
+    let same =
+        |x: &Series| (x.kind == roofwindow::Kind::Tunnel) == tunnel && x.kind.on_kerb() == kerbed;
+    crate::props::Combo::new(if tunnel {
+        "Sun tunnel"
+    } else if kerbed {
+        "Rooflight"
+    } else {
+        "Roof window"
+    })
+    .selected_text(series_label(s))
+    .show_ui(ui, |ui| {
+        for x in roofwindow::catalogue().iter().filter(|x| same(x)) {
+            if ui.selectable_label(x.id == s.id, series_label(x)).clicked()
+                && x.id != s.id
+                && w.set_series(&x.id)
             {
-                if ui.selectable_label(x.id == s.id, series_label(x)).clicked()
-                    && x.id != s.id
-                    && w.set_series(&x.id)
-                {
-                    label = "Roof window series";
-                }
+                label = "Roof window series";
             }
-        });
+        }
+    });
     let s = w.series().unwrap_or(s);
     crate::props::Combo::new("Size")
         .selected_text(s.size(&w.size).map(size_label).unwrap_or_default())
@@ -545,6 +617,7 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
             });
     }
     if !kerbed
+        && !tunnel
         && crate::props::switch(ui, &mut w.thermo, t("Insulating set"))
             .on_hover_text(t(
                 "With the maker's insulating frame and collar round the window: the lower Uw its sheet gives",
@@ -554,7 +627,8 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
         label = "Roof window insulating set";
     }
     let mut lining = !w.no_lining;
-    if crate::props::switch(ui, &mut lining, t("Inner lining"))
+    if !tunnel
+        && crate::props::switch(ui, &mut lining, t("Inner lining"))
         .on_hover_text(t(if kerbed {
             "The building opening lined inside (plasterboard), plumb all round up into the kerb"
         } else {
@@ -568,7 +642,7 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
     // where it sits, checked
     let c = roofwindow::check(model, w);
     // a rooflight on a level roof turns in plan
-    if kerbed && c.pitch.abs() < 1e-6 && roofwindow::place(model, w).is_some() {
+    if (kerbed || tunnel) && c.pitch.abs() < 1e-6 && roofwindow::place(model, w).is_some() {
         let mut deg = w.angle.to_degrees();
         if crate::props::row(ui, "Rotation", |ui| {
             crate::props::fill(
@@ -612,7 +686,11 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
         "{}: {}° ({} {})",
         t("Roof pitch"),
         crate::i18n::num(c.pitch, 1),
-        t("the window fits"),
+        t(if tunnel {
+            "the sun tunnel fits"
+        } else {
+            "the window fits"
+        }),
         s.pitch_range()
     )];
     if let Some(b) = c.top {
@@ -664,7 +742,42 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
             lines.push(l);
         }
     }
-    if let Some(a) = w.glazed_area() {
+    if tunnel {
+        // its frame, its tube down to the ceiling and the hole there
+        lines.push(format!(
+            "{}: {:.0} × {:.0} mm",
+            t("Frame outside"),
+            w.width * 1000.0,
+            w.length * 1000.0
+        ));
+        if let Some(tb) = roofwindow::tube(model, w) {
+            let mut l = format!("{}: Ø {:.0} mm", t("Light tube"), tb.d * 1000.0);
+            if let Some(len) = tb.length() {
+                l.push_str(&format!(
+                    ", {} {} m",
+                    t("length about"),
+                    crate::i18n::num(len, 2)
+                ));
+            }
+            lines.push(l);
+            if tb.end.is_some() {
+                lines.push(format!(
+                    "{}: Ø {:.0} mm",
+                    t("Hole in the ceiling"),
+                    tb.hole * 1000.0
+                ));
+            }
+        }
+        if let Some([a, b]) = s.reach {
+            lines.push(format!(
+                "{}: {}–{} m",
+                t("The basic set reaches from the ceiling to the battens"),
+                crate::i18n::num(a, 2),
+                crate::i18n::num(b, 2)
+            ));
+        }
+    }
+    if let Some(a) = w.glazed_area().filter(|_| !tunnel) {
         lines.push(format!(
             "{}: {} m²",
             t("Effective glazing area"),
@@ -674,14 +787,24 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, w: &mut RoofWindow) -> &'static 
     if let Some(u) = p.uw {
         lines.push(format!("Uw: {} W/(m²K)", crate::i18n::num(u, 2)));
     }
-    if let Some(u) = w.glazing().and_then(|g| g.urc) {
+    if let Some(u) = w.glazing().and_then(|g| g.urc).filter(|_| tunnel) {
+        lines.push(format!(
+            "U: {} W/(m²K) ({})",
+            crate::i18n::num(u, 2),
+            t("the maker's, EN 1873")
+        ));
+    } else if let Some(u) = w.glazing().and_then(|g| g.urc) {
         lines.push(format!(
             "Urc: {} W/(m²K) ({})",
             crate::i18n::num(u, 2),
             t("with its kerb, EN 1873")
         ));
     }
-    if let Some(gap) = c.rafters.gap.filter(|_| !kerbed) {
+    if let Some(gap) = c
+        .rafters
+        .gap
+        .filter(|_| !kerbed && s.rafter_gap != [0.0, 0.0])
+    {
         lines.push(format!(
             "{}: {} m ({} {}–{} m)",
             t("Clear gap between the rafters"),
@@ -779,6 +902,30 @@ mod tests {
         assert!(tool_options(&d)
             .iter()
             .all(|v| v["id"] != "member:roofwin.thermo"));
+    }
+
+    #[test]
+    fn the_sun_tunnel_tool_lists_only_sun_tunnels() {
+        let mut d = RoofWindowDraft::tunnel();
+        assert_eq!(d.series().unwrap().kind, roofwindow::Kind::Tunnel);
+        let series = menu_items(&d, "tunnel.series").unwrap();
+        assert_eq!(series.len(), 3);
+        // the other tools' lists hold none
+        assert!(
+            menu_items(&RoofWindowDraft::rooflight(), "rooflight.series")
+                .unwrap()
+                .iter()
+                .all(|(a, _, _)| !a.contains("tunnel"))
+        );
+        assert!(menu_items(&RoofWindowDraft::default(), "roofwin.series")
+            .unwrap()
+            .iter()
+            .all(|(a, _, _)| !a.contains("tunnel")));
+        // the flat roof's takes its one size
+        assert!(action(&mut d, "tunnel.series", "tunnel-flat-v"));
+        assert_eq!(d.size, "0K14");
+        let sizes = menu_items(&d, "tunnel.size").unwrap();
+        assert!(sizes[0].1.starts_with("Ø 350 mm"));
     }
 
     #[test]
