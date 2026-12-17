@@ -393,6 +393,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         | Tool::RoofWindow
         | Tool::Rooflight
         | Tool::SunTunnel
+        | Tool::Dormer
         | Tool::Downpipe
         | Tool::Capping
         | Tool::ChimneyFlashing
@@ -425,7 +426,8 @@ pub fn element_page(kind: &ElementKind) -> &'static str {
         ElementKind::Roof(_)
         | ElementKind::Flashing(_)
         | ElementKind::Soffit(_)
-        | ElementKind::RoofWindow(_) => "roofs",
+        | ElementKind::RoofWindow(_)
+        | ElementKind::Dormer(_) => "roofs",
         ElementKind::Column(_) | ElementKind::Beam(_) => "columns-beams",
         ElementKind::Stair(_) | ElementKind::Railing(_) => "stairs-railings",
         ElementKind::Footing(_) => "footings",

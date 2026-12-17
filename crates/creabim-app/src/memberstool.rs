@@ -258,6 +258,8 @@ pub struct MemberSettings {
     pub rooflight: crate::roofwindowui::RoofWindowDraft,
     /// What the Sun tunnel tool sets next (George 2026-12-17).
     pub sun_tunnel: crate::roofwindowui::RoofWindowDraft,
+    /// What the Dormer tool sets next (George 2026-12-17).
+    pub dormer: crate::dormerui::DormerDraft,
     /// Heights and build-ups of new constructions (George 2026-11-24).
     pub place: crate::placement::Placement,
 }
@@ -309,6 +311,7 @@ impl Default for MemberSettings {
             roof_window: Default::default(),
             rooflight: crate::roofwindowui::RoofWindowDraft::rooflight(),
             sun_tunnel: crate::roofwindowui::RoofWindowDraft::tunnel(),
+            dormer: Default::default(),
             place: Default::default(),
         }
     }
@@ -629,6 +632,7 @@ pub fn click(
         Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel => {
             crate::roofwindowui::click(doc, level, tool, p, state, selection)
         }
+        Tool::Dormer => crate::dormerui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
         }
@@ -3336,6 +3340,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         Tool::RoofWindow => crate::roofwindowui::tool_options(&m.roof_window),
         Tool::Rooflight => crate::roofwindowui::tool_options(&m.rooflight),
         Tool::SunTunnel => crate::roofwindowui::tool_options(&m.sun_tunnel),
+        Tool::Dormer => crate::dormerui::tool_options(&m.dormer),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
             json!({
@@ -3598,6 +3603,9 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
 pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
     let m = &mut state.members;
     if crate::app::framingui::set_option(m, key.trim_start_matches("member."), v) {
+        return;
+    }
+    if crate::dormerui::set_option(&mut m.dormer, key.trim_start_matches("member."), v) {
         return;
     }
     match key.trim_start_matches("member.") {

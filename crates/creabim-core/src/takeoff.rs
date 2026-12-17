@@ -331,14 +331,23 @@ pub fn lines(model: &Model) -> Vec<Line> {
             }
             ElementKind::Roof(r) => {
                 // each face's plan area, tilted up its slope
-                let area: f64 = r
-                    .faces()
+                let faces = r.faces();
+                let tilt = |f: &crate::members::RoofFace| (1.0 + f.g.length_squared()).sqrt();
+                let mut area: f64 = faces
                     .iter()
-                    .map(|f| {
-                        let plan = crate::polygon::signed_area2(&f.outline).abs() / 2.0;
-                        plan * (1.0 + f.g.length_squared()).sqrt()
-                    })
+                    .map(|f| crate::polygon::signed_area2(&f.outline).abs() / 2.0 * tilt(f))
                     .sum();
+                // less the openings its dormers stand in
+                for h in crate::dormer::roof_holes(model, e.id) {
+                    let c = h.iter().copied().sum::<glam::DVec2>() / h.len().max(1) as f64;
+                    if let Some(f) = faces
+                        .iter()
+                        .find(|f| crate::polygon::contains(&f.outline, c))
+                    {
+                        area -= crate::polygon::signed_area2(&h).abs() / 2.0 * tilt(f);
+                    }
+                }
+                let area = area.max(0.0);
                 (
                     "Roofs",
                     r.level,

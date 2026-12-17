@@ -575,7 +575,7 @@ pub fn top_profile(model: &Model, wall: &Wall) -> Option<TopProfile> {
     })
 }
 
-/// The tops of the slabs `ids`, as tilted (or flat) pieces.
+/// The tops of the slabs (and roofs) `ids`, as tilted (or flat) pieces.
 pub fn slab_tops(model: &Model, ids: &[ElementId]) -> Vec<TopFace> {
     ids.iter()
         .filter_map(|id| match model.get(*id).map(|e| &e.kind) {
@@ -584,14 +584,29 @@ pub fn slab_tops(model: &Model, ids: &[ElementId]) -> Vec<TopFace> {
                 let (g, at) = s
                     .slope
                     .map_or((DVec2::ZERO, DVec2::ZERO), |sl| (sl.g, sl.at));
-                Some(TopFace {
+                Some(vec![TopFace {
                     outline: s.outline(),
                     g,
                     c: s.top(elevation) - g.dot(at),
-                })
+                }])
+            }
+            // a dormer's cheek stands on the main roof's top
+            Some(ElementKind::Roof(r)) => {
+                let base = r.base(model);
+                Some(
+                    r.faces()
+                        .into_iter()
+                        .map(|f| TopFace {
+                            c: base + f.c + r.thickness * (1.0 + f.g.length_squared()).sqrt(),
+                            outline: f.outline,
+                            g: f.g,
+                        })
+                        .collect(),
+                )
             }
             _ => None,
         })
+        .flatten()
         .collect()
 }
 

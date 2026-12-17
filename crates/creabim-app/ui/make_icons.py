@@ -317,6 +317,9 @@ FINAL={
  "roof-window": '<path d="M2 20 22 6" /><path d="M8 15.8 15 10.9 13.3 8.4 6.3 13.3z" /><path d="M7.15 14.55 14.15 9.65" stroke-dasharray="1.5 1.2" />',
  # a rooflight (George 2026-12-16): a flat roof, a kerb on it and a dome
  "rooflight": '<path d="M2 19h20" /><path d="M7 19v-4h10v4" /><path d="M6 15h12" /><path d="M7.5 15a4.5 4 0 0 1 9 0" />',
+ # a dormer (George 2026-12-17): a roof seen from the front, a gable
+ # dormer standing on it with its window
+ "dormer": '<path d="M2 20h20l-4-12H6z" /><path d="M9 20v-6l3-3 3 3v6" /><path d="M10.5 15.5h3V19h-3z" />',
  # a sun tunnel (George 2026-12-17): a sloped roof, a tube down from it
  # to the ceiling and its ring there
  "sun-tunnel": '<path d="M2 8l20-4" /><path d="M10 6.4V19" /><path d="M14 5.6V19" /><path d="M2 19h20" /><path d="M8 21h8" />',

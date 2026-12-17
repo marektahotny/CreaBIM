@@ -5731,7 +5731,7 @@ impl CreaBimApp {
                     (t, _) if t.draws_outline() || t == Tool::RoomSeparator || t == Tool::Tiling => {
                         self.plan.status.take().unwrap_or_default()
                     }
-                    (Tool::Column | Tool::Beam | Tool::Stair | Tool::Railing | Tool::Footing | Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet | Tool::Object | Tool::Sweep | Tool::Planting | Tool::Chimney, _) => self
+                    (Tool::Column | Tool::Beam | Tool::Stair | Tool::Railing | Tool::Footing | Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel | Tool::Dormer | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet | Tool::Object | Tool::Sweep | Tool::Planting | Tool::Chimney, _) => self
                         .plan
                         .status
                         .take()
@@ -10738,6 +10738,24 @@ crate::props::row(ui, "File names", |ui| {
                 _ => "Settings",
             }
         };
+        // a dormer's wall or roof: its shape is the dormer's
+        if let Some(owner) = creabim_core::dormer::owner_of(self.doc.model(), id) {
+            crate::props::note(
+                ui,
+                crate::i18n::t("Part of a dormer: its shape follows the dormer; its build-up and material are its own."),
+            );
+            if crate::props::action(
+                ui,
+                "Dormer",
+                "Select the dormer",
+                "Select the dormer it is part of, to change its kind, width, eave or pitch",
+                true,
+            )
+            .clicked()
+            {
+                self.selection.only(owner);
+            }
+        }
         if self.prop_header(ui, "element", section, true, None) {
             match &mut edited.kind {
                 ElementKind::Level(l) => {
@@ -13531,6 +13549,12 @@ crate::props::row(ui, "File names", |ui| {
                 }
                 ElementKind::RoofWindow(w) => {
                     let l = crate::roofwindowui::fields(ui, self.doc.model(), w);
+                    if !l.is_empty() {
+                        label = l;
+                    }
+                }
+                ElementKind::Dormer(d) => {
+                    let l = crate::dormerui::fields(ui, self.doc.model(), d);
                     if !l.is_empty() {
                         label = l;
                     }
@@ -16682,6 +16706,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
         ElementKind::RoofWindow(w) if w.is_tunnel() => "sun tunnel",
         ElementKind::RoofWindow(w) if w.on_kerb() => "rooflight",
         ElementKind::RoofWindow(_) => "roof window",
+        ElementKind::Dormer(_) => "dormer",
         ElementKind::Valve(_) => "valve",
         ElementKind::Circuit(_) => "circuit",
         ElementKind::Ceiling(_) => "ceiling",

@@ -2442,6 +2442,12 @@ pub fn plan_view_with(
                 let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
                 items.extend(crate::roofwindow::plan_items(model, e, w, z));
             }
+            // a dormer: its parts draw themselves; its own outline over
+            // them, never printed, picks it as one (George 2026-12-16:
+            // everything drawn can be selected and edited)
+            ElementKind::Dormer(d) if on_level => {
+                items.extend(dormer_outline(model, e.id, d));
+            }
             // a roof over the top of the range is not seen (George
             // 2026-11-21: the plan's "Horná hrana rezu" decides)
             ElementKind::Roof(r)
@@ -5673,4 +5679,25 @@ mod wrap_frame_tests {
             assert_eq!(whole, 2);
         }
     }
+}
+
+/// A dormer's working outline: its roof's wall plate, where it meets the
+/// main roof included.
+pub fn dormer_outline(
+    model: &Model,
+    id: ElementId,
+    d: &creabim_core::dormer::Dormer,
+) -> Vec<PlanItem> {
+    let Some(ElementKind::Roof(r)) = d.parts.roof.and_then(|p| model.get(p)).map(|e| &e.kind)
+    else {
+        return vec![];
+    };
+    if r.boundary.len() < 3 {
+        return vec![];
+    }
+    vec![PlanItem::Polygon {
+        id,
+        pen: Pen::Working,
+        points: r.boundary.clone(),
+    }]
 }

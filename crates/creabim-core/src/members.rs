@@ -578,6 +578,11 @@ pub struct Roof {
     /// not counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battens: Option<Battens>,
+    /// Edges that run into another roof (where a dormer's roof meets the
+    /// main roof, see [`crate::dormer`]): no overhang past them, no eave
+    /// or verge along them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub butts: Vec<usize>,
 }
 
 /// A roof's laths and counter-laths (latovanie, kontralaty), as George's
@@ -695,6 +700,7 @@ impl Roof {
             holes: vec![],
             slopes: vec![],
             battens: None,
+            butts: vec![],
         }
     }
 
@@ -764,7 +770,19 @@ impl Roof {
 
     /// The outline grown by the overhang: where the roof ends in plan.
     pub fn eave_outline(&self) -> Vec<DVec2> {
-        offset_polygon(&self.boundary, self.overhang)
+        if self.butts.is_empty() {
+            return offset_polygon(&self.boundary, self.overhang);
+        }
+        let by: Vec<f64> = (0..self.boundary.len())
+            .map(|i| {
+                if self.butts.contains(&i) {
+                    0.0
+                } else {
+                    self.overhang
+                }
+            })
+            .collect();
+        offset_edges(&self.boundary, &by)
     }
 
     /// The edges a slope rises from.
@@ -2483,6 +2501,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Flashing(f) => f.level,
         ElementKind::Soffit(s) => s.level,
         ElementKind::RoofWindow(w) => w.level,
+        ElementKind::Dormer(d) => d.level,
         _ => return None,
     })
 }
@@ -2502,6 +2521,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Flashing(f) => &mut f.level,
         ElementKind::Soffit(s) => &mut s.level,
         ElementKind::RoofWindow(w) => &mut w.level,
+        ElementKind::Dormer(d) => &mut d.level,
         _ => return None,
     })
 }
@@ -2809,6 +2829,18 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
                 how: d.map_or(GripMove::Flat, GripMove::Along),
             })
             .collect(),
+        // a dormer: its front's middle, its corners, its eave
+        ElementKind::Dormer(d) => crate::dormer::grips(model, d)
+            .into_iter()
+            .map(|(at, how)| Grip {
+                at,
+                how: match how {
+                    None => GripMove::Flat,
+                    Some(v) if v == DVec2::ZERO => GripMove::Vertical,
+                    Some(v) => GripMove::Along(v),
+                },
+            })
+            .collect(),
         // a pipe's or duct's two ends, of every trade
         ElementKind::Pipe(p) => {
             let z = DVec3::Z * elevation(model, p.level);
@@ -3067,6 +3099,7 @@ pub fn drag_grip(
         },
         ElementKind::Footing(f) => drag_footing(model, f, i, d, now, step)?,
         ElementKind::RoofWindow(w) => crate::roofwindow::drag(model, w, i, now.truncate())?,
+        ElementKind::Dormer(dm) => crate::dormer::drag(model, dm, i, now.truncate(), d, step)?,
         ElementKind::Railing(r) => {
             if r.stair.is_none() && i < r.path.len() {
                 let z = r.path[i].z;
@@ -3319,6 +3352,7 @@ mod tests {
             holes: vec![],
             slopes: vec![],
             battens: None,
+            butts: vec![],
         };
         crate::set_layer_edge(&mut r.layer_edges, 0, 0, 0.1);
         let ys = |faces: &[RoofFace]| {

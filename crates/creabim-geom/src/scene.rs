@@ -1062,7 +1062,8 @@ fn build_scene_unjoined(
                 }
                 (mesh, crate::members::railing_color(r))
             }
-            ElementKind::Circuit(_) => continue,
+            // a dormer is its walls and roof, each drawn as itself
+            ElementKind::Circuit(_) | ElementKind::Dormer(_) => continue,
             // a roof window: its frame, its glass see-through and its
             // inner lining (plasterboard) round the cut
             ElementKind::RoofWindow(w) => {

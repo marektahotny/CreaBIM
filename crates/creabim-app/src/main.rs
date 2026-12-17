@@ -19,6 +19,7 @@ mod centres;
 mod choices;
 mod commands;
 mod detailtool;
+mod dormerui;
 mod drawdims;
 mod drawfont;
 mod editmode;
