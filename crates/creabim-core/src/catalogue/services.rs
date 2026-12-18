@@ -255,6 +255,51 @@ fn consumer_unit() -> CatalogueObject {
     )
 }
 
+/// A distribution board in enclosure `x` of the reference range (see
+/// [`crate::boardbox`]): its real front and depth, a flush one sunk in
+/// the wall behind its frame; the plan symbol its width, half hatched.
+/// Its body is the part "Enclosure <code>", which
+/// [`crate::boardbox::fitted`] reads back.
+pub fn board_enclosure(x: &crate::boardbox::Enclosure) -> crate::objects::ObjectType {
+    let mut b = Build::new();
+    let (w, h) = (x.width, x.height);
+    let back = x.niche.map_or(0.0, |n| n.2);
+    let front = -x.proud;
+    b.add(
+        &format!("Enclosure {}", x.code),
+        appliance_white(),
+        soft_box(v3(-w / 2.0, front, 0.0), v3(w / 2.0, back, h), 0.004, 0.002),
+        true,
+    );
+    // the door's seam a little in from the edge
+    b.add(
+        "Door",
+        appliance_white(),
+        cuboid(
+            v3(-w / 2.0 + 0.02, front - 0.002, 0.02),
+            v3(w / 2.0 - 0.02, front, h - 0.02),
+        ),
+        false,
+    );
+    // the symbol: its outline, one half hatched
+    let (y0, y1) = (front, back);
+    let d = y1 - y0;
+    b.line(v2(-w / 2.0, y0), v2(w / 2.0, y1));
+    for t in [0.25, 0.5, 0.75] {
+        let a = v2(-w / 2.0 + w * t, y0);
+        b.line(a, a + v2(w * (1.0 - t), d * (1.0 - t)));
+    }
+    b.finish(
+        "consumer-unit",
+        "Consumer unit",
+        "Distribution board",
+        ObjectCategory::Electrical,
+        ("IfcElectricDistributionBoard", "CONSUMERUNIT"),
+        Mount::Wall,
+    )
+    .object
+}
+
 fn smoke_detector() -> CatalogueObject {
     let mut b = Build::new();
     let (r, c) = (0.055, v2(0.0, -0.055));

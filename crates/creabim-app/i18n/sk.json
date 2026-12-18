@@ -12772,5 +12772,21 @@
  "Turning area: click the road's axis where it starts to widen, then along the road the way into it. The figure of the draft STN 73 6110 (34, 35, 36 or 38) and its side are in Properties.": "Obratisko: kliknite na os cesty, kde sa začína rozširovať, potom pozdĺž cesty smerom do obratiska. Obrázok návrhu STN 73 6110 (34, 35, 36 alebo 38) a stranu zmeníte vo Vlastnostiach.",
  "Widens to the right": "Rozšírené doprava",
  "turning area of the draft STN 73 6110, fig.": "obratisko podľa návrhu STN 73 6110, obr.",
- "Fig.": "Obr."
+ "Fig.": "Obr.",
+ "Board enclosure": "Skriňa rozvádzača",
+ "Gear": "Prístroje",
+ "Modules in all": "Spolu modulov",
+ "Flush in a solid wall": "Zapustená do muriva",
+ "Flush in a hollow partition": "Zapustená do dutej priečky",
+ "Surface mounted": "Na omietku",
+ "Reference product": "Referenčný výrobok",
+ "Too small, the gear takes modules": "Malá, prístroje zaberú modulov",
+ "Not chosen yet: the symbol's general size": "Ešte nezvolená: všeobecný rozmer značky",
+ "Use the proposed enclosure": "Použiť navrhnutú skriňu",
+ "The board takes the size of the smallest enclosure that holds its circuits' gear: in plan, in 3D and in the take-off": "Rozvádzač dostane rozmer najmenšej skrine, do ktorej sa zmestia prístroje jeho okruhov: v pôdoryse, v 3D aj vo výkaze",
+ "No enclosure of this kind takes the gear: split the board": "Žiadna skriňa tohto druhu nepojme prístroje: rozdeľte rozvádzač",
+ "Residual current circuit breaker": "Prúdový chránič s nadprúdovou ochranou",
+ "Distribution board enclosure": "Skriňa rozvádzača",
+ "Enclosure of the board": "Skriňa",
+ "gear": "prístroje"
 }

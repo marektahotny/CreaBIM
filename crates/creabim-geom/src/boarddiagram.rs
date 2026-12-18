@@ -202,7 +202,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             false,
         );
     }
-    for (_, name, rows) in &boards {
+    for (board, name, rows) in &boards {
         let name = if name.is_empty() {
             tr("Circuits without a board")
         } else {
@@ -216,6 +216,36 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         };
         text(&mut items, p(0.0, y - HEAD / 2.0), &name, HEAD, true);
         y -= HEAD + 2.0;
+        // its enclosure and the modules its gear takes (George 2026-12-17)
+        if let Some(e) = model
+            .get(*board)
+            .filter(|e| creabim_core::boardbox::is_board(model, e))
+        {
+            let used =
+                creabim_core::boardbox::modules(&creabim_core::boardbox::gear(model, Some(*board)));
+            let mm = |v: f64| {
+                let v = v * 1000.0;
+                if (v - v.round()).abs() < 1e-6 {
+                    format!("{v:.0}")
+                } else {
+                    format!("{v:.1}").replace('.', ",")
+                }
+            };
+            let what = match creabim_core::boardbox::fitted(model, e) {
+                Some(x) => format!(
+                    "{}: {}, {}×12 mod., {} × {} mm, IP30; {} {used} mod.",
+                    tr("Enclosure of the board"),
+                    tr(x.mounting.label()).to_lowercase(),
+                    x.rows,
+                    mm(x.height),
+                    mm(x.width),
+                    tr("gear"),
+                ),
+                None => format!("{} {used} mod.", tr("gear")),
+            };
+            text(&mut items, p(0.0, y - TEXT / 2.0), &what, TEXT, false);
+            y -= TEXT + 2.0;
+        }
         // the feed down to the main switch, the switch, on to the busbar
         let top = y;
         line(&mut items, p(BUS, top), p(BUS, top - 4.0), Pen::Symbol);
