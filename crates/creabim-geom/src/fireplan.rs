@@ -541,8 +541,9 @@ fn wall_tags(
     }
 }
 
-/// The escape route's direction ("—<—"), as the sample's, 8 mm long
-/// through `at`: a dash, a chevron pointing `dir`, a dash, bold.
+/// The escape route's direction ("—<—"), as the fire designer draws it
+/// (George 2026-12-18, RD Baláž): 15 mm long through `at`, a dash, a
+/// gap, an open chevron pointing `dir`, a gap, a dash, bold.
 pub fn escape_arrow(items: &mut Vec<PlanItem>, id: ElementId, at: DVec2, dir: DVec2, mm: f64) {
     let d = dir.normalize_or_zero();
     let p = d.perp();
@@ -555,16 +556,18 @@ pub fn escape_arrow(items: &mut Vec<PlanItem>, id: ElementId, at: DVec2, dir: DV
             width: ESCAPE_WIDTH,
         })
     };
-    let tip = at + d * 1.0 * mm;
-    stroke(vec![tip + d * 0.4 * mm, at + d * 4.0 * mm]);
-    let back = tip - d * 2.0 * mm;
-    stroke(vec![back + p * 1.8 * mm, tip, back - p * 1.8 * mm]);
-    stroke(vec![at - d * 1.6 * mm, at - d * 4.0 * mm]);
+    // the chevron's tip ahead of the middle, its arms 3 mm back and
+    // 5,5 mm across, a dash 2,5 mm past a gap of 1,8 mm each side
+    let tip = at + d * 1.5 * mm;
+    let back = tip - d * 3.0 * mm;
+    stroke(vec![back + p * 2.75 * mm, tip, back - p * 2.75 * mm]);
+    stroke(vec![tip + d * 1.8 * mm, tip + d * 4.3 * mm]);
+    stroke(vec![back - d * 1.8 * mm, back - d * 4.3 * mm]);
 }
 
-/// The way out to the open air ("<— — —"), as the sample's: from `from`
-/// out along `dir`, two dashes, the shaft and the arrow's head at the far
-/// end, bold.
+/// The way out to the open air ("— — —>"), as the fire designer draws it:
+/// from `from` out along `dir`, two dashes, the shaft and the arrow's
+/// open head at the far end, bold, 14 mm long.
 pub fn exit_arrow(items: &mut Vec<PlanItem>, id: ElementId, from: DVec2, dir: DVec2, mm: f64) {
     let d = dir.normalize_or_zero();
     let p = d.perp();
@@ -577,16 +580,16 @@ pub fn exit_arrow(items: &mut Vec<PlanItem>, id: ElementId, from: DVec2, dir: DV
             width: ESCAPE_WIDTH,
         })
     };
-    let (dash, gap) = (2.4 * mm, 0.8 * mm);
+    let (dash, gap) = (2.5 * mm, 1.5 * mm);
     let mut t = 0.0;
     for _ in 0..2 {
         stroke(vec![from + d * t, from + d * (t + dash)]);
         t += dash + gap;
     }
-    let tip = from + d * (t + 3.0 * mm);
+    let tip = from + d * (t + 6.0 * mm);
     stroke(vec![from + d * t, tip - d * 0.5 * mm]);
-    let back = tip - d * 2.6 * mm;
-    stroke(vec![back + p * 2.2 * mm, tip, back - p * 2.2 * mm]);
+    let back = tip - d * 3.0 * mm;
+    stroke(vec![back + p * 2.75 * mm, tip, back - p * 2.75 * mm]);
 }
 
 /// A door of the storey: where its middle is on the wall's axis, the
@@ -615,7 +618,8 @@ fn doors_and(model: &Model, level: ElementId, spaces: &[Space], holes: bool) -> 
         };
         let walk_through =
             holes && o.kind == OpeningKind::Hole && o.sill <= 0.05 && o.height >= 1.8;
-        if o.kind != OpeningKind::Door && !walk_through {
+        let walk_out = walk_out_width(model, o);
+        if o.kind != OpeningKind::Door && !walk_through && walk_out.is_none() {
             continue;
         }
         let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
@@ -632,7 +636,7 @@ fn doors_and(model: &Model, level: ElementId, spaces: &[Space], holes: bool) -> 
         let room = |p: DVec2| space_at(spaces, p).filter(|&i| !spaces[i].open);
         out.push(Door {
             id: e.id,
-            width: o.width,
+            width: walk_out.unwrap_or(o.width),
             mid,
             n,
             half: w.thickness / 2.0,
@@ -641,6 +645,41 @@ fn doors_and(model: &Model, level: ElementId, spaces: &[Space], holes: bool) -> 
     }
     out
 }
+
+/// A window one walks out of as out of a door (a lift-and-slide or
+/// sliding door, a door leaf in a glazed wall): from the storey's floor,
+/// with a sliding or door leaf down to its bottom; the width of those
+/// leaves, m. A turning or tilting window, though down to the floor, is
+/// a window (George 2026-12-18: the living room's lift-and-slide door is
+/// an exit to the open air, as the fire designer's drawing has it).
+fn walk_out_width(model: &Model, o: &creabim_core::Opening) -> Option<f64> {
+    use creabim_core::LeafOp;
+    if o.kind != OpeningKind::Window || o.sill_from_floor(model) > FLOOR_LEVEL {
+        return None;
+    }
+    let node = o.division.as_ref()?;
+    let (fields, _) = node.layout_of(false, o.width, o.height, 0.0);
+    let width: f64 = fields
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.sash.op,
+                LeafOp::SlideLeft
+                    | LeafOp::SlideRight
+                    | LeafOp::LiftSlideLeft
+                    | LeafOp::LiftSlideRight
+                    | LeafOp::DoorLeft
+                    | LeafOp::DoorRight
+            ) && f.y0.min(f.y1) <= 1e-6
+        })
+        .map(|f| (f.x1 - f.x0).abs())
+        .sum();
+    (width > 0.0).then_some(width)
+}
+
+/// How high above the storey's floor a window may begin and still be
+/// walked out of, m: at the floor, as a door.
+const FLOOR_LEVEL: f64 = 0.05;
 
 /// The ways between rooms with no wall between them (a room separator,
 /// a kitchen open to the living room), as doors with no element: the
@@ -1193,19 +1232,14 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= words(&mut items, y, what) + 11.0;
     }
     y -= 1.0;
-    escape_arrow(
-        &mut items,
-        view,
-        DVec2::new(SAMPLE / 2.0, y),
-        -DVec2::X,
-        1.0,
-    );
+    // pointing on, as the fire designer's legend has them
+    escape_arrow(&mut items, view, DVec2::new(SAMPLE / 2.0, y), DVec2::X, 1.0);
     y -= words(&mut items, y, "escape route, its direction") + 8.0;
     exit_arrow(
         &mut items,
         view,
-        DVec2::new(SAMPLE - 2.0, y),
-        -DVec2::X,
+        DVec2::new(SAMPLE / 2.0 - 7.0, y),
+        DVec2::X,
         1.0,
     );
     y -= words(&mut items, y, "escape route, the exit to the open air") + 9.0;
@@ -1441,6 +1475,55 @@ mod tests {
             };
             assert!(points.iter().all(|p| p.x >= -1e-9 && p.x <= 1.0 + 1e-9));
         }
+    }
+
+    /// A window down to the floor with a lift-and-slide leaf is a way out
+    /// to the open air as a door is; the same window turning and tilting
+    /// is not (George 2026-12-18).
+    #[test]
+    fn a_lift_and_slide_door_is_an_exit_a_french_window_not() {
+        use creabim_core::LeafOp;
+        let mut m = zoned(|_| "N01.01-I");
+        let level = first_level(&m);
+        let before = routes(&m, level).exits.len();
+        let walls: Vec<ElementId> = m
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Wall(w) if w.level == level => Some(e.id),
+                _ => None,
+            })
+            .collect();
+        let old = m
+            .iter()
+            .find(|e| {
+                matches!(&e.kind, ElementKind::Opening(o)
+                    if o.kind == OpeningKind::Window && walls.contains(&o.host))
+            })
+            .cloned()
+            .expect("a window");
+        let with = |op: LeafOp| {
+            let mut now = old.clone();
+            if let ElementKind::Opening(o) = &mut now.kind {
+                o.height = 2.2;
+                let floor = o.sill_from_floor(&m) - o.sill;
+                o.sill = -floor;
+                o.division = Some(creabim_core::joinery::FrameNode::leaf(op));
+            }
+            now
+        };
+        let mut french = m.clone();
+        Transaction::new("french")
+            .replace(old.clone(), with(LeafOp::TiltTurnLeft))
+            .apply(&mut french)
+            .unwrap();
+        assert_eq!(routes(&french, level).exits.len(), before);
+        Transaction::new("hs")
+            .replace(old.clone(), with(LeafOp::LiftSlideLeft))
+            .apply(&mut m)
+            .unwrap();
+        let r = routes(&m, level);
+        assert_eq!(r.exits.len(), before + 1);
+        assert!(r.exits.contains(&old.id));
     }
 
     /// The door of a room under 40 m² that no other route passes (a

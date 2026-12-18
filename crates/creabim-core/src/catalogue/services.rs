@@ -300,6 +300,43 @@ pub fn board_enclosure(x: &crate::boardbox::Enclosure) -> crate::objects::Object
     .object
 }
 
+/// The main earthing terminal (hlavná uzemňovacia svorka, HUS): a
+/// bonding bar under its cover, 160 × 60 × 60 (DEHN K12, part 563 200,
+/// the reference product: 10 terminals 2,5–95 mm², one for a strip 30 ×
+/// 4), on the wall; the bonding conductors of [creabim-services
+/// bonding] meet at it.
+fn main_earthing_terminal() -> CatalogueObject {
+    let mut b = Build::new();
+    let (w, d, h) = (0.16, 0.06, 0.06);
+    b.add(
+        "Cover",
+        look(
+            "Plastic, grey",
+            "plastic",
+            Hatch::Empty,
+            [150, 152, 150],
+            0.4,
+        ),
+        cuboid(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h)),
+        true,
+    );
+    // its symbol: the bar, a line along it with the earth's three strokes
+    b.line(v2(-w / 2.0, -d), v2(w / 2.0, -d));
+    b.line(v2(w / 2.0, -d), v2(w / 2.0, 0.0));
+    b.line(v2(w / 2.0, 0.0), v2(-w / 2.0, 0.0));
+    b.line(v2(-w / 2.0, 0.0), v2(-w / 2.0, -d));
+    b.line(v2(-w / 2.0, -d / 2.0), v2(w / 2.0, -d / 2.0));
+    b.at(0.3);
+    b.finish(
+        "main-earthing-terminal",
+        "Main earthing terminal",
+        "Main earthing terminal (HUS): bonding bar 160 × 60 × 60 under a cover, 10 terminals 2,5–95 mm², one for the foundation earth electrode's strip; set its height on the wall",
+        ObjectCategory::Electrical,
+        ("IfcCableFitting", "JUNCTION"),
+        Mount::Wall,
+    )
+}
+
 fn smoke_detector() -> CatalogueObject {
     let mut b = Build::new();
     let (r, c) = (0.055, v2(0.0, -0.055));
@@ -771,6 +808,7 @@ pub(super) fn starters() -> Vec<CatalogueObject> {
         light_switch(1),
         light_switch(2),
         consumer_unit(),
+        main_earthing_terminal(),
         smoke_detector(),
         pendant(),
         downlight(),
