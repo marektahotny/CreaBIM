@@ -1206,9 +1206,9 @@ fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
     if n > 2 {
         r.radii.resize(n, 0.0);
         let laid = r.curves();
-        for i in 1..n - 1 {
+        for (i, rad) in r.radii.iter_mut().enumerate().take(n - 1).skip(1) {
             let text = format!("{} {}", crate::i18n::tr("Radius at point"), i + 1);
-            if num(ui, &text, &mut r.radii[i], 0.0, 1000.0) {
+            if num(ui, &text, rad, 0.0, 1000.0) {
                 changed = true;
             }
             if let Some(c) = laid.iter().find(|c| c.vertex == i) {
