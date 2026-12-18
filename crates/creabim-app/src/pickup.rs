@@ -53,6 +53,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
         ElementKind::Site(s) => match &s.form {
             creabim_core::site::SiteForm::Terrain { .. }
             | creabim_core::site::SiteForm::Earthwork { .. } => Tool::Terrain,
+            creabim_core::site::SiteForm::Area { road: Some(_), .. } => Tool::Sketch,
             creabim_core::site::SiteForm::Area { .. } => Tool::Paving,
             creabim_core::site::SiteForm::Plant { .. } => Tool::Planting,
         },
@@ -322,6 +323,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
                     s.parts.earth_bottom = *bottom;
                     s.parts.earth_slope = *slope;
                 }
+                SiteForm::Area { road: Some(r), .. } => crate::sketch::set_road(Some(r.kind)),
                 SiteForm::Area { .. } => {}
                 SiteForm::Plant {
                     form,

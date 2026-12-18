@@ -189,6 +189,7 @@ mod tests {
                     pattern: Default::default(),
                     layers: layers(&[0.08, 0.04, 0.2]),
                     buildup: String::new(),
+                    road: None,
                 },
             }),
         );

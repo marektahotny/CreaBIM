@@ -243,6 +243,9 @@ pub fn set_turning(t: Option<creabim_core::turning::TurningArea>) {
         if let Ok(mut n) = MARK.lock() {
             *n = None;
         }
+        if let Ok(mut n) = ROAD.lock() {
+            *n = None;
+        }
     }
 }
 
@@ -287,6 +290,48 @@ pub fn set_mark(m: Option<creabim_core::utility::SiteMark>) {
 fn clear_turning() {
     if let Ok(mut n) = TURNING.lock() {
         *n = None;
+    }
+    if let Ok(mut n) = ROAD.lock() {
+        *n = None;
+    }
+}
+
+static ROAD: std::sync::Mutex<Option<creabim_core::road::RoadKind>> = std::sync::Mutex::new(None);
+
+/// The road or footpath the sketch tool lays along its axis now (the
+/// Cadastre tab's "Road" and "Footpath"), or none.
+pub fn road() -> Option<creabim_core::road::RoadKind> {
+    ROAD.lock().map(|n| *n).unwrap_or(None)
+}
+
+static ALONG: std::sync::Mutex<creabim_core::road::Along> =
+    std::sync::Mutex::new(creabim_core::road::Along::Axis);
+
+/// The line of a road the sketch tool's clicks lay it along: its axis or
+/// an edge (the last one chosen in Properties).
+pub fn road_along() -> creabim_core::road::Along {
+    ALONG.lock().map(|a| *a).unwrap_or_default()
+}
+
+pub fn set_road_along(a: creabim_core::road::Along) {
+    if let Ok(mut n) = ALONG.lock() {
+        *n = a;
+    }
+}
+
+/// Make the sketch tool lay roads or footpaths of `kind` along the axis
+/// clicked, or not.
+pub fn set_road(kind: Option<creabim_core::road::RoadKind>) {
+    if kind.is_some() {
+        set_network(None);
+        set_mark(None);
+        set_surface(None);
+        if let Ok(mut n) = TURNING.lock() {
+            *n = None;
+        }
+    }
+    if let Ok(mut n) = ROAD.lock() {
+        *n = kind;
     }
 }
 
@@ -557,6 +602,35 @@ impl SketchDraft {
             matches!(doc.model().get(*v).map(|e| &e.kind),
                 Some(ElementKind::View(w)) if w.graphics.range.is_site())
         });
+        // a road or footpath along the axis clicked: a paved area of the
+        // site laid from it (crate::road)
+        if let Some(kind) = road() {
+            if sketch.points.len() < 2 || self.radius.is_some() {
+                return Ok(None);
+            }
+            let axis: Vec<DVec2> = sketch
+                .points
+                .iter()
+                .map(|p| sketch.plane.to_model(*p).truncate())
+                .collect();
+            let level = sketch
+                .level
+                .or_else(|| doc.model().site_level())
+                .or_else(|| doc.model().levels().next().map(|(e, _)| e.id));
+            let Some(level) = level else {
+                return Ok(None);
+            };
+            let mut road = creabim_core::road::Road::new(kind, axis);
+            road.along = road_along();
+            let Some(site) = creabim_core::road::area(level, road) else {
+                return Ok(None);
+            };
+            let name = crate::i18n::t(kind.label()).to_string();
+            let e = Element::new(name, ElementKind::Site(site));
+            let id = e.id;
+            doc.commit(Transaction::new("Draw road").insert(e))?;
+            return Ok(Some(id));
+        }
         // drawn with the Cadastre tab's utility network button
         if let Some(t) = turning() {
             // a turning area: its figure laid from the two clicks
