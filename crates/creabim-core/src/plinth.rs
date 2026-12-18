@@ -199,6 +199,24 @@ pub fn tops(model: &Model, w: &Wall, p: &Plinth) -> Vec<(f64, f64, f64)> {
     vec![(0.0, len, top)]
 }
 
+/// How far the finished ground along the wall's outer face lies below
+/// the wall's base, m, when it does (by more than 5 mm) and the plinth's
+/// top follows the ground: the plinth then runs out short of its height
+/// over the wall's base, or under it. The rule stays (top = ground +
+/// `above`); the drawing tells (George 2026-12-18: add foundations or
+/// finished ground there).
+pub fn ground_below_base(model: &Model, w: &Wall) -> Option<f64> {
+    if !w.plinth_steps.is_empty() {
+        return None;
+    }
+    let d = w.direction();
+    let n = DVec2::new(d.y, -d.x) * if w.flip { -1.0 } else { 1.0 };
+    let off = n * (w.thickness / 2.0);
+    let ground = ground_along(model, w.start + off, w.end + off)?;
+    let gap = base_z(model, w) - ground;
+    (gap > 0.005).then_some(gap)
+}
+
 /// How far below the wall's base the plinth reaches, m.
 pub fn below_base(model: &Model, e: &Element, w: &Wall, p: &Plinth) -> f64 {
     match p.bottom {

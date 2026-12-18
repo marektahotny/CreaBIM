@@ -704,6 +704,24 @@ fn boxes_of(p: &[DVec2]) -> (DVec2, DVec2) {
     })
 }
 
+/// Do the pieces `a` and `b` run the same way (their longest sides
+/// parallel)? Only such pieces of one wool layer are filled as one: walls
+/// meeting at a corner keep each its own wool, hatched along itself and
+/// picked as itself (George 2026-12-18: a click on one wall's insulation
+/// took the wall round the corner, and the corner's loops ran wrong).
+fn runs_along(a: &[DVec2], b: &[DVec2]) -> bool {
+    let dir = |p: &[DVec2]| {
+        let n = p.len();
+        (0..n)
+            .map(|i| p[(i + 1) % n] - p[i])
+            .max_by(|x, y| x.length().total_cmp(&y.length()))
+            .map(|d| d.normalize_or_zero())
+            .unwrap_or(DVec2::ZERO)
+    };
+    let (da, db) = (dir(a), dir(b));
+    da != DVec2::ZERO && db != DVec2::ZERO && da.perp_dot(db).abs() < 1e-3
+}
+
 /// Do polygons `a` and `b` share a stretch of their outlines?
 fn shares_edge(a: &[DVec2], b: &[DVec2], eps: f64) -> bool {
     let edges = |p: &[DVec2]| -> Vec<(DVec2, DVec2)> {
@@ -1047,6 +1065,7 @@ fn clean_up_pieces_with(
                         || keys[j] != keys[i]
                         || layer(&polys[j]) != layer(p)
                         || polys[j].hatch(model, section) != hatch
+                        || !runs_along(&polys[j].points, &p.points)
                         || !near(boxes_of(&polys[g].points), boxes_of(&polys[j].points), 1e-4)
                     {
                         continue;
@@ -4853,6 +4872,16 @@ mod tests {
             .iter()
             .any(|it| matches!(it, PlanItem::Line { pen: Pen::Cut, a, b, .. }
             if (a.y + 0.15).abs() < 1e-9 && (b.y + 0.15).abs() < 1e-9)));
+    }
+
+    #[test]
+    fn wool_round_a_corner_is_not_one_fill() {
+        let v = |x: f64, y: f64| DVec2::new(x, y);
+        let bottom = [v(0.0, 0.0), v(10.0, 0.0), v(9.85, 0.15), v(0.15, 0.15)];
+        let right = [v(10.0, 0.0), v(10.0, 8.0), v(9.85, 8.0), v(9.85, 0.15)];
+        let next = [v(10.0, 0.0), v(20.0, 0.0), v(20.0, 0.15), v(10.0, 0.15)];
+        assert!(!super::runs_along(&bottom, &right));
+        assert!(super::runs_along(&bottom, &next));
     }
 
     #[test]
