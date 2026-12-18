@@ -148,6 +148,103 @@ pub struct Road {
     /// footpath no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire_access: Option<bool>,
+    /// A footpath laid beside a road (George 2026-12-18: "chodník neviem
+    /// prispôsobiť tvaru cesty"): its edge follows the road's, widening
+    /// and curves included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Box<Beside>>,
+    /// Where a road is, for whether it needs footpaths (11.2.4); none:
+    /// not told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// Its texts in the plan: where they were dragged, their background
+    /// (George 2026-12-18: "popisy musia byť posúvateľné, … vypnúť /
+    /// zapnúť pozadie textu").
+    #[serde(default, skip_serializing_if = "RoadTexts::is_default")]
+    pub texts: RoadTexts,
+}
+
+/// A footpath laid along a road's edge, a strip `gap` wide between them
+/// (a green strip, bočný deliaci pás, 8.14.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Beside {
+    /// The road's area.
+    pub road: crate::ElementId,
+    /// On the road's left (the way its points were clicked).
+    pub left: bool,
+    /// Between the road's edge and the footpath, m.
+    #[serde(default)]
+    pub gap: f64,
+    /// Where it starts along the road, m.
+    #[serde(default)]
+    pub from: f64,
+    /// Where it ends along the road, m; none: at the road's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+    /// Its edge on the road's side from its start to its end, laid by
+    /// [`settle`] from the road.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<DVec2>,
+}
+
+/// Where a road is (návrh STN 73 6110, 1.1 and 11.2.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    /// A local road in a built-up area (or one meant for building).
+    BuiltUp,
+    /// A local road where no building is and no pedestrians are expected.
+    Open,
+    /// A private access road on a plot, not a local road (MC).
+    Private,
+}
+
+impl Place {
+    pub const ALL: [Place; 3] = [Place::BuiltUp, Place::Open, Place::Private];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Place::BuiltUp => "Local road in a built-up area",
+            Place::Open => "Local road outside a built-up area, no pedestrians",
+            Place::Private => "Private access road on a plot (not a local road)",
+        }
+    }
+}
+
+/// A road's texts in the plan.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoadTexts {
+    /// They cover what is drawn under them; none: they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<bool>,
+    /// Texts dragged off their own place: by their key, how far, m.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<(String, DVec2)>,
+}
+
+impl RoadTexts {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn back(&self) -> bool {
+        self.back.unwrap_or(true)
+    }
+
+    /// How far the text `key` was dragged.
+    pub fn offset(&self, key: &str) -> DVec2 {
+        self.moved
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(DVec2::ZERO, |(_, v)| *v)
+    }
+
+    /// Drag the text `key` by `by` more.
+    pub fn shift(&mut self, key: &str, by: DVec2) {
+        match self.moved.iter_mut().find(|(k, _)| k == key) {
+            Some((_, v)) => *v += by,
+            None => self.moved.push((key.to_string(), by)),
+        }
+    }
 }
 
 fn one() -> u8 {
@@ -322,6 +419,21 @@ pub struct Curve {
     /// The share of it reached in the middle of the curve (less than 1
     /// where the curve is shorter than the ramps).
     pub reached: f64,
+    /// Where it is laid smaller than set: the segment too short for it.
+    pub room: Option<Room>,
+}
+
+/// The segment between points `a` and `b` (indices) of the line drawn
+/// along, `have` long, where an arc needs `need` (with its neighbour's,
+/// where they share it) to be laid as set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub a: usize,
+    pub b: usize,
+    pub have: f64,
+    pub need: f64,
+    /// Both its ends are bends.
+    pub shared: bool,
 }
 
 /// A piece of the axis.
@@ -400,6 +512,18 @@ impl Road {
             widening: kind.is_road(),
             kerbs: [None, None],
             fire_access: None,
+            beside: None,
+            place: None,
+            texts: RoadTexts::default(),
+        }
+    }
+
+    /// The line its outline is laid from: a footpath beside a road's,
+    /// else the one clicked.
+    pub fn line(&self) -> &[DVec2] {
+        match &self.beside {
+            Some(b) if b.line.len() >= 2 => &b.line,
+            _ => &self.axis,
         }
     }
 
@@ -433,9 +557,11 @@ impl Road {
 
     /// The axis's pieces and its bends.
     fn layout(&self) -> (Vec<Piece>, Vec<Curve>, Vec<(f64, usize)>) {
+        let src = self.line();
+        let beside = !std::ptr::eq(src.as_ptr(), self.axis.as_ptr());
         let pts: Vec<DVec2> = {
             let mut v: Vec<DVec2> = vec![];
-            for p in &self.axis {
+            for p in src {
                 if v.last().is_none_or(|q| q.distance(*p) > 1e-6) {
                     v.push(*p);
                 }
@@ -461,59 +587,136 @@ impl Road {
             angle: f64,
             left: bool,
             vertex: usize,
+            room: Option<Room>,
         }
+        // what each inner point asks for: its turn, its radius set and
+        // the tangent that radius needs
+        struct Want {
+            theta: f64,
+            cross: f64,
+            tan: f64,
+            set: f64,
+            t: f64,
+            vertex: usize,
+        }
+        let seg: Vec<f64> = (0..n - 1).map(|k| pts[k].distance(pts[k + 1])).collect();
+        let wants: Vec<Option<Want>> = (0..n)
+            .map(|i| {
+                if i == 0 || i == n - 1 {
+                    return None;
+                }
+                let u1 = (pts[i] - pts[i - 1]).normalize();
+                let u2 = (pts[i + 1] - pts[i]).normalize();
+                let theta = u1.dot(u2).clamp(-1.0, 1.0).acos();
+                if theta < 1e-6 {
+                    return None;
+                }
+                // which of the axis's points this is (the ones dropped as
+                // doubles do not count)
+                let vertex = src
+                    .iter()
+                    .position(|p| p.distance(pts[i]) <= 1e-6)
+                    .unwrap_or(i);
+                let set = if beside { 0.0 } else { self.radius_at(vertex) };
+                let tan = (theta / 2.0).tan();
+                Some(Want {
+                    theta,
+                    cross: u1.perp_dot(u2),
+                    tan,
+                    set,
+                    t: set * tan,
+                    vertex,
+                })
+            })
+            .collect();
+        let want_t = |i: usize| wants[i].as_ref().map_or(0.0, |w| w.t);
+        // a segment between two bends is shared: first each gets half of
+        // it, then what the other leaves (George 2026-12-18: "zväčšujem
+        // oblúk, ale už sa nič nedeje")
+        let end_seg = |k: usize| k == 0 || k + 1 == n - 1;
+        let half: Vec<f64> = (0..n)
+            .map(|i| {
+                if wants[i].is_none() {
+                    return 0.0;
+                }
+                let l = if end_seg(i - 1) {
+                    seg[i - 1]
+                } else {
+                    seg[i - 1] / 2.0
+                };
+                let r = if end_seg(i) { seg[i] } else { seg[i] / 2.0 };
+                want_t(i).min(l).min(r)
+            })
+            .collect();
+        let caps: Vec<(f64, f64)> = (0..n)
+            .map(|i| {
+                if wants[i].is_none() {
+                    return (0.0, 0.0);
+                }
+                let l = if end_seg(i - 1) {
+                    seg[i - 1]
+                } else {
+                    seg[i - 1] - half[i - 1]
+                };
+                let r = if end_seg(i) {
+                    seg[i]
+                } else {
+                    seg[i] - half[i + 1]
+                };
+                (l, r)
+            })
+            .collect();
         let mut bends: Vec<Option<Bend>> = (0..n).map(|_| None).collect();
         for i in 1..n - 1 {
-            let u1 = (pts[i] - pts[i - 1]).normalize();
-            let u2 = (pts[i + 1] - pts[i]).normalize();
-            let cross = u1.perp_dot(u2);
-            let theta = u1.dot(u2).clamp(-1.0, 1.0).acos();
-            if theta < 1e-6 {
+            let Some(w) = &wants[i] else {
                 continue;
-            }
-            // which of the axis's points this is (the ones dropped as
-            // doubles do not count)
-            let vertex = self
-                .axis
-                .iter()
-                .position(|p| p.distance(pts[i]) <= 1e-6)
-                .unwrap_or(i);
-            let set = self.radius_at(vertex);
-            let tan = (theta / 2.0).tan();
-            let room = |j: usize, k: usize, end: bool| {
-                let l = pts[j].distance(pts[k]);
-                if end {
-                    l
-                } else {
-                    l / 2.0
-                }
             };
-            let fit = room(i - 1, i, i - 1 == 0).min(room(i, i + 1, i + 1 == n - 1)) / tan;
-            let mut r = set.min(fit);
+            let (cl, cr) = caps[i];
+            let fit = cl.min(cr) / w.tan;
+            let mut r = w.set.min(fit);
             // an arc too tight for the road's inner side folds it
-            let inner = if cross > 0.0 { dl } else { dr };
+            let inner = if w.cross > 0.0 { dl } else { dr };
             if r > 1e-6 && r < inner + 0.01 {
                 r = (inner + 0.01).min(fit);
             }
-            if r <= 1e-6 {
-                bends[i] = Some(Bend {
-                    t: 0.0,
-                    r: 0.0,
-                    set,
-                    angle: theta.to_degrees(),
-                    left: cross > 0.0,
-                    vertex,
-                });
-                continue;
-            }
-            bends[i] = Some(Bend {
-                t: r * tan,
-                r,
-                set,
-                angle: theta.to_degrees(),
-                left: cross > 0.0,
-                vertex,
+            // what keeps it smaller than set: the shorter side's room
+            let room = (r + 1e-6 < w.set).then(|| {
+                let left = cl <= cr;
+                let k = if left { i - 1 } else { i };
+                let other = if left { k } else { k + 1 };
+                let need = w.t + if end_seg(k) { 0.0 } else { want_t(other) };
+                Room {
+                    a: k,
+                    b: k + 1,
+                    have: seg[k],
+                    need,
+                    shared: !end_seg(k),
+                }
             });
+            let r = r.max(0.0);
+            bends[i] = Some(Bend {
+                t: r * w.tan,
+                r,
+                set: w.set,
+                angle: w.theta.to_degrees(),
+                left: w.cross > 0.0,
+                vertex: w.vertex,
+                room,
+            });
+        }
+        // two bends that still overlap on their segment: both shrink
+        for k in 1..n.saturating_sub(2) {
+            let (ta, tb) = (
+                bends[k].as_ref().map_or(0.0, |b| b.t),
+                bends[k + 1].as_ref().map_or(0.0, |b| b.t),
+            );
+            if ta + tb > seg[k] + 1e-9 {
+                let f = seg[k] / (ta + tb);
+                for b in bends[k..=k + 1].iter_mut().flatten() {
+                    b.t *= f;
+                    b.r *= f;
+                }
+            }
         }
         let mut s = 0.0;
         let mut start = pts[0];
@@ -556,6 +759,7 @@ impl Road {
                     lane: Widening::Large,
                     widening: 0.0,
                     reached: 0.0,
+                    room: None,
                 });
                 start = pts[i];
                 continue;
@@ -604,6 +808,7 @@ impl Road {
                 lane,
                 widening: w,
                 reached: 0.0,
+                room: b.room,
             });
             s += len;
             start = pts[i] + u2 * b.t;
@@ -711,7 +916,11 @@ impl Road {
                 // a sharp bend here: the corner of both edges instead
                 if let Some((_, i)) = sharp.iter().find(|(x, _)| (*x - s).abs() < 1e-9) {
                     let _ = i;
-                    if out.last().is_some_and(|o: &Sample| o.sharp) {
+                    // the same corner again, as the next piece starts
+                    if out
+                        .last()
+                        .is_some_and(|o: &Sample| o.sharp && o.p.distance(q) < 1e-6)
+                    {
                         continue;
                     }
                     let pts = &self.axis_dedup();
@@ -723,6 +932,7 @@ impl Road {
                             let cos = m.dot(n1).max(0.2);
                             let (l, r) = widen(s);
                             out.push(Sample {
+                                s,
                                 p: q,
                                 n: m / cos,
                                 left: l,
@@ -741,6 +951,7 @@ impl Road {
                 }
                 let (l, r) = widen(s);
                 out.push(Sample {
+                    s,
                     p: q,
                     n,
                     left: l,
@@ -754,7 +965,7 @@ impl Road {
 
     fn axis_dedup(&self) -> Vec<DVec2> {
         let mut v: Vec<DVec2> = vec![];
-        for p in &self.axis {
+        for p in self.line() {
             if v.last().is_none_or(|q| q.distance(*p) > 1e-6) {
                 v.push(*p);
             }
@@ -785,6 +996,117 @@ impl Road {
         out
     }
 
+    /// The line `extra` beyond its left (or right) edge, its widening
+    /// included, from `s0` to `s1` along the line drawn along (none: to
+    /// its end): where a footpath beside it lies.
+    pub fn edge_line(&self, left: bool, extra: f64, s0: f64, s1: Option<f64>) -> Vec<DVec2> {
+        let pts = self.edge_points(left, extra);
+        let Some(last) = pts.last().map(|x| x.0) else {
+            return vec![];
+        };
+        let s1 = s1.unwrap_or(last).min(last);
+        let s0 = s0.max(0.0);
+        if s1 - s0 < 1e-6 {
+            return vec![];
+        }
+        let at = |s: f64| -> DVec2 {
+            for w in pts.windows(2) {
+                let ((sa, a), (sb, b)) = (w[0], w[1]);
+                if s >= sa - 1e-9 && s <= sb + 1e-9 {
+                    let t = if sb - sa > 1e-9 {
+                        (s - sa) / (sb - sa)
+                    } else {
+                        0.0
+                    };
+                    return a.lerp(b, t);
+                }
+            }
+            pts.last().map_or(DVec2::ZERO, |x| x.1)
+        };
+        let mut out = vec![at(s0)];
+        for (s, p) in &pts {
+            if *s > s0 + 1e-6 && *s < s1 - 1e-6 {
+                out.push(*p);
+            }
+        }
+        out.push(at(s1));
+        out
+    }
+
+    /// The points of the line `extra` beyond its left or right edge, each
+    /// with where it is along the line drawn along.
+    fn edge_points(&self, left: bool, extra: f64) -> Vec<(f64, DVec2)> {
+        let (dl, dr) = self.offsets();
+        self.samples()
+            .iter()
+            .map(|x| {
+                (
+                    x.s,
+                    if left {
+                        x.p + x.n * (dl + x.left + extra)
+                    } else {
+                        x.p - x.n * (dr + x.right + extra)
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Where along the line drawn along `q` is, by the nearest point of
+    /// the line `extra` beyond its left or right edge, m.
+    pub fn station(&self, left: bool, extra: f64, q: DVec2) -> f64 {
+        let pts = self.edge_points(left, extra);
+        let mut best = (f64::MAX, 0.0);
+        for w in pts.windows(2) {
+            let ((sa, a), (sb, b)) = (w[0], w[1]);
+            let ab = b - a;
+            let t = if ab.length_squared() > 1e-12 {
+                ((q - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let d = q.distance(a + ab * t);
+            if d < best.0 {
+                best = (d, sa + (sb - sa) * t);
+            }
+        }
+        best.1
+    }
+
+    /// Lay the bends at points `v` and `v + 1` as one: their point where
+    /// the lines before and after them meet, the larger radius of the
+    /// two (George 2026-12-18: two bends too close to take their radii).
+    /// Whether it could.
+    pub fn merge_bends(&mut self, v: usize) -> bool {
+        if v == 0 || v + 2 >= self.axis.len() {
+            return false;
+        }
+        let (a, b, c, d) = (
+            self.axis[v - 1],
+            self.axis[v],
+            self.axis[v + 1],
+            self.axis[v + 2],
+        );
+        let u1 = (b - a).normalize_or_zero();
+        let u2 = (c - d).normalize_or_zero();
+        let den = u1.perp_dot(u2);
+        if den.abs() < 1e-6 {
+            return false;
+        }
+        // b + u1 t = c + u2 k
+        let t = (c - b).perp_dot(u2) / den;
+        let k = (c - b).perp_dot(u1) / den;
+        if t < -1e-9 || k < -1e-9 {
+            return false;
+        }
+        let p = b + u1 * t;
+        self.fit_radii();
+        let r = self.radii[v].max(self.radii[v + 1]);
+        self.axis.splice(v..=v + 1, [p]);
+        self.radii.splice(v..=v + 1, [r]);
+        true
+    }
+
     /// Keep a radius for every point of the axis (new points get the
     /// default of its kind).
     pub fn fit_radii(&mut self) {
@@ -798,6 +1120,8 @@ impl Road {
 
 #[derive(Clone, Copy, Debug)]
 struct Sample {
+    /// Where along the line drawn along, m.
+    s: f64,
     p: DVec2,
     n: DVec2,
     left: f64,
@@ -929,6 +1253,9 @@ pub fn checks(road: &Road) -> Vec<Check> {
             String::new(),
             "návrh STN 73 6110, 7.7.6, 11.3",
         ));
+        if let Some(bs) = &road.beside {
+            out.extend(beside_checks(road, bs));
+        }
     }
     let rmin = road
         .kind
@@ -950,15 +1277,41 @@ pub fn checks(road: &Road) -> Vec<Check> {
             continue;
         }
         if c.radius + 1e-6 < c.set {
+            let mut have = format!(
+                "R = {} ({})",
+                m(c.radius),
+                tr("less: the set radius does not fit between the neighbouring points")
+            );
+            if let Some(room) = c.room {
+                have.push_str(&format!(
+                    ". {} {} {} {} {} {}, {} {}{}",
+                    tr("From point"),
+                    room.a + 1,
+                    tr("to point"),
+                    room.b + 1,
+                    tr("there are"),
+                    m(room.have),
+                    tr("the arcs need"),
+                    m(room.need),
+                    if room.shared {
+                        format!(
+                            ". {} {} {} {} {}",
+                            tr("Move the points apart, set smaller radii, or lay the bends at points"),
+                            room.a + 1,
+                            tr("and"),
+                            room.b + 1,
+                            tr("as one arc (button below)")
+                        )
+                    } else {
+                        format!(". {}", tr("Move the point further, or set a smaller radius"))
+                    }
+                ));
+            }
             out.push(check(
                 Verdict::Info,
                 &at,
                 format!("R = {}", m(c.set)),
-                format!(
-                    "R = {} ({})",
-                    m(c.radius),
-                    tr("less: the set radius does not fit between the neighbouring points")
-                ),
+                have,
                 DRAFT,
             ));
         }
@@ -1170,6 +1523,159 @@ pub fn checks(road: &Road) -> Vec<Check> {
     out
 }
 
+/// A green strip (bočný deliaci pás) at least this wide parts a
+/// pedestrians' band from the road (8.14.1).
+pub const SIDE_STRIP_MIN: f64 = 1.00;
+/// The safety clearance between a footpath and the kerb's edge, where no
+/// side strip parts them (8.14.1, tab. 21 "oj").
+pub const SAFETY: f64 = 0.50;
+
+/// A footpath beside a road: the strip between them, or its safety
+/// clearance (8.14.1, 8.14.2, tab. 21, 11.2.5).
+fn beside_checks(road: &Road, bs: &Beside) -> Vec<Check> {
+    use crate::words::tr;
+    let mut out = vec![];
+    let b = road.total_width();
+    if bs.gap + 1e-9 >= SIDE_STRIP_MIN {
+        out.push(check(
+            Verdict::Complies,
+            "Green strip between road and footpath",
+            format!(
+                "{} {} ({}); {}",
+                tr("a side strip at least"),
+                m(SIDE_STRIP_MIN),
+                tr("a hedge 2,00 m"),
+                tr("tab. 21 gives at least 1,50 m in the side space; edged at least 3 cm high, 3 cm lower where the footpath's rain waters it")
+            ),
+            m(bs.gap),
+            "návrh STN 73 6110, 8.14.1, tab. 21, 11.2.5",
+        ));
+        out.push(check(
+            if b + 1e-9 >= FOOTPATH_MIN {
+                Verdict::Complies
+            } else {
+                Verdict::Fails
+            },
+            "Pedestrians' band beside the road",
+            format!(
+                "{} {} ({})",
+                tr("at least"),
+                m(FOOTPATH_MIN),
+                tr("+ 0,25 m from a building")
+            ),
+            m(b),
+            "návrh STN 73 6110, 8.14.2",
+        ));
+    } else {
+        // no side strip: the safety clearance lies in the footpath
+        let need = FOOTPATH_MIN + SAFETY;
+        out.push(check(
+            if b + 1e-9 >= need {
+                Verdict::Complies
+            } else {
+                Verdict::Fails
+            },
+            "Pedestrians' band beside the road",
+            format!(
+                "{} {} + {} {} = {} ({}; {})",
+                tr("at least"),
+                m(FOOTPATH_MIN),
+                m(SAFETY),
+                tr("safety clearance to the kerb"),
+                m(need),
+                tr("+ 0,25 m from a building"),
+                tr("no clearance needed by an MO1 road among family houses with few pedestrians")
+            ),
+            if bs.gap > 1e-9 {
+                format!(
+                    "{} ({} {} {})",
+                    m(b),
+                    tr("the strip of"),
+                    m(bs.gap),
+                    tr("is narrower than a side strip")
+                )
+            } else {
+                m(b)
+            },
+            "návrh STN 73 6110, 8.14.1, 8.14.2, tab. 21",
+        ));
+    }
+    out
+}
+
+/// A road's footpaths (návrh STN 73 6110, 1.1, 11.2.4) and its drainage
+/// strip by raised kerbs (12.3): `sides` whether a footpath lies on its
+/// left and right.
+pub fn side_checks(road: &Road, sides: [bool; 2]) -> Vec<Check> {
+    use crate::words::tr;
+    let mut out = vec![];
+    if !road.kind.is_road() {
+        return out;
+    }
+    let yes = |b: bool| tr(if b { "yes" } else { "no" });
+    let have = format!(
+        "{} {}, {} {}",
+        tr("left"),
+        yes(sides[0]),
+        tr("right"),
+        yes(sides[1])
+    );
+    let rule = tr("in a built-up area on both sides of a local road (a new one not on one side only); none where nothing is built and no pedestrians are expected");
+    match road.place {
+        None => out.push(check(
+            Verdict::Info,
+            "Footpaths",
+            format!("{rule}. {}", tr("Choose where the road is.")),
+            have,
+            "návrh STN 73 6110, 11.2.4",
+        )),
+        Some(Place::BuiltUp) => out.push(check(
+            if sides[0] && sides[1] {
+                Verdict::Complies
+            } else {
+                Verdict::Fails
+            },
+            "Footpaths",
+            rule,
+            have,
+            "návrh STN 73 6110, 11.2.4, 5.1.4",
+        )),
+        Some(Place::Open) => out.push(check(
+            Verdict::Complies,
+            "Footpaths",
+            tr("none needed where nothing is built and no pedestrians are expected"),
+            have,
+            "návrh STN 73 6110, 11.2.4",
+        )),
+        Some(Place::Private) => out.push(check(
+            Verdict::Info,
+            "Footpaths",
+            tr("the draft is for local roads (MC) in towns and villages; it asks no footpath of a private access road"),
+            have,
+            "návrh STN 73 6110, 1.1",
+        )),
+    }
+    // a raised kerb has a drainage strip 0,50 m along it
+    if road.kerbs.iter().any(|k| k.is_some()) {
+        out.push(check(
+            if road.edge + 1e-9 >= 0.50 {
+                Verdict::Complies
+            } else {
+                Verdict::Fails
+            },
+            "Drainage strip along the kerb",
+            format!(
+                "{} 0,50 m ({})",
+                tr("at least"),
+                tr("the edge strip e is the drainage strip; its cross fall towards the kerb, at most 6 %")
+            ),
+            format!("e = {}", m(road.edge)),
+            "návrh STN 73 6110, 12.3, 12.5",
+        ));
+    }
+    out
+}
+
 /// The build-up a new road or footpath starts with: TP 01/2014 list D
 /// (TDZ V and VI: access, service and local roads, car parks), a
 /// footpath list I (no vehicles).
@@ -1218,38 +1724,123 @@ pub fn area(level: crate::ElementId, mut road: Road) -> Option<crate::site::Site
     Some(s)
 }
 
-/// After an edit: every road's area laid out again from its axis.
+/// The road of an element's area.
+pub fn road_of(model: &crate::Model, id: crate::ElementId) -> Option<&Road> {
+    match model.get(id).map(|e| &e.kind) {
+        Some(crate::ElementKind::Site(s)) => match &s.form {
+            crate::site::SiteForm::Area { road: Some(r), .. } => Some(r),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether footpaths lie beside road `id` on its left and its right.
+pub fn footpaths_beside(model: &crate::Model, id: crate::ElementId) -> [bool; 2] {
+    let mut out = [false, false];
+    for e in model.iter() {
+        if let crate::ElementKind::Site(s) = &e.kind {
+            if let crate::site::SiteForm::Area { road: Some(r), .. } = &s.form {
+                if let Some(b) = r.beside.as_ref().filter(|b| b.road == id) {
+                    out[usize::from(!b.left)] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A footpath `width` wide beside road `id` on its left (or right) along
+/// its whole length, `gap` off its edge: its area, laid from the road.
+pub fn footpath_beside(
+    model: &crate::Model,
+    id: crate::ElementId,
+    left: bool,
+    gap: f64,
+    width: f64,
+) -> Option<crate::site::Site> {
+    let host = road_of(model, id)?;
+    let level = match model.get(id).map(|e| &e.kind) {
+        Some(crate::ElementKind::Site(s)) => s.level,
+        _ => return None,
+    };
+    let line = host.edge_line(left, gap, 0.0, None);
+    if line.len() < 2 {
+        return None;
+    }
+    let mut r = Road::new(RoadKind::Footpath, vec![line[0], line[line.len() - 1]]);
+    r.width = width;
+    r.along = if left {
+        Along::RightEdge
+    } else {
+        Along::LeftEdge
+    };
+    // the kerb on the road's side
+    r.kerbs[usize::from(left)] = Some(0.12);
+    r.beside = Some(Box::new(Beside {
+        road: id,
+        left,
+        gap,
+        from: 0.0,
+        to: None,
+        line,
+    }));
+    area(level, r)
+}
+
+/// Lay footpath `r` along its road `host` again: where it starts and ends
+/// along it (from its end points, where they were dragged off its line),
+/// then its line.
+fn lay_beside(r: &mut Road, host: &Road, grips_moved: bool) {
+    let Some(b) = r.beside.as_mut() else {
+        return;
+    };
+    let len = host.length();
+    if grips_moved && r.axis.len() >= 2 {
+        let a = host.station(b.left, b.gap, r.axis[0]);
+        let z = host.station(b.left, b.gap, r.axis[r.axis.len() - 1]);
+        let (a, z) = if a <= z { (a, z) } else { (z, a) };
+        // a grip let go near the road's end keeps to the end
+        b.from = if a < 0.3 { 0.0 } else { a };
+        b.to = if z > len - 0.3 { None } else { Some(z) };
+    }
+    b.line = host.edge_line(b.left, b.gap, b.from, b.to);
+    if let (Some(a), Some(z)) = (b.line.first(), b.line.last()) {
+        r.axis = vec![*a, *z];
+    }
+    r.radii = vec![0.0; r.axis.len()];
+    r.along = if b.left {
+        Along::RightEdge
+    } else {
+        Along::LeftEdge
+    };
+}
+
+/// After an edit: every road's area laid out again from its axis, and the
+/// footpaths beside a road edited (or edited themselves) along it again.
 pub fn settle(model: &crate::Model, tx: &crate::Transaction) -> crate::Transaction {
     use crate::site::SiteForm;
+    use std::collections::{HashMap, HashSet};
     let mut out = crate::Transaction::new(tx.label.clone());
-    for op in &tx.ops {
-        let e = match op {
-            crate::Op::Insert(e) | crate::Op::Replace { after: e, .. } => e,
-            crate::Op::Remove(_) => continue,
-        };
-        let Some(now) = model.get(e.id) else {
-            continue;
-        };
+    let mut edited: HashSet<crate::ElementId> = HashSet::new();
+    let mut laid: HashMap<crate::ElementId, Road> = HashMap::new();
+    let push = |out: &mut crate::Transaction, now: &crate::Element, road: Road| {
         let crate::ElementKind::Site(s) = &now.kind else {
-            continue;
+            return;
         };
         let SiteForm::Area {
-            boundary,
-            road: Some(road),
-            ..
+            boundary, road: r, ..
         } = &s.form
         else {
-            continue;
+            return;
         };
-        let mut road = road.clone();
-        road.fit_radii();
         let mut outline = road.outline();
         if outline.len() < 3 {
-            continue;
+            return;
         }
         crate::site::make_ccw(&mut outline);
-        if *boundary == outline && road.radii.len() == road.axis.len() {
-            continue;
+        if *boundary == outline && r.as_ref() == Some(&road) {
+            return;
         }
         let mut after = now.clone();
         if let crate::ElementKind::Site(s) = &mut after.kind {
@@ -1265,6 +1856,52 @@ pub fn settle(model: &crate::Model, tx: &crate::Transaction) -> crate::Transacti
             before: now.clone(),
             after,
         });
+    };
+    for op in &tx.ops {
+        let e = match op {
+            crate::Op::Insert(e) | crate::Op::Replace { after: e, .. } => e,
+            crate::Op::Remove(_) => continue,
+        };
+        let Some(now) = model.get(e.id) else {
+            continue;
+        };
+        let Some(road) = road_of(model, e.id) else {
+            continue;
+        };
+        edited.insert(e.id);
+        if road.beside.is_some() {
+            continue;
+        }
+        let mut road = road.clone();
+        road.fit_radii();
+        laid.insert(e.id, road.clone());
+        push(&mut out, now, road);
+    }
+    // the footpaths beside the roads edited, or edited themselves
+    for e in model.iter() {
+        let Some(r) = road_of(model, e.id) else {
+            continue;
+        };
+        let Some(b) = &r.beside else {
+            continue;
+        };
+        let own = edited.contains(&e.id);
+        if !own && !edited.contains(&b.road) {
+            continue;
+        }
+        let Some(host) = laid.get(&b.road).or_else(|| road_of(model, b.road)) else {
+            continue;
+        };
+        let mut road = r.clone();
+        let moved = own
+            && match (b.line.first(), b.line.last(), r.axis.first(), r.axis.last()) {
+                (Some(a), Some(z), Some(p), Some(q)) => {
+                    a.distance(*p) > 1e-6 || z.distance(*q) > 1e-6
+                }
+                _ => true,
+            };
+        lay_beside(&mut road, host, moved);
+        push(&mut out, e, road);
     }
     out
 }
@@ -1498,6 +2135,198 @@ mod tests {
         };
         let x = boundary.iter().map(|p| p.x).fold(f64::MIN, f64::max);
         assert!((x - 30.0).abs() < 1e-9, "{boundary:?}");
+    }
+
+    /// George's road of 2026-12-18 (a corner cut by two bends 18 m apart):
+    /// along the x axis to (36, 0), to (50.4, -10.9), down to (50.4, -42).
+    fn georges_road() -> Road {
+        let mut r = Road::new(
+            RoadKind::Road,
+            vec![
+                DVec2::ZERO,
+                DVec2::new(36.0, 0.0),
+                DVec2::new(50.4, -10.9),
+                DVec2::new(50.4, -42.0),
+            ],
+        );
+        r.radii = vec![0.0, 37.0, 25.0, 0.0];
+        r
+    }
+
+    #[test]
+    fn two_bends_too_close_say_how_much_room_they_need() {
+        let r = georges_road();
+        let cs = r.curves();
+        // both take half of the 18 m between them: neither grows further
+        let seg = DVec2::new(36.0, 0.0).distance(DVec2::new(50.4, -10.9));
+        for c in &cs {
+            let t = c.radius * (c.angle.to_radians() / 2.0).tan();
+            assert!((t - seg / 2.0).abs() < 1e-6, "{c:?}");
+            let room = c.room.expect("too close");
+            assert_eq!((room.a, room.b), (1, 2));
+            assert!(room.shared);
+            assert!(room.need > seg + 5.0, "{room:?}");
+        }
+        let ch = checks(&r);
+        assert!(ch.iter().any(|c| c.have.contains("as one arc")), "{ch:?}");
+    }
+
+    #[test]
+    fn a_small_bend_leaves_its_neighbour_the_rest() {
+        let mut r = georges_road();
+        r.radii = vec![0.0, 37.0, 5.0, 0.0];
+        let cs = r.curves();
+        let seg = DVec2::new(36.0, 0.0).distance(DVec2::new(50.4, -10.9));
+        let t: Vec<f64> = cs
+            .iter()
+            .map(|c| c.radius * (c.angle.to_radians() / 2.0).tan())
+            .collect();
+        // the small one as set, the big one more than half the segment
+        assert!((cs[1].radius - 5.0).abs() < 1e-6, "{cs:?}");
+        assert!(t[0] > seg / 2.0 + 1.0, "{t:?}");
+        assert!(t[0] + t[1] <= seg + 1e-6);
+    }
+
+    #[test]
+    fn two_bends_merged_take_one_arc_as_set() {
+        let mut r = georges_road();
+        assert!(r.merge_bends(1));
+        assert_eq!(r.axis.len(), 3);
+        assert!(
+            r.axis[1].distance(DVec2::new(50.4, 0.0)) < 1e-6,
+            "{:?}",
+            r.axis
+        );
+        assert_eq!(r.radii[1], 37.0);
+        let c = r.curves()[0];
+        assert!((c.radius - 37.0).abs() < 1e-6, "{c:?}");
+        assert!((c.angle - 90.0).abs() < 1e-6);
+        assert!(
+            checks(&r).iter().all(|c| c.verdict != Verdict::Fails),
+            "{:?}",
+            checks(&r)
+        );
+    }
+
+    #[test]
+    fn a_footpath_beside_a_road_follows_its_widened_edge() {
+        use crate::{Document, Element, ElementKind, Level, Transaction};
+        let l = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = l.id;
+        let mut doc = Document::new();
+        doc.commit(Transaction::new("l").insert(l)).unwrap();
+        let mut road = georges_road();
+        road.merge_bends(1);
+        road.radii[1] = 25.0;
+        let e = Element::new("Road", ElementKind::Site(super::area(lid, road).unwrap()));
+        let id = e.id;
+        doc.commit(Transaction::new("r").insert(e)).unwrap();
+        // on the right: the inside of the curve, widened
+        let f = footpath_beside(doc.model(), id, false, 1.0, 1.5).unwrap();
+        let fe = Element::new("Footpath", ElementKind::Site(f));
+        let fid = fe.id;
+        doc.commit(Transaction::new("f").insert(fe)).unwrap();
+        assert_eq!(footpaths_beside(doc.model(), id), [false, true]);
+        let host = road_of(doc.model(), id).unwrap().clone();
+        let path = road_of(doc.model(), fid).unwrap().clone();
+        // its edge on the road's side is the road's right edge 1 m off,
+        // all along, the curve's widening included
+        let [_, right] = host.edges();
+        let line = &path.beside.as_ref().unwrap().line;
+        let near = |p: DVec2, poly: &[DVec2]| {
+            poly.windows(2)
+                .map(|w| {
+                    let ab = w[1] - w[0];
+                    let t = ((p - w[0]).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+                    p.distance(w[0] + ab * t)
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        for p in line {
+            let d = near(*p, &right);
+            assert!((d - 1.0).abs() < 0.02, "{p:?} {d}");
+        }
+        // every point of its line is a corner of its area
+        assert!(
+            path.outline().len() >= 2 * line.len(),
+            "{}",
+            path.outline().len()
+        );
+        // the footpath's outer edge (its right) is 1,5 m further
+        let [_, outer] = path.edges();
+        for p in &outer {
+            let d = near(*p, &right);
+            assert!((d - 2.5).abs() < 0.05, "{p:?} {d}");
+        }
+        // the road's bend made larger: the footpath follows
+        let mut after = doc.model().get(id).unwrap().clone();
+        if let ElementKind::Site(s) = &mut after.kind {
+            if let crate::site::SiteForm::Area { road: Some(r), .. } = &mut s.form {
+                r.radii[1] = 35.0;
+            }
+        }
+        let before = doc.model().get(id).unwrap().clone();
+        doc.commit(Transaction::new("radius").replace(before, after))
+            .unwrap();
+        let host = road_of(doc.model(), id).unwrap().clone();
+        let [_, right] = host.edges();
+        let path = road_of(doc.model(), fid).unwrap().clone();
+        for p in &path.beside.as_ref().unwrap().line {
+            let d = near(*p, &right);
+            assert!((d - 1.0).abs() < 0.02, "{p:?} {d}");
+        }
+        // its start dragged 10 m along: it starts there
+        let mut after = doc.model().get(fid).unwrap().clone();
+        if let ElementKind::Site(s) = &mut after.kind {
+            if let crate::site::SiteForm::Area { road: Some(r), .. } = &mut s.form {
+                r.axis[0] += DVec2::new(10.0, 0.3);
+            }
+        }
+        let before = doc.model().get(fid).unwrap().clone();
+        doc.commit(Transaction::new("grip").replace(before, after))
+            .unwrap();
+        let path = road_of(doc.model(), fid).unwrap();
+        let b = path.beside.as_ref().unwrap();
+        assert!((b.from - 10.0).abs() < 0.05, "{}", b.from);
+        assert!(b.to.is_none());
+        // a footpath with no green strip needs its safety clearance
+        let ch = checks(path);
+        assert!(ch
+            .iter()
+            .any(|c| c.verdict == Verdict::Complies && c.source.contains("8.14.1")));
+        let mut narrow = path.clone();
+        narrow.beside.as_mut().unwrap().gap = 0.0;
+        assert!(checks(&narrow)
+            .iter()
+            .any(|c| c.verdict == Verdict::Fails && c.source.contains("8.14.2")));
+    }
+
+    #[test]
+    fn a_road_in_a_built_up_area_wants_footpaths_both_sides() {
+        let mut r = georges_road();
+        r.place = Some(Place::BuiltUp);
+        let ch = side_checks(&r, [false, true]);
+        assert!(ch
+            .iter()
+            .any(|c| c.verdict == Verdict::Fails && c.source.contains("11.2.4")));
+        assert!(side_checks(&r, [true, true])
+            .iter()
+            .all(|c| c.verdict != Verdict::Fails));
+        r.place = Some(Place::Private);
+        assert!(side_checks(&r, [false, false])
+            .iter()
+            .all(|c| c.verdict != Verdict::Fails));
+        r.kerbs = [Some(0.03), None];
+        r.edge = 0.25;
+        assert!(side_checks(&r, [false, false])
+            .iter()
+            .any(|c| c.verdict == Verdict::Fails && c.source.contains("12.3")));
     }
 
     #[test]
