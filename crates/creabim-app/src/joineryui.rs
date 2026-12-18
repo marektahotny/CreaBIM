@@ -42,6 +42,13 @@ pub(super) struct JoineryEdit {
     /// The leaf, frame and fire rating a ready variant set, made the
     /// door's on Done.
     spec: Option<DoorSpec>,
+    /// The fields' sizes typed by hand, oldest first: the part of a
+    /// split (its path) and its length, m. Typing another field leaves
+    /// these as they are, the untyped ones beside it taking the change
+    /// (George 2026-12-18); forgotten once the division is redrawn.
+    typed: Vec<(Vec<usize>, f64)>,
+    /// The division's shape the typed sizes belong to.
+    typed_shape: String,
 }
 
 /// What a dimension in the editor's drawing measures, to be typed on.
@@ -67,31 +74,150 @@ fn sizing_split(node: &FrameNode, path: &[usize], across: bool) -> Option<Vec<us
     None
 }
 
-/// Make the field at `path`, now `len` long along `across`, `target`
-/// long: its share of the split that sizes it, the fields beside it
-/// taking the rest. False where it cannot be so long.
-fn set_length(node: &mut FrameNode, path: &[usize], across: bool, len: f64, target: f64) -> bool {
-    let Some(child) = sizing_split(node, path, across) else {
-        return false;
-    };
-    let Some((i, parent)) = child.split_last() else {
-        return false;
-    };
-    let Some(FrameNode::Split { sizes, parts, .. }) = node.at(parent) else {
-        return false;
-    };
-    let sum: f64 = (0..parts.len())
-        .map(|j| sizes.get(j).copied().unwrap_or(1.0))
-        .sum();
-    let share = sizes.get(*i).copied().unwrap_or(1.0) / sum.max(1e-9);
-    // the room the split shares out, without its bars
-    let free = len / share.max(1e-9);
-    let others = parts.len().saturating_sub(1) as f64;
-    if target < 0.1 || free - target < 0.1 * others {
-        return false;
+/// The division's shape without its sizes: which fields there are.
+fn shape(node: &FrameNode) -> String {
+    match node {
+        FrameNode::Leaf(_) => "L".into(),
+        FrameNode::Split { across, parts, .. } => format!(
+            "{}({})",
+            if *across { "v" } else { "h" },
+            parts.iter().map(shape).collect::<Vec<_>>().join(",")
+        ),
     }
-    node.set_share(&child, target / free);
-    true
+}
+
+/// How long the part `child` of a split is along `across`: the span of
+/// its fields as laid out.
+fn part_length(fields: &[Field], child: &[usize], across: bool) -> Option<f64> {
+    let mut span: Option<(f64, f64)> = None;
+    for f in fields.iter().filter(|f| f.path.starts_with(child)) {
+        let (a, b) = if across { (f.x0, f.x1) } else { (f.y0, f.y1) };
+        span = Some(match span {
+            Some((lo, hi)) => (lo.min(a), hi.max(b)),
+            None => (a, b),
+        });
+    }
+    span.map(|(a, b)| b - a)
+}
+
+/// Make the part `child` of its split, now `len` long, `target` long.
+/// The parts of the split typed before (`kept`) keep their size, the
+/// others beside it take the rest; where every other one was typed, the
+/// one typed longest ago gives way. The whole opening stays as it is.
+/// The indices of the parts that gave way, or None where it cannot be
+/// so long.
+fn set_part(
+    node: &mut FrameNode,
+    child: &[usize],
+    len: f64,
+    target: f64,
+    kept: &[usize],
+) -> Option<Vec<usize>> {
+    let (i, parent) = child.split_last()?;
+    let Some(FrameNode::Split { sizes, parts, .. }) = node.at_mut(parent) else {
+        return None;
+    };
+    let n = parts.len();
+    if *i >= n || n < 2 {
+        return None;
+    }
+    sizes.resize(n, 1.0);
+    let sum: f64 = sizes.iter().sum::<f64>().max(1e-9);
+    let part: Vec<f64> = sizes.iter().map(|v| v / sum).collect();
+    // the room the split shares out, without its bars
+    let room = len / part[*i].max(1e-9);
+    let mut free: Vec<usize> = (0..n).filter(|j| j != i && !kept.contains(j)).collect();
+    if free.is_empty() {
+        free = kept.iter().copied().filter(|j| j != i).take(1).collect();
+    }
+    let held: f64 = (0..n)
+        .filter(|j| j != i && !free.contains(j))
+        .map(|j| part[j])
+        .sum();
+    let rest = 1.0 - target / room - held;
+    // every field giving way at least 100 mm
+    if target < 0.1 || rest * room < 0.1 * free.len() as f64 - 1e-9 {
+        return None;
+    }
+    let had: f64 = free.iter().map(|j| part[*j]).sum();
+    for j in 0..n {
+        sizes[j] = if j == *i {
+            target / room
+        } else if free.contains(&j) {
+            if had > 1e-9 {
+                part[j] / had * rest
+            } else {
+                rest / free.len() as f64
+            }
+        } else {
+            part[j]
+        };
+    }
+    Some(free)
+}
+
+/// How the fields are laid out: a door or not, the whole opening's
+/// width and height and the frame's width, m.
+type Lay = (bool, f64, f64, f64);
+
+impl JoineryEdit {
+    /// Size the part `child` of a split to `target` along `across` as
+    /// typed by hand, the ones typed before staying as typed.
+    fn type_part(&mut self, lay: Lay, child: &[usize], across: bool, target: f64) -> bool {
+        let now = shape(&self.node);
+        if now != self.typed_shape {
+            self.typed.clear();
+            self.typed_shape = now;
+        }
+        let (door, w, h, fw) = lay;
+        let (fields, _) = self.node.layout_of(door, w, h, fw);
+        let Some(len) = part_length(&fields, child, across) else {
+            return false;
+        };
+        let Some((_, parent)) = child.split_last() else {
+            return false;
+        };
+        // the split's parts typed before, oldest first
+        let kept: Vec<usize> = self
+            .typed
+            .iter()
+            .filter(|(p, _)| p.len() == child.len() && p[..p.len() - 1] == *parent && p != child)
+            .filter_map(|(p, _)| p.last().copied())
+            .collect();
+        let Some(gave) = set_part(&mut self.node, child, len, target, &kept) else {
+            return false;
+        };
+        // what gave way is no longer as typed; this one is, newest
+        self.typed.retain(|(p, _)| {
+            p != child
+                && !(p.len() == child.len()
+                    && p[..p.len() - 1] == *parent
+                    && gave.contains(p.last().unwrap_or(&usize::MAX)))
+        });
+        self.typed.push((child.to_vec(), target));
+        true
+    }
+
+    /// The whole opening resized: the fields typed by hand keep their
+    /// sizes, the others take the change.
+    fn keep_typed(&mut self, lay: Lay) {
+        if shape(&self.node) != self.typed_shape {
+            self.typed.clear();
+            return;
+        }
+        let typed = std::mem::take(&mut self.typed);
+        for (child, len) in typed {
+            let across = child
+                .split_last()
+                .and_then(|(_, parent)| match self.node.at(parent) {
+                    Some(FrameNode::Split { across, .. }) => Some(*across),
+                    _ => None,
+                });
+            if let Some(across) = across {
+                let _ = self.type_part(lay, &child, across, len);
+            }
+        }
+    }
 }
 
 /// A typed length in mm ("1 470", "1470,5") in metres.
@@ -180,6 +306,8 @@ impl CreaBimApp {
             outside,
             layout,
             spec: None,
+            typed: vec![],
+            typed_shape: String::new(),
         });
     }
 
@@ -702,7 +830,12 @@ fn typing_on(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, spots: &[(Rec
             r.min - Vec2::new(4.0, 2.0),
             Vec2::new(r.width() + 8.0, 20.0),
         );
-        let edit = ui.put(
+        // a child of its own, so the box over the drawing does not move
+        // the panel beside the drawing (George 2026-12-18)
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(field.union(
+            Rect::from_min_size(field.right_top(), Vec2::new(26.0, 20.0)),
+        )));
+        let edit = over.put(
             field,
             egui::TextEdit::singleline(text)
                 .id(id.with("text"))
@@ -711,7 +844,7 @@ fn typing_on(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, spots: &[(Rec
         if !edit.has_focus() && !edit.lost_focus() {
             edit.request_focus();
         }
-        let tick = ui.put(
+        let tick = over.put(
             Rect::from_min_size(
                 field.right_top() + Vec2::new(3.0, 0.0),
                 Vec2::new(22.0, 20.0),
@@ -731,13 +864,21 @@ fn typing_on(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, spots: &[(Rec
             return;
         };
         match target {
-            Target::Whole(true) => ed.w = v.clamp(0.3, 12.0),
-            Target::Whole(false) => ed.h = v.clamp(0.3, 6.0),
+            Target::Whole(true) => {
+                ed.w = v.clamp(0.3, 12.0);
+                ed.keep_typed((s.door, ed.w, ed.h, s.fw));
+            }
+            Target::Whole(false) => {
+                ed.h = v.clamp(0.3, 6.0);
+                ed.keep_typed((s.door, ed.w, ed.h, s.fw));
+            }
             Target::Field(path, across) => {
-                let _ = set_length(&mut ed.node, path, *across, *now, v);
+                if let Some(child) = sizing_split(&ed.node, path, *across) {
+                    let _ = ed.type_part((s.door, ed.w, ed.h, s.fw), &child, *across, v);
+                }
             }
         }
-        let _ = s;
+        let _ = now;
         ed.typing = None;
         return;
     }
@@ -775,6 +916,7 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
         }))
         .strong(),
     );
+    let mut resized = false;
     for (label, v, a, lo, hi) in [
         ("Width", &mut ed.w, aw, 0.3, 12.0),
         ("Height", &mut ed.h, ah, 0.3, 6.0),
@@ -795,8 +937,13 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
                 .changed()
             {
                 *v = mm / 1000.0 + a;
+                resized = true;
             }
         });
+    }
+    if resized {
+        // the fields typed by hand keep their sizes
+        ed.keep_typed((s.door, ed.w, ed.h, s.fw));
     }
     if s.door && !divided {
         ui.label(
@@ -922,7 +1069,8 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
                             )
                             .changed()
                         {
-                            ed.node.set_share(&path, v / 1000.0 / free);
+                            let _ =
+                                ed.type_part((s.door, ed.w, ed.h, s.fw), &path, across, v / 1000.0);
                         }
                     });
                 }
@@ -1467,20 +1615,78 @@ fn glazing_ui(
 mod typing_tests {
     use super::*;
 
+    fn ed(code: &str) -> JoineryEdit {
+        JoineryEdit {
+            id: ElementId::default(),
+            node: FrameNode::parse(code).unwrap(),
+            sel: None,
+            mode: Mode::Select,
+            inside: false,
+            w: 3.2,
+            h: 2.4,
+            typing: None,
+            outside: false,
+            layout: DoorLayout::default(),
+            spec: None,
+            typed: vec![],
+            typed_shape: String::new(),
+        }
+    }
+
+    fn widths(e: &JoineryEdit, lay: Lay) -> Vec<f64> {
+        let (fields, _) = e.node.layout_of(lay.0, lay.1, lay.2, lay.3);
+        fields.iter().map(|f| f.x1 - f.x0).collect()
+    }
+
     #[test]
     fn a_field_typed_on_its_dimension_gets_that_width_exactly() {
-        let mut node = FrameNode::parse("v(1:OS-L,1:FIX)").unwrap();
-        let (w, h, fw) = (1.75, 1.5, 0.07);
-        let (fields, _) = node.layout(w, h, fw, fw, true);
-        let f = &fields[0];
-        assert!(set_length(&mut node, &f.path, true, f.x1 - f.x0, 1.2));
-        let (fields, _) = node.layout(w, h, fw, fw, true);
-        assert!((fields[0].x1 - fields[0].x0 - 1.2).abs() < 1e-9);
+        let mut e = ed("v(1:OS-L,1:FIX)");
+        let lay = (false, 1.75, 1.5, 0.07);
+        assert!(e.type_part(lay, &[0], true, 1.2));
+        assert!((widths(&e, lay)[0] - 1.2).abs() < 1e-9);
         // a field can't leave the one beside it nothing
-        let now = fields[0].x1 - fields[0].x0;
-        assert!(!set_length(&mut node, &fields[0].path, true, now, 1.8));
+        assert!(!e.type_part(lay, &[0], true, 1.8));
         // no split runs up and down here: its height is the window's
-        assert!(sizing_split(&node, &fields[0].path, false).is_none());
+        assert!(sizing_split(&e.node, &[0], false).is_none());
+    }
+
+    #[test]
+    fn fields_typed_before_keep_their_widths() {
+        // George 2026-12-18: O-08, 3200 wide, three fields
+        let mut e = ed("v(1:OS-L,1:FIX,1:FIX)");
+        let lay = (false, 3.2, 2.4, 0.07);
+        let total: f64 = widths(&e, lay).iter().sum();
+        assert!(e.type_part(lay, &[0], true, 1.2));
+        assert!(e.type_part(lay, &[1], true, 0.9));
+        let w = widths(&e, lay);
+        assert!((w[0] - 1.2).abs() < 1e-9, "{w:?}");
+        assert!((w[1] - 0.9).abs() < 1e-9, "{w:?}");
+        // the whole stays as typed, the untyped field takes the rest
+        assert!((w.iter().sum::<f64>() - total).abs() < 1e-9);
+        // every other one typed: the one typed longest ago gives way
+        assert!(e.type_part(lay, &[2], true, 1.0));
+        let w = widths(&e, lay);
+        assert!(
+            (w[1] - 0.9).abs() < 1e-9 && (w[2] - 1.0).abs() < 1e-9,
+            "{w:?}"
+        );
+        assert!((w.iter().sum::<f64>() - total).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wider_opening_keeps_the_typed_fields() {
+        let mut e = ed("v(1:OS-L,1:FIX,1:FIX)");
+        let lay = (false, 3.2, 2.4, 0.07);
+        assert!(e.type_part(lay, &[0], true, 1.0));
+        assert!(e.type_part(lay, &[2], true, 0.8));
+        e.w = 3.6;
+        let lay = (false, 3.6, 2.4, 0.07);
+        e.keep_typed(lay);
+        let w = widths(&e, lay);
+        assert!(
+            (w[0] - 1.0).abs() < 1e-9 && (w[2] - 0.8).abs() < 1e-9,
+            "{w:?}"
+        );
     }
 
     #[test]
