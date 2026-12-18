@@ -719,3 +719,46 @@ pub fn circuits(rs: &[circuits::CircuitResult]) -> ResultSet {
     }
     s
 }
+
+/// The feeder from the meter pillar, onto the circuits' set (the
+/// building's values).
+pub fn feeder(s: &mut ResultSet, f: &crate::feeder::Feeder) {
+    s.put_system(
+        "",
+        vec![
+            V::text(
+                "feeder_cable",
+                "Prívod z elektromerového rozvádzača",
+                f.cable(),
+            ),
+            V::text("main_breaker", "Hlavný istič", f.breaker()),
+            V::num("feeder_pv", "Výpočtový výkon Pv", f.pv, Unit::W),
+            V::num("feeder_ib", "Výpočtový prúd prívodu", f.ib, Unit::A),
+            V::num("feeder_length", "Dĺžka prívodu", f.length, Unit::M),
+            V::num("feeder_iz", "Dovolený prúd prívodu Iz·k", f.iz, Unit::A),
+            V::num("feeder_du", "Úbytok napätia prívodu", f.du, Unit::Pct),
+            V::num(
+                "feeder_du_total",
+                "Úbytok napätia s okruhom",
+                f.du_total,
+                Unit::Pct,
+            ),
+            V::flag("feeder_ok", "Prívod vyhovuje", f.ok()),
+            V::flag("feeder_hdo", "Ovládací kábel HDO", f.hdo),
+        ],
+    );
+    // the main board and the meter pillar (whose breaker it is)
+    for id in [f.board_id, f.pillar_id] {
+        s.put(
+            id,
+            vec![
+                V::text(
+                    "board_main_breaker",
+                    "Hlavné istenie odberného miesta",
+                    f.breaker_dss(),
+                ),
+                V::text("board_voltage", "Napäťová hladina", f.voltage()),
+            ],
+        );
+    }
+}

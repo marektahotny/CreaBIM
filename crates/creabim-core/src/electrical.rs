@@ -128,6 +128,13 @@ pub fn device_kind(model: &Model, e: &Element) -> Option<DeviceKind> {
         return None;
     };
     let t = crate::objects::type_of(model, e)?;
+    // the main earthing terminal: no device of a circuit
+    if t.catalogue
+        .as_deref()
+        .is_some_and(|k| k.ends_with("main-earthing-terminal"))
+    {
+        return None;
+    }
     let class = t.ifc.class.to_ascii_lowercase();
     let kind = match class.as_str() {
         "ifcoutlet" => DeviceKind::Socket,

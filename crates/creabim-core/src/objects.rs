@@ -345,6 +345,20 @@ pub const IFC_CLASSES: &[(&str, &str, &[&str])] = &[
             "NOTDEFINED",
         ],
     ),
+    // the main earthing terminal's bonding bar
+    (
+        "IfcCableFitting",
+        "IfcCableFittingType",
+        &[
+            "CONNECTOR",
+            "ENTRY",
+            "EXIT",
+            "JUNCTION",
+            "TRANSITION",
+            "USERDEFINED",
+            "NOTDEFINED",
+        ],
+    ),
     (
         "IfcSensor",
         "IfcSensorType",

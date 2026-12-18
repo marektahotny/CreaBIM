@@ -20,6 +20,11 @@ pub(super) struct CircuitsWindow {
     /// proposed circuit gets.
     beta: f64,
     max_sockets: usize,
+    /// The feeder from the meter pillar (George 2026-12-18).
+    feeder: creabim_services::feeder::Opts,
+    /// Whether the feeder's part is shown.
+    #[serde(skip)]
+    feeder_open: bool,
     /// The circuit whose devices are shown.
     #[serde(skip)]
     open: Option<ElementId>,
@@ -30,6 +35,8 @@ impl Default for CircuitsWindow {
         Self {
             beta: 1.0,
             max_sockets: 10,
+            feeder: Default::default(),
+            feeder_open: false,
             open: None,
         }
     }
@@ -46,6 +53,8 @@ fn issue(text: &str) -> String {
         "give the breaker In",
         "give the cable's cross-section",
         "a 30 mA RCD is missing",
+        "no circuits with power yet",
+        "give the feeder's length",
     ] {
         if let Some(rest) = text.strip_prefix(head) {
             return format!("{}{rest}", t(head));
@@ -122,7 +131,12 @@ impl CreaBimApp {
             })
             .collect();
         let mut ask: Option<Ask> = None;
-        let found = creabim_services::calcresults::circuits(&results).with_settings(&w);
+        let feeder = creabim_services::feeder::reckon(model, w.beta, &w.feeder);
+        let mut found = creabim_services::calcresults::circuits(&results);
+        if let Some(f) = &feeder {
+            creabim_services::calcresults::feeder(&mut found, f);
+        }
+        let found = found.with_settings(&w);
         let written = self.is_written(&found);
         let mut write_now = false;
         let mut open = true;
@@ -168,7 +182,9 @@ impl CreaBimApp {
                 ));
                 ui.separator();
                 egui::ScrollArea::vertical()
-                    .max_height(ui.available_height() - 110.0)
+                    .max_height(
+                        ui.available_height() - if w.feeder_open { 300.0 } else { 140.0 },
+                    )
                     .show(ui, |ui| {
                         egui::Grid::new("circuits.grid")
                             .num_columns(11)
@@ -477,6 +493,8 @@ impl CreaBimApp {
                         String::new()
                     },
                 ));
+                ui.separator();
+                feeder_part(ui, &mut w, feeder.as_ref());
             });
         if write_now {
             self.write_results_said(found);
@@ -581,4 +599,182 @@ impl CreaBimApp {
             self.status = format!("{e}");
         }
     }
+}
+
+/// The feeder from the electricity meter pillar to the main board: the
+/// main breaker, the ground, the length, the cable proposed and its
+/// check ([`creabim_services::feeder`]).
+fn feeder_part(
+    ui: &mut egui::Ui,
+    w: &mut CircuitsWindow,
+    f: Option<&creabim_services::feeder::Feeder>,
+) {
+    let t = crate::i18n::tr;
+
+    let head = match f {
+        Some(f) => format!(
+            "{} · {} · {} {}",
+            t("Feeder from the electricity meter pillar"),
+            f.cable(),
+            t("main breaker"),
+            f.breaker()
+        ),
+        None => t("Feeder from the electricity meter pillar"),
+    };
+    let r = egui::CollapsingHeader::new(egui::RichText::new(head).strong())
+        .id_salt("circuits.feeder")
+        .show(ui, |ui| feeder_body(ui, &mut w.feeder, f));
+    w.feeder_open = r.openness > 0.5;
+}
+
+fn feeder_body(
+    ui: &mut egui::Ui,
+    o: &mut creabim_services::feeder::Opts,
+    f: Option<&creabim_services::feeder::Feeder>,
+) {
+    use creabim_services::feeder;
+    let t = crate::i18n::tr;
+    let num = crate::i18n::num;
+    let Some(f) = f else {
+        ui.add(
+            egui::Label::new(t(
+                "Place the electricity meter pillar (Site) and a distribution board in the house: the feeder runs between them.",
+            ))
+            .wrap(),
+        );
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("{} – {}", t(&f.pillar), f.board));
+        ui.separator();
+        ui.radio_value(&mut o.three_phase, true, t("three-phase"));
+        ui.radio_value(&mut o.three_phase, false, t("single-phase"));
+        ui.separator();
+        ui.label(t("main breaker"));
+        let cur = o.main_breaker.map_or(
+            format!("{} ({} A)", t("proposed"), num(f.main_breaker, 0)),
+            |a| format!("{} A", num(a, 0)),
+        );
+        egui::ComboBox::from_id_salt("feeder.main")
+            .selected_text(cur)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.main_breaker, None, t("proposed"));
+                for a in BREAKER_IN.iter().filter(|a| **a >= 10.0) {
+                    ui.selectable_value(&mut o.main_breaker, Some(*a), format!("{} A", num(*a, 0)));
+                }
+            });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Laid in the ground in a duct"));
+        ui.label(t("ground"));
+        ui.add(
+            egui::DragValue::new(&mut o.ground_c)
+                .range(10.0..=60.0)
+                .speed(1.0)
+                .suffix(" °C"),
+        );
+        ui.label(t("soil"));
+        ui.add(
+            egui::DragValue::new(&mut o.soil)
+                .range(0.5..=3.0)
+                .speed(0.1)
+                .max_decimals(1)
+                .suffix(" K·m/W"),
+        )
+        .on_hover_text(t(
+            "Thermal resistivity of the soil; the table holds for 2,5 K·m/W (dry soil) and 20 °C",
+        ));
+        ui.label(format!("k = {}", num(f.k, 2)));
+        ui.separator();
+        ui.label(t("Length"));
+        let mut l = f.length;
+        if ui
+            .add(
+                egui::DragValue::new(&mut l)
+                    .range(0.5..=2000.0)
+                    .speed(0.5)
+                    .max_decimals(1)
+                    .suffix(" m"),
+            )
+            .on_hover_text(t(
+                "Measured square from the pillar to the board; type it to follow the real route",
+            ))
+            .changed()
+        {
+            o.length = Some(l);
+        }
+        if !f.measured && ui.small_button(t("measure")).clicked() {
+            o.length = None;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Cable"));
+        let cur = o.s_mm2.map_or(
+            format!(
+                "{} ({} mm²)",
+                t("proposed"),
+                f.proposed.map_or("—".into(), |s| num(s, 1))
+            ),
+            |s| format!("{} mm²", num(s, 1)),
+        );
+        egui::ComboBox::from_id_salt("feeder.s")
+            .selected_text(cur)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.s_mm2, None, t("proposed"));
+                for s in feeder::S {
+                    ui.selectable_value(&mut o.s_mm2, Some(s), format!("{} mm²", num(s, 1)));
+                }
+            });
+        ui.label(f.cable());
+        if let Some(m) = f.min_mm2 {
+            ui.weak(format!(
+                "({} {} mm²)",
+                t("heat pump: at least"),
+                num(m, 0)
+            ));
+        }
+        ui.separator();
+        let mut hdo = f.hdo;
+        if ui
+            .checkbox(&mut hdo, format!("{} {}", t("HDO control cable"), feeder::HDO_CABLE))
+            .on_hover_text(t("From the ripple control receiver in the meter pillar beside the feeder; ticked by itself where there is a heat pump"))
+            .changed()
+        {
+            o.hdo = Some(hdo);
+        }
+    });
+    ui.label(format!(
+        "Pi = {} kW · Pv = β·Pi = {} kW · IB = {} A · In = {} A · Iz·k = {} A",
+        num(f.pi / 1000.0, 2),
+        num(f.pv / 1000.0, 2),
+        num(f.ib, 1),
+        num(f.main_breaker, 0),
+        num(f.iz, 1),
+    ));
+    ui.label(format!(
+        "Δu {} {} % · {} {} % ≤ {} %{}",
+        t("feeder"),
+        num(f.du, 2),
+        t("with the worst circuit"),
+        num(f.du_total, 2),
+        num(f.du_limit, 0),
+        f.worst
+            .as_ref()
+            .map_or(String::new(), |c| format!(" ({} {c})", t("circuit"))),
+    ));
+    if f.ok() {
+        ui.colored_label(egui::Color32::from_rgb(40, 140, 60), t("Complies"));
+    } else {
+        for i in &f.issues {
+            ui.colored_label(egui::Color32::from_rgb(190, 50, 40), issue(i));
+        }
+    }
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(t("Sources: Schneider Electric Installation Guide fig. G23 (Iz in the ground, IEC 60364-5-52 B.52-1), G13 and G14 (k2, k3 for ducts); IB ≤ In ≤ Iz with In the main breaker before the meter; the voltage drop from the meter adds to each circuit's."))
+                .small()
+                .weak(),
+        )
+        .wrap(),
+    );
 }
