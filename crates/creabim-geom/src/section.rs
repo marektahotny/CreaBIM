@@ -2810,6 +2810,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // the ground under cut hatches; a renovation stage keeps its own
     if v.reno.is_none() {
         apply_hatch_ground(
+            model,
             &mut d.items,
             v.graphics.drawing_style,
             v.graphics.hatch_ground,
@@ -2960,6 +2961,7 @@ pub fn elevation_surfaces<S: std::borrow::Borrow<SceneItem> + Sync>(
 /// pattern and no colour of their own get `ground`'s, solid and empty ones
 /// stay as they are.
 pub fn apply_hatch_ground(
+    model: &Model,
     items: &mut [PlanItem],
     style: creabim_core::graphics::DrawingStyle,
     ground: creabim_core::graphics::HatchGround,
@@ -2970,6 +2972,9 @@ pub fn apply_hatch_ground(
         return;
     }
     for it in items.iter_mut() {
+        if drafted_fill(model, it.id()) {
+            continue;
+        }
         if let PlanItem::Fill {
             hatch,
             rgb: rgb @ None,
@@ -2986,7 +2991,15 @@ pub fn apply_hatch_ground(
     }
 }
 
-/// A view's drawing style over its cut fills (A4-11).
+/// Is `id` a drafted fill (Výplň, George 2026-12-18)? Its hatch and
+/// background are what was chosen for it, whatever the view's style.
+fn drafted_fill(model: &Model, id: ElementId) -> bool {
+    matches!(model.get(id).map(|e| &e.kind),
+        Some(ElementKind::Detail(d)) if matches!(d.kind, creabim_core::DetailKind::Fill(_)))
+}
+
+/// A view's drawing style over its cut fills (A4-11); drafted fills keep
+/// their own look.
 pub fn apply_drawing_style(
     model: &Model,
     items: &mut Vec<PlanItem>,
@@ -2997,6 +3010,9 @@ pub fn apply_drawing_style(
         // only Colour and hatch keeps the materials' colours under hatches
         S::Technical => {
             for it in items.iter_mut() {
+                if drafted_fill(model, it.id()) {
+                    continue;
+                }
                 if let PlanItem::Fill { rgb, .. } = it {
                     *rgb = None;
                 }
@@ -3004,13 +3020,18 @@ pub fn apply_drawing_style(
         }
         S::ColourHatch => {
             for it in items.iter_mut() {
+                if drafted_fill(model, it.id()) {
+                    continue;
+                }
                 if let PlanItem::Fill { rgb: Some(c), .. } = it {
                     // a touch lighter, so the hatch reads over it
                     *c = c.map(|v| v + (1.0 - v) * 0.2);
                 }
             }
         }
-        S::Clean => items.retain(|it| !matches!(it, PlanItem::Fill { .. })),
+        S::Clean => {
+            items.retain(|it| !matches!(it, PlanItem::Fill { .. }) || drafted_fill(model, it.id()))
+        }
         S::Poche | S::MaterialColour | S::ColourWash | S::GreyWash => {
             for it in items.iter_mut() {
                 let PlanItem::Fill {
@@ -3022,6 +3043,9 @@ pub fn apply_drawing_style(
                 else {
                     continue;
                 };
+                if drafted_fill(model, *id) {
+                    continue;
+                }
                 let own = *own;
                 let wash = |c: [f32; 3]| c.map(|v| v + (1.0 - v) * 0.55);
                 let rgb = match style {
@@ -4629,6 +4653,77 @@ mod tests {
         assert!(grey.iter().all(|c| c.is_none()));
         let reno = with(&|v| v.reno = Some(creabim_core::reno::RenoView::New));
         assert!(reno.iter().all(|c| c.is_none()));
+    }
+
+    /// A drafted fill (Výplň) keeps the background chosen for it in every
+    /// drawing style: see-through gets no ground under its hatch, its
+    /// material's colour stays in Technical, and Clean keeps it.
+    #[test]
+    fn a_drafted_fill_keeps_its_own_look_in_any_style() {
+        use creabim_core::graphics::DrawingStyle as S;
+        use creabim_core::{DetailItem, DetailKind, Element, FillBack, FillLook, Transaction};
+        let m = creabim_core::starter::starter_house();
+        let plan = m.iter().find(|e| e.name == "Ground Floor plan").unwrap().id;
+        let ground = m
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Material(x) if !matches!(x.hatch, Hatch::Solid | Hatch::Empty)))
+            .map(|e| e.id);
+        let mut doc = creabim_core::document::Document::from_model(m);
+        let pts = vec![
+            DVec2::new(1.0, 1.0),
+            DVec2::new(3.0, 1.0),
+            DVec2::new(3.0, 2.0),
+            DVec2::new(1.0, 2.0),
+        ];
+        let fill = |back| {
+            Element::new(
+                "Výplň",
+                ElementKind::Detail(DetailItem::new(
+                    plan,
+                    DetailKind::Fill(FillLook {
+                        material: ground,
+                        back,
+                        ..Default::default()
+                    }),
+                    pts.clone(),
+                )),
+            )
+        };
+        let (clear, colour) = (fill(FillBack::None), fill(FillBack::Colour));
+        let (c, k) = (clear.id, colour.id);
+        doc.commit(Transaction::new("f").insert(clear).insert(colour))
+            .unwrap();
+        for style in [
+            S::Technical,
+            S::ColourHatch,
+            S::Poche,
+            S::Clean,
+            S::GreyWash,
+        ] {
+            let mut d = creabim_core::document::Document::from_model(doc.model().clone());
+            d.edit(plan, "g", |e| {
+                if let ElementKind::View(v) = &mut e.kind {
+                    v.graphics.drawing_style = style;
+                }
+            })
+            .unwrap();
+            let items = view_drawing(d.model(), plan).unwrap().items;
+            let of = |id| -> Vec<Option<[f32; 3]>> {
+                items
+                    .iter()
+                    .filter_map(|i| match i {
+                        PlanItem::Fill { id: i, rgb, .. } if *i == id => Some(*rgb),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(of(c), [None], "{style:?}");
+            let own = of(k);
+            assert!(
+                own.len() == 1 && own[0].is_some_and(|c| c != [0.965; 3]),
+                "{style:?} {own:?}"
+            );
+        }
     }
 
     /// An elevation's height limits leave out what is below and above

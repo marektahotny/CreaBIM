@@ -664,6 +664,10 @@ pub struct PlanState {
     /// When each view's references were last picked or followed: they go
     /// after [`REF_FADE`] seconds unused, so none linger until Esc.
     refs_used: HashMap<ElementId, f64>,
+    /// Edges the pointer ran over lately while drawing, and the view they
+    /// are in: the line being drawn snaps parallel to each, its helper
+    /// line shown (George 2026-12-18), with no rest on them needed.
+    pub par_edges: (Option<ElementId>, Vec<(DVec2, DVec2)>),
     /// What the pointer is resting on for a reference: since when, and
     /// whether that rest has already picked (or dropped) it.
     ref_rest: Option<(snaps::Reference, f64, bool)>,
@@ -914,6 +918,7 @@ impl Default for PlanState {
             want_catalogue: false,
             want_footings: vec![],
             refs_used: HashMap::new(),
+            par_edges: (None, vec![]),
             boxed: false,
             spotlight: vec![],
             spotlight_ghost: false,
@@ -2218,7 +2223,12 @@ fn show_pane(
     let guides = if guided {
         let refs = state.refs.get(&view).map_or(&[][..], |r| r.as_slice());
         let _p = crate::app::Perf::new("plan snaps: guides");
-        snaps::temp_guides(refs, guide_from, state.guide_angle())
+        let mut g = snaps::temp_guides(refs, guide_from, state.guide_angle());
+        // parallel to the edges run over lately, through the start point
+        if state.par_edges.0 == Some(view) {
+            snaps::parallel_guides(&mut g, &state.par_edges.1, guide_from);
+        }
+        g
     } else {
         vec![]
     };
@@ -2284,6 +2294,16 @@ fn show_pane(
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(egui::Key::Q) && !i.modifiers.command);
         click_is_not_a_rest(state, tool, response.clicked(), under, now);
+        // an edge run over while drawing is taken at once, for a line
+        // parallel to it (George 2026-12-18: "pomocná čiara rovnobežky")
+        // (a new line or shape starts with none)
+        match (guide_from, under.filter(|_| host.is_none())) {
+            (None, _) => state.par_edges.1.clear(),
+            (Some(_), Some(snaps::Reference::Edge { a, b, arc: None })) => {
+                take_parallel(state, view, a.truncate(), b.truncate())
+            }
+            _ => {}
+        }
         let under = under.filter(|_| host.is_none());
         if let Some(msg) = rest_reference(state, view, under, now, q) {
             state.status = Some(msg);
@@ -8015,12 +8035,22 @@ pub fn draw_item_with(
                 }
                 (false, None) => Color32::from_gray(gray),
             };
+            let dense = hatch * xf.scale as f64 <= 3.0;
             if !clear || selected {
                 fill_polygon(painter, xf, points, fill);
+            } else if dense && *pattern != creabim_geom::plan::Hatch::Empty {
+                // a see-through fill zoomed out past its hatch: washed in
+                // the hatch's grey, so it is still seen where it is
+                fill_polygon(
+                    painter,
+                    xf,
+                    points,
+                    Color32::from_gray(gray.min(200)).gamma_multiply(0.35),
+                );
             }
             // skip hatching once it would be too dense to read, or when
             // the view turns it off
-            if hatch * xf.scale as f64 > 3.0 && !o.hatch_off {
+            if !dense && !o.hatch_off {
                 let stroke = Stroke::new(0.6, grey(70));
                 for (a, b) in creabim_geom::plan::hatch_lines(*pattern, points, hatch) {
                     painter.line_segment([xf.to_screen(a), xf.to_screen(b)], stroke);
@@ -11500,6 +11530,28 @@ fn click_is_not_a_rest(
 ) {
     if let (Tool::Align, true, Some(r)) = (tool, clicked, under) {
         state.ref_rest = Some((r, now, true));
+    }
+}
+
+/// Most edges kept for parallel helper lines at once; the oldest goes.
+const PARALLEL_EDGES: usize = 3;
+
+/// Keep edge `a`–`b` of `view` for a line drawn parallel to it: the last
+/// few run over, newest last, one per direction and line.
+fn take_parallel(state: &mut PlanState, view: ElementId, a: DVec2, b: DVec2) {
+    if a.distance(b) < 1e-6 {
+        return;
+    }
+    if state.par_edges.0 != Some(view) {
+        state.par_edges = (Some(view), vec![]);
+    }
+    let list = &mut state.par_edges.1;
+    let d = (b - a).normalize();
+    // the same line (or one parallel to it) again: moved to the end
+    list.retain(|(p, q)| (*q - *p).normalize().perp_dot(d).abs() > 1e-6);
+    list.push((a, b));
+    while list.len() > PARALLEL_EDGES {
+        list.remove(0);
     }
 }
 

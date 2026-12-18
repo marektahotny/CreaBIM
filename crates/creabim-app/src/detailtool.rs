@@ -624,7 +624,8 @@ pub fn preview(
             // out; a line until it has three corners
             if let DetailKind::Fill(f) = &item.kind {
                 if item.points.len() < 3 {
-                    let pts: Vec<egui::Pos2> = item.points.iter().map(|p| xf.to_screen(*p)).collect();
+                    let pts: Vec<egui::Pos2> =
+                        item.points.iter().map(|p| xf.to_screen(*p)).collect();
                     painter.add(egui::Shape::line(pts, accent));
                     return;
                 }
@@ -636,7 +637,8 @@ pub fn preview(
                 for it in creabim_geom::detail::fill_items(ElementId::new(), &item, f, m, mm) {
                     crate::planview::draw_item_with(painter, xf, &it, false, mm, &o);
                 }
-                let mut ring: Vec<egui::Pos2> = item.points.iter().map(|p| xf.to_screen(*p)).collect();
+                let mut ring: Vec<egui::Pos2> =
+                    item.points.iter().map(|p| xf.to_screen(*p)).collect();
                 ring.push(ring[0]);
                 painter.add(egui::Shape::line(ring, accent));
                 return;
@@ -894,7 +896,11 @@ pub fn fill_look_ui(ui: &mut egui::Ui, f: &mut creabim_core::FillLook) -> Option
     }
     for (per, name) in [(false, "Area"), (true, "Perimeter")] {
         let t = if per { &mut f.perimeter } else { &mut f.area };
-        let shown = if per { "Show the perimeter" } else { "Show the area" };
+        let shown = if per {
+            "Show the perimeter"
+        } else {
+            "Show the area"
+        };
         if crate::props::switch(ui, &mut t.show, crate::i18n::t(shown))
             .on_hover_text(crate::i18n::t(
                 "Written in the fill and kept up to date as it changes; drag it by its grip.",
@@ -906,28 +912,25 @@ pub fn fill_look_ui(ui: &mut egui::Ui, f: &mut creabim_core::FillLook) -> Option
         if !t.show {
             continue;
         }
-        crate::props::flow(ui, |ui| {
-            ui.add_space(14.0);
-            let mut back = t.back;
-            if crate::props::switch(ui, &mut back, crate::i18n::t("Text background"))
+        if crate::props::switch(ui, &mut t.back, crate::i18n::t("Text background"))
+            .on_hover_text(crate::i18n::t(
+                "The text on a patch of paper, covering the hatch under it.",
+            ))
+            .changed()
+        {
+            label = Some(name);
+        }
+        if t.at.is_some()
+            && ui
+                .small_button(crate::i18n::t("To the middle"))
                 .on_hover_text(crate::i18n::t(
-                    "The text on a patch of paper, covering the hatch under it.",
+                    "Put the text back in the middle of the fill.",
                 ))
-                .changed()
-            {
-                t.back = back;
-                label = Some(name);
-            }
-            if t.at.is_some()
-                && ui
-                    .small_button(crate::i18n::t("To the middle"))
-                    .on_hover_text(crate::i18n::t("Put the text back in the middle of the fill."))
-                    .clicked()
-            {
-                t.at = None;
-                label = Some(name);
-            }
-        });
+                .clicked()
+        {
+            t.at = None;
+            label = Some(name);
+        }
     }
     label
 }

@@ -379,9 +379,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         | Tool::Circle
         | Tool::Curve
         | Tool::Point
-        | Tool::Fill => {
-            "details#lines"
-        }
+        | Tool::Fill => "details#lines",
         Tool::Radius | Tool::Diameter => "dimensions#radius-and-diameter",
         Tool::ArcLength => "dimensions#arc-length",
         Tool::Tag => "tags",

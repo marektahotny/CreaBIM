@@ -528,6 +528,90 @@ mod tests {
         )
     }
 
+    /// A fill draws its pick area, its hatch over its chosen background,
+    /// its outline and its two texts; see-through puts no background down.
+    #[test]
+    fn a_fill_draws_as_chosen() {
+        use creabim_core::{FillBack, FillLook};
+        let pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.5), (0.0, 2.5)];
+        let mut f = FillLook::default();
+        let d = item(DetailKind::Fill(f), &pts);
+        let (area, per) = fill_texts(&d);
+        assert_eq!(
+            (area.as_str(), per.as_str()),
+            ("P = 10,00 m²", "O = 13,00 m")
+        );
+        let ground = Some((Hatch::Ground, [0.5, 0.4, 0.3]));
+        let id = ElementId::new();
+        let fills = |items: &[PlanItem]| -> Vec<(Hatch, Option<[f32; 3]>)> {
+            items
+                .iter()
+                .filter_map(|i| match i {
+                    PlanItem::Fill { hatch, rgb, .. } => Some((*hatch, *rgb)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let texts = |items: &[PlanItem]| {
+            items
+                .iter()
+                .filter(|i| matches!(i, PlanItem::Annotation { .. }))
+                .count()
+        };
+        let lines = |items: &[PlanItem]| {
+            items
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i,
+                        PlanItem::Line {
+                            pen: Pen::Drafted(_),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        let items = fill_items(id, &d, &f, ground, 0.05);
+        assert!(items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Room { rgb: None, .. })));
+        assert_eq!(fills(&items), [(Hatch::Ground, None)]);
+        assert!(fill_clear(&d));
+        // the area written, the perimeter when asked for
+        assert_eq!((lines(&items), texts(&items)), (4, 1));
+        f.perimeter.show = true;
+        assert_eq!(texts(&fill_items(id, &d, &f, ground, 0.05)), 2);
+        f.back = FillBack::Colour;
+        assert_eq!(
+            fills(&fill_items(id, &d, &f, ground, 0.05)),
+            [(Hatch::Ground, Some([0.5, 0.4, 0.3]))]
+        );
+        f.back = FillBack::White;
+        f.hatch = false;
+        assert_eq!(
+            fills(&fill_items(id, &d, &f, ground, 0.05)),
+            [(Hatch::Empty, Some([1.0; 3]))]
+        );
+        // no hatch, no background, no outline, no texts: only what picks it
+        f.back = FillBack::None;
+        f.outline = false;
+        f.area.show = false;
+        f.perimeter.show = false;
+        let items = fill_items(id, &d, &f, ground, 0.05);
+        assert_eq!(items.len(), 1);
+        // the area over the perimeter in the middle; one dragged stays put
+        f.area.show = true;
+        f.perimeter.show = true;
+        let (a, p) = (
+            fill_text_at(&d, &f, false, 0.05),
+            fill_text_at(&d, &f, true, 0.05),
+        );
+        assert!(a.y > p.y && (a.x - 2.0).abs() < 1e-9);
+        f.perimeter.at = Some(DVec2::new(1.0, -0.5));
+        assert!(fill_text_at(&d, &f, true, 0.05).distance(DVec2::new(3.0, 0.75)) < 1e-9);
+    }
+
     #[test]
     fn each_kind_draws_within_its_band() {
         for kind in DetailKind::ALL {

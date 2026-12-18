@@ -1029,7 +1029,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     });
     if let Some(g) = plan.or(own) {
         crate::section::apply_drawing_style(model, &mut items, g.drawing_style);
-        crate::section::apply_hatch_ground(&mut items, g.drawing_style, g.hatch_ground);
+        crate::section::apply_hatch_ground(model, &mut items, g.drawing_style, g.hatch_ground);
     }
     // a renovation: what stays black, what is taken down yellow, what is
     // built red, for the states the storey has

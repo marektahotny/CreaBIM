@@ -82,6 +82,8 @@ mod editui;
 mod expvesselui;
 #[path = "extractui.rs"]
 mod extractui;
+#[path = "fillui.rs"]
+mod fillui;
 #[path = "firecheckui.rs"]
 mod firecheckui;
 #[path = "fireparamsui.rs"]
@@ -104,8 +106,6 @@ mod heatlossui;
 mod heatplace;
 #[path = "heatsourceui.rs"]
 mod heatsourceui;
-#[path = "fillui.rs"]
-mod fillui;
 #[path = "helpui.rs"]
 pub(crate) mod helpui;
 #[path = "herzdpui.rs"]
@@ -8270,7 +8270,9 @@ impl CreaBimApp {
         let hit = |n: &str| {
             let n = n.to_lowercase();
             let t = crate::i18n::tr(&n).to_lowercase();
-            words.iter().all(|w| n.contains(w.as_str()) || t.contains(w.as_str()))
+            words
+                .iter()
+                .all(|w| n.contains(w.as_str()) || t.contains(w.as_str()))
         };
         let shelf: Vec<&'static creabim_core::library::LibraryEntry> =
             creabim_core::library::LIBRARY
@@ -8308,7 +8310,10 @@ impl CreaBimApp {
                     ui.separator();
                     ui.label(egui::RichText::new(crate::i18n::t("From the library")).weak());
                     for e in more {
-                        if ui.selectable_label(false, crate::i18n::tw(e.name)).clicked() {
+                        if ui
+                            .selectable_label(false, crate::i18n::tw(e.name))
+                            .clicked()
+                        {
                             take = Some(**e);
                         }
                     }
@@ -13491,7 +13496,8 @@ crate::props::row(ui, "File names", |ui| {
                         label = l;
                     }
                     // the next fill drawn looks as this one was made to
-                    if let (creabim_core::DetailKind::Fill(f), false) = (&d.kind, label.is_empty()) {
+                    if let (creabim_core::DetailKind::Fill(f), false) = (&d.kind, label.is_empty())
+                    {
                         let mut f = *f;
                         f.area.at = None;
                         f.perimeter.at = None;

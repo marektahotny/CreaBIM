@@ -14,12 +14,8 @@ impl CreaBimApp {
     pub(super) fn fill_options(&self) -> Vec<Value> {
         let f = &self.plan.details.fill;
         let seg = |items: Vec<Value>| json!({"kind": "seg", "items": items});
-        let opt = |id: String, label: &str, on: bool, hint: &str| {
-            json!({"id": id, "label": label, "on": on, "hint": hint})
-        };
-        let toggle = |id: &str, label: &str, on: bool, icon: &str, hint: &str| {
-            json!({"kind": "toggle", "id": id, "label": label, "on": on, "icon": icon, "hint": hint})
-        };
+        let opt = |id: String, label: &str, on: bool, hint: &str| json!({"id": id, "label": label, "on": on, "hint": hint});
+        let toggle = |id: &str, label: &str, on: bool, icon: &str, hint: &str| json!({"kind": "toggle", "id": id, "label": label, "on": on, "icon": icon, "hint": hint});
         let name = f
             .material
             .and_then(|m| self.doc.model().get(m))
@@ -122,14 +118,19 @@ impl CreaBimApp {
         let mut out = vec![Item::new("fill.mat:none", "None (solid)").checked(current.is_none())];
         let mut groups: Vec<(String, Vec<Item>)> = vec![];
         for (id, n, cat) in &materials {
-            let item = Item::new(format!("fill.mat:{}", id.ifc_guid()), n.as_str()).checked(current == Some(*id));
+            let item = Item::new(format!("fill.mat:{}", id.ifc_guid()), n.as_str())
+                .checked(current == Some(*id));
             match groups.last_mut() {
                 Some((c, items)) if c == cat => items.push(item),
                 _ => groups.push((cat.clone(), vec![item])),
             }
         }
         for (cat, items) in groups {
-            let title = if cat.is_empty() { "Other".to_string() } else { cat };
+            let title = if cat.is_empty() {
+                "Other".to_string()
+            } else {
+                cat
+            };
             out.push(Item::sub(title, items));
         }
         let shelf: Vec<Item> = creabim_core::library::LIBRARY

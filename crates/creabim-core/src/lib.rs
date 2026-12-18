@@ -125,8 +125,8 @@ pub use cropbox::{CropBox, CropScope};
 pub use csg::BoolOp;
 pub use curtain::{CurtainGrid, GridRule, PanelKind};
 pub use detail::{
-    DetailItem, DetailKind, DrawingFrame, FillBack, FillLook, FillText, LineLook, LinePen, LineType,
-    MembraneLook,
+    DetailItem, DetailKind, DrawingFrame, FillBack, FillLook, FillText, LineLook, LinePen,
+    LineType, MembraneLook,
 };
 pub use document::{Document, Step, StepId};
 pub use editmesh::EditMesh;

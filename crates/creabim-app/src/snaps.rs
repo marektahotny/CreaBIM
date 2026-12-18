@@ -1461,6 +1461,16 @@ impl Snapper {
         if hit.as_ref().is_some_and(|h| h.snap.kind.is_point()) {
             return hit;
         }
+        // a line held parallel to an edge it was shown, at any angle
+        if hit.as_ref().is_some_and(|h| {
+            h.guides.iter().any(|i| {
+                guides
+                    .get(*i)
+                    .is_some_and(|g| g.kind == GuideKind::Parallel)
+            })
+        }) {
+            return hit;
+        }
         let Some((d, _)) = angle_dir(f.truncate(), q.truncate(), step) else {
             return hit;
         };
@@ -2457,6 +2467,8 @@ pub struct TempGuide {
     /// The height of the plane it lies on, when drawn in 3D (on a level);
     /// None in plans and sections, at z = 0.
     pub z: Option<f64>,
+    /// The edge a parallel guide runs parallel to, shown with it.
+    pub src: Option<(DVec2, DVec2)>,
 }
 
 /// Lay `guides` on the plane at height `z`, to draw and snap to in 3D.
@@ -2579,6 +2591,7 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
                 kind,
                 at,
                 z: None,
+                src: None,
             });
         }
     };
@@ -2596,6 +2609,7 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
                 kind: GuideKind::Circle,
                 at,
                 z: None,
+                src: None,
             });
         }
     };
@@ -2634,7 +2648,11 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
                 line(&mut out, a, d.perp(), GuideKind::Perpendicular, a);
                 line(&mut out, b, d.perp(), GuideKind::Perpendicular, b);
                 if let Some(f) = from {
+                    let n = out.len();
                     line(&mut out, f, d, GuideKind::Parallel, f);
+                    if let Some(g) = out.get_mut(n) {
+                        g.src = Some((a, b));
+                    }
                     line(&mut out, f, d.perp(), GuideKind::Perpendicular, f);
                 }
             }
@@ -2676,6 +2694,43 @@ pub fn temp_guides(refs: &[Reference], from: Option<DVec3>, step: f64) -> Vec<Te
         }
     }
     out
+}
+
+/// Guides through `from` (where the line being drawn starts) parallel to
+/// each of `edges`, those run over lately (George 2026-12-18: a helper
+/// line parallel to a line or a wall's face the pointer went over), each
+/// showing the edge it follows; none where a guide already runs that way
+/// through `from`.
+pub fn parallel_guides(out: &mut Vec<TempGuide>, edges: &[(DVec2, DVec2)], from: Option<DVec3>) {
+    let Some(f) = from.map(|f| f.truncate()) else {
+        return;
+    };
+    for &(a, b) in edges {
+        let Some(d) = (b - a).try_normalize() else {
+            continue;
+        };
+        let dup = out.iter_mut().find(|g| match g.shape {
+            GuideShape::Line { p, d: e } => {
+                d.perp_dot(e).abs() < 1e-9 && (f - p).perp_dot(e).abs() < 1e-6
+            }
+            _ => false,
+        });
+        match dup {
+            // the edge it runs along shown with it, whatever made it
+            Some(g) => {
+                if g.src.is_none() && g.kind == GuideKind::Parallel {
+                    g.src = Some((a, b));
+                }
+            }
+            None => out.push(TempGuide {
+                shape: GuideShape::Line { p: f, d },
+                kind: GuideKind::Parallel,
+                at: f,
+                z: None,
+                src: Some((a, b)),
+            }),
+        }
+    }
 }
 
 /// A snap with what it follows: an alignment, and the temporary guides
@@ -2926,6 +2981,37 @@ pub fn draw_guided(
     }
     if !classic() {
         followed(painter, project, hit, guides, at);
+    }
+    // a parallel guide's edge: a band along it, and two short strokes
+    // across both it and the line, as drawings mark parallels
+    for g in hit.guides.iter().filter_map(|i| guides.get(*i)) {
+        let Some((a, b)) = g.src else { continue };
+        let z = g.z.unwrap_or(0.0);
+        let (Some(sa), Some(sb)) = (project(a.extend(z)), project(b.extend(z))) else {
+            continue;
+        };
+        painter.line_segment([sa, sb], Stroke::new(4.0, GUIDE.gamma_multiply(0.35)));
+        let u = (sb - sa).normalized();
+        if !u.x.is_finite() {
+            continue;
+        }
+        let n = egui::vec2(-u.y, u.x);
+        let ticks = |m: Pos2| {
+            for k in [-2.5f32, 2.5] {
+                let c = m + u * k;
+                painter.line_segment(
+                    [c - n * 5.0 + u * 2.0, c + n * 5.0 - u * 2.0],
+                    Stroke::new(1.3, GUIDE),
+                );
+            }
+        };
+        ticks(sa + (sb - sa) * 0.5);
+        if let Some(s0) = project(g.at.extend(z)) {
+            let mid = s0 + (at - s0) * 0.5;
+            if s0.distance(at) > 30.0 {
+                ticks(mid);
+            }
+        }
     }
     let c = marker(painter, hit.snap, at, None).unwrap_or(GUIDE);
     let mut parts: Vec<String> = hit

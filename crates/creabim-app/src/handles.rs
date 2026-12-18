@@ -1954,12 +1954,20 @@ pub fn apply(
             if let DetailKind::Fill(f) = &mut dt.kind {
                 let was = creabim_geom::detail::fill_text_at(&item, f, perimeter, mm);
                 let to = was + moved - mid;
-                let t = if perimeter { &mut f.perimeter } else { &mut f.area };
+                let t = if perimeter {
+                    &mut f.perimeter
+                } else {
+                    &mut f.area
+                };
                 t.at = Some(to);
                 // the other text keeps where it was shown, not pushed
                 // about by this one leaving its usual place
                 let other = creabim_geom::detail::fill_text_at(&item, f, !perimeter, mm) - mid;
-                let o = if perimeter { &mut f.area } else { &mut f.perimeter };
+                let o = if perimeter {
+                    &mut f.area
+                } else {
+                    &mut f.perimeter
+                };
                 if o.at.is_none() && o.show {
                     o.at = Some(other);
                 }

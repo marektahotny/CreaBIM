@@ -705,6 +705,51 @@ impl DetailItem {
 mod tests {
     use super::*;
 
+    /// A fill (Výplň) reads its area, perimeter and middle off its corners,
+    /// and an L keeps its middle inside it.
+    #[test]
+    fn a_fill_measures_itself() {
+        let v = ElementId::new();
+        let p = |x, y| DVec2::new(x, y);
+        let fill = DetailKind::Fill(FillLook::default());
+        let d = DetailItem::new(
+            v,
+            fill,
+            vec![p(0.0, 0.0), p(4.0, 0.0), p(4.0, 2.5), p(0.0, 2.5)],
+        );
+        assert!(d.validate().is_ok());
+        assert!((d.area() - 10.0).abs() < 1e-9);
+        assert!((d.perimeter() - 13.0).abs() < 1e-9);
+        assert!(d.middle().distance(p(2.0, 1.25)) < 1e-9);
+        // drawn the other way round: the same
+        let mut back = d.clone();
+        back.points.reverse();
+        assert!((back.area() - 10.0).abs() < 1e-9);
+        // an L
+        let l = DetailItem::new(
+            v,
+            fill,
+            vec![
+                p(0.0, 0.0),
+                p(4.0, 0.0),
+                p(4.0, 1.0),
+                p(1.0, 1.0),
+                p(1.0, 4.0),
+                p(0.0, 4.0),
+            ],
+        );
+        assert!((l.area() - 7.0).abs() < 1e-9);
+        // its centroid (1,36; 1,36) falls outside it: the texts go inside
+        assert!(crate::polygon::contains(&l.points, l.middle()));
+        assert!(DetailItem::new(v, fill, vec![p(0.0, 0.0), p(1.0, 0.0)])
+            .validate()
+            .is_err());
+        // saved, the look reads back as it was
+        let json = serde_json::to_string(&d).unwrap();
+        let again: DetailItem = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.kind, d.kind);
+    }
+
     #[test]
     fn details_check_their_paths() {
         let v = ElementId::new();
