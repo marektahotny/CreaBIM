@@ -2902,6 +2902,13 @@ pub struct AccessRoad {
     /// The access roads on the plot (not a road by kind): each its
     /// length, the greatest distance across it, m.
     pub drives: Vec<(ElementId, f64)>,
+    /// The turning areas laid from a figure of the draft STN 73 6110
+    /// (14.1): each its outline and figure.
+    pub turnings: Vec<(
+        ElementId,
+        Vec<glam::DVec2>,
+        creabim_core::turning::TurningFigure,
+    )>,
 }
 
 impl AccessRoad {
@@ -2983,6 +2990,7 @@ fn poly_seg(poly: &[glam::DVec2], a: glam::DVec2, b: glam::DVec2) -> f64 {
 /// building and its entrances, straight in plan.
 pub fn access_road(model: &Model) -> AccessRoad {
     let mut roads: Vec<(ElementId, Vec<glam::DVec2>, bool)> = vec![];
+    let mut turnings = vec![];
     let mut entries: Vec<(ElementId, glam::DVec2)> = vec![];
     for e in model.iter() {
         let ElementKind::Sketch(sk) = &e.kind else {
@@ -3006,13 +3014,18 @@ pub fn access_road(model: &Model) -> AccessRoad {
             .map(|p| sk.plane.to_model(*p).truncate())
             .collect();
         if poly.len() >= 3 {
-            roads.push((e.id, poly, g.kind.is_road()));
+            // a turning area is no drive of its own
+            if let Some(t) = g.turning {
+                turnings.push((e.id, poly.clone(), t.figure));
+            }
+            roads.push((e.id, poly, g.kind.is_road() || g.turning.is_some()));
         }
     }
     let mut out = AccessRoad {
         to_building: None,
         entrances: vec![],
         drives: vec![],
+        turnings,
     };
     let walls = crate::firezones::outer_walls(model);
     for (id, poly, road) in &roads {
@@ -3159,6 +3172,19 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         );
     }
     for (id, len) in &a.drives {
+        // a turning area laid at it (touching, or within a metre)
+        let poly = match model.get(*id).map(|e| &e.kind) {
+            Some(ElementKind::Sketch(sk)) => sk
+                .points
+                .iter()
+                .map(|p| sk.plane.to_model(*p).truncate())
+                .collect(),
+            _ => vec![],
+        };
+        let turning = a.turnings.iter().find(|(_, t, _)| {
+            poly.len() >= 3
+                && (0..t.len()).any(|i| poly_seg(&poly, t[i], t[(i + 1) % t.len()]) < 1.0)
+        });
         out.push(
             Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
                 .at(*id)
@@ -3176,16 +3202,25 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
         out.push(
             Finding::new(
                 Step::Access,
-                if *len > 50.0 + 1e-6 {
-                    Verdict::NeedsInput
-                } else {
+                if *len <= 50.0 + 1e-6 || turning.is_some() {
                     Verdict::Complies
+                } else {
+                    Verdict::NeedsInput
                 },
                 tr("Turning at the end of the access road"),
             )
             .at(*id)
             .need(tr("a dead-end one-lane access road longer than 50 m: a loop or an area to turn the vehicle at its end"))
-            .have(format!("{} {} m", tr("length"), num(*len, 1)))
+            .have(match turning {
+                Some((_, _, f)) => format!(
+                    "{} {} m, {} {}",
+                    tr("length"),
+                    num(*len, 1),
+                    tr("turning area of the draft STN 73 6110, fig."),
+                    f.number()
+                ),
+                None => format!("{} {} m", tr("length"), num(*len, 1)),
+            })
             .article("vyhl. 94/2004 § 82 ods. 5"),
         );
     }
@@ -4299,6 +4334,17 @@ mod escape_tests {
         kind: creabim_core::utility::SurfaceKind,
         flag: Option<bool>,
     ) -> Vec<Finding> {
+        road_rows_turning(gap, kind, flag, false)
+    }
+
+    /// As [`road_rows`], a turning area of figure 38 laid at the road's
+    /// north end if `turn`.
+    fn road_rows_turning(
+        gap: f64,
+        kind: creabim_core::utility::SurfaceKind,
+        flag: Option<bool>,
+        turn: bool,
+    ) -> Vec<Finding> {
         let mut m = house(FireSetup {
             kind: Kind::HousingA,
             ..Default::default()
@@ -4329,6 +4375,7 @@ mod escape_tests {
             kind,
             note: String::new(),
             fire_access: flag,
+            turning: None,
         });
         let mut entry = creabim_core::Sketch::polyline(
             None,
@@ -4340,6 +4387,29 @@ mod escape_tests {
             false,
         );
         entry.mark = Some(creabim_core::utility::SiteMark::EntryBuilding);
+        if turn {
+            let area = creabim_core::turning::TurningArea::default();
+            let s = creabim_core::turning::shape(area);
+            let o = glam::DVec2::new(x - 3.0, y + 40.0);
+            let mut t = creabim_core::Sketch::polyline(
+                None,
+                creabim_core::Workplane::ground(0.0),
+                s.points
+                    .iter()
+                    .map(|p| o + glam::DVec2::Y.rotate(*p))
+                    .collect(),
+                true,
+            );
+            t.kinds = s.kinds;
+            t.surface = Some(creabim_core::utility::GroundSurface {
+                turning: Some(area),
+                ..Default::default()
+            });
+            creabim_core::Transaction::new("t")
+                .insert(creabim_core::Element::new("T", ElementKind::Sketch(t)))
+                .apply(&mut m)
+                .unwrap();
+        }
         creabim_core::Transaction::new("r")
             .insert(creabim_core::Element::new("R", ElementKind::Sketch(road)))
             .insert(creabim_core::Element::new("E", ElementKind::Sketch(entry)))
@@ -4383,6 +4453,22 @@ mod escape_tests {
             .find(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
             .unwrap();
         assert_eq!(turn.verdict, Verdict::NeedsInput, "80 m long drive");
+        // a turning area of the draft STN 73 6110 at its end
+        let drive = road_rows_turning(10.0, SurfaceKind::PavedArea, Some(true), true);
+        let turn = drive
+            .iter()
+            .find(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
+            .unwrap();
+        assert_eq!(turn.verdict, Verdict::Complies);
+        assert!(turn.have.ends_with(" 38"), "{}", turn.have);
+        assert_eq!(
+            drive
+                .iter()
+                .filter(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
+                .count(),
+            1,
+            "the turning area is no drive of its own"
+        );
     }
 
     #[test]

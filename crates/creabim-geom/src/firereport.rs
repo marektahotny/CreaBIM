@@ -195,6 +195,15 @@ fn access_paragraphs(model: &Model, setup: &creabim_core::firesetup::FireSetup) 
             )
         });
     }
+    // the turning areas drawn (George 2026-12-17)
+    for (_, _, f) in &a.turnings {
+        out.push(format!(
+            "Na konci prístupovej komunikácie je navrhnuté obratisko podľa návrhu STN 73 6110, čl. 14.1, obr. {} ({}), s voľnou zónou {} m po obvode.",
+            f.number(),
+            f.vehicle_sk(),
+            num(creabim_core::turning::FREE_ZONE, 2)
+        ));
+    }
     out
 }
 

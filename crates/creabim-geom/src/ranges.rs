@@ -476,7 +476,10 @@ fn from_above(model: &Model, v: &View, level: ElementId, cut: f64) -> PlanView {
                 if sk.net.is_some() || sk.mark.is_some() || drawn_here {
                     // lines on the map, not a face over it; an outline of
                     // a kind of surface is for working, not printed
-                    let quiet = sk.surface.is_some() && sk.net.is_none() && sk.mark.is_none();
+                    // (a turning area is printed: George 2026-12-17)
+                    let quiet = sk.surface.as_ref().is_some_and(|g| g.turning.is_none())
+                        && sk.net.is_none()
+                        && sk.mark.is_none();
                     items.extend(
                         crate::plan::sketch_items(e.id, sk, &|p| p)
                             .into_iter()

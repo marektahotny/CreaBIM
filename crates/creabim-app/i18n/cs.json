@@ -12759,5 +12759,18 @@
  "a dead-end one-lane access road longer than 50 m: a loop or an area to turn the vehicle at its end": "neprůjezdná jednopruhová přístupová komunikace delší než 50 m: na konci smyčkový objezd nebo plocha umožňující otáčení vozidla",
  "length": "délka",
  "Fire access road": "Pro hasiče (§ 82)",
- "Electric supply": "Elektrické napájení"
+ "Electric supply": "Elektrické napájení",
+ "Turning area": "Obratiště",
+ "Fig. 34: vehicles up to 9,00 m": "Obr. 34: vozidla do 9,00 m",
+ "Fig. 35: 2-axle refuse lorry": "Obr. 35: 2nápravové vozidlo na sběr odpadu",
+ "Fig. 36: 3-axle refuse lorry, island": "Obr. 36: 3nápravové vozidlo na sběr odpadu, ostrůvek",
+ "Fig. 38: vehicles up to 10,00 m": "Obr. 38: vozidla do 10,00 m",
+ "Lay a turning area at the end of a dead-end road as the draft STN 73 6110 (14.1) draws it: figure 34, 35, 36 or 38, with its free zone of 1,00 m and its dimensions. Printed; the fire safety check counts it at the end of an access road (decree 94/2004 § 82 (5))": "Osadí obratiště na konec slepé cesty podle návrhu STN 73 6110 (14.1): obr. 34, 35, 36 nebo 38, s volnou zónou 1,00 m a kótami. Tiskne se; Kontrola PBS ho započítá na konci přístupové komunikace (vyhl. 94/2004 § 82 odst. 5)",
+ "Now click along the road, the way into the turning area.": "Nyní klikněte podél cesty, směrem do obratiště.",
+ "The draft lays a one-sided turning area on the left of the way in (14.1.5); switch on to mirror it.": "Návrh normy navrhuje jednostranné obratiště vlevo od směru jízdy (14.1.5); zapnutím se zrcadlí.",
+ "The figure of the draft STN 73 6110 for public discussion (14.1) it is laid from: its outline, the free zone of 1,00 m round it and its dimensions, as the figure draws them. Changing it lays the new figure at the same mouth.": "Obrázek návrhu STN 73 6110 k veřejnému projednání (14.1), podle kterého je obratiště: obrys, volná zóna 1,00 m po obvodu a kóty, jak je kreslí obrázek. Změna osadí nový obrázek na totéž napojení na cestu.",
+ "Turning area: click the road's axis where it starts to widen, then along the road the way into it. The figure of the draft STN 73 6110 (34, 35, 36 or 38) and its side are in Properties.": "Obratiště: klikněte na osu cesty, kde se začíná rozšiřovat, potom podél cesty směrem do obratiště. Obrázek návrhu STN 73 6110 (34, 35, 36 nebo 38) a stranu změníte ve Vlastnostech.",
+ "Widens to the right": "Rozšířené doprava",
+ "turning area of the draft STN 73 6110, fig.": "obratiště podle návrhu STN 73 6110, obr.",
+ "Fig.": "Obr."
 }

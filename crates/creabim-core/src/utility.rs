@@ -904,6 +904,11 @@ pub struct GroundSurface {
     /// (George 2026-12-17: RD Baláž is some 54 m from the street).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire_access: Option<bool>,
+    /// A turning area at the end of a dead-end road, laid from a figure
+    /// of the draft STN 73 6110 (14.1): printed, with its free zone and
+    /// dimensions (George 2026-12-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turning: Option<crate::turning::TurningArea>,
 }
 
 impl GroundSurface {

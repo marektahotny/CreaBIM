@@ -14,6 +14,7 @@ pub mod coverpage;
 pub mod crop;
 pub mod netlines;
 pub mod turn;
+pub mod turningplan;
 
 pub mod beddingdetail;
 pub mod boarddiagram;

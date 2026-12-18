@@ -2028,6 +2028,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // in place of its sketch
     if matches!(kind, creabim_core::ViewKind::Plan { .. }) && v.graphics.range.is_site() {
         crate::netlines::net_lines(model, &mut d.items, v.scale / 1000.0);
+        crate::turningplan::turning_lines(model, &mut d.items, v.scale / 1000.0);
         if !v
             .hidden
             .hides_category(creabim_core::visibility::Category::Pipes)
