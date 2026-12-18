@@ -228,6 +228,87 @@ pub fn is_wiring_device(model: &Model, id: ElementId) -> bool {
     })
 }
 
+/// The bonding conductors' colour: the protective conductor's
+/// green-yellow, darkened to print.
+pub const BONDING_RGB: [f32; 3] = [0.42, 0.56, 0.05];
+
+/// The protective bonding on `level` (see
+/// [`creabim_services::bonding`]): each conductor straight and dashed
+/// from the main earthing terminal (a bathroom's from its socket) to the
+/// pipe or board it bonds, written "CY 6" along it; the terminal marked
+/// "HUS".
+pub fn bonding(model: &Model, level: ElementId, mm: f64) -> Vec<PlanItem> {
+    use creabim_services::bonding;
+    let look = crate::annotation::TextLook {
+        size: 2.0,
+        rgb: Some(BONDING_RGB),
+        ..Default::default()
+    };
+    let mut out = vec![];
+    for b in bonding::all(model).into_iter().filter(|b| b.level == level) {
+        if b.length() < 1e-6 {
+            continue;
+        }
+        crate::heatplan::strips(
+            &mut out,
+            b.target,
+            &[b.from, b.to],
+            BONDING_RGB,
+            Some((4.0, 1.5)),
+            mm,
+        );
+        let text = format!("{} {}", b.conductor(), b.what);
+        // a conductor shorter than its text (a board right beside the
+        // terminal) goes unwritten here: the board diagram names it
+        let width = text.chars().count() as f64 * 0.6 * look.size * mm;
+        if b.length() < width + 4.0 * mm {
+            continue;
+        }
+        let d = b.to - b.from;
+        let mut angle = d.y.atan2(d.x).to_degrees();
+        if angle > 90.0 {
+            angle -= 180.0;
+        } else if angle < -90.0 {
+            angle += 180.0;
+        }
+        let at = (b.from + b.to) / 2.0 + d.perp().normalize_or_zero() * 1.5 * mm;
+        out.push(PlanItem::Annotation {
+            id: b.target,
+            item: Box::new(crate::annotation::Annotation {
+                shape: crate::annotation::Shape::Along { at, angle },
+                text,
+                look,
+                mm,
+            }),
+        });
+    }
+    for t in bonding::terminals(model) {
+        let ElementKind::Object(o) = &t.kind else {
+            continue;
+        };
+        if o.level != level {
+            continue;
+        }
+        out.push(PlanItem::Annotation {
+            id: t.id,
+            item: Box::new(crate::annotation::Annotation {
+                shape: crate::annotation::Shape::Along {
+                    at: o.position + DVec2::new(0.0, 3.5 * mm),
+                    angle: 0.0,
+                },
+                text: "HUS".into(),
+                look: crate::annotation::TextLook {
+                    size: 2.2,
+                    rgb: Some(crate::mep::LABEL_GREEN),
+                    ..Default::default()
+                },
+                mm,
+            }),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

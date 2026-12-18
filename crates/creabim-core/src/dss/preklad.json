@@ -1,6 +1,6 @@
 {
  "popis": "CreaBIM: triedy DSS, ktoré program používa, a slovenský preklad názvov vlastností. Vlastnosti tried a povinné vlastnosti pre fázy berie program zo súboru dss.json (Datový standard staveb, dss.ardit.cz). Nový dss.json stačí nahrať do priečinka DSS pri programe; vlastnosť bez prekladu sa ukáže po česky.",
- "verzia": "2026-12-17",
+ "verzia": "2026-12-18",
  "skupiny": {
   "E": "dss_templates_construction_entity",
   "P": "dss_templates_space",
@@ -487,6 +487,11 @@
    "kod": "XDC002",
    "skupina": "K",
    "nazov": "rozvádzač NN vrátane výzbroje"
+  },
+  {
+   "kod": "XEB000",
+   "skupina": "K",
+   "nazov": "všeobecný potenciálový pripájací predmet na pripojenie vodičov PB"
   },
   {
    "kod": "XKA001",

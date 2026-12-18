@@ -2663,6 +2663,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             d.items.extend(marks);
             if let (creabim_core::ViewKind::Plan { level, .. }, false) = (&kind, v.ceiling_plan) {
                 let mut wires = crate::elplan::wiring(model, *level, mm);
+                wires.extend(crate::elplan::bonding(model, *level, mm));
                 // under the symbols
                 wires.append(&mut d.items);
                 d.items = wires;
