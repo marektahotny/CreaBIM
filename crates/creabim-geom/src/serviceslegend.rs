@@ -426,7 +426,35 @@ pub fn devices(model: &Model) -> Vec<DeviceRow> {
         found.push((kind, name, row));
     }
     found.sort_by_key(|d| d.0 as u8);
-    found.into_iter().map(|d| d.2).collect()
+    let mut out: Vec<DeviceRow> = found.into_iter().map(|d| d.2).collect();
+    // the main earthing terminal and the bonding conductors (George
+    // 2026-12-18)
+    let terminals = creabim_services::bonding::terminals(model);
+    if let Some(t) = terminals.first() {
+        out.push(DeviceRow {
+            count: terminals.len(),
+            name: format!("HUS - {}", tr("Main earthing terminal")),
+            symbol: creabim_core::objects::type_of(model, t)
+                .map(|t| t.plan_symbol())
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|s| s.segments())
+                .collect(),
+        });
+    }
+    let bonds = creabim_services::bonding::all(model);
+    if !bonds.is_empty() {
+        out.push(DeviceRow {
+            count: bonds.len(),
+            name: tr("Protective bonding conductor, CY (green-yellow), dashed"),
+            symbol: vec![
+                (DVec2::new(-0.3, -0.1), DVec2::new(-0.12, -0.1)),
+                (DVec2::new(-0.06, -0.1), DVec2::new(0.12, -0.1)),
+                (DVec2::new(0.18, -0.1), DVec2::new(0.3, -0.1)),
+            ],
+        });
+    }
+    out
 }
 
 /// The paper scale of a legend's symbols, mm to a metre: as a 1:50 plan

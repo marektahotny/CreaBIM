@@ -852,6 +852,52 @@ pub fn electrical(model: &Model) -> Schedule {
             );
         }
     }
+    // the protective bonding (George 2026-12-18): the main earthing
+    // terminals, the foundation earth electrode's leads, the conductors
+    // by cross-section and a clamp on each pipe bonded
+    {
+        use creabim_services::bonding as bd;
+        let terminals = bd::terminals(model);
+        if let Some(t) = terminals.first() {
+            add(
+                tr("Main earthing terminal"),
+                "10× 2,5–95 mm², 1× FeZn 30×4".into(),
+                terminals.len() as u32,
+                t.id,
+            );
+        }
+        let bonds = bd::all(model);
+        let mut conductors: Vec<(String, f64, ElementId)> = vec![];
+        let mut clamps = 0u32;
+        for b in &bonds {
+            let name = format!("{} mm²", b.conductor());
+            match conductors.iter_mut().find(|c| c.0 == name) {
+                Some(c) => c.1 += b.length(),
+                None => conductors.push((name, b.length(), b.target)),
+            }
+            if b.what != "PE" {
+                clamps += 1;
+            }
+        }
+        for (name, length, id) in conductors {
+            cables.push((name, length, id));
+        }
+        if let Some(t) = terminals.first() {
+            cables.push((
+                format!("{} FeZn 30×3,5", tr("Foundation earth electrode lead")),
+                bd::EARTH_LEAD_M * terminals.len() as f64,
+                t.id,
+            ));
+        }
+        if clamps > 0 {
+            add(
+                tr("Earthing clamp on a pipe"),
+                String::new(),
+                clamps,
+                bonds[0].target,
+            );
+        }
+    }
     for (name, length, id) in cables {
         rows.push(row(
             id,

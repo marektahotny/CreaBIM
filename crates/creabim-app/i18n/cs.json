@@ -12751,5 +12751,17 @@
  "Residual current circuit breaker": "Proudový chránič s nadproudovou ochranou",
  "Distribution board enclosure": "Skříň rozvaděče",
  "Enclosure of the board": "Skříň",
- "gear": "přístroje"
+ "gear": "přístroje",
+ "Protective bonding": "Ochranné pospojování",
+ "No main earthing terminal placed yet.": "Hlavní uzemňovací svorka ještě není vložena.",
+ "Foundation earth electrode": "Základový zemnič",
+ "lead": "vývod",
+ "PE of the board": "PE rozvaděče",
+ "Metal pipe": "Kovové potrubí",
+ "supplementary bonding: no metal parts, none needed": "doplňující pospojování: žádné kovové části, není třeba",
+ "Main earthing terminal": "Hlavní uzemňovací svorka",
+ "Protective bonding conductor, CY (green-yellow), dashed": "Vodič ochranného pospojování CY (zelenožlutý), čárkovaný",
+ "Foundation earth electrode lead": "Vývod základového zemniče",
+ "Earthing clamp on a pipe": "Zemnicí objímka na potrubí",
+ "Main earthing terminal (HUS): bonding bar 160 × 60 × 60 under a cover, 10 terminals 2,5–95 mm², one for the foundation earth electrode's strip; set its height on the wall": "Hlavní uzemňovací svorka (HUS): ekvipotenciální přípojnice 160 × 60 × 60 s krytem, 10 svorek 2,5–95 mm², jedna na pásek základového zemniče; výšku na stěně nastavte"
 }

@@ -939,6 +939,9 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         (_, _) if crate::fixture::is_cooling(&key) => "EPD000",
         (_, _) if crate::fixture::is_manifold(&key) => "XZA001",
         ("IfcElectricDistributionBoard", _) => "XDC002",
+        // the main earthing terminal: where the protective bonding
+        // conductors (PB) meet
+        ("IfcCableFitting", _) if key.contains("main-earthing-terminal") => "XEB000",
         // a pole of an overhead line on the plot
         ("IfcColumn", _) => "ULD001",
         ("IfcOutlet", _) => "XDB001",

@@ -368,7 +368,141 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         line(&mut items, p(BUS, bus_top), p(BUS, y + ROW / 2.0), Pen::Cut);
         y -= 8.0;
     }
+    // the protective bonding (George 2026-12-18): the board's PE to the
+    // main earthing terminal, the terminal to the earth electrode and to
+    // each metal pipe; the bathrooms' supplementary bonding
+    bonding(model, &mut items, view, y);
     PlanView { items }
+}
+
+/// The bonding under the boards, from `y` down, mm on paper.
+fn bonding(model: &Model, items: &mut Vec<PlanItem>, view: ElementId, mut y: f64) {
+    use creabim_services::bonding as bd;
+    let p = DVec2::new;
+    let text = |items: &mut Vec<PlanItem>, at: DVec2, t: &str, size: f64, bold: bool| {
+        items.push(PlanItem::Text {
+            id: view,
+            at,
+            text: t.to_string(),
+            size,
+            align: Anchor::Start,
+            mm: 1.0,
+            rgb: None,
+            bold,
+        })
+    };
+    let line = |items: &mut Vec<PlanItem>, a: DVec2, b: DVec2, pen: Pen| {
+        items.push(PlanItem::Line {
+            id: view,
+            pen,
+            a,
+            b,
+        })
+    };
+    let terminals = bd::terminals(model);
+    let wet = bd::supplementary(model);
+    if terminals.is_empty() && wet.is_empty() {
+        return;
+    }
+    text(
+        items,
+        p(0.0, y - HEAD / 2.0),
+        &tr("Protective bonding"),
+        HEAD,
+        true,
+    );
+    y -= HEAD + 3.0;
+    if terminals.is_empty() {
+        text(
+            items,
+            p(0.0, y - TEXT / 2.0),
+            &tr("No main earthing terminal placed yet."),
+            TEXT,
+            false,
+        );
+        y -= ROW;
+    }
+    let main = bd::main(model);
+    for t in &terminals {
+        // the terminal: a bar with the earth under it
+        let top = y;
+        line(items, p(BUS - 6.0, top), p(BUS + 6.0, top), Pen::Cut);
+        line(items, p(BUS, top), p(BUS, top - 4.0), Pen::Symbol);
+        for (k, w) in [3.0, 2.0, 1.0].iter().enumerate() {
+            let yy = top - 4.0 - k as f64 * 0.8;
+            line(items, p(BUS - w, yy), p(BUS + w, yy), Pen::Symbol);
+        }
+        text(
+            items,
+            p(BUS + 8.0, top - TEXT / 2.5),
+            &format!("HUS {}", t.name),
+            TEXT,
+            true,
+        );
+        y = top - 7.0;
+        let mut rows: Vec<String> = vec![format!(
+            "{} FeZn 30 × 3,5 mm, {} {} m",
+            tr("Foundation earth electrode"),
+            tr("lead"),
+            format!("{}", bd::EARTH_LEAD_M).replace('.', ",")
+        )];
+        let at = match &t.kind {
+            creabim_core::ElementKind::Object(o) => o.position,
+            _ => DVec2::ZERO,
+        };
+        for b in main.iter().filter(|b| b.from.distance(at) < 1e-9) {
+            let to = if b.what == "PE" {
+                format!(
+                    "{} {}",
+                    tr("PE of the board"),
+                    model
+                        .get(b.target)
+                        .map_or(String::new(), |e| e.name.clone())
+                )
+            } else {
+                format!("{} {}", tr("Metal pipe"), b.what)
+            };
+            rows.push(format!("{} mm² Cu, {to}", b.conductor()));
+        }
+        for r in rows {
+            line(items, p(BUS + 4.0, y), p(BUS + 4.0, y - ROW), Pen::Fine);
+            line(
+                items,
+                p(BUS + 4.0, y - ROW / 2.0),
+                p(BUS + 10.0, y - ROW / 2.0),
+                Pen::Fine,
+            );
+            text(
+                items,
+                p(BUS + 12.0, y - ROW / 2.0 - TEXT / 2.5),
+                &r,
+                TEXT,
+                false,
+            );
+            y -= ROW;
+        }
+        y -= 4.0;
+    }
+    for (room, bonds) in &wet {
+        let name = model.get(*room).map_or(String::new(), |e| e.name.clone());
+        let what = if bonds.is_empty() {
+            tr("supplementary bonding: no metal parts, none needed")
+        } else {
+            bonds
+                .iter()
+                .map(|b| format!("{} {}", b.conductor(), b.what))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        text(
+            items,
+            p(0.0, y - TEXT / 2.0),
+            &format!("{name}: {what}"),
+            TEXT,
+            false,
+        );
+        y -= ROW;
+    }
 }
 
 #[cfg(test)]
