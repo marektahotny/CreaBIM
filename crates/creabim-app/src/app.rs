@@ -13585,6 +13585,16 @@ crate::props::row(ui, "File names", |ui| {
                     if !l.is_empty() {
                         label = l;
                     }
+                    // a road's footpaths, or a footpath laid along a road
+                    // (George 2026-12-18)
+                    if let Some(what) = crate::partstool::road_side_fields(ui, self.doc.model(), &e)
+                    {
+                        let r = crate::partstool::road_side_apply(&mut self.doc, e.id, what);
+                        match r {
+                            Ok(m) => self.status = m,
+                            Err(m) => self.status = m,
+                        }
+                    }
                     let shafts = creabim_core::slab::holes_of(self.doc.model(), &e).len();
                     if let ElementKind::Roof(r) = k {
                         let shafts = shafts.saturating_sub(r.holes.len());

@@ -195,6 +195,9 @@ pub enum HandleKind {
     FillText {
         perimeter: bool,
     },
+    /// Text `n` of a road or footpath in the site plan (its radius, note,
+    /// kerb), moved anywhere (George 2026-12-18).
+    RoadText(u8),
     /// A plant's canopy, at the edge of its crown.
     PlantCanopy,
     /// A plant's height, at its top (in 3D and sections).
@@ -245,6 +248,7 @@ impl HandleKind {
                 | HandleKind::MeshEdge(..)
                 | HandleKind::MeshMove
                 | HandleKind::FillText { .. }
+                | HandleKind::RoadText(_)
         )
     }
 
@@ -264,7 +268,7 @@ impl HandleKind {
             HandleKind::WallBend => "Bend",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Change width of",
             HandleKind::DetailSpacing => "Change the unit of",
-            HandleKind::FillText { .. } => "Move the text of",
+            HandleKind::FillText { .. } | HandleKind::RoadText(_) => "Move the text of",
             HandleKind::PlantCanopy => "Change the canopy of",
             HandleKind::PlantHeight => "Change height of",
             HandleKind::CalloutCorner(_) | HandleKind::CalloutEdge(_) => "Resize the callout of",
@@ -343,6 +347,7 @@ impl HandleKind {
             HandleKind::DetailSpacing => "Unit",
             HandleKind::FillText { perimeter: false } => "Area text",
             HandleKind::FillText { perimeter: true } => "Perimeter text",
+            HandleKind::RoadText(_) => "Text",
             HandleKind::PlantCanopy => "Canopy",
             HandleKind::PlantHeight => "Height",
             HandleKind::CalloutCorner(_) => "Callout corner",
@@ -400,6 +405,7 @@ impl HandleKind {
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Drag: change the width",
             HandleKind::DetailSpacing => "Drag: change the unit's length (the joint stays)",
             HandleKind::FillText { .. } => "Drag: move the text anywhere (its fill's Properties put it back in the middle)",
+            HandleKind::RoadText(_) => "Drag: move the text anywhere (Properties put the road's texts back in their places)",
             HandleKind::PlantCanopy => "Drag: change how wide the crown is",
             HandleKind::PlantHeight => "Drag: change how tall it is",
             HandleKind::CalloutCorner(_) => {
@@ -1103,6 +1109,23 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                         DVec3::Z,
                     ),
                 ]
+            }
+            // a road's texts, each by its own grip (its axis's points
+            // are its outline's grips, see handles_in)
+            creabim_core::SiteForm::Area {
+                road: Some(ref r),
+                ref buildup,
+                top,
+                ..
+            } => {
+                let z = elevation(model, Some(s.level)) + top;
+                let mm = creabim_geom::roadplan::site_mm(model);
+                creabim_geom::roadplan::text_blocks(r, buildup, mm)
+                    .iter()
+                    .enumerate()
+                    .take(usize::from(u8::MAX))
+                    .map(|(i, b)| flat(HandleKind::RoadText(i as u8), b.at.extend(z)))
+                    .collect()
             }
             // its outline's grips are every outline's (see handles_in)
             _ => vec![],
@@ -2041,6 +2064,22 @@ pub fn apply(
             }
             c.lo = lo;
             c.hi = hi;
+        }
+        (ElementKind::Site(st), HandleKind::RoadText(i)) => {
+            let creabim_core::SiteForm::Area {
+                road: Some(r),
+                buildup,
+                ..
+            } = &mut st.form
+            else {
+                return Err("only roads have that grip".into());
+            };
+            let mm = creabim_geom::roadplan::site_mm(model);
+            let key = creabim_geom::roadplan::text_blocks(r, buildup, mm)
+                .get(usize::from(i))
+                .map(|b| b.key.clone())
+                .ok_or("that text is gone")?;
+            r.texts.shift(&key, d.truncate());
         }
         (ElementKind::Site(st), HandleKind::PlantCanopy | HandleKind::PlantHeight) => {
             let creabim_core::SiteForm::Plant { canopy, height, .. } = &mut st.form else {

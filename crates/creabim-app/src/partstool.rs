@@ -1097,7 +1097,7 @@ fn chimney_height_result(ui: &mut egui::Ui, model: &Model, p: &Part) {
 /// its cross-section, speed, the radius at each bend, kerbs, and how it
 /// checks against the sources. Whether anything changed.
 fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
-    use creabim_core::road::{self, RoadKind, Vehicle, Verdict};
+    use creabim_core::road::{self, RoadKind, Vehicle};
     let mut changed = false;
     crate::props::section(ui, "Road or footpath");
     crate::props::Combo::new("Kind")
@@ -1193,8 +1193,68 @@ fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
                 }
             });
         changed |= crate::props::switch(ui, &mut r.widening, "Widen in the curves").changed();
+        // where it is: whether it needs footpaths (11.2.4)
+        crate::props::Combo::new("Road's place")
+            .id_salt("road-place")
+            .selected_text(match r.place {
+                Some(p) => crate::i18n::tw(p.label()),
+                None => crate::i18n::tw("Not told"),
+            })
+            .show_ui(ui, |ui| {
+                for p in road::Place::ALL {
+                    if ui
+                        .selectable_label(r.place == Some(p), crate::i18n::tw(p.label()))
+                        .clicked()
+                        && r.place != Some(p)
+                    {
+                        r.place = Some(p);
+                        changed = true;
+                    }
+                }
+            });
     } else {
         changed |= num(ui, "Width", &mut r.width, 0.5, 10.0);
+    }
+    // a footpath beside a road: which side, the green strip between
+    if let Some(b) = r.beside.as_mut() {
+        crate::props::section(ui, "Beside the road");
+        let mut left = b.left;
+        crate::props::Combo::new("Side of the road")
+            .id_salt("road-beside-side")
+            .selected_text(crate::i18n::tw(if left { "Left" } else { "Right" }))
+            .show_ui(ui, |ui| {
+                for (v, t) in [(true, "Left"), (false, "Right")] {
+                    if ui.selectable_label(left == v, crate::i18n::tw(t)).clicked() {
+                        left = v;
+                    }
+                }
+            });
+        if left != b.left {
+            b.left = left;
+            // its start and end are found again on the new side
+            b.from = 0.0;
+            b.to = None;
+            b.line.clear();
+            r.kerbs.swap(0, 1);
+            changed = true;
+        }
+        changed |= num(ui, "Green strip", &mut b.gap, 0.0, 20.0);
+        weak(
+            ui,
+            crate::i18n::tr("0: the footpath at the road's edge (its 0,50 m safety clearance in its width); a side strip at least 1,00 m (draft STN 73 6110, 8.14.1). Its ends are grips on the footpath; the road's changes move it."),
+        );
+        if ui
+            .button(crate::i18n::t("Free it from the road"))
+            .on_hover_text(crate::i18n::t(
+                "It keeps its shape and is edited by its own points",
+            ))
+            .clicked()
+        {
+            r.axis = b.line.clone();
+            r.radii = vec![0.0; r.axis.len()];
+            r.beside = None;
+            changed = true;
+        }
     }
     let mut fire = r.is_fire_access();
     if crate::props::switch(ui, &mut fire, "Fire access road (§ 82)").changed() {
@@ -1213,16 +1273,58 @@ fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
             }
             if let Some(c) = laid.iter().find(|c| c.vertex == i) {
                 if c.radius + 1e-6 < c.set {
-                    weak(
-                        ui,
-                        format!(
-                            "{} {}",
-                            crate::i18n::tr("Laid:"),
-                            crate::units::len(c.radius)
-                        ),
+                    let mut t = format!(
+                        "{} {}",
+                        crate::i18n::tr("Laid:"),
+                        crate::units::len(c.radius)
                     );
+                    if let Some(room) = c.room {
+                        t.push_str(&format!(
+                            " ({} {}–{}: {} {}, {} {})",
+                            crate::i18n::tr("points"),
+                            room.a + 1,
+                            room.b + 1,
+                            crate::i18n::tr("have"),
+                            crate::units::len(room.have),
+                            crate::i18n::tr("need"),
+                            crate::units::len(room.need)
+                        ));
+                    }
+                    weak(ui, t);
                 }
             }
+        }
+    }
+    // two bends too close for their radii: laid as one arc
+    if r.beside.is_none() {
+        let mut merge = None;
+        let mut seen = vec![];
+        for c in r.curves() {
+            let Some(room) = c.room.filter(|m| m.shared) else {
+                continue;
+            };
+            if seen.contains(&room.a) {
+                continue;
+            }
+            seen.push(room.a);
+            let text = format!(
+                "{} {} {} {} {}",
+                crate::i18n::tr("Lay the bends at points"),
+                room.a + 1,
+                crate::i18n::tr("and"),
+                room.b + 1,
+                crate::i18n::tr("as one arc")
+            );
+            if ui
+                .button(text)
+                .on_hover_text(crate::i18n::t("The two points become one where the straights before and after them meet; it takes the larger of their radii"))
+                .clicked()
+            {
+                merge = Some(room.a);
+            }
+        }
+        if let Some(v) = merge {
+            changed |= r.merge_bends(v);
         }
     }
     // kerbs each side
@@ -1236,9 +1338,33 @@ fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
             changed |= num(ui, "Kerb height above the surface", h, 0.0, 0.3);
         }
     }
+    // its texts in the plan: dragged by their grips
+    crate::props::section(ui, "Texts in the plan");
+    let mut back = r.texts.back();
+    if crate::props::switch(ui, &mut back, "Text background").changed() {
+        r.texts.back = Some(back);
+        changed = true;
+    }
+    if !r.texts.moved.is_empty()
+        && ui
+            .button(crate::i18n::t("Put the texts back"))
+            .on_hover_text(crate::i18n::t("Every text dragged off its place goes back"))
+            .clicked()
+    {
+        r.texts.moved.clear();
+        changed = true;
+    }
     // how it checks
     crate::props::section(ui, "Check by the draft STN 73 6110");
-    for c in road::checks(r) {
+    show_checks(ui, road::checks(r));
+    changed
+}
+
+/// Checks of a road, one by one: verdict, what, what it needs and has,
+/// and the source.
+fn show_checks(ui: &mut egui::Ui, checks: Vec<creabim_core::road::Check>) {
+    use creabim_core::road::Verdict;
+    for c in checks {
         let (mark, colour) = match c.verdict {
             Verdict::Complies => ("✔", Some(egui::Color32::from_rgb(40, 150, 70))),
             Verdict::Fails => ("✖", Some(ui.visuals().error_fg_color)),
@@ -1256,7 +1382,179 @@ fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
         body.push_str(&format!("\n{}", c.source));
         weak(ui, body);
     }
-    changed
+}
+
+/// What a road needs beside it, under its other fields: its footpaths
+/// checked (návrh STN 73 6110, 11.2.4), buttons laying a footpath on
+/// either side along it, and for a footpath of its own a road to lay it
+/// along (George 2026-12-18). Returns what to do.
+pub fn road_side_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+) -> Option<RoadSide> {
+    use creabim_core::road::{self, RoadKind};
+    let r = road::road_of(model, e.id)?;
+    let mut out = None;
+    if r.kind == RoadKind::Road {
+        crate::props::section(ui, "Footpaths and green strip");
+        let sides = road::footpaths_beside(model, e.id);
+        show_checks(ui, road::side_checks(r, sides));
+        let mut gap = side_gap();
+        if crate::props::row(ui, "Green strip", |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut gap).range(0.0..=20.0)).changed()
+        }) {
+            set_side_gap(gap);
+        }
+        weak(
+            ui,
+            crate::i18n::tr("A new footpath: 1,50 m wide beside a green strip of at least 1,00 m, else 2,00 m (1,50 m + 0,50 m safety clearance) at the road's edge (draft STN 73 6110, 8.14.1, 8.14.2). It follows the road's curves and widening."),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (left, t) in [
+                (true, "Footpath on the left"),
+                (false, "Footpath on the right"),
+            ] {
+                if ui.button(crate::i18n::t(t)).clicked() {
+                    out = Some(RoadSide::Add { left, gap });
+                }
+            }
+        });
+    } else if r.beside.is_none() {
+        // a footpath drawn on its own: laid along a road from now on
+        let roads: Vec<(creabim_core::ElementId, String)> = model
+            .iter()
+            .filter(|x| road::road_of(model, x.id).is_some_and(|q| q.kind == RoadKind::Road))
+            .map(|x| (x.id, x.name.clone()))
+            .collect();
+        if !roads.is_empty() {
+            crate::props::section(ui, "Beside the road");
+            crate::props::Combo::new("Lay along the road")
+                .id_salt("road-attach")
+                .selected_text(crate::i18n::tw("Choose"))
+                .show_ui(ui, |ui| {
+                    for (id, name) in &roads {
+                        if ui.selectable_label(false, name).clicked() {
+                            out = Some(RoadSide::Attach { road: *id });
+                        }
+                    }
+                });
+        }
+    }
+    out
+}
+
+/// What [`road_side_fields`] asks for.
+#[derive(Clone, Copy, Debug)]
+pub enum RoadSide {
+    /// A footpath along the road on its left or right, `gap` off it.
+    Add { left: bool, gap: f64 },
+    /// The footpath selected laid along `road`.
+    Attach { road: creabim_core::ElementId },
+}
+
+static SIDE_GAP: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+
+fn side_gap() -> f64 {
+    SIDE_GAP.lock().map(|g| *g).unwrap_or(0.0)
+}
+
+fn set_side_gap(v: f64) {
+    if let Ok(mut g) = SIDE_GAP.lock() {
+        *g = v;
+    }
+}
+
+/// Do what [`road_side_fields`] asked for road (or footpath) `id`.
+pub fn road_side_apply(
+    doc: &mut creabim_core::Document,
+    id: creabim_core::ElementId,
+    what: RoadSide,
+) -> Result<String, String> {
+    use creabim_core::road::{self, RoadKind};
+    match what {
+        RoadSide::Add { left, gap } => {
+            let width = if gap + 1e-9 >= road::SIDE_STRIP_MIN {
+                road::FOOTPATH_MIN
+            } else {
+                road::FOOTPATH_MIN + road::SAFETY
+            };
+            let site = road::footpath_beside(doc.model(), id, left, gap, width)
+                .ok_or_else(|| crate::i18n::tr("The road is too short for a footpath"))?;
+            let e = creabim_core::Element::new(
+                crate::i18n::t(RoadKind::Footpath.label()).to_string(),
+                creabim_core::ElementKind::Site(site),
+            );
+            doc.commit(creabim_core::Transaction::new("Footpath beside the road").insert(e))
+                .map_err(|e| e.to_string())?;
+            Ok(crate::i18n::tr(if left {
+                "Footpath laid along the road's left edge."
+            } else {
+                "Footpath laid along the road's right edge."
+            }))
+        }
+        RoadSide::Attach { road: host } => {
+            let model = doc.model();
+            let (Some(h), Some(before)) = (road::road_of(model, host), model.get(id)) else {
+                return Err(crate::i18n::tr("The road is gone"));
+            };
+            let mut after = before.clone();
+            let creabim_core::ElementKind::Site(s) = &mut after.kind else {
+                return Err(String::new());
+            };
+            let creabim_core::site::SiteForm::Area { road: Some(r), .. } = &mut s.form else {
+                return Err(String::new());
+            };
+            // its side: where the middle of its line is off the road's axis
+            let pts = r.line().to_vec();
+            let mid = pts[pts.len() / 2];
+            let s_mid = h.station(true, 0.0, mid);
+            let left = h.at(s_mid).is_some_and(|(p, n)| (mid - p).dot(n) > 0.0);
+            // the strip between: how far its nearer edge is off the road's
+            let edge = h.edge_line(left, 0.0, 0.0, None);
+            let near = |q: DVec2| {
+                edge.windows(2)
+                    .map(|w| {
+                        let ab = w[1] - w[0];
+                        let t = if ab.length_squared() > 1e-12 {
+                            ((q - w[0]).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        q.distance(w[0] + ab * t)
+                    })
+                    .fold(f64::MAX, f64::min)
+            };
+            let [le, re] = r.edges();
+            let gap = le
+                .iter()
+                .chain(re.iter())
+                .map(|q| near(*q))
+                .fold(f64::MAX, f64::min);
+            let gap = if gap < 0.05 {
+                0.0
+            } else {
+                (gap * 100.0).round() / 100.0
+            };
+            let ends = [pts[0], pts[pts.len() - 1]];
+            r.axis = ends.to_vec();
+            r.beside = Some(Box::new(road::Beside {
+                road: host,
+                left,
+                gap,
+                from: 0.0,
+                to: None,
+                // none yet: its ends are taken as dragged
+                line: vec![],
+            }));
+            doc.commit(
+                creabim_core::Transaction::new("Footpath along the road")
+                    .replace(before.clone(), after),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(crate::i18n::tr("The footpath follows the road now."))
+        }
+    }
 }
 
 fn num(ui: &mut egui::Ui, text: &str, v: &mut f64, lo: f64, hi: f64) -> bool {
