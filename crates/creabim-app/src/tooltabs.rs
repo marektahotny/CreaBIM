@@ -206,7 +206,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             act(
                 "site:turning",
                 "Turning area",
-                "ground-surface",
+                "turning-area",
                 "Lay a turning area at the end of a dead-end road as the draft STN 73 6110 (14.1) draws it: figure 34, 35, 36 or 38, with its free zone of 1,00 m and its dimensions. Printed; the fire safety check counts it at the end of an access road (decree 94/2004 § 82 (5))",
             ),
             act(
