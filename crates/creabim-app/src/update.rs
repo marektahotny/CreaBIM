@@ -714,6 +714,10 @@ mod tests {
         assert_eq!(Version::parse("1.0-8"), Some(Version(1, 0, 8)));
         assert!(Version(1, 0, 8) > Version(1, 0, 7));
         assert_eq!(Version(1, 0, 8).shown(), "1.0-8");
+        // 1.0.9 pre-release (George 2026-12-18) follows 1.0.8
+        assert_eq!(Version::parse("1.0-9"), Some(Version(1, 0, 9)));
+        assert!(Version(1, 0, 9) > Version(1, 0, 8));
+        assert_eq!(Version(1, 0, 9).shown(), "1.0-9");
     }
 
     #[test]
@@ -761,6 +765,10 @@ mod tests {
         assert_eq!(
             parse_tag("build-20261218-1300-1.0-8-windows", "windows"),
             Some((Version(1, 0, 8), "2026-12-18 13:00".into()))
+        );
+        assert_eq!(
+            parse_tag("build-20261218-1900-1.0-9-windows", "windows"),
+            Some((Version(1, 0, 9), "2026-12-18 19:00".into()))
         );
         assert_eq!(
             parse_tag("build-20261205-2058-0.9-4-macos", "windows"),
