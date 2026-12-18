@@ -889,6 +889,17 @@ pub fn electrical(model: &Model) -> Schedule {
                 f.length,
                 f.board_id,
             ));
+            if f.hdo {
+                cables.push((
+                    format!(
+                        "{} ({})",
+                        creabim_services::feeder::HDO_CABLE,
+                        tr("HDO control cable")
+                    ),
+                    f.length,
+                    f.board_id,
+                ));
+            }
         }
         if let Some(t) = terminals.first() {
             cables.push((

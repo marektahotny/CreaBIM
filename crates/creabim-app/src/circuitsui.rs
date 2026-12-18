@@ -726,6 +726,22 @@ fn feeder_body(
                 }
             });
         ui.label(f.cable());
+        if let Some(m) = f.min_mm2 {
+            ui.weak(format!(
+                "({} {} mm²)",
+                t("heat pump: at least"),
+                num(m, 0)
+            ));
+        }
+        ui.separator();
+        let mut hdo = f.hdo;
+        if ui
+            .checkbox(&mut hdo, format!("{} {}", t("HDO control cable"), feeder::HDO_CABLE))
+            .on_hover_text(t("From the ripple control receiver in the meter pillar beside the feeder; ticked by itself where there is a heat pump"))
+            .changed()
+        {
+            o.hdo = Some(hdo);
+        }
     });
     ui.label(format!(
         "Pi = {} kW · Pv = β·Pi = {} kW · IB = {} A · In = {} A · Iz·k = {} A",

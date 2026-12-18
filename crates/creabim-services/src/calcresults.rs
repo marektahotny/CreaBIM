@@ -744,6 +744,7 @@ pub fn feeder(s: &mut ResultSet, f: &crate::feeder::Feeder) {
                 Unit::Pct,
             ),
             V::flag("feeder_ok", "Prívod vyhovuje", f.ok()),
+            V::flag("feeder_hdo", "Ovládací kábel HDO", f.hdo),
         ],
     );
     // the main board and the meter pillar (whose breaker it is)

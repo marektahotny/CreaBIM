@@ -252,9 +252,14 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         // the feeder from the meter pillar (George 2026-12-18)
         if let Some(f) = feeder.as_ref().filter(|f| f.board_id == *board) {
             let what = format!(
-                "{}: {}, {} m; {} {} {}",
+                "{}: {}{}, {} m; {} {} {}",
                 tr("Feeder from the electricity meter pillar"),
                 f.cable(),
+                if f.hdo {
+                    format!(" + {}", creabim_services::feeder::HDO_CABLE)
+                } else {
+                    String::new()
+                },
                 creabim_core::drywall::num((f.length * 10.0).round() / 10.0),
                 tr("main breaker"),
                 f.breaker(),
@@ -386,10 +391,15 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
                 &mut items,
                 p(COLS[0], y - TEXT),
                 &format!(
-                    "{} {}: {}, {} m",
+                    "{} {}: {}{}, {} m",
                     tr("Feeder to the board"),
                     f.board,
                     f.cable(),
+                    if f.hdo {
+                        format!(" + {}", creabim_services::feeder::HDO_CABLE)
+                    } else {
+                        String::new()
+                    },
                     creabim_core::drywall::num((f.length * 10.0).round() / 10.0),
                 ),
                 TEXT,

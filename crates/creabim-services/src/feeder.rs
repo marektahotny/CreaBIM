@@ -18,6 +18,9 @@
 //! - P. Mazáč, Připojení rodinného domu na distribuční síť, ČVUT FEL
 //!   2015, p. 14–16 and 55–56: Pv = β · Pi, the feeder sized on the main
 //!   breaker, its voltage drop added to the circuits'.
+//! - George's practice (2026-12-18): with a heat pump the feeder is
+//!   most often CYKY-J 5×10 and a control cable CYKY-O 3×1,5 runs from
+//!   the ripple control (HDO) beside it; preset, the designer may change.
 //! - The voltage drop: [`crate::electrical`] (annex G of
 //!   STN 33 2000-5-52, limits from the origin of the installation, i.e.
 //!   the meter): the feeder's drop plus each circuit's within the limit.
@@ -106,6 +109,9 @@ pub struct Opts {
     /// The cross-section the designer picks, mm²; none takes the
     /// proposal.
     pub s_mm2: Option<f64>,
+    /// The HDO control cable beside the feeder; none: where there is a
+    /// heat pump.
+    pub hdo: Option<bool>,
 }
 
 impl Default for Opts {
@@ -117,6 +123,7 @@ impl Default for Opts {
             soil: 2.5,
             length: None,
             s_mm2: None,
+            hdo: None,
         }
     }
 }
@@ -134,6 +141,22 @@ struct Kept {
 pub fn kept(model: &Model) -> Option<(f64, Opts)> {
     let k: Kept = creabim_core::results::settings_of(model, "circuits")?;
     Some((k.beta.unwrap_or(1.0), k.feeder))
+}
+
+/// The least cross-section with a heat pump, mm² (George's practice).
+pub const HEAT_PUMP_MIN_MM2: f64 = 10.0;
+/// The ripple control's (HDO) control cable.
+pub const HDO_CABLE: &str = "CYKY-O 3×1,5";
+
+/// Is a heat pump's unit placed?
+pub fn has_heat_pump(model: &Model) -> bool {
+    model.iter().any(|e| {
+        matches!(e.kind, ElementKind::Object(_))
+            && creabim_core::objects::base_type_of(model, e)
+                .and_then(|t| t.catalogue.as_deref())
+                .and_then(creabim_core::catalogue::heat::of_key)
+                .is_some_and(|(k, _)| k.is_heat_pump())
+    })
 }
 
 /// The feeder reckoned.
@@ -156,8 +179,13 @@ pub struct Feeder {
     pub s_mm2: f64,
     /// Iz · k, A.
     pub iz: f64,
-    /// The smallest cross-section that passes.
+    /// The smallest cross-section that passes, and the least one taken
+    /// for a heat pump.
     pub proposed: Option<f64>,
+    pub min_mm2: Option<f64>,
+    /// The HDO control cable beside it.
+    pub hdo: bool,
+    pub heat_pump: bool,
     /// The feeder's voltage drop, %, and the worst sum with a circuit.
     pub du: f64,
     pub du_total: f64,
@@ -284,7 +312,13 @@ pub fn reckon(model: &Model, beta: f64, o: &Opts) -> Option<Feeder> {
         };
         iz >= main_breaker - 1e-9 && du_ok
     };
-    let proposed = S.iter().copied().find(|s| passes(*s));
+    let heat_pump = has_heat_pump(model);
+    let min_mm2 = heat_pump.then_some(HEAT_PUMP_MIN_MM2);
+    let proposed = S
+        .iter()
+        .copied()
+        .filter(|s| *s >= min_mm2.unwrap_or(0.0) - 1e-9)
+        .find(|s| passes(*s));
     let s_mm2 = o.s_mm2.or(proposed).unwrap_or(*S.last().unwrap());
     let iz = iz_ground(o.three_phase, s_mm2).unwrap_or(0.0) * k;
     let du = drop(pv, o.three_phase, length, s_mm2, main_breaker).du;
@@ -336,6 +370,9 @@ pub fn reckon(model: &Model, beta: f64, o: &Opts) -> Option<Feeder> {
         s_mm2,
         iz,
         proposed,
+        min_mm2,
+        hdo: o.hdo.unwrap_or(heat_pump),
+        heat_pump,
         du,
         du_total,
         du_limit,

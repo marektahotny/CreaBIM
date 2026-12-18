@@ -12785,5 +12785,8 @@
  "give the feeder's length": "zadejte délku přívodu",
  "before the meter": "před elektroměrem",
  "feeder from the meter pillar": "přívod z elektroměrového rozváděče",
- "Feeder to the board": "Přívod do rozváděče"
+ "Feeder to the board": "Přívod do rozváděče",
+ "heat pump: at least": "tepelné čerpadlo: alespoň",
+ "HDO control cable": "ovládací kabel HDO",
+ "From the ripple control receiver in the meter pillar beside the feeder; ticked by itself where there is a heat pump": "Z přijímače HDO v elektroměrovém rozváděči souběžně s přívodem; u tepelného čerpadla se zaškrtne sám"
 }
