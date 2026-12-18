@@ -77,6 +77,7 @@ pub mod refpath;
 pub mod regions;
 pub mod reno;
 pub mod results;
+pub mod road;
 pub mod roofmetal;
 pub mod roofwindow;
 pub mod room;

@@ -2237,6 +2237,25 @@ impl CreaBimApp {
                     );
                 }
             }
+            // the sketch tool laying a road or a footpath along its axis
+            // (George 2026-12-18)
+            "site" if arg == "road" || arg == "footpath" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Sketch) {
+                    self.run_action(ctx, &format!("tool:{i}"));
+                    let kind = if arg == "road" {
+                        creabim_core::road::RoadKind::Road
+                    } else {
+                        creabim_core::road::RoadKind::Footpath
+                    };
+                    crate::sketch::set_road(Some(kind));
+                    self.shell.tab_tool = Some(Tool::Sketch);
+                    self.status = crate::i18n::tr(if arg == "road" {
+                        "Road: click its axis point by point, Enter or right-click ends it. Width, lanes, design speed, the radius at each bend, kerbs and build-up are in Properties, checked by the draft STN 73 6110."
+                    } else {
+                        "Footpath: click its axis point by point, Enter or right-click ends it. Width, kerbs and build-up are in Properties, checked by the draft STN 73 6110."
+                    });
+                }
+            }
             "tab" => {
                 if let Some(i) = index.filter(|i| *i < crate::tooltabs::TABS.len()) {
                     self.shell.settings.tools_tab = i;
@@ -2268,6 +2287,7 @@ impl CreaBimApp {
                         crate::sketch::set_mark(None);
                         crate::sketch::set_surface(None);
                         crate::sketch::set_turning(None);
+                        crate::sketch::set_road(None);
                     }
                     // a chain begun in 3D ends with its tool (MU40)
                     self.pending_3d = None;

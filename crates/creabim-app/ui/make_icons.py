@@ -91,6 +91,8 @@ CUSTOM={
  # a turning area at a dead-end road's end (George 2026-12-17): the road
  # coming in, widening to the figure of the draft STN 73 6110, a turning
  # arrow inside
+ "road-axis": '<path d="M3 22c0-8 4-13 13-14h6" /><path d="M9 22c0-5 2-8 7-8h6" /><path d="M6 22c0-6.5 3-10.5 10-11h6" stroke-dasharray="2 2" />',
+ "footpath": '<path d="M4 22 10 2M14 22 20 2" /><circle cx="10" cy="17" r="1.2" /><circle cx="13" cy="12" r="1.2" /><circle cx="11.5" cy="7" r="1.2" />',
  "turning-area": '<path d="M1 9.5h6.5L15 3.5l6 4v9l-6 4-7.5-6H1" /><path d="M17 14.5a3.5 3.5 0 1 0-3.5 1" /><path d="m12 14 1.5 1.5L12 17" />',
  "cesspit": '<path d="M1 6h7.5M16.5 6H23" /><rect x="5" y="9" width="17" height="12" rx="1" /><path d="M10.5 9V6h4v3" /><path d="M9.5 5h6" /><path d="M0.5 13h4.5M3 11l2 2-2 2" /><path d="M8 16.5h11" stroke-dasharray="2 1.5" />',
  "retention-tank": '<rect x="3" y="5" width="15" height="15" rx="1" /><path d="M3 11c2.5 1.5 5-1.5 7.5 0s5-1.5 7.5 0" /><path d="M18 17h4.5M20.5 15l2 2-2 2" /><path d="M10.5 1v4" />',

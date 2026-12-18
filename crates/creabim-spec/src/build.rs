@@ -1538,6 +1538,7 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                     pattern,
                     layers: vec![],
                     buildup: String::new(),
+                    road: None,
                 }
             }
         }

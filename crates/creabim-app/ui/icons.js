@@ -227,6 +227,8 @@ window.ICONS = {
 "downpipe": "<path d=\"M6 3h12\"></path><path d=\"M10 3v5l4 4v9\"></path><path d=\"M14 3v5l4 4v9\"></path><path d=\"M12 21h8\"></path>",
 "roof-window": "<path d=\"M2 20 22 6\"></path><path d=\"M8 15.8 15 10.9 13.3 8.4 6.3 13.3z\"></path><path d=\"M7.15 14.55 14.15 9.65\" stroke-dasharray=\"1.5 1.2\"></path>",
 "rooflight": "<path d=\"M2 19h20\"></path><path d=\"M7 19v-4h10v4\"></path><path d=\"M6 15h12\"></path><path d=\"M7.5 15a4.5 4 0 0 1 9 0\"></path>",
+"road-axis": "<path d=\"M3 22c0-8 4-13 13-14h6\"></path><path d=\"M9 22c0-5 2-8 7-8h6\"></path><path d=\"M6 22c0-6.5 3-10.5 10-11h6\" stroke-dasharray=\"2 2\"></path>",
+"footpath": "<path d=\"M4 22 10 2M14 22 20 2\"></path><circle cx=\"10\" cy=\"17\" r=\"1.2\"></circle><circle cx=\"13\" cy=\"12\" r=\"1.2\"></circle><circle cx=\"11.5\" cy=\"7\" r=\"1.2\"></circle>",
 "turning-area": "<path d=\"M1 9.5h6.5L15 3.5l6 4v9l-6 4-7.5-6H1\"></path><path d=\"M17 14.5a3.5 3.5 0 1 0-3.5 1\"></path><path d=\"m12 14 1.5 1.5L12 17\"></path>",
 "dormer": "<path d=\"M2 20h20l-4-12H6z\"></path><path d=\"M9 20v-6l3-3 3 3v6\"></path><path d=\"M10.5 15.5h3V19h-3z\"></path>",
 "sun-tunnel": "<path d=\"M2 8l20-4\"></path><path d=\"M10 6.4V19\"></path><path d=\"M14 5.6V19\"></path><path d=\"M2 19h20\"></path><path d=\"M8 21h8\"></path>",

@@ -217,6 +217,11 @@ impl Document {
     fn apply_settled_free(&mut self, tx: &mut Transaction) -> Result<(), ModelError> {
         let kept = crate::walls::lines_kept(&self.model, tx);
         tx.apply(&mut self.model)?;
+        // a road's area follows its axis (crate::road)
+        let extra = crate::road::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
         // a dormer's walls and roof follow it, its roof and its parts
         // (first: the walls it makes are then joined like any other)
         let extra = crate::dormer::settle(&self.model, tx);
