@@ -681,6 +681,153 @@ pub(super) fn length_field(
     Some("Object length")
 }
 
+/// A distribution board's enclosure (George 2026-12-17): the modules its
+/// circuits' gear takes, how it is set in the wall, the enclosure it has
+/// and the one that takes the gear, given by one click. Returns the undo
+/// label when it changed.
+pub(super) fn board_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+    o: &mut objects::Object,
+) -> Option<&'static str> {
+    use crate::i18n::t;
+    use creabim_core::boardbox::{self, Mounting};
+    if !boardbox::is_board(model, e) {
+        return None;
+    }
+    let fit = boardbox::fit(model, e);
+    let mut changed = None;
+    if !crate::props::subsection(ui, "object.board", "Board enclosure", true) {
+        return None;
+    }
+    // full width and wrapped: the side panel is narrow, nothing cut
+    let wrap = |ui: &mut egui::Ui, s: String| {
+        ui.add(egui::Label::new(s).wrap());
+    };
+    ui.label(egui::RichText::new(t("Gear")).strong());
+    for l in &fit.gear {
+        wrap(
+            ui,
+            format!(
+                "{}× {} {} ({} mod.)",
+                l.count,
+                t(l.gear.label()),
+                l.rating,
+                l.gear.modules() * l.count
+            ),
+        );
+    }
+    wrap(ui, format!("{}: {}", t("Modules in all"), fit.modules));
+    let mut mounting = fit.mounting;
+    crate::props::row(ui, "Mounting", |ui| {
+        egui::ComboBox::from_id_salt("board.mounting")
+            .width(ui.available_width())
+            .selected_text(t(mounting.label()))
+            .show_ui(ui, |ui| {
+                for m in Mounting::ALL {
+                    ui.selectable_value(&mut mounting, m, t(m.label()));
+                }
+            });
+    });
+    let describe = |x: &boardbox::Enclosure| {
+        let mm = |v: f64| {
+            let v = v * 1000.0;
+            if (v - v.round()).abs() < 1e-6 {
+                format!("{v:.0}")
+            } else {
+                crate::i18n::num(v, 1)
+            }
+        };
+        let mut s = format!(
+            "{} × 12 = {} mod., {} × {} mm",
+            x.rows,
+            x.modules,
+            mm(x.height),
+            mm(x.width)
+        );
+        if let Some((h, w, d)) = x.niche {
+            s += &format!(", {} {} × {} × {} mm", t("niche"), mm(h), mm(w), mm(d));
+        }
+        s
+    };
+    let red = egui::Color32::from_rgb(200, 60, 40);
+    ui.label(egui::RichText::new(t("Enclosure of the board")).strong());
+    match fit.fitted {
+        Some(x) => {
+            wrap(ui, describe(x));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{}: Hager volta {}",
+                        t("Reference product"),
+                        x.code
+                    ))
+                    .weak(),
+                )
+                .wrap(),
+            );
+            if fit.too_small() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{}: {}",
+                            t("Too small, the gear takes modules"),
+                            fit.modules
+                        ))
+                        .color(red),
+                    )
+                    .wrap(),
+                );
+            }
+        }
+        None => {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(t("Not chosen yet: the symbol's general size")).weak(),
+                )
+                .wrap(),
+            );
+        }
+    }
+    let want = boardbox::propose(mounting, fit.modules);
+    let new_mounting = mounting != fit.mounting;
+    match want {
+        Some(x) => {
+            let same = fit.fitted.is_some_and(|f| f.code == x.code);
+            if !same {
+                wrap(ui, format!("{}: {}", t("Proposed"), describe(x)));
+            }
+            let go = new_mounting
+                || (!same
+                    && ui
+                        .button(t("Use the proposed enclosure"))
+                        .on_hover_text(t("The board takes the size of the smallest enclosure that holds its circuits' gear: in plan, in 3D and in the take-off"))
+                        .clicked());
+            if go {
+                if let Some(n) = boardbox::with_enclosure(model, e, x) {
+                    *o = n;
+                    changed = Some("Board enclosure");
+                }
+            }
+        }
+        None => {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{} ({} mod.)",
+                        t("No enclosure of this kind takes the gear: split the board"),
+                        fit.modules
+                    ))
+                    .color(red),
+                )
+                .wrap(),
+            );
+        }
+    }
+    changed
+}
+
 /// A site object's plans (the water meter shaft, a chamber, a meter
 /// pillar, a soakaway…): a tick for each plan it is drawn in; by default
 /// the site plans and the plumbing foundation plans. Returns the undo
