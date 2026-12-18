@@ -1440,6 +1440,67 @@ mod tests {
     }
 
     #[test]
+    fn every_build_up_makes_a_valid_area() {
+        for kind in RoadKind::ALL {
+            let r = Road::new(kind, vec![DVec2::ZERO, DVec2::new(20.0, 0.0)]);
+            let s = super::area(crate::ElementId::new(), r).unwrap();
+            assert!(s.validate().is_ok(), "{kind:?}: {:?}", s.validate());
+        }
+        for b in &crate::paving::BUILDUPS {
+            let mut s = super::area(
+                crate::ElementId::new(),
+                Road::new(RoadKind::Road, vec![DVec2::ZERO, DVec2::new(5.0, 0.0)]),
+            )
+            .unwrap();
+            if let crate::site::SiteForm::Area { layers, .. } = &mut s.form {
+                *layers = b.layers();
+            }
+            assert!(s.validate().is_ok(), "{}", b.name);
+        }
+    }
+
+    #[test]
+    fn moving_a_point_of_its_axis_lays_its_area_again() {
+        use crate::{Document, Element, ElementKind, Level, Transaction};
+        let l = Element::new(
+            "L0",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = l.id;
+        let mut doc = Document::new();
+        doc.commit(Transaction::new("l").insert(l)).unwrap();
+        let s = super::area(
+            lid,
+            Road::new(RoadKind::Road, vec![DVec2::ZERO, DVec2::new(20.0, 0.0)]),
+        )
+        .unwrap();
+        let e = Element::new("Road", ElementKind::Site(s));
+        let id = e.id;
+        doc.commit(Transaction::new("r").insert(e)).unwrap();
+        // the end dragged 10 m further, as a grip does
+        let mut after = doc.model().get(id).unwrap().clone();
+        if let ElementKind::Site(s) = &mut after.kind {
+            if let crate::site::SiteForm::Area { road: Some(r), .. } = &mut s.form {
+                r.axis[1] = DVec2::new(30.0, 0.0);
+            }
+        }
+        let before = doc.model().get(id).unwrap().clone();
+        doc.commit(Transaction::new("drag").replace(before, after))
+            .unwrap();
+        let ElementKind::Site(s) = &doc.model().get(id).unwrap().kind else {
+            panic!()
+        };
+        let crate::site::SiteForm::Area { boundary, .. } = &s.form else {
+            panic!()
+        };
+        let x = boundary.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+        assert!((x - 30.0).abs() < 1e-9, "{boundary:?}");
+    }
+
+    #[test]
     fn a_narrow_fire_road_fails_82() {
         let mut r = Road::new(RoadKind::Road, vec![DVec2::ZERO, DVec2::new(30.0, 0.0)]);
         r.lane = 2.5;

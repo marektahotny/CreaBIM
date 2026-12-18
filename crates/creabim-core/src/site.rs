@@ -370,9 +370,13 @@ impl Site {
                 ..
             } => {
                 outline(boundary)?;
+                // a coat sprayed between layers has no thickness of its
+                // own (TP 01/2014's tack coat), but the whole has
                 if layers
                     .iter()
-                    .any(|l| !(l.thickness.is_finite() && l.thickness > 0.0))
+                    .any(|l| !(l.thickness.is_finite() && l.thickness >= 0.0))
+                    || (!layers.is_empty()
+                        && layers.iter().map(|l| l.thickness).sum::<f64>() <= 0.0)
                 {
                     return Err("an area's layers must be thicker than nothing".into());
                 }
