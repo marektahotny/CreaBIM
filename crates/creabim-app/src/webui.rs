@@ -219,18 +219,7 @@ impl WebUi {
 
     /// Send a pane its state, if it changed since last time.
     pub fn send(&mut self, pane: Pane, state: &Value) {
-        // the page's own texts go with the state, so a change of language
-        // reaches them too
-        let text = if crate::i18n::lang() == crate::i18n::Lang::En {
-            format!("window.I18N={{}};window.CB && CB.state({state})")
-        } else {
-            let mut v = state.clone();
-            crate::i18n::translate_json(&mut v);
-            format!(
-                "window.I18N={};window.CB && CB.state({v})",
-                crate::i18n::page_table()
-            )
-        };
+        let text = state_script(state);
         let i = pane as usize;
         if self.sent[i] == text {
             return;
@@ -396,6 +385,31 @@ impl Drop for X11Focus {
     }
 }
 
+/// The script that gives a page its state: the page's own texts go with
+/// the state, so a change of language reaches them too.
+pub fn state_script(state: &Value) -> String {
+    if crate::i18n::lang() == crate::i18n::Lang::En {
+        format!("window.I18N={{}};window.CB && CB.state({state})")
+    } else {
+        let mut v = state.clone();
+        crate::i18n::translate_json(&mut v);
+        format!(
+            "window.I18N={};window.CB && CB.state({v})",
+            crate::i18n::page_table()
+        )
+    }
+}
+
+/// The project browser's page with its state, for a check of it outside
+/// the app (`CREABIM_SHOT_LEFT`).
+pub fn left_page(state: &Value) -> String {
+    format!(
+        "{}<script>{}</script>",
+        page(Pane::Left),
+        state_script(state).replace("</", "<\\/")
+    )
+}
+
 #[cfg(test)]
 mod approved_icons {
     //! The toolbar and action icons are the owner's approved set, copied
@@ -428,6 +442,7 @@ mod approved_icons {
         ("Roof", "roof"),
         ("Railing", "railing"),
         ("Room separator", "room-separator"),
+        ("Tiling", "tiling"),
         ("Curtain wall", "curtain-wall"),
         ("Screen wall", "screen-wall"),
         ("Fixtures", "fixtures"),

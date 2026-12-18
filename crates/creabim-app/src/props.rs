@@ -12,6 +12,46 @@ pub fn label_width(width: f32) -> f32 {
     (width * 0.38).clamp(44.0, 160.0)
 }
 
+/// Whether `ui` is in a window (a calculation, a check, a dialog), not in
+/// a side panel.
+fn in_window(ui: &Ui) -> bool {
+    ui.layer_id().order != egui::Order::Background
+}
+
+/// The label column of a row `w` wide whose label is `natural` wide.
+/// A side panel keeps the narrow column of [`label_width`] (as Blender).
+/// In a window (George 2026-12-11: "Výpočtový prietok na vý…" cut in
+/// the drainage calculation with room to spare) the column takes the
+/// widest label of the rows around it, as measured the frame before, so
+/// every label shows whole and the controls still line up; the control
+/// keeps 40 % of the row, at least [`CONTROL_MIN`].
+fn column_width(ui: &Ui, w: f32, natural: f32) -> f32 {
+    let base = label_width(w);
+    if !in_window(ui) {
+        return base;
+    }
+    let id = ui.id().with("props_label_column");
+    let pass = ui.ctx().cumulative_pass_nr();
+    // (pass, widest of the last pass, widest of this pass)
+    let prev = ui.ctx().data_mut(|d| {
+        let e = d.get_temp_mut_or_insert_with(id, || (pass, 0.0_f32, 0.0_f32));
+        if e.0 != pass {
+            *e = (pass, e.2, 0.0);
+        }
+        e.2 = e.2.max(natural);
+        e.1
+    });
+    if natural > prev {
+        // the rows above took the narrower column: line them up again
+        ui.ctx().request_repaint();
+    }
+    let most = (w - (w * 0.4).max(CONTROL_MIN)).max(base);
+    (prev.max(natural) + 12.0).clamp(base, most)
+}
+
+/// The least room a row in a window leaves its control, points.
+const CONTROL_MIN: f32 = 140.0;
+
 /// Narrower than this, a row stacks: its label above, its control the
 /// full width below (A4-1). As Blender, rows keep one line down to a
 /// narrow panel and cut their labels instead (MU22).
@@ -45,7 +85,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tip: &str) -> Response {
     }
     let ink = ui.visuals().text_color();
     crate::svgicon::paint(ui.painter(), r.shrink(3.0), icon, ink);
-    resp.on_hover_text(tip)
+    resp.on_hover_text(crate::i18n::tr(tip))
 }
 
 /// A sub-section inside a section's box, folding as Blender's
@@ -196,6 +236,17 @@ pub fn head_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> 
 /// filling the rest. A label too long for its column is cut with … and
 /// shows whole when hovered.
 pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_with(ui, label, false, add)
+}
+
+/// A row as [`row`], but a label too long for its column wraps onto more
+/// lines (the row growing taller) instead of being cut: for dialogs
+/// whose labels are long sentences (Project information).
+pub fn row_wrapped<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_with(ui, label, true, add)
+}
+
+fn row_with<R>(ui: &mut Ui, label: &str, wrap: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     let label = crate::i18n::tr(label);
     let label = label.as_str();
     // a control's own text never wraps: a value too long is cut with …
@@ -214,8 +265,49 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
             .inner;
     }
     let w = ui.available_width() - inset(ui);
-    let lw = label_width(w);
-    let h0 = ui.spacing().interact_size.y;
+    let natural = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_string(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    let lw = column_width(ui, w, natural);
+    // in a window a label is never cut: what the wider column can't
+    // hold wraps onto a second line
+    let wrap = wrap || (in_window(ui) && natural > lw - 6.0);
+    let mut h0 = ui.spacing().interact_size.y;
+    if wrap {
+        let muted = ui.visuals().widgets.noninteractive.fg_stroke.color;
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_string(),
+            egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), muted),
+        );
+        job.wrap.max_width = lw - 6.0;
+        job.halign = egui::Align::RIGHT;
+        let g = ui.painter().layout_job(job);
+        if g.size().y > h0 {
+            h0 = g.size().y + 2.0;
+            return ui
+                .allocate_ui_with_layout(
+                    Vec2::new(w, h0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(lw, h0), Sense::hover());
+                        // right-aligned lines: the galley's origin is its right edge
+                        ui.painter().galley(
+                            egui::pos2(rect.right() - 6.0, rect.center().y - g.size().y / 2.0),
+                            g,
+                            muted,
+                        );
+                        add(ui)
+                    },
+                )
+                .inner;
+        }
+    }
     ui.allocate_ui_with_layout(
         Vec2::new(w, h0),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -242,7 +334,7 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
                     g,
                     muted,
                 );
-                resp.on_hover_text(label);
+                resp.on_hover_text(crate::i18n::tr(label));
             } else {
                 // against its control, as Blender's
                 ui.painter().galley(
@@ -318,7 +410,11 @@ pub fn choice_icons<T: PartialEq + Copy>(
             };
             let r = egui::Rect::from_center_size(resp.rect.center(), Vec2::splat(15.0));
             crate::svgicon::paint(ui.painter(), r, icon, ink);
-            if resp.on_hover_text(format!("{name}: {tip}")).clicked() && !on {
+            if resp
+                .on_hover_text(crate::i18n::tr(&format!("{name}: {tip}")))
+                .clicked()
+                && !on
+            {
                 *value = *v;
                 changed = true;
             }
@@ -385,7 +481,7 @@ pub fn choice<T: PartialEq + Copy>(
             let resp = if tip.is_empty() {
                 resp.on_hover_text(*text)
             } else {
-                resp.on_hover_text(format!("{text}: {tip}"))
+                resp.on_hover_text(crate::i18n::tr(&format!("{text}: {tip}")))
             };
             if resp.clicked() && !on {
                 *value = *v;
@@ -409,7 +505,7 @@ pub fn action(ui: &mut Ui, label: &str, text: &str, tip: &str, enabled: bool) ->
         if tip.is_empty() {
             r
         } else {
-            r.on_hover_text(tip)
+            r.on_hover_text(crate::i18n::tr(tip))
         }
     })
 }
@@ -434,7 +530,7 @@ pub fn actions2(
             if tip.is_empty() {
                 r.clicked()
             } else {
-                r.on_hover_text(tip).clicked()
+                r.on_hover_text(crate::i18n::tr(tip)).clicked()
             }
         };
         let x = go(ui, a);
@@ -447,7 +543,11 @@ pub fn actions2(
 pub fn note(ui: &mut Ui, text: impl Into<String>) {
     let text = crate::i18n::tr(&text.into());
     let w = ui.available_width() - inset(ui);
-    let lw = if w < STACK_BELOW { 0.0 } else { label_width(w) };
+    let lw = if w < STACK_BELOW {
+        0.0
+    } else {
+        column_width(ui, w, 0.0)
+    };
     ui.horizontal(|ui| {
         ui.add_space(lw);
         ui.add(egui::Label::new(egui::RichText::new(text).weak().small()).wrap());
@@ -620,7 +720,7 @@ pub fn tick(ui: &mut Ui, on: &mut bool, label: &str, width: f32) -> Response {
             ink,
         );
         if elided {
-            resp = resp.on_hover_text(label.to_string());
+            resp = resp.on_hover_text(crate::i18n::tr(label));
         }
     }
     resp
@@ -732,7 +832,7 @@ pub fn check(
             ink,
         );
         if elided {
-            resp = resp.on_hover_text(text.clone());
+            resp = resp.on_hover_text(crate::i18n::tr(&text.clone()));
         }
     }
     resp
@@ -896,6 +996,19 @@ impl Combo {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// The most its list is tall before it scrolls.
+    pub fn height(mut self, h: f32) -> Self {
+        self.inner = self.inner.height(h);
+        self
+    }
+
+    /// Its own id where rows share a label (each layer's "Material").
+    pub fn id_salt(mut self, salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.inner = egui::ComboBox::from_id_salt(("props.combo", self.label.clone(), salt))
+            .icon(crate::props::combo_icon);
         self
     }
 

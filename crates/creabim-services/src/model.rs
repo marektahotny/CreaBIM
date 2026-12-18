@@ -17,7 +17,7 @@ use glam::DVec3;
 /// How near two ends must be to join, m.
 const JOIN: f64 = 0.02;
 /// How near a pipe's end must be to a fixture's connector, m.
-const REACH: f64 = 0.03;
+pub(crate) const REACH: f64 = 0.03;
 
 /// A network built from the model, and what of the model each node is.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +34,132 @@ pub struct ModelNetwork {
     /// Where pipes close a loop: the calculation takes a tree, so one
     /// pipe of each loop is left out.
     pub loops: usize,
+    /// Cold water: the water heaters' inlets the pipes reach (equipment
+    /// nodes), which take what the hot water draws ([`link_heaters`]).
+    pub heater_inlets: Vec<NodeId>,
+    /// Drains: the pieces of a stack standing one on the other a little
+    /// apart, taken as joined ([`stack_gaps`]).
+    pub stack_gaps: Vec<StackGap>,
+}
+
+/// How far apart two upright pieces of a drain stack standing one on the
+/// other in the same place may be and still be taken as one stack, m:
+/// about a fitting's laying length (Wavin AS+ manual 2019 pp. 24–26), so
+/// no fitting fits between them; nothing is drawn there, the pieces were
+/// only not snapped together (George 2026-12-11: a stack's upper part,
+/// its vent out over the roof, 39 mm over the lower part's top, left out
+/// of the calculation and of the drawings).
+pub const STACK_GAP: f64 = 0.1;
+
+/// Two upright pieces of a drain stack, one over the other in the same
+/// place, a little apart ([`STACK_GAP`]): `pipe`'s free end `from`
+/// (its start where `start`) belongs at `to`, the end of `onto`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StackGap {
+    pub pipe: ElementId,
+    pub start: bool,
+    pub from: DVec3,
+    pub to: DVec3,
+    pub onto: ElementId,
+}
+
+impl StackGap {
+    /// How far apart they are, m.
+    pub fn len(&self) -> f64 {
+        self.from.distance(self.to)
+    }
+}
+
+/// The gaps between the upright pieces of drain stacks among `ends` (each
+/// pipe's id and its ends in the model), closed in `ends`: a free end of
+/// an upright piece moved onto the nearest end of another upright piece
+/// in the same place that lies on past it, up to [`STACK_GAP`] away.
+fn close_stack_gaps(ends: &mut [(ElementId, DVec3, DVec3)]) -> Vec<StackGap> {
+    let upright =
+        |a: DVec3, b: DVec3| (b - a).truncate().length() < 0.005 && (b.z - a.z).abs() > 0.05;
+    let mut out = vec![];
+    // first the free ends; then an upper piece's foot that only lying
+    // pipes are joined at (George 2026-12-11: his D50 drawn onto the
+    // upper piece's foot 53 mm over the lower one's top, both then left
+    // out), the lying pipes then joining the stack along it
+    for loose in [false, true] {
+        for i in 0..ends.len() {
+            if !upright(ends[i].1, ends[i].2) {
+                continue;
+            }
+            for start in [true, false] {
+                let (e, other) = if start {
+                    (ends[i].1, ends[i].2)
+                } else {
+                    (ends[i].2, ends[i].1)
+                };
+                let up = e.z > other.z;
+                if loose && up {
+                    continue;
+                }
+                // an end something is joined at stays (in the second
+                // round: an upright something)
+                let joined = ends.iter().enumerate().any(|(j, x)| {
+                    j != i
+                        && (!loose || upright(x.1, x.2))
+                        && (x.1.distance(e) <= JOIN
+                            || x.2.distance(e) <= JOIN
+                            || inside(x.1, x.2, e).is_some())
+                });
+                if joined {
+                    continue;
+                }
+                let found = ends
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, x)| j != i && upright(x.1, x.2))
+                    .filter(|(_, x)| x.1.truncate().distance(e.truncate()) < 0.01)
+                    // it lies on past the end, the gap between
+                    .filter(|(_, x)| {
+                        if up {
+                            x.1.z.min(x.2.z) > e.z
+                        } else {
+                            x.1.z.max(x.2.z) < e.z
+                        }
+                    })
+                    .flat_map(|(j, x)| [(j, x.1), (j, x.2)])
+                    .filter(|(_, q)| (q.z - e.z).abs() <= STACK_GAP)
+                    .min_by(|a, b| (a.1.z - e.z).abs().total_cmp(&(b.1.z - e.z).abs()));
+                let Some((j, to)) = found else {
+                    continue;
+                };
+                out.push(StackGap {
+                    pipe: ends[i].0,
+                    start,
+                    from: e,
+                    to,
+                    onto: ends[j].0,
+                });
+                if start {
+                    ends[i].1 = to;
+                } else {
+                    ends[i].2 = to;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The gaps between the upright pieces of the stacks of drain system
+/// `code` (see [`STACK_GAP`]), to be closed.
+pub fn stack_gaps(model: &Model, code: &str) -> Vec<StackGap> {
+    let mut ends: Vec<(ElementId, DVec3, DVec3)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Pipe(p) if p.system == code && p.length() > 1e-6 => {
+                let (a, b) = ends(model, p);
+                Some((e.id, a, b))
+            }
+            _ => None,
+        })
+        .collect();
+    close_stack_gaps(&mut ends)
 }
 
 struct Seg {
@@ -41,6 +167,19 @@ struct Seg {
     a: DVec3,
     b: DVec3,
     pipe: Pipe,
+    /// Not a pipe: a water meter in its shaft, from the service
+    /// connection's end to a site pipe's (its name).
+    meter: Option<String>,
+    /// The meter is a sewer manhole the drain runs through (its channel
+    /// from the pipe in to the pipe out).
+    manhole: bool,
+}
+
+/// The catalogue key of an object's type.
+fn type_key<'a>(model: &'a Model, e: &'a creabim_core::Element) -> Option<&'a str> {
+    creabim_core::objects::type_of(model, e)?
+        .catalogue
+        .as_deref()
 }
 
 /// The ends of `p` in the model, m.
@@ -70,7 +209,10 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     let pipes: Vec<(ElementId, Pipe)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Pipe(p) if p.system == code && p.length() > 1e-6 => {
+            // the underfloor heating's own pipes are its design's
+            ElementKind::Pipe(p)
+                if p.system == code && p.length() > 1e-6 && !creabim_core::mep::is_ufh(e) =>
+            {
                 Some((e.id, p.clone()))
             }
             _ => None,
@@ -79,13 +221,31 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     if pipes.is_empty() {
         return None;
     }
-    let ends_all: Vec<DVec3> = pipes
+    // each pipe's ends; a drain stack's pieces a little apart joined
+    let mut at: Vec<(ElementId, DVec3, DVec3)> = pipes
         .iter()
-        .flat_map(|(_, p)| {
+        .map(|(id, p)| {
             let (a, b) = ends(model, p);
-            [a, b]
+            (*id, a, b)
         })
         .collect();
+    let drain = creabim_core::mep::systems()
+        .iter()
+        .find(|x| x.code == code)
+        .is_some_and(|x| crate::fittings::is_drain(x.kind));
+    let gaps = if drain {
+        close_stack_gaps(&mut at)
+    } else {
+        vec![]
+    };
+    let ends = |_: &Model, p: &Pipe| -> (DVec3, DVec3) {
+        let i = pipes
+            .iter()
+            .position(|(_, q)| std::ptr::eq(q, p))
+            .expect("one of the pipes");
+        (at[i].1, at[i].2)
+    };
+    let ends_all: Vec<DVec3> = at.iter().flat_map(|x| [x.1, x.2]).collect();
     // the valves and accessories on them: where, what and its own ζ
     let valves: Vec<(ElementId, DVec3, AccessoryRole, Option<f64>, &'static str)> = model
         .iter()
@@ -121,6 +281,8 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
                 a: at,
                 b: to,
                 pipe: p.clone(),
+                meter: None,
+                manhole: false,
             });
             at = to;
         }
@@ -134,7 +296,102 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         points.push(p);
         points.len() - 1
     };
-    let edges: Vec<(usize, usize)> = segs.iter().map(|s| (point(s.a), point(s.b))).collect();
+    let mut edges: Vec<(usize, usize)> = segs.iter().map(|s| (point(s.a), point(s.b))).collect();
+    // cold water goes on through the meters in their shafts: the service
+    // connection's end to each site pipe's (TP BVS čl. VI.3)
+    if code == "SV" {
+        let near = |q: DVec3| {
+            (0..points.len())
+                .filter(|&i| points[i].distance(q) <= REACH)
+                .min_by(|&i, &j| points[i].distance(q).total_cmp(&points[j].distance(q)))
+        };
+        for m in crate::servicepart::meters(model) {
+            let Some(i) = near(m.inlet) else { continue };
+            for (k, &out) in m.outlets.iter().enumerate() {
+                let Some(j) = near(out) else { continue };
+                if i == j {
+                    continue;
+                }
+                let pipe = segs
+                    .iter()
+                    .zip(&edges)
+                    .find(|(_, e)| e.0 == i || e.1 == i)
+                    .map(|(sg, _)| sg.pipe.clone());
+                let Some(pipe) = pipe else { continue };
+                segs.push(Seg {
+                    id: m.shaft,
+                    a: points[i],
+                    b: points[j],
+                    pipe,
+                    meter: Some(if m.outlets.len() > 1 {
+                        format!("{} {}", m.name, k + 1)
+                    } else {
+                        m.name.clone()
+                    }),
+                    manhole: false,
+                });
+                edges.push((i, j));
+            }
+        }
+    }
+    // a foul drain goes on through a sewer manhole (R.Š., Wavin Tegra):
+    // its channel from the pipe at one connection to the pipe at the
+    // other (George 2026-12-11: the manhole by the building on the way
+    // to the cesspit)
+    if code == "K" {
+        let holes: Vec<(ElementId, String, Vec<DVec3>)> = model
+            .iter()
+            .filter(|e| {
+                type_key(model, e).and_then(creabim_core::catalogue::site::abbreviation)
+                    == Some("R.Š.")
+            })
+            .map(|e| {
+                let floor = match &e.kind {
+                    ElementKind::Object(o) => model.level(o.level).map_or(0.0, |l| l.elevation),
+                    _ => 0.0,
+                };
+                let at: Vec<DVec3> = fixture::connectors(model, e)
+                    .into_iter()
+                    .filter(|c| c.kind == ConnKind::K)
+                    .map(|c| c.at + DVec3::Z * floor)
+                    .collect();
+                (e.id, e.name.clone(), at)
+            })
+            .collect();
+        for (id, name, at) in holes {
+            // the pipe end by each connection, in plan (the chamber's
+            // depth is the ground's, the pipes' their fall's)
+            let ends: Vec<usize> = at
+                .iter()
+                .filter_map(|c| {
+                    (0..points.len())
+                        .filter(|&i| points[i].truncate().distance(c.truncate()) <= 0.1)
+                        .min_by(|&i, &j| points[i].distance(*c).total_cmp(&points[j].distance(*c)))
+                })
+                .collect();
+            for w in ends.windows(2) {
+                let (i, j) = (w[0], w[1]);
+                if i == j {
+                    continue;
+                }
+                let pipe = segs
+                    .iter()
+                    .zip(&edges)
+                    .find(|(_, e)| e.0 == i || e.1 == i || e.0 == j || e.1 == j)
+                    .map(|(sg, _)| sg.pipe.clone());
+                let Some(pipe) = pipe else { continue };
+                segs.push(Seg {
+                    id,
+                    a: points[i],
+                    b: points[j],
+                    pipe,
+                    meter: Some(name.clone()),
+                    manhole: true,
+                });
+                edges.push((i, j));
+            }
+        }
+    }
     let mut adj: Vec<Vec<usize>> = vec![vec![]; points.len()];
     for (k, &(i, j)) in edges.iter().enumerate() {
         adj[i].push(k);
@@ -152,7 +409,8 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
         };
         let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
         for c in fixture::connectors(model, e) {
-            if c.kind.code() != code || !matches!(c.kind, ConnKind::SV | ConnKind::TV) {
+            if c.kind.code() != code || !matches!(c.kind, ConnKind::SV | ConnKind::TV | ConnKind::K)
+            {
                 continue;
             }
             let at = c.at + DVec3::Z * floor;
@@ -162,6 +420,33 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             {
                 at_point[i] = Some((e.id, family, e.name.clone(), c.dn));
             }
+        }
+    }
+    // a dishwasher by a sink drains by its hose into the sink's trap
+    // (fixturespec::sink_of): it hangs on where the sink does
+    let mut by_sink: Vec<Vec<(ElementId, &'static str, String, f64)>> = vec![vec![]; points.len()];
+    if code == "K" {
+        for e in model.iter() {
+            let Some(sink) = crate::fixturespec::sink_of(model, e) else {
+                continue;
+            };
+            if at_point.iter().flatten().any(|x| x.0 == e.id) {
+                continue;
+            }
+            let Some(i) = at_point
+                .iter()
+                .position(|x| x.as_ref().is_some_and(|x| x.0 == sink))
+            else {
+                continue;
+            };
+            let Some(family) = fixture::family_of(model, e) else {
+                continue;
+            };
+            let dn = fixture::connectors(model, e)
+                .iter()
+                .find(|c| c.kind == ConnKind::K)
+                .map_or(40.0, |c| c.dn);
+            by_sink[i].push((e.id, family, e.name.clone(), dn));
         }
     }
     // where plant stands (a water heater's cold inlet, its hot outlet)
@@ -182,6 +467,12 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     } else {
         vec![]
     };
+    // a water heater: plant with both a cold inlet and a hot outlet
+    let heaters: Vec<DVec3> = if code == "SV" {
+        heater_inlets(model)
+    } else {
+        vec![]
+    };
     // the root: hot water sets out of its heater; else the lowest free
     // end with no fixture and no plant, else the lowest end
     let free: Vec<usize> = (0..points.len())
@@ -198,12 +489,31 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     } else {
         None
     };
+    // behind a meter shaft the public main's end of the service
+    // connection
+    let main: Vec<usize> = if segs.iter().any(|sg| sg.meter.is_some() && !sg.manhole) {
+        let parts = crate::servicepart::parts(model);
+        free.iter()
+            .copied()
+            .filter(|&i| {
+                adj[i].iter().any(|&k| {
+                    parts.get(&segs[k].id) == Some(&crate::servicepart::ServicePart::Connection)
+                })
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     let root = heater
+        .or_else(|| lowest(&main))
         .or_else(|| lowest(&free))
         .or_else(|| lowest(&all))
         .unwrap_or(0);
 
-    let mut out = ModelNetwork::default();
+    let mut out = ModelNetwork {
+        stack_gaps: gaps,
+        ..ModelNetwork::default()
+    };
     let mut used = vec![false; segs.len()];
     let mut seen = vec![false; points.len()];
     seen[root] = true;
@@ -229,9 +539,21 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             continue;
         }
         seen[to] = true;
-        let mut node = pipe_node(&sg.pipe, a, b, out.net.nodes.len());
-        node.is_branch = branch;
-        let mut here = add(&mut out, parent, node, Some(sg.id), None);
+        let mut here = if let Some(name) = &sg.meter {
+            let mut n = point_node(NodeKind::Accessory, [b.x, b.y, b.z], out.net.nodes.len());
+            n.role = if sg.manhole {
+                AccessoryRole::Other
+            } else {
+                AccessoryRole::WaterMeter
+            };
+            n.name = name.clone();
+            n.is_branch = branch;
+            add(&mut out, parent, n, None, None)
+        } else {
+            let mut node = pipe_node(&sg.pipe, a, b, out.net.nodes.len());
+            node.is_branch = branch;
+            add(&mut out, parent, node, Some(sg.id), None)
+        };
         let dir = (b - a).normalize_or_zero();
         let next: Vec<usize> = adj[to].iter().copied().filter(|&n| !used[n]).collect();
         let fx = at_point[to].clone();
@@ -250,8 +572,15 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             here = add(&mut out, Some(here), n, None, None);
         }
         if outs == 0 {
-            // a water heater's inlet is no end left open
-            if to != root && !plant.contains(&to) {
+            // a water heater's inlet is no end left open: it takes the
+            // hot water's flow
+            if to != root && code == "SV" && heaters.iter().any(|h| h.distance(b) <= REACH) {
+                let mut n = point_node(NodeKind::Equipment, p, out.net.nodes.len());
+                n.is_linked_equipment = true;
+                n.name = "TV".into();
+                let i = add(&mut out, Some(here), n, None, None);
+                out.heater_inlets.push(i);
+            } else if to != root && !plant.contains(&to) {
                 out.open_ends.push(b);
                 let n = point_node(NodeKind::OpenEnd, p, out.net.nodes.len());
                 add(&mut out, Some(here), n, None, None);
@@ -294,6 +623,19 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
             data.connector_nominal_mm = dn;
             n.fixture = Some(data);
             add(&mut out, Some(here), n, None, Some(id));
+            // and a dishwasher draining into its trap
+            for (id, family, name, dn) in &by_sink[to] {
+                let mut n = point_node(NodeKind::Fixture, p, out.net.nodes.len());
+                n.name = if name.is_empty() {
+                    family.to_string()
+                } else {
+                    name.clone()
+                };
+                let mut data = match_fixture(&s.fixtures, &s.unknown_fixture, family, name);
+                data.connector_nominal_mm = *dn;
+                n.fixture = Some(data);
+                add(&mut out, Some(here), n, None, Some(*id));
+            }
         }
         // pushed in reverse, so the run is taken first
         for (m, &n) in next.iter().enumerate().rev() {
@@ -311,6 +653,45 @@ pub fn build(model: &Model, code: &str, s: &Settings) -> Option<ModelNetwork> {
     Some(out)
 }
 
+/// The cold inlets of the water heaters in the model (objects that are
+/// no fixture with a cold and a hot water connector), m.
+fn heater_inlets(model: &Model) -> Vec<DVec3> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Object(o) = &e.kind else {
+            continue;
+        };
+        if fixture::family_of(model, e).is_some() {
+            continue;
+        }
+        let c = fixture::connectors(model, e);
+        if !c.iter().any(|c| c.kind == ConnKind::TV) {
+            continue;
+        }
+        let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+        out.extend(
+            c.iter()
+                .filter(|c| c.kind == ConnKind::SV)
+                .map(|c| c.at + DVec3::Z * floor),
+        );
+    }
+    out
+}
+
+/// Hands each water heater's inlet in cold water network `cold` the
+/// hot water's design flow `hot_flow_ls` and `hot_required_pa`, the
+/// pressure the hot water needs at the heater's outlet. STN 73 6655,
+/// 5.1.3: the design flow is found for cold and hot water apart; before
+/// the cold water's branch to the heater they are not added, the pipe
+/// takes the larger of the two.
+pub fn link_heaters(cold: &mut ModelNetwork, hot_flow_ls: f64, hot_required_pa: f64) {
+    for &i in &cold.heater_inlets {
+        let n = &mut cold.net.nodes[i];
+        n.linked_flow_ls = hot_flow_ls;
+        n.leaf_required_pa = hot_required_pa;
+    }
+}
+
 /// What a valve is to the calculation: the role whose ζ the settings
 /// give, or for the kinds they don't know its own ζ.
 fn valve_role(k: &creabim_core::mep::ValveKind) -> (AccessoryRole, Option<f64>) {
@@ -323,6 +704,7 @@ fn valve_role(k: &creabim_core::mep::ValveKind) -> (AccessoryRole, Option<f64>) 
         "vyvazovaci" => (R::Balancing, None),
         "vodomer" => (R::WaterMeter, None),
         "krabica" => (R::ValveBox, None),
+        "odvzdusnenie" | "vypustenie" => (R::TeeTap, None),
         _ => (R::Other, k.zeta),
     }
 }
@@ -434,6 +816,10 @@ mod tests {
                 inner_mm: s.inner_mm,
                 height_mm: None,
                 insulation_mm: 0.0,
+                insulation_set: false,
+                mark: None,
+                marks: Vec::new(),
+                turn45: None,
             }),
         )
     }
@@ -570,6 +956,22 @@ mod tests {
         ] {
             tx = tx.insert(pipe(level, code, a, b));
         }
+        // and on to the first basin's hot connector
+        let hot = doc
+            .model()
+            .iter()
+            .flat_map(|e| fixture::connectors(doc.model(), e))
+            .filter(|c| c.kind == ConnKind::TV && (c.at - sv).length() > 1.0)
+            .min_by(|a, b| a.at.x.total_cmp(&b.at.x))
+            .unwrap()
+            .at;
+        for (a, b) in [
+            ([9.0, 8.0, 0.3], [hot.x, 8.0, 0.3]),
+            ([hot.x, 8.0, 0.3], [hot.x, hot.y, 0.3]),
+            ([hot.x, hot.y, 0.3], [hot.x, hot.y, hot.z]),
+        ] {
+            tx = tx.insert(pipe(level, "TV", a, b));
+        }
         doc.commit(tx).unwrap();
         let s = Settings::default();
         // lift the connection over the inlet: the root stays the connection
@@ -592,9 +994,34 @@ mod tests {
         let m = build(doc2.model(), "SV", &s).unwrap();
         assert_eq!(m.net.root().p1, [0.0, 2.5, 0.25]);
         assert!(m.open_ends.is_empty() && m.unreached.is_empty());
-        let h = build(doc2.model(), "TV", &s).unwrap();
+        let mut h = build(doc2.model(), "TV", &s).unwrap();
         let r = h.net.root().p1;
         assert!((DVec3::from(r) - tv).length() < 1e-9, "{r:?} {tv}");
+        // the cold water into the heater carries what the hot draws
+        assert_eq!(m.heater_inlets.len(), 1);
+        let hr = crate::water(&s, &mut h.net, crate::SystemKind::HotWater, true, None);
+        assert!(hr.root_flow_ls > 0.0);
+        let mut m = m;
+        let alone = {
+            let mut c = m.clone();
+            crate::water(&s, &mut c.net, crate::SystemKind::ColdWater, true, None).root_flow_ls
+        };
+        link_heaters(&mut m, hr.root_flow_ls, hr.required_pa);
+        let cr = crate::water(&s, &mut m.net, crate::SystemKind::ColdWater, true, None);
+        let inlet = m.net.nodes[m.heater_inlets[0]].parent.unwrap();
+        let q = m.net.nodes[inlet].flow_ls;
+        assert!(
+            (q - hr.root_flow_ls).abs() < 1e-9,
+            "{q} {}",
+            hr.root_flow_ls
+        );
+        // before the branch to the heater the larger, not the sum
+        assert!(
+            (cr.root_flow_ls - alone.max(q)).abs() < 1e-9,
+            "{} {alone} {q}",
+            cr.root_flow_ls
+        );
+        assert!(cr.required_pa > hr.required_pa);
     }
 
     #[test]

@@ -52,7 +52,7 @@ A **workspace** is a named layout of areas. Pick one from **Workspace** at the t
 
 ## The project browser (left)
 
-Everything in the project, grouped: views by kind, sheets, schedules, levels, then walls, doors, materials, types, profiles and so on, each group with its own icon. Type in its search box to filter, by name or by mark (`D01`, `W05`). Click a row to select it, or to open a view or sheet. Double-click an element to zoom to it, or a type to see it on its own. `Shift` or `Ctrl` adds to the selection. Drag a view up or down to reorder its group. The button at the top folds every group shut, or opens them all. Drag the panel's edge to widen it.
+Everything in the project, grouped: views by kind, sheets, schedules, levels, then walls, doors, materials, types, profiles and so on, each group with its own icon. Type in its search box to filter, by name or by mark (`D01`, `O-05`). Click a row to select it, or to open a view or sheet. Double-click an element to zoom to it, or a type to see it on its own. `Shift` or `Ctrl` adds to the selection. Drag a view up or down to reorder its group. The button at the top folds every group shut, or opens them all. Drag the panel's edge to widen it.
 
 The slim handle on its edge, or `Ctrl+[`, folds the browser to a narrow **rail** of its groups' icons. Click a group on the rail to list its items and pick one without opening the browser.
 

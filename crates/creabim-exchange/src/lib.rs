@@ -9,12 +9,16 @@
 pub mod assign;
 pub mod blend;
 pub mod catalogue;
+pub mod cloud;
 pub mod dxf;
+pub mod fbx;
 pub mod freecad;
 pub mod gltf;
 pub mod gltf_read;
+pub mod kataster;
 pub mod link;
 pub mod mapdl;
+pub mod mapfaces;
 pub mod materials;
 pub mod pdf;
 pub mod shape;

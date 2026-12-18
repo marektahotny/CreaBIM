@@ -65,8 +65,13 @@ pub fn parse(text: &str) -> Option<f64> {
 pub fn drag(v: &mut f64) -> egui::DragValue<'_> {
     let u = get();
     let speed = if u.is_imperial() { 0.0127 } else { 0.01 };
+    // a typed value takes effect when confirmed (Enter, or clicking
+    // away), never while typing: deleting the 4 of 400 moved a pipe down
+    // to 00 and back up (George 2026-12-10: "ručné zadávanie výšky musí
+    // fungovať tak, že až po potvrdení zmení výšku"); Esc keeps the old
     egui::DragValue::new(v)
         .speed(speed)
+        .update_while_editing(false)
         .custom_formatter(move |v, _| u.length(v))
         .custom_parser(move |s| u.parse(s))
 }

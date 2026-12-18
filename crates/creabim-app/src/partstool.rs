@@ -92,6 +92,25 @@ pub struct AreaPreset {
     pub pattern: Pattern,
     pub thickness: f64,
     pub material: &'static str,
+    /// A maker's build-up its layers come from ([`creabim_core::paving`]).
+    pub buildup: Option<&'static str>,
+}
+
+const BLOCKS: Pattern = Pattern::Units {
+    size: DVec2::new(0.2, 0.1),
+    stagger: true,
+    angle: 90.0,
+};
+
+/// A preset of PREMAC's build-up `i`.
+const fn premac(label: &'static str, i: usize, thickness: f64) -> AreaPreset {
+    AreaPreset {
+        label,
+        pattern: BLOCKS,
+        thickness,
+        material: "Block paving",
+        buildup: Some(creabim_core::paving::BUILDUPS[i].name),
+    }
 }
 
 pub const AREAS: &[AreaPreset] = &[
@@ -104,6 +123,7 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.1,
         material: "Paving, concrete flags",
+        buildup: None,
     },
     AreaPreset {
         label: "Driveway",
@@ -114,12 +134,14 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.15,
         material: "Block paving",
+        buildup: None,
     },
     AreaPreset {
         label: "Gravel",
         pattern: Pattern::Stipple { spacing: 0.12 },
         thickness: 0.1,
         material: "Gravel",
+        buildup: None,
     },
     AreaPreset {
         label: "Decking",
@@ -129,13 +151,19 @@ pub const AREAS: &[AreaPreset] = &[
         },
         thickness: 0.05,
         material: "Timber decking",
+        buildup: None,
     },
     AreaPreset {
         label: "Asphalt",
         pattern: Pattern::None,
         thickness: 0.1,
         material: "Asphalt",
+        buildup: None,
     },
+    premac("Footpath, PREMAC", 0, 0.30),
+    premac("Service road, PREMAC", 1, 0.47),
+    premac("Parking, cars up to 3,5 t, PREMAC", 2, 0.52),
+    premac("Road over 3,5 t, PREMAC", 3, 0.54),
 ];
 
 /// The IFC classes offered for an extrusion or a sweep.
@@ -190,6 +218,13 @@ pub struct PartSettings {
     pub library: Option<String>,
     /// A library profile the Extrusion tool places, pulled up (MU36).
     pub extrusion_library: Option<String>,
+    /// The Schiedel system and flue new chimneys take.
+    pub chimney: creabim_core::chimney::Chimney,
+    /// New chimneys' undersides above the level, their height, and the
+    /// turn of their blocks, degrees.
+    pub chimney_base: f64,
+    pub chimney_height: f64,
+    pub chimney_rotation: f64,
 }
 
 impl PartSettings {
@@ -241,6 +276,10 @@ impl Default for PartSettings {
             plant_height: 6.0,
             library: None,
             extrusion_library: None,
+            chimney: Default::default(),
+            chimney_base: 0.0,
+            chimney_height: 7.0,
+            chimney_rotation: 0.0,
         }
     }
 }
@@ -339,7 +378,14 @@ pub fn from_outline(
             )
         }
         Make::Earthwork { bottom, slope, pit } => {
-            let s = Site::earthwork(level, outline, bottom, slope, pit);
+            // on the storey at ±0,000, whatever plan it is drawn in (the
+            // excavation plan is the footings'): its bottom or height is
+            // read from there
+            let ground = model
+                .levels()
+                .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
+                .map_or(level, |(e, _)| e.id);
+            let s = Site::earthwork(ground, outline, bottom, slope, pit);
             let (name, label, msg) = if pit {
                 ("Building pit", "Draw building pit", "Building pit added: its sides slope up to the ground. Set its bottom and slopes in Properties; the schedule of earthworks takes it off.")
             } else {
@@ -355,6 +401,19 @@ pub fn from_outline(
             let p = AREAS.get(i).unwrap_or(&AREAS[0]);
             let mut s = Site::area(level, outline, p.thickness, p.pattern);
             s.material = material(p.material);
+            if let Some(b) = p.buildup.and_then(creabim_core::paving::buildup) {
+                if let creabim_core::site::SiteForm::Area {
+                    layers,
+                    buildup,
+                    thickness,
+                    ..
+                } = &mut s.form
+                {
+                    *layers = b.layers();
+                    *buildup = b.name.into();
+                    *thickness = b.thickness();
+                }
+            }
             (
                 Element::new(p.label, ElementKind::Site(s)),
                 "Draw hard landscape",
@@ -402,6 +461,30 @@ pub fn click(
         doc.commit(Transaction::new(label).insert(e))
     };
     match tool {
+        Tool::Chimney => {
+            let a = s.chimney_rotation.to_radians();
+            let part = Part::chimney(
+                level,
+                s.chimney,
+                p,
+                DVec2::new(a.cos(), a.sin()),
+                s.chimney_base,
+                s.chimney_height,
+            );
+            state.status = Some(format!(
+                "{} {} {}. {}",
+                s.chimney.name(),
+                s.chimney.size(),
+                crate::i18n::t("placed"),
+                crate::i18n::t("Click on for the next chimney.")
+            ));
+            add(
+                doc,
+                selection,
+                Element::new("Chimney", ElementKind::Part(part)),
+                "Place chimney",
+            )
+        }
         Tool::Planting => {
             let plant = Site::plant(level, p, s.plant, s.canopy, s.plant_height);
             state.status = Some(format!(
@@ -621,6 +704,43 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                 )
             })
             .collect())],
+        Tool::Chimney => {
+            use creabim_core::chimney::System;
+            let mut v = vec![seg(System::ALL
+                .iter()
+                .map(|x| {
+                    opt(
+                        format!("part:chimney.system.{x:?}"),
+                        x.name().trim_start_matches("Schiedel "),
+                        s.chimney.system == *x,
+                        "The Schiedel system of new chimneys",
+                    )
+                })
+                .collect())];
+            v.push(json!({
+                "kind": "menu", "key": "chimney.type", "label": "Type",
+                "value": s.chimney.kind().short(),
+                "hint": "The flues of new chimneys, inner Ø in cm, and their ventilation shaft",
+            }));
+            v.push(num(
+                "chimney_base",
+                "Base",
+                s.chimney_base,
+                "Height of new chimneys' undersides above the level",
+            ));
+            v.push(num(
+                "chimney_height",
+                "Height",
+                s.chimney_height,
+                "Height of new chimneys, from their underside to their top",
+            ));
+            v.push(json!({
+                "kind": "number", "key": "part.chimney_rotation", "label": "Rotation", "value": s.chimney_rotation,
+                "unit": "°", "step": 15.0, "min": -360.0, "max": 360.0,
+                "hint": "The turn of new chimneys' blocks in plan",
+            }));
+            v
+        }
         Tool::Planting => {
             let mut v = vec![seg(PlantForm::ALL
                 .iter()
@@ -672,6 +792,9 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         "earth_slope" => s.earth_slope = v.clamp(0.0, 10.0),
         "canopy" => s.canopy = v.clamp(0.2, 50.0),
         "plant_height" => s.plant_height = v.clamp(0.2, 100.0),
+        "chimney_base" => s.chimney_base = v.clamp(-100.0, 1000.0),
+        "chimney_height" => s.chimney_height = v.clamp(0.1, 1000.0),
+        "chimney_rotation" => s.chimney_rotation = v.clamp(-360.0, 360.0),
         _ => {}
     }
 }
@@ -696,6 +819,19 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
         }
     } else if let Some(i) = what.strip_prefix("area.") {
         s.area = i.parse().unwrap_or(0).min(AREAS.len() - 1);
+    } else if let Some(x) = what.strip_prefix("chimney.system.") {
+        use creabim_core::chimney::System;
+        if let Some(sys) = System::ALL.into_iter().find(|y| format!("{y:?}") == x) {
+            s.chimney = s.chimney.in_system(sys);
+        }
+    } else if let Some(i) = what.strip_prefix("chimney.type.") {
+        if let Some(t) = i
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| s.chimney.system.types().get(i))
+        {
+            s.chimney = s.chimney.with(t);
+        }
     } else if let Some(f) = what.strip_prefix("plant.") {
         if let Some(f) = PlantForm::ALL.into_iter().find(|x| x.label() == f) {
             s.plant = f;
@@ -710,6 +846,716 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
 }
 
 // ---- Properties ----
+
+/// A number with a decimal comma, as the maker prints it: 8,5.
+fn dec(v: f64) -> String {
+    format!("{v}").replace('.', ",")
+}
+
+/// The group a chimney type is listed under.
+pub fn type_group(t: &creabim_core::chimney::Type) -> &'static str {
+    match (t.flue2 > 0, t.shaft.is_some()) {
+        (false, false) => "One flue",
+        (false, true) => "One flue with a shaft",
+        (true, false) => "Two flues",
+        (true, true) => "Two flues with a shaft",
+    }
+}
+
+/// The Chimney tool's Type menu: the system's types in their groups.
+pub fn chimney_type_items(state: &PlanState) -> Vec<crate::ui_model::Item> {
+    let c = state.parts.chimney;
+    let now = c.kind();
+    let mut out = vec![];
+    let mut group = "";
+    for (i, t) in c.system.types().iter().enumerate() {
+        let g = type_group(t);
+        if g != group {
+            group = g;
+            out.push(crate::ui_model::Item::Header(crate::i18n::t(g).to_string()));
+        }
+        out.push(
+            crate::ui_model::Item::new(format!("part:chimney.type.{i}"), t.short())
+                .checked(t == now),
+        );
+    }
+    out
+}
+
+/// A Schiedel chimney's system and flue, and the maker's sizes of it.
+/// True when the type changed (its outline and flue are redrawn).
+fn chimney_fields(ui: &mut egui::Ui, p: &mut Part) -> bool {
+    use creabim_core::chimney::{Outer, System};
+    let Some(c) = p.chimney.as_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    crate::props::row(ui, "System", |ui| {
+        egui::ComboBox::from_id_salt("chimney_system")
+            .icon(crate::props::combo_icon)
+            .selected_text(c.system.name())
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for x in System::ALL {
+                    if ui.selectable_label(c.system == x, x.name()).clicked() && c.system != x {
+                        *c = c.in_system(x);
+                        changed = true;
+                    }
+                }
+            });
+    });
+    crate::props::row(ui, "Type", |ui| {
+        egui::ComboBox::from_id_salt("chimney_type")
+            .icon(crate::props::combo_icon)
+            .selected_text(c.kind().short())
+            .width(ui.available_width())
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                let now = c.kind();
+                let mut group = "";
+                for t in c.system.types() {
+                    let g = type_group(t);
+                    if g != group {
+                        group = g;
+                        ui.label(egui::RichText::new(crate::i18n::t(g)).weak());
+                    }
+                    if ui.selectable_label(t == now, t.short()).clicked() && t != now {
+                        *c = c.with(t);
+                        changed = true;
+                    }
+                }
+            });
+    });
+    let t = c.kind();
+    let mut info = vec![format!(
+        "{}: {}",
+        crate::i18n::t(match t.outer {
+            Outer::Round(_) => "Outer diameter",
+            Outer::Block(..) => "Block",
+        }),
+        c.size()
+    )];
+    if let Some(sh) = t.shaft {
+        info.push(format!(
+            "{}: {}{} × {} mm",
+            crate::i18n::t("Shaft"),
+            if sh.count > 1 {
+                format!("{} × ", sh.count)
+            } else {
+                String::new()
+            },
+            dec(sh.across),
+            dec(sh.along)
+        ));
+    }
+    if t.liner > 0.0 {
+        info.push(format!(
+            "{}: {} mm",
+            crate::i18n::t("Liner wall"),
+            dec(t.liner)
+        ));
+    }
+    if t.insulation > 0.0 {
+        info.push(format!(
+            "{}: {} mm",
+            crate::i18n::t("Insulation"),
+            dec(t.insulation)
+        ));
+    }
+    if t.kg_m > 0.0 {
+        info.push(format!(
+            "{}: {} kg/m",
+            crate::i18n::t("Chimney weight"),
+            dec(t.kg_m)
+        ));
+    }
+    weak(ui, info.join(" · "));
+    weak(
+        ui,
+        format!("{}: {}", crate::i18n::t("Source"), c.system.source()),
+    );
+    if changed {
+        p.reshape_chimney();
+    }
+    changed
+}
+
+/// What burns in a chimney's appliances and their rated heat input: the
+/// heights its outlet must reach depend on them (vyhl. 248/2023 príl. 9).
+fn chimney_use_fields(ui: &mut egui::Ui, p: &mut Part) -> Option<&'static str> {
+    use creabim_core::chimney::Fuel;
+    let c = p.chimney.as_mut()?;
+    let mut label = None;
+    crate::props::row(ui, "Fuel", |ui| {
+        egui::ComboBox::from_id_salt("chimney_fuel")
+            .icon(crate::props::combo_icon)
+            .selected_text(crate::i18n::t(c.fuel.label()))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for f in Fuel::ALL {
+                    if ui
+                        .selectable_label(c.fuel == f, crate::i18n::t(f.label()))
+                        .clicked()
+                        && c.fuel != f
+                    {
+                        c.fuel = f;
+                        label = Some("Chimney fuel");
+                    }
+                }
+            })
+            .response
+            .on_hover_text(crate::i18n::t(
+                "The fuel of the appliances connected: the outlet at least 4 m above the terrain for gas, 6 m for solid and liquid fuels (vyhl. 248/2023 príl. 9 bod 4)",
+            ));
+    });
+    let mut kw = c.input_kw as f64;
+    let changed = crate::props::row(ui, "Heat input, kW", |ui| {
+        crate::props::fill(ui, egui::DragValue::new(&mut kw).range(0.0..=100_000.0).speed(1.0).max_decimals(0))
+            .on_hover_text(crate::i18n::t(
+                "Menovitý tepelný príkon (MTP) of the appliances connected, kW; 0 when not known (judged as under 0,3 MW). Under 0,3 MW the outlet must be 0,6 m above where it leaves a roof steeper than 20°, from 0,3 MW higher (vyhl. 248/2023 príl. 9 bod 5.2)",
+            ))
+            .changed()
+    });
+    if changed {
+        c.input_kw = kw.round().clamp(0.0, 100_000.0) as u32;
+        label = Some("Chimney heat input");
+    }
+    label
+}
+
+/// The last chimney judged in Properties: the model's revision, the
+/// application's tables, the chimney, and what was found.
+type HeightMemo = Option<(
+    u64,
+    usize,
+    Part,
+    std::rc::Rc<Option<creabim_core::chimneycheck::Finding>>,
+)>;
+
+thread_local! {
+    /// The last chimney judged in Properties: worked out again only when
+    /// the model, the tables or the chimney changed, not every frame.
+    static HEIGHT_MEMO: std::cell::RefCell<HeightMemo> = const { std::cell::RefCell::new(None) };
+}
+
+/// How high the chimney's outlet stands against what it must reach, under
+/// its fields; the whole list in Architecture › Check chimney heights.
+fn chimney_height_result(ui: &mut egui::Ui, model: &Model, p: &Part) {
+    use creabim_core::chimneycheck;
+    if p.chimney.is_none() || p.void {
+        return;
+    }
+    let rev = model.revision();
+    let tables = creabim_core::fireparams::app_tables().as_ptr() as usize;
+    let found = HEIGHT_MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some((r, t, q, f)) = m.as_ref() {
+            if *r == rev && *t == tables && q == p {
+                return f.clone();
+            }
+        }
+        let rules = chimneycheck::Rules::read(&creabim_core::room::project_tables(model));
+        let f = std::rc::Rc::new(chimneycheck::check_part(
+            model,
+            creabim_core::ElementId::NIL,
+            p,
+            &rules,
+        ));
+        *m = Some((rev, tables, p.clone(), f.clone()));
+        f
+    });
+    let Some(f) = found.as_ref() else {
+        return;
+    };
+    let t = crate::i18n::tr;
+    ui.label(egui::RichText::new(t("Outlet height")).strong());
+    for r in &f.reqs {
+        let text = format!(
+            "{}: {} {} m ≥ {} m",
+            crate::app::chimneycheckui::reference_text(model, r),
+            t("above it"),
+            crate::app::chimneycheckui::m2(r.have),
+            crate::app::chimneycheckui::m2(r.need)
+        );
+        if r.ok() {
+            ui.label(format!("{text}: {}", t("complies")));
+        } else {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("{text}: {}", t("does not comply")),
+            );
+        }
+        weak(ui, format!("vyhl. 248/2023 {}", r.rule.clause()));
+    }
+    let notes = crate::app::chimneycheckui::notes_text(f);
+    if !notes.is_empty() {
+        weak(ui, notes);
+    }
+}
+
+/// A road's or footpath's own fields (creabim_core::road): what it is,
+/// its cross-section, speed, the radius at each bend, kerbs, and how it
+/// checks against the sources. Whether anything changed.
+fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
+    use creabim_core::road::{self, RoadKind, Vehicle};
+    let mut changed = false;
+    crate::props::section(ui, "Road or footpath");
+    crate::props::Combo::new("Kind")
+        .id_salt("road-kind")
+        .selected_text(crate::i18n::tw(r.kind.label()))
+        .show_ui(ui, |ui| {
+            for k in RoadKind::ALL {
+                if ui
+                    .selectable_label(r.kind == k, crate::i18n::tw(k.label()))
+                    .clicked()
+                    && r.kind != k
+                {
+                    r.kind = k;
+                    if !k.is_road() {
+                        r.width = if k == RoadKind::SharedPath {
+                            road::SHARED_MIN
+                        } else {
+                            road::FOOTPATH_MIN
+                        };
+                    }
+                    changed = true;
+                }
+            }
+        });
+    // the line it was clicked along: its axis, or an edge laid on a
+    // parcel's line (George 2026-12-18); the next one drawn starts so
+    crate::props::Combo::new("Drawn along")
+        .id_salt("road-along")
+        .selected_text(crate::i18n::tw(r.along.label()))
+        .show_ui(ui, |ui| {
+            for a in road::Along::ALL {
+                if ui
+                    .selectable_label(r.along == a, crate::i18n::tw(a.label()))
+                    .clicked()
+                    && r.along != a
+                {
+                    r.along = a;
+                    crate::sketch::set_road_along(a);
+                    changed = true;
+                }
+            }
+        });
+    if r.kind.is_road() {
+        crate::props::Combo::new("Lanes")
+            .id_salt("road-lanes")
+            .selected_text(r.lanes.to_string())
+            .show_ui(ui, |ui| {
+                for n in [1u8, 2] {
+                    if ui.selectable_label(r.lanes == n, n.to_string()).clicked() && r.lanes != n {
+                        r.lanes = n;
+                        changed = true;
+                    }
+                }
+            });
+        changed |= num(ui, "Lane width a", &mut r.lane, 2.0, 5.0);
+        changed |= num(ui, "Edge strip e", &mut r.edge, 0.0, 2.0);
+        weak(
+            ui,
+            format!(
+                "{} {}",
+                crate::i18n::tr("Whole width:"),
+                crate::units::len(r.total_width())
+            ),
+        );
+        crate::props::Combo::new("Design speed")
+            .id_salt("road-speed")
+            .selected_text(format!("{} km/h", r.speed))
+            .show_ui(ui, |ui| {
+                for v in road::SPEEDS {
+                    if ui
+                        .selectable_label(r.speed == v, format!("{v} km/h"))
+                        .clicked()
+                        && r.speed != v
+                    {
+                        r.speed = v;
+                        changed = true;
+                    }
+                }
+            });
+        crate::props::Combo::new("Vehicles in the curves")
+            .id_salt("road-vehicle")
+            .selected_text(crate::i18n::tw(r.vehicle.label()))
+            .show_ui(ui, |ui| {
+                for v in Vehicle::ALL {
+                    if ui
+                        .selectable_label(r.vehicle == v, crate::i18n::tw(v.label()))
+                        .clicked()
+                        && r.vehicle != v
+                    {
+                        r.vehicle = v;
+                        changed = true;
+                    }
+                }
+            });
+        changed |= crate::props::switch(ui, &mut r.widening, "Widen in the curves").changed();
+        // where it is: whether it needs footpaths (11.2.4)
+        crate::props::Combo::new("Road's place")
+            .id_salt("road-place")
+            .selected_text(match r.place {
+                Some(p) => crate::i18n::tw(p.label()),
+                None => crate::i18n::tw("Not told"),
+            })
+            .show_ui(ui, |ui| {
+                for p in road::Place::ALL {
+                    if ui
+                        .selectable_label(r.place == Some(p), crate::i18n::tw(p.label()))
+                        .clicked()
+                        && r.place != Some(p)
+                    {
+                        r.place = Some(p);
+                        changed = true;
+                    }
+                }
+            });
+    } else {
+        changed |= num(ui, "Width", &mut r.width, 0.5, 10.0);
+    }
+    // a footpath beside a road: which side, the green strip between
+    if let Some(b) = r.beside.as_mut() {
+        crate::props::section(ui, "Beside the road");
+        let mut left = b.left;
+        crate::props::Combo::new("Side of the road")
+            .id_salt("road-beside-side")
+            .selected_text(crate::i18n::tw(if left { "Left" } else { "Right" }))
+            .show_ui(ui, |ui| {
+                for (v, t) in [(true, "Left"), (false, "Right")] {
+                    if ui.selectable_label(left == v, crate::i18n::tw(t)).clicked() {
+                        left = v;
+                    }
+                }
+            });
+        if left != b.left {
+            b.left = left;
+            // its start and end are found again on the new side
+            b.from = 0.0;
+            b.to = None;
+            b.line.clear();
+            r.kerbs.swap(0, 1);
+            changed = true;
+        }
+        changed |= num(ui, "Green strip", &mut b.gap, 0.0, 20.0);
+        weak(
+            ui,
+            crate::i18n::tr("0: the footpath at the road's edge (its 0,50 m safety clearance in its width); a side strip at least 1,00 m (draft STN 73 6110, 8.14.1). Its ends are grips on the footpath; the road's changes move it."),
+        );
+        if ui
+            .button(crate::i18n::t("Free it from the road"))
+            .on_hover_text(crate::i18n::t(
+                "It keeps its shape and is edited by its own points",
+            ))
+            .clicked()
+        {
+            r.axis = b.line.clone();
+            r.radii = vec![0.0; r.axis.len()];
+            r.beside = None;
+            changed = true;
+        }
+    }
+    let mut fire = r.is_fire_access();
+    if crate::props::switch(ui, &mut fire, "Fire access road (§ 82)").changed() {
+        r.fire_access = Some(fire);
+        changed = true;
+    }
+    // the radius at each bend
+    let n = r.axis.len();
+    if n > 2 {
+        r.radii.resize(n, 0.0);
+        let laid = r.curves();
+        for (i, rad) in r.radii.iter_mut().enumerate().take(n - 1).skip(1) {
+            let text = format!("{} {}", crate::i18n::tr("Radius at point"), i + 1);
+            if num(ui, &text, rad, 0.0, 1000.0) {
+                changed = true;
+            }
+            if let Some(c) = laid.iter().find(|c| c.vertex == i) {
+                if c.radius + 1e-6 < c.set {
+                    let mut t = format!(
+                        "{} {}",
+                        crate::i18n::tr("Laid:"),
+                        crate::units::len(c.radius)
+                    );
+                    if let Some(room) = c.room {
+                        t.push_str(&format!(
+                            " ({} {}–{}: {} {}, {} {})",
+                            crate::i18n::tr("points"),
+                            room.a + 1,
+                            room.b + 1,
+                            crate::i18n::tr("have"),
+                            crate::units::len(room.have),
+                            crate::i18n::tr("need"),
+                            crate::units::len(room.need)
+                        ));
+                    }
+                    weak(ui, t);
+                }
+            }
+        }
+    }
+    // two bends too close for their radii: laid as one arc
+    if r.beside.is_none() {
+        let mut merge = None;
+        let mut seen = vec![];
+        for c in r.curves() {
+            let Some(room) = c.room.filter(|m| m.shared) else {
+                continue;
+            };
+            if seen.contains(&room.a) {
+                continue;
+            }
+            seen.push(room.a);
+            let text = format!(
+                "{} {} {} {} {}",
+                crate::i18n::tr("Lay the bends at points"),
+                room.a + 1,
+                crate::i18n::tr("and"),
+                room.b + 1,
+                crate::i18n::tr("as one arc")
+            );
+            if ui
+                .button(text)
+                .on_hover_text(crate::i18n::t("The two points become one where the straights before and after them meet; it takes the larger of their radii"))
+                .clicked()
+            {
+                merge = Some(room.a);
+            }
+        }
+        if let Some(v) = merge {
+            changed |= r.merge_bends(v);
+        }
+    }
+    // kerbs each side
+    for (k, side) in ["Kerb on the left", "Kerb on the right"].iter().enumerate() {
+        let mut on = r.kerbs[k].is_some();
+        if crate::props::switch(ui, &mut on, *side).changed() {
+            r.kerbs[k] = on.then_some(if r.kind.is_road() { 0.03 } else { 0.12 });
+            changed = true;
+        }
+        if let Some(h) = &mut r.kerbs[k] {
+            changed |= num(ui, "Kerb height above the surface", h, 0.0, 0.3);
+        }
+    }
+    // its texts in the plan: dragged by their grips
+    crate::props::section(ui, "Texts in the plan");
+    let mut back = r.texts.back();
+    if crate::props::switch(ui, &mut back, "Text background").changed() {
+        r.texts.back = Some(back);
+        changed = true;
+    }
+    if !r.texts.moved.is_empty()
+        && ui
+            .button(crate::i18n::t("Put the texts back"))
+            .on_hover_text(crate::i18n::t("Every text dragged off its place goes back"))
+            .clicked()
+    {
+        r.texts.moved.clear();
+        changed = true;
+    }
+    // how it checks
+    crate::props::section(ui, "Check by the draft STN 73 6110");
+    show_checks(ui, road::checks(r));
+    changed
+}
+
+/// Checks of a road, one by one: verdict, what, what it needs and has,
+/// and the source.
+fn show_checks(ui: &mut egui::Ui, checks: Vec<creabim_core::road::Check>) {
+    use creabim_core::road::Verdict;
+    for c in checks {
+        let (mark, colour) = match c.verdict {
+            Verdict::Complies => ("✔", Some(egui::Color32::from_rgb(40, 150, 70))),
+            Verdict::Fails => ("✖", Some(ui.visuals().error_fg_color)),
+            Verdict::Info => ("ℹ", None),
+        };
+        let mut head = egui::RichText::new(format!("{mark} {}", c.what)).strong();
+        if let Some(col) = colour {
+            head = head.color(col);
+        }
+        ui.add(egui::Label::new(head).wrap());
+        let mut body = format!("{} {}", crate::i18n::tr("Needs:"), c.need);
+        if !c.have.is_empty() {
+            body.push_str(&format!("\n{} {}", crate::i18n::tr("Has:"), c.have));
+        }
+        body.push_str(&format!("\n{}", c.source));
+        weak(ui, body);
+    }
+}
+
+/// What a road needs beside it, under its other fields: its footpaths
+/// checked (návrh STN 73 6110, 11.2.4), buttons laying a footpath on
+/// either side along it, and for a footpath of its own a road to lay it
+/// along (George 2026-12-18). Returns what to do.
+pub fn road_side_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+) -> Option<RoadSide> {
+    use creabim_core::road::{self, RoadKind};
+    let r = road::road_of(model, e.id)?;
+    let mut out = None;
+    if r.kind == RoadKind::Road {
+        crate::props::section(ui, "Footpaths and green strip");
+        let sides = road::footpaths_beside(model, e.id);
+        show_checks(ui, road::side_checks(r, sides));
+        let mut gap = side_gap();
+        if crate::props::row(ui, "Green strip", |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut gap).range(0.0..=20.0)).changed()
+        }) {
+            set_side_gap(gap);
+        }
+        weak(
+            ui,
+            crate::i18n::tr("A new footpath: 1,50 m wide beside a green strip of at least 1,00 m, else 2,00 m (1,50 m + 0,50 m safety clearance) at the road's edge (draft STN 73 6110, 8.14.1, 8.14.2). It follows the road's curves and widening."),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (left, t) in [
+                (true, "Footpath on the left"),
+                (false, "Footpath on the right"),
+            ] {
+                if ui.button(crate::i18n::t(t)).clicked() {
+                    out = Some(RoadSide::Add { left, gap });
+                }
+            }
+        });
+    } else if r.beside.is_none() {
+        // a footpath drawn on its own: laid along a road from now on
+        let roads: Vec<(creabim_core::ElementId, String)> = model
+            .iter()
+            .filter(|x| road::road_of(model, x.id).is_some_and(|q| q.kind == RoadKind::Road))
+            .map(|x| (x.id, x.name.clone()))
+            .collect();
+        if !roads.is_empty() {
+            crate::props::section(ui, "Beside the road");
+            crate::props::Combo::new("Lay along the road")
+                .id_salt("road-attach")
+                .selected_text(crate::i18n::tw("Choose"))
+                .show_ui(ui, |ui| {
+                    for (id, name) in &roads {
+                        if ui.selectable_label(false, name).clicked() {
+                            out = Some(RoadSide::Attach { road: *id });
+                        }
+                    }
+                });
+        }
+    }
+    out
+}
+
+/// What [`road_side_fields`] asks for.
+#[derive(Clone, Copy, Debug)]
+pub enum RoadSide {
+    /// A footpath along the road on its left or right, `gap` off it.
+    Add { left: bool, gap: f64 },
+    /// The footpath selected laid along `road`.
+    Attach { road: creabim_core::ElementId },
+}
+
+static SIDE_GAP: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+
+fn side_gap() -> f64 {
+    SIDE_GAP.lock().map(|g| *g).unwrap_or(0.0)
+}
+
+fn set_side_gap(v: f64) {
+    if let Ok(mut g) = SIDE_GAP.lock() {
+        *g = v;
+    }
+}
+
+/// Do what [`road_side_fields`] asked for road (or footpath) `id`.
+pub fn road_side_apply(
+    doc: &mut creabim_core::Document,
+    id: creabim_core::ElementId,
+    what: RoadSide,
+) -> Result<String, String> {
+    use creabim_core::road::{self, RoadKind};
+    match what {
+        RoadSide::Add { left, gap } => {
+            let width = if gap + 1e-9 >= road::SIDE_STRIP_MIN {
+                road::FOOTPATH_MIN
+            } else {
+                road::FOOTPATH_MIN + road::SAFETY
+            };
+            let site = road::footpath_beside(doc.model(), id, left, gap, width)
+                .ok_or_else(|| crate::i18n::tr("The road is too short for a footpath"))?;
+            let e = creabim_core::Element::new(
+                crate::i18n::t(RoadKind::Footpath.label()).to_string(),
+                creabim_core::ElementKind::Site(site),
+            );
+            doc.commit(creabim_core::Transaction::new("Footpath beside the road").insert(e))
+                .map_err(|e| e.to_string())?;
+            Ok(crate::i18n::tr(if left {
+                "Footpath laid along the road's left edge."
+            } else {
+                "Footpath laid along the road's right edge."
+            }))
+        }
+        RoadSide::Attach { road: host } => {
+            let model = doc.model();
+            let (Some(h), Some(before)) = (road::road_of(model, host), model.get(id)) else {
+                return Err(crate::i18n::tr("The road is gone"));
+            };
+            let mut after = before.clone();
+            let creabim_core::ElementKind::Site(s) = &mut after.kind else {
+                return Err(String::new());
+            };
+            let creabim_core::site::SiteForm::Area { road: Some(r), .. } = &mut s.form else {
+                return Err(String::new());
+            };
+            // its side: where the middle of its line is off the road's axis
+            let pts = r.line().to_vec();
+            let mid = pts[pts.len() / 2];
+            let s_mid = h.station(true, 0.0, mid);
+            let left = h.at(s_mid).is_some_and(|(p, n)| (mid - p).dot(n) > 0.0);
+            // the strip between: how far its nearer edge is off the road's
+            let edge = h.edge_line(left, 0.0, 0.0, None);
+            let near = |q: DVec2| {
+                edge.windows(2)
+                    .map(|w| {
+                        let ab = w[1] - w[0];
+                        let t = if ab.length_squared() > 1e-12 {
+                            ((q - w[0]).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        q.distance(w[0] + ab * t)
+                    })
+                    .fold(f64::MAX, f64::min)
+            };
+            let [le, re] = r.edges();
+            let gap = le
+                .iter()
+                .chain(re.iter())
+                .map(|q| near(*q))
+                .fold(f64::MAX, f64::min);
+            let gap = if gap < 0.05 {
+                0.0
+            } else {
+                (gap * 100.0).round() / 100.0
+            };
+            let ends = [pts[0], pts[pts.len() - 1]];
+            r.axis = ends.to_vec();
+            r.beside = Some(Box::new(road::Beside {
+                road: host,
+                left,
+                gap,
+                from: 0.0,
+                to: None,
+                // none yet: its ends are taken as dragged
+                line: vec![],
+            }));
+            doc.commit(
+                creabim_core::Transaction::new("Footpath along the road")
+                    .replace(before.clone(), after),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(crate::i18n::tr("The footpath follows the road now."))
+        }
+    }
+}
 
 fn num(ui: &mut egui::Ui, text: &str, v: &mut f64, lo: f64, hi: f64) -> bool {
     crate::props::row(ui, text, |ui| {
@@ -733,8 +1579,15 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
 
 fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
     let mut label = "";
+    if chimney_fields(ui, p) {
+        label = "Chimney type";
+    }
+    if let Some(l) = chimney_use_fields(ui, p) {
+        label = l;
+    }
+    chimney_height_result(ui, model, p);
     if crate::props::switch(ui, &mut p.void, "Void: cuts what it meets")
-        .on_hover_text("A void cuts every wall, slab, roof, site surface and solid part it meets, and is drawn only as a see-through outline in 3D")
+        .on_hover_text(crate::i18n::t("A void cuts every wall, slab, roof, site surface and solid part it meets, and is drawn only as a see-through outline in 3D"))
         .changed()
     {
         label = "Void";
@@ -811,8 +1664,8 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
                 label = "Profile height";
             }
             if ui
-                .button("Mirror profile")
-                .on_hover_text("Swap the profile to the path's other side")
+                .button(crate::i18n::t("Mirror profile"))
+                .on_hover_text(crate::i18n::t("Swap the profile to the path's other side"))
                 .clicked()
             {
                 for q in profile.iter_mut() {
@@ -831,7 +1684,7 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
                     let name = model.get(*wall).map_or("?", |e| e.name.as_str());
                     weak(ui, format!("Follows wall {name}."));
                     crate::props::flow(ui, |ui| {
-                        ui.label("Along its");
+                        ui.label(crate::i18n::t("Along its"));
                         for e in [WallEdge::Top, WallEdge::Base] {
                             if ui
                                 .selectable_value(edge, e, crate::i18n::tw(e.label()))
@@ -887,7 +1740,10 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
                     }
                 })
                 .response
-                .on_hover_text(format!("The IFC class it is exported as: {}", p.ifc_class));
+                .on_hover_text(crate::i18n::tr(&format!(
+                    "The IFC class it is exported as: {}",
+                    p.ifc_class
+                )));
         });
     }
     if let Some((lo, hi)) = p.bounds(model) {
@@ -901,6 +1757,100 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
         );
     }
     label
+}
+
+/// A pit's back-fill layers, from the bottom up: each its material from
+/// the project's library and its thickness, the last up to the ground
+/// (George 2026-12-03). True when changed.
+fn fill_rows(
+    ui: &mut egui::Ui,
+    model: &Model,
+    title: &str,
+    salt: &str,
+    layers: &mut Vec<creabim_core::site::FillLayer>,
+) -> bool {
+    let materials: Vec<(ElementId, String)> = model
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+        .map(|e| (e.id, crate::i18n::tr(&e.name)))
+        .collect();
+    let mut changed = false;
+    crate::props::section(ui, title);
+    let mut remove = None;
+    let n = layers.len();
+    for (i, l) in layers.iter_mut().enumerate() {
+        let last = i + 1 == n;
+        crate::props::row(ui, &format!("{}.", i + 1), |ui| {
+            crate::props::flow(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let shown = l
+                    .material
+                    .and_then(|c| materials.iter().find(|m| m.0 == c))
+                    .map_or_else(|| crate::i18n::tr("Back-fill"), |m| m.1.clone());
+                egui::ComboBox::from_id_salt((salt, i))
+                    .icon(crate::props::combo_icon)
+                    .selected_text(shown)
+                    .width((ui.available_width() - 96.0).max(60.0))
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        changed |= ui
+                            .selectable_value(&mut l.material, None, crate::i18n::tr("Back-fill"))
+                            .changed();
+                        for (id, n) in &materials {
+                            changed |= ui
+                                .selectable_value(&mut l.material, Some(*id), n.as_str())
+                                .changed();
+                        }
+                    });
+                if last {
+                    ui.label(crate::i18n::tr("up to the ground"));
+                } else if ui
+                    .add_sized(
+                        [64.0, ui.spacing().interact_size.y],
+                        crate::units::drag(&mut l.thickness),
+                    )
+                    .on_hover_text(crate::i18n::t("Thickness"))
+                    .changed()
+                {
+                    l.thickness = l.thickness.clamp(0.01, 20.0);
+                    changed = true;
+                }
+                if crate::props::icon_button(ui, "x", "Remove this layer").clicked() {
+                    remove = Some(i);
+                }
+            })
+        });
+    }
+    if let Some(i) = remove {
+        layers.remove(i);
+        changed = true;
+    }
+    if crate::props::action(
+        ui,
+        "Back-fill layers",
+        "Add",
+        "A new layer on top; the top layer runs up to the ground",
+        true,
+    )
+    .clicked()
+    {
+        // the one below the new top keeps a thickness
+        if let Some(l) = layers.last_mut() {
+            if l.thickness <= 0.0 {
+                l.thickness = 0.3;
+            }
+        }
+        let material = layers.last().and_then(|l| l.material);
+        layers.push(creabim_core::site::FillLayer {
+            material,
+            thickness: 0.0,
+        });
+        changed = true;
+    }
+    if layers.is_empty() {
+        weak(ui, crate::i18n::tr("No back-fill drawn: add a layer."));
+    }
+    changed
 }
 
 fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
@@ -945,7 +1895,7 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                             .changed();
                         changed |= ui
                             .add_sized([w, h], crate::units::drag(&mut q.z))
-                            .on_hover_text("Height above the level")
+                            .on_hover_text(crate::i18n::t("Height above the level"))
                             .changed();
                         if changed {
                             label = "Spot height";
@@ -993,12 +1943,122 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             top,
             thickness,
             pattern,
+            layers,
+            buildup,
+            road,
             ..
         } => {
+            if let Some(r) = road {
+                if road_fields(ui, r) {
+                    label = "Road";
+                }
+            }
             if num(ui, "Top", top, -100.0, 1000.0) {
                 label = "Area top";
             }
-            if num(ui, "Depth", thickness, 0.005, 10.0) {
+            // a maker's build-up: its layers, each in the maker's range
+            // (George 2026-12-03)
+            {
+                use creabim_core::paving::{self, BUILDUPS};
+                let shown = if buildup.is_empty() {
+                    crate::i18n::tw("One layer")
+                } else {
+                    crate::i18n::tw(buildup.clone())
+                };
+                crate::props::Combo::new("Build-up")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(buildup.is_empty(), crate::i18n::tw("One layer"))
+                            .clicked()
+                            && !buildup.is_empty()
+                        {
+                            buildup.clear();
+                            layers.clear();
+                            label = "Area build-up";
+                        }
+                        for b in &BUILDUPS {
+                            let on = buildup == b.name;
+                            if ui.selectable_label(on, crate::i18n::tw(b.name)).clicked() && !on {
+                                *buildup = b.name.into();
+                                *layers = b.layers();
+                                *thickness = b.thickness();
+                                label = "Area build-up";
+                            }
+                        }
+                    });
+                let maker = paving::buildup(buildup);
+                for (i, l) in layers.iter_mut().enumerate() {
+                    let range = maker
+                        .and_then(|b| b.layers.get(i))
+                        .filter(|x| x.name == l.name)
+                        .map(|x| x.range);
+                    let (lo, hi) = range.unwrap_or((0.005, 2.0));
+                    let name = l.name.clone();
+                    let r = crate::props::row(ui, &name, |ui| {
+                        crate::props::fill(ui, crate::units::drag(&mut l.thickness)).changed()
+                    });
+                    if r {
+                        l.thickness = l.thickness.clamp(lo, hi);
+                        label = "Layer thickness";
+                    }
+                    // the material a section fills it with (George
+                    // 2026-12-04)
+                    {
+                        let materials: Vec<(ElementId, String)> = model
+                            .iter()
+                            .filter(|e| matches!(e.kind, ElementKind::Material(_)))
+                            .map(|e| (e.id, crate::i18n::tr(&e.name)))
+                            .collect();
+                        let now = paving::layer_material(model, l);
+                        let shown = now
+                            .and_then(|c| materials.iter().find(|m| m.0 == c))
+                            .map_or_else(|| crate::i18n::tr("None"), |m| m.1.clone());
+                        let mut pick = now;
+                        crate::props::Combo::new("Material")
+                            .id_salt(("area-layer-material", i))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                for (id, n) in &materials {
+                                    ui.selectable_value(&mut pick, Some(*id), n.as_str());
+                                }
+                            });
+                        if pick != now {
+                            l.material = pick;
+                            label = "Layer material";
+                        }
+                    }
+                    if let Some((lo, hi)) = range.filter(|(lo, hi)| hi > lo) {
+                        // a technical regulation's "at least" has no top
+                        weak(
+                            ui,
+                            if hi >= 1.0 {
+                                format!("{} {:.0} mm", crate::i18n::tr("At least"), lo * 1000.0)
+                            } else {
+                                format!(
+                                    "{} {:.0}–{:.0} mm",
+                                    crate::i18n::tr("The maker's range:"),
+                                    lo * 1000.0,
+                                    hi * 1000.0
+                                )
+                            },
+                        );
+                    }
+                }
+                if !layers.is_empty() {
+                    *thickness = layers.iter().map(|l| l.thickness).sum();
+                    weak(
+                        ui,
+                        format!(
+                            "{} {} · {}",
+                            crate::i18n::tr("In all"),
+                            crate::units::len(*thickness),
+                            crate::i18n::tr(maker.map_or(paving::SOURCE, |b| b.source))
+                        ),
+                    );
+                }
+            }
+            if layers.is_empty() && num(ui, "Depth", thickness, 0.005, 10.0) {
                 label = "Area depth";
             }
             {
@@ -1076,6 +2136,8 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             slope,
             pit,
             topsoil,
+            fill,
+            fill_under,
             ..
         } => {
             crate::props::row(ui, "Kind", |ui| {
@@ -1126,6 +2188,20 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                     "The ground levelled at its height, sloping to the ground round it: cut where it was higher, filled where lower. The terrain follows it."
                 }),
             );
+            if *pit {
+                if fill_rows(ui, model, "Back-fill outside the house", "fill_out", fill) {
+                    label = "Back-fill";
+                }
+                if fill_rows(
+                    ui,
+                    model,
+                    "Back-fill under the floor",
+                    "fill_under",
+                    fill_under,
+                ) {
+                    label = "Back-fill";
+                }
+            }
         }
         SiteForm::Plant {
             position,
@@ -1252,6 +2328,44 @@ mod tests {
             .filter(|e| e.name == "Block paving" && matches!(e.kind, ElementKind::Material(_)))
             .count();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_premac_area_has_premacs_layers_and_they_are_taken_off() {
+        let (mut doc, level, _, _) = setup();
+        // a parking space 2,5 × 5 m
+        let sq = creabim_core::polygon::rectangle(DVec2::new(30.0, 30.0), DVec2::new(32.5, 35.0));
+        let i = AREAS
+            .iter()
+            .position(|a| a.label == "Parking, cars up to 3,5 t, PREMAC")
+            .unwrap();
+        for a in AREAS {
+            if let Some(b) = a.buildup.and_then(creabim_core::paving::buildup) {
+                assert!((a.thickness - b.thickness()).abs() < 1e-9, "{}", a.label);
+            }
+        }
+        let (_, id) = finish_outline(&mut doc, level, sq, &Make::Area(i)).unwrap();
+        let e = doc.model().get(id.unwrap()).unwrap();
+        let ElementKind::Site(s) = &e.kind else {
+            panic!()
+        };
+        let SiteForm::Area {
+            layers, thickness, ..
+        } = &s.form
+        else {
+            panic!()
+        };
+        assert_eq!(layers.len(), 4);
+        assert!((thickness - 0.52).abs() < 1e-9);
+        let lines: Vec<_> = creabim_core::takeoff::paving_lines(doc.model())
+            .into_iter()
+            .filter(|l| l.element == e.id)
+            .collect();
+        // four layers, the joints' sand and the compacted ground
+        assert_eq!(lines.len(), 6);
+        assert!(lines.iter().all(|l| (l.quantity.area - 12.5).abs() < 1e-9));
+        assert!((lines[0].quantity.volume - 1.0).abs() < 1e-9);
+        assert!(lines[0].label.as_deref().unwrap().ends_with("80 mm"));
     }
 
     #[test]

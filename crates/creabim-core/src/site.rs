@@ -56,6 +56,17 @@ pub enum SiteForm {
         thickness: f64,
         #[serde(default)]
         pattern: Pattern,
+        /// Its layers from the top down, a maker's build-up
+        /// ([`crate::paving`]); none is one layer `thickness` deep.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<crate::paving::AreaLayer>,
+        /// The build-up its layers came from ("PREMAC – footpaths").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        buildup: String,
+        /// A road or footpath it is laid from: its outline follows the
+        /// axis ([`crate::road`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        road: Option<crate::road::Road>,
     },
     /// Earthworks (PilonDesigner's terrain edits): a building pit dug to
     /// `bottom` (above the level) with sides sloping 1:`slope` up to the
@@ -70,6 +81,14 @@ pub enum SiteForm {
         pit: bool,
         #[serde(default, skip_serializing_if = "is_zero")]
         topsoil: f64,
+        /// A pit's back-fill outside the house, from the bottom up: each
+        /// layer its material and thickness, the last up to the ground
+        /// (George 2026-12-03: "zasyp ... kombinovat v hrubkach").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill: Vec<FillLayer>,
+        /// The same under the house's floor, between its footings.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill_under: Vec<FillLayer>,
     },
     /// A tree or shrub standing at `position`, its base `base` above the
     /// level: `canopy` across its crown, `height` to its top.
@@ -143,6 +162,17 @@ impl Pattern {
     }
 }
 
+/// One layer of a pit's back-fill: its material from the library and how
+/// thick it is; the top layer runs up to the ground whatever its
+/// thickness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillLayer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    /// Metres.
+    pub thickness: f64,
+}
+
 /// The shape a plant is drawn as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlantForm {
@@ -208,6 +238,9 @@ impl Site {
                 top: 0.0,
                 thickness,
                 pattern,
+                layers: vec![],
+                buildup: String::new(),
+                road: None,
             },
             material: None,
         }
@@ -231,6 +264,8 @@ impl Site {
                 slope,
                 pit,
                 topsoil: 0.0,
+                fill: vec![],
+                fill_under: vec![],
             },
             material: None,
         }
@@ -331,8 +366,20 @@ impl Site {
                 top,
                 thickness,
                 pattern,
+                layers,
+                ..
             } => {
                 outline(boundary)?;
+                // a coat sprayed between layers has no thickness of its
+                // own (TP 01/2014's tack coat), but the whole has
+                if layers
+                    .iter()
+                    .any(|l| !(l.thickness.is_finite() && l.thickness >= 0.0))
+                    || (!layers.is_empty()
+                        && layers.iter().map(|l| l.thickness).sum::<f64>() <= 0.0)
+                {
+                    return Err("an area's layers must be thicker than nothing".into());
+                }
                 holes.iter().try_for_each(|h| outline(h))?;
                 positive(*thickness, "area thickness")?;
                 if !top.is_finite() {
@@ -590,6 +637,11 @@ pub(crate) fn controls(boundary: &[DVec2], top: f64, points: &[DVec3]) -> Vec<DV
         .filter(|c| !points.iter().any(|q| q.truncate().distance(**c) < 1e-3))
         .map(|c| c.extend(top));
     points.iter().copied().chain(corners).collect()
+}
+
+/// Turn `pts` counter-clockwise, as site outlines are kept.
+pub fn make_ccw(pts: &mut [DVec2]) {
+    ccw(pts)
 }
 
 fn ccw(pts: &mut [DVec2]) {

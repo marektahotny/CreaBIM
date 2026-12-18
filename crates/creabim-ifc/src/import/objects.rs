@@ -42,8 +42,11 @@ impl Importer<'_> {
             .entities
             .iter()
             .filter_map(|(id, e)| {
+                // a column is a column (the importer's own), even though a
+                // catalogue object (a site pole) may be one too
                 let class = objects::IFC_CLASSES
                     .iter()
+                    .filter(|c| c.0 != "IfcColumn")
                     .find(|c| c.1.eq_ignore_ascii_case(&e.class))?;
                 Some((*id, class.0))
             })
@@ -126,7 +129,9 @@ impl Importer<'_> {
             ty.description = e.arg(3).as_str().unwrap_or("").trim().to_string();
             let eid = self.new_id(e);
             self.type_elems.push(Element {
+                locked: false,
                 mark: None,
+                reno: None,
                 id: eid,
                 name: Self::name(e, "Object type"),
                 kind: ElementKind::ElementType(ty),
@@ -196,7 +201,9 @@ impl Importer<'_> {
             }
             let eid = self.new_id(e);
             self.other_elems.push(Element {
+                locked: false,
                 mark: None,
+                reno: None,
                 id: eid,
                 name: Self::name(e, "Object"),
                 kind: ElementKind::Object(o),

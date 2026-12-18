@@ -31,16 +31,28 @@ pub enum DimensionKind {
     /// plan's own level: a level marker), written at `b` from the
     /// dimension's pattern, such as "+0.45 FFL".
     Spot,
+    /// The slope of the line from `a` to `b`: an arrow beside it,
+    /// `offset` to its left, pointing down the slope, and the slope over
+    /// it as `pattern` says (see [`slope_text`]).
+    Slope,
+    /// The heights of the top and bottom edges of what `a` is on (a
+    /// footing, a wall, a slab, a beam…) in a plan: a dot on it, a leader
+    /// to `b`, where a small box reads "H.H.= -0,650" over "S.H.=
+    /// -1,450" (George 2026-12-12, "Kóta spodnej/hornej hrany").
+    /// `pattern` says which rows and from what (see [`EdgeMark`]).
+    Edges,
 }
 
 impl DimensionKind {
-    pub const ALL: [DimensionKind; 6] = [
+    pub const ALL: [DimensionKind; 8] = [
         DimensionKind::Linear,
         DimensionKind::Angular,
         DimensionKind::Radius,
         DimensionKind::Diameter,
         DimensionKind::ArcLength,
         DimensionKind::Spot,
+        DimensionKind::Slope,
+        DimensionKind::Edges,
     ];
 
     pub fn label(self) -> &'static str {
@@ -51,12 +63,20 @@ impl DimensionKind {
             DimensionKind::Diameter => "Diameter",
             DimensionKind::ArcLength => "Arc length",
             DimensionKind::Spot => "Spot level",
+            DimensionKind::Slope => "Slope",
+            DimensionKind::Edges => "Top/bottom edge level",
         }
     }
 
     /// Does this kind measure about a centre point?
     pub fn has_center(self) -> bool {
-        !matches!(self, DimensionKind::Linear | DimensionKind::Spot)
+        !matches!(
+            self,
+            DimensionKind::Linear
+                | DimensionKind::Spot
+                | DimensionKind::Slope
+                | DimensionKind::Edges
+        )
     }
 
     pub fn is_linear(&self) -> bool {
@@ -338,6 +358,10 @@ pub struct TextStyle {
     /// How a note's or tag's lines line up (MU31).
     #[serde(default, skip_serializing_if = "TextAlign::is_usual")]
     pub align: TextAlign,
+    /// Texts in this style cover what is drawn under them ("Pozadie"):
+    /// dimension numbers, spot levels, notes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
 }
 
 /// How the lines of a note or tag line up: Usual is each kind's own
@@ -375,6 +399,7 @@ impl Default for TextStyle {
             purpose: StyleUse::Any,
             break_at_tags: false,
             align: TextAlign::Usual,
+            back: false,
         }
     }
 }
@@ -406,10 +431,130 @@ impl TextStyle {
 /// The pattern a spot level is written with when it has none of its own.
 pub const SPOT_PATTERN: &str = "{elevation}";
 
+/// How a slope dimension reads: these patterns measure its line (in a
+/// section or elevation); any other text is written as it is (in a plan,
+/// where every line is level, the slope is typed: `2 %`).
+pub const SLOPE_FORMATS: [&str; 3] = ["%", "°", "1:n"];
+
+/// A number with a decimal comma (STN 01 3420), to `places` decimals,
+/// dropping them when it is whole.
+fn comma(v: f64, places: usize) -> String {
+    let k = 10f64.powi(places as i32);
+    let r = (v * k).round() / k;
+    if (r - r.round()).abs() < 1e-9 {
+        format!("{:.0}", r)
+    } else {
+        format!("{r:.places$}").replace('.', ",")
+    }
+}
+
+/// What a slope dimension over a run `d` (across, up) reads with
+/// `pattern`: `%` (the default) gives `2 %` or `2,5 %`, `°` gives `35°`,
+/// `1:n` gives `1:40`; other text is written as it is. A level run reads
+/// `0 %`, a plumb one `90°` (or `∞` as a percentage).
+pub fn slope_text(d: DVec2, pattern: Option<&str>) -> String {
+    let (run, rise) = (d.x.abs(), d.y.abs());
+    let p = pattern
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or("%");
+    match p {
+        "%" if run < 1e-9 => "∞ %".into(),
+        "%" => format!("{} %", comma(rise / run * 100.0, 1)),
+        "°" => format!("{}°", comma(rise.atan2(run).to_degrees(), 1)),
+        "1:n" if rise < 1e-9 => "0 %".into(),
+        "1:n" => format!("1:{}", comma(run / rise, 1)),
+        other => other.to_string(),
+    }
+}
+
+/// The format (`%`, `°` or `1:n`) a slope dimension's `pattern` asks for
+/// when it is measured from what it is put on: a format itself, nothing,
+/// or a bare typed value of one (`2 %`, `2,5 %`, `35°`, `1:50`). Any
+/// other text (`min. 2 %`) is the user's own and gives none.
+pub fn slope_format(pattern: Option<&str>) -> Option<&'static str> {
+    let p = pattern.map(str::trim).unwrap_or("");
+    let number = |s: &str| s.trim().replace(',', ".").parse::<f64>().is_ok();
+    if p.is_empty() || p == "%" {
+        Some("%")
+    } else if p == "°" {
+        Some("°")
+    } else if p == "1:n" {
+        Some("1:n")
+    } else if p.strip_suffix('%').is_some_and(number) {
+        Some("%")
+    } else if p.strip_suffix('°').is_some_and(number) {
+        Some("°")
+    } else if p.strip_prefix("1:").is_some_and(number) {
+        Some("1:n")
+    } else {
+        None
+    }
+}
+
+/// A coordinate mark's pattern, as PilonDesigner's in its cadastre: the
+/// point's S-JTSK Y and X (positive, as the cadastre writes them).
+pub const SJTSK_PATTERN: &str = "Y = {Y}\nX = {X}";
+
+/// Whether a spot's pattern writes the point's coordinates.
+pub fn writes_coordinates(pattern: &str) -> bool {
+    pattern.contains("{Y}") || pattern.contains("{X}")
+}
+
+/// A metre value as the cadastre writes it: two decimals after a comma,
+/// thousands apart (1 234 567,89).
+pub fn cadastre_number(v: f64) -> String {
+    let t = format!("{:.2}", v.abs());
+    let (whole, frac) = t.split_once('.').unwrap_or((&t, "00"));
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push('\u{a0}');
+        }
+        grouped.push(c);
+    }
+    format!("{}{grouped},{frac}", if v < 0.0 { "-" } else { "" })
+}
+
+/// `pattern` with the plan point `p`'s S-JTSK coordinates in it: `{Y}`
+/// and `{X}` from the project's S-JTSK origin, turned by its true north
+/// (the model turns with it, the ground stays), and `{Bpv}`, the height
+/// `z` above sea level. Without an origin the local x and y are written,
+/// and said to be so.
+pub fn coordinate_text(model: &Model, pattern: &str, p: glam::DVec2, z: f64) -> String {
+    let info = model
+        .project_info()
+        .map(|(_, i)| i.clone())
+        .unwrap_or_default();
+    let bpv = cadastre_number(info.elevation + z);
+    // read off the map drawing under it when there is one: the map may
+    // have been moved and turned under the building since
+    match crate::mapgroup::sjtsk_of(model, p) {
+        Some(q) => {
+            let (e, n) = (q.x, q.y);
+            pattern
+                .replace("{Y}", &cadastre_number(-e))
+                .replace("{X}", &cadastre_number(-n))
+                .replace("{Bpv}", &bpv)
+        }
+        None => format!(
+            "{}\n({})",
+            pattern
+                .replace("Y = {Y}", "x = {Y}")
+                .replace("X = {X}", "y = {X}")
+                .replace("{Y}", &cadastre_number(p.x))
+                .replace("{X}", &cadastre_number(p.y))
+                .replace("{Bpv}", &bpv),
+            crate::words::tr("no S-JTSK origin")
+        ),
+    }
+}
+
 /// A spot level's text: `pattern` with `{elevation}` (signed, in the
 /// project's units), `{m}` (signed metres to two places, "+0.45"), `{m3}`
-/// (to three), `{mm}` (signed millimetres) and `{level}` (the name of the
-/// level at or below it) filled in for the height `z`.
+/// (to three), `{mm}` (signed millimetres), `{level}` (the name of the
+/// level at or below it) and `{Bpv}` (above sea level, see [`bpv`])
+/// filled in for the height `z` (from ±0,000).
 pub fn spot_text(model: &Model, pattern: &str, z: f64) -> String {
     let signed = |v: f64, places: usize| {
         let t = format!("{:.*}", places, v.abs());
@@ -436,6 +581,135 @@ pub fn spot_text(model: &Model, pattern: &str, z: f64) -> String {
         .replace("{m}", &signed(z, 2))
         .replace("{mm}", &signed(z * 1000.0, 0))
         .replace("{level}", &level)
+        .replace("{Bpv}", &bpv(model, z))
+}
+
+/// A spot level's height above sea level, in the Baltic vertical datum
+/// after levelling (Bpv): the project's ±0,000 in Bpv plus `z`.
+pub const BPV_PATTERN: &str = "{Bpv} m n. m. Bpv";
+
+/// The height `z` (from ±0,000) in Bpv, metres to three places with a
+/// decimal comma, as site plans write it: `245,350`.
+pub fn bpv(model: &Model, z: f64) -> String {
+    let base = model.project_info().map_or(0.0, |(_, i)| i.elevation);
+    format!("{:.3}", base + z).replace('.', ",")
+}
+
+/// What a top/bottom edge level ([`DimensionKind::Edges`]) writes:
+/// the top edge (H.H., horná hrana), the bottom edge (S.H., spodná
+/// hrana) or both, from the project's ±0,000 or above sea level (Bpv).
+/// Kept in the dimension's `pattern` as words (`top`, `bottom`, `bpv`);
+/// none is both from ±0,000.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeMark {
+    pub top: bool,
+    pub bottom: bool,
+    pub bpv: bool,
+}
+
+impl Default for EdgeMark {
+    fn default() -> Self {
+        Self {
+            top: true,
+            bottom: true,
+            bpv: false,
+        }
+    }
+}
+
+impl EdgeMark {
+    /// What `pattern` asks for; a pattern naming neither edge writes both.
+    pub fn of(pattern: Option<&str>) -> Self {
+        let words: Vec<&str> = pattern
+            .unwrap_or("")
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let has = |w: &str| words.iter().any(|x| x.eq_ignore_ascii_case(w));
+        let (top, bottom) = (has("top"), has("bottom"));
+        Self {
+            top: top || !bottom,
+            bottom: bottom || !top,
+            bpv: has("bpv"),
+        }
+    }
+
+    /// The pattern that keeps it: none for the default.
+    pub fn pattern(self) -> Option<String> {
+        if self == Self::default() {
+            return None;
+        }
+        let mut words = vec![];
+        if self.top && !self.bottom {
+            words.push("top");
+        }
+        if self.bottom && !self.top {
+            words.push("bottom");
+        }
+        if self.bpv {
+            words.push("bpv");
+        }
+        Some(words.join(","))
+    }
+
+    /// Which rows: 0 both, 1 the top edge only, 2 the bottom edge only.
+    pub fn rows(self) -> usize {
+        match (self.top, self.bottom) {
+            (true, false) => 1,
+            (false, true) => 2,
+            _ => 0,
+        }
+    }
+
+    pub fn with_rows(self, rows: usize) -> Self {
+        Self {
+            top: rows != 2,
+            bottom: rows != 1,
+            ..self
+        }
+    }
+}
+
+/// The label of the top edge's row: H.H. (horná hrana), as George's
+/// foundation plans write it.
+pub const TOP_EDGE: &str = "H.H.=";
+/// The label of the bottom edge's row: S.H. (spodná hrana).
+pub const BOTTOM_EDGE: &str = "S.H.=";
+
+/// A height from ±0,000 with its sign, to three places after a decimal
+/// comma, as foundation plans write it: `-0,650`, `+0,350`, `±0,000`.
+pub fn signed_level(z: f64) -> String {
+    let t = format!("{:.3}", z.abs()).replace('.', ",");
+    if t == "0,000" {
+        format!("±{t}")
+    } else if z < 0.0 {
+        format!("-{t}")
+    } else {
+        format!("+{t}")
+    }
+}
+
+/// A top/bottom edge level's text: a row per edge `mark` asks for, its
+/// label and its height (`top`, `bottom` from ±0,000), each row
+/// "label value" split by a tab: "H.H.=\t-0,650\nS.H.=\t-1,450". In Bpv the
+/// heights above sea level (`245,350`).
+pub fn edges_text(model: &Model, mark: EdgeMark, top: f64, bottom: f64) -> String {
+    let value = |z: f64| {
+        if mark.bpv {
+            bpv(model, z)
+        } else {
+            signed_level(z)
+        }
+    };
+    let mut rows = vec![];
+    if mark.top {
+        rows.push(format!("{TOP_EDGE}\t{}", value(top)));
+    }
+    if mark.bottom {
+        rows.push(format!("{BOTTOM_EDGE}\t{}", value(bottom)));
+    }
+    rows.join("\n")
 }
 
 /// The style an annotation refers to, or the default when it refers to
@@ -485,6 +759,26 @@ pub struct Note {
     /// Read the text as markdown: headings, bullets, numbers, checkboxes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub markdown: bool,
+    /// How far its lines turn from level on paper, degrees anticlockwise
+    /// about where its first line starts.
+    #[serde(default, skip_serializing_if = "crate::annotation::is_zero")]
+    pub angle: f64,
+    /// Its letters' height on paper, mm, over its style's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// Its text covers what is drawn under it, over its style's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
+    /// A size line drawn across pipes in a plan, from its first point to
+    /// its last (George 2026-11-30): each pipe it crosses gets a short
+    /// slash and the text reads their sizes, every different one, as
+    /// they are now, in place of `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub across: Vec<DVec2>,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Note {
@@ -500,6 +794,10 @@ impl Note {
             leader_end: None,
             width: None,
             markdown: false,
+            angle: 0.0,
+            size: None,
+            back: false,
+            across: vec![],
         }
     }
 
@@ -518,6 +816,76 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_level_keeps_its_rows_and_datum_in_its_pattern() {
+        assert_eq!(EdgeMark::of(None), EdgeMark::default());
+        assert_eq!(EdgeMark::default().pattern(), None);
+        for rows in 0..3 {
+            for bpv in [false, true] {
+                let m = EdgeMark {
+                    bpv,
+                    ..EdgeMark::default().with_rows(rows)
+                };
+                assert_eq!(EdgeMark::of(m.pattern().as_deref()), m);
+                assert_eq!(m.rows(), rows);
+            }
+        }
+        let m = crate::sample::sample_house();
+        assert_eq!(
+            edges_text(&m, EdgeMark::default(), -0.65, -1.45),
+            "H.H.=\t-0,650\nS.H.=\t-1,450"
+        );
+        assert_eq!(
+            edges_text(&m, EdgeMark::of(Some("top")), 0.0004, -1.0),
+            "H.H.=\t±0,000"
+        );
+        assert_eq!(
+            edges_text(&m, EdgeMark::of(Some("bottom")), 0.35, 0.35),
+            "S.H.=\t+0,350"
+        );
+    }
+
+    #[test]
+    fn a_typed_slope_value_still_asks_for_its_format() {
+        assert_eq!(slope_format(None), Some("%"));
+        assert_eq!(slope_format(Some("2 %")), Some("%"));
+        assert_eq!(slope_format(Some("2,5%")), Some("%"));
+        assert_eq!(slope_format(Some("35°")), Some("°"));
+        assert_eq!(slope_format(Some("1:50")), Some("1:n"));
+        assert_eq!(slope_format(Some("1:n")), Some("1:n"));
+        assert_eq!(slope_format(Some("min. 2 %")), None);
+    }
+
+    #[test]
+    fn a_slope_reads_in_percent_degrees_or_one_in_n() {
+        let d = DVec2::new(4.0, -0.1);
+        assert_eq!(slope_text(d, None), "2,5 %");
+        assert_eq!(slope_text(DVec2::new(5.0, 0.1), Some("%")), "2 %");
+        assert_eq!(slope_text(DVec2::new(1.0, 1.0), Some("°")), "45°");
+        assert_eq!(slope_text(d, Some("1:n")), "1:40");
+        assert_eq!(slope_text(d, Some("2 %")), "2 %");
+        assert_eq!(slope_text(DVec2::new(0.0, 1.0), Some("°")), "90°");
+    }
+
+    #[test]
+    fn a_coordinate_mark_writes_the_point_in_sjtsk() {
+        use glam::DVec2;
+        assert_eq!(cadastre_number(1234567.891), "1\u{a0}234\u{a0}567,89");
+        assert_eq!(cadastre_number(5.0), "5,00");
+        let mut m = crate::sample::sample_house();
+        let mut info = m.project_info().map(|(_, i)| i.clone()).unwrap_or_default();
+        info.sjtsk = Some([-450_000.0, -1_250_000.0]);
+        info.true_north = 0.0;
+        crate::set_project(&m, info.clone()).apply(&mut m).unwrap();
+        let t = coordinate_text(&m, SJTSK_PATTERN, DVec2::new(10.0, 20.0), 0.0);
+        assert_eq!(t, "Y = 449\u{a0}990,00\nX = 1\u{a0}249\u{a0}980,00");
+        // the model turned 90° anticlockwise: the same ground point
+        info.true_north = 90.0;
+        crate::set_project(&m, info).apply(&mut m).unwrap();
+        let t = coordinate_text(&m, SJTSK_PATTERN, DVec2::new(-20.0, 10.0), 0.0);
+        assert_eq!(t, "Y = 449\u{a0}990,00\nX = 1\u{a0}249\u{a0}980,00");
+    }
     use crate::{Dimension, Element, Transaction};
 
     #[test]

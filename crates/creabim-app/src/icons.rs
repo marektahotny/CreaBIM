@@ -77,7 +77,7 @@ impl Icon {
             ElementKind::Opening(o) => match o.kind {
                 OpeningKind::Door => Icon::Door,
                 OpeningKind::Window => Icon::Window,
-                OpeningKind::Hole => Icon::Mass,
+                OpeningKind::Hole | OpeningKind::Niche => Icon::Mass,
             },
             _ => Icon::of_class(e.ifc_class()),
         }

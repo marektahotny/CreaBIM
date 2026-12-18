@@ -404,7 +404,7 @@ html[data-theme="light"] .logo, html[data-theme="paper"] .logo, html[data-theme=
   position: relative;
 }
 
-.tool svg.i { width: 17px; height: 17px; stroke-width: 1.7; }
+.tool svg.i { width: 20px; height: 20px; stroke-width: 1.6; }
 .tool svg.tchev { width: 10px; height: 10px; margin-left: -4px; stroke-width: 2; opacity: .7; }
 .tool:hover { background: var(--raise); color: var(--text); }
 
@@ -430,6 +430,16 @@ html[data-theme="light"] .logo, html[data-theme="paper"] .logo, html[data-theme=
 }
 
 .bar3 .field, .bar3 .dd, .bar3 .toggle, .bar3 .btn { height: 26px; }
+/* the tool under the pointer: its name and what it does, over the strip */
+.bar3 { position: relative; }
+.peek {
+  position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: 0 10px; background: var(--panel); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden;
+}
+.peek svg.i { width: 16px; height: 16px; flex: none; color: var(--accent-text); }
+.peek b { font-weight: 650; flex: none; }
+.peek .peek-k { flex: none; font-size: 10.5px; padding: 1px 6px; border-radius: 9px; background: var(--raise); color: var(--muted); }
+.peek .peek-h { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .toolname { display: flex; align-items: center; gap: 6px; color: var(--accent-text); padding-right: 8px; border-right: 1px solid var(--border); white-space: nowrap; }
 .toolname svg.i { width: 15px; height: 15px; }
 .toolname b { font-weight: 600; font-size: 12px; }

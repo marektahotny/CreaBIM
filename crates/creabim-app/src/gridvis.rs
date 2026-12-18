@@ -40,7 +40,7 @@ impl VisTarget {
 }
 
 /// The quick switches of a Visibility menu: groups of categories, by key.
-pub(super) const QUICK: [(&str, &str, &str, &[Category]); 4] = [
+pub(super) const QUICK: [(&str, &str, &str, &[Category]); 5] = [
     ("grids", "Grids", "grid-3x3", &[Category::Grids]),
     (
         "annotation",
@@ -56,12 +56,24 @@ pub(super) const QUICK: [(&str, &str, &str, &[Category]); 4] = [
     ),
     ("guides", "Guides", "slash", &[Category::Guides]),
     ("sketches", "Sketches", "pen-tool", &[Category::Sketches]),
+    // not a 2D object: its own switch, off by default in a storey's plan
+    // (George 2026-12-08)
+    (
+        "framing",
+        "Roof framing (krov)",
+        "roof-truss",
+        &[Category::RoofFraming],
+    ),
 ];
 
 /// What a quick switch covers, with "all" for every 2D object.
 fn quick_group(key: &str, in_3d: bool) -> Vec<Category> {
     if key == "all" {
-        let mut all: Vec<Category> = QUICK.iter().flat_map(|q| q.3.iter().copied()).collect();
+        let mut all: Vec<Category> = QUICK
+            .iter()
+            .filter(|q| q.0 != "framing")
+            .flat_map(|q| q.3.iter().copied())
+            .collect();
         if in_3d {
             all.push(Category::Openings);
         }
@@ -83,9 +95,13 @@ fn quick_hint(key: &str) -> &'static str {
         "annotation" => "Dimensions, tags, notes, level lines and section marks",
         "guides" => "Construction guides; Shift+G hides or shows them in every view",
         "grids" => "Grid lines and their bubbles",
+        "framing" => "Rafters, purlins, wall plates, posts and roof trusses with their marks. A storey's plan leaves them out unless switched on here; the roof's outline stays",
         _ => "",
     }
 }
+
+/// The hint of the switch of the trusses' reactions.
+const REACTIONS_HINT: &str = "Write each roof truss's support reactions beside its supports on walls and beams: Gk, Qk, Sk and the wind Wk in kN as the table of truss reactions has them, uplift marked kotviť. For the statics engineer; sheets show them too. Drag one to move it";
 
 /// How far a grid bubble sits past the end of its line in 3D, metres.
 const BUBBLE_OUT_3D: f64 = 1.0;
@@ -103,7 +119,8 @@ impl CreaBimApp {
     /// What `t` leaves out now.
     pub(super) fn view_hidden(&self, t: VisTarget) -> Option<ViewHidden> {
         match t {
-            VisTarget::View(id) => self.view(id).map(|v| v.hidden.clone()),
+            // with what is off by default in it, as it draws
+            VisTarget::View(id) => self.view(id).map(|v| ViewHidden::of_view(v).into_owned()),
             VisTarget::Window3d => Some(self.vis3d.clone()),
         }
     }
@@ -255,6 +272,46 @@ impl CreaBimApp {
         );
     }
 
+    /// Does the plan `id` write the roof trusses' support reactions?
+    pub(super) fn shows_truss_reactions(&self, id: ElementId) -> bool {
+        matches!(self.view(id), Some(v) if v.truss_reactions)
+    }
+
+    /// Is there a plan of the trusses' reactions to switch: `id` a plan,
+    /// and the model with roof trusses?
+    pub(super) fn can_show_truss_reactions(&self, id: ElementId) -> bool {
+        matches!(self.view(id), Some(v) if matches!(v.kind, creabim_core::ViewKind::Plan { .. }))
+            && self
+                .doc
+                .model()
+                .iter()
+                .any(|e| creabim_core::truss::of(e).is_some())
+    }
+
+    /// Write the roof trusses' support reactions in the plan `id`, or stop
+    /// (George 2026-12-12: the statics engineer's input, on the sheets too).
+    pub(super) fn toggle_truss_reactions(&mut self, id: ElementId) {
+        let on = !self.shows_truss_reactions(id);
+        let label = if on {
+            "Show truss reactions"
+        } else {
+            "Hide truss reactions"
+        };
+        let r = self.doc.edit(id, label, |e| {
+            if let ElementKind::View(v) = &mut e.kind {
+                v.truss_reactions = on;
+            }
+        });
+        self.report(
+            r,
+            if on {
+                "Each truss's reactions on its supports (Gk, Qk, Sk, Wk kN; uplift: kotviť) are written beside them, in this view and on its sheets. Drag one to move it."
+            } else {
+                "The truss reactions are no longer written in this view."
+            },
+        );
+    }
+
     /// Show, or stop showing, what is inside walls, slabs and roofs in the
     /// 3D view in its colours, faintly through what hides it.
     pub(super) fn set_hidden_colour_3d(&mut self, on: bool) {
@@ -389,6 +446,21 @@ impl CreaBimApp {
                     .keep_open()
                     .hint(quick_hint(key)),
             );
+        }
+        // the trusses' reactions, beside the roof framing's switch
+        if let VisTarget::View(id) = t {
+            if self.can_show_truss_reactions(id) {
+                items.push(
+                    Item::new(
+                        format!("vis.reactions:{}", id.0),
+                        "Truss reactions (statics)",
+                    )
+                    .checked(self.shows_truss_reactions(id))
+                    .icon("roof-truss")
+                    .keep_open()
+                    .hint(REACTIONS_HINT),
+                );
+            }
         }
         if in_3d {
             let s = &self.shell.settings;
@@ -733,6 +805,11 @@ impl CreaBimApp {
                             self.toggle_hidden_colour(v);
                         }
                     }
+                    "reactions" => {
+                        if let Some(v) = id {
+                            self.toggle_truss_reactions(v);
+                        }
+                    }
                     "xray" => {
                         if let Some(v) = id {
                             self.toggle_view_xray(v);
@@ -767,9 +844,8 @@ impl CreaBimApp {
                     "unhideall" => {
                         self.set_view_hidden(t, "Show hidden elements", |h| h.elements.clear())
                     }
-                    "reset" => {
-                        self.set_view_hidden(t, "Show everything", |h| *h = ViewHidden::default())
-                    }
+                    "reset" => self
+                        .set_view_hidden(t, "Show everything", |h| *h = ViewHidden::everything()),
                     _ => return false,
                 }
                 true
@@ -888,7 +964,7 @@ impl CreaBimApp {
         let mut done = false;
         let mut error = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
-        crate::app::shell::window("Ground grid spacing")
+        crate::app::shell::small_window(crate::i18n::tr("Ground grid spacing"))
             .open(&mut open)
             .default_pos(area.min + Vec2::new(60.0, 80.0))
             .constrain_to(area)
@@ -896,13 +972,13 @@ impl CreaBimApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new(
+                    egui::RichText::new(crate::i18n::t(
                         "Any spacing, in the project's units or another (1250, 1.25 m, 4'-0\").",
-                    )
+                    ))
                     .weak(),
                 );
                 crate::props::flow(ui, |ui| {
-                    ui.label("Every");
+                    ui.label(crate::i18n::t("Every"));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut text)
                             .vertical_align(egui::Align::Center)
@@ -912,7 +988,7 @@ impl CreaBimApp {
                         r.request_focus();
                     }
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button("Apply").clicked() || enter {
+                    if ui.button(crate::i18n::t("Apply")).clicked() || enter {
                         done = true;
                     }
                 });
@@ -959,6 +1035,7 @@ impl CreaBimApp {
         let mut reveal = None;
         let mut colour_of = None;
         let mut xray_of = None;
+        let mut reactions_of = None;
         let head = heading.unwrap_or("Visibility");
         let title = if h.is_empty() {
             head.to_string()
@@ -1000,6 +1077,17 @@ impl CreaBimApp {
                             ));
                         }
                     }
+                    if let VisTarget::View(id) = t {
+                        if self.can_show_truss_reactions(id) {
+                            let mut on = self.shows_truss_reactions(id);
+                            if crate::props::check(ui, "", &mut on, "Truss reactions (statics)")
+                                .on_hover_text(crate::i18n::t(REACTIONS_HINT))
+                                .changed()
+                            {
+                                reactions_of = Some(id);
+                            }
+                        }
+                    }
                 }
                 if in_3d {
                     ui.vertical(|ui| {
@@ -1009,14 +1097,14 @@ impl CreaBimApp {
                         }
                         let mut xray = self.shell.settings.xray;
                         if crate::props::switch(ui, &mut xray, "X-ray")
-                            .on_hover_text("Walls, slabs, roofs and masses see-through (Alt+Z)")
+                            .on_hover_text(crate::i18n::t("Walls, slabs, roofs and masses see-through (Alt+Z)"))
                             .changed()
                         {
                             extra = Some("xray");
                         }
                         let mut colour = self.shell.settings.hidden_colour_3d;
                         if crate::props::switch(ui, &mut colour, "Hidden elements in colour")
-                            .on_hover_text("What is inside walls, slabs and roofs shows through them in its own colours")
+                            .on_hover_text(crate::i18n::t("What is inside walls, slabs and roofs shows through them in its own colours"))
                             .changed()
                         {
                             extra = Some("hidden.colour3d");
@@ -1025,21 +1113,21 @@ impl CreaBimApp {
                 } else if let VisTarget::View(id) = t {
                     let mut on = self.shows_hidden_elements(id);
                     if crate::props::check(ui, "Hidden inside", &mut on, "Dashed")
-                        .on_hover_text("A beam in a wall, a stud wall in a cavity: drawn with dashed hidden lines")
+                        .on_hover_text(crate::i18n::t("A beam in a wall, a stud wall in a cavity: drawn with dashed hidden lines"))
                         .changed()
                     {
                         reveal = Some(id);
                     }
                     let mut colour = self.shows_hidden_colour(id);
                     if crate::props::check(ui, "", &mut colour, "In material colours")
-                        .on_hover_text("For detailing: washed in their own colours over what hides them, as well as dashed")
+                        .on_hover_text(crate::i18n::t("For detailing: washed in their own colours over what hides them, as well as dashed"))
                         .changed()
                     {
                         colour_of = Some(id);
                     }
                     let mut xray = self.plan.xray.contains(&id);
                     if crate::props::check(ui, "While working", &mut xray, "X-ray")
-                        .on_hover_text("Walls, slabs and roofs see-through here, what is inside them solid and clicked first (Alt+Z). Sheets don't change")
+                        .on_hover_text(crate::i18n::t("Walls, slabs and roofs see-through here, what is inside them solid and clicked first (Alt+Z). Sheets don't change"))
                         .changed()
                     {
                         xray_of = Some(id);
@@ -1047,7 +1135,7 @@ impl CreaBimApp {
                 }
                 let mut guides = !self.shell.settings.guides_hidden;
                 if crate::props::check(ui, "Guides", &mut guides, "In every view")
-                    .on_hover_text("Hide all guides without deleting them, and bring them back (Shift+G)")
+                    .on_hover_text(crate::i18n::t("Hide all guides without deleting them, and bring them back (Shift+G)"))
                     .changed()
                 {
                     extra = Some("guides.toggle");
@@ -1113,8 +1201,8 @@ impl CreaBimApp {
                     crate::props::subsection(ui, "vis.hidden", "Hidden elements", true);
                     for (id, name) in hidden {
                         crate::props::flow(ui, |ui| {
-                            ui.label(name);
-                            if ui.small_button("Unhide").clicked() {
+                            ui.label(crate::i18n::tr(&name));
+                            if ui.small_button(crate::i18n::t("Unhide")).clicked() {
                                 change = Some((
                                     "Show hidden element".into(),
                                     Box::new(move |h| h.set_element(id, false)),
@@ -1125,13 +1213,13 @@ impl CreaBimApp {
                 }
                 ui.add_space(3.0);
                 if crate::props::row(ui, "", |ui| {
-                    ui.add_enabled(!h.is_empty(), egui::Button::new("Show everything"))
-                        .on_hover_text("Right-click an element in a view to hide it or its category there.")
+                    ui.add_enabled(!h.is_empty(), egui::Button::new(crate::i18n::t("Show everything")))
+                        .on_hover_text(crate::i18n::t("Right-click an element in a view to hide it or its category there."))
                         .clicked()
                 }) {
                     change = Some((
                         "Show everything".into(),
-                        Box::new(|h| *h = ViewHidden::default()),
+                        Box::new(|h| *h = ViewHidden::everything()),
                     ));
                 }
             });
@@ -1147,6 +1235,9 @@ impl CreaBimApp {
         }
         if let Some(id) = xray_of {
             self.toggle_view_xray(id);
+        }
+        if let Some(id) = reactions_of {
+            self.toggle_truss_reactions(id);
         }
         match extra {
             Some("guides.toggle") => self.set_guides_hidden(!self.shell.settings.guides_hidden),
@@ -1167,7 +1258,7 @@ impl CreaBimApp {
     /// Every grid system, with the one new lines go in, and a button for a
     /// new one.
     pub(super) fn grid_systems_panel(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Grid systems").strong());
+        ui.label(egui::RichText::new(crate::i18n::t("Grid systems")).strong());
         let model = self.doc.model();
         let active = self.active_grid_group();
         let rows: Vec<(Option<ElementId>, String, [f32; 3], usize)> =
@@ -1185,21 +1276,21 @@ impl CreaBimApp {
             crate::props::flow(ui, |ui| {
                 if ui
                     .radio(active == id, "")
-                    .on_hover_text("New grid lines go here")
+                    .on_hover_text(crate::i18n::t("New grid lines go here"))
                     .clicked()
                 {
                     pick = Some(id);
                 }
                 swatch(ui, color);
-                ui.label(format!("{name} ({n})"));
+                ui.label(crate::i18n::tr(&format!("{name} ({n})")));
                 if let Some(g) = id {
-                    if ui.small_button("Edit").clicked() {
+                    if ui.small_button(crate::i18n::t("Edit")).clicked() {
                         edit = Some(g);
                     }
                 }
             });
         }
-        if ui.button("New grid system").clicked() {
+        if ui.button(crate::i18n::t("New grid system")).clicked() {
             self.new_grid_group();
         }
         if let Some(g) = pick {
@@ -1220,13 +1311,13 @@ impl CreaBimApp {
     ) -> &'static str {
         let mut label = "";
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(crate::i18n::t(
                 "A grid system: its lines are labelled on their own, with the prefix in front.",
-            )
+            ))
             .weak(),
         );
         crate::props::flow(ui, |ui| {
-            ui.label("Prefix");
+            ui.label(crate::i18n::t("Prefix"));
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut g.prefix)
@@ -1257,7 +1348,7 @@ impl CreaBimApp {
             label = "Grid label style";
         }
         crate::props::flow(ui, |ui| {
-            ui.label("Colour");
+            ui.label(crate::i18n::t("Colour"));
             // the picker works in 8-bit sRGB, as the colour is stored
             let mut c = g.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             if ui.color_edit_button_srgb(&mut c).changed() {
@@ -1266,17 +1357,20 @@ impl CreaBimApp {
             }
         });
         let n = grid_count(self.doc.model(), Some(id));
-        ui.label(format!(
+        ui.label(crate::i18n::tr(&format!(
             "{n} lines, e.g. {}{} and {}{}.",
             g.prefix,
             g.vertical.format(1),
             g.prefix,
             g.horizontal.format(1)
-        ));
+        )));
         crate::props::flow(ui, |ui| {
             let active = self.active_grid_group() == Some(id);
             if ui
-                .add_enabled(!active, egui::Button::new("Draw lines in it"))
+                .add_enabled(
+                    !active,
+                    egui::Button::new(crate::i18n::t("Draw lines in it")),
+                )
                 .clicked()
             {
                 self.plan.grid_group = Some(id);
@@ -1284,12 +1378,12 @@ impl CreaBimApp {
                 self.plan.cancel();
                 self.status = Tool::Grid.hint().into();
             }
-            if ui.button("Select its lines").clicked() {
+            if ui.button(crate::i18n::t("Select its lines")).clicked() {
                 let ids = grid_ids(self.doc.model(), Some(id));
                 self.selection.clear();
                 self.selection.extend(ids, false);
             }
-            if ui.button("Renumber in order").clicked() {
+            if ui.button(crate::i18n::t("Renumber in order")).clicked() {
                 let tx = grids::renumber(self.doc.model(), Some(id));
                 if !tx.ops.is_empty() {
                     let r = self.doc.commit(tx);
@@ -1298,9 +1392,9 @@ impl CreaBimApp {
             }
         });
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(crate::i18n::t(
                 "Deleting the system keeps its lines, ungrouped and with their labels.",
-            )
+            ))
             .weak(),
         );
         label
@@ -1340,7 +1434,10 @@ impl CreaBimApp {
             g.group = to;
             label = "Move grid line to another system";
         }
-        ui.label(format!("Shows as {}", grids::display_label(model, g)));
+        ui.label(crate::i18n::tr(&format!(
+            "Shows as {}",
+            grids::display_label(model, g)
+        )));
         label
     }
 
@@ -1733,7 +1830,9 @@ mod tests {
         let ground = view
             .iter()
             .find_map(|i| match i {
-                Item::Sub { label, items, .. } if label == "Ground grid" => Some(items.clone()),
+                Item::Sub { label, items, .. } if label == "Ground grid spacing" => {
+                    Some(items.clone())
+                }
                 _ => None,
             })
             .unwrap();
@@ -1808,15 +1907,8 @@ mod tests {
                 );
             }
         }
-        // the Create menu's schedules too
-        let create = app.menu_items("menu:Create");
-        let schedule = create
-            .iter()
-            .find_map(|i| match i {
-                Item::Sub { label, items, .. } if label == "Schedule" => Some(items.clone()),
-                _ => None,
-            })
-            .unwrap();
+        // the View tab's schedules too
+        let schedule = app.menu_items("tab:schedules");
         assert!(schedule
             .iter()
             .all(|i| matches!(i, Item::Action { icon, .. } if !icon.is_empty())));
