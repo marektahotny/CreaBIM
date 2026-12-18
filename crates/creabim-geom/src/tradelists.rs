@@ -788,8 +788,6 @@ pub fn electrical(model: &Model) -> Schedule {
     }
     // (cable, length, first circuit)
     let mut cables: Vec<(String, f64, ElementId)> = vec![];
-    // (what, rating, count, first circuit)
-    let mut gear: Vec<(&'static str, String, usize, ElementId)> = vec![];
     for (e, c) in el::circuits(model) {
         if let Some(mm2) = c.cable_mm2 {
             let name = cable(c.three_phase, mm2);
@@ -801,21 +799,57 @@ pub fn electrical(model: &Model) -> Schedule {
                 None => cables.push((name, length, e.id)),
             }
         }
-        let mut count = |what: &'static str, rating: String| match gear
-            .iter_mut()
-            .find(|g| g.0 == what && g.1 == rating)
-        {
-            Some(g) => g.2 += 1,
-            None => gear.push((what, rating, 1, e.id)),
-        };
-        if let Some(a) = c.breaker_a {
-            count(
-                "Circuit breaker",
-                format!("B{a:.0}/{}", if c.three_phase { 3 } else { 1 }),
+    }
+    // the boards' enclosures and gear (George 2026-12-17): the main
+    // switch, a breaker per circuit, with residual current protection
+    // where the circuit has an RCD, the widths of the reference range
+    use creabim_core::boardbox;
+    // (what, rating, count, first board)
+    let mut gear: Vec<(String, String, u32, ElementId)> = vec![];
+    let mut add = |what: String, rating: String, n: u32, id: ElementId| match gear
+        .iter_mut()
+        .find(|g| g.0 == what && g.1 == rating)
+    {
+        Some(g) => g.2 += n,
+        None => gear.push((what, rating, n, id)),
+    };
+    let boards: Vec<&creabim_core::Element> = model
+        .iter()
+        .filter(|e| boardbox::is_board(model, e) && !el::is_others(model, e))
+        .collect();
+    for b in &boards {
+        if let Some(x) = boardbox::fitted(model, b) {
+            add(
+                format!(
+                    "{}, {}",
+                    tr("Distribution board enclosure"),
+                    tr(x.mounting.label()).to_lowercase()
+                ),
+                format!("{}×12 mod., IP30", x.rows),
+                1,
+                b.id,
             );
         }
-        if let Some(ma) = c.rcd_ma {
-            count("Residual current device", format!("{ma:.0} mA"));
+    }
+    for board in boards
+        .iter()
+        .map(|b| Some(b.id))
+        .chain(std::iter::once(None))
+    {
+        for l in boardbox::gear(model, board) {
+            let poles = match l.gear {
+                boardbox::Gear::MainSwitch { poles } | boardbox::Gear::Breaker { poles } => {
+                    format!(" {poles}P")
+                }
+                boardbox::Gear::Rcbo => " 1+N".into(),
+                boardbox::Gear::Rcd4 => " 4P".into(),
+            };
+            add(
+                tr(l.gear.label()),
+                format!("{}{poles}", l.rating),
+                l.count,
+                board.unwrap_or_default(),
+            );
         }
     }
     for (name, length, id) in cables {
@@ -827,7 +861,7 @@ pub fn electrical(model: &Model) -> Schedule {
     for (what, rating, n, id) in gear {
         rows.push(row(
             id,
-            [tr(what), String::new(), rating, n.to_string(), tr("pcs")],
+            [what, String::new(), rating, n.to_string(), tr("pcs")],
         ));
     }
     let listed = rows.len();

@@ -12735,5 +12735,21 @@
  "outdoor air": "venkovní vzduch",
  "steam needed": "potřebná pára",
  "steam distributor": "rozdělovač páry",
- "Electric supply": "Elektrické napájení"
+ "Electric supply": "Elektrické napájení",
+ "Board enclosure": "Skříň rozvaděče",
+ "Gear": "Přístroje",
+ "Modules in all": "Celkem modulů",
+ "Flush in a solid wall": "Zapuštěná do zdi",
+ "Flush in a hollow partition": "Zapuštěná do duté příčky",
+ "Surface mounted": "Na omítku",
+ "Reference product": "Referenční výrobek",
+ "Too small, the gear takes modules": "Malá, přístroje zaberou modulů",
+ "Not chosen yet: the symbol's general size": "Ještě nezvolena: obecný rozměr značky",
+ "Use the proposed enclosure": "Použít navrženou skříň",
+ "The board takes the size of the smallest enclosure that holds its circuits' gear: in plan, in 3D and in the take-off": "Rozvaděč dostane rozměr nejmenší skříně, do které se vejdou přístroje jeho okruhů: v půdorysu, ve 3D i ve výkazu",
+ "No enclosure of this kind takes the gear: split the board": "Žádná skříň tohoto druhu nepojme přístroje: rozdělte rozvaděč",
+ "Residual current circuit breaker": "Proudový chránič s nadproudovou ochranou",
+ "Distribution board enclosure": "Skříň rozvaděče",
+ "Enclosure of the board": "Skříň",
+ "gear": "přístroje"
 }

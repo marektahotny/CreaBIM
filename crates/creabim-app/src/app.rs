@@ -13422,6 +13422,10 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(l) = objectsui::length_field(ui, self.doc.model(), &e, o) {
                         label = l;
                     }
+                    // a distribution board's enclosure (George 2026-12-17)
+                    if let Some(l) = objectsui::board_fields(ui, self.doc.model(), &e, o) {
+                        label = l;
+                    }
                     // a Klartec cesspit: its size and cover (George 2026-12-11)
                     if let Some(c) = cesspitui::cesspit_fields(ui, self.doc.model(), &e) {
                         cesspit_ask = Some(c);

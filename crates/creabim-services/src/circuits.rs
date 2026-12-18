@@ -326,7 +326,15 @@ fn sized(ib: f64, min_in: f64, three_phase: bool, method: Method) -> (f64, f64) 
 /// when there is no board or nothing left to assign.
 pub fn propose(model: &Model, max_sockets: usize, method: Method) -> Result<Vec<Element>, String> {
     let all = core_el::devices(model);
-    let boards: Vec<_> = all.iter().filter(|d| d.2 == DeviceKind::Board).collect();
+    let mut boards: Vec<_> = all.iter().filter(|d| d.2 == DeviceKind::Board).collect();
+    // the circuits go to a board in the house, not to the meter pillar at
+    // the plot's edge, where there is one
+    if boards
+        .iter()
+        .any(|d| creabim_core::boardbox::is_board(model, d.0))
+    {
+        boards.retain(|d| creabim_core::boardbox::is_board(model, d.0));
+    }
     if boards.is_empty() {
         return Err("Place a distribution board first.".into());
     }
