@@ -705,7 +705,9 @@ fn boxes_of(p: &[DVec2]) -> (DVec2, DVec2) {
 }
 
 /// Do the pieces `a` and `b` run the same way (their longest sides
-/// parallel)? Only such pieces of one wool layer are filled as one: walls
+/// parallel)? Only such pieces of one wool layer, or pieces of one
+/// element (a wall's square at its corner, George 2026-12-18 evening),
+/// are filled as one: walls
 /// meeting at a corner keep each its own wool, hatched along itself and
 /// picked as itself (George 2026-12-18: a click on one wall's insulation
 /// took the wall round the corner, and the corner's loops ran wrong).
@@ -1065,7 +1067,7 @@ fn clean_up_pieces_with(
                         || keys[j] != keys[i]
                         || layer(&polys[j]) != layer(p)
                         || polys[j].hatch(model, section) != hatch
-                        || !runs_along(&polys[j].points, &p.points)
+                        || (polys[j].id != p.id && !runs_along(&polys[j].points, &p.points))
                         || !near(boxes_of(&polys[g].points), boxes_of(&polys[j].points), 1e-4)
                     {
                         continue;
