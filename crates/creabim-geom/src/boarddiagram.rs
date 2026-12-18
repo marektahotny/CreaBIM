@@ -193,6 +193,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     );
     let mut y = -2.0;
     let boards = boards(model);
+    let feeder = creabim_services::feeder::of_model(model);
     if boards.is_empty() {
         text(
             &mut items,
@@ -208,7 +209,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         } else {
             name.clone()
         };
-        let three = rows.iter().any(|r| r.three_phase);
+        // the meter pillar: the main breaker and the feeder out of it
+        let pillar_of = feeder.as_ref().filter(|f| f.pillar_id == *board);
+        let three = rows.iter().any(|r| r.three_phase) || pillar_of.is_some_and(|f| f.three_phase);
         let feed = if three {
             "3/N/PE AC 400/230 V TN-C-S"
         } else {
@@ -246,6 +249,20 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             text(&mut items, p(0.0, y - TEXT / 2.0), &what, TEXT, false);
             y -= TEXT + 2.0;
         }
+        // the feeder from the meter pillar (George 2026-12-18)
+        if let Some(f) = feeder.as_ref().filter(|f| f.board_id == *board) {
+            let what = format!(
+                "{}: {}, {} m; {} {} {}",
+                tr("Feeder from the electricity meter pillar"),
+                f.cable(),
+                creabim_core::drywall::num((f.length * 10.0).round() / 10.0),
+                tr("main breaker"),
+                f.breaker(),
+                tr("before the meter"),
+            );
+            text(&mut items, p(0.0, y - TEXT / 2.0), &what, TEXT, false);
+            y -= TEXT + 2.0;
+        }
         // the feed down to the main switch, the switch, on to the busbar
         let top = y;
         line(&mut items, p(BUS, top), p(BUS, top - 4.0), Pen::Symbol);
@@ -277,7 +294,17 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         text(
             &mut items,
             p(BUS + 4.0, top - 6.5),
-            &tr("Main switch"),
+            &pillar_of.map_or_else(
+                || tr("Main switch"),
+                |f| {
+                    format!(
+                        "{} {} {}",
+                        tr("main breaker"),
+                        f.breaker(),
+                        tr("before the meter")
+                    )
+                },
+            ),
             TEXT,
             false,
         );
@@ -354,7 +381,22 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             }
             y -= ROW;
         }
-        if rows.is_empty() {
+        if let (true, Some(f)) = (rows.is_empty(), pillar_of) {
+            text(
+                &mut items,
+                p(COLS[0], y - TEXT),
+                &format!(
+                    "{} {}: {}, {} m",
+                    tr("Feeder to the board"),
+                    f.board,
+                    f.cable(),
+                    creabim_core::drywall::num((f.length * 10.0).round() / 10.0),
+                ),
+                TEXT,
+                false,
+            );
+            y -= ROW;
+        } else if rows.is_empty() {
             text(
                 &mut items,
                 p(COLS[0], y - TEXT),

@@ -1799,6 +1799,18 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
     // the calculations' results
     for (_, values) in crate::results::of(model, e.id) {
         for v in values {
+            // the feeder written with the circuits, on the main board
+            if let crate::results::Val::Text(text) = &v.value {
+                let name = match v.key.as_str() {
+                    "board_main_breaker" => "veľkosť hlavného istenia odberného miesta",
+                    "board_voltage" => "napäťová hladina elektrickej sústavy",
+                    _ => continue,
+                };
+                if !out.iter().any(|(x, _, _)| *x == name) {
+                    out.push((name, Known::Text(text.clone()), Source::Calc));
+                }
+                continue;
+            }
             let Some(n) = v.number() else { continue };
             let is_air = matches!(&e.kind, ElementKind::Pipe(p) if p.kind().is_air());
             let (name, val) = match v.key.as_str() {

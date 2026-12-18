@@ -32,6 +32,7 @@ pub mod expansion;
 pub mod expvessel;
 pub mod extlib;
 pub mod extractfans;
+pub mod feeder;
 pub mod firewater;
 pub mod fittings;
 pub mod fixtures;

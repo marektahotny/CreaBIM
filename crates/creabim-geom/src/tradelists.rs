@@ -882,6 +882,14 @@ pub fn electrical(model: &Model) -> Schedule {
         for (name, length, id) in conductors {
             cables.push((name, length, id));
         }
+        // the feeder from the meter pillar, as written with the circuits
+        if let Some(f) = creabim_services::feeder::of_model(model) {
+            cables.push((
+                format!("{} ({})", f.cable(), tr("feeder from the meter pillar")),
+                f.length,
+                f.board_id,
+            ));
+        }
         if let Some(t) = terminals.first() {
             cables.push((
                 format!("{} FeZn 30×3,5", tr("Foundation earth electrode lead")),
