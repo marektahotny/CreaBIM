@@ -593,6 +593,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             T(Tool::Circle),
             T(Tool::Curve),
             T(Tool::Point),
+            T(Tool::Fill),
             Sep,
             T(Tool::Dimension),
             T(Tool::Angle),

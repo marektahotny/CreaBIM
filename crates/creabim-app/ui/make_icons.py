@@ -243,6 +243,8 @@ FINAL={
  # quarters round, its centre and radius
  "circle-centre": '<path d="M20 12A8 8 0 1 1 12 4" /> <circle cx="12" cy="12" r="1.5" /> <path d="M12 12 17.7 6.3" stroke-dasharray="2 1.6" /> <circle cx="12" cy="4" r="1.5" /> <circle cx="20" cy="12" r="1.5" />',
  # a drafted point (Bod, 2026-12-11): a small cross
+ # a 2D fill (Výplň, 2026-12-18): an outline hatched
+ "fill-hatch": '<path d="M3 5h18v15H3z" /> <path d="M3 11l6-6M3 17 15 5M7 20 21 6M13 20l8-8" />',
  "point-cross": '<path d="M6 4l12 12M18 4 6 16" /> <path d="M3 21h18M3 19v4M21 19v4" />',
  "curve-line": '<path d="M3 18c3-9 6-9 9-4s6 5 9-6" /> <circle cx="3" cy="18" r="1.3" /> <circle cx="21" cy="8" r="1.3" />',
  # drafting and datums

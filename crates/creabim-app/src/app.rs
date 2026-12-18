@@ -82,6 +82,8 @@ mod editui;
 mod expvesselui;
 #[path = "extractui.rs"]
 mod extractui;
+#[path = "fillui.rs"]
+mod fillui;
 #[path = "firecheckui.rs"]
 mod firecheckui;
 #[path = "fireparamsui.rs"]
@@ -8240,6 +8242,96 @@ impl CreaBimApp {
         label
     }
 
+    /// The material a fill (Výplň) is hatched as: one of the project's
+    /// materials, by kind, found by typing part of its name, or one of the
+    /// library's the project has not got yet, added when picked.
+    pub(crate) fn fill_material_combo(
+        &mut self,
+        ui: &mut egui::Ui,
+        current: &mut Option<ElementId>,
+    ) -> bool {
+        let find_id = egui::Id::new("fill_material.find");
+        let mut find = ui.data(|d| d.get_temp::<String>(find_id).unwrap_or_default());
+        let mut materials: Vec<(ElementId, String, String)> =
+            creabim_core::library::materials(self.doc.model())
+                .into_iter()
+                .map(|(id, n, m)| (id, n.to_string(), m.category.clone()))
+                .collect();
+        materials.sort_by(|a, b| (&a.2, &a.1).cmp(&(&b.2, &b.1)));
+        let name = current
+            .and_then(|id| materials.iter().find(|m| m.0 == id))
+            .map_or("None (solid)", |m| m.1.as_str())
+            .to_string();
+        let words: Vec<String> = find
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let hit = |n: &str| {
+            let n = n.to_lowercase();
+            let t = crate::i18n::tr(&n).to_lowercase();
+            words
+                .iter()
+                .all(|w| n.contains(w.as_str()) || t.contains(w.as_str()))
+        };
+        let shelf: Vec<&'static creabim_core::library::LibraryEntry> =
+            creabim_core::library::LIBRARY
+                .iter()
+                .filter(|e| !materials.iter().any(|m| m.1 == e.name))
+                .collect();
+        let mut changed = false;
+        let mut take = None;
+        crate::app::helpui::combo(ui, "Material")
+            .selected_text(crate::i18n::tw(name))
+            .height(420.0)
+            .show_ui(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut find)
+                        .hint_text(crate::i18n::t("Find a material"))
+                        .desired_width(220.0),
+                );
+                changed |= ui
+                    .selectable_value(current, None, crate::i18n::tw("None (solid)"))
+                    .changed();
+                let mut group = String::new();
+                for (id, n, cat) in materials.iter().filter(|m| hit(&m.1)) {
+                    if words.is_empty() && *cat != group {
+                        group = cat.clone();
+                        if !cat.is_empty() {
+                            ui.label(egui::RichText::new(crate::i18n::tr(cat)).weak().small());
+                        }
+                    }
+                    changed |= ui
+                        .selectable_value(current, Some(*id), crate::i18n::tw(n))
+                        .changed();
+                }
+                let more: Vec<_> = shelf.iter().filter(|e| hit(e.name)).collect();
+                if !more.is_empty() {
+                    ui.separator();
+                    ui.label(egui::RichText::new(crate::i18n::t("From the library")).weak());
+                    for e in more {
+                        if ui
+                            .selectable_label(false, crate::i18n::tw(e.name))
+                            .clicked()
+                        {
+                            take = Some(**e);
+                        }
+                    }
+                }
+            });
+        ui.data_mut(|d| d.insert_temp(find_id, find));
+        if let Some(entry) = take {
+            let e = entry.element();
+            *current = Some(e.id);
+            let r = self
+                .doc
+                .commit(Transaction::new("Material from the library").insert(e));
+            self.report(r, format!("{} added from the library.", entry.name));
+            changed = true;
+        }
+        changed
+    }
+
     /// [`Self::material_combo`] under its own label.
     fn material_combo_as(
         &mut self,
@@ -13393,7 +13485,24 @@ crate::props::row(ui, "File names", |ui| {
                     label = crate::detailtool::join_fields(ui, self.doc.model(), j);
                 }
                 ElementKind::Detail(d) => {
-                    label = crate::detailtool::detail_fields(ui, d);
+                    // a fill's material, from the project's or the library's
+                    if let creabim_core::DetailKind::Fill(f) = &mut d.kind {
+                        if self.fill_material_combo(ui, &mut f.material) {
+                            label = "Fill material";
+                        }
+                    }
+                    let l = crate::detailtool::detail_fields(ui, d);
+                    if !l.is_empty() {
+                        label = l;
+                    }
+                    // the next fill drawn looks as this one was made to
+                    if let (creabim_core::DetailKind::Fill(f), false) = (&d.kind, label.is_empty())
+                    {
+                        let mut f = *f;
+                        f.area.at = None;
+                        f.perimeter.at = None;
+                        self.plan.details.fill = f;
+                    }
                 }
                 ElementKind::RoomSeparator(sep) => {
                     ui.label(crate::i18n::tr(&format!(

@@ -67,6 +67,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
             DetailKind::Curve(_) => Tool::Curve,
             DetailKind::Circle(_) => Tool::Circle,
             DetailKind::Point(_) => Tool::Point,
+            DetailKind::Fill(_) => Tool::Fill,
             _ => Tool::Detail,
         },
         ElementKind::Pipe(_) => Tool::Pipe,
@@ -344,6 +345,13 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             | DetailKind::Curve(l)
             | DetailKind::Circle(l)
             | DetailKind::Point(l) => s.details.line = *l,
+            // a fill's look, its texts in their usual places
+            DetailKind::Fill(f) => {
+                let mut f = *f;
+                f.area.at = None;
+                f.perimeter.at = None;
+                s.details.fill = f;
+            }
             k => {
                 s.details.kind = *k;
                 s.details.width = d.width;

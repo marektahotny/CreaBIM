@@ -44,6 +44,8 @@ pub struct DetailSettings {
     /// the pointer's last angle: the arc goes the way the pointer went.
     pub sweep: f64,
     pub sweep_at: Option<f64>,
+    /// How the Fill tool's next fill looks.
+    pub fill: creabim_core::FillLook,
 }
 
 impl Default for DetailSettings {
@@ -61,6 +63,7 @@ impl Default for DetailSettings {
             tiling: (0.6, 0.9),
             sweep: 0.0,
             sweep_at: None,
+            fill: Default::default(),
         }
     }
 }
@@ -112,6 +115,7 @@ pub fn drafts(tool: Tool) -> bool {
             | Tool::Curve
             | Tool::Circle
             | Tool::Point
+            | Tool::Fill
     )
 }
 
@@ -124,6 +128,7 @@ pub fn kind_now(state: &PlanState) -> DetailKind {
         Tool::Curve => DetailKind::Curve(state.details.line),
         Tool::Circle => DetailKind::Circle(state.details.line),
         Tool::Point => DetailKind::Point(state.details.line),
+        Tool::Fill => DetailKind::Fill(state.details.fill),
         _ => state.details.kind,
     }
 }
@@ -510,11 +515,12 @@ pub fn finish(
     let flip = d.clicked_right();
     let path = std::mem::take(&mut d.path);
     d.off.clear();
+    let fill = matches!(kind, DetailKind::Fill(_));
     let mut item = DetailItem::new(view, kind, path);
-    item.width = if line { 0.0 } else { d.width };
+    item.width = if line || fill { 0.0 } else { d.width };
     item.flip = flip && matches!(kind, DetailKind::Membrane);
-    // a point named in the interface's language: "Bod"
-    let name = if matches!(kind, DetailKind::Point(_)) {
+    // a point or a fill named in the interface's language: "Bod", "Výplň"
+    let name = if matches!(kind, DetailKind::Point(_) | DetailKind::Fill(_)) {
         crate::i18n::tr(label)
     } else {
         label.to_string()
@@ -522,12 +528,22 @@ pub fn finish(
     let e = Element::new(name, ElementKind::Detail(item));
     // a line drawn after another is not selected, so the next is not
     // drawn over a selection's grips
-    if line {
+    if line || fill {
         selection.clear();
     } else {
         selection.only(e.id);
     }
-    state.status = Some(if line {
+    state.status = Some(if fill {
+        let it = match &e.kind {
+            ElementKind::Detail(d) => d,
+            _ => unreachable!(),
+        };
+        format!(
+            "Fill drawn, in this view only: {} m², perimeter {} m. Select it to change its material, outline and texts; click on for the next.",
+            format!("{:.2}", it.area()).replace('.', ","),
+            format!("{:.2}", it.perimeter()).replace('.', ",")
+        )
+    } else if line {
         format!("{label} drawn, in this view only. Its pen and line type are in Properties; click on for the next.")
     } else {
         format!("{label} drawn. Its width and kind are in Properties; it shows in this view only.")
@@ -604,6 +620,29 @@ pub fn preview(
             let mut item = DetailItem::new(view, kind, pts);
             item.width = if kind.is_drafted() { 0.0 } else { d.width };
             item.flip = next.clicked_right();
+            // a fill in its material, its area and perimeter as they come
+            // out; a line until it has three corners
+            if let DetailKind::Fill(f) = &item.kind {
+                if item.points.len() < 3 {
+                    let pts: Vec<egui::Pos2> =
+                        item.points.iter().map(|p| xf.to_screen(*p)).collect();
+                    painter.add(egui::Shape::line(pts, accent));
+                    return;
+                }
+                let m = creabim_geom::detail::fill_material(model, f);
+                let o = crate::planview::Ovr {
+                    clear: creabim_geom::detail::fill_clear(&item),
+                    ..Default::default()
+                };
+                for it in creabim_geom::detail::fill_items(ElementId::new(), &item, f, m, mm) {
+                    crate::planview::draw_item_with(painter, xf, &it, false, mm, &o);
+                }
+                let mut ring: Vec<egui::Pos2> =
+                    item.points.iter().map(|p| xf.to_screen(*p)).collect();
+                ring.push(ring[0]);
+                painter.add(egui::Shape::line(ring, accent));
+                return;
+            }
             let look = creabim_core::styles::active_pack(model).membranes;
             for it in creabim_geom::detail::detail_items(ElementId::new(), &item, mm, look) {
                 crate::planview::draw_item(painter, xf, &it, true, mm);
@@ -626,7 +665,11 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
             let look = d.kind.line_look().copied().unwrap_or_default();
             // a circle's points are its centre, start and end, a point's
             // just one: each stays what it is
-            let circle = matches!(d.kind, DetailKind::Circle(_) | DetailKind::Point(_));
+            // (and a fill keeps its material, outline and texts)
+            let circle = matches!(
+                d.kind,
+                DetailKind::Circle(_) | DetailKind::Point(_) | DetailKind::Fill(_)
+            );
             let kinds = [
                 DetailKind::Line(look),
                 DetailKind::Arc(look),
@@ -664,6 +707,7 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
             | DetailKind::Curve(_)
             | DetailKind::Circle(_)
             | DetailKind::Point(_)
+            | DetailKind::Fill(_)
     ) {
         crate::props::flow(ui, |ui| {
             ui.label(crate::i18n::t("Width"));
@@ -715,6 +759,11 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
                 l => l,
             };
         }
+        DetailKind::Fill(f) => {
+            if let Some(l) = fill_look_ui(ui, f) {
+                label = l;
+            }
+        }
         DetailKind::Region { hatch } => {
             egui::ComboBox::from_id_salt("detail.hatch")
                 .icon(crate::props::combo_icon)
@@ -731,6 +780,17 @@ pub fn detail_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
                 });
         }
         _ => {}
+    }
+    if matches!(d.kind, DetailKind::Fill(_)) {
+        let (a, p) = creabim_geom::detail::fill_texts(d);
+        ui.label(
+            egui::RichText::new(crate::i18n::tr(&format!(
+                "{} corners. {a}, {p}. A fill is drafting: it shows in this view only, never in 3D, schedules or IFC.",
+                d.points.len()
+            )))
+            .weak(),
+        );
+        return label;
     }
     ui.label(
         egui::RichText::new(crate::i18n::tr(&format!(
@@ -789,6 +849,88 @@ fn circle_fields(ui: &mut egui::Ui, d: &mut DetailItem) -> &'static str {
             .changed()
     {
         label = "Arc direction";
+    }
+    label
+}
+
+/// A fill's look (all but its material, which the app picks): its hatch,
+/// its background, its outline and the area and perimeter it writes, each
+/// on or off; returns the edit's name when one changed.
+pub fn fill_look_ui(ui: &mut egui::Ui, f: &mut creabim_core::FillLook) -> Option<&'static str> {
+    use creabim_core::FillBack;
+    let mut label = None;
+    if crate::props::switch(ui, &mut f.hatch, crate::i18n::t("Hatch"))
+        .on_hover_text(crate::i18n::t(
+            "Off: no hatch, only the background (if any), the outline and the texts.",
+        ))
+        .changed()
+    {
+        label = Some("Fill hatch");
+    }
+    crate::props::flow(ui, |ui| {
+        ui.label(crate::i18n::t("Background"));
+        egui::ComboBox::from_id_salt("fill.back")
+            .icon(crate::props::combo_icon)
+            .selected_text(crate::i18n::tw(f.back.label()))
+            .show_ui(ui, |ui| {
+                for b in FillBack::ALL {
+                    if ui
+                        .selectable_value(&mut f.back, b, crate::i18n::tw(b.label()))
+                        .changed()
+                    {
+                        label = Some("Fill background");
+                    }
+                }
+            });
+    });
+    if crate::props::switch(ui, &mut f.outline, crate::i18n::t("Outline"))
+        .on_hover_text(crate::i18n::t(
+            "The fill's edge drawn as a line, in the pen and line type below.",
+        ))
+        .changed()
+    {
+        label = Some("Fill outline");
+    }
+    if f.outline && line_look_ui(ui, &mut f.line) {
+        label = Some("Fill outline");
+    }
+    for (per, name) in [(false, "Area"), (true, "Perimeter")] {
+        let t = if per { &mut f.perimeter } else { &mut f.area };
+        let shown = if per {
+            "Show the perimeter"
+        } else {
+            "Show the area"
+        };
+        if crate::props::switch(ui, &mut t.show, crate::i18n::t(shown))
+            .on_hover_text(crate::i18n::t(
+                "Written in the fill and kept up to date as it changes; drag it by its grip.",
+            ))
+            .changed()
+        {
+            label = Some(name);
+        }
+        if !t.show {
+            continue;
+        }
+        if crate::props::switch(ui, &mut t.back, crate::i18n::t("Text background"))
+            .on_hover_text(crate::i18n::t(
+                "The text on a patch of paper, covering the hatch under it.",
+            ))
+            .changed()
+        {
+            label = Some(name);
+        }
+        if t.at.is_some()
+            && ui
+                .small_button(crate::i18n::t("To the middle"))
+                .on_hover_text(crate::i18n::t(
+                    "Put the text back in the middle of the fill.",
+                ))
+                .clicked()
+        {
+            t.at = None;
+            label = Some(name);
+        }
     }
     label
 }

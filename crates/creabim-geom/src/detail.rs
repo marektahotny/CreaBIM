@@ -3,7 +3,7 @@
 //! its parent.
 
 use crate::plan::{Pen, PlanItem};
-use creabim_core::{DetailItem, DetailKind, ElementId, Hatch, MembraneLook};
+use creabim_core::{DetailItem, DetailKind, ElementId, FillLook, Hatch, MembraneLook};
 use glam::DVec2;
 
 /// How far off the line it follows a membrane's heavy line lies, in paper
@@ -18,6 +18,141 @@ pub const POINT_ARM: f64 = 1.0;
 /// `pts` moved `by` to their left (right when negative), corners mitred.
 pub fn offset_path(pts: &[DVec2], by: f64) -> Vec<DVec2> {
     creabim_core::offset::offset_path(pts, by)
+}
+
+/// A fill's material as it is drawn: its hatch and its colour.
+pub type FillMaterial = (Hatch, [f32; 3]);
+
+/// The material fill `f` shows, from the model: its hatch and colour.
+pub fn fill_material(model: &creabim_core::Model, f: &FillLook) -> Option<FillMaterial> {
+    match &model.get(f.material?)?.kind {
+        creabim_core::ElementKind::Material(m) => Some((m.hatch, m.color)),
+        _ => None,
+    }
+}
+
+/// How tall a fill's area and perimeter are written, paper mm.
+pub const FILL_TEXT: f64 = 2.5;
+
+/// A number with a decimal comma, `places` after it.
+fn comma(v: f64, places: usize) -> String {
+    format!("{v:.places$}").replace('.', ",")
+}
+
+/// What a fill writes about itself: its area, its perimeter.
+pub fn fill_texts(d: &DetailItem) -> (String, String) {
+    (
+        format!("P = {} m²", comma(d.area(), 2)),
+        format!("O = {} m", comma(d.perimeter(), 2)),
+    )
+}
+
+/// Where a fill's area (`perimeter` false) or perimeter text sits: where
+/// it was dragged from the fill's middle, else in the middle, the
+/// perimeter under the area when both are shown.
+pub fn fill_text_at(d: &DetailItem, f: &FillLook, perimeter: bool, mm: f64) -> DVec2 {
+    let mid = d.middle();
+    let t = if perimeter { f.perimeter } else { f.area };
+    if let Some(v) = t.at {
+        return mid + v;
+    }
+    let step = FILL_TEXT * 1.5 * mm;
+    match (perimeter, f.area.show && f.perimeter.show) {
+        (false, true) => mid + DVec2::Y * step / 2.0,
+        (true, true) => mid - DVec2::Y * step / 2.0,
+        _ => mid,
+    }
+}
+
+/// A fill (Výplň, George 2026-12-18) drawn: its background, its hatch in
+/// `material`'s pattern (a plain solid without one), its outline in its
+/// own pen and line type, and its area and perimeter where they are
+/// shown. A see-through fill puts down no background: its hatch is drawn
+/// over what is under it (the view keeps it clear, see [`fill_clear`]),
+/// and an area it can be picked by is laid under it.
+pub fn fill_items(
+    id: ElementId,
+    d: &DetailItem,
+    f: &FillLook,
+    material: Option<FillMaterial>,
+    mm: f64,
+) -> Vec<PlanItem> {
+    use creabim_core::FillBack;
+    let mut out = vec![];
+    let pts = d.points.clone();
+    if pts.len() < 3 {
+        return out;
+    }
+    let (hatch, rgb) = material.unwrap_or((Hatch::Solid, [0.75; 3]));
+    let hatch = if f.hatch { hatch } else { Hatch::Empty };
+    let back = match f.back {
+        FillBack::None => None,
+        FillBack::White => Some([1.0; 3]),
+        FillBack::Colour => Some(rgb),
+    };
+    // picked by a click inside, whatever is drawn
+    out.push(PlanItem::Room {
+        id,
+        points: pts.clone(),
+        rgb: None,
+    });
+    if back.is_some() || hatch != Hatch::Empty {
+        out.push(PlanItem::Fill {
+            id,
+            points: pts.clone(),
+            hatch,
+            rgb: back,
+        });
+    }
+    if f.outline {
+        let n = pts.len();
+        for i in 0..n {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            if a.distance(b) > 1e-9 {
+                out.push(PlanItem::Line {
+                    id,
+                    pen: Pen::Drafted(f.line),
+                    a,
+                    b,
+                });
+            }
+        }
+    }
+    let (area, perimeter) = fill_texts(d);
+    for (t, text, per) in [(f.area, area, false), (f.perimeter, perimeter, true)] {
+        if !t.show {
+            continue;
+        }
+        let look = crate::annotation::TextLook {
+            size: FILL_TEXT,
+            back: t.back,
+            align: creabim_core::TextAlign::Centre,
+            ..Default::default()
+        };
+        let w = look.width(&text) * mm;
+        let at = fill_text_at(d, f, per, mm) - DVec2::X * w / 2.0;
+        out.push(PlanItem::Annotation {
+            id,
+            item: Box::new(crate::annotation::Annotation {
+                shape: crate::annotation::Shape::Note {
+                    at,
+                    leader: None,
+                    elbow: None,
+                    angle: 0.0,
+                },
+                text,
+                look,
+                mm,
+            }),
+        });
+    }
+    out
+}
+
+/// Is detail `d` a fill with nothing under its hatch: the hatch alone is
+/// drawn, over what is under it?
+pub fn fill_clear(d: &DetailItem) -> bool {
+    matches!(d.kind, DetailKind::Fill(f) if f.back == creabim_core::FillBack::None)
 }
 
 /// The linework of a detail component, in its view's drawing coordinates;
@@ -174,6 +309,7 @@ pub fn detail_items(id: ElementId, d: &DetailItem, mm: f64, look: MembraneLook) 
                 }
             }
         }
+        DetailKind::Fill(f) => out.extend(fill_items(id, d, &f, None, mm)),
         DetailKind::BreakLine => {
             for &(a, b) in &segs {
                 let len = a.distance(b);
@@ -390,6 +526,90 @@ mod tests {
             kind,
             pts.iter().map(|&(x, y)| DVec2::new(x, y)).collect(),
         )
+    }
+
+    /// A fill draws its pick area, its hatch over its chosen background,
+    /// its outline and its two texts; see-through puts no background down.
+    #[test]
+    fn a_fill_draws_as_chosen() {
+        use creabim_core::{FillBack, FillLook};
+        let pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.5), (0.0, 2.5)];
+        let mut f = FillLook::default();
+        let d = item(DetailKind::Fill(f), &pts);
+        let (area, per) = fill_texts(&d);
+        assert_eq!(
+            (area.as_str(), per.as_str()),
+            ("P = 10,00 m²", "O = 13,00 m")
+        );
+        let ground = Some((Hatch::Ground, [0.5, 0.4, 0.3]));
+        let id = ElementId::new();
+        let fills = |items: &[PlanItem]| -> Vec<(Hatch, Option<[f32; 3]>)> {
+            items
+                .iter()
+                .filter_map(|i| match i {
+                    PlanItem::Fill { hatch, rgb, .. } => Some((*hatch, *rgb)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let texts = |items: &[PlanItem]| {
+            items
+                .iter()
+                .filter(|i| matches!(i, PlanItem::Annotation { .. }))
+                .count()
+        };
+        let lines = |items: &[PlanItem]| {
+            items
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i,
+                        PlanItem::Line {
+                            pen: Pen::Drafted(_),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        let items = fill_items(id, &d, &f, ground, 0.05);
+        assert!(items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Room { rgb: None, .. })));
+        assert_eq!(fills(&items), [(Hatch::Ground, None)]);
+        assert!(fill_clear(&d));
+        // the area written, the perimeter when asked for
+        assert_eq!((lines(&items), texts(&items)), (4, 1));
+        f.perimeter.show = true;
+        assert_eq!(texts(&fill_items(id, &d, &f, ground, 0.05)), 2);
+        f.back = FillBack::Colour;
+        assert_eq!(
+            fills(&fill_items(id, &d, &f, ground, 0.05)),
+            [(Hatch::Ground, Some([0.5, 0.4, 0.3]))]
+        );
+        f.back = FillBack::White;
+        f.hatch = false;
+        assert_eq!(
+            fills(&fill_items(id, &d, &f, ground, 0.05)),
+            [(Hatch::Empty, Some([1.0; 3]))]
+        );
+        // no hatch, no background, no outline, no texts: only what picks it
+        f.back = FillBack::None;
+        f.outline = false;
+        f.area.show = false;
+        f.perimeter.show = false;
+        let items = fill_items(id, &d, &f, ground, 0.05);
+        assert_eq!(items.len(), 1);
+        // the area over the perimeter in the middle; one dragged stays put
+        f.area.show = true;
+        f.perimeter.show = true;
+        let (a, p) = (
+            fill_text_at(&d, &f, false, 0.05),
+            fill_text_at(&d, &f, true, 0.05),
+        );
+        assert!(a.y > p.y && (a.x - 2.0).abs() < 1e-9);
+        f.perimeter.at = Some(DVec2::new(1.0, -0.5));
+        assert!(fill_text_at(&d, &f, true, 0.05).distance(DVec2::new(3.0, 0.75)) < 1e-9);
     }
 
     #[test]
