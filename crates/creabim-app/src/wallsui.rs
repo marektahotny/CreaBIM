@@ -1549,6 +1549,19 @@ pub(super) fn plinth_fields(ui: &mut egui::Ui, model: &Model, w: &mut Wall) -> &
                 crate::units::len(p.above)
             )));
         }
+        // the ground under the wall's base: the plinth comes out short
+        // or under the wall (George 2026-12-18)
+        if let Some(gap) = creabim_core::plinth::ground_below_base(model, w) {
+            let left = (p.above - gap).max(0.0);
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                crate::i18n::tr(&format!(
+                    "The finished ground lies {:.0} mm below the wall's base, so the plinth reaches only {:.0} mm over it. Add foundations or finished ground here.",
+                    gap * 1000.0,
+                    left * 1000.0
+                )),
+            );
+        }
         return label;
     }
     let len = w.length();
