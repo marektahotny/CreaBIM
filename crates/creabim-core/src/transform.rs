@@ -521,6 +521,15 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                     d.flip = !d.flip;
                 }
             }
+            // a fill's texts dragged from its middle turn and mirror with it
+            if let crate::DetailKind::Fill(f) = &mut d.kind {
+                let o = on(DVec2::ZERO);
+                for t in [&mut f.area, &mut f.perimeter] {
+                    if let Some(v) = &mut t.at {
+                        *v = on(*v) - o;
+                    }
+                }
+            }
             for p in &mut d.points {
                 *p = on(*p);
             }

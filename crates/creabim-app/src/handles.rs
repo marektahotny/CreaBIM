@@ -191,6 +191,10 @@ pub enum HandleKind {
     DetailWidth,
     /// A repeating detail's unit length, at the end of its first unit.
     DetailSpacing,
+    /// A fill's area text (or its `perimeter` text), moved anywhere.
+    FillText {
+        perimeter: bool,
+    },
     /// A plant's canopy, at the edge of its crown.
     PlantCanopy,
     /// A plant's height, at its top (in 3D and sections).
@@ -240,6 +244,7 @@ impl HandleKind {
                 | HandleKind::MeshVertex(_)
                 | HandleKind::MeshEdge(..)
                 | HandleKind::MeshMove
+                | HandleKind::FillText { .. }
         )
     }
 
@@ -259,6 +264,7 @@ impl HandleKind {
             HandleKind::WallBend => "Bend",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Change width of",
             HandleKind::DetailSpacing => "Change the unit of",
+            HandleKind::FillText { .. } => "Move the text of",
             HandleKind::PlantCanopy => "Change the canopy of",
             HandleKind::PlantHeight => "Change height of",
             HandleKind::CalloutCorner(_) | HandleKind::CalloutEdge(_) => "Resize the callout of",
@@ -335,6 +341,8 @@ impl HandleKind {
             HandleKind::OpeningSlide => "Slide along the wall",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Width",
             HandleKind::DetailSpacing => "Unit",
+            HandleKind::FillText { perimeter: false } => "Area text",
+            HandleKind::FillText { perimeter: true } => "Perimeter text",
             HandleKind::PlantCanopy => "Canopy",
             HandleKind::PlantHeight => "Height",
             HandleKind::CalloutCorner(_) => "Callout corner",
@@ -391,6 +399,7 @@ impl HandleKind {
             HandleKind::OpeningSlide => "Drag: slide it along the wall · Tab: type how far",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Drag: change the width",
             HandleKind::DetailSpacing => "Drag: change the unit's length (the joint stays)",
+            HandleKind::FillText { .. } => "Drag: move the text anywhere (its fill's Properties put it back in the middle)",
             HandleKind::PlantCanopy => "Drag: change how wide the crown is",
             HandleKind::PlantHeight => "Drag: change how tall it is",
             HandleKind::CalloutCorner(_) => {
@@ -1228,6 +1237,30 @@ fn detail_grips(model: &Model, d: &creabim_core::DetailItem) -> Vec<Handle> {
         return vec![];
     };
     let mut out = vec![];
+    // a fill's texts, each by its own grip, anywhere on the drawing
+    if let DetailKind::Fill(f) = &d.kind {
+        let mm = match model.get(d.view).map(|e| &e.kind) {
+            Some(ElementKind::View(v)) => v.scale / 1000.0,
+            _ => 0.1,
+        };
+        for per in [false, true] {
+            let shown = if per { f.perimeter.show } else { f.area.show };
+            if !shown || d.points.len() < 3 {
+                continue;
+            }
+            let at = frame.to_model(creabim_geom::detail::fill_text_at(d, f, per, mm));
+            out.push(Handle {
+                kind: HandleKind::FillText { perimeter: per },
+                at,
+                constraint: Constraint::Plane {
+                    point: at,
+                    normal: frame.normal(),
+                },
+                nudge: 0.0,
+            });
+        }
+        return out;
+    }
     let (Some(a), Some(b)) = (d.points.first(), d.points.get(1)) else {
         return out;
     };
@@ -1908,6 +1941,29 @@ pub fn apply(
         (ElementKind::Beam(b), HandleKind::BeamWidth) => {
             let n = (b.end - b.start).normalize_or_zero().perp();
             b.width = round(b.width + 2.0 * d.truncate().dot(n), step / 5.0).max(0.05);
+        }
+        (ElementKind::Detail(dt), HandleKind::FillText { perimeter }) => {
+            let frame = creabim_core::DrawingFrame::of(model, dt.view).ok_or("its view is gone")?;
+            let mm = match model.get(dt.view).map(|e| &e.kind) {
+                Some(ElementKind::View(v)) => v.scale / 1000.0,
+                _ => 0.1,
+            };
+            let moved = frame.to_drawing(now) - frame.to_drawing(grab);
+            let mid = dt.middle();
+            let item = dt.clone();
+            if let DetailKind::Fill(f) = &mut dt.kind {
+                let was = creabim_geom::detail::fill_text_at(&item, f, perimeter, mm);
+                let to = was + moved - mid;
+                let t = if perimeter { &mut f.perimeter } else { &mut f.area };
+                t.at = Some(to);
+                // the other text keeps where it was shown, not pushed
+                // about by this one leaving its usual place
+                let other = creabim_geom::detail::fill_text_at(&item, f, !perimeter, mm) - mid;
+                let o = if perimeter { &mut f.area } else { &mut f.perimeter };
+                if o.at.is_none() && o.show {
+                    o.at = Some(other);
+                }
+            }
         }
         (ElementKind::Detail(dt), HandleKind::DetailWidth | HandleKind::DetailSpacing) => {
             let frame = creabim_core::DrawingFrame::of(model, dt.view).ok_or("its view is gone")?;

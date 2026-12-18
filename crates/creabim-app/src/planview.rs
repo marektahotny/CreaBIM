@@ -129,6 +129,9 @@ pub enum Tool {
     /// A drafted point: a small cross whose middle snaps, for a dimension
     /// to it (Bod, George 2026-12-11).
     Point,
+    /// A 2D fill (Výplň, George 2026-12-18): a closed outline hatched as
+    /// a material, its area and perimeter written in it.
+    Fill,
     /// An underfloor heating zone in a room: an edge zone, a place of
     /// reduced output or a hole, drawn as a polygon or a rectangle.
     UfhZone,
@@ -151,7 +154,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 68] = [
+    pub const ALL: [Tool; 69] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -221,6 +224,7 @@ impl Tool {
         Tool::Circle,
         Tool::Point,
         Tool::EdgeLevel,
+        Tool::Fill,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -252,6 +256,7 @@ impl Tool {
             Tool::Curve => "Curve",
             Tool::Circle => "Circle by centre",
             Tool::Point => "Point",
+            Tool::Fill => "Fill",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -321,6 +326,7 @@ impl Tool {
             Tool::Slope => "Click a sloping line (a roof, a ramp, terrain, a pipe in a section) or two points on it, then the side the arrow goes. In a plan, click a pipe: its own fall is read and kept up to date; elsewhere click two points the way it falls, its slope is typed in the top bar.",
             Tool::Line => "Click the start and the end of a line; it is drawn in this view only, in the pen and line type picked in the top bar. Snaps to ends, middles and edges; Shift keeps it square; type a length and Enter.",
             Tool::Arc => "Click the arc's start, its end, then a point it passes through; it is drawn in this view only, in the pen and line type picked in the top bar. Points snap to ends, middles and edges.",
+            Tool::Fill => "Click the corners of a fill (Shift keeps a side square, a typed length and Enter sets one); Enter, a double-click or the first corner again closes it. Its material (hatch and colour), background, outline and the area and perimeter it writes are in the top bar; drag the texts by their grips. Drawn in this view only.",
             Tool::Point => "Click where a point goes: a small cross, drawn in this view only in the pen picked in the top bar. Its middle snaps, so a dimension can be put to it; it follows the point when it is moved.",
             Tool::Circle => "Click the centre, then the radius (click, or type it and Enter), then where the arc starts and where it ends; it goes round the way the pointer goes, Space turns it. Enter or a click on its start makes a whole circle. Drawn in this view only, in the pen and line type picked in the top bar; points snap onto it.",
             Tool::Curve => "Click the points a smooth curve passes through (paths, beds, terrain edges); Enter, a double-click or a right-click finishes it, the first point again closes it. Pen and line type in the top bar; move its points later by their grips.",
@@ -5016,6 +5022,7 @@ fn plan_click(
         | Tool::Curve
         | Tool::Circle
         | Tool::Point
+        | Tool::Fill
         | Tool::Slope => Ok(()),
         // a library profile placed at the click, pulled up (MU36)
         Tool::Extrusion if state.parts.extrusion_library.is_some() => {
@@ -7604,6 +7611,8 @@ pub struct Ovr {
     /// Every line in one very thin pen, whatever its own: the building
     /// and the other trades' objects under a trade's drawing.
     pub thin: bool,
+    /// A see-through fill (Výplň): its hatch alone, nothing under it.
+    pub clear: bool,
 }
 
 impl Default for Ovr {
@@ -7616,6 +7625,7 @@ impl Default for Ovr {
             cut: 1.0,
             dashed: false,
             thin: false,
+            clear: false,
         }
     }
 }
@@ -7628,6 +7638,20 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
     let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
         return out;
     };
+    // a see-through fill drawn in this view: its hatch alone
+    for e in model.iter() {
+        if let ElementKind::Detail(d) = &e.kind {
+            if d.view == view && creabim_geom::detail::fill_clear(d) {
+                out.insert(
+                    e.id,
+                    Ovr {
+                        clear: true,
+                        ..Ovr::default()
+                    },
+                );
+            }
+        }
+    }
     let w = creabim_core::styles::view_weights(model, v);
     let cutters = creabim_core::visibility::cutters(model);
     // (networks and pipes below get their colours whether or not the
@@ -7680,6 +7704,7 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
         }
         r.proj = r.proj.clamp(0.2, 6.0);
         r.cut = r.cut.clamp(0.2, 6.0);
+        r.clear = out.get(&e.id).is_some_and(|o| o.clear);
         out.insert(e.id, r);
     }
     // a services drawing's pipes: lines in their system's colour, the
@@ -7979,7 +8004,10 @@ pub fn draw_item_with(
             ..
         } => {
             let gray = (paper::hatch_fill(*pattern) * 255.0) as u8;
+            let clear = o.clear && rgb.is_none();
             let fill = match (selected, rgb) {
+                // a see-through fill picked: washed, what is under it seen
+                (true, _) if clear => Color32::from_rgb(250, 178, 115).gamma_multiply(0.25),
                 (true, _) => Color32::from_rgb(250, 205, 160),
                 // Colour and hatch: the material's colour under it (MU32)
                 (false, Some([r, g, b])) => {
@@ -7987,7 +8015,9 @@ pub fn draw_item_with(
                 }
                 (false, None) => Color32::from_gray(gray),
             };
-            fill_polygon(painter, xf, points, fill);
+            if !clear || selected {
+                fill_polygon(painter, xf, points, fill);
+            }
             // skip hatching once it would be too dense to read, or when
             // the view turns it off
             if hatch * xf.scale as f64 > 3.0 && !o.hatch_off {

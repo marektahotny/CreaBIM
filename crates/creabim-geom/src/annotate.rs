@@ -3077,13 +3077,14 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
     for e in model.iter() {
         match &e.kind {
             ElementKind::Detail(d) if d.view == view_id => {
-                let look = creabim_core::styles::active_pack(model).membranes;
-                out.extend(crate::detail::detail_items(
-                    e.id,
-                    d,
-                    view.scale / 1000.0,
-                    look,
-                ));
+                let mm = view.scale / 1000.0;
+                if let creabim_core::DetailKind::Fill(f) = &d.kind {
+                    let m = crate::detail::fill_material(model, f);
+                    out.extend(crate::detail::fill_items(e.id, d, f, m, mm));
+                } else {
+                    let look = creabim_core::styles::active_pack(model).membranes;
+                    out.extend(crate::detail::detail_items(e.id, d, mm, look));
+                }
             }
             ElementKind::View(v) => {
                 if let Some(c) = v.callout.filter(|c| c.parent == view_id) {

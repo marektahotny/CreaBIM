@@ -40,6 +40,8 @@ struct Look {
     surface_fill: Option<[f32; 3]>,
     surface_pattern: Option<String>,
     order: i32,
+    /// A see-through fill (Výplň): its hatch alone, nothing under it.
+    clear: bool,
 }
 
 fn mix(fade: &mut f32, by: f32) {
@@ -127,6 +129,28 @@ impl Looks {
                     );
                 }
                 continue;
+            }
+            // a fill drawn in the view: its material's own pattern, and
+            // nothing under its hatch when it is see-through
+            if let ElementKind::Detail(d) = &e.kind {
+                if let creabim_core::DetailKind::Fill(f) = &d.kind {
+                    let pattern = f.material.and_then(|m| match &model.get(m)?.kind {
+                        ElementKind::Material(m) => Some((m.hatch, m.pattern.clone()?)),
+                        _ => None,
+                    });
+                    let clear = crate::detail::fill_clear(d);
+                    if pattern.is_some() || clear {
+                        by_id.insert(
+                            e.id,
+                            Look {
+                                material_pattern: pattern,
+                                clear,
+                                ..Look::default()
+                            },
+                        );
+                    }
+                    continue;
+                }
             }
             let Some(cat) = Category::of(e, &cutters) else {
                 continue;
@@ -628,8 +652,11 @@ impl Looks {
     ) {
         let (fill, pattern) = self.cut_pattern(id, hatch);
         let pts: Vec<DVec2> = points.iter().map(|p| map.to_paper(*p)).collect();
-        // Colour and hatch: the material's colour under its hatch (MU32)
-        canvas.fill_rgb(&pts, rgb.or(fill).unwrap_or([1.0; 3]));
+        // Colour and hatch: the material's colour under its hatch (MU32);
+        // a see-through fill's hatch alone
+        if !(rgb.is_none() && self.look(id).is_some_and(|l| l.clear)) {
+            canvas.fill_rgb(&pts, rgb.or(fill).unwrap_or([1.0; 3]));
+        }
         if let Some(p) = pattern {
             let fade = self.look(id).map_or(0.0, |l| l.fade);
             let s = Stroke {

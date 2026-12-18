@@ -55,6 +55,106 @@ pub enum DetailKind {
     /// A drafted point (Bod, George 2026-12-11): a small cross on paper,
     /// its one point what snaps, so a dimension can be put to it.
     Point(LineLook),
+    /// A 2D fill (Výplň, George 2026-12-18), as CAD draws one: the path
+    /// its closed outline, hatched as one of the project's materials, on
+    /// a background or see-through, with its outline in a pen and line
+    /// type of its own, and its area and perimeter written in it.
+    Fill(FillLook),
+}
+
+/// What is under a fill's hatch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FillBack {
+    /// See-through: the hatch alone, over what is drawn under it.
+    #[default]
+    None,
+    /// White paper, covering what is drawn under it.
+    White,
+    /// The material's own colour, covering what is under it.
+    Colour,
+}
+
+impl FillBack {
+    pub const ALL: [FillBack; 3] = [FillBack::None, FillBack::White, FillBack::Colour];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FillBack::None => "See-through",
+            FillBack::White => "White",
+            FillBack::Colour => "Material colour",
+        }
+    }
+}
+
+/// A text a fill writes about itself (its area or its perimeter): shown
+/// or not, on an opaque patch or not, and where it was dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillText {
+    #[serde(default)]
+    pub show: bool,
+    /// Its text on a patch of paper, covering the hatch under it.
+    #[serde(default = "yes")]
+    pub back: bool,
+    /// Where it was dragged, from the fill's middle (drawing units); none
+    /// in its usual place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<DVec2>,
+}
+
+impl Default for FillText {
+    fn default() -> Self {
+        Self {
+            show: false,
+            back: true,
+            at: None,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// How a fill looks: see [`DetailKind::Fill`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillLook {
+    /// The project material whose hatch (and colour) it shows; none a
+    /// plain solid hatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    /// Its hatch shown.
+    #[serde(default = "yes")]
+    pub hatch: bool,
+    #[serde(default)]
+    pub back: FillBack,
+    /// Its outline drawn, in `line`.
+    #[serde(default = "yes")]
+    pub outline: bool,
+    #[serde(default)]
+    pub line: LineLook,
+    /// Its area written in it, m².
+    #[serde(default)]
+    pub area: FillText,
+    /// Its perimeter written in it, m.
+    #[serde(default)]
+    pub perimeter: FillText,
+}
+
+impl Default for FillLook {
+    fn default() -> Self {
+        Self {
+            material: None,
+            hatch: true,
+            back: FillBack::None,
+            outline: true,
+            line: LineLook::default(),
+            area: FillText {
+                show: true,
+                ..FillText::default()
+            },
+            perimeter: FillText::default(),
+        }
+    }
 }
 
 /// The pen a drafted line is drawn with: its width on paper, as
@@ -182,6 +282,7 @@ impl DetailKind {
             DetailKind::Curve(_) => "Curve",
             DetailKind::Circle(_) => "Circle by centre",
             DetailKind::Point(_) => "Point",
+            DetailKind::Fill(_) => "Fill",
         }
     }
 
@@ -198,7 +299,7 @@ impl DetailKind {
             DetailKind::Flashing => 0.003,
             DetailKind::Blocking => 0.05,
             DetailKind::Repeat { .. } => 0.065,
-            DetailKind::Region { .. } => 0.0,
+            DetailKind::Region { .. } | DetailKind::Fill(_) => 0.0,
             DetailKind::BreakLine => 0.0,
             DetailKind::Line(_)
             | DetailKind::Arc(_)
@@ -235,7 +336,10 @@ impl DetailKind {
     /// The fewest points it is made of.
     pub fn min_points(self) -> usize {
         match self {
-            DetailKind::Region { .. } | DetailKind::Arc(_) | DetailKind::Circle(_) => 3,
+            DetailKind::Region { .. }
+            | DetailKind::Fill(_)
+            | DetailKind::Arc(_)
+            | DetailKind::Circle(_) => 3,
             DetailKind::Point(_) => 1,
             _ => 2,
         }
@@ -243,7 +347,15 @@ impl DetailKind {
 
     /// Is the path closed into an outline?
     pub fn is_area(self) -> bool {
-        matches!(self, DetailKind::Region { .. })
+        matches!(self, DetailKind::Region { .. } | DetailKind::Fill(_))
+    }
+
+    /// A fill's look, for a fill.
+    pub fn fill_look(&mut self) -> Option<&mut FillLook> {
+        match self {
+            DetailKind::Fill(f) => Some(f),
+            _ => None,
+        }
     }
 }
 
@@ -340,6 +452,52 @@ impl DetailItem {
             }
         }
         Ok(())
+    }
+
+    /// The area a closed outline (a region's, a fill's) takes in, m²
+    /// in a plan or a section.
+    pub fn area(&self) -> f64 {
+        (crate::polygon::signed_area2(&self.points) / 2.0).abs()
+    }
+
+    /// A closed outline's length all round, back to its first point.
+    pub fn perimeter(&self) -> f64 {
+        let n = self.points.len();
+        if n < 2 {
+            return 0.0;
+        }
+        (0..n)
+            .map(|i| self.points[i].distance(self.points[(i + 1) % n]))
+            .sum()
+    }
+
+    /// Where a fill's texts sit when not dragged: the middle of its
+    /// outline (its centroid), or inside it where that falls outside (an
+    /// L or a U), the middle of its largest piece.
+    pub fn middle(&self) -> DVec2 {
+        let p = &self.points;
+        if p.is_empty() {
+            return DVec2::ZERO;
+        }
+        let a2 = crate::polygon::signed_area2(p);
+        let n = p.len();
+        let c = if a2.abs() > 1e-12 {
+            let mut c = DVec2::ZERO;
+            for i in 0..n {
+                let (a, b) = (p[i], p[(i + 1) % n]);
+                c += (a + b) * a.perp_dot(b);
+            }
+            c / (3.0 * a2)
+        } else {
+            p.iter().copied().sum::<DVec2>() / n as f64
+        };
+        if n < 3 || crate::polygon::contains(p, c) {
+            return c;
+        }
+        crate::polygon::fill_triangles(p)
+            .into_iter()
+            .max_by(|x, y| tri_area(x).total_cmp(&tri_area(y)))
+            .map_or(c, |t| (t[0] + t[1] + t[2]) / 3.0)
     }
 
     /// The path's length; a circle's or arc's round it.
@@ -441,6 +599,10 @@ impl DetailItem {
             _ => {}
         }
     }
+}
+
+fn tri_area(t: &[DVec2; 3]) -> f64 {
+    (t[1] - t[0]).perp_dot(t[2] - t[0]).abs()
 }
 
 /// How a view's drawing coordinates stand in the model: a plan lies level

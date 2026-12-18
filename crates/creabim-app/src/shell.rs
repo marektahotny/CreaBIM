@@ -155,6 +155,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Arc => "arc-3pt",
         Tool::Circle => "circle-centre",
         Tool::Point => "point-cross",
+        Tool::Fill => "fill-hatch",
         Tool::Curve => "curve-line",
         Tool::Radius => "radius",
         Tool::Diameter => "diameter",
@@ -1027,6 +1028,7 @@ impl CreaBimApp {
             "render3d" => self.render_items(),
             "viewstyle" => self.view_style_items(),
             "wall.location" => self.wall_location_items(),
+            "fill.material" => self.fill_material_items(),
             "chimney.type" => crate::partstool::chimney_type_items(&self.plan),
             "tempdims.ref" => self.temp_ref_items(),
             "view.reno" => self.reno_items(),
@@ -2956,6 +2958,7 @@ impl CreaBimApp {
                     self.plan.details.callout_scale = *s;
                 }
             }
+            _ if self.fill_action(head, arg) => {}
             _ if self.join_action(head, arg) => {}
             _ if self.crop_action(head, arg) => {}
             _ if self.pipe_action(head, arg) => {}
@@ -3010,6 +3013,7 @@ impl CreaBimApp {
                 | Tool::Curve
                 | Tool::Circle
                 | Tool::Point
+                | Tool::Fill
                 | Tool::Slope
         );
         match front? {
@@ -4123,6 +4127,9 @@ impl CreaBimApp {
                     "hint": "How wide the component is across its path: a batt's thickness, a course's depth",
                 }));
             }
+        }
+        if tool == Tool::Fill {
+            options.extend(self.fill_options());
         }
         if tool == Tool::Tiling {
             let (h, b) = self.plan.details.tiling;
