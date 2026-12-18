@@ -369,11 +369,15 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
         ElementKind::Sketch(k) => match (&k.net, k.mark, &k.surface) {
             (Some(n), _, _) => crate::sketch::set_network(Some(n.kind)),
             (None, Some(m), _) => crate::sketch::set_mark(Some(m)),
-            (None, None, Some(g)) => crate::sketch::set_surface(Some(g.kind)),
+            (None, None, Some(g)) => match g.turning {
+                Some(t) => crate::sketch::set_turning(Some(t)),
+                None => crate::sketch::set_surface(Some(g.kind)),
+            },
             (None, None, None) => {
                 crate::sketch::set_network(None);
                 crate::sketch::set_mark(None);
                 crate::sketch::set_surface(None);
+                crate::sketch::set_turning(None);
             }
         },
         ElementKind::Grid(g) => s.grid_group = g.group,

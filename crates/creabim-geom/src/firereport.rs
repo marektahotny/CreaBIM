@@ -106,6 +106,107 @@ fn storeys(model: &Model) -> Vec<ElementId> {
         .collect()
 }
 
+/// The access road's paragraphs (vyhl. 94/2004 § 82) from the site
+/// plan: how far it leads, its width and turning.
+fn access_paragraphs(model: &Model, setup: &creabim_core::firesetup::FireSetup) -> Vec<String> {
+    if setup.access_exempt {
+        let why = setup.access_exempt_reason.trim();
+        return vec![format!(
+            "Prístupová komunikácia sa k samostatne stojacej stavbe nebuduje (vyhl. 94/2004 § 82 ods. 2), pretože {}.",
+            if why.is_empty() { FILL.to_string() } else { why.trim_end_matches('.').to_string() }
+        )];
+    }
+    let a = crate::firecheck::access_road(model);
+    let limit = crate::firecheck::access_limit(setup.kind);
+    let name = |id: ElementId| -> String {
+        match model.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Sketch(sk)) => sk.surface.as_ref().map_or(String::new(), |g| {
+                if g.note.trim().is_empty() {
+                    creabim_core::words::tr(g.kind.label()).to_lowercase()
+                } else {
+                    g.note.trim().to_string()
+                }
+            }),
+            _ => String::new(),
+        }
+    };
+    let verdict = |d: f64| {
+        if d <= limit + 1e-6 {
+            "vyhovuje"
+        } else {
+            "nevyhovuje"
+        }
+    };
+    let mut first = format!(
+        "Prístupová komunikácia musí viesť aspoň do vzdialenosti {} m od stavby a od vchodu, cez ktorý sa predpokladá zásah{} (vyhl. 94/2004 § 82 ods. 1). ",
+        num(limit, 0),
+        if setup.kind == Kind::HousingA { " (rodinný dom)" } else { "" }
+    );
+    match (a.to_building, a.entrance()) {
+        (None, None) => first.push_str(&format!("Skutočnosť: {FILL}")),
+        (b, e) => {
+            let mut parts = vec![];
+            if let Some((id, d)) = b {
+                parts.push(format!(
+                    "{} je od stavby vzdialená {} m – {}",
+                    or_fill(&name(id)),
+                    num(d, 1),
+                    verdict(d)
+                ));
+            }
+            match e {
+                Some((_, rid, d)) => parts.push(format!(
+                    "od vchodu pre zásah ({}) {} m – {}",
+                    or_fill(&name(rid)),
+                    num(d, 1),
+                    verdict(d)
+                )),
+                None => parts.push(format!("od vchodu pre zásah {FILL}")),
+            }
+            first.push_str(&format!(
+                "Skutočnosť: {} (vzdušnou čiarou v pôdoryse).",
+                parts.join(", ")
+            ));
+        }
+    }
+    let mut out = vec![
+        first,
+        format!(
+            "Prístupová komunikácia musí mať trvale voľnú šírku najmenej 3 m a únosnosť na zaťaženie jednou nápravou vozidla najmenej 80 kN; do šírky sa nezapočítava parkovací pruh (§ 82 ods. 3). Vjazdy a prejazdy majú šírku najmenej 3,5 m a výšku najmenej 4,5 m (§ 82 ods. 4). Skutočnosť: {FILL}"
+        ),
+    ];
+    if a.drives.is_empty() {
+        out.push(format!(
+            "Neprejazdná jednopruhová prístupová komunikácia dlhšia ako 50 m musí mať na konci slučkový objazd alebo plochu na otáčanie vozidla (§ 82 ods. 5). Skutočnosť: {FILL}"
+        ));
+    }
+    for (id, len) in &a.drives {
+        out.push(if *len > 50.0 + 1e-6 {
+            format!(
+                "Prístupová komunikácia na pozemku ({}) je dlhá {} m, viac ako 50 m: ak je neprejazdná a jednopruhová, musí mať na konci slučkový objazd alebo plochu umožňujúcu otáčanie vozidla (§ 82 ods. 5): {FILL}",
+                or_fill(&name(*id)),
+                num(*len, 1)
+            )
+        } else {
+            format!(
+                "Prístupová komunikácia na pozemku ({}) je dlhá {} m, najviac 50 m: slučkový objazd ani plocha na otáčanie vozidla sa nevyžaduje (§ 82 ods. 5).",
+                or_fill(&name(*id)),
+                num(*len, 1)
+            )
+        });
+    }
+    // the turning areas drawn (George 2026-12-17)
+    for (_, _, f) in &a.turnings {
+        out.push(format!(
+            "Na konci prístupovej komunikácie je navrhnuté obratisko podľa návrhu STN 73 6110, čl. 14.1, obr. {} ({}), s voľnou zónou {} m po obvode.",
+            f.number(),
+            f.vehicle_sk(),
+            num(creabim_core::turning::FREE_ZONE, 2)
+        ));
+    }
+    out
+}
+
 /// The report of `model`, chapter by chapter.
 pub fn report(model: &Model) -> Vec<Chapter> {
     let info = model
@@ -678,14 +779,7 @@ pub fn report(model: &Model) -> Vec<Chapter> {
     out.push(chapter("6. Technické zariadenia", p));
 
     // 7. Prístupy a protipožiarne vybavenie
-    let mut p = vec![
-        format!(
-            "Prístupová komunikácia musí viesť aspoň do vzdialenosti 30 m od stavby a od vchodu, cez ktorý sa predpokladá zásah; k rodinnému domu najviac 50 m (vyhl. 94/2004 § 82 ods. 1). Musí mať trvale voľnú šírku najmenej 3 m (§ 82 ods. 3). Skutočnosť: {FILL}"
-        ),
-        format!(
-            "Neprejazdná jednopruhová prístupová komunikácia dlhšia ako 50 m musí mať na konci slučkový objazd alebo plochu na otáčanie vozidla (§ 82 ods. 5). Skutočnosť: {FILL}"
-        ),
-    ];
+    let mut p = access_paragraphs(model, &setup);
     p.push(match fh.as_ref() {
         Some(f) if f.height <= 9.0 + 1e-9 => format!(
             "Požiarna výška stavby h = {} m ≤ 9 m: nástupná plocha nemusí byť vybudovaná (vyhl. 94/2004 § 83 ods. 1 písm. a)).",

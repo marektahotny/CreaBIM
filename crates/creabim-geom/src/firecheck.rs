@@ -190,6 +190,7 @@ pub fn check(model: &Model) -> Vec<Finding> {
     doors(model, &mut out);
     penetrations(model, &mut out);
     routes(model, &s, &mut out);
+    access_roads(model, &s, &mut out);
     access(model, &s, &mut out);
     water(model, &s, &mut out);
     if s.regime() == Regime::Change0802 {
@@ -2887,6 +2888,344 @@ fn routes(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
     }
 }
 
+/// How far the fire brigade's vehicles get (decree 94/2004 Z. z. § 82):
+/// the access roads are the outlines of ground surface fire vehicles
+/// drive ([`creabim_core::utility::GroundSurface::is_fire_access`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessRoad {
+    /// The access road nearest the building and straight from it to the
+    /// nearest outer wall's face, m.
+    pub to_building: Option<(ElementId, f64)>,
+    /// The entrance marks of the site plan (Vstup do objektu), each with
+    /// the access road nearest it and the straight distance, m.
+    pub entrances: Vec<(ElementId, ElementId, f64)>,
+    /// The access roads on the plot (not a road by kind): each its
+    /// length, the greatest distance across it, m.
+    pub drives: Vec<(ElementId, f64)>,
+    /// The turning areas laid from a figure of the draft STN 73 6110
+    /// (14.1): each its outline and figure.
+    pub turnings: Vec<(
+        ElementId,
+        Vec<glam::DVec2>,
+        creabim_core::turning::TurningFigure,
+    )>,
+}
+
+impl AccessRoad {
+    /// The entrance the brigade comes in by: the nearest the roads.
+    pub fn entrance(&self) -> Option<(ElementId, ElementId, f64)> {
+        self.entrances
+            .iter()
+            .copied()
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+    }
+
+    /// Whether any access road is drawn.
+    pub fn any(&self) -> bool {
+        self.to_building.is_some() || !self.entrances.is_empty() || !self.drives.is_empty()
+    }
+}
+
+/// § 82 (1): 30 m, a family house 50 m.
+pub fn access_limit(kind: Kind) -> f64 {
+    if kind == Kind::HousingA {
+        50.0
+    } else {
+        30.0
+    }
+}
+
+fn seg_point(a: glam::DVec2, b: glam::DVec2, p: glam::DVec2) -> f64 {
+    let ab = b - a;
+    let t = if ab.length_squared() > 1e-12 {
+        ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a + ab * t).distance(p)
+}
+
+fn seg_seg(a: glam::DVec2, b: glam::DVec2, c: glam::DVec2, d: glam::DVec2) -> f64 {
+    let cross = |u: glam::DVec2, v: glam::DVec2| u.x * v.y - u.y * v.x;
+    let (r, q) = (b - a, d - c);
+    let den = cross(r, q);
+    if den.abs() > 1e-12 {
+        let t = cross(c - a, q) / den;
+        let u = cross(c - a, r) / den;
+        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            return 0.0;
+        }
+    }
+    seg_point(a, b, c)
+        .min(seg_point(a, b, d))
+        .min(seg_point(c, d, a))
+        .min(seg_point(c, d, b))
+}
+
+fn inside(poly: &[glam::DVec2], p: glam::DVec2) -> bool {
+    let mut odd = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// Straight from the outline `poly` to the segment `a`–`b`, m: none
+/// inside it.
+fn poly_seg(poly: &[glam::DVec2], a: glam::DVec2, b: glam::DVec2) -> f64 {
+    if inside(poly, a) || inside(poly, b) {
+        return 0.0;
+    }
+    let n = poly.len();
+    (0..n)
+        .map(|i| seg_seg(poly[i], poly[(i + 1) % n], a, b))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The access roads of the site plan and how far they are from the
+/// building and its entrances, straight in plan.
+pub fn access_road(model: &Model) -> AccessRoad {
+    let mut roads: Vec<(ElementId, Vec<glam::DVec2>, bool)> = vec![];
+    let mut turnings = vec![];
+    let mut entries: Vec<(ElementId, glam::DVec2)> = vec![];
+    for e in model.iter() {
+        let ElementKind::Sketch(sk) = &e.kind else {
+            continue;
+        };
+        if sk.mark == Some(creabim_core::utility::SiteMark::EntryBuilding) {
+            if let Some(p) = sk.points.first() {
+                entries.push((e.id, sk.plane.to_model(*p).truncate()));
+            }
+            continue;
+        }
+        let Some(g) = &sk.surface else {
+            continue;
+        };
+        if !sk.closed || sk.net.is_some() || sk.mark.is_some() || !g.is_fire_access() {
+            continue;
+        }
+        let poly: Vec<glam::DVec2> = sk
+            .points
+            .iter()
+            .map(|p| sk.plane.to_model(*p).truncate())
+            .collect();
+        if poly.len() >= 3 {
+            // a turning area is no drive of its own
+            if let Some(t) = g.turning {
+                turnings.push((e.id, poly.clone(), t.figure));
+            }
+            roads.push((e.id, poly, g.kind.is_road() || g.turning.is_some()));
+        }
+    }
+    let mut out = AccessRoad {
+        to_building: None,
+        entrances: vec![],
+        drives: vec![],
+        turnings,
+    };
+    let walls = crate::firezones::outer_walls(model);
+    for (id, poly, road) in &roads {
+        if !road {
+            let mut len: f64 = 0.0;
+            for a in poly {
+                for b in poly {
+                    len = len.max(a.distance(*b));
+                }
+            }
+            out.drives.push((*id, len));
+        }
+        let d = walls
+            .iter()
+            .map(|w| (poly_seg(poly, w.wall.start, w.wall.end) - w.wall.thickness / 2.0).max(0.0))
+            .fold(f64::INFINITY, f64::min);
+        if d.is_finite() && out.to_building.is_none_or(|x| d < x.1) {
+            out.to_building = Some((*id, d));
+        }
+    }
+    for (eid, p) in entries {
+        let best = roads
+            .iter()
+            .map(|(id, poly, _)| (*id, poly_seg(poly, p, p)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((rid, d)) = best {
+            out.entrances.push((eid, rid, d));
+        }
+    }
+    out
+}
+
+/// The access road for fire vehicles (§ 82): how far it leads to the
+/// building and the entrance, its width and bearing, gates, turning.
+fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
+    const WHAT: &str = "Access road for fire vehicles";
+    if s.access_exempt {
+        out.push(
+            Finding::new(Step::Access, Verdict::Info, tr(WHAT))
+                .need(tr("not built to a free-standing building where its cost would be out of proportion, or in a hard-to-reach or remote place; the fire brigade's authority must accept the reason"))
+                .have(if s.access_exempt_reason.trim().is_empty() {
+                    tr("reason not given")
+                } else {
+                    s.access_exempt_reason.trim().to_string()
+                })
+                .article("vyhl. 94/2004 § 82 ods. 2"),
+        );
+        if s.access_exempt_reason.trim().is_empty() {
+            out.push(
+                Finding::new(Step::Access, Verdict::NeedsInput, tr(WHAT))
+                    .need(tr("the reason in Project information → Fire safety"))
+                    .article("vyhl. 94/2004 § 82 ods. 2"),
+            );
+        }
+        return;
+    }
+    let a = access_road(model);
+    let limit = access_limit(s.kind);
+    let need = format!(
+        "{} {} m{}",
+        tr("leads to within"),
+        num(limit, 0),
+        if s.kind == Kind::HousingA {
+            format!(" ({})", tr("family house"))
+        } else {
+            String::new()
+        }
+    );
+    if !a.any() {
+        out.push(
+            Finding::new(Step::Access, Verdict::NeedsInput, tr(WHAT))
+                .need(format!(
+                    "{}: {}",
+                    need,
+                    tr("draw the road in the site plan as a Kind of surface (asphalt or concrete road), or switch a drive on as an access road")
+                ))
+                .article("vyhl. 94/2004 § 82 ods. 1"),
+        );
+        return;
+    }
+    let straight = tr("straight in plan; along the way the brigade walks it is longer");
+    if let Some((id, d)) = a.to_building {
+        out.push(
+            Finding::new(
+                Step::Access,
+                if d <= limit + 1e-6 {
+                    Verdict::Complies
+                } else {
+                    Verdict::Fails
+                },
+                format!("{} – {}", tr(WHAT), tr("to the building")),
+            )
+            .at(id)
+            .need(need.clone())
+            .have(format!("{} m, {}", num(d, 1), straight))
+            .article("vyhl. 94/2004 § 82 ods. 1"),
+        );
+    }
+    match a.entrance() {
+        Some((eid, _, d)) => out.push(
+            Finding::new(
+                Step::Access,
+                if d <= limit + 1e-6 {
+                    Verdict::Complies
+                } else {
+                    Verdict::Fails
+                },
+                format!(
+                    "{} – {}",
+                    tr(WHAT),
+                    tr("to the entrance for the intervention")
+                ),
+            )
+            .at(eid)
+            .need(need.clone())
+            .have(format!("{} m, {}", num(d, 1), straight))
+            .article("vyhl. 94/2004 § 82 ods. 1"),
+        ),
+        None => out.push(
+            Finding::new(
+                Step::Access,
+                Verdict::NeedsInput,
+                format!(
+                    "{} – {}",
+                    tr(WHAT),
+                    tr("to the entrance for the intervention")
+                ),
+            )
+            .need(format!(
+                "{}: {}",
+                need,
+                tr("set the mark Entrance to the building in the site plan")
+            ))
+            .article("vyhl. 94/2004 § 82 ods. 1"),
+        ),
+    }
+    let failed = a.to_building.is_some_and(|x| x.1 > limit + 1e-6)
+        || a.entrance().is_some_and(|x| x.2 > limit + 1e-6);
+    if failed {
+        out.push(
+            Finding::new(Step::Access, Verdict::Info, tr(WHAT))
+                .need(tr("lead a drive on the plot (at least 3 m wide, 80 kN on one axle) nearer and switch it on as an access road, or for a free-standing building give the reason why none is built"))
+                .article("vyhl. 94/2004 § 82 ods. 1, 2"),
+        );
+    }
+    for (id, len) in &a.drives {
+        // a turning area laid at it (touching, or within a metre)
+        let poly = match model.get(*id).map(|e| &e.kind) {
+            Some(ElementKind::Sketch(sk)) => sk
+                .points
+                .iter()
+                .map(|p| sk.plane.to_model(*p).truncate())
+                .collect(),
+            _ => vec![],
+        };
+        let turning = a.turnings.iter().find(|(_, t, _)| {
+            poly.len() >= 3
+                && (0..t.len()).any(|i| poly_seg(&poly, t[i], t[(i + 1) % t.len()]) < 1.0)
+        });
+        out.push(
+            Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
+                .at(*id)
+                .need(tr("a free width of at least 3 m, without a parking lane; at least 80 kN on one axle"))
+                .article("vyhl. 94/2004 § 82 ods. 3"),
+        );
+        out.push(
+            Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
+                .at(*id)
+                .need(tr(
+                    "gateways onto it and passages on it at least 3,5 m wide and 4,5 m high",
+                ))
+                .article("vyhl. 94/2004 § 82 ods. 4"),
+        );
+        out.push(
+            Finding::new(
+                Step::Access,
+                if *len <= 50.0 + 1e-6 || turning.is_some() {
+                    Verdict::Complies
+                } else {
+                    Verdict::NeedsInput
+                },
+                tr("Turning at the end of the access road"),
+            )
+            .at(*id)
+            .need(tr("a dead-end one-lane access road longer than 50 m: a loop or an area to turn the vehicle at its end"))
+            .have(match turning {
+                Some((_, _, f)) => format!(
+                    "{} {} m, {} {}",
+                    tr("length"),
+                    num(*len, 1),
+                    tr("turning area of the draft STN 73 6110, fig."),
+                    f.number()
+                ),
+                None => format!("{} {} m", tr("length"), num(*len, 1)),
+            })
+            .article("vyhl. 94/2004 § 82 ods. 5"),
+        );
+    }
+}
+
 /// The fire brigade's access: the area for its vehicles (§ 83), the
 /// internal intervention route (§ 84), the fire lift (§ 85) and fire
 /// ladders (§ 86 (3)).
@@ -3986,6 +4325,150 @@ mod escape_tests {
         };
         assert_eq!(place(-120.0).verdict, Verdict::Fails);
         assert_eq!(place(-30.0).verdict, Verdict::Complies);
+    }
+
+    /// A road outline `gap` m west of the house's walls, an entrance mark
+    /// on the house's west face, and the access rows.
+    fn road_rows(
+        gap: f64,
+        kind: creabim_core::utility::SurfaceKind,
+        flag: Option<bool>,
+    ) -> Vec<Finding> {
+        road_rows_turning(gap, kind, flag, false)
+    }
+
+    /// As [`road_rows`], a turning area of figure 38 laid at the road's
+    /// north end if `turn`.
+    fn road_rows_turning(
+        gap: f64,
+        kind: creabim_core::utility::SurfaceKind,
+        flag: Option<bool>,
+        turn: bool,
+    ) -> Vec<Finding> {
+        let mut m = house(FireSetup {
+            kind: Kind::HousingA,
+            ..Default::default()
+        });
+        let walls = crate::firezones::outer_walls(&m);
+        let west = walls
+            .iter()
+            .map(|w| w.wall.start.x.min(w.wall.end.x) - w.wall.thickness / 2.0)
+            .fold(f64::INFINITY, f64::min);
+        let y = walls
+            .iter()
+            .map(|w| w.wall.start.y)
+            .fold(f64::INFINITY, f64::min)
+            + 1.0;
+        let x = west - gap;
+        let mut road = creabim_core::Sketch::polyline(
+            None,
+            creabim_core::Workplane::ground(0.0),
+            vec![
+                glam::DVec2::new(x - 6.0, y - 40.0),
+                glam::DVec2::new(x, y - 40.0),
+                glam::DVec2::new(x, y + 40.0),
+                glam::DVec2::new(x - 6.0, y + 40.0),
+            ],
+            true,
+        );
+        road.surface = Some(creabim_core::utility::GroundSurface {
+            kind,
+            note: String::new(),
+            fire_access: flag,
+            turning: None,
+        });
+        let mut entry = creabim_core::Sketch::polyline(
+            None,
+            creabim_core::Workplane::ground(0.0),
+            vec![
+                glam::DVec2::new(west - 1.0, y),
+                glam::DVec2::new(west - 1.0, y + 1.0),
+            ],
+            false,
+        );
+        entry.mark = Some(creabim_core::utility::SiteMark::EntryBuilding);
+        if turn {
+            let area = creabim_core::turning::TurningArea::default();
+            let s = creabim_core::turning::shape(area);
+            let o = glam::DVec2::new(x - 3.0, y + 40.0);
+            let mut t = creabim_core::Sketch::polyline(
+                None,
+                creabim_core::Workplane::ground(0.0),
+                s.points
+                    .iter()
+                    .map(|p| o + glam::DVec2::Y.rotate(*p))
+                    .collect(),
+                true,
+            );
+            t.kinds = s.kinds;
+            t.surface = Some(creabim_core::utility::GroundSurface {
+                turning: Some(area),
+                ..Default::default()
+            });
+            creabim_core::Transaction::new("t")
+                .insert(creabim_core::Element::new("T", ElementKind::Sketch(t)))
+                .apply(&mut m)
+                .unwrap();
+        }
+        creabim_core::Transaction::new("r")
+            .insert(creabim_core::Element::new("R", ElementKind::Sketch(road)))
+            .insert(creabim_core::Element::new("E", ElementKind::Sketch(entry)))
+            .apply(&mut m)
+            .unwrap();
+        rows(&m, Step::Access)
+            .into_iter()
+            .filter(|f| f.article.starts_with("vyhl. 94/2004 § 82"))
+            .collect()
+    }
+
+    #[test]
+    fn a_family_house_too_far_from_the_road_fails() {
+        use creabim_core::utility::SurfaceKind;
+        let to_building = tr("to the building");
+        let far = road_rows(54.0, SurfaceKind::AsphaltRoad, None);
+        let row = far.iter().find(|f| f.what.ends_with(&to_building)).unwrap();
+        assert_eq!(row.verdict, Verdict::Fails);
+        assert!(row.have.starts_with("54,0 m"), "{}", row.have);
+        let entry = far
+            .iter()
+            .find(|f| {
+                f.what
+                    .ends_with(&tr("to the entrance for the intervention"))
+            })
+            .unwrap();
+        assert_eq!(entry.verdict, Verdict::Fails);
+        assert!(entry.have.starts_with("53,0 m"), "{}", entry.have);
+        let near = road_rows(40.0, SurfaceKind::AsphaltRoad, None);
+        assert!(near
+            .iter()
+            .filter(|f| f.what.starts_with(&tr("Access road for fire vehicles"))
+                && f.verdict != Verdict::Info)
+            .all(|f| f.verdict == Verdict::Complies));
+        // a paved area is no access road until switched on
+        let paved = road_rows(10.0, SurfaceKind::PavedArea, None);
+        assert!(paved.iter().any(|f| f.verdict == Verdict::NeedsInput));
+        let drive = road_rows(10.0, SurfaceKind::PavedArea, Some(true));
+        let turn = drive
+            .iter()
+            .find(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
+            .unwrap();
+        assert_eq!(turn.verdict, Verdict::NeedsInput, "80 m long drive");
+        // a turning area of the draft STN 73 6110 at its end
+        let drive = road_rows_turning(10.0, SurfaceKind::PavedArea, Some(true), true);
+        let turn = drive
+            .iter()
+            .find(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
+            .unwrap();
+        assert_eq!(turn.verdict, Verdict::Complies);
+        assert!(turn.have.ends_with(" 38"), "{}", turn.have);
+        assert_eq!(
+            drive
+                .iter()
+                .filter(|f| f.article == "vyhl. 94/2004 § 82 ods. 5")
+                .count(),
+            1,
+            "the turning area is no drive of its own"
+        );
     }
 
     #[test]

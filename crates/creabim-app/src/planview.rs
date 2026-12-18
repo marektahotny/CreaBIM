@@ -6563,11 +6563,16 @@ fn sketch_tool(
         Some(d) => match d.click(on_plane?) {
             Some(Click::Closed) => finish(doc, state, selection, true),
             // a site plan symbol: its point, then the way it faces
-            Some(Click::Added) if crate::sketch::mark().is_some() && d.points.len() >= 2 => {
+            Some(Click::Added)
+                if (crate::sketch::mark().is_some() || crate::sketch::turning().is_some())
+                    && d.points.len() >= 2 =>
+            {
                 finish(doc, state, selection, false)
             }
             Some(Click::Added) => {
-                state.status = Some(if crate::sketch::mark().is_some() {
+                state.status = Some(if crate::sketch::turning().is_some() {
+                    crate::i18n::tr("Now click along the road, the way into the turning area.")
+                } else if crate::sketch::mark().is_some() {
                     crate::i18n::tr("Now click the way it faces (an entrance: where it leads).")
                 } else {
                     crate::sketch::hint(d.shape, Some(d))
@@ -12852,6 +12857,8 @@ mod tests {
         sk.surface = Some(creabim_core::utility::GroundSurface {
             kind: creabim_core::utility::SurfaceKind::GreenStrip,
             note: String::new(),
+            fire_access: None,
+            turning: None,
         });
         let e = Element::new("Sketch", ElementKind::Sketch(sk));
         let id = e.id;

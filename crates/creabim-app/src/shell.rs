@@ -2222,6 +2222,19 @@ impl CreaBimApp {
                     );
                 }
             }
+            // the sketch tool laying a turning area of the draft STN
+            // 73 6110 at the end of a road (George 2026-12-17)
+            "site" if arg == "turning" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Sketch) {
+                    self.run_action(ctx, &format!("tool:{i}"));
+                    let t = crate::sketch::turning().unwrap_or_default();
+                    crate::sketch::set_turning(Some(t));
+                    self.shell.tab_tool = Some(Tool::Sketch);
+                    self.status = crate::i18n::tr(
+                        "Turning area: click the road's axis where it starts to widen, then along the road the way into it. The figure of the draft STN 73 6110 (34, 35, 36 or 38) and its side are in Properties.",
+                    );
+                }
+            }
             "tab" => {
                 if let Some(i) = index.filter(|i| *i < crate::tooltabs::TABS.len()) {
                     self.shell.settings.tools_tab = i;
@@ -2252,6 +2265,7 @@ impl CreaBimApp {
                         crate::sketch::set_network(None);
                         crate::sketch::set_mark(None);
                         crate::sketch::set_surface(None);
+                        crate::sketch::set_turning(None);
                     }
                     // a chain begun in 3D ends with its tool (MU40)
                     self.pending_3d = None;

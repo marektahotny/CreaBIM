@@ -1773,6 +1773,8 @@ mod tests {
         sk.surface = Some(creabim_core::utility::GroundSurface {
             kind: creabim_core::utility::SurfaceKind::GreenStrip,
             note: String::new(),
+            fire_access: None,
+            turning: None,
         });
         let tx = tx.insert(Element::new("surface", ElementKind::Sketch(sk)));
         doc.commit(tx).unwrap();

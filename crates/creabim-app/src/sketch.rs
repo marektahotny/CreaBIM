@@ -189,6 +189,7 @@ pub fn set_network(kind: Option<creabim_core::utility::NetKind>) {
     if kind.is_some() {
         set_mark(None);
         set_surface(None);
+        clear_turning();
     }
 }
 
@@ -208,6 +209,35 @@ pub fn set_surface(kind: Option<creabim_core::utility::SurfaceKind>) {
     }
     if kind.is_some() {
         if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = MARK.lock() {
+            *n = None;
+        }
+        clear_turning();
+    }
+}
+
+static TURNING: std::sync::Mutex<Option<creabim_core::turning::TurningArea>> =
+    std::sync::Mutex::new(None);
+
+/// The turning area the sketch tool lays now (the Cadastre tab's
+/// "Turning area": two clicks, the road's axis where it starts to widen
+/// and the way into it), or none.
+pub fn turning() -> Option<creabim_core::turning::TurningArea> {
+    TURNING.lock().map(|n| *n).unwrap_or(None)
+}
+
+/// Make the sketch tool lay turning areas like `t`, or not.
+pub fn set_turning(t: Option<creabim_core::turning::TurningArea>) {
+    if let Ok(mut n) = TURNING.lock() {
+        *n = t;
+    }
+    if t.is_some() {
+        if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = SURFACE.lock() {
             *n = None;
         }
         if let Ok(mut n) = MARK.lock() {
@@ -250,6 +280,13 @@ pub fn set_mark(m: Option<creabim_core::utility::SiteMark>) {
         if let Ok(mut n) = SURFACE.lock() {
             *n = None;
         }
+        clear_turning();
+    }
+}
+
+fn clear_turning() {
+    if let Ok(mut n) = TURNING.lock() {
+        *n = None;
     }
 }
 
@@ -521,7 +558,25 @@ impl SketchDraft {
                 Some(ElementKind::View(w)) if w.graphics.range.is_site())
         });
         // drawn with the Cadastre tab's utility network button
-        if let Some(m) = mark() {
+        if let Some(t) = turning() {
+            // a turning area: its figure laid from the two clicks
+            let [a, b, ..] = sketch.points[..] else {
+                return Ok(None);
+            };
+            let x = (b - a).normalize_or_zero();
+            if x == DVec2::ZERO {
+                return Ok(None);
+            }
+            let s = creabim_core::turning::shape(t);
+            sketch.points = s.points.iter().map(|p| a + x.rotate(*p)).collect();
+            sketch.kinds = s.kinds;
+            sketch.circle = None;
+            sketch.closed = true;
+            sketch.surface = Some(creabim_core::utility::GroundSurface {
+                turning: Some(t),
+                ..Default::default()
+            });
+        } else if let Some(m) = mark() {
             sketch.mark = Some(m);
             sketch.points.truncate(2);
             sketch.closed = false;
@@ -540,10 +595,14 @@ impl SketchDraft {
             sketch.surface = Some(creabim_core::utility::GroundSurface {
                 kind,
                 note: String::new(),
+                fire_access: None,
+                turning: None,
             });
         }
         // named for what it is, so it reads in Properties and lists
-        let name = if is_surface(&sketch) {
+        let name = if sketch.surface.as_ref().is_some_and(|g| g.turning.is_some()) {
+            crate::i18n::t("Turning area").to_string()
+        } else if is_surface(&sketch) {
             crate::i18n::t("Kind of surface").to_string()
         } else {
             "Sketch".to_string()
@@ -1208,6 +1267,8 @@ pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str
                     let mut g = sk.surface.clone().unwrap_or(GroundSurface {
                         kind: k,
                         note: String::new(),
+                        fire_access: None,
+            turning: None,
                     });
                     g.kind = k;
                     sk.surface = Some(g);
@@ -1229,6 +1290,51 @@ pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str
                 label = Some("Kind of surface");
             }
         });
+        if let Some(mut area) = g.turning {
+            let was = area;
+            // the figure's number alone in the box, its vehicle written
+            // whole under it (no cut text)
+            crate::app::helpui::combo(ui, "Turning area")
+                .selected_text(format!("{} {}", t("Fig."), area.figure.number()))
+                .width(width)
+                .show_ui(ui, |ui| {
+                    for f in creabim_core::turning::TurningFigure::ALL {
+                        ui.selectable_value(&mut area.figure, f, t(f.label()));
+                    }
+                })
+                .response
+                .on_hover_text(t(
+                    "The figure of the draft STN 73 6110 for public discussion (14.1) it is laid from: its outline, the free zone of 1,00 m round it and its dimensions, as the figure draws them. Changing it lays the new figure at the same mouth.",
+                ));
+            ui.add(egui::Label::new(egui::RichText::new(t(area.figure.label())).small()).wrap());
+            if area.figure.one_sided() {
+                crate::props::switch(ui, &mut area.mirrored, "Widens to the right")
+                    .on_hover_text(t(
+                        "The draft lays a one-sided turning area on the left of the way in (14.1.5); switch on to mirror it.",
+                    ));
+            }
+            if area != was {
+                // laid anew at the same mouth, if the outline still is the
+                // figure's
+                if let Some((o, x)) = creabim_core::turning::frame_of(was, &sk.points) {
+                    let s = creabim_core::turning::shape(area);
+                    sk.points = s.points.iter().map(|p| o + x.rotate(*p)).collect();
+                    sk.kinds = s.kinds;
+                    g.turning = Some(area);
+                    label = Some("Turning area");
+                }
+            }
+        }
+        let mut on = g.is_fire_access();
+        if crate::props::switch(ui, &mut on, "Fire access road")
+            .on_hover_text(t(
+                "Decree 94/2004 Z. z. § 82 (3): a free width of at least 3 m and at least 80 kN on one axle, a parking lane not counted. A road counts unless switched off; switch it on for a drive on the plot only where it is built so. The fire safety check measures the distance to the building and its entrance from these.",
+            ))
+            .changed()
+        {
+            g.fire_access = if on == g.kind.is_road() { None } else { Some(on) };
+            label = Some("Kind of surface");
+        }
     }
     label
 }
