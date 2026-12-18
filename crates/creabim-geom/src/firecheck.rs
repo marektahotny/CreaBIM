@@ -2993,6 +2993,20 @@ pub fn access_road(model: &Model) -> AccessRoad {
     let mut turnings = vec![];
     let mut entries: Vec<(ElementId, glam::DVec2)> = vec![];
     for e in model.iter() {
+        // a road or footpath laid along its axis (crate::roadplan) that
+        // fire vehicles drive: a drive on the plot
+        if let Some((r, _)) = crate::roadplan::road_of(model, e.id) {
+            if r.is_fire_access() {
+                if let ElementKind::Site(s) = &e.kind {
+                    if let creabim_core::site::SiteForm::Area { boundary, .. } = &s.form {
+                        if boundary.len() >= 3 {
+                            roads.push((e.id, boundary.clone(), false));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let ElementKind::Sketch(sk) = &e.kind else {
             continue;
         };
@@ -3179,18 +3193,45 @@ fn access_roads(model: &Model, s: &FireSetup, out: &mut Vec<Finding>) {
                 .iter()
                 .map(|p| sk.plane.to_model(*p).truncate())
                 .collect(),
+            Some(ElementKind::Site(s)) => match &s.form {
+                creabim_core::site::SiteForm::Area { boundary, .. } => boundary.clone(),
+                _ => vec![],
+            },
             _ => vec![],
         };
         let turning = a.turnings.iter().find(|(_, t, _)| {
             poly.len() >= 3
                 && (0..t.len()).any(|i| poly_seg(&poly, t[i], t[(i + 1) % t.len()]) < 1.0)
         });
-        out.push(
-            Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
-                .at(*id)
-                .need(tr("a free width of at least 3 m, without a parking lane; at least 80 kN on one axle"))
-                .article("vyhl. 94/2004 § 82 ods. 3"),
-        );
+        // a road laid along its axis knows its width and build-up
+        let road = crate::roadplan::road_of(model, *id);
+        let mut width = Finding::new(
+            Step::Access,
+            match road {
+                Some((r, _)) if r.total_width() + 1e-9 >= creabim_core::road::FIRE_WIDTH => {
+                    Verdict::Complies
+                }
+                Some(_) => Verdict::Fails,
+                None => Verdict::Info,
+            },
+            tr("Access road on the plot"),
+        )
+        .at(*id)
+        .need(tr(
+            "a free width of at least 3 m, without a parking lane; at least 80 kN on one axle",
+        ))
+        .article("vyhl. 94/2004 § 82 ods. 3");
+        if let Some((r, b)) = road {
+            width = width.have(format!(
+                "{} {} m{}",
+                tr("width"),
+                num(r.total_width(), 2),
+                creabim_core::paving::buildup(b)
+                    .map(|b| format!(", {} {}", tr("build-up"), crate::roadplan::short(b.name)))
+                    .unwrap_or_default()
+            ));
+        }
+        out.push(width);
         out.push(
             Finding::new(Step::Access, Verdict::Info, tr("Access road on the plot"))
                 .at(*id)

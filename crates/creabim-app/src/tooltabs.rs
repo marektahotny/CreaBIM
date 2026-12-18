@@ -204,6 +204,18 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "Outline what the ground is (asphalt road, footpath, green strip, ditch, paved area…) in the site plan. Not printed: the long profiles of the water and sewer connections split their rows by it",
             ),
             act(
+                "site:road",
+                "Road",
+                "road-axis",
+                "Lay a road along its axis: its lanes and edge strips (draft STN 73 6110, tab. 43: MOK 3,75 m), a radius at each bend (tab. 15), widened on the inside of each curve (tab. 50, TP 73 6110 tab. 30), kerbs (tab. 59) and a build-up by load (TP 01/2014). A paved area of the site: printed, in sections and the take-off; the fire safety check counts it as an access road (decree 94/2004 § 82)",
+            ),
+            act(
+                "site:footpath",
+                "Footpath",
+                "footpath",
+                "Lay a footpath along its axis: at least 1,50 m wide (draft STN 73 6110, 11.3.3), shared with cyclists 2,50 m (tab. 52), kerbs 0,08 to 0,15 m (11.3.6) and a build-up by load (TP 01/2014 lists G, H, I)",
+            ),
+            act(
                 "site:turning",
                 "Turning area",
                 "turning-area",

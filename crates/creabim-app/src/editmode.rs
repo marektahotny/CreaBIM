@@ -163,6 +163,17 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
                 SiteForm::Terrain { boundary, top, .. } => {
                     vec![flat(Ring::Outline, boundary, z + top)]
                 }
+                // a road's grips are its axis's points: its outline
+                // follows (creabim_core::road::settle)
+                SiteForm::Area {
+                    road: Some(r), top, ..
+                } => vec![RingInfo {
+                    ring: Ring::Outline,
+                    corners: r.axis.iter().map(|p| p.extend(z + top)).collect(),
+                    closed: false,
+                    normal: DVec3::Z,
+                    reshapes: true,
+                }],
                 SiteForm::Area {
                     boundary,
                     holes: h,
@@ -347,6 +358,7 @@ pub fn ring_mut(kind: &mut ElementKind, ring: Ring) -> Option<&mut Vec<DVec2>> {
             _ => None,
         },
         (ElementKind::Site(s), ring) => match (&mut s.form, ring) {
+            (SiteForm::Area { road: Some(r), .. }, Ring::Outline) => Some(&mut r.axis),
             (SiteForm::Terrain { boundary, .. }, Ring::Outline)
             | (SiteForm::Area { boundary, .. }, Ring::Outline)
             | (SiteForm::Earthwork { boundary, .. }, Ring::Outline) => Some(boundary),
@@ -764,6 +776,7 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
             SiteForm::Terrain { boundary, .. } | SiteForm::Earthwork { boundary, .. } => {
                 (boundary.clone(), true, vec![])
             }
+            SiteForm::Area { road: Some(r), .. } => (r.axis.clone(), false, vec![]),
             SiteForm::Area {
                 boundary, holes, ..
             } => (boundary.clone(), true, holes.clone()),

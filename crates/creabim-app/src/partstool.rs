@@ -1093,6 +1093,172 @@ fn chimney_height_result(ui: &mut egui::Ui, model: &Model, p: &Part) {
     }
 }
 
+/// A road's or footpath's own fields (creabim_core::road): what it is,
+/// its cross-section, speed, the radius at each bend, kerbs, and how it
+/// checks against the sources. Whether anything changed.
+fn road_fields(ui: &mut egui::Ui, r: &mut creabim_core::road::Road) -> bool {
+    use creabim_core::road::{self, RoadKind, Vehicle, Verdict};
+    let mut changed = false;
+    crate::props::section(ui, "Road or footpath");
+    crate::props::Combo::new("Kind")
+        .id_salt("road-kind")
+        .selected_text(crate::i18n::tw(r.kind.label()))
+        .show_ui(ui, |ui| {
+            for k in RoadKind::ALL {
+                if ui
+                    .selectable_label(r.kind == k, crate::i18n::tw(k.label()))
+                    .clicked()
+                    && r.kind != k
+                {
+                    r.kind = k;
+                    if !k.is_road() {
+                        r.width = if k == RoadKind::SharedPath {
+                            road::SHARED_MIN
+                        } else {
+                            road::FOOTPATH_MIN
+                        };
+                    }
+                    changed = true;
+                }
+            }
+        });
+    // the line it was clicked along: its axis, or an edge laid on a
+    // parcel's line (George 2026-12-18); the next one drawn starts so
+    crate::props::Combo::new("Drawn along")
+        .id_salt("road-along")
+        .selected_text(crate::i18n::tw(r.along.label()))
+        .show_ui(ui, |ui| {
+            for a in road::Along::ALL {
+                if ui
+                    .selectable_label(r.along == a, crate::i18n::tw(a.label()))
+                    .clicked()
+                    && r.along != a
+                {
+                    r.along = a;
+                    crate::sketch::set_road_along(a);
+                    changed = true;
+                }
+            }
+        });
+    if r.kind.is_road() {
+        crate::props::Combo::new("Lanes")
+            .id_salt("road-lanes")
+            .selected_text(r.lanes.to_string())
+            .show_ui(ui, |ui| {
+                for n in [1u8, 2] {
+                    if ui.selectable_label(r.lanes == n, n.to_string()).clicked() && r.lanes != n {
+                        r.lanes = n;
+                        changed = true;
+                    }
+                }
+            });
+        changed |= num(ui, "Lane width a", &mut r.lane, 2.0, 5.0);
+        changed |= num(ui, "Edge strip e", &mut r.edge, 0.0, 2.0);
+        weak(
+            ui,
+            format!(
+                "{} {}",
+                crate::i18n::tr("Whole width:"),
+                crate::units::len(r.total_width())
+            ),
+        );
+        crate::props::Combo::new("Design speed")
+            .id_salt("road-speed")
+            .selected_text(format!("{} km/h", r.speed))
+            .show_ui(ui, |ui| {
+                for v in road::SPEEDS {
+                    if ui
+                        .selectable_label(r.speed == v, format!("{v} km/h"))
+                        .clicked()
+                        && r.speed != v
+                    {
+                        r.speed = v;
+                        changed = true;
+                    }
+                }
+            });
+        crate::props::Combo::new("Vehicles in the curves")
+            .id_salt("road-vehicle")
+            .selected_text(crate::i18n::tw(r.vehicle.label()))
+            .show_ui(ui, |ui| {
+                for v in Vehicle::ALL {
+                    if ui
+                        .selectable_label(r.vehicle == v, crate::i18n::tw(v.label()))
+                        .clicked()
+                        && r.vehicle != v
+                    {
+                        r.vehicle = v;
+                        changed = true;
+                    }
+                }
+            });
+        changed |= crate::props::switch(ui, &mut r.widening, "Widen in the curves").changed();
+    } else {
+        changed |= num(ui, "Width", &mut r.width, 0.5, 10.0);
+    }
+    let mut fire = r.is_fire_access();
+    if crate::props::switch(ui, &mut fire, "Fire access road (§ 82)").changed() {
+        r.fire_access = Some(fire);
+        changed = true;
+    }
+    // the radius at each bend
+    let n = r.axis.len();
+    if n > 2 {
+        r.radii.resize(n, 0.0);
+        let laid = r.curves();
+        for i in 1..n - 1 {
+            let text = format!("{} {}", crate::i18n::tr("Radius at point"), i + 1);
+            if num(ui, &text, &mut r.radii[i], 0.0, 1000.0) {
+                changed = true;
+            }
+            if let Some(c) = laid.iter().find(|c| c.vertex == i) {
+                if c.radius + 1e-6 < c.set {
+                    weak(
+                        ui,
+                        format!(
+                            "{} {}",
+                            crate::i18n::tr("Laid:"),
+                            crate::units::len(c.radius)
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    // kerbs each side
+    for (k, side) in ["Kerb on the left", "Kerb on the right"].iter().enumerate() {
+        let mut on = r.kerbs[k].is_some();
+        if crate::props::switch(ui, &mut on, *side).changed() {
+            r.kerbs[k] = on.then_some(if r.kind.is_road() { 0.03 } else { 0.12 });
+            changed = true;
+        }
+        if let Some(h) = &mut r.kerbs[k] {
+            changed |= num(ui, "Kerb height above the surface", h, 0.0, 0.3);
+        }
+    }
+    // how it checks
+    crate::props::section(ui, "Check by the draft STN 73 6110");
+    for c in road::checks(r) {
+        let (mark, colour) = match c.verdict {
+            Verdict::Complies => ("✔", Some(egui::Color32::from_rgb(40, 150, 70))),
+            Verdict::Fails => ("✖", Some(ui.visuals().error_fg_color)),
+            Verdict::Info => ("ℹ", None),
+        };
+        let mut head = egui::RichText::new(format!("{mark} {}", c.what)).strong();
+        if let Some(col) = colour {
+            head = head.color(col);
+        }
+        ui.add(egui::Label::new(head).wrap());
+        let mut body = format!("{} {}", crate::i18n::tr("Needs:"), c.need);
+        if !c.have.is_empty() {
+            body.push_str(&format!("\n{} {}", crate::i18n::tr("Has:"), c.have));
+        }
+        body.push_str(&format!("\n{}", c.source));
+        weak(ui, body);
+    }
+    changed
+}
+
 fn num(ui: &mut egui::Ui, text: &str, v: &mut f64, lo: f64, hi: f64) -> bool {
     crate::props::row(ui, text, |ui| {
         crate::props::fill(ui, crate::units::drag(v).range(lo..=hi)).changed()
@@ -1481,8 +1647,14 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             pattern,
             layers,
             buildup,
+            road,
             ..
         } => {
+            if let Some(r) = road {
+                if road_fields(ui, r) {
+                    label = "Road";
+                }
+            }
             if num(ui, "Top", top, -100.0, 1000.0) {
                 label = "Area top";
             }
@@ -1559,14 +1731,19 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                         }
                     }
                     if let Some((lo, hi)) = range.filter(|(lo, hi)| hi > lo) {
+                        // a technical regulation's "at least" has no top
                         weak(
                             ui,
-                            format!(
-                                "{} {:.0}–{:.0} mm",
-                                crate::i18n::tr("The maker's range:"),
-                                lo * 1000.0,
-                                hi * 1000.0
-                            ),
+                            if hi >= 1.0 {
+                                format!("{} {:.0} mm", crate::i18n::tr("At least"), lo * 1000.0)
+                            } else {
+                                format!(
+                                    "{} {:.0}–{:.0} mm",
+                                    crate::i18n::tr("The maker's range:"),
+                                    lo * 1000.0,
+                                    hi * 1000.0
+                                )
+                            },
                         );
                     }
                 }
@@ -1578,7 +1755,7 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                             "{} {} · {}",
                             crate::i18n::tr("In all"),
                             crate::units::len(*thickness),
-                            crate::i18n::tr(paving::SOURCE)
+                            crate::i18n::tr(maker.map_or(paving::SOURCE, |b| b.source))
                         ),
                     );
                 }

@@ -856,6 +856,7 @@ pub fn paving_lines(model: &Model) -> Vec<Line> {
             holes,
             thickness,
             layers,
+            buildup,
             ..
         } = &s.form
         else {
@@ -889,10 +890,24 @@ pub fn paving_lines(model: &Model) -> Vec<Line> {
             } else {
                 LayerFunction::Substrate
             };
-            let label = format!("{} – {}", crate::words::tr(&l.name), mm(l.thickness));
+            // a coat sprayed between layers has no thickness of its own
+            let label = if l.thickness > 0.0 {
+                format!("{} – {}", crate::words::tr(&l.name), mm(l.thickness))
+            } else {
+                crate::words::tr(&l.name)
+            };
             out.push(line(Some((i, f)), l.thickness, Some(label)));
         }
-        for what in [crate::paving::JOINTS, crate::paving::SUBGRADE] {
+        // the joints of paving, and what it all lies on, as its source
+        // says (PREMAC by default)
+        let b = crate::paving::buildup(buildup);
+        let joints = b.is_none_or(|b| b.joints);
+        let under = b.map_or(crate::paving::SUBGRADE, |b| b.subgrade);
+        for what in joints
+            .then_some(crate::paving::JOINTS)
+            .into_iter()
+            .chain([under])
+        {
             let mut x = line(None, 0.0, Some(crate::words::tr(what)));
             x.quantity.volume = 0.0;
             out.push(x);

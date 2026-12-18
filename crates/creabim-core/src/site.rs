@@ -63,6 +63,10 @@ pub enum SiteForm {
         /// The build-up its layers came from ("PREMAC – footpaths").
         #[serde(default, skip_serializing_if = "String::is_empty")]
         buildup: String,
+        /// A road or footpath it is laid from: its outline follows the
+        /// axis ([`crate::road`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        road: Option<crate::road::Road>,
     },
     /// Earthworks (PilonDesigner's terrain edits): a building pit dug to
     /// `bottom` (above the level) with sides sloping 1:`slope` up to the
@@ -236,6 +240,7 @@ impl Site {
                 pattern,
                 layers: vec![],
                 buildup: String::new(),
+                road: None,
             },
             material: None,
         }
@@ -628,6 +633,11 @@ pub(crate) fn controls(boundary: &[DVec2], top: f64, points: &[DVec3]) -> Vec<DV
         .filter(|c| !points.iter().any(|q| q.truncate().distance(**c) < 1e-3))
         .map(|c| c.extend(top));
     points.iter().copied().chain(corners).collect()
+}
+
+/// Turn `pts` counter-clockwise, as site outlines are kept.
+pub fn make_ccw(pts: &mut [DVec2]) {
+    ccw(pts)
 }
 
 fn ccw(pts: &mut [DVec2]) {
