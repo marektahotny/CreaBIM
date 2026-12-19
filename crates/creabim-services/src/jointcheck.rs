@@ -495,9 +495,8 @@ pub fn weld_typed(w: &WeldJoint, tables: &[ParamTable]) -> BoltResult {
     ));
     push(
         &mut out,
-        format!(
-            "Smerová metóda: √(σ kolmé² + 3·(τ kolmé² + τ rovnobežné²)) ≤ fu/(βw·γM2) (4.5.3.2, 4.1)"
-        ),
+        "Smerová metóda: √(σ kolmé² + 3·(τ kolmé² + τ rovnobežné²)) ≤ fu/(βw·γM2) (4.5.3.2, 4.1)"
+            .to_string(),
         mpa(eq),
         mpa(lim1),
         eq / lim1,
