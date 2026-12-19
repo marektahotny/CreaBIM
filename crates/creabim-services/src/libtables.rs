@@ -371,6 +371,9 @@ pub struct SectionFile {
     pub wz_cm3: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wplz_cm3: Option<f64>,
+    /// A hollow section hot finished (EN 10210); off: cold formed (EN 10219).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hot_finished: bool,
     pub source: String,
 }
 
@@ -453,6 +456,7 @@ impl Device for SectionData {
             wplz: f.wplz_cm3.map(|v| v * 1e-6),
             mass: Some(f.kg_m),
             source: leak(f.source),
+            hot_finished: shape == Shape::Hollow && f.hot_finished,
         })
     }
 
@@ -460,6 +464,10 @@ impl Device for SectionData {
         let source = match self.source {
             "STAD" => "STAD, Technical data of sections IPE, HE, UPN (stad.fr, 25. 11. 2026)",
             "Ferona" => "Ferona, a.s., katalóg hutného materiálu (ferona.cz)",
+            "Ferona EN 10219" => {
+                "Ferona, a.s., rozmery z katalógu (ferona.cz), hodnoty z geometrie EN 10219-2"
+            }
+            "EN 10210" => "EN 10210-2, rozmery bvk-pro.com Statikportal, hodnoty z geometrie normy",
             s => s,
         };
         SectionFile {
@@ -478,6 +486,7 @@ impl Device for SectionData {
             iz_cm4: tidy(self.iz * 1e8),
             wz_cm3: tidy(self.wz * 1e6),
             wplz_cm3: self.wplz.map(|v| tidy(v * 1e6)),
+            hot_finished: self.hot_finished,
             source: source.into(),
         }
     }
@@ -485,7 +494,10 @@ impl Device for SectionData {
     /// Its shape and size, as members were drawn.
     fn keeps(&self, old: &Self) -> Result<(), String> {
         let size = |s: &SectionData| [s.h, s.b, s.tw, s.tf, s.r];
-        if self.shape != old.shape || size(self).iter().zip(size(old)).any(|(a, b)| !near(*a, b)) {
+        if self.shape != old.shape
+            || self.hot_finished != old.hot_finished
+            || size(self).iter().zip(size(old)).any(|(a, b)| !near(*a, b))
+        {
             return Err("the shape or size differs from the built-in section".into());
         }
         Ok(())

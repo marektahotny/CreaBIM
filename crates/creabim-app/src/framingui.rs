@@ -194,6 +194,46 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
                         .map(|s| item(s.name.clone()))
                         .collect()
                 };
+                // hollow sections: cold formed (EN 10219) and hot finished
+                // (EN 10210) apart, each grouped by its first size (SHS by
+                // side, RHS by height)
+                let hollow = |p: &str| -> Vec<Item> {
+                    let group = |hot: bool| -> Vec<Item> {
+                        let mut groups: Vec<(String, Vec<Item>)> = vec![];
+                        for s in all
+                            .iter()
+                            .filter(|s| s.name.starts_with(p) && s.hot_finished == hot)
+                        {
+                            let key = if p == "SHS " {
+                                format!("{p}{:.0}×{:.0}", s.h * 1000.0, s.b * 1000.0)
+                            } else {
+                                format!("{p}{:.0}×…", s.h * 1000.0)
+                            };
+                            match groups.iter_mut().find(|g| g.0 == key) {
+                                Some(g) => g.1.push(item(s.name.clone())),
+                                None => groups.push((key, vec![item(s.name.clone())])),
+                            }
+                        }
+                        groups.sort_by(|x, y| {
+                            let n = |k: &str| {
+                                k[p.len()..]
+                                    .split('×')
+                                    .next()
+                                    .and_then(|v| v.parse::<f64>().ok())
+                                    .unwrap_or(0.0)
+                            };
+                            n(&x.0).total_cmp(&n(&y.0))
+                        });
+                        groups
+                            .into_iter()
+                            .map(|(k, items)| Item::sub(k, items))
+                            .collect()
+                    };
+                    vec![
+                        Item::sub("Cold formed (EN 10219)", group(false)),
+                        Item::sub("Hot finished (EN 10210)", group(true)),
+                    ]
+                };
                 let rod = f.is_some_and(|f| f.role == Role::BracingRod);
                 if rod {
                     family("Ø")
@@ -203,8 +243,8 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
                         Item::sub("HEA", family("HEA ")),
                         Item::sub("HEB", family("HEB ")),
                         Item::sub("UPN", family("UPN ")),
-                        Item::sub("SHS", family("SHS ")),
-                        Item::sub("RHS", family("RHS ")),
+                        Item::sub("SHS", hollow("SHS ")),
+                        Item::sub("RHS", hollow("RHS ")),
                         Item::sub("L", family("L ")),
                         Item::sub("Round bars", family("Ø")),
                     ]
