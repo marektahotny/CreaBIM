@@ -1702,6 +1702,8 @@ pub(crate) mod tests {
                 points,
                 ends: [None, None],
             }),
+            ends: [statics::Load::ZERO; 2],
+            ends_onto: [None; 2],
         }
     }
 
