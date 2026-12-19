@@ -192,6 +192,8 @@ mod sunui;
 pub(crate) mod terrainimport;
 #[path = "thermalui.rs"]
 mod thermalui;
+#[path = "timberjointui.rs"]
+mod timberjointui;
 #[path = "typepreview.rs"]
 mod typepreview;
 #[path = "typesui.rs"]
@@ -574,6 +576,8 @@ pub struct CreaBimApp {
     roof_check: Option<roofcheckui::RoofCheckState>,
     rebar_place: Option<rebarui::RebarPlaceState>,
     steel_frame: Option<steelframeui::SteelFrameState>,
+    /// The typed timber connection's window.
+    timber_joint: Option<timberjointui::TimberJointState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -859,6 +863,7 @@ impl CreaBimApp {
             roof_check: None,
             rebar_place: None,
             steel_frame: None,
+            timber_joint: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -16059,6 +16064,7 @@ impl eframe::App for CreaBimApp {
             roof_check_window,
             rebar_window,
             steel_frame_window,
+            timber_joint_window,
             cooling_window,
             air_balance_window,
             ducts_window,
