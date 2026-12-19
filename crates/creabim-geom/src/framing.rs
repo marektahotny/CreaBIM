@@ -256,6 +256,7 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
     };
     let mut rows = rows;
     rows.extend(bolt_rows(model, n));
+    rows.extend(hanger_rows(model, n));
     let volume: f64 = positions.iter().map(Position::volume).sum();
     let paint: f64 = positions.iter().map(Position::paint_area).sum();
     Schedule {
@@ -383,6 +384,61 @@ fn bolt_rows(model: &Model, n: usize) -> Vec<Row> {
             }
         })
         .collect()
+}
+
+/// The joist hangers under the timber, alike ones together, and the
+/// nails they take (George 2026-12-19): no maker's name, the product by
+/// its size and kind as the ETA gives it. `n` cells a row.
+fn hanger_rows(model: &Model, n: usize) -> Vec<Row> {
+    use creabim_core::hanger;
+    let mut lots: Vec<(String, usize, f64, ElementId)> = vec![];
+    let mut nails: Vec<(String, u32, ElementId)> = vec![];
+    for h in hanger::hangers(model) {
+        let name = hanger::generic_name(&h.spec.product);
+        let mass = hanger::product(&h.spec.product).map_or(0.0, |(_, p)| p.mass);
+        match lots.iter_mut().find(|x| x.0 == name) {
+            Some(x) => x.1 += 1,
+            None => lots.push((name, 1, mass, h.member)),
+        }
+        let k = hanger::product(&h.spec.product)
+            .and_then(|(_, p)| p.pattern(h.spec.nailing).map(|q| q.nh + q.nj))
+            .unwrap_or(0);
+        let nail = hanger::nail_name(&h.spec.nail);
+        match nails.iter_mut().find(|x| x.0 == nail) {
+            Some(x) => x.1 += k,
+            None => nails.push((nail, k, h.member)),
+        }
+    }
+    lots.sort_by(|a, b| a.0.cmp(&b.0));
+    nails.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out: Vec<Row> = lots
+        .into_iter()
+        .map(|(name, k, mass, id)| {
+            let mut cells = vec![String::new(); n];
+            cells[1] = if mass > 0.0 {
+                format!("{name}, {} kg/ks", comma(mass, 2))
+            } else {
+                name
+            };
+            cells[2] = k.to_string();
+            Row {
+                id,
+                cells,
+                group: false,
+            }
+        })
+        .collect();
+    out.extend(nails.into_iter().filter(|x| x.1 > 0).map(|(name, k, id)| {
+        let mut cells = vec![String::new(); n];
+        cells[1] = name;
+        cells[2] = k.to_string();
+        Row {
+            id,
+            cells,
+            group: false,
+        }
+    }));
+    out
 }
 
 /// The list of steel members (výpis oceľových prvkov): mark, member,

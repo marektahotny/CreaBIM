@@ -67,8 +67,13 @@ fn kmod(tables: &[ParamTable], service: u8, load: &str) -> Option<(f64, String)>
     if class.is_empty() {
         return None;
     }
-    statics::value(tables, statics::T_TIMBER_KMOD, &format!("solid_{service}"), &class)
-        .map(|k| (k, class))
+    statics::value(
+        tables,
+        statics::T_TIMBER_KMOD,
+        &format!("solid_{service}"),
+        &class,
+    )
+    .map(|k| (k, class))
 }
 
 /// The marks of the timber members by their ids.
@@ -185,7 +190,9 @@ fn one(
         if b.ends_onto[h.end] != Some(header) {
             row.lines.push(format!(
                 "pozor: v roznose zaťaženia leží tento koniec na inom prvku ({})",
-                b.ends_onto[h.end].map(name_of).unwrap_or_else(|| "na ničom".into())
+                b.ends_onto[h.end]
+                    .map(name_of)
+                    .unwrap_or_else(|| "na ničom".into())
             ));
         }
         let r: Load = b.ends[h.end];
@@ -204,7 +211,10 @@ fn one(
                 };
                 match kmod(tables, ss.service_class, "G") {
                     Some((k, c)) => forces.push((gg * r.g, k, format!("γG·Gk (stále, {c})"))),
-                    None => row.waits.push("kmod stáleho zaťaženia (tabuľky stat_timber_duration, stat_timber_kmod)".into()),
+                    None => row.waits.push(
+                        "kmod stáleho zaťaženia (tabuľky stat_timber_duration, stat_timber_kmod)"
+                            .into(),
+                    ),
                 }
                 if let Some(v) = var {
                     match kmod(tables, ss.service_class, v) {
@@ -220,9 +230,9 @@ fn one(
                     f2(fd)
                 ));
             }
-            _ => row
-                .waits
-                .push("návrhová reakcia: chýba γ alebo ψ (tabuľky stat_combination, stat_psi)".into()),
+            _ => row.waits.push(
+                "návrhová reakcia: chýba γ alebo ψ (tabuľky stat_combination, stat_psi)".into(),
+            ),
         }
     } else if let Some(rc) = roof {
         // a member of the krov: its frame's support on the header

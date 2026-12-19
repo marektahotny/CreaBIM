@@ -104,7 +104,7 @@ impl CreaBimApp {
     }
 
     /// The check as the window's settings (or the last written ones) say.
-    fn roof_check_now(&self) -> (Settings, RoofCheck, Vec<ParamTable>) {
+    pub(super) fn roof_check_now(&self) -> (Settings, RoofCheck, Vec<ParamTable>) {
         let s = self
             .roof_check
             .as_ref()

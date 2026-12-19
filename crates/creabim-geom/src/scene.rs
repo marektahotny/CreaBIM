@@ -983,6 +983,24 @@ fn build_scene_unjoined(
             | ElementKind::Pipe(_) => {
                 // a collar tie's bolts, steel, a piece of their own in a
                 // section (George 2026-11-27)
+                // its joist hangers, steel (George 2026-12-19)
+                if let Some(mesh) = crate::members::hangers_mesh(model, e) {
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh,
+                        color: [0.62, 0.64, 0.66],
+                        surface: METAL_SURFACE,
+                        ghost: false,
+                        layer: Some(LayerPart {
+                            index: usize::MAX,
+                            material: None,
+                            function: creabim_core::LayerFunction::Structure,
+                            core: false,
+                            priority: 0,
+                        }),
+                        finish: None,
+                    });
+                }
                 if let Some(mesh) = crate::members::collar_bolts_mesh(model, e) {
                     out.push(SceneItem {
                         id: e.id,

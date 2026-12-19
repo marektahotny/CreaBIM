@@ -928,6 +928,9 @@ impl CreaBimApp {
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
+                Item::new("statics:hangers", "Joist hangers check…")
+                    .icon("problem")
+                    .hint("Each joist hanger's force from the take-down or the roof check against its capacity by ETA-06/0270"),
                 Item::new("statics:rebar", "Reinforcement of members on a drawing…")
                     .icon("rebar-detail")
                     .hint("The reinforcement details of the cast lintels and ring beams at 1:25 onto a reinforcement drawing, their bar marks numbered for the whole project"),
@@ -975,6 +978,15 @@ impl CreaBimApp {
                     })
                     .collect();
                 v.push(Item::Separator);
+                // joist hangers where a timber beam butts into another
+                // (George 2026-12-19)
+                if key == "tab:timber" {
+                    v.push(
+                        Item::new("statics:hangers-place", "Place joist hangers on all ends")
+                            .icon("beam")
+                            .hint("Every timber beam's end that butts into another timber beam gets the tallest hanger that fits its section, fully nailed (ETA-06/0270); change it in the member's properties"),
+                    );
+                }
                 v.push(
                     Item::new(
                         if key == "tab:timber" {
