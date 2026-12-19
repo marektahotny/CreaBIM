@@ -116,10 +116,9 @@ pub struct Settings {
     pub carry: Carry,
     /// Bracing rods carry tension only.
     pub tension_only: bool,
-    /// The hollow sections are hot finished (EN 10210, buckling curve
-    /// of tab. 8.3 "zhotovené za tepla"); off: cold formed (EN 10219,
-    /// Ferona's jäkly).
-    pub hot_finished: bool,
+    /// The thinnest wall of a hollow section the check may propose in
+    /// place of a member's, mm (the designer's choice, not the norm's).
+    pub min_wall: f64,
     /// The deflection limit agreed for the project, L/x of beams (STN EN
     /// 1993-1-1:2024 9.2 gives none); none: only shown.
     pub defl_limit: Option<f64>,
@@ -141,8 +140,8 @@ impl Default for Settings {
             mesh: None,
             carry: Carry::Auto,
             tension_only: true,
-            hot_finished: false,
             defl_limit: None,
+            min_wall: 3.0,
             weld_a: 3.0,
             bolt: crate::jointcheck::BoltJoint::default(),
         }
@@ -2956,7 +2955,7 @@ fn check_members(
                 .collect();
             data.push((ci, per));
         }
-        let key = sc::curve_key(&b.section, s.hot_finished);
+        let key = sc::curve_key(&b.section);
         let curve = n
             .alpha(key, false, 235.0)
             .zip(n.alpha(key, true, 235.0))
@@ -3018,7 +3017,12 @@ fn check_members(
         let mass = |x: &SectionData| x.mass.unwrap_or(x.area * framing::STEEL_DENSITY);
         let mut cands: Vec<&SectionData> = catalogue
             .iter()
-            .filter(|x| x.shape == b.section.shape && sc::checkable(x))
+            .filter(|x| {
+                x.shape == b.section.shape
+                    && x.hot_finished == b.section.hot_finished
+                    && (x.shape != Shape::Hollow || x.tw * 1000.0 >= s.min_wall - 1e-9)
+                    && sc::checkable(x)
+            })
             .collect();
         cands.sort_by(|p, q| mass(p).total_cmp(&mass(q)));
         let best = cands.into_iter().find_map(|x| {
