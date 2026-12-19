@@ -1124,10 +1124,36 @@ pub fn check_lintel(
     let lb_min = (n.lb_min * lb_rqd).max(10.0 * bottom.1).max(100.0);
     let room = bearing * 1000.0 - c_w;
     let straight = lb_rqd.max(lb_min);
-    let (lbd, how) = if straight <= room + 1e-9 {
-        (straight, "priamy prút")
+    // α1 of a hook only where cd > 3φ (tab. 8.2); cd of bent bars and
+    // hooks = min(a/2; c1) (Figure 8.3 b): a the clear gap between the
+    // bottom bars, c1 their side cover (inside the stirrups)
+    let c1 = c_w + phi_w;
+    let gap = if bottom.0 > 1 {
+        (bm - 2.0 * c1 - bottom.0 as f64 * bottom.1) / (bottom.0 - 1) as f64
     } else {
-        ((n.alpha1_hook * lb_rqd).max(lb_min), "hák (α1, cd > 3φ)")
+        f64::INFINITY
+    };
+    let cd = (gap / 2.0).min(c1);
+    let hook_ok = cd > 3.0 * bottom.1 + 1e-9;
+    let hook_word = format!(
+        "hák, α1 = {} (cd = {:.0} mm > 3φ = {:.0} mm)",
+        f2(n.alpha1_hook),
+        cd,
+        3.0 * bottom.1
+    );
+    let (lbd, how) = if straight <= room + 1e-9 {
+        (straight, "priamy prút".to_string())
+    } else if hook_ok {
+        ((n.alpha1_hook * lb_rqd).max(lb_min), hook_word)
+    } else {
+        (
+            straight,
+            format!(
+                "aj s hákom α1 = 1,0, lebo cd = {:.0} mm ≤ 3φ = {:.0} mm (tab. 8.2)",
+                cd,
+                3.0 * bottom.1
+            ),
+        )
     };
     items.push((
         "Kotvenie v podpore (9.2.1.4, 8.4)".into(),
@@ -1681,7 +1707,12 @@ pub(crate) mod tests {
         ]
     }
 
-    fn row(ln: f64, over: f64, rest: Load, points: Vec<(f64, Load, String)>) -> statics::LineRow {
+    pub(crate) fn row(
+        ln: f64,
+        over: f64,
+        rest: Load,
+        points: Vec<(f64, Load, String)>,
+    ) -> statics::LineRow {
         statics::LineRow {
             id: ElementId::new(),
             kind: statics::LineKind::Lintel,
@@ -2053,6 +2084,29 @@ pub(crate) mod tests {
         }
     }
 
+    /// A hook shortens the anchorage (α1 = 0,7) only where cd > 3φ
+    /// (STN EN 1992-1-1 tab. 8.2, obr. 8.3 b).
+    #[test]
+    fn a_hook_needs_cd_over_three_bars() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 40.0,
+            q: Some(10.0),
+            s: Some(0.0),
+        };
+        let r = row(3.5, 0.25, rest, vec![]);
+        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.4, 0.25).unwrap();
+        let a = c
+            .items
+            .iter()
+            .find(|i| i.0.starts_with("Kotvenie v podpore"))
+            .unwrap();
+        assert!(a.1.contains("α1 = 1,0"), "{}", a.1);
+        assert!(a.2 > 1.0);
+    }
+
     /// A lintel too shallow for its load: the depth that holds.
     #[test]
     fn a_failing_lintel_gets_a_depth() {
@@ -2065,14 +2119,14 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(3.5, 0.25, rest, vec![]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.25, 0.25).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.25, 0.45).unwrap();
         assert!(!c.ok());
-        let h = deeper(&n, &tables, &s, &r, 0.25, 0.25, 0.25);
+        let h = deeper(&n, &tables, &s, &r, 0.25, 0.25, 0.45);
         assert!(h > 0.25 && h <= 1.2, "{h}");
-        assert!(check_lintel(&n, &tables, &s, &r, 0.25, h, 0.25)
+        assert!(check_lintel(&n, &tables, &s, &r, 0.25, h, 0.45)
             .unwrap()
             .ok());
-        assert!(!check_lintel(&n, &tables, &s, &r, 0.25, h - 0.05, 0.25)
+        assert!(!check_lintel(&n, &tables, &s, &r, 0.25, h - 0.05, 0.45)
             .unwrap()
             .ok());
     }

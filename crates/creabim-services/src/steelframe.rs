@@ -127,6 +127,8 @@ pub struct Settings {
     pub weld_a: f64,
     /// The bolted joint typed in the window (STN EN 1993-1-8, 3).
     pub bolt: crate::jointcheck::BoltJoint,
+    /// The fillet weld typed in the window (STN EN 1993-1-8, 4.5.3).
+    pub weld: crate::jointcheck::WeldJoint,
 }
 
 impl Default for Settings {
@@ -144,6 +146,7 @@ impl Default for Settings {
             min_wall: 3.0,
             weld_a: 3.0,
             bolt: crate::jointcheck::BoltJoint::default(),
+            weld: crate::jointcheck::WeldJoint::default(),
         }
     }
 }

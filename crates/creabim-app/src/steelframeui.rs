@@ -15,7 +15,7 @@ use super::CreaBimApp;
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing::Role;
 use creabim_core::ElementId;
-use creabim_services::jointcheck::{self as jc, BoltJoint, BoltResult, Holes};
+use creabim_services::jointcheck::{self as jc, BoltJoint, BoltResult, Holes, WeldJoint};
 use creabim_services::steelframe::{
     self, Carry, Diagram, FootForce, Quantity, Settings, SteelFrame, Verdict, FORCES,
 };
@@ -39,6 +39,8 @@ pub struct SteelFrameState {
     diagram_cache: Option<(u64, usize, Quantity, std::rc::Rc<Diagram>)>,
     /// The typed bolted joint's check, for its input and tables.
     bolt_cache: Option<(BoltJoint, usize, BoltResult)>,
+    /// The typed fillet weld's check, for its input and tables.
+    weld_cache: Option<(WeldJoint, usize, BoltResult)>,
     /// The calculation for the model's revision, both settings and the
     /// tables.
     cache: Option<(u64, Settings, String, usize, SteelFrame)>,
@@ -184,6 +186,7 @@ impl CreaBimApp {
         // recompute the frame
         let key = Settings {
             bolt: Default::default(),
+            weld: Default::default(),
             ..st.s.clone()
         };
         let fresh = matches!(&st.cache, Some((r, s, k2, k, _)) if *r == rev && *s == key && *k2 == sk && *k == tk);
@@ -1064,6 +1067,10 @@ fn joints_page(
         .id_salt("steel_frame.bolt_head")
         .default_open(true)
         .show(ui, |ui| bolt_part(ui, st, tables));
+    egui::CollapsingHeader::new(t("Fillet weld"))
+        .id_salt("steel_frame.weld_head")
+        .default_open(true)
+        .show(ui, |ui| weld_part(ui, st, tables));
 }
 
 fn welds_part(
@@ -1211,8 +1218,6 @@ fn base_part(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>
 
 fn bolt_part(ui: &mut egui::Ui, st: &mut SteelFrameState, tables: &[ParamTable]) {
     let t = crate::i18n::tr;
-    let warn = ui.visuals().warn_fg_color;
-    let err = ui.visuals().error_fg_color;
     ui.weak(t("A plate with a grid of bolts, rows along the force; the joint's shear and tension shared evenly (3.12(3)). Type the joint from the drawing or the detail."));
     bolt_form(ui, &mut st.s.bolt, tables);
     let tk = tables_key(tables);
@@ -1220,10 +1225,124 @@ fn bolt_part(ui: &mut egui::Ui, st: &mut SteelFrameState, tables: &[ParamTable])
     if !fresh {
         st.bolt_cache = Some((st.s.bolt.clone(), tk, jc::bolts(&st.s.bolt, tables)));
     }
-    let Some((_, _, res)) = &st.bolt_cache else {
-        return;
+    if let Some((_, _, res)) = &st.bolt_cache {
+        result_grid(ui, "steel_frame.bolts", res);
+    }
+}
+
+/// A typed fillet weld: the directional method (4.5.3.2) and the
+/// simplified one (4.5.3.3) beside it.
+fn weld_part(ui: &mut egui::Ui, st: &mut SteelFrameState, tables: &[ParamTable]) {
+    let t = crate::i18n::tr;
+    ui.weak(t("Equal fillet welds sharing the joint's force: along their axis and across it, parallel to one plate. Checked by the directional method (4.5.3.2); the simplified method (4.5.3.3) beside it, either one suffices."));
+    weld_form(ui, &mut st.s.weld, tables);
+    let tk = tables_key(tables);
+    let fresh = matches!(&st.weld_cache, Some((j, k, _)) if *j == st.s.weld && *k == tk);
+    if !fresh {
+        st.weld_cache = Some((st.s.weld.clone(), tk, jc::weld_typed(&st.s.weld, tables)));
+    }
+    if let Some((_, _, res)) = &st.weld_cache {
+        result_grid(ui, "steel_frame.weld", res);
+        if res.missing.is_empty() && !res.lines.is_empty() {
+            let ok = res.util <= 1.0 + 1e-9;
+            let col = if ok {
+                ui.visuals().text_color()
+            } else {
+                ui.visuals().error_fg_color
+            };
+            ui.colored_label(
+                col,
+                if ok {
+                    t("The weld meets the norm.")
+                } else {
+                    t("The weld does not meet the norm.")
+                },
+            );
+        }
+    }
+}
+
+/// The typed fillet weld's input.
+fn weld_form(ui: &mut egui::Ui, w: &mut WeldJoint, tables: &[ParamTable]) {
+    use creabim_services::statics;
+    let t = crate::i18n::tr;
+    let mm = |ui: &mut egui::Ui, v: &mut f64| {
+        ui.add(
+            egui::DragValue::new(v)
+                .speed(0.5)
+                .range(0.0..=10000.0)
+                .max_decimals(1)
+                .suffix(" mm"),
+        );
     };
-    egui::Grid::new("steel_frame.bolts")
+    let kn = |ui: &mut egui::Ui, v: &mut f64| {
+        ui.add(
+            egui::DragValue::new(v)
+                .speed(0.1)
+                .range(0.0..=10000.0)
+                .max_decimals(2)
+                .suffix(" kN"),
+        );
+    };
+    egui::Grid::new("steel_frame.weld_form")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(t("Weaker part"));
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("weld_grade")
+                    .selected_text(w.grade.clone())
+                    .show_ui(ui, |ui| {
+                        for (k, _) in statics::keys(tables, jc::T_STRENGTH) {
+                            ui.selectable_value(&mut w.grade, k.clone(), k);
+                        }
+                    });
+                ui.label("t");
+                mm(ui, &mut w.t);
+            });
+            ui.end_row();
+            ui.label(t("Throat a, length L"));
+            ui.horizontal(|ui| {
+                mm(ui, &mut w.a);
+                mm(ui, &mut w.l);
+            });
+            ui.end_row();
+            ui.label(t("Equal welds"));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut w.count).range(1..=20));
+                ui.checkbox(&mut w.full_length, t("full size over its whole length"))
+                    .on_hover_text(t(
+                        "4.5.1(1): leff = L only when the weld is full size over its whole length, its start and end included; else leff = L − 2·a",
+                    ));
+            });
+            ui.end_row();
+            ui.label(t("Angle between the plates"));
+            ui.add(
+                egui::DragValue::new(&mut w.angle)
+                    .speed(1.0)
+                    .range(30.0..=150.0)
+                    .max_decimals(0)
+                    .suffix("°"),
+            );
+            ui.end_row();
+            ui.label(t("Force along the welds"));
+            kn(ui, &mut w.f_par);
+            ui.end_row();
+            ui.label(t("Force across the welds"));
+            kn(ui, &mut w.f_perp);
+            ui.end_row();
+        });
+}
+
+/// The lines of a typed joint's check, with what the tables lack.
+fn result_grid(ui: &mut egui::Ui, id: &str, res: &BoltResult) {
+    let t = crate::i18n::tr;
+    let warn = ui.visuals().warn_fg_color;
+    let err = ui.visuals().error_fg_color;
+    for i in &res.info {
+        ui.add(egui::Label::new(egui::RichText::new(i).weak()).wrap());
+    }
+    egui::Grid::new(id)
         .striped(true)
         .num_columns(4)
         .show(ui, |ui| {
