@@ -774,8 +774,15 @@ pub fn bolts(j: &BoltJoint, tables: &[ParamTable]) -> BoltResult {
                 j.p1 / (3.0 * j.d0) - 0.25
             };
             let edge = c == 0 || c + 1 == cols;
+            // AC:2009 (STN EN 1993-1-8/AC, zmena 3.6.1): an edge bolt also
+            // takes 1,4·p2/d0 − 1,7 where there is a p2 (more than one column)
             let k1 = if edge {
-                2.8 * j.e2 / j.d0 - 1.7
+                let e = 2.8 * j.e2 / j.d0 - 1.7;
+                if cols > 1 {
+                    e.min(1.4 * j.p2 / j.d0 - 1.7)
+                } else {
+                    e
+                }
             } else {
                 1.4 * j.p2 / j.d0 - 1.7
             }
@@ -970,6 +977,31 @@ mod tests {
         assert_eq!(w.a_need, 3.0);
         // t·fy/γM0 = 3·235 = 705 kN/m → a = 705/207,85 = 3,4 mm
         assert!((w.a_full - 3.4).abs() < 1e-9);
+    }
+
+    /// AC:2009: an edge bolt of two columns close together takes
+    /// k1 = min(2,8·e2/d0 − 1,7; 1,4·p2/d0 − 1,7; 2,5) = 1,4·40/18 − 1,7.
+    #[test]
+    fn edge_bolt_k1_by_the_corrigendum() {
+        let j = BoltJoint {
+            thread: false,
+            rows: 1,
+            cols: 2,
+            e2: 30.0,
+            p2: 40.0,
+            v_ed: 20.0,
+            ..Default::default()
+        };
+        let r = bolts(&j, &tables());
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        let k1 = 1.4 * 40.0 / 18.0 - 1.7;
+        assert!(
+            r.lines
+                .iter()
+                .any(|l| l.what.contains(&format!("k1 = {}", num(k1, 2)))),
+            "{:?}",
+            r.lines
+        );
     }
 
     /// A shear plane through the shank needs no As; bearing of an end
