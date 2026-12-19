@@ -13008,5 +13008,17 @@
  "The road is gone": "Komunikace už neexistuje",
  "The footpath follows the road now.": "Chodník nyní sleduje komunikaci.",
  "Footpath along the road": "Chodník podél komunikace",
- "Drag: move the text anywhere (Properties put the road's texts back in their places)": "Táhni: posune text kamkoli (ve Vlastnostech se popisy vrátí na místo)"
+ "Drag: move the text anywhere (Properties put the road's texts back in their places)": "Táhni: posune text kamkoli (ve Vlastnostech se popisy vrátí na místo)",
+  "Fillet weld": "Koutový svar",
+  "Equal fillet welds sharing the joint's force: along their axis and across it, parallel to one plate. Checked by the directional method (4.5.3.2); the simplified method (4.5.3.3) beside it, either one suffices.": "Stejné koutové svary, které společně přenášejí sílu spoje: ve směru jejich osy a napříč, rovnoběžně s jedním plechem. Posouzení směrovou metodou (4.5.3.2), vedle zjednodušená metoda (4.5.3.3); stačí, vyhoví-li jedna z nich.",
+  "The weld meets the norm.": "Svar vyhovuje.",
+  "The weld does not meet the norm.": "Svar nevyhovuje.",
+  "Weaker part": "Slabší spojovaná část",
+  "Throat a, length L": "Účinná tloušťka a, délka L",
+  "Equal welds": "Počet stejných svarů",
+  "full size over its whole length": "plný po celé délce",
+  "4.5.1(1): leff = L only when the weld is full size over its whole length, its start and end included; else leff = L − 2·a": "4.5.1(1): leff = L jen tehdy, je-li svar plného průřezu po celé délce včetně začátku a konce; jinak leff = L − 2·a",
+  "Angle between the plates": "Úhel mezi plechy",
+  "Force along the welds": "Síla ve směru svarů",
+  "Force across the welds": "Síla napříč svarů"
 }

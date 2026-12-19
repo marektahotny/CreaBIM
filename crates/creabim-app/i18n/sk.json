@@ -13008,5 +13008,17 @@
  "The road is gone": "Komunikácia už neexistuje",
  "The footpath follows the road now.": "Chodník teraz sleduje komunikáciu.",
  "Footpath along the road": "Chodník pozdĺž komunikácie",
- "Drag: move the text anywhere (Properties put the road's texts back in their places)": "Ťahaj: posunie text kamkoľvek (vo Vlastnostiach sa popisy vrátia na miesto)"
+ "Drag: move the text anywhere (Properties put the road's texts back in their places)": "Ťahaj: posunie text kamkoľvek (vo Vlastnostiach sa popisy vrátia na miesto)",
+  "Fillet weld": "Kútový zvar",
+  "Equal fillet welds sharing the joint's force: along their axis and across it, parallel to one plate. Checked by the directional method (4.5.3.2); the simplified method (4.5.3.3) beside it, either one suffices.": "Rovnaké kútové zvary, ktoré spolu prenášajú silu spoja: v smere ich osi a naprieč, rovnobežne s jedným plechom. Posúdenie smerovou metódou (4.5.3.2), vedľa zjednodušená metóda (4.5.3.3); stačí, ak vyhovie jedna z nich.",
+  "The weld meets the norm.": "Zvar vyhovuje.",
+  "The weld does not meet the norm.": "Zvar nevyhovuje.",
+  "Weaker part": "Slabšia spájaná časť",
+  "Throat a, length L": "Účinná hrúbka a, dĺžka L",
+  "Equal welds": "Počet rovnakých zvarov",
+  "full size over its whole length": "plný po celej dĺžke",
+  "4.5.1(1): leff = L only when the weld is full size over its whole length, its start and end included; else leff = L − 2·a": "4.5.1(1): leff = L len vtedy, keď je zvar plného prierezu po celej dĺžke vrátane začiatku a konca; inak leff = L − 2·a",
+  "Angle between the plates": "Uhol medzi plechmi",
+  "Force along the welds": "Sila v smere zvarov",
+  "Force across the welds": "Sila naprieč zvarov"
 }
