@@ -877,8 +877,17 @@ fn check_page(
     use crate::sheet::{self, Col};
     let t = crate::i18n::tr;
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut s.hot_finished, t("hollow sections hot finished (EN 10210)"))
-            .on_hover_text(t("Tab. 8.3: hot finished hollow sections buckle by curve a, cold formed ones (EN 10219, Ferona's jäkly) by curve c"));
+        ui.label(t("Hollow sections: buckling curve by the section (tab. 8.3)"))
+            .on_hover_text(t("Cold formed hollow sections (EN 10219) buckle by curve c, hot finished ones (EN 10210, named … EN 10210) by their curve of tab. 8.3"));
+        ui.separator();
+        ui.label(t("thinnest wall proposed"));
+        ui.add(
+            egui::DragValue::new(&mut s.min_wall)
+                .range(1.0..=20.0)
+                .speed(0.1)
+                .suffix(" mm"),
+        )
+        .on_hover_text(t("A lighter or heavier hollow section is proposed only with at least this wall"));
         ui.separator();
         let mut lim = s.defl_limit.is_some();
         if ui

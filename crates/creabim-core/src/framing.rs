@@ -490,6 +490,9 @@ pub struct SectionData {
     pub mass: Option<f64>,
     /// Where the numbers come from.
     pub source: &'static str,
+    /// A hollow section hot finished (EN 10210); off: cold formed (EN
+    /// 10219), its own buckling curve in STN EN 1993-1-1 tab. 8.3.
+    pub hot_finished: bool,
 }
 
 impl SectionData {
@@ -497,8 +500,8 @@ impl SectionData {
     /// worked out from the section's dimensions: an I or U section's
     /// faces with the root radii (the toe radii and a UPN's flange slope
     /// left out), an angle's, a hollow section's with its outer corners
-    /// rounded to 2 t (EN 10219-2 for t ≤ 6 mm; 2,5 t to 10 mm), a round
-    /// bar's circumference, timber's four sides.
+    /// rounded to its table's r, else to 2 t (EN 10219-2 for t ≤ 6 mm;
+    /// 2,5 t to 10 mm), a round bar's circumference, timber's four sides.
     pub fn paint_perimeter(&self) -> f64 {
         use std::f64::consts::PI;
         let (h, b, tw, r) = (self.h, self.b, self.tw, self.r);
@@ -508,7 +511,9 @@ impl SectionData {
             Shape::U => 2.0 * h + 4.0 * b - 2.0 * tw - (4.0 - PI) * r,
             Shape::L => 2.0 * (h + b) - (2.0 - PI / 2.0) * r,
             Shape::Hollow => {
-                let ro = if tw <= 0.006 + 1e-9 {
+                let ro = if r > 0.0 {
+                    r
+                } else if tw <= 0.006 + 1e-9 {
                     2.0 * tw
                 } else {
                     2.5 * tw
@@ -609,6 +614,7 @@ pub fn timber(name: &str, b: f64, h: f64) -> SectionData {
         wplz: None,
         mass: None,
         source: "b × h",
+        hot_finished: false,
     }
 }
 
@@ -635,6 +641,7 @@ pub fn bar(d: f64) -> SectionData {
         wplz: Some(d.powi(3) / 6.0),
         mass: Some(area * STEEL_DENSITY),
         source: "Ø, 7850 kg/m³",
+        hot_finished: false,
     }
 }
 

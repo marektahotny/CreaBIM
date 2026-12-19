@@ -724,11 +724,14 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
     }
     d.pair(
         "Duté prierezy:",
-        if s.hot_finished {
-            "zhotovené za tepla (EN 10210), vzperná krivka podľa tab. 8.3"
-        } else {
-            "tvarované za studena (EN 10219 – jäkly Ferona), vzperná krivka c (tab. 8.3)"
-        },
+        "krivka podľa prierezu (tab. 8.3): za studena EN 10219 c, za tepla EN 10210",
+    );
+    d.pair(
+        "Návrh prierezu:",
+        &format!(
+            "ponuka katalógu; duté prierezy so stenou aspoň {} mm",
+            num(s.min_wall, 1)
+        ),
     );
     d.pair(
         "Priehyb:",

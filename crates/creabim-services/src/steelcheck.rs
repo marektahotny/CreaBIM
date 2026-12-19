@@ -596,9 +596,9 @@ pub fn shear_buckles(n: &Norm, s: &SectionData, st: &Steel) -> bool {
 }
 
 /// The tab. 8.3 key of a section.
-pub fn curve_key(s: &SectionData, hot_finished: bool) -> &'static str {
+pub fn curve_key(s: &SectionData) -> &'static str {
     match s.shape {
-        Shape::Hollow if hot_finished => "hollow_hot",
+        Shape::Hollow if s.hot_finished => "hollow_hot",
         Shape::Hollow => "hollow_cold",
         _ => "u_t_solid",
     }
