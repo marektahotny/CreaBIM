@@ -82,6 +82,7 @@ pub mod steelframe;
 pub mod storm;
 pub mod thermcheck;
 pub mod thermfield;
+pub mod timberjoint;
 pub mod tree;
 pub mod ufhnorm;
 pub mod ufhroute;

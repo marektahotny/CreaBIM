@@ -925,6 +925,9 @@ impl CreaBimApp {
                 Item::new("statics:steel", "Steel frame – space calculation…")
                     .icon("steel-frame-3d")
                     .hint("The drawn steel columns, beams and bracing rods as a space frame: self-weight, roof, snow and wind, combinations by STN EN 1990, the members' forces and deflections, and the forces of each column on its foundation for the anchors (Hilti PROFIS); PDF protocol"),
+                Item::new("statics:timber-joint", "Timber joints – nails, bolts, dowels…")
+                    .icon("roof-check")
+                    .hint("One timber connection typed by you: nails, screws, bolts or dowels, timber–timber or steel plate–timber, single or double shear, checked by STN EN 1995-1-1 chapter 8 with spacings and splitting"),
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),
