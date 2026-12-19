@@ -241,6 +241,7 @@ pub fn role_name(r: Role) -> &'static str {
         Role::ValleyRafter => "úžlabná krokva",
         Role::HipRafter => "nárožná krokva",
         Role::Sprocket => "námetok",
+        Role::Joist => "stropný trám",
         _ => "prvok",
     }
 }

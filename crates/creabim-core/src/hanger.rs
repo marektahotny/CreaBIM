@@ -268,7 +268,7 @@ pub fn capacity(spec: &HangerSpec, rho_header: f64, rho_joist: f64) -> Result<Ca
         f3(rl_j)
     )];
     notes.push(format!(
-        "R1,k = min((nJ + 2)·c1·Rlat,J ; c1/√((1/(nH·Rlat,H))² + (1/(kH,1·Rax,H))²)) = {} kN; nH = {}, nJ = {}, kH,1 = {}, c1 = {} (ETA-06/0270 rov. 1, {})",
+        "R1,k = min((nJ + 2)·c1·Rlat,J ; c1/√((1/(nH·Rlat,H))² + (1/(kH,1·Rax,H))²)) = {} kN; nH = {}, nJ = {}, kH,1 = {}, c1 = {} (ETA-06/0270 rov. 1; tabuľka série: {})",
         f3(r1),
         pat.nh,
         pat.nj,
@@ -409,27 +409,31 @@ fn end_of(model: &Model, e: &Element, end: usize) -> Option<(DVec2, DVec2, f64, 
     Some((p, out, top - b.depth, top))
 }
 
-/// The member `e`'s end `end` butts into: a timber beam whose side the end
-/// touches in plan (within 3 cm of its face) and whose height spans the
-/// end's underside.
+/// The member `e`'s end `end` butts into: a timber beam (level, or a
+/// rafter on its slope) whose side the end touches in plan (within 3 cm
+/// of its face) and whose height there spans the end's underside.
 pub fn header_of(model: &Model, e: &Element, end: usize) -> Option<ElementId> {
     let (p, out, bottom, top) = end_of(model, e, end)?;
     model
         .iter()
-        .filter(|o| o.id != e.id && can_hang(o))
+        .filter(|o| o.id != e.id)
+        .filter(|o| framing::of(o).is_some_and(|f| f.role.is_timber() && f.role != Role::Truss))
         .filter_map(|o| {
             let ElementKind::Beam(hb) = &o.kind else {
                 return None;
             };
             let (ha, hz) = hb.axis(model);
             let (a2, z2) = (ha.truncate(), hz.truncate());
-            let hd = (z2 - a2).normalize_or_zero();
+            let len = a2.distance(z2);
+            if len < 1e-6 {
+                return None;
+            }
+            let hd = (z2 - a2) / len;
             // square-ish to it
             if hd.perp_dot(out).abs() < 0.5 {
                 return None;
             }
             let t = (p - a2).dot(hd);
-            let len = a2.distance(z2);
             if t < -0.01 || t > len + 0.01 {
                 return None;
             }
@@ -441,8 +445,10 @@ pub fn header_of(model: &Model, e: &Element, end: usize) -> Option<ElementId> {
             if (a2 + hd * t - p).dot(out) <= 0.0 {
                 return None;
             }
-            let htop = ha.z;
-            let hbot = htop - hb.depth;
+            // its top there, and its depth upright on a slope
+            let slope = (hz.z - ha.z) / len;
+            let htop = ha.z + slope * t;
+            let hbot = htop - hb.depth * (1.0 + slope * slope).sqrt();
             (bottom >= hbot - 0.01 && top <= htop + 0.05)
                 .then_some((o.id, (off - hb.width / 2.0).abs()))
         })

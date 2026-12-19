@@ -4536,7 +4536,7 @@ fn formwork_insulation(model: &Model, id: ElementId) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A house like the maker's truss V05 of George's 2023 trusses

@@ -47,6 +47,7 @@ pub mod glaser;
 pub mod heatdetail;
 pub mod heating;
 pub mod heatloss;
+pub mod hangercheck;
 pub mod herzdp;
 pub mod herzvalves;
 pub mod hpsizing;
