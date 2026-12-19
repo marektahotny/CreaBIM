@@ -336,6 +336,208 @@ pub fn weld_end(
     })
 }
 
+// ------------------------------------------- a typed fillet weld
+
+/// A fillet weld the designer types (BVK-PRO's "Posúdenie zvaru", here
+/// by the norm): `count` equal welds of throat `a` and length `l`,
+/// carrying a force along their axis and one across it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeldJoint {
+    /// The weaker part's grade and thickness, mm.
+    pub grade: String,
+    pub t: f64,
+    /// The throat a and the length L of one weld, mm.
+    pub a: f64,
+    pub l: f64,
+    /// Equal welds sharing the force.
+    pub count: usize,
+    /// The weld is full size over its whole length, its start and end
+    /// included (4.5.1(1)): leff = L; else leff = L − 2·a.
+    pub full_length: bool,
+    /// The angle between the fusion faces (the plates), degrees.
+    pub angle: f64,
+    /// The joint's design force along the welds' axis and across it
+    /// (parallel to one of the plates), kN.
+    pub f_par: f64,
+    pub f_perp: f64,
+}
+
+impl Default for WeldJoint {
+    fn default() -> Self {
+        Self {
+            grade: "S235".into(),
+            t: 10.0,
+            a: 4.0,
+            l: 100.0,
+            count: 2,
+            full_length: false,
+            angle: 90.0,
+            f_par: 0.0,
+            f_perp: 0.0,
+        }
+    }
+}
+
+/// The typed fillet weld's check: the directional method (4.5.3.2,
+/// (4.1)) with the simplified one (4.5.3.3) beside it. The force across
+/// the weld parallel to one plate is split on the throat plane, which
+/// halves the angle θ between the plates: σ⊥ = s·sin(θ/2),
+/// τ⊥ = s·cos(θ/2) (at 90°: s/√2 each), s = F⊥/Aw; τ∥ = F∥/Aw.
+pub fn weld_typed(w: &WeldJoint, tables: &[ParamTable]) -> BoltResult {
+    let mut m = Miss::default();
+    let mut out = BoltResult::default();
+    let gm2 = m.v(tables, T_GAMMA, "gamma_M2", "value");
+    let a_min = m.v(tables, T_WELD_RULES, "a_min", "value");
+    let l_min_mm = m.v(tables, T_WELD_RULES, "l_min_mm", "value");
+    let l_min_a = m.v(tables, T_WELD_RULES, "l_min_a", "value");
+    let ang_min = m.v(tables, T_WELD_RULES, "fillet_angle_min", "value");
+    let ang_max = m.v(tables, T_WELD_RULES, "fillet_angle_max", "value");
+    let k_sigma = cell(tables, T_WELD_RULES, "sigma_perp_limit", "value")
+        .and_then(|c| numbers(c).first().copied())
+        .unwrap_or_else(|| {
+            m.0.push(format!("{T_WELD_RULES}: sigma_perp_limit"));
+            f64::NAN
+        });
+    let fu = strength(tables, &w.grade, w.t / 1000.0).map(|x| x.1);
+    let bw = beta_w(tables, &w.grade);
+    if fu.is_none() {
+        m.0.push(format!("{T_STRENGTH}: {}", w.grade));
+    }
+    if bw.is_none() {
+        m.0.push(format!("{T_WELD}: {}", w.grade));
+    }
+    if !m.0.is_empty() {
+        out.missing = m.0;
+        return out;
+    }
+    let (fu, bw) = (fu.unwrap_or(0.0), bw.unwrap_or(0.0));
+    let rule = |out: &mut BoltResult, what: String, ed: String, rd: String, ok: bool| {
+        if !ok {
+            out.util = out.util.max(f64::INFINITY);
+        }
+        out.lines.push(BoltLine {
+            what,
+            ed,
+            rd,
+            util: f64::NAN,
+            ok,
+        });
+    };
+    let push = |out: &mut BoltResult, what: String, ed: String, rd: String, u: f64| {
+        out.util = out.util.max(if u.is_finite() { u } else { f64::INFINITY });
+        out.lines.push(BoltLine {
+            what,
+            ed,
+            rd,
+            util: u,
+            ok: u <= 1.0 + 1e-9,
+        });
+    };
+    let n = w.count.max(1) as f64;
+    let leff = if w.full_length { w.l } else { w.l - 2.0 * w.a };
+    rule(
+        &mut out,
+        "Účinná hrúbka a ≥ a,min (4.5.2(2))".into(),
+        format!("{} mm", num(w.a, 1)),
+        format!("≥ {} mm", num(a_min, 0)),
+        w.a >= a_min - 1e-9,
+    );
+    let l_need = l_min_mm.max(l_min_a * w.a);
+    rule(
+        &mut out,
+        if w.full_length {
+            "Účinná dĺžka leff = L ≥ max(30 mm; 6·a) (4.5.1)".into()
+        } else {
+            "Účinná dĺžka leff = L − 2·a ≥ max(30 mm; 6·a) (4.5.1)".into()
+        },
+        format!("{} mm", num(leff, 1)),
+        format!("≥ {} mm", num(l_need, 1)),
+        leff >= l_need - 1e-9,
+    );
+    rule(
+        &mut out,
+        "Uhol tavných plôch kútového zvaru (4.3.2.1(1))".into(),
+        format!("{}°", num(w.angle, 0)),
+        format!("{}° – {}°", num(ang_min, 0), num(ang_max, 0)),
+        w.angle >= ang_min - 1e-9 && w.angle <= ang_max + 1e-9,
+    );
+    if leff <= 0.0 {
+        return out;
+    }
+    let aw = n * w.a * leff;
+    let tau_par = w.f_par.abs() * 1000.0 / aw;
+    let sv = w.f_perp.abs() * 1000.0 / aw;
+    let half = (w.angle / 2.0).to_radians();
+    let sigma = sv * half.sin();
+    let tau_perp = sv * half.cos();
+    let eq = (sigma * sigma + 3.0 * (tau_perp * tau_perp + tau_par * tau_par)).sqrt();
+    let lim1 = fu / (bw * gm2);
+    let lim2 = k_sigma * fu / gm2;
+    let mpa = |v: f64| num(v, 1) + " MPa";
+    out.info.push(format!(
+        "Aw = {} × a {} × leff {} = {} mm²; fu = {} MPa, βw = {}, γM2 = {}.",
+        w.count.max(1),
+        num(w.a, 1),
+        num(leff, 1),
+        num(aw, 0),
+        num(fu, 0),
+        num(bw, 2),
+        num(gm2, 2)
+    ));
+    out.info.push(format!(
+        "Napätia v rovine účinnej hrúbky (obr. 4.5): sila naprieč s = F/Aw = {} MPa rozložená pod polovičným uhlom plechov {}°: σ kolmé = s·sin = {}, τ kolmé = s·cos = {} MPa; sila v smere zvarov τ rovnobežné = {} MPa.",
+        num(sv, 1),
+        num(w.angle / 2.0, 1),
+        num(sigma, 1),
+        num(tau_perp, 1),
+        num(tau_par, 1)
+    ));
+    push(
+        &mut out,
+        format!(
+            "Smerová metóda: √(σ kolmé² + 3·(τ kolmé² + τ rovnobežné²)) ≤ fu/(βw·γM2) (4.5.3.2, 4.1)"
+        ),
+        mpa(eq),
+        mpa(lim1),
+        eq / lim1,
+    );
+    push(
+        &mut out,
+        format!("σ kolmé ≤ {}·fu/γM2 (4.1)", num(k_sigma, 1)),
+        mpa(sigma),
+        mpa(lim2),
+        sigma / lim2,
+    );
+    // the simplified method for comparison: Fw,Ed per unit length
+    let fvwd = fu / (3f64.sqrt() * bw * gm2);
+    let fw_ed = (w.f_par.powi(2) + w.f_perp.powi(2)).sqrt() * 1000.0 / (n * leff);
+    let fw_rd = fvwd * w.a;
+    push(
+        &mut out,
+        format!(
+            "Zjednodušená metóda: Fw,Ed ≤ fvw,d·a, fvw,d = {} (4.5.3.3)",
+            mpa(fvwd)
+        ),
+        num(fw_ed, 1) + " N/mm",
+        num(fw_rd, 1) + " N/mm",
+        fw_ed / fw_rd,
+    );
+    // the simplified method suffices on its own (4.5.3.3(1)): the joint
+    // holds when either method does
+    let directional = out.lines[out.lines.len() - 3]
+        .util
+        .max(out.lines[out.lines.len() - 2].util);
+    let simple = out.lines[out.lines.len() - 1].util;
+    let rules_ok = out.lines[..out.lines.len() - 3].iter().all(|l| l.ok);
+    out.util = if rules_ok {
+        directional.min(simple)
+    } else {
+        f64::INFINITY
+    };
+    out
+}
+
 // ------------------------------------------------- base plate friction
 
 /// The friction under a base plate (6.2.2(6)): Ff,Rd = Cf,d·Nc,Ed, kN;
@@ -437,6 +639,8 @@ pub struct BoltLine {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoltResult {
     pub lines: Vec<BoltLine>,
+    /// How the values were found, shown above the lines.
+    pub info: Vec<String>,
     pub missing: Vec<String>,
     pub util: f64,
 }
@@ -724,7 +928,7 @@ mod tests {
             "#table stat_steel_gamma\n#columns key\tvalue\ttext\ngamma_M0\t1,00\t\ngamma_M2\t1,25\t\n\
              #table stat_steel_strength\n#columns key\tfy_40\tfu_40\tfy_80\tfu_80\ttext\nS235\t235\t360\t215\t360\t\n\
              #table stat_steel_weld\n#columns key\tbeta_w\ttext\nS235\t0,80\t\n\
-             #table stat_steel_weld_rules\n#columns key\tvalue\ttext\na_min\t3\t\n\
+             #table stat_steel_weld_rules\n#columns key\tvalue\ttext\na_min\t3\t\nl_min_mm\t30\t\nl_min_a\t6\t\nfillet_angle_min\t60\t\nfillet_angle_max\t120\t\nsigma_perp_limit\t0,9·fu/γM2\t\n\
              #table stat_steel_bolt\n#columns key\tfyb\tfub\talpha_v_thread\ttext\n8.8\t640\t800\t0,6\t\n\
              #table stat_steel_bolt_size\n#columns key\td\tAs\tdm\ttext\nM16\t16\t\t\t\n\
              #table stat_steel_bolt_spacing\n#columns key\tmin\tmax_exposed\tmax_not_exposed\tmax_weathering\ttext\n\
@@ -798,5 +1002,28 @@ mod tests {
         // the thread in the shear plane waits for As
         let r = bolts(&BoltJoint { thread: true, ..j }, &tables());
         assert!(r.missing.iter().any(|m| m.contains("As")));
+    }
+
+    /// The typed fillet weld: 2 × a 4 × L 100 (leff 92), S235, 50 kN
+    /// across at 90°: σ⊥ = τ⊥ = s/√2 (4.5.3.2), the simplified method
+    /// beside it.
+    #[test]
+    fn a_typed_weld_by_both_methods() {
+        let w = WeldJoint {
+            f_perp: 50.0,
+            ..Default::default()
+        };
+        let r = weld_typed(&w, &tables());
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        let s = 50_000.0 / (2.0 * 4.0 * 92.0);
+        let sig = s / 2f64.sqrt();
+        let eq = (4.0 * sig * sig).sqrt();
+        let u_dir = eq / (360.0 / (0.8 * 1.25));
+        let u_simple = (50_000.0 / 184.0) / (360.0 / (3f64.sqrt() * 0.8 * 1.25) * 4.0);
+        assert!((r.util - u_dir.min(u_simple)).abs() < 1e-9, "{}", r.util);
+        assert!(r.lines.iter().all(|l| l.ok));
+        // a weld too short to count (4.5.1(2)) fails whatever the force
+        let short = WeldJoint { l: 30.0, ..w };
+        assert!(weld_typed(&short, &tables()).util.is_infinite());
     }
 }
