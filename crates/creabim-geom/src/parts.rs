@@ -520,6 +520,54 @@ pub fn mesh_of(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
     }
 }
 
+/// A chimney's scene items, one for each of its materials (George
+/// 2026-12-20): the block (or jacket), the insulation and the ceramic
+/// liner round each flue, each filled in its own hatch in plans and
+/// sections. The block takes the part's material when one is set.
+pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneItem>> {
+    let c = p.chimney?;
+    let Form::Extrusion {
+        outline,
+        base,
+        height,
+        plane: None,
+        ..
+    } = &p.form
+    else {
+        return None;
+    };
+    let (at, dir) = creabim_core::chimney::Chimney::placement(outline);
+    let z = members::elevation(model, p.level) + base;
+    let own = creabim_core::material_of(model, e);
+    let mut out = vec![];
+    for piece in c.pieces(at, dir) {
+        let l = piece.layer;
+        let shell = matches!(
+            l,
+            creabim_core::chimney::Layer::Block | creabim_core::chimney::Layer::Jacket
+        );
+        let material = own.filter(|_| shell);
+        let (color, surface) =
+            material.map_or((l.colour(), PLAIN_SURFACE), |(_, m)| (m.color, m.surface()));
+        out.push(SceneItem {
+            id: e.id,
+            mesh: slab_mesh_with_holes(&piece.outline, &piece.holes, z + height, *height),
+            color,
+            surface,
+            ghost: false,
+            layer: Some(crate::scene::LayerPart {
+                index: l.index(),
+                material: material.map(|(m, _)| m.id),
+                function: l.function(),
+                core: shell,
+                priority: 1,
+            }),
+            finish: None,
+        });
+    }
+    Some(out)
+}
+
 /// The scene items of a part or a site element: a void as a see-through
 /// ghost, a plant's trunk and crown each in its own look.
 pub fn scene_items(model: &Model, e: &Element) -> Vec<SceneItem> {
@@ -538,6 +586,9 @@ pub fn scene_items(model: &Model, e: &Element) -> Vec<SceneItem> {
         finish: None,
     };
     match &e.kind {
+        ElementKind::Part(p) if p.chimney.is_some() && !p.void => {
+            chimney_items(model, e, p).unwrap_or_default()
+        }
         ElementKind::Part(p) => match part_mesh(model, p) {
             Some(m) if p.void => vec![item(m, (VOID_COLOR, PLAIN_SURFACE), true)],
             Some(m) => vec![item(m, look(PART_COLOR, true), false)],
@@ -628,6 +679,22 @@ pub fn plan_items(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
                 0.995
             };
             overhead_outline_creased(&item, &mut out, crease);
+            out
+        }
+        // a chimney cut by the plan: each of its materials in its own
+        // hatch (George 2026-12-20)
+        ElementKind::Part(p)
+            if p.chimney.is_some()
+                && part_mesh(model, p)
+                    .and_then(|m| m.bounds())
+                    .is_some_and(|(lo, hi)| {
+                        (lo.z as f64) < z(p.level) - 1e-6 && (hi.z as f64) > z(p.level) + 1e-6
+                    }) =>
+        {
+            let mut out = vec![];
+            for item in chimney_items(model, e, p).unwrap_or_default() {
+                crate::plan::sliced_plan(model, &item, z(p.level), &mut out);
+            }
             out
         }
         ElementKind::Part(p) => {

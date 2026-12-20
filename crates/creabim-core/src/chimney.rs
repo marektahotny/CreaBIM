@@ -486,6 +486,88 @@ impl Default for Chimney {
     }
 }
 
+/// Where a chimney's flues and shafts lie in plan.
+struct Cells {
+    outline: Vec<DVec2>,
+    /// Each flue's centre and inner Ø, mm.
+    flues: Vec<(DVec2, u16)>,
+    shafts: Vec<Vec<DVec2>>,
+}
+
+/// A material of a chimney, as drawn in plans and sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layer {
+    /// The block: lightweight concrete.
+    Block,
+    /// A KERASTAR's stainless jacket.
+    Jacket,
+    /// The insulation round a flue: ABSOLUT's foam concrete, KERASTAR's
+    /// mineral wool.
+    Insulation,
+    /// The ceramic liner.
+    Liner,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 4] = [Layer::Block, Layer::Jacket, Layer::Insulation, Layer::Liner];
+
+    /// Its number among [`Layer::ALL`].
+    pub fn index(self) -> usize {
+        Layer::ALL.iter().position(|l| *l == self).unwrap_or(0)
+    }
+
+    /// The layer of number `i`.
+    pub fn of_index(i: usize) -> Layer {
+        Layer::ALL.get(i).copied().unwrap_or(Layer::Block)
+    }
+
+    /// Its name in the drawings (the maker's words, no maker named).
+    pub fn label(self) -> &'static str {
+        match self {
+            Layer::Block => "Komínová tvárnica – ľahčený betón",
+            Layer::Jacket => "Plášť komína – nerezová oceľ",
+            Layer::Insulation => "Tepelná izolácia komína",
+            Layer::Liner => "Keramická komínová vložka",
+        }
+    }
+
+    /// How a cut through it is filled.
+    pub fn hatch(self) -> crate::Hatch {
+        match self {
+            Layer::Block => crate::Hatch::Concrete,
+            Layer::Jacket | Layer::Liner => crate::Hatch::Solid,
+            Layer::Insulation => crate::Hatch::Insulation,
+        }
+    }
+
+    /// Its colour in 3D and the colour drawing styles.
+    pub fn colour(self) -> [f32; 3] {
+        match self {
+            Layer::Block => [0.78, 0.76, 0.72],
+            Layer::Jacket => [0.77, 0.78, 0.79],
+            Layer::Insulation => [0.93, 0.86, 0.45],
+            Layer::Liner => [0.72, 0.42, 0.30],
+        }
+    }
+
+    /// What it does in the chimney.
+    pub fn function(self) -> crate::LayerFunction {
+        match self {
+            Layer::Insulation => crate::LayerFunction::Insulation,
+            Layer::Jacket => crate::LayerFunction::Finish,
+            _ => crate::LayerFunction::Structure,
+        }
+    }
+}
+
+/// One material of a chimney in plan: its outline and holes, m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub layer: Layer,
+    pub outline: Vec<DVec2>,
+    pub holes: Vec<Vec<DVec2>>,
+}
+
 /// Points on a circle, counter-clockwise.
 fn circle(c: DVec2, r: f64, n: usize) -> Vec<DVec2> {
     (0..n)
@@ -533,9 +615,10 @@ impl Chimney {
         }
     }
 
-    /// Its outline and holes (flues, shafts) in plan, centred on `c`, the
-    /// block's length along `dir`, m.
-    pub fn shape(&self, c: DVec2, dir: DVec2) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
+    /// Where its flues and shafts lie in plan, centred on `c`, the block's
+    /// length along `dir`, m: the outline, each flue's centre and inner Ø
+    /// (mm), and each shaft's rectangle.
+    fn cells(&self, c: DVec2, dir: DVec2) -> Cells {
         let t = self.kind();
         let u = dir.try_normalize().unwrap_or(DVec2::X);
         let v = u.perp();
@@ -548,12 +631,14 @@ impl Chimney {
                 at(x - w / 2.0, y + h / 2.0),
             ]
         };
-        let flue = |x: f64, d: u16| circle(at(x, 0.0), d as f64 / 2000.0, SIDES);
         match t.outer {
-            Outer::Round(d) => (circle(c, d / 2000.0, SIDES), vec![flue(0.0, t.flue)]),
+            Outer::Round(d) => Cells {
+                outline: circle(c, d / 2000.0, SIDES),
+                flues: vec![(c, t.flue)],
+                shafts: vec![],
+            },
             Outer::Block(a, b) => {
                 let outline = rect(0.0, 0.0, a, b);
-                let mut holes = vec![];
                 // flue cells as wide as the block, at its ends
                 let end = (a - b) / 2.0;
                 let (shaft_x, flues) = if t.flue2 > 0 {
@@ -564,20 +649,96 @@ impl Chimney {
                 } else {
                     (0.0, vec![(0.0, t.flue)])
                 };
-                for (x, d) in flues {
-                    holes.push(flue(x, d));
-                }
+                let mut shafts = vec![];
                 if let Some(s) = t.shaft {
                     let n = s.count.max(1) as f64;
                     let gap = (b - n * s.along) / (n + 1.0);
                     for i in 0..s.count.max(1) {
                         let y = -b / 2.0 + gap * (i as f64 + 1.0) + s.along * (i as f64 + 0.5);
-                        holes.push(rect(shaft_x, y, s.across, s.along));
+                        shafts.push(rect(shaft_x, y, s.across, s.along));
                     }
                 }
-                (outline, holes)
+                Cells {
+                    outline,
+                    flues: flues.into_iter().map(|(x, d)| (at(x, 0.0), d)).collect(),
+                    shafts,
+                }
             }
         }
+    }
+
+    /// Its outline and holes (flues, shafts) in plan, centred on `c`, the
+    /// block's length along `dir`, m.
+    pub fn shape(&self, c: DVec2, dir: DVec2) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
+        let cells = self.cells(c, dir);
+        let mut holes: Vec<Vec<DVec2>> = cells
+            .flues
+            .iter()
+            .map(|(p, d)| circle(*p, *d as f64 / 2000.0, SIDES))
+            .collect();
+        holes.extend(cells.shafts);
+        (cells.outline, holes)
+    }
+
+    /// Its materials in plan, centred on `c`, the block's length along
+    /// `dir`, m (George 2026-12-20: each drawn in its own material): the
+    /// block (or a KERASTAR's stainless jacket) with its cells and shafts
+    /// left open, and round each flue its insulation and its ceramic
+    /// liner, as thick as the maker prints them. A layer the maker's
+    /// sheets give no thickness for is not drawn: the block then reaches
+    /// the flue.
+    pub fn pieces(&self, c: DVec2, dir: DVec2) -> Vec<Piece> {
+        let t = self.kind();
+        let cells = self.cells(c, dir);
+        let mut out = vec![];
+        // each flue's radii, mm: the flue, the liner's outside, the
+        // insulation's outside
+        let radii = |d: u16| {
+            let r0 = d as f64 / 2.0;
+            let r1 = r0 + t.liner;
+            (r0, r1, r1 + t.insulation)
+        };
+        let ring = |p: DVec2, outer: f64, inner: f64| {
+            (
+                circle(p, outer / 1000.0, SIDES),
+                vec![circle(p, inner / 1000.0, SIDES)],
+            )
+        };
+        let shell = match t.outer {
+            Outer::Round(_) => Layer::Jacket,
+            Outer::Block(..) => Layer::Block,
+        };
+        let mut holes: Vec<Vec<DVec2>> = cells
+            .flues
+            .iter()
+            .map(|(p, d)| circle(*p, radii(*d).2 / 1000.0, SIDES))
+            .collect();
+        holes.extend(cells.shafts.iter().cloned());
+        out.push(Piece {
+            layer: shell,
+            outline: cells.outline.clone(),
+            holes,
+        });
+        for (p, d) in &cells.flues {
+            let (r0, r1, r2) = radii(*d);
+            if r2 > r1 + 1e-9 {
+                let (outline, holes) = ring(*p, r2, r1);
+                out.push(Piece {
+                    layer: Layer::Insulation,
+                    outline,
+                    holes,
+                });
+            }
+            if r1 > r0 + 1e-9 {
+                let (outline, holes) = ring(*p, r1, r0);
+                out.push(Piece {
+                    layer: Layer::Liner,
+                    outline,
+                    holes,
+                });
+            }
+        }
+        out
     }
 
     /// Where an outline made by [`Self::shape`] sits: its centre and the
@@ -728,6 +889,57 @@ mod tests {
                             assert!(!crate::polygon::overlap(h, g), "{s:?} {t:?}");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_material_is_as_thick_as_the_maker_prints() {
+        let r = |p: &[DVec2]| {
+            let c = p.iter().copied().sum::<DVec2>() / p.len() as f64;
+            p[0].distance(c) * 1000.0
+        };
+        // ABSOLUT 20: liner 8,5, insulation 35,5 (IDL 10/2024)
+        let c = Chimney {
+            system: System::Absolut,
+            flue: 200,
+            ..Default::default()
+        };
+        let p = c.pieces(DVec2::ZERO, DVec2::X);
+        let kinds: Vec<Layer> = p.iter().map(|x| x.layer).collect();
+        assert_eq!(kinds, vec![Layer::Block, Layer::Insulation, Layer::Liner]);
+        assert!((r(&p[0].holes[0]) - 144.0).abs() < 1e-6);
+        assert!((r(&p[1].outline) - 144.0).abs() < 1e-6);
+        assert!((r(&p[1].holes[0]) - 108.5).abs() < 1e-6);
+        assert!((r(&p[2].holes[0]) - 100.0).abs() < 1e-6);
+        // KERASTAR 200: jacket to Ø342, mineral wool 60
+        let k = Chimney::default().pieces(DVec2::ZERO, DVec2::X);
+        assert_eq!(k[0].layer, Layer::Jacket);
+        assert!((r(&k[0].outline) - 171.0).abs() < 1e-6);
+        assert!((r(&k[1].outline) - 168.5).abs() < 1e-6);
+        // UNI SMART: no layer thickness printed, the block reaches the flue
+        let u = Chimney {
+            system: System::UniSmart,
+            flue: 160,
+            flue2: 160,
+            shaft: true,
+            ..Default::default()
+        }
+        .pieces(DVec2::ZERO, DVec2::X);
+        assert_eq!(u.len(), 1);
+        assert_eq!(u[0].holes.len(), 3);
+        // every material inside the block, none overlapping
+        for s in System::ALL {
+            for t in s.types() {
+                let c = Chimney {
+                    system: s,
+                    ..Default::default()
+                }
+                .with(t);
+                let (o, _) = c.shape(DVec2::ZERO, DVec2::X);
+                for h in &c.pieces(DVec2::ZERO, DVec2::X)[0].holes {
+                    assert!(crate::polygon::inside(h, &o), "{s:?} {t:?}");
                 }
             }
         }

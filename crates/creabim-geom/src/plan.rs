@@ -264,7 +264,10 @@ impl CutPiece {
             _ => None,
         };
         match self.layer {
-            Some(l) => l.material.and_then(mat),
+            Some(l) => l
+                .material
+                .and_then(mat)
+                .or_else(|| chimney_layer(model, self.id, l).map(|c| c.colour())),
             None => {
                 let e = model.get(self.id)?;
                 creabim_core::material_of(model, e)
@@ -298,6 +301,9 @@ impl CutPiece {
             None => hatch_of(model, self.id),
             Some(l) => match l.material.and_then(|m| model.get(m)).map(|e| &e.kind) {
                 Some(ElementKind::Material(m)) => m.hatch,
+                _ if chimney_layer(model, self.id, l).is_some() => {
+                    chimney_layer(model, self.id, l).map_or(Hatch::Solid, |c| c.hatch())
+                }
                 _ if l.function == creabim_core::LayerFunction::AirGap => Hatch::Empty,
                 _ => match model.get(self.id).map(|e| &e.kind) {
                     Some(ElementKind::Wall(_)) => Hatch::Diagonal,
@@ -307,6 +313,16 @@ impl CutPiece {
             },
         }
     }
+}
+
+/// The chimney material a layer of element `id` is, when `id` is a chimney.
+fn chimney_layer(
+    model: &Model,
+    id: ElementId,
+    l: crate::scene::LayerPart,
+) -> Option<creabim_core::chimney::Layer> {
+    creabim_core::parts::is_chimney(model, id)
+        .then(|| creabim_core::chimney::Layer::of_index(l.index))
 }
 
 /// `poly` without points repeated (within 1e-6) or lying on the line
@@ -1970,7 +1986,16 @@ pub fn plan_view_with(
     };
     let cuts = crate::scene::all_cuts(model);
     let cutters: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.1).collect();
-    let targets: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.0).collect();
+    let mut targets: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.0).collect();
+    // a wall a chimney passes through: its cut shape, the chimney's hole
+    // in it (a slab's or roof's plan is its outline seen, which the
+    // chimney's own outline covers)
+    targets.extend(
+        creabim_core::parts::chimney_cuts(model)
+            .into_iter()
+            .map(|c| c.0)
+            .filter(|t| matches!(model.get(*t).map(|e| &e.kind), Some(ElementKind::Wall(_)))),
+    );
     // elements whose plan comes from slicing their final 3D shape
     let mut sliced: Vec<ElementId> = Vec::new();
     // windows and doors drawn as cut off the cut plane: the wall, its
@@ -2482,6 +2507,22 @@ pub fn plan_view_with(
                     && foundation
                     && c.span(model).0
                         >= model.level(level).map_or(0.0, |l| l.elevation) + cut_height => {}
+            // a chimney standing on a level below, running up through
+            // this plan's cut: cut here too, in its materials (George
+            // 2026-12-20)
+            ElementKind::Part(p)
+                if !on_level
+                    && !p.void
+                    && p.chimney.is_some()
+                    && chimney_cut_at(model, p, level, cut_height).is_some() =>
+            {
+                let elev = |l: ElementId| model.level(l).map_or(0.0, |l| l.elevation);
+                items.extend(crate::parts::plan_items(
+                    model,
+                    e,
+                    cut_height + elev(level) - elev(p.level),
+                ));
+            }
             k if on_level && creabim_core::members::is_member(k) => {
                 let drawn = match k {
                     // a pipe of another level's drawing cut at this plan's
@@ -2709,8 +2750,100 @@ pub fn plan_view_with(
     items.extend(stairs_beyond(model, level, graphics));
     category_pens(model, &mut items, graphics);
     floor_change_lines(model, &mut items, &doors);
+    under_chimneys(model, level, cut_height, &mut items);
     shades.append(&mut items);
     PlanView { items: shades }
+}
+
+/// Chimney `p`'s outline when the plan of `level` cut `cut_height` above
+/// it passes through the chimney.
+fn chimney_cut_at(
+    model: &Model,
+    p: &creabim_core::parts::Part,
+    level: ElementId,
+    cut_height: f64,
+) -> Option<Vec<DVec2>> {
+    let creabim_core::parts::Form::Extrusion {
+        outline,
+        base,
+        height,
+        plane: None,
+        ..
+    } = &p.form
+    else {
+        return None;
+    };
+    let z0 = creabim_core::members::elevation(model, p.level) + base;
+    let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
+    (z > z0 + 1e-6 && z < z0 + height - 1e-6).then(|| outline.clone())
+}
+
+/// What lies under a chimney the plan cuts is covered by it: the lines
+/// other elements show in projection below the cut (a wall's foot under
+/// the chimney's base, a slab's edge) are not drawn across it.
+fn under_chimneys(model: &Model, level: ElementId, cut_height: f64, items: &mut Vec<PlanItem>) {
+    let covers: Vec<(ElementId, Vec<DVec2>)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Part(p) if !p.void && p.chimney.is_some() => {
+                Some((e.id, chimney_cut_at(model, p, level, cut_height)?))
+            }
+            _ => None,
+        })
+        .collect();
+    if covers.is_empty() {
+        return;
+    }
+    let outlines: Vec<Vec<DVec2>> = covers.iter().map(|c| c.1.clone()).collect();
+    let chimneys: Vec<ElementId> = covers.iter().map(|c| c.0).collect();
+    // the pieces of a→b outside every chimney
+    let outside = |a: DVec2, b: DVec2| -> Vec<(DVec2, DVec2)> {
+        let inside = clip_to_holes(a, b, &outlines);
+        if inside.is_empty() {
+            return vec![(a, b)];
+        }
+        let mut out = vec![];
+        let mut from = a;
+        for (p, q) in inside {
+            if from.distance(p) > 1e-6 {
+                out.push((from, p));
+            }
+            from = q;
+        }
+        if from.distance(b) > 1e-6 {
+            out.push((from, b));
+        }
+        out
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        match it {
+            PlanItem::Line { id, pen, a, b }
+                if pen == Pen::Projection && !chimneys.contains(&id) =>
+            {
+                for (a, b) in outside(a, b) {
+                    out.push(PlanItem::Line { id, pen, a, b });
+                }
+            }
+            PlanItem::Polygon { id, pen, points }
+                if pen == Pen::Projection
+                    && !chimneys.contains(&id)
+                    && (0..points.len()).any(|i| {
+                        !clip_to_holes(points[i], points[(i + 1) % points.len()], &outlines)
+                            .is_empty()
+                    }) =>
+            {
+                let n = points.len();
+                for i in 0..n {
+                    for (a, b) in outside(points[i], points[(i + 1) % n]) {
+                        out.push(PlanItem::Line { id, pen, a, b });
+                    }
+                }
+            }
+            it => out.push(it),
+        }
+    }
+    *items = out;
 }
 
 /// Where two floors meet in a door: a very thin dashed line (George
