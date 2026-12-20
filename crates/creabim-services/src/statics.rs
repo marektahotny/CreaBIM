@@ -352,8 +352,8 @@ pub fn template() -> Vec<ParamTable> {
         ),
         t(
             T_WOOD_PANELS,
-            "STN EN 12369-1, tab. 1",
-            &["key", "Em_0", "Em_90", "text"],
+            "STN EN 12369-1, tab. 2, 3",
+            &["key", "Em_0", "Em_90", "t_min", "t_max", "text"],
             &[
                 (
                     "osb2",

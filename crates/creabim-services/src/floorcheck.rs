@@ -1020,6 +1020,23 @@ pub fn deck_stiffness(ss: &statics::Settings, tables: &[ParamTable]) -> (Option<
             }
         }
         k => match value(tables, statics::T_WOOD_PANELS, k, "Em_0") {
+            // the table's thicknesses: over t_min up to t_max
+            Some(_)
+                if value(tables, statics::T_WOOD_PANELS, k, "t_min")
+                    .is_some_and(|x| ss.deck_t <= x)
+                    || value(tables, statics::T_WOOD_PANELS, k, "t_max")
+                        .is_some_and(|x| ss.deck_t > x) =>
+            {
+                (
+                    None,
+                    format!(
+                        "hrúbka {:.0} mm je mimo rozsahu tabuľky STN EN 12369-1 (> {} až {} mm)",
+                        ss.deck_t,
+                        value(tables, statics::T_WOOD_PANELS, k, "t_min").unwrap_or(0.0),
+                        value(tables, statics::T_WOOD_PANELS, k, "t_max").unwrap_or(0.0)
+                    ),
+                )
+            }
             Some(e) if t > 0.0 => (
                 Some(ei(e)),
                 format!(
@@ -1032,7 +1049,7 @@ pub fn deck_stiffness(ss: &statics::Settings, tables: &[ParamTable]) -> (Option<
             _ => (
                 None,
                 format!(
-                    "Em,0 dosky {} – doplní sa z STN EN 12369-1 tab. 1 (stat_wood_panels)",
+                    "Em,0 dosky {} – doplní sa z STN EN 12369-1 (stat_wood_panels)",
                     k.to_uppercase().replace("OSB", "OSB/")
                 ),
             ),
@@ -1297,6 +1314,20 @@ mod tests {
         ss.deck_kind = "osb3".into();
         let (v, why) = deck_stiffness(&ss, &t);
         assert!(v.is_none() && why.contains("12369"), "{why}");
+        // with the table: E·t³/12, and only within its thicknesses
+        let mut t2 = t.clone();
+        t2.retain(|x| x.id != statics::T_WOOD_PANELS);
+        t2.extend(creabim_core::fireparams::parse(
+            "#table stat_wood_panels\n#columns key\tEm_0\tEm_90\tt_min\tt_max\ttext\nosb3\t4930\t1980\t6\t25\t\n",
+        ));
+        ss.deck_t = 22.0;
+        let (v, _) = deck_stiffness(&ss, &t2);
+        assert!(
+            (v.unwrap() - 4930.0 * 0.022f64.powi(3) / 12.0 * 1000.0).abs() < 1e-9,
+            "{v:?}"
+        );
+        ss.deck_t = 30.0;
+        assert!(deck_stiffness(&ss, &t2).0.is_none());
         ss.deck_kind = String::new();
         ss.floor_ei_b = Some(3.0);
         assert_eq!(deck_stiffness(&ss, &t).0, Some(3.0));
