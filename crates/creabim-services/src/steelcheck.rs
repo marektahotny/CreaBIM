@@ -8,9 +8,15 @@
 //! (8.3.3, tab. 8.7–8.9; hollow sections need no lateral–torsional check,
 //! 8.3.2.1(2)), and the lightest section of the catalogue that passes.
 //!
-//! So far closed hollow sections (jäkly) and round bars: an I, U or L
-//! section waits for tab. 7.4 (outstand flanges) and the elastic
-//! critical moment of lateral–torsional buckling.
+//! Closed hollow sections (jäkly) and round bars; rolled I and H
+//! sections (IPE, HEA, HEB) with the outstand flanges of tab. 7.4 and
+//! lateral–torsional buckling by the simplified method of 8.3.2.4 (the
+//! equivalent compressed flange, no Mcr needed: George 2026-12-20 "sprav
+//! to s tým čo máme"); channels (UPN) without lateral–torsional buckling
+//! only where their compressed flange is held (8.3.2.1(2), the designer's
+//! word), the norm gives no Mcr for them; angles in tension only (tab.
+//! 7.5; a pressed angle buckles about its principal axis v, whose
+//! inertia the catalogue lacks).
 //!
 //! Every value of the norm comes from the project's tables (private,
 //! user licensed, pbs/statika-parametre.tsv); the formulas are the
@@ -69,11 +75,22 @@ pub fn templates() -> Vec<ParamTable> {
         ),
         mk(
             T_CLASS,
-            "STN EN 1993-1-1, 7.5.2, tab. 7.3",
+            "STN EN 1993-1-1, 7.5.2, tab. 7.3, 7.4, 7.5",
             &["key", "class1", "class2", "class3", "text"],
             &[
-                "bend", "compr", "mn_a", "mn_a_div", "mn_b", "psi_num", "psi_p0", "psi_p1",
-                "psi_p2", "psi_m",
+                "bend",
+                "compr",
+                "mn_a",
+                "mn_a_div",
+                "mn_b",
+                "psi_num",
+                "psi_p0",
+                "psi_p1",
+                "psi_p2",
+                "psi_m",
+                "outstand",
+                "angle_h_t",
+                "angle_bh_2t",
             ],
         ),
         mk(
@@ -86,7 +103,15 @@ pub fn templates() -> Vec<ParamTable> {
             T_CURVE,
             "STN EN 1993-1-1, 8.3.1.3, tab. 8.3",
             &["key", "y_low", "z_low", "y_high", "z_high", "text"],
-            &["hollow_hot", "hollow_cold", "u_t_solid"],
+            &[
+                "hollow_hot",
+                "hollow_cold",
+                "u_t_solid",
+                "i_rolled_hb12_tf40",
+                "i_rolled_tf100",
+                "l_rolled",
+                "ltb_flange_rolled",
+            ],
         ),
         mk(
             T_ANALYSIS,
@@ -123,6 +148,11 @@ pub struct Norm {
     mn_b: [f64; 2],
     /// Class 3 by ψ: num/(p0 + p1ψ + p2ψ²), m(1 − ψ).
     psi: [f64; 5],
+    /// tab. 7.4: a rolled outstand flange wholly pressed (class 1, 2, 3);
+    /// none: the project's tables are older, I and U wait.
+    outstand: Option<[f64; 3]>,
+    /// tab. 7.5: an angle's class 3, h/t and (b + h)/2t.
+    angle: Option<[f64; 2]>,
     pub k0: f64,
     pub alpha_sw: f64,
     pub phi0_pl: f64,
@@ -174,6 +204,18 @@ impl Norm {
             v(T_CLASS, "psi_p2", "class3"),
             v(T_CLASS, "psi_m", "class3"),
         ];
+        let opt = |key: &str, col: &str| value(tables, T_CLASS, key, col);
+        let outstand = match (
+            opt("outstand", "class1"),
+            opt("outstand", "class2"),
+            opt("outstand", "class3"),
+        ) {
+            (Some(a), Some(b), Some(c)) => Some([a, b, c]),
+            _ => None,
+        };
+        let angle = opt("angle_h_t", "class3")
+            .zip(opt("angle_bh_2t", "class3"))
+            .map(|(a, b)| [a, b]);
         let a = |v: &mut dyn FnMut(&str, &str, &str) -> f64, k: &str| v(T_ANALYSIS, k, "value");
         let n = Norm {
             gm0: v(T_GAMMA, "gamma_M0", "value"),
@@ -184,6 +226,8 @@ impl Norm {
             mn_a_div,
             mn_b,
             psi,
+            outstand,
+            angle,
             k0: a(&mut v, "k0"),
             alpha_sw: a(&mut v, "alpha_sw"),
             phi0_pl: a(&mut v, "phi0_pl"),
@@ -263,7 +307,49 @@ impl Steel {
 
 /// What a section can be checked as.
 pub fn checkable(s: &SectionData) -> bool {
-    matches!(s.shape, Shape::Hollow | Shape::Bar)
+    matches!(
+        s.shape,
+        Shape::Hollow | Shape::Bar | Shape::I | Shape::U | Shape::L
+    )
+}
+
+/// The torsion constant It of a section, m⁴: the maker's, else from the
+/// walls (closed: Bredt; thin open walls Σ b·t³/3; a round bar π·d⁴/32).
+pub fn torsion_constant(s: &SectionData) -> f64 {
+    if let Some(it) = creabim_core::steeltables::torsion_constant(&s.name) {
+        return it;
+    }
+    match s.shape {
+        Shape::Hollow => {
+            let t = s.tw;
+            let am = (s.h - t) * (s.b - t);
+            let p = 2.0 * ((s.h - t) + (s.b - t));
+            4.0 * am * am * t / p
+        }
+        Shape::I | Shape::U => (2.0 * s.b * s.tf.powi(3) + (s.h - 2.0 * s.tf) * s.tw.powi(3)) / 3.0,
+        Shape::L => (s.h + s.b - s.tw) * s.tw.powi(3) / 3.0,
+        Shape::Bar => std::f64::consts::PI * s.b.powi(4) / 32.0,
+        Shape::Timber => {
+            let (a, b) = (s.h.max(s.b), s.h.min(s.b));
+            a * b.powi(3) / 3.0 * (1.0 - 0.63 * b / a)
+        }
+    }
+}
+
+/// The web's depth between the flanges hw and the flat part c of an I
+/// or U web (tab. 7.3: rolled, c = h − 2tf − 2r), m.
+fn web(s: &SectionData) -> (f64, f64) {
+    let hw = s.h - 2.0 * s.tf;
+    (hw, hw - 2.0 * s.r)
+}
+
+/// The flat outstand c of a rolled I or U flange (tab. 7.4: from the
+/// root radius to the tip), m.
+fn outstand(s: &SectionData) -> f64 {
+    match s.shape {
+        Shape::I => (s.b - s.tw - 2.0 * s.r) / 2.0,
+        _ => s.b - s.tw - s.r,
+    }
 }
 
 /// The thickness deciding fy (tab. 5.1).
@@ -349,6 +435,74 @@ pub fn class(n: &Norm, s: &SectionData, st: &Steel, f: &Forces) -> u8 {
             }
             worst
         }
+        Shape::I | Shape::U => {
+            let Some(lim) = n.outstand else {
+                return 4;
+            };
+            let fy = st.fy;
+            let sn = -f.n / s.area;
+            let nc = (-f.n).max(0.0);
+            // the web: an internal part of tab. 7.3 under N and My
+            let (_, c) = web(s);
+            let smy = |z: f64| f.my * z / s.iy;
+            let mut worst = 1;
+            for side in [-1.0, 1.0] {
+                let s1 = sn + side * smy(c / 2.0);
+                let s2 = sn - side * smy(c / 2.0);
+                let ac = (0.5 * (1.0 + nc / (c * s.tw * fy))).min(1.0);
+                worst = worst.max(part_class(n, c / s.tw, st.eps, s1, s2, ac));
+            }
+            // the flanges: outstands of tab. 7.4 (rolled); any pressure on
+            // one takes the wholly pressed column (its limits are the
+            // lowest of 1 and 2; class 3: 14ε against 21ε√kσ, kσ ≥ 0,43)
+            let co = outstand(s);
+            let ct = co / s.tf;
+            let zf = (s.h - s.tf) / 2.0;
+            let tip = match s.shape {
+                Shape::I => s.b / 2.0,
+                // a channel's flanges reach out on one side of the web
+                _ => s.b,
+            };
+            for side in [-1.0, 1.0] {
+                let base = sn + f.my * side * zf / s.iy;
+                let mut press = false;
+                for y in [-tip, 0.0, tip] {
+                    if base + f.mz * y / s.iz > 1e-9 * fy {
+                        press = true;
+                    }
+                }
+                if press {
+                    let e = st.eps;
+                    let cl = if ct <= lim[0] * e {
+                        1
+                    } else if ct <= lim[1] * e {
+                        2
+                    } else if ct <= lim[2] * e {
+                        3
+                    } else {
+                        4
+                    };
+                    worst = worst.max(cl);
+                }
+            }
+            worst
+        }
+        Shape::L => {
+            // tab. 7.5: an angle wholly in tension is no matter; pressed,
+            // at best class 3
+            if f.n >= 0.0 && f.my.abs() < 1e-9 && f.mz.abs() < 1e-9 {
+                return 1;
+            }
+            let Some([a, bh]) = n.angle else {
+                return 4;
+            };
+            let (h, b, t) = (s.h.max(s.b), s.h.min(s.b), s.tw);
+            if h / t <= a * st.eps && (b + h) / (2.0 * t) <= bh * st.eps {
+                3
+            } else {
+                4
+            }
+        }
         _ => 4,
     }
 }
@@ -390,9 +544,23 @@ pub fn section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces) -> (Util, u8) 
             1,
         );
     }
+    if s.shape == Shape::L {
+        // an angle in tension only (8.2.3); else not checked here
+        return if f.n >= 0.0 {
+            (Util::new(f.n / npl, "8.2.3"), 1)
+        } else {
+            (Util::new(f64::INFINITY, "uholník v tlaku"), 4)
+        };
+    }
+    if matches!(s.shape, Shape::I | Shape::U) && n.outstand.is_none() {
+        return (Util::new(f64::INFINITY, "chýba tab. 7.4"), 4);
+    }
     let cl = class(n, s, st, f);
     if cl == 4 {
         return (Util::new(f64::INFINITY, "trieda 4"), 4);
+    }
+    if matches!(s.shape, Shape::I | Shape::U) {
+        return (open_section(n, s, st, f, cl), cl);
     }
     let t = s.tw;
     let (h, b) = (s.h, s.b);
@@ -458,6 +626,82 @@ pub fn section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces) -> (Util, u8) 
     (u, cl)
 }
 
+/// The resistance of a rolled I, H or U section (8.2) in class 1–3.
+fn open_section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces, cl: u8) -> Util {
+    let fy = st.fy;
+    let npl = s.area * fy / n.gm0;
+    let tau_rd = fy / 3f64.sqrt() / n.gm0;
+    let (hw, _) = web(s);
+    // 8.2.7: St Venant's torsion, τt = Mt·t/It in the thickest wall
+    let it = torsion_constant(s);
+    let tau_t = f.mt.abs() * s.tw.max(s.tf) / it.max(1e-18);
+    let mut u = Util::new(f.n.abs() / npl, if f.n >= 0.0 { "8.2.3" } else { "8.2.4" });
+    u = u.max(Util::new(tau_t / tau_rd, "8.2.7"));
+    // 8.2.6(3): the shear area along the web a) rolled I/H: A − 2btf +
+    // (tw + 2r)tf ≥ η·hw·tw (η 1,0, the note's conservative value);
+    // c) rolled channel: A − 2btf + (tw + r)tf; along the flanges b)
+    // rolled I/H 2btf (a rolled channel isn't listed: the same 2btf)
+    let avz = match s.shape {
+        Shape::I => (s.area - 2.0 * s.b * s.tf + (s.tw + 2.0 * s.r) * s.tf).max(hw * s.tw),
+        _ => s.area - 2.0 * s.b * s.tf + (s.tw + s.r) * s.tf,
+    };
+    let avy = 2.0 * s.b * s.tf;
+    // with torsion: Vpl,T,Rd = (1 − τt/τRd)·Vpl,Rd, on the safe side of
+    // (8.31)/(8.32)
+    let red = (1.0 - tau_t / tau_rd).max(0.0);
+    let (vtz, vty) = (avz * tau_rd * red, avy * tau_rd * red);
+    u = u.max(Util::new(f.vz.abs() / vtz.max(1e-12), "8.2.6"));
+    u = u.max(Util::new(f.vy.abs() / vty.max(1e-12), "8.2.6"));
+    let rho = |v: f64, vpl: f64| {
+        if v.abs() <= n.eta_v * vpl || vpl <= 0.0 {
+            0.0
+        } else {
+            (2.0 * v.abs() / vpl - 1.0).powi(2).min(1.0)
+        }
+    };
+    // 8.2.8: a large shear lowers fy (on the whole section: safe side)
+    let (rz, ry) = (rho(f.vz, vtz), rho(f.vy, vty));
+    let nn = f.n.abs() / npl;
+    if cl <= 2 && s.wply.is_some() && s.wplz.is_some() && nn < 1.0 {
+        let mply = s.wply.unwrap_or(s.wy) * fy * (1.0 - rz) / n.gm0;
+        let mplz = s.wplz.unwrap_or(s.wz) * fy * (1.0 - ry) / n.gm0;
+        let ry_ = f.my.abs() / mply.max(1e-12);
+        let rz_ = f.mz.abs() / mplz.max(1e-12);
+        if s.shape == Shape::I {
+            // 8.2.9.1: rolled I and H, MN,y,Rd and MN,z,Rd with a
+            let a = ((s.area - 2.0 * s.b * s.tf) / s.area).min(0.5);
+            let mny = (mply * (1.0 - nn) / (1.0 - 0.5 * a)).min(mply);
+            let mnz = if nn <= a {
+                mplz
+            } else {
+                mplz * (1.0 - ((nn - a) / (1.0 - a)).powi(2))
+            };
+            let (ay, bz) = (2.0, (5.0 * nn).max(1.0));
+            let biax =
+                (f.my.abs() / mny.max(1e-12)).powf(ay) + (f.mz.abs() / mnz.max(1e-12)).powf(bz);
+            let one = if f.mz.abs() < 1e-9 {
+                f.my.abs() / mny.max(1e-12)
+            } else if f.my.abs() < 1e-9 {
+                f.mz.abs() / mnz.max(1e-12)
+            } else {
+                biax
+            };
+            u = u.max(Util::new(one, "8.2.9.1"));
+        } else {
+            // a channel: the linear sum of the utilisations, always on
+            // the safe side
+            u = u.max(Util::new(nn + ry_ + rz_, "8.2.9.1 (lineárne)"));
+        }
+    } else {
+        // 8.2.9.2: the extreme fibre, elastically
+        let fyy = fy * (1.0 - rz.max(ry));
+        // a channel's Wel,z in the table is the smaller one (the tips)
+        let sx = f.n.abs() / s.area + f.my.abs() / s.wy + f.mz.abs() / s.wz;
+        u = u.max(Util::new(sx / (fyy / n.gm0).max(1e-12), "8.2.9.2"));
+    }
+    u
+}
+
 // ---------------------------------------------------------- members 8.3
 
 /// The equivalent uniform moment factor Cm (tab. 8.9) of a moment
@@ -517,8 +761,93 @@ fn chi(alpha: f64, lam: f64) -> f64 {
     (1.0 / (phi + (phi * phi - lam * lam).max(0.0).sqrt())).min(1.0)
 }
 
+/// kc of tab. 8.6 for a moment diagram sampled evenly between lateral
+/// supports: a straight one (ψ), a parabola with no end moments 0,94,
+/// else 1,0 (on the safe side, as the table allows for M0/Mh < 0).
+pub fn kc(m: &[f64]) -> f64 {
+    let k = m.len();
+    if k < 2 {
+        return 1.0;
+    }
+    let (ma, mb) = (m[0], m[k - 1]);
+    let peak = m.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    if peak < 1e-9 {
+        return 1.0;
+    }
+    let lin = |i: usize| ma + (mb - ma) * i as f64 / (k - 1) as f64;
+    let dev = (0..k).fold(0.0f64, |a, i| a.max((m[i] - lin(i)).abs()));
+    if dev <= 1e-3 * peak {
+        let (mh, other) = if ma.abs() >= mb.abs() {
+            (ma, mb)
+        } else {
+            (mb, ma)
+        };
+        let psi = if mh.abs() > 1e-12 {
+            (other / mh).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        return 1.0 / (1.33 - 0.33 * psi);
+    }
+    if ma.abs().max(mb.abs()) <= 1e-3 * peak {
+        return 0.94;
+    }
+    1.0
+}
+
+/// Lateral–torsional buckling of a rolled I or H by the simplified
+/// method of 8.3.2.4 (fork supports at the ends of the length lc): the
+/// utilisation My,Ed/Mb,Rd (8.83) and χ = χc,z. The equivalent compressed
+/// flange takes half the web (Ac = Af + Aw/2: the load on the compressed
+/// flange, the case giving the largest slenderness).
+pub fn ltb(
+    n: &Norm,
+    s: &SectionData,
+    st: &Steel,
+    pts: &[Forces],
+    lc: f64,
+    cl: u8,
+) -> Option<(Util, f64)> {
+    if s.shape != Shape::I {
+        return None;
+    }
+    let my = pts.iter().fold(0.0f64, |a, f| a.max(f.my.abs()));
+    if my <= 1e-9 || lc <= 0.0 {
+        return None;
+    }
+    let Some((_, alpha)) = n.alpha("ltb_flange_rolled", true, st.fy / 1000.0) else {
+        return Some((Util::new(f64::INFINITY, "chýba krivka 8.3.2.4(3)"), 0.0));
+    };
+    let (hw, _) = web(s);
+    let af = s.b * s.tf;
+    let aw = hw * s.tw;
+    let ac = af + 0.5 * aw;
+    // the equivalent flange's second moment about z: the flange and the
+    // half web beside it
+    let icz = s.tf * s.b.powi(3) / 12.0 + 0.5 * hw * s.tw.powi(3) / 12.0;
+    let ncr = std::f64::consts::PI.powi(2) * st.e * icz / (lc * lc);
+    // (8.85)
+    let lam = (ac * st.fy / ncr).sqrt();
+    // (8.87): a rolled section, tf,max = tf,min
+    let beta = (0.06 * s.h / s.tf / (lam + 1.0)).sqrt().min(1.0);
+    let k = kc(&pts.iter().map(|f| f.my).collect::<Vec<_>>());
+    // (8.86)
+    let lmod = k * beta * lam;
+    let x = chi(alpha, lmod);
+    let wy = if cl <= 2 {
+        s.wply.unwrap_or(s.wy)
+    } else {
+        s.wy
+    };
+    // (8.84)
+    let mbrd = x * wy * st.fy / n.gm1;
+    Some((Util::new(my / mbrd, "8.3.2.4 (8.83)"), x))
+}
+
 /// A member's buckling check between its braced points: forces at
-/// evenly spaced points along it, its buckling length, the tab. 8.3 key.
+/// evenly spaced points along it, its buckling length, the tab. 8.3 key;
+/// `lt`: the length between lateral supports for lateral–torsional
+/// buckling of an I or H (none: not susceptible or its flange held).
 #[allow(clippy::too_many_arguments)]
 pub fn member(
     n: &Norm,
@@ -528,15 +857,30 @@ pub fn member(
     lcr: f64,
     curve_key: &str,
     cl: u8,
+    lt: Option<f64>,
 ) -> Option<Util> {
-    let ned = pts.iter().fold(0.0f64, |a, f| a.max(-f.n));
-    if ned <= 1e-9 || cl == 4 {
+    if cl == 4 {
         return None;
     }
+    let lt = lt.and_then(|l| ltb(n, s, st, pts, l, cl));
+    let ned = pts.iter().fold(0.0f64, |a, f| a.max(-f.n));
+    if ned <= 1e-9 {
+        // bending alone: only lateral–torsional buckling
+        return lt.map(|x| x.0);
+    }
+    if let Some((u, _)) = &lt {
+        if !u.u.is_finite() {
+            return Some(u.clone());
+        }
+    }
+    let chi_lt = lt.as_ref().map_or(1.0, |x| x.1);
     let fy = st.fy;
     let nrk = s.area * fy;
     let ncr = |i: f64| std::f64::consts::PI.powi(2) * st.e * i / (lcr * lcr);
-    let (ay, az) = match (n.alpha(curve_key, false, fy), n.alpha(curve_key, true, fy)) {
+    let (ay, az) = match (
+        n.alpha(curve_key, false, fy / 1000.0),
+        n.alpha(curve_key, true, fy / 1000.0),
+    ) {
         (Some(a), Some(b)) => (a.1, b.1),
         _ => return Some(Util::new(f64::INFINITY, "chýba vzperná krivka")),
     };
@@ -561,15 +905,23 @@ pub fn member(
     // (8.91), (8.92)
     let ny = ned / (cy * nrk / n.gm1);
     let nz = ned / (cz * nrk / n.gm1);
-    // tab. 8.7, 8.8: hollow sections, not susceptible to torsional
-    // deformations (8.3.3(8)), χLT = 1
-    let (kyy, kzz, kyz, kzy) = if cl <= 2 {
+    let open = matches!(s.shape, Shape::I | Shape::U);
+    // tab. 8.7 (not susceptible to torsional deformations: hollow
+    // sections, 8.3.3(8), and members whose compressed flange is held)
+    let (kyy, kzz, kyz, mut kzy) = if cl <= 2 {
         let kyy = if ly < 1.0 {
             cmy * (1.0 + (ly - 0.2) * ny)
         } else {
             cmy * (1.0 + 0.8 * ny)
         };
-        let kzz = if lz < 1.0 {
+        let kzz = if open {
+            // I and H sections
+            if lz < 1.0 {
+                cmz * (1.0 + (2.0 * lz - 0.6) * nz)
+            } else {
+                cmz * (1.0 + 1.4 * nz)
+            }
+        } else if lz < 1.0 {
             cmz * (1.0 + (lz - 0.2) * nz)
         } else {
             cmz * (1.0 + 0.8 * nz)
@@ -580,19 +932,41 @@ pub fn member(
         let kzz = cmz * (1.0 + 0.6 * lz.min(1.0) * nz);
         (kyy, kzz, kzz, 0.8 * kyy)
     };
-    let e88 = ny + kyy * my / (myrk / n.gm1) + kyz * mz / (mzrk / n.gm1);
-    let e89 = nz + kzy * my / (myrk / n.gm1) + kzz * mz / (mzrk / n.gm1);
-    Some(if e88 >= e89 {
+    if lt.is_some() {
+        // tab. 8.8: susceptible to torsional deformations, CmLT of the
+        // moment between the lateral supports (tab. 8.9)
+        let cmlt = cmy;
+        kzy = if cl <= 2 {
+            if lz < 0.4 {
+                (0.6 + lz).min(1.0 - 0.1 * lz * nz / (cmlt - 0.25))
+            } else {
+                (1.0 - 0.1 * lz.min(1.0) * nz / (cmlt - 0.25)).max(1.0 - 0.1 * nz / (cmlt - 0.25))
+            }
+        } else {
+            (1.0 - 0.05 * lz.min(1.0) * nz / (cmlt - 0.25)).max(1.0 - 0.05 * nz / (cmlt - 0.25))
+        };
+    }
+    let e88 = ny + kyy * my / (chi_lt * myrk / n.gm1) + kyz * mz / (mzrk / n.gm1);
+    let e89 = nz + kzy * my / (chi_lt * myrk / n.gm1) + kzz * mz / (mzrk / n.gm1);
+    let inter = if e88 >= e89 {
         Util::new(e88, "8.3.3 (8.88)")
     } else {
         Util::new(e89, "8.3.3 (8.89)")
+    };
+    Some(match lt {
+        Some((u, _)) if u.u > inter.u => u,
+        _ => inter,
     })
 }
 
 /// A wall too slender for shear without buckling (8.2.6(6)): hw/t >
 /// 72ε/η.
 pub fn shear_buckles(n: &Norm, s: &SectionData, st: &Steel) -> bool {
-    s.shape == Shape::Hollow && (s.h - 2.0 * s.tw) / s.tw > n.shear_web * st.eps / n.eta_shear
+    match s.shape {
+        Shape::Hollow => (s.h - 2.0 * s.tw) / s.tw > n.shear_web * st.eps / n.eta_shear,
+        Shape::I | Shape::U => (s.h - 2.0 * s.tf) / s.tw > n.shear_web * st.eps / n.eta_shear,
+        _ => false,
+    }
 }
 
 /// The tab. 8.3 key of a section.
@@ -600,6 +974,11 @@ pub fn curve_key(s: &SectionData) -> &'static str {
     match s.shape {
         Shape::Hollow if s.hot_finished => "hollow_hot",
         Shape::Hollow => "hollow_cold",
+        // rolled I: by h/b and tf (tab. 8.3)
+        Shape::I if s.h / s.b > 1.2 && s.tf <= 0.040 => "i_rolled_hb12_tf40",
+        Shape::I if s.h / s.b <= 1.2 && s.tf <= 0.100 => "i_rolled_tf100",
+        Shape::I => "",
+        Shape::L => "l_rolled",
         _ => "u_t_solid",
     }
 }
@@ -618,8 +997,10 @@ pub(crate) fn test_tables() -> Vec<ParamTable> {
          #table stat_steel_class\n#columns key\tclass1\tclass2\tclass3\ttext\nbend\t70\t80\t120\t\ncompr\t30\t35\t40\t\n\
          mn_a\t120\t180\t\t\nmn_a_div\t5\t6\t\t\nmn_b\t35\t40\t\t\npsi_num\t\t\t40\t\npsi_p0\t\t\t0,6\t\n\
          psi_p1\t\t\t0,35\t\npsi_p2\t\t\t0,05\t\npsi_m\t\t\t60\t\n\
-         #table stat_steel_imperfection\n#columns key\talpha\ttext\na\t0,2\t\nc\t0,5\t\n\
+         outstand\t9\t10\t14\t\nangle_h_t\t\t\t15\t\nangle_bh_2t\t\t\t11,5\t\n\
+         #table stat_steel_imperfection\n#columns key\talpha\ttext\na\t0,2\t\nb\t0,34\t\nc\t0,5\t\n\
          #table stat_steel_curve\n#columns key\ty_low\tz_low\ty_high\tz_high\ttext\nhollow_cold\tc\tc\tc\tc\t\nhollow_hot\ta\ta\ta\ta\t\nu_t_solid\tc\tc\tc\tc\t\n\
+         i_rolled_hb12_tf40\ta\tb\ta\ta\t\nl_rolled\tb\tb\ta\ta\t\nltb_flange_rolled\tc\tc\tc\tc\t\n\
          #table stat_steel_analysis\n#columns key\tvalue\ttext\nk0\t20\t\nalpha_sw\t10\t\nphi0_el\t0,002\t\nphi0_pl\t0,004\t\n\
          fh_ratio\t0,1\t\nksw_min\t3\t\neta_v\t0,5\t\neta_shear\t1,2\t\nshear_web\t70\t\nlambda0\t0,2\t\nncr_ratio\t0,04\t\n",
     )
@@ -673,7 +1054,7 @@ mod tests {
             };
             11
         ];
-        let u = member(&n, &s, &st, &pts, 3.0, "hollow_cold", 3).unwrap();
+        let u = member(&n, &s, &st, &pts, 3.0, "hollow_cold", 3, None).unwrap();
         let ncr = std::f64::consts::PI.powi(2) * 210e6 * s.iz / 9.0;
         let lam = (s.area * 235000.0 / ncr).sqrt();
         let x = chi(0.5, lam);
@@ -691,5 +1072,121 @@ mod tests {
         assert!((cm(&par) - 0.95).abs() < 1e-9);
         // constant: 1
         assert!((cm(&[3.0; 11]) - 1.0).abs() < 1e-9);
+    }
+
+    fn ipe200() -> SectionData {
+        creabim_core::framing::section("IPE 200").unwrap()
+    }
+
+    #[test]
+    fn a_rolled_i_is_classed_by_its_web_and_outstand_flanges() {
+        let n = Norm::of(&tables()).unwrap();
+        let st = Steel::new(235.0, 210000.0);
+        let f = Forces {
+            n: -100.0,
+            my: 20.0,
+            ..Default::default()
+        };
+        // flange c = (100 − 5,6 − 24)/2 = 35,2; c/t 4,1 ≤ 9: class 1;
+        // web 159/5,6 = 28,4
+        assert_eq!(class(&n, &ipe200(), &st, &f), 1);
+        // without tab. 7.4 the I waits
+        let mut t = tables();
+        for tb in t.iter_mut() {
+            tb.rows.retain(|r| r[0] != "outstand");
+        }
+        let n2 = Norm::of(&t).unwrap();
+        let (u, _) = section(&n2, &ipe200(), &st, &f);
+        assert!(!u.u.is_finite() && u.what.contains("7.4"), "{u:?}");
+    }
+
+    #[test]
+    fn an_i_bent_alone_checks_its_plastic_moment() {
+        let n = Norm::of(&tables()).unwrap();
+        let st = Steel::new(235.0, 210000.0);
+        let f = Forces {
+            my: 20.0,
+            ..Default::default()
+        };
+        let (u, cl) = section(&n, &ipe200(), &st, &f);
+        assert_eq!(cl, 1);
+        // Mpl,y = 220,64 cm³ · 235 MPa = 51,85 kNm
+        assert!((u.u - 20.0 / 51.85).abs() < 1e-3, "{u:?}");
+    }
+
+    #[test]
+    fn lateral_torsional_buckling_by_the_equivalent_flange() {
+        let n = Norm::of(&tables()).unwrap();
+        let st = Steel::new(235.0, 210000.0);
+        let pts = vec![
+            Forces {
+                my: 10.0,
+                ..Default::default()
+            };
+            11
+        ];
+        // by hand: Ac = 850 + 1024,8/2 = 1362,4 mm², Ic,z = 8,5·100³/12 +
+        // 91,5·5,6³/12 = 709 672 mm⁴, Ncr = 91,93 kN, λ = 1,866,
+        // βc = 0,702, kc 1, λmod 1,310, χ (α 0,5 here) 0,3825,
+        // Mb,Rd = 0,3825·220,64·235 = 19,83 kNm
+        let (u, x) = ltb(&n, &ipe200(), &st, &pts, 4.0, 1).unwrap();
+        assert!((x - 0.3825).abs() < 2e-3, "{x}");
+        assert!((u.u - 10.0 / 19.83).abs() < 5e-3, "{u:?}");
+        // the member's check takes it (bending alone)
+        let m = member(
+            &n,
+            &ipe200(),
+            &st,
+            &pts,
+            4.0,
+            "i_rolled_hb12_tf40",
+            1,
+            Some(4.0),
+        )
+        .unwrap();
+        assert_eq!(m.what, "8.3.2.4 (8.83)");
+        // held: no lateral–torsional buckling, no compression: nothing
+        assert!(member(&n, &ipe200(), &st, &pts, 4.0, "i_rolled_hb12_tf40", 1, None).is_none());
+    }
+
+    #[test]
+    fn kc_follows_tab_8_6() {
+        assert!((kc(&[1.0; 11]) - 1.0).abs() < 1e-9);
+        let lin: Vec<f64> = (0..=10).map(|i| 1.0 - 0.1 * i as f64).collect();
+        // ψ = 0: 1/1,33
+        assert!((kc(&lin) - 1.0 / 1.33).abs() < 1e-9);
+        let par: Vec<f64> = (0..=10)
+            .map(|i| {
+                let x = i as f64 / 10.0;
+                4.0 * x * (1.0 - x)
+            })
+            .collect();
+        assert!((kc(&par) - 0.94).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_angle_is_checked_in_tension_only() {
+        let n = Norm::of(&tables()).unwrap();
+        let st = Steel::new(235.0, 210000.0);
+        let l = creabim_core::framing::section("L 50×50×5").unwrap();
+        let pull = Forces {
+            n: 50.0,
+            ..Default::default()
+        };
+        let (u, _) = section(&n, &l, &st, &pull);
+        // Npl = 4,8 cm² · 235 = 112,8 kN
+        assert!((u.u - 50.0 / 112.8).abs() < 1e-3, "{u:?}");
+        let push = Forces {
+            n: -5.0,
+            ..Default::default()
+        };
+        assert!(!section(&n, &l, &st, &push).0.u.is_finite());
+    }
+
+    #[test]
+    fn the_curve_is_picked_by_the_grade_in_mpa() {
+        let n = Norm::of(&tables()).unwrap();
+        assert_eq!(n.alpha(curve_key(&ipe200()), false, 235.0).unwrap().0, "a");
+        assert_eq!(n.alpha(curve_key(&ipe200()), true, 235.0).unwrap().0, "b");
     }
 }

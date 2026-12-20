@@ -641,7 +641,8 @@ pub fn pdf_with(
 
     d.heading("7. Čo výpočet zatiaľ neobsahuje");
     d.para(
-        "• Posúdenie prierezov I, U, L (tab. 7.4, klopenie s Mcr), únosnosti styčníkov dutých \
+        "• Klopenie U profilov (Mcr norma neuvádza), vzper skrútením U profilov v tlaku \
+         (8.3.1.4), uholníky v tlaku a ohybe (vzper k osi v), únosnosti styčníkov dutých \
          profilov (STN EN 1993-1-8, 7.4–7.7), čelných dosiek a pätných dosiek v ohybe, závitov \
          tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
         2.6,
@@ -702,6 +703,22 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
          (vzorce 8.88, 8.89, faktory tab. 8.7–8.9, χLT = 1 – duté prierezy nie sú náchylné na \
          klopenie, 8.3.2.1(2)). Vzperná dĺžka Lcr = dĺžka prvku medzi stĺpmi / koncami (β = 1,0, \
          strata stability bez naklonenia – naklonenie je zahrnuté v globálnej analýze).",
+        2.6,
+    );
+    d.para(
+        if s.flange_held {
+            "Valcované I, H, U profily: trieda pásnic podľa tab. 7.4, šmyková plocha 8.2.6(3) a)–c), \
+             ohyb s osovou silou I/H 8.2.9.1 (MN,y,Rd, MN,z,Rd), U lineárne. Tlačené pásnice nosníkov \
+             sú podľa zadania podopreté zboku (väznice, záklop) – klopenie sa neposudzuje \
+             (8.3.2.1(2)), interakcia podľa tab. 8.7. Uholníky len v ťahu (tab. 7.5)."
+        } else {
+            "Valcované I, H, U profily: trieda pásnic podľa tab. 7.4, šmyková plocha 8.2.6(3) a)–c), \
+             ohyb s osovou silou I/H 8.2.9.1 (MN,y,Rd, MN,z,Rd), U lineárne. Klopenie I/H \
+             zjednodušenou metódou 8.3.2.4 (ekvivalentná tlačená pásnica Af + Aw/2, krivka c, kc \
+             tab. 8.6) na dĺžke medzi stĺpmi / koncami s vidlicovým podopretím; χLT = χc,z \
+             vo vzorcoch 8.88, 8.89 s kzy podľa tab. 8.8. Konzoly I/H a U v ohybe sa na klopenie \
+             neposudzujú. Uholníky len v ťahu (tab. 7.5)."
+        },
         2.6,
     );
     if let Some(a) = &r.analysis {

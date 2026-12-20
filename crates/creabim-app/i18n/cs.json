@@ -13167,5 +13167,7 @@
   "MDF.LA (EN 622-5) – load-bearing MDF for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 10": "MDF.LA (EN 622-5) – nosná MDF jen do suchého prostředí (třída provozu 1); Em podle tloušťky, STN EN 12369-1 tab. 10",
   "Plywood (EN 636) – Em by its stiffness class E in the direction across the joists (usually the face grain), STN EN 12369-2; the class is on the maker's declaration of performance": "Překližka (EN 636) – Em podle třídy tuhosti E ve směru kolmo na trámy (obvykle směr vláken povrchové dýhy), ČSN EN 12369-2; třída je v prohlášení o vlastnostech výrobce",
   "stiffness class": "třída tuhosti",
-  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa"
+  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa",
+  "compressed flange held sideways": "tlačená pásnice podepřená zboku",
+  "Purlins or a deck hold the beams' compressed flanges all along (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H and U beams are not checked for lateral-torsional buckling. Off: I and H by the simplified method 8.3.2.4 between columns, U beams in bending are not checked (no Mcr)": "Vaznice nebo záklop drží tlačené pásnice nosníků po celé délce (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H a U nosníky se na klopení neposuzují. Vypnuto: I a H zjednodušenou metodou 8.3.2.4 mezi sloupy, U nosníky v ohybu se neposuzují (chybí Mcr)"
 }
