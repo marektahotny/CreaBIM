@@ -520,6 +520,15 @@ fn roof_at(
     best.map(|(_, r, o)| (r, o))
 }
 
+/// The top of roof (or flat-roof slab) `id` at `p`, absolute m.
+pub fn roof_top_at(model: &Model, id: ElementId, p: DVec2) -> Option<f64> {
+    match &model.get(id)?.kind {
+        ElementKind::Roof(r) => Some(r.base(model) + r.underside_at(p) + r.vertical_thickness()),
+        ElementKind::Slab(s) => Some(s.top_at(crate::members::elevation(model, s.level), p)),
+        _ => None,
+    }
+}
+
 /// A wall's top, absolute m.
 fn wall_top(model: &Model, w: &crate::Wall) -> f64 {
     crate::walls::base_z(model, w) + crate::walls::constrained_height(model, w).unwrap_or(w.height)
