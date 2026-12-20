@@ -21,7 +21,7 @@ use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 pub struct RoofCheckState {
     pub s: Settings,
     pub page: usize,
-    /// The force drawn: 0 N, 1 V, 2 M.
+    /// The force drawn: 0 N, 1 V, 2 M, 3 the deformed shape.
     pub force: usize,
     /// The combination drawn, by number among the frame's.
     pub combo: usize,
@@ -311,6 +311,8 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
         for (i, name) in ["N", "Vz", "My"].iter().enumerate() {
             ui.selectable_value(&mut st.force, i, *name);
         }
+        ui.selectable_value(&mut st.force, 3, t("deformed shape"))
+            .on_hover_text(t("The frame's deformed shape in the chosen combination (serviceability: the deflections checked), drawn enlarged"));
         ui.separator();
         egui::ComboBox::from_id_salt("roof_check.combo")
             .selected_text(
@@ -355,6 +357,15 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
     let at = |x: f64, z: f64| -> Pos2 {
         rect.center() + Vec2::new(((x - mid.x) * k) as f32, (-(z - mid.y) * k) as f32)
     };
+    if st.force == 3 {
+        deformed_shape(&painter, rect, fr, combo, rc, &at, ink);
+        ui.add_space(6.0);
+        for n in &fr.notes {
+            ui.weak(n);
+        }
+        return;
+    }
+    let failing = failing_members(fr, rc);
     let val = |s: &Station| match st.force {
         0 => s.n,
         1 => s.v,
@@ -376,7 +387,11 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
     for (i, m) in fr.fe.members.iter().enumerate() {
         let (a, b) = (&fr.fe.nodes[m.a], &fr.fe.nodes[m.b]);
         let (pa, pb) = (at(a.x, a.z), at(b.x, b.z));
-        painter.line_segment([pa, pb], Stroke::new(2.0, ink));
+        let bad = fr.owner.get(i).is_some_and(|o| failing.contains(o));
+        painter.line_segment(
+            [pa, pb],
+            Stroke::new(if bad { 3.0 } else { 2.0 }, if bad { FAIL } else { ink }),
+        );
         let Some(c) = combo else { continue };
         let Some(stations) = c.sol.stations.get(i) else {
             continue;
@@ -447,6 +462,126 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
     ui.add_space(6.0);
     for n in &fr.notes {
         ui.weak(n);
+    }
+}
+
+/// Red: a member whose check does not satisfy.
+pub(crate) const FAIL: Color32 = Color32::from_rgb(220, 40, 40);
+
+/// The frame's drawn members (by index) whose check does not satisfy.
+fn failing_members(fr: &roofcheck::Frame, rc: &RoofCheck) -> Vec<usize> {
+    fr.members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            rc.checks.iter().any(|c| {
+                c.frame == fr.name
+                    && c.ok() == Some(false)
+                    && c.ids.iter().any(|id| m.ids.contains(id))
+            })
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The frame drawn faint and over it its deformed shape in the
+/// combination, enlarged so the largest move is 40 px, with the largest
+/// move written; a member that does not satisfy in red.
+#[allow(clippy::too_many_arguments)]
+fn deformed_shape(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    fr: &roofcheck::Frame,
+    combo: Option<&roofcheck::Combo>,
+    rc: &RoofCheck,
+    at: &dyn Fn(f64, f64) -> Pos2,
+    ink: Color32,
+) {
+    let t = crate::i18n::tr;
+    let faint = ink.gamma_multiply(0.35);
+    for m in &fr.fe.members {
+        let (a, b) = (&fr.fe.nodes[m.a], &fr.fe.nodes[m.b]);
+        painter.line_segment([at(a.x, a.z), at(b.x, b.z)], Stroke::new(1.5, faint));
+    }
+    let Some(c) = combo else { return };
+    let peak = c
+        .sol
+        .stations
+        .iter()
+        .flatten()
+        .map(|s| s.ux.hypot(s.uz))
+        .fold(0.0, f64::max);
+    // metres to pixels: the largest move 40 px
+    let k_px = {
+        let (a, b) = (at(0.0, 0.0), at(1.0, 0.0));
+        (b.x - a.x).abs().max(1e-6) as f64
+    };
+    let scale = if peak > 1e-12 {
+        40.0 / k_px / peak
+    } else {
+        0.0
+    };
+    let failing = failing_members(fr, rc);
+    let col = Color32::from_rgb(40, 110, 200);
+    let mut worst: Option<(f64, Pos2)> = None;
+    for (i, m) in fr.fe.members.iter().enumerate() {
+        let (a, b) = (&fr.fe.nodes[m.a], &fr.fe.nodes[m.b]);
+        let Some(stations) = c.sol.stations.get(i) else {
+            continue;
+        };
+        let len = ((b.x - a.x).powi(2) + (b.z - a.z).powi(2)).sqrt().max(1e-9);
+        let pts: Vec<Pos2> = stations
+            .iter()
+            .map(|s| {
+                let f = s.s / len;
+                let (x, z) = (a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f);
+                let p = at(x + s.ux * scale, z + s.uz * scale);
+                let u = s.ux.hypot(s.uz);
+                if worst.is_none_or(|w| u > w.0) {
+                    worst = Some((u, p));
+                }
+                p
+            })
+            .collect();
+        let bad = fr.owner.get(i).is_some_and(|o| failing.contains(o));
+        painter.add(egui::Shape::line(
+            pts,
+            Stroke::new(2.0, if bad { FAIL } else { col }),
+        ));
+    }
+    if let Some((u, p)) = worst.filter(|w| w.0 > 1e-6) {
+        painter.circle_filled(p, 3.0, col);
+        painter.text(
+            p + Vec2::new(6.0, -6.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{} mm", crate::i18n::num(u * 1000.0, 1)),
+            egui::FontId::proportional(11.0),
+            ink,
+        );
+    }
+    let kind = if c.uls { t("ULS") } else { t("SLS") };
+    painter.text(
+        rect.left_top() + Vec2::new(8.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "{} ({kind}: {})  max {} mm, {} ×{}",
+            t("deformed shape"),
+            c.name,
+            crate::i18n::num(peak * 1000.0, 1),
+            t("drawn"),
+            crate::i18n::num(scale, 0)
+        ),
+        egui::FontId::proportional(12.0),
+        ink,
+    );
+    if !failing.is_empty() {
+        painter.text(
+            rect.left_bottom() + Vec2::new(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            t("Red: a member that does not satisfy its check"),
+            egui::FontId::proportional(11.0),
+            FAIL,
+        );
     }
 }
 

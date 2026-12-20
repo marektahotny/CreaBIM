@@ -50,6 +50,7 @@ pub mod firezones;
 pub mod flashing;
 pub mod flashingtable;
 pub mod floorbuildup;
+pub mod floorreport;
 pub mod font;
 pub mod fragment;
 pub mod fragmentdesc;

@@ -503,6 +503,94 @@ fn diagram(d: &mut Doc, fr: &Frame, sol: &frame2d::Solution, what: usize, title:
     d.y -= h + 3.0;
 }
 
+/// The frame's deformed shape in a combination: the frame thin and
+/// grey, over it the moved axes enlarged so the largest move is 8 mm on
+/// the paper, the largest move written where it is.
+fn deformed(d: &mut Doc, fr: &Frame, c: &roofcheck::Combo, h: f64) {
+    d.need(h + 10.0);
+    let lo = DVec2::new(LEFT + 8.0, d.y - h);
+    let fit = Fit::new(
+        &fr.fe,
+        lo + DVec2::new(0.0, 6.0),
+        DVec2::new(RIGHT - LEFT - 16.0, h - 12.0),
+    );
+    let sol = &c.sol;
+    let peak = sol
+        .stations
+        .iter()
+        .flatten()
+        .map(|s| s.ux.hypot(s.uz))
+        .fold(0.0, f64::max);
+    // metres of the move to metres of the frame
+    let scale = if peak > 1e-12 {
+        8.0 / fit.k / peak
+    } else {
+        0.0
+    };
+    let mut worst: Option<(f64, DVec2)> = None;
+    for (i, st) in sol.stations.iter().enumerate() {
+        let (a, b) = ends(&fr.fe, i);
+        d.line_with(
+            vec![fit.at(a.x, a.y), fit.at(b.x, b.y)],
+            0.2,
+            0.6,
+            Some([1.2, 0.8]),
+        );
+        let len = member_len(&fr.fe, i).max(1e-9);
+        let pts: Vec<DVec2> = st
+            .iter()
+            .map(|s| {
+                let p = a + (b - a) * (s.s / len);
+                let q = fit.at(p.x + s.ux * scale, p.y + s.uz * scale);
+                let u = s.ux.hypot(s.uz);
+                if worst.is_none_or(|w| u > w.0) {
+                    worst = Some((u, q));
+                }
+                q
+            })
+            .collect();
+        d.line(pts, 0.35);
+    }
+    if let Some((u, q)) = worst.filter(|w| w.0 > 1e-6) {
+        d.put(
+            q + DVec2::new(1.5, 1.5),
+            1.9,
+            &format!("{} mm", num(u * 1000.0, 1)),
+            Anchor::Start,
+            false,
+        );
+    }
+    d.put(
+        DVec2::new((LEFT + RIGHT) / 2.0, lo.y + 1.0),
+        2.6,
+        &format!(
+            "Deformovaný tvar – {} (max {} mm, zväčšené {}×)",
+            c.name,
+            num(peak * 1000.0, 1),
+            num(scale, 0)
+        ),
+        Anchor::Middle,
+        true,
+    );
+    d.y -= h + 3.0;
+}
+
+/// The serviceability combination that moves the frame most.
+fn most_moved(fr: &Frame) -> Option<&roofcheck::Combo> {
+    let peak = |c: &roofcheck::Combo| {
+        c.sol
+            .stations
+            .iter()
+            .flatten()
+            .map(|s| s.ux.hypot(s.uz))
+            .fold(0.0, f64::max)
+    };
+    fr.combos
+        .iter()
+        .filter(|c| !c.uls)
+        .max_by(|a, b| peak(a).total_cmp(&peak(b)))
+}
+
 /// The combination most members' checks come out of.
 fn governing<'a>(fr: &'a Frame, checks: &[Check]) -> Option<&'a roofcheck::Combo> {
     let mut best: Option<(&roofcheck::Combo, usize)> = None;
@@ -954,6 +1042,11 @@ pub fn pdf_with(
             diagram(&mut d, fr, &g.sol, 0, "N [kN]", 70.0);
             diagram(&mut d, fr, &g.sol, 1, "Vz [kN]", 70.0);
             diagram(&mut d, fr, &g.sol, 2, "My [kNm]", 70.0);
+        }
+        if let Some(c) = most_moved(fr) {
+            d.need(90.0);
+            d.subheading("Deformovaný tvar – charakteristická kombinácia (použiteľnosť)");
+            deformed(&mut d, fr, c, 70.0);
         }
         d.subheading("Reakcie");
         let mut rows = vec![];

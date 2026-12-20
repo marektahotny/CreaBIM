@@ -4005,6 +4005,26 @@ pub struct CheckPrep {
     pub done: bool,
     /// What the check assumes, shown under it.
     pub notes: Vec<String>,
+    /// Each item's element, where it is one (by the items' order).
+    pub ids: Vec<Option<ElementId>>,
+}
+
+impl CheckPrep {
+    /// The elements whose verdict does not satisfy.
+    pub fn failing(&self) -> Vec<(ElementId, String)> {
+        self.items
+            .iter()
+            .zip(&self.ids)
+            .filter_map(|((name, vals), id)| {
+                let id = (*id)?;
+                let bad = vals.iter().any(|v| {
+                    v.1.starts_with("NEVYHOVUJE")
+                        || (v.0 == "Posudok" && v.1.contains("NEVYHOVUJE"))
+                });
+                bad.then(|| (id, format!("{}: {name}", self.title)))
+            })
+            .collect()
+    }
 }
 
 fn table_waits(tables: &[ParamTable], ids: &[&str]) -> Vec<String> {
@@ -4037,12 +4057,14 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
     let mut out = vec![];
     // timber
     let mut items = vec![];
+    let mut ids = vec![];
     for p in framing::positions(model, true) {
         // a truss is the maker's to check
         if p.role == framing::Role::Truss {
             continue;
         }
         let strength = value(tables, T_TIMBER, p.grade.trim(), "fm_k");
+        ids.push(None);
         items.push((
             format!("{} {}", p.mark, p.role.label()),
             vec![
@@ -4062,6 +4084,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
     }
     let roofs: Vec<&AreaRow> = t.areas.iter().filter(|a| a.roof).collect();
     for r in &roofs {
+        ids.push(None);
         items.push((
             format!("Zaťaženie strechy {}", r.name),
             vec![
@@ -4079,6 +4102,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         ));
     }
     out.push(CheckPrep {
+        ids: std::mem::take(&mut ids),
         title: "Posudok dreveného krovu".into(),
         norm: "STN EN 1995-1-1 + NA, STN EN 338".into(),
         items,
@@ -4165,6 +4189,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             .is_ok_and(|all| all.iter().any(|b| b.id == id && !b.ok()))
     };
     let mut items = vec![];
+    let mut ids = vec![];
     for l in &t.lintels {
         let cast = model.get(l.id).and_then(|e| match &e.kind {
             ElementKind::Beam(b) => b
@@ -4174,6 +4199,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             _ => None,
         });
         let Some((bw, h, product, cast)) = cast else {
+            ids.push(Some(l.id));
             items.push((
                 l.name.clone(),
                 vec![
@@ -4185,6 +4211,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             continue;
         };
         if !cast {
+            ids.push(Some(l.id));
             items.push((
                 l.name.clone(),
                 vec![
@@ -4296,21 +4323,28 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                     None => {}
                 }
                 v.extend(marks_of(l.id));
+                ids.push(Some(l.id));
                 items.push((l.name.clone(), v));
             }
-            Some(Err(e)) => items.push((
-                l.name.clone(),
-                vec![("Posudok".into(), format!("nedá sa: {e}"))],
-            )),
-            None => items.push((
-                l.name.clone(),
-                vec![
-                    ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
-                    ("Zaťaženie".into(), load_text(&l.base)),
-                    ("Betón".into(), s.concrete.clone()),
-                    ("Prostredie".into(), s.concrete_exposure.clone()),
-                ],
-            )),
+            Some(Err(e)) => {
+                ids.push(Some(l.id));
+                items.push((
+                    l.name.clone(),
+                    vec![("Posudok".into(), format!("nedá sa: {e}"))],
+                ));
+            }
+            None => {
+                ids.push(Some(l.id));
+                items.push((
+                    l.name.clone(),
+                    vec![
+                        ("Rozpätie (svetlé)".into(), format!("{} m", f2(l.length))),
+                        ("Zaťaženie".into(), load_text(&l.base)),
+                        ("Betón".into(), s.concrete.clone()),
+                        ("Prostredie".into(), s.concrete_exposure.clone()),
+                    ],
+                ));
+            }
         }
     }
     for r in &rc.rings {
@@ -4369,6 +4403,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             v.insert(3, ("Zateplenie v debnení".into(), t));
         }
         v.extend(marks_of(r.id));
+        ids.push(Some(r.id));
         items.push((r.name.clone(), v));
     }
     let mut waiting = rc.missing.clone();
@@ -4379,6 +4414,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         );
     }
     out.push(CheckPrep {
+        ids: std::mem::take(&mut ids),
         title: "Posudok prekladov a vencov".into(),
         norm: "STN EN 1992-1-1 + NA:2015 (ŽB), tabuľky výrobcov (systémové)".into(),
         items,
@@ -4407,6 +4443,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
         )
     };
     let mut items = vec![];
+    let mut ids = vec![];
     for b in &cc.beams {
         let mut v: Vec<(String, String)> = vec![(
             "Spojenie koncov".into(),
@@ -4449,6 +4486,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             Some(Err(e)) => v.push(("Posudok".into(), format!("chýba v tabuľkách: {e}"))),
             None => {}
         }
+        ids.push(Some(b.id));
         items.push((b.name.clone(), v));
     }
     for (id, c) in &cc.columns {
@@ -4491,6 +4529,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 v
             }
         };
+        ids.push(Some(*id));
         items.push((name, v));
     }
     let done = cc.missing.is_empty();
@@ -4503,6 +4542,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 .cloned(),
         );
         out.push(CheckPrep {
+            ids: std::mem::take(&mut ids),
             title: "Posudok ŽB stĺpov a prievlakov (rám)".into(),
             norm: "STN EN 1992-1-1 + NA:2015 (5.2, 5.4, 5.8, 6.1, 6.2, 9.2, 9.5), príloha B".into(),
             items,
@@ -4522,6 +4562,7 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
     }
     // footings (STN 73 1001, STN EN 1997-1/NA)
     let fc = crate::foundation::check(model, t, tables, s);
+    let mut ids: Vec<Option<ElementId>> = fc.rows.iter().map(|r| Some(r.id)).collect();
     let mut items: Vec<(String, Vec<(String, String)>)> = fc
         .rows
         .iter()
@@ -4547,12 +4588,14 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 },
             ),
         );
+        ids.push(None);
         items.push(("Sadanie stavby (STN 73 1001, tab. 2)".into(), v));
     }
     let mut waiting = table_waits(tables, &[T_COMBINATION, T_PSI]);
     waiting.extend(fc.missing.iter().cloned());
     let done = !items.is_empty() && waiting.is_empty();
     out.push(CheckPrep {
+        ids: std::mem::take(&mut ids),
         title: "Posudok základových pásov a pätiek".into(),
         norm: format!(
             "STN 73 1001 (4.2.1, 4.2.2) + STN EN 1997-1/NA (návrhový prístup 2), {}. geotechnická kategória",

@@ -13167,5 +13167,18 @@
   "MDF.LA (EN 622-5) – load-bearing MDF for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 10": "MDF.LA (EN 622-5) – nosná MDF jen do suchého prostředí (třída provozu 1); Em podle tloušťky, STN EN 12369-1 tab. 10",
   "Plywood (EN 636) – Em by its stiffness class E in the direction across the joists (usually the face grain), STN EN 12369-2; the class is on the maker's declaration of performance": "Překližka (EN 636) – Em podle třídy tuhosti E ve směru kolmo na trámy (obvykle směr vláken povrchové dýhy), ČSN EN 12369-2; třída je v prohlášení o vlastnostech výrobce",
   "stiffness class": "třída tuhosti",
-  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa"
+  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa",
+  "The frame's deformed shape in the chosen combination (serviceability: the deflections checked), drawn enlarged": "Deformovaný tvar vazby ve zvolené kombinaci (použitelnost: posuzované průhyby), zvětšený",
+  "Red: a member that does not satisfy its check": "Červeně: prvek, který v posouzení nevyhovuje",
+  "design bending moment": "návrhový ohybový moment",
+  "design shear force": "návrhová posouvající síla",
+  "thin": "tenká",
+  "thick": "silná",
+  "The protocol of the timber floor check: each joist and beam with its criteria, the diagrams of Md and Vd and its deformed shape against the limits": "Protokol posouzení trámového stropu: každý trám a průvlak s posouzeními, průběhy Md a Vd a deformovaným tvarem vůči mezním průhybům",
+  "Members that do not satisfy": "Nevyhovující prvky",
+  "Every checked member satisfies (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, footings).": "Všechny posouzené prvky vyhovují (krov, trámový strop, trámové botky, ocelová konstrukce, ŽB překlady a věnce, ŽB sloupy a průvlaky, základy).",
+  "Shown in red in the plans and in 3D": "Červeně v půdorysech a ve 3D",
+  "Double-click a row to select the member. Change its section (or the support, the spacing) and the list follows the model.": "Dvojklik na řádek vybere prvek. Po změně průřezu (nebo podpory, osové vzdálenosti) se seznam přepočítá podle modelu.",
+  "Highlight members that do not satisfy": "Zvýraznit nevyhovující prvky",
+  "Every statics check run on the model (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, footings): the members that do not satisfy in red in the plans and in 3D, with a list of what fails": "Všechna posouzení statiky na modelu (krov, trámový strop, trámové botky, ocelová konstrukce, ŽB překlady a věnce, ŽB sloupy a průvlaky, základy): nevyhovující prvky červeně v půdorysech a ve 3D, se seznamem, co nevyhovuje"
 }
