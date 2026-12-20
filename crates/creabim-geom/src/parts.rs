@@ -615,7 +615,7 @@ pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneIt
     }
     // the head above the roof: cover plate, cone, cap; the casing down to
     // 150 mm over the roof (block systems: KERASTAR's has no sheet yet)
-    if c.head && matches!(c.kind().outer, creabim_core::chimney::Outer::Block(..)) {
+    if c.has_casing() {
         let top = z + height;
         let plate = grown(outline, mm(Head::PLATE_OVER));
         push(
@@ -701,21 +701,7 @@ fn sloped_ring(outer: &[DVec2], inner: &[DVec2], foot: &dyn Fn(DVec2) -> f64, to
 
 /// A convex counter-clockwise outline grown by `d` all round.
 fn grown(poly: &[DVec2], d: f64) -> Vec<DVec2> {
-    let n = poly.len();
-    (0..n)
-        .map(|i| {
-            let (a, b, c) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
-            // outward normals of the two edges at b (outline counter-clockwise)
-            let n1 = -(b - a).normalize_or_zero().perp();
-            let n2 = -(c - b).normalize_or_zero().perp();
-            let k = 1.0 + n1.dot(n2);
-            if k < 1e-6 {
-                b + n1 * d
-            } else {
-                b + (n1 + n2) * (d / k)
-            }
-        })
-        .collect()
+    creabim_core::polygon::grown(poly, d)
 }
 
 /// The scene items of a part or a site element: a void as a see-through

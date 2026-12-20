@@ -474,3 +474,22 @@ mod hole_tests {
         assert!((area - 12.0).abs() < 1e-9, "{area}");
     }
 }
+
+/// `poly` (counter-clockwise) moved out by `d` square to each edge.
+pub fn grown(poly: &[DVec2], d: f64) -> Vec<DVec2> {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b, c) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+            // outward normals of the two edges at b (outline counter-clockwise)
+            let n1 = -(b - a).normalize_or_zero().perp();
+            let n2 = -(c - b).normalize_or_zero().perp();
+            let k = 1.0 + n1.dot(n2);
+            if k < 1e-6 {
+                b + n1 * d
+            } else {
+                b + (n1 + n2) * (d / k)
+            }
+        })
+        .collect()
+}

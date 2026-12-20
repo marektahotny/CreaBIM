@@ -725,6 +725,12 @@ impl Chimney {
         self.system.of(self.flue, self.flue2, self.shaft)
     }
 
+    /// Has a head with its sheet casing above the roof (block systems;
+    /// KERASTAR's head has no maker sheet yet).
+    pub fn has_casing(&self) -> bool {
+        self.head && matches!(self.kind().outer, Outer::Block(..))
+    }
+
     /// The same chimney set to type `t`.
     pub fn with(self, t: &Type) -> Self {
         Self {

@@ -237,7 +237,7 @@ pub fn capping_substrate(
 /// The flashing round a chimney: up its faces and out over the roof,
 /// following the roof's slope round it.
 fn chimney_mesh(model: &Model, c: &creabim_core::roofmetal::ChimneyFlashing, t: f64) -> TriMesh {
-    let Some(mut o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+    let Some(mut o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
         return TriMesh::default();
     };
     // counter-clockwise: the chimney to the left of the path
@@ -402,7 +402,7 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
             }
         }
         FlashingItem::Chimney(c) => {
-            let Some(o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+            let Some(o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
                 return out;
             };
             let m = o.iter().copied().sum::<DVec2>() / o.len() as f64;
@@ -584,7 +584,7 @@ pub fn roof_plan_marks(model: &Model, scale: f64) -> Vec<PlanItem> {
                 (at, -p.inward)
             }
             FlashingItem::Chimney(c) => {
-                let Some(o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+                let Some(o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
                     continue;
                 };
                 let m = o.iter().copied().sum::<DVec2>() / o.len() as f64;
