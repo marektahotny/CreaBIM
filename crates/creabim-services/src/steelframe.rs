@@ -122,6 +122,9 @@ pub struct Settings {
     /// The deflection limit agreed for the project, L/x of beams (STN EN
     /// 1993-1-1:2024 9.2 gives none); none: only shown.
     pub defl_limit: Option<f64>,
+    /// The beams' compressed flanges are held sideways all along (purlins,
+    /// a deck: 8.3.2.1(2)): no lateral–torsional buckling of I, H, U.
+    pub flange_held: bool,
     /// The throat a of the fillet welds all round the members' ends, mm
     /// (STN EN 1993-1-8 4.5.2; the norm's least 3 mm by default).
     pub weld_a: f64,
@@ -143,6 +146,7 @@ impl Default for Settings {
             carry: Carry::Auto,
             tension_only: true,
             defl_limit: None,
+            flange_held: false,
             min_wall: 3.0,
             weld_a: 3.0,
             bolt: crate::jointcheck::BoltJoint::default(),
@@ -2822,6 +2826,7 @@ fn evaluate(
     key: &str,
     w: Option<f64>,
     buckle: bool,
+    held: bool,
 ) -> Result<Eval, String> {
     use crate::steelcheck as sc;
     let (fy, _) = n
@@ -2853,8 +2858,11 @@ fn evaluate(
                 take(&mut ev, &u, *ci);
             }
             ev.class = ev.class.max(cl);
+            // an I or H not held sideways: lateral–torsional buckling
+            // between the segment's ends (8.3.2.4)
+            let lt = (sec.shape == Shape::I && !held).then_some(lcr[si]);
             let mem = if buckle {
-                sc::member(n, sec, &st, pts, lcr[si], key, cl)
+                sc::member(n, sec, &st, pts, lcr[si], key, cl, lt)
             } else {
                 None
             };
@@ -2932,7 +2940,7 @@ fn check_members(
         if !sc::checkable(&b.section) {
             res.push(Some(BarCheck {
                 verdict: Verdict::NotChecked,
-                note: "I, U, L prierezy zatiaľ neposudzuje (tab. 7.4, klopenie Mcr)".into(),
+                note: "prierez sa neposudzuje".into(),
                 ..Default::default()
             }));
             continue;
@@ -2990,6 +2998,52 @@ fn check_members(
         };
         // a rod only pulling drops out when pressed: no buckling
         let buckle = !(b.role == Role::BracingRod && s.tension_only);
+        // what the norm in hand doesn't cover (George 2026-12-20: "sprav
+        // to s tým čo máme"): a pressed or bent angle, a pressed channel
+        // (torsional buckling 8.3.1.4), a bent channel not held (no Mcr),
+        // an I's cantilever bent (8.3.2.4 wants forks at both ends)
+        let tiny = 1e-6;
+        let any = |f: &dyn Fn(&Forces) -> bool| {
+            data.iter()
+                .any(|(_, segs)| segs.iter().any(|p| p.iter().any(f)))
+        };
+        let pressed = any(&|f: &Forces| f.n < -tiny);
+        let bent = any(&|f: &Forces| f.my.abs() > tiny || f.mz.abs() > tiny);
+        let bent_y = any(&|f: &Forces| f.my.abs() > tiny);
+        let free_end = {
+            let ends = [
+                out.fe.members[b.elems[0]].a,
+                out.fe.members[*b.elems.last().unwrap_or(&b.elems[0])].b,
+            ];
+            ends.iter().any(|&nd| {
+                !out.fe.nodes[nd].fix.iter().any(|x| *x)
+                    && out
+                        .fe
+                        .members
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.a == nd || m.b == nd)
+                        .all(|(mi, _)| out.owner[mi] == bi)
+            })
+        };
+        let skip = match b.section.shape {
+            Shape::L if pressed && buckle || bent => Some("uholník len na ťah (vzper k osi v)"),
+            Shape::U if pressed && buckle => Some("U v tlaku: vzper skrútením 8.3.1.4"),
+            Shape::U if bent_y && !s.flange_held => Some("U v ohybe: klopenie (podoprieť pásnicu)"),
+            Shape::I if bent_y && free_end && !s.flange_held => {
+                Some("konzola I/H: klopenie 8.3.2.4 nie")
+            }
+            _ => None,
+        };
+        if let Some(why) = skip {
+            res.push(Some(BarCheck {
+                verdict: Verdict::NotChecked,
+                note: why.into(),
+                lcr: lcr.clone(),
+                ..Default::default()
+            }));
+            continue;
+        }
         let cur = evaluate(
             n,
             &b.section,
@@ -3000,6 +3054,7 @@ fn check_members(
             key,
             w_of(&b.section),
             buckle,
+            s.flange_held,
         );
         let mut check = match &cur {
             Ok(ev) => BarCheck {
@@ -3036,7 +3091,19 @@ fn check_members(
             .collect();
         cands.sort_by(|p, q| mass(p).total_cmp(&mass(q)));
         let best = cands.into_iter().find_map(|x| {
-            let ev = evaluate(n, x, &b.grade, e, &data, &lcr, key, w_of(x), buckle).ok()?;
+            let ev = evaluate(
+                n,
+                x,
+                &b.grade,
+                e,
+                &data,
+                &lcr,
+                sc::curve_key(x),
+                w_of(x),
+                buckle,
+                s.flange_held,
+            )
+            .ok()?;
             (ev.util <= 1.0).then(|| (x.name.clone(), ev.util, mass(x)))
         });
         let passes = check.util <= 1.0;

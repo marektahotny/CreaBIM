@@ -1555,6 +1555,32 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
     if rest.contains(&"nowind") {
         s.wind = false;
     }
+    if rest.contains(&"held=1") {
+        s.flange_held = true;
+    }
+    // swap=<from>><to>: members of one section given another (a check of
+    // other sections on the same frame)
+    let swaps: Vec<(&str, &str)> = rest
+        .iter()
+        .filter_map(|a| a.strip_prefix("swap="))
+        .filter_map(|v| v.split_once('>'))
+        .collect();
+    let swapped = if swaps.is_empty() {
+        m.clone()
+    } else {
+        let els = m.iter().cloned().map(|mut e| {
+            if let creabim_core::ElementKind::Beam(b) = &mut e.kind {
+                if let Some(f) = b.framing.as_mut() {
+                    if let Some((_, to)) = swaps.iter().find(|(from, _)| f.section == *from) {
+                        f.section = to.to_string();
+                    }
+                }
+            }
+            e
+        });
+        creabim_core::Model::from_elements(els).map_err(|e| format!("{e:?}"))?
+    };
+    let m = &swapped;
     let r = steelframe::calc(m, &ss, &s, &tables);
     println!(
         "{} members, {} nodes, {} supports, {} cases, {} combinations; {:.2} kg",
@@ -1608,6 +1634,14 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
     }
     for w in r.notes.iter().chain(&r.waits).chain(r.error.iter()) {
         println!("- {w}");
+    }
+    for (b, c) in r.bars.iter().zip(&r.checks) {
+        if let Some(c) = c {
+            println!(
+                "check {} {} | {:?} | trieda {} | využitie {:.3} ({}) | prierez {:.3} | prút {:?} | Lcr {:?} | návrh {:?} {}",
+                b.mark, b.section.name, c.verdict, c.class, c.util, c.what, c.section, c.member, c.lcr, c.proposal, c.note
+            );
+        }
     }
     let project = m
         .project_info()

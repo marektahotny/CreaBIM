@@ -904,6 +904,9 @@ fn check_page(
             ui.label("L /");
             ui.add(egui::DragValue::new(x).speed(1.0).range(50.0..=1000.0).max_decimals(0));
         }
+        ui.separator();
+        ui.checkbox(&mut s.flange_held, t("compressed flange held sideways"))
+            .on_hover_text(t("Purlins or a deck hold the beams' compressed flanges all along (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H and U beams are not checked for lateral-torsional buckling. Off: I and H by the simplified method 8.3.2.4 between columns, U beams in bending are not checked (no Mcr)"));
     });
     if r.checks.is_empty() {
         let warn = ui.visuals().warn_fg_color;
