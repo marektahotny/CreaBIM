@@ -32,6 +32,26 @@ pub struct StaticsState {
     )>,
     /// The timber floor's members checked, likewise.
     floor: Option<(u64, Settings, usize, Vec<creabim_services::floorcheck::Row>)>,
+    /// The sizes proposed (footings, RC columns; the hangers'; the
+    /// floor's), likewise.
+    proposals: Option<(
+        u64,
+        Settings,
+        usize,
+        Vec<creabim_services::resize::Proposal>,
+    )>,
+    hanger_props: Option<(
+        u64,
+        Settings,
+        usize,
+        Vec<creabim_services::resize::Proposal>,
+    )>,
+    floor_props: Option<(
+        u64,
+        Settings,
+        usize,
+        Vec<creabim_services::resize::Proposal>,
+    )>,
 }
 
 const PAGES: [&str; 10] = [
@@ -298,20 +318,69 @@ impl CreaBimApp {
                 let rc = on_roof.then(|| self.roof_check_now().1);
                 let rows =
                     creabim_services::hangercheck::check(model, &st.s, &tables, &td, rc.as_ref());
+                let props = creabim_services::hangercheck::proposals(
+                    model,
+                    &st.s,
+                    &tables,
+                    &td,
+                    rc.as_ref(),
+                    &rows,
+                );
                 st.hangers = Some((rev, st.s.clone(), tk, rows));
+                st.hanger_props = Some((rev, st.s.clone(), tk, props));
             }
         }
         let hanger_rows = st.hangers.as_ref().map(|h| h.3.clone()).unwrap_or_default();
+        let hanger_props = st
+            .hanger_props
+            .as_ref()
+            .map(|h| h.3.clone())
+            .unwrap_or_default();
+        if st.page == CHECKS_PAGE || st.page == 5 {
+            let fresh =
+                matches!(&st.proposals, Some((r, s, k, _)) if *r == rev && *s == st.s && *k == tk);
+            if !fresh {
+                let model = self.doc.model();
+                let fc = creabim_services::foundation::check(model, &td, &tables, &st.s);
+                let mut props =
+                    creabim_services::foundation::proposals(model, &td, &tables, &st.s, &fc);
+                let cc = creabim_services::rccolumn::check_columns(model, &td, &tables, &st.s);
+                props.extend(creabim_services::rccolumn::proposals(
+                    model, &td, &tables, &st.s, &cc,
+                ));
+                st.proposals = Some((rev, st.s.clone(), tk, props));
+            }
+        }
+        let check_props = st
+            .proposals
+            .as_ref()
+            .map(|h| h.3.clone())
+            .unwrap_or_default();
         if st.page == FLOOR_PAGE {
             let fresh =
                 matches!(&st.floor, Some((r, s, k, _)) if *r == rev && *s == st.s && *k == tk);
             if !fresh {
                 let rows =
                     creabim_services::floorcheck::check(self.doc.model(), &st.s, &tables, &td);
+                let props = creabim_services::floorcheck::proposals(
+                    self.doc.model(),
+                    &st.s,
+                    &tables,
+                    &td,
+                    &rows,
+                );
                 st.floor = Some((rev, st.s.clone(), tk, rows));
+                st.floor_props = Some((rev, st.s.clone(), tk, props));
             }
         }
         let floor_rows = st.floor.as_ref().map(|h| h.3.clone()).unwrap_or_default();
+        let floor_props = st
+            .floor_props
+            .as_ref()
+            .map(|h| h.3.clone())
+            .unwrap_or_default();
+        let mut take: Option<creabim_services::resize::Proposal> = None;
+        let mut pick_many: Option<Vec<ElementId>> = None;
         let floor_found = creabim_services::floorcheck::results(&floor_rows, &st.s);
         let floor_written = self.is_written(&floor_found);
         let mut write_floor = false;
@@ -380,6 +449,17 @@ impl CreaBimApp {
                     }
                     4 => lines(ui, "statics.lintels", &td.lintels, &tables, &st.s, &td, &mut pick),
                     5 => {
+                        let footing_props: Vec<_> = check_props
+                            .iter()
+                            .filter(|p| {
+                                p.ids.iter().any(|id| {
+                                    td.footings.iter().any(|f| f.id == *id)
+                                        || td.pads.iter().any(|f| f.id == *id)
+                                })
+                            })
+                            .cloned()
+                            .collect();
+                        proposals_ui(ui, &footing_props, &mut take, &mut pick_many);
                         ui.strong(t("Strip footings"));
                         lines(ui, "statics.footings", &td.footings, &tables, &st.s, &td, &mut pick);
                         ui.add_space(8.0);
@@ -387,9 +467,18 @@ impl CreaBimApp {
                         points(ui, "statics.pads", &td.pads, &tables, &st.s, &td, &mut pick);
                         footing_note(ui, &td, &st.s);
                     }
-                    CHECKS_PAGE => checks_page(ui, model, &td, &tables, &st.s),
-                    HANGER_PAGE => hangers_page(ui, &hanger_rows, &mut pick, &mut place),
+                    CHECKS_PAGE => {
+                        proposals_ui(ui, &check_props, &mut take, &mut pick_many);
+                        checks_page(ui, model, &td, &tables, &st.s)
+                    }
+                    HANGER_PAGE => {
+                        proposals_ui(ui, &hanger_props, &mut take, &mut pick_many);
+                        hangers_page(ui, &hanger_rows, &mut pick, &mut place)
+                    }
                     FLOOR_PAGE => floor_page(
+                        &floor_props,
+                        &mut take,
+                        &mut pick_many,
                         ui,
                         &floor_rows,
                         &mut st.s,
@@ -417,6 +506,14 @@ impl CreaBimApp {
         if let Some(id) = pick {
             self.selection.only(id);
             self.frame_selection();
+        }
+        if let Some(ids) = pick_many {
+            self.selection.clear();
+            self.selection.extend(ids, false);
+            self.frame_selection();
+        }
+        if let Some(p) = take {
+            self.take_proposal(&p);
         }
         if let Some((id, u)) = room_use {
             if let Some(before) = self.doc.model().get(id).cloned() {
@@ -471,6 +568,81 @@ impl CreaBimApp {
         if place {
             self.place_hangers();
         }
+    }
+}
+
+/// The sizes a check proposes for what does not pass (George
+/// 2026-12-20): each with its button that takes it over into the model;
+/// the model is never changed without it.
+pub(super) fn proposals_ui(
+    ui: &mut egui::Ui,
+    props: &[creabim_services::resize::Proposal],
+    take: &mut Option<creabim_services::resize::Proposal>,
+    pick: &mut Option<Vec<ElementId>>,
+) {
+    let t = crate::i18n::tr;
+    if props.is_empty() {
+        return;
+    }
+    let warn = ui.visuals().warn_fg_color;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.strong(t("Smallest size that passes"));
+        for p in props {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .link(&p.name)
+                    .on_hover_text(t("Select it in the model"))
+                    .clicked()
+                {
+                    *pick = Some(p.ids.clone());
+                }
+                match (&p.to, p.util) {
+                    (Some(to), u) => {
+                        ui.label(format!("{}, {}:", p.from, t("size proposal")));
+                        ui.strong(to);
+                        if let Some(u) = u {
+                            ui.label(format!("({} {})", t("utilisation"), f2(u)));
+                        }
+                        if ui
+                            .button(t("Take over"))
+                            .on_hover_text(t("Change it in the model to the proposed size (undo with Ctrl+Z); the check is computed again"))
+                            .clicked()
+                        {
+                            *take = Some(p.clone());
+                        }
+                    }
+                    (None, _) => {
+                        ui.label(&p.from);
+                    }
+                }
+            });
+            if !p.note.is_empty() {
+                ui.colored_label(warn, format!("   {}", p.note));
+            }
+        }
+        ui.weak(t("Each size is tried by computing the check again with it (its own weight and stiffness included): timber from the sawn sizes of STN 49 1111, KVH and glulam made to measure (GL grades), cast footings and columns by 50 mm, hangers from the catalogue. Only proposed: nothing changes until you take it over."));
+    });
+    ui.add_space(6.0);
+}
+
+impl CreaBimApp {
+    /// Take over a proposed size into the model.
+    pub(super) fn take_proposal(&mut self, p: &creabim_services::resize::Proposal) {
+        let t = crate::i18n::tr;
+        let Some(tx) = p.transaction(self.doc.model()) else {
+            self.status = t("Nothing to change: the proposal is no longer current.").to_string();
+            return;
+        };
+        let r = self.doc.commit(tx);
+        self.report(
+            r,
+            format!(
+                "{}: {}, {}",
+                t("Size taken over"),
+                p.name,
+                p.to.clone().unwrap_or_default()
+            ),
+        );
     }
 }
 
@@ -1675,7 +1847,11 @@ fn hangers_page(
 
 /// The timber floor's joists and beams checked by STN EN 1995-1-1: one
 /// row each, opened to how it was computed.
+#[allow(clippy::too_many_arguments)]
 fn floor_page(
+    props: &[creabim_services::resize::Proposal],
+    take: &mut Option<creabim_services::resize::Proposal>,
+    pick_many: &mut Option<Vec<ElementId>>,
     ui: &mut egui::Ui,
     rows: &[creabim_services::floorcheck::Row],
     s: &mut Settings,
@@ -1819,6 +1995,7 @@ fn floor_page(
         ));
         return;
     }
+    proposals_ui(ui, props, take, pick_many);
     let warn = ui.visuals().warn_fg_color;
     for (i, r) in rows.iter().enumerate() {
         let verdict = match (r.waits.is_empty(), r.ok(), r.util) {

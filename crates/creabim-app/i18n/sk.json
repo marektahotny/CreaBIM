@@ -13169,5 +13169,13 @@
   "stiffness class": "trieda tuhosti",
   "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Trieda tuhosti E preglejky v smere kolmo na trámy (EN 636, vyhlásenie výrobcu): Em = trieda × 100 MPa",
   "compressed flange held sideways": "tlačená pásnica podopretá zboku",
-  "Purlins or a deck hold the beams' compressed flanges all along (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H and U beams are not checked for lateral-torsional buckling. Off: I and H by the simplified method 8.3.2.4 between columns, U beams in bending are not checked (no Mcr)": "Väznice alebo záklop držia tlačené pásnice nosníkov po celej dĺžke (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H a U nosníky sa na klopenie neposudzujú. Vypnuté: I a H zjednodušenou metódou 8.3.2.4 medzi stĺpmi, U nosníky v ohybe sa neposudzujú (chýba Mcr)"
+  "Purlins or a deck hold the beams' compressed flanges all along (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H and U beams are not checked for lateral-torsional buckling. Off: I and H by the simplified method 8.3.2.4 between columns, U beams in bending are not checked (no Mcr)": "Väznice alebo záklop držia tlačené pásnice nosníkov po celej dĺžke (STN EN 1993-1-1:2024 8.3.2.1(2)): I, H a U nosníky sa na klopenie neposudzujú. Vypnuté: I a H zjednodušenou metódou 8.3.2.4 medzi stĺpmi, U nosníky v ohybe sa neposudzujú (chýba Mcr)",
+  "Smallest size that passes": "Najmenší vyhovujúci rozmer",
+  "utilisation": "využitie",
+  "Take over": "Prevziať",
+  "Change it in the model to the proposed size (undo with Ctrl+Z); the check is computed again": "Zmení prvok v modeli na navrhnutý rozmer (späť Ctrl+Z); posudok sa prepočíta",
+  "Each size is tried by computing the check again with it (its own weight and stiffness included): timber from the sawn sizes of STN 49 1111, KVH and glulam made to measure (GL grades), cast footings and columns by 50 mm, hangers from the catalogue. Only proposed: nothing changes until you take it over.": "Každý rozmer sa skúša novým výpočtom posudku (s jeho vlastnou tiažou a tuhosťou): drevo z radových rozmerov reziva STN 49 1111, KVH a lepeného BSH na mieru (triedy GL), základy a ŽB stĺpy po 50 mm, papuče z katalógu. Je to len návrh: nič sa nezmení, kým ho neprevezmete.",
+  "Nothing to change: the proposal is no longer current.": "Nie je čo meniť: návrh už nie je aktuálny.",
+  "Size taken over": "Rozmer prevzatý",
+  "size proposal": "návrh"
 }
