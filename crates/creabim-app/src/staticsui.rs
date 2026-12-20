@@ -1746,9 +1746,7 @@ fn floor_page(
                     if !l.3.is_empty() {
                         ui.horizontal(|ui| {
                             ui.add_space(48.0);
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&l.3).weak()).wrap(),
-                            );
+                            ui.add(egui::Label::new(egui::RichText::new(&l.3).weak()).wrap());
                         });
                     }
                 }
