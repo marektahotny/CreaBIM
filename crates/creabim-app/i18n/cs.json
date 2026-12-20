@@ -11442,6 +11442,7 @@
  "STN EN 1993-1-1:2024 9.2 gives no limit: it is agreed for the project (L/200 … L/300); off: the deflection is only shown": "STN EN 1993-1-1:2024 čl. 9.2 limit neuvádí: dohodne se pro projekt (L/200 … L/300); vypnuto: průhyb se jen zobrazí",
  "The check needs the tables of STN EN 1993-1-1 (Fill in the norm values…):": "Posouzení potřebuje tabulky STN EN 1993-1-1 (Doplnit hodnoty norem…):",
  "Least elastic critical load factor": "Nejmenší součinitel kritického zatížení",
+ "elastic check": "pružné posouzení",
  "sway imperfection": "imperfekce naklonění",
  "Class": "Třída",
  "Lcr": "Lcr",

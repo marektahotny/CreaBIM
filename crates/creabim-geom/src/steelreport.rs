@@ -743,13 +743,16 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
         if a.phi > 0.0 {
             d.para(
                 &format!(
-                    "Imperfekcia naklonením (7.3.2): φ = φ0·αh·αm = 1/200 · {} · {} = 1/{} (H = {} m, m = {}); \
-                     ako sily φ·NEd v hlave a päte stĺpov, v {} kombináciách s FH,d < 0,15 FV,d, v každom smere zvlášť.",
+                    "Imperfekcia naklonením (7.3.2): φ = φ0·αh·αm, αh = {}, αm = {} (H = {} m, m = {}); \
+                     φ0 = 1/200 pre plastické posúdenie (φ = 1/{}), φ0 = 1/400 pre pružné posúdenie prvkov \
+                     triedy 3 (φ = 1/{}); ako sily φ·NEd v hlave a päte stĺpov, v {} kombináciách \
+                     s FH,d < 0,15 FV,d, v smeroch ±x a ±y, v každom zvlášť.",
                     num(a.alpha_h, 2),
                     num(a.alpha_m, 2),
-                    (1.0 / a.phi).round(),
                     num(a.h, 2),
                     a.m,
+                    (1.0 / a.phi).round(),
+                    (1.0 / a.phi_el.max(1e-12)).round(),
                     a.with_imperf
                 ),
                 2.6,
