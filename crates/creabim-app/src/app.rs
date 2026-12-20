@@ -178,6 +178,8 @@ pub(crate) mod shell;
 mod sitesymbolsui;
 #[path = "soakawayui.rs"]
 mod soakawayui;
+#[path = "staticsfailui.rs"]
+mod staticsfailui;
 #[path = "staticsui.rs"]
 mod staticsui;
 #[path = "steelframeui.rs"]
@@ -574,6 +576,8 @@ pub struct CreaBimApp {
     exp_vessel: Option<creabim_services::expvessel::Settings>,
     statics: Option<staticsui::StaticsState>,
     roof_check: Option<roofcheckui::RoofCheckState>,
+    /// The members that do not satisfy a statics check, shown red.
+    statics_failing: Option<staticsfailui::StaticsFailing>,
     rebar_place: Option<rebarui::RebarPlaceState>,
     steel_frame: Option<steelframeui::SteelFrameState>,
     /// The typed timber connection's window.
@@ -861,6 +865,7 @@ impl CreaBimApp {
             exp_vessel: None,
             statics: None,
             roof_check: None,
+            statics_failing: None,
             rebar_place: None,
             steel_frame: None,
             timber_joint: None,
@@ -3613,6 +3618,30 @@ impl CreaBimApp {
         };
         let mode = self.shell.settings.render_3d;
         let (mut tris, mut lines, mut top) = (vec![], vec![], vec![]);
+        // the members that do not satisfy a statics check: red
+        let fail = [0.86f32, 0.16, 0.16];
+        for item in self.scene.iter().filter(|i| {
+            !i.ghost && !self.selection.contains(i.id) && self.plan.failing.contains(&i.id)
+        }) {
+            for &(a, b) in snaps::feature_edges_cached(&item.mesh).iter() {
+                lines.push(line_vertex(a.as_vec3().to_array(), fail));
+                lines.push(line_vertex(b.as_vec3().to_array(), fail));
+            }
+            if mode == crate::render3d::RenderMode::Wireframe {
+                continue;
+            }
+            for c in item.mesh.indices.as_chunks::<3>().0.iter() {
+                for &v in c {
+                    let v = v as usize;
+                    tris.push(Vertex {
+                        pos: item.mesh.positions[v],
+                        normal: item.mesh.normals[v],
+                        color: [0, 1, 2].map(|k| item.color[k] * 0.25 + fail[k] * 0.75),
+                        surface: item.surface,
+                    });
+                }
+            }
+        }
         for item in self.scene.iter().filter(|i| self.selection.contains(i.id)) {
             if item.ghost {
                 for &(a, b) in snaps::feature_edges_cached(&item.mesh).iter() {
@@ -16062,6 +16091,7 @@ impl eframe::App for CreaBimApp {
             exp_vessel_window,
             statics_window,
             roof_check_window,
+            statics_failing_window,
             rebar_window,
             steel_frame_window,
             timber_joint_window,

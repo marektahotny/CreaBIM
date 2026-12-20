@@ -136,7 +136,7 @@ impl CreaBimApp {
 
     /// The calculation as the window's settings (or the last written
     /// ones) say.
-    fn steel_frame_now(&self) -> (Settings, SteelFrame, Vec<ParamTable>) {
+    pub(super) fn steel_frame_now(&self) -> (Settings, SteelFrame, Vec<ParamTable>) {
         let s = self
             .steel_frame
             .as_ref()

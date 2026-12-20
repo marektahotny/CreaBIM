@@ -132,6 +132,10 @@ impl CreaBimApp {
                     st.page = FLOOR_PAGE;
                 }
             }
+            "floor-pdf" => self.floor_check_pdf(),
+            // the members that do not satisfy any statics check in red,
+            // in the plans and in 3D, or not
+            "failing" => self.toggle_statics_failing(),
             // a hanger on every timber beam's end that butts into another
             "hangers-place" => self.place_hangers(),
             "params" => self.open_statics_params(),
@@ -164,6 +168,79 @@ impl CreaBimApp {
             }
         }
         true
+    }
+
+    /// The timber floor's members checked with the window's settings (or
+    /// the last written ones).
+    pub(super) fn floor_rows_now(
+        &self,
+    ) -> (
+        Settings,
+        Vec<ParamTable>,
+        Vec<creabim_services::floorcheck::Row>,
+    ) {
+        let s = self
+            .statics
+            .as_ref()
+            .map(|st| st.s.clone())
+            .or_else(|| self.saved_settings("statics"))
+            .unwrap_or_default();
+        let tables = self.statics_tables();
+        let td = statics::take_down(self.doc.model(), &s, &tables);
+        let rows = creabim_services::floorcheck::check(self.doc.model(), &s, &tables, &td);
+        (s, tables, rows)
+    }
+
+    /// Save the timber floor check's protocol as a PDF next to the
+    /// project: each member's criteria, its diagrams and deformed shape.
+    pub(super) fn floor_check_pdf(&mut self) {
+        let t = crate::i18n::tr;
+        let (s, tables, rows) = self.floor_rows_now();
+        if rows.is_empty() {
+            self.status = t(
+                "No timber floor in the model: draw its joists and beams as Floor joist under a slab.",
+            );
+            return;
+        }
+        let (ei_b, how) = creabim_services::floorcheck::deck_stiffness(&s, &tables);
+        let settings = vec![
+            (
+                "Medzné priehyby:".to_string(),
+                if s.floor_plaster {
+                    "strop s omietkou (SK NA tab. 7.2: l/350, l/300, l/250)".to_string()
+                } else {
+                    "strop bez omietky (SK NA tab. 7.2: l/300, l/250, l/200)".to_string()
+                },
+            ),
+            (
+                "Kmitanie, limit a:".to_string(),
+                format!("{} mm/kN (7.3.3, obr. 7.2)", crate::i18n::num(s.vib_a, 2)),
+            ),
+            (
+                "Záklop (EI)b:".to_string(),
+                match ei_b {
+                    Some(v) => format!("{} kNm²/m – {how}", crate::i18n::num(v, 3)),
+                    None => how,
+                },
+            ),
+            (
+                "Trieda prostredia:".to_string(),
+                s.service_class.clamp(1, 3).to_string(),
+            ),
+        ];
+        let project = self
+            .doc
+            .model()
+            .project_info()
+            .map(|(_, p)| p.name.clone())
+            .unwrap_or_default();
+        let bytes = creabim_geom::floorreport::pdf(&rows, &settings, &project);
+        let default = super::with_extension(&self.path, "posudenie-tramoveho-stropu.pdf");
+        let Some(out) = self.export_to(default) else {
+            return;
+        };
+        let r = std::fs::write(&out, bytes);
+        self.report(r, format!("{} {out}", t("Saved")));
     }
 
     /// A hanger on every timber beam's end that butts into another and
@@ -384,6 +461,7 @@ impl CreaBimApp {
         let floor_found = creabim_services::floorcheck::results(&floor_rows, &st.s);
         let floor_written = self.is_written(&floor_found);
         let mut write_floor = false;
+        let mut floor_pdf = false;
         let mut place = false;
         let found = statics::results(&td, &tables, &st.s).with_settings(&st.s);
         let written = self.is_written(&found);
@@ -485,6 +563,7 @@ impl CreaBimApp {
                         &tables,
                         floor_written,
                         &mut write_floor,
+                        &mut floor_pdf,
                         &mut pick,
                     ),
                     _ => norm_page(ui, &tables),
@@ -565,6 +644,9 @@ impl CreaBimApp {
             self.toggle_load_areas(None);
         }
         self.statics = if open { Some(st) } else { None };
+        if floor_pdf {
+            self.floor_check_pdf();
+        }
         if place {
             self.place_hangers();
         }
@@ -1858,12 +1940,20 @@ fn floor_page(
     tables: &[ParamTable],
     written: bool,
     write: &mut bool,
+    pdf: &mut bool,
     pick: &mut Option<ElementId>,
 ) {
     let t = crate::i18n::tr;
     ui.horizontal_wrapped(|ui| {
         if super::calcresultsui::write_button(ui, written) {
             *write = true;
+        }
+        if ui
+            .button(t("Protocol as PDF…"))
+            .on_hover_text(t("The protocol of the timber floor check: each joist and beam with its criteria, the diagrams of Md and Vd and its deformed shape against the limits"))
+            .clicked()
+        {
+            *pdf = true;
         }
         ui.checkbox(&mut s.floor_plaster, t("Plastered ceiling under the joists"))
             .on_hover_text(t("The deflection limits of SK NA tab. 7.2 for floor beams with plaster (l/350, l/300, l/250); off: without plaster (l/300, l/250, l/200)"));
@@ -2051,6 +2141,9 @@ fn floor_page(
                 if !r.combo.is_empty() {
                     ui.label(format!("{}: {}", t("Combination"), r.combo));
                 }
+                if let Some(c) = &r.curves {
+                    floor_diagrams(ui, c, r.ok() == Some(false));
+                }
                 for n in &r.notes {
                     ui.add(egui::Label::new(n).wrap());
                 }
@@ -2062,6 +2155,166 @@ fn floor_page(
             *pick = Some(r.id);
         }
     }
+}
+
+/// A floor beam's design moment and shear and its deformed shape
+/// (w_inst, w_fin against their limits) along the span, the beam drawn
+/// on its two supports (George 2026-12-20).
+fn floor_diagrams(ui: &mut egui::Ui, c: &creabim_services::floorcheck::Curves, bad: bool) {
+    use eframe::egui::{Color32, Pos2, Stroke};
+    let t = crate::i18n::tr;
+    if c.x.len() < 2 {
+        return;
+    }
+    let l = c.x.last().copied().unwrap_or(1.0).max(1e-6);
+    let ink = ui.visuals().text_color();
+    let faint = ink.gamma_multiply(0.4);
+    let plus = Color32::from_rgb(70, 130, 200);
+    let red = super::roofcheckui::FAIL;
+    let width = ui.available_width().clamp(300.0, 760.0);
+    let strip = |ui: &mut egui::Ui,
+                 title: String,
+                 series: &[(&[f64], Color32, bool, f32)],
+                 limit: Option<(f64, String)>,
+                 down: bool| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 92.0), egui::Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+        let (x0, x1) = (rect.left() + 24.0, rect.right() - 24.0);
+        let y0 = rect.top() + 34.0;
+        let peak = series
+            .iter()
+            .flat_map(|s| s.0.iter())
+            .map(|v| v.abs())
+            .chain(limit.as_ref().map(|l| l.0))
+            .fold(0.0, f64::max);
+        let k = if peak > 1e-12 { 46.0 / peak } else { 0.0 };
+        let sx = |x: f64| x0 + (x1 - x0) * (x / l) as f32;
+        // down + below the axis (the moment on its tension side, the
+        // deflection where the beam goes)
+        let sy = |v: f64| y0 + (if down { v } else { -v } * k) as f32;
+        p.line_segment(
+            [Pos2::new(x0, y0), Pos2::new(x1, y0)],
+            Stroke::new(2.0, faint),
+        );
+        for x in [x0, x1] {
+            let a = Pos2::new(x, y0 + 1.0);
+            p.add(egui::Shape::convex_polygon(
+                vec![a, a + Vec2::new(-5.0, 8.0), a + Vec2::new(5.0, 8.0)],
+                Color32::TRANSPARENT,
+                Stroke::new(1.2, faint),
+            ));
+        }
+        for &px in &c.points {
+            let a = Pos2::new(sx(px), y0 - 12.0);
+            p.arrow(a, Vec2::new(0.0, 10.0), Stroke::new(1.0, faint));
+        }
+        if let Some((lim, label)) = &limit {
+            let y = sy(*lim);
+            p.add(egui::Shape::dashed_line(
+                &[Pos2::new(x0, y), Pos2::new(x1, y)],
+                Stroke::new(1.0, red.gamma_multiply(0.7)),
+                5.0,
+                3.0,
+            ));
+            p.text(
+                Pos2::new(x1, y + 2.0),
+                egui::Align2::RIGHT_TOP,
+                label,
+                egui::FontId::proportional(10.0),
+                red,
+            );
+        }
+        for (vals, col, hatch, wd) in series {
+            let pts: Vec<Pos2> =
+                c.x.iter()
+                    .zip(vals.iter())
+                    .map(|(x, v)| Pos2::new(sx(*x), sy(*v)))
+                    .collect();
+            if *hatch {
+                for q in pts.iter().step_by(4) {
+                    p.line_segment(
+                        [Pos2::new(q.x, y0), *q],
+                        Stroke::new(1.0, col.gamma_multiply(0.5)),
+                    );
+                }
+            }
+            p.add(egui::Shape::line(pts.clone(), Stroke::new(*wd, *col)));
+            // the extreme written
+            if let Some((i, v)) = vals
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            {
+                if v.abs() > 1e-9 {
+                    p.text(
+                        pts[i] + Vec2::new(4.0, if (*v >= 0.0) == down { 2.0 } else { -2.0 }),
+                        if (*v >= 0.0) == down {
+                            egui::Align2::LEFT_TOP
+                        } else {
+                            egui::Align2::LEFT_BOTTOM
+                        },
+                        crate::i18n::num(
+                            *v * if title.contains("mm") { 1000.0 } else { 1.0 },
+                            if title.contains("mm") { 1 } else { 2 },
+                        ),
+                        egui::FontId::proportional(10.5),
+                        *col,
+                    );
+                }
+            }
+        }
+        p.text(
+            rect.left_top() + Vec2::new(6.0, 4.0),
+            egui::Align2::LEFT_TOP,
+            title,
+            egui::FontId::proportional(11.5),
+            ink,
+        );
+    };
+    ui.add_space(4.0);
+    strip(
+        ui,
+        format!("Md [kNm] – {}", t("design bending moment")),
+        &[(&c.m, plus, true, 1.8)],
+        None,
+        true,
+    );
+    strip(
+        ui,
+        format!("Vd [kN] – {}", t("design shear force")),
+        &[(&c.v, plus, true, 1.8)],
+        None,
+        false,
+    );
+    if !c.w_fin.is_empty() {
+        let col = if bad {
+            red
+        } else {
+            Color32::from_rgb(40, 110, 200)
+        };
+        strip(
+            ui,
+            format!(
+                "{} [mm] – w_inst ({}), w_fin ({})",
+                t("deformed shape"),
+                t("thin"),
+                t("thick")
+            ),
+            &[
+                (&c.w_inst, col.gamma_multiply(0.7), false, 1.0),
+                (&c.w_fin, col, false, 2.4),
+            ],
+            c.lim_fin.map(|v| {
+                (
+                    v,
+                    format!("w_fin,lim = {} mm", crate::i18n::num(v * 1000.0, 1)),
+                )
+            }),
+            true,
+        );
+    }
+    ui.add_space(2.0);
 }
 
 fn norm_page(ui: &mut egui::Ui, tables: &[ParamTable]) {

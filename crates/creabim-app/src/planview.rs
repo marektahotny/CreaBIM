@@ -650,6 +650,9 @@ pub struct PlanState {
     /// from its Show in model), and whether the rest is drawn faint.
     pub spotlight: Vec<ElementId>,
     pub spotlight_ghost: bool,
+    /// Members that do not satisfy a statics check, drawn red (Statika ›
+    /// Zvýrazniť nevyhovujúce prvky).
+    pub failing: std::collections::HashSet<ElementId>,
     /// The points clicked so far for a chain of walls (or beams, grid
     /// lines...), on a level, for alignment tracking.
     pub chain: (Option<ElementId>, Vec<DVec2>),
@@ -921,6 +924,7 @@ impl Default for PlanState {
             par_edges: (None, vec![]),
             boxed: false,
             spotlight: vec![],
+            failing: Default::default(),
             spotlight_ghost: false,
             chain: (None, vec![]),
             rested: (None, vec![]),
@@ -1848,6 +1852,14 @@ fn show_pane(
             draw_item(&faint, &xf, item, false, mm);
         } else if xray {
             draw_item_xray(&painter, &xf, item, selected, mm, doc.model());
+        } else if !selected && state.failing.contains(&item.id()) {
+            let o = Ovr {
+                colour: Some(Color32::from_rgb(220, 40, 40)),
+                proj: 1.6,
+                cut: 1.4,
+                ..overrides.get(&item.id()).copied().unwrap_or_default()
+            };
+            draw_item_with(&painter, &xf, item, false, mm, &o);
         } else if let Some(o) = overrides.get(&item.id()) {
             let mut p = painter.clone();
             if o.fade > 0.0 && !selected {
