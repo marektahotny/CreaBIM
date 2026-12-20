@@ -233,6 +233,10 @@ pub struct Combo {
     pub sol: Option<Solution>,
     /// The sway imperfection added (7.3.2), its direction's name.
     pub imperf: Option<String>,
+    /// Its φ0 (7.3.2(2)): true 1/200 for a plastic check, false 1/400
+    /// for an elastic one, with the 1/200 combination of the same
+    /// direction (which decides the member's class).
+    pub imperf_pl: Option<(bool, usize)>,
     /// The elastic critical load factor αcr (7.2.1).
     pub alpha_cr: Option<f64>,
 }
@@ -2131,6 +2135,7 @@ pub fn calc(
             uls,
             sol,
             imperf: None,
+            imperf_pl: None,
             alpha_cr: None,
         });
     }
@@ -2556,6 +2561,8 @@ pub struct Analysis {
     pub m: usize,
     pub alpha_m: f64,
     pub phi: f64,
+    /// φ with φ0 for an elastic check (1/400).
+    pub phi_el: f64,
     /// The combinations given the imperfection (7.8 not met).
     pub with_imperf: usize,
     /// αcr ≥ k0 too (7.2.1(4)): method M1, else M2.
@@ -2688,49 +2695,61 @@ fn global(
         let phi = n.phi0_pl * a.alpha_h * am;
         if phi > a.phi {
             a.phi = phi;
+            a.phi_el = n.phi0_el * a.alpha_h * am;
             a.m = m;
             a.alpha_m = am;
         }
-        let dirs: Vec<(DVec3, String)> = if fh > 1e-6 * fv {
-            vec![(
-                DVec3::new(t.x, t.y, 0.0) / fh,
-                "v smere vodorovného zaťaženia".into(),
-            )]
-        } else {
-            vec![
-                (DVec3::X, "+x".into()),
-                (-DVec3::X, "−x".into()),
-                (DVec3::Y, "+y".into()),
-                (-DVec3::Y, "−y".into()),
-            ]
-        };
+        // 7.3.2(3): in every relevant horizontal direction, one at a time
+        let dirs: [(DVec3, &str); 4] = [
+            (DVec3::X, "+x"),
+            (-DVec3::X, "−x"),
+            (DVec3::Y, "+y"),
+            (-DVec3::Y, "−y"),
+        ];
         a.with_imperf += 1;
+        // 7.3.2(2): φ0 1/200 for the plastic checks, 1/400 the elastic
+        let kinds = [(true, n.phi0_pl), (false, n.phi0_el)];
         for (d, dn) in dirs {
-            let mut c2 = case.clone();
-            for (&(_, _, head, foot), &ned) in cols.iter().zip(&ns) {
-                if ned <= 0.0 {
+            let mut partner = combos.len();
+            for (pl, phi0) in kinds {
+                if !pl && (phi0 <= 0.0 || (phi0 - n.phi0_pl).abs() < 1e-12) {
                     continue;
                 }
-                c2.nodes.push(NodeLoad {
-                    node: head,
-                    f: d * (ksw * phi * ned),
-                    m: DVec3::ZERO,
-                });
-                c2.nodes.push(NodeLoad {
-                    node: foot,
-                    f: -d * (ksw * phi * ned),
-                    m: DVec3::ZERO,
+                let phi = phi0 * a.alpha_h * am;
+                let mut c2 = case.clone();
+                for (&(_, _, head, foot), &ned) in cols.iter().zip(&ns) {
+                    if ned <= 0.0 {
+                        continue;
+                    }
+                    c2.nodes.push(NodeLoad {
+                        node: head,
+                        f: d * (ksw * phi * ned),
+                        m: DVec3::ZERO,
+                    });
+                    c2.nodes.push(NodeLoad {
+                        node: foot,
+                        f: -d * (ksw * phi * ned),
+                        m: DVec3::ZERO,
+                    });
+                }
+                let sol2 = solver.solve(&c2).ok();
+                if pl {
+                    partner = combos.len();
+                }
+                combos.push(Combo {
+                    name: format!(
+                        "{} + imperfekcia {dn} (φ0 1/{})",
+                        combos[ci].name,
+                        (1.0 / phi0).round()
+                    ),
+                    factors: combos[ci].factors.clone(),
+                    uls: true,
+                    sol: sol2,
+                    imperf: Some(dn.into()),
+                    imperf_pl: Some((pl, partner)),
+                    alpha_cr: alpha,
                 });
             }
-            let sol2 = solver.solve(&c2).ok();
-            combos.push(Combo {
-                name: format!("{} + imperfekcia {dn}", combos[ci].name),
-                factors: combos[ci].factors.clone(),
-                uls: true,
-                sol: sol2,
-                imperf: Some(dn),
-                alpha_cr: alpha,
-            });
         }
     }
     a.ns_ok = a.alpha_min.is_none_or(|v| v >= n.k0);
@@ -2827,6 +2846,7 @@ fn evaluate(
     w: Option<f64>,
     buckle: bool,
     held: bool,
+    combos: &[Combo],
 ) -> Result<Eval, String> {
     use crate::steelcheck as sc;
     let (fy, _) = n
@@ -2848,8 +2868,31 @@ fn evaluate(
             ev.combo = ci;
         }
     };
+    let class_of = |pts: &[Forces]| {
+        pts.iter()
+            .map(|f| sc::section(n, sec, &st, f).1)
+            .max()
+            .unwrap_or(1)
+    };
     for (ci, segs) in data {
         for (si, pts) in segs.iter().enumerate() {
+            // 7.3.2(2): the 1/200 imperfection for a plastic check, the
+            // 1/400 one for an elastic (class 3) check; the class under
+            // the 1/200 combination of that direction decides
+            if let Some((pl, partner)) = combos.get(*ci).and_then(|c| c.imperf_pl) {
+                let elastic = data
+                    .iter()
+                    .find(|(c, _)| *c == partner)
+                    .and_then(|(_, sg)| sg.get(si))
+                    .is_some_and(|p| class_of(p) >= 3);
+                // no 1/400 set (the same φ0): the 1/200 one serves both
+                let has_el = combos
+                    .iter()
+                    .any(|c| c.imperf_pl.is_some_and(|(p, q)| !p && q == partner));
+                if (pl && elastic && has_el) || (!pl && !elastic) {
+                    continue;
+                }
+            }
             let mut cl = 1;
             for f in pts {
                 let (u, c) = sc::section(n, sec, &st, f);
@@ -3055,6 +3098,7 @@ fn check_members(
             w_of(&b.section),
             buckle,
             s.flange_held,
+            &out.combos,
         );
         let mut check = match &cur {
             Ok(ev) => BarCheck {
@@ -3102,6 +3146,7 @@ fn check_members(
                 w_of(x),
                 buckle,
                 s.flange_held,
+                &out.combos,
             )
             .ok()?;
             (ev.util <= 1.0).then(|| (x.name.clone(), ev.util, mass(x)))
@@ -3907,6 +3952,27 @@ mod tests {
         assert!(a.alpha_min.unwrap() > 1.0, "{a:?}");
         // gravity alone: the sway imperfection in four directions
         assert!(r.combos.iter().filter(|c| c.imperf.is_some()).count() >= 4);
+        // 7.3.2(2), (3): ±x, ±y, each with φ0 1/200 and 1/400 (here the
+        // test tables' 0,004 and 0,002), the 1/400 one tied to its pair
+        let im: Vec<&Combo> = r.combos.iter().filter(|c| c.imperf.is_some()).collect();
+        assert_eq!(im.len() % 8, 0, "{}", im.len());
+        for d in ["+x", "−x", "+y", "−y"] {
+            assert!(im.iter().any(|c| c.imperf.as_deref() == Some(d)));
+        }
+        for c in &im {
+            let (pl, partner) = c.imperf_pl.unwrap();
+            let p = &r.combos[partner];
+            assert_eq!(p.imperf_pl.map(|x| x.0), Some(true));
+            assert_eq!(p.imperf, c.imperf);
+            assert_eq!(c.name.contains("1/250"), pl, "{}", c.name);
+        }
+        assert!((a.phi_el * 2.0 - a.phi).abs() < 1e-12, "{a:?}");
+        // class 1 members take the 1/200 combinations only
+        for ch in r.checks.iter().flatten() {
+            if ch.class <= 2 && ch.verdict != Verdict::NotChecked {
+                assert!(r.combos[ch.combo].imperf_pl.is_none_or(|x| x.0), "{ch:?}");
+            }
+        }
         let raf = r
             .bars
             .iter()

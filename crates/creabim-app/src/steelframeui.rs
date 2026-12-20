@@ -924,9 +924,11 @@ fn check_page(
         let mut line = format!("{} αcr = {alpha}", t("Least elastic critical load factor"));
         if a.phi > 0.0 {
             line.push_str(&format!(
-                "; {} φ = 1/{}",
+                "; {} φ = 1/{} ({} 1/{})",
                 t("sway imperfection"),
-                (1.0 / a.phi).round()
+                (1.0 / a.phi).round(),
+                t("elastic check"),
+                (1.0 / a.phi_el.max(1e-12)).round()
             ));
         }
         ui.label(line);
