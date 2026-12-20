@@ -250,9 +250,14 @@ fn chimney_mesh(model: &Model, c: &creabim_core::roofmetal::ChimneyFlashing, t: 
     // corner, each edge in pieces of at most 50 mm so that the sheet lies
     // on the roof's slope (and over a hip or a ridge) all the way out
     // (George 2026-12-20: "má to lemovať šikminu strechy")
+    // the sheet stands a few millimetres off the chimney's face: a face
+    // must be nearer than that to show over one drawn first, and the
+    // flashing's zinc grey went under the casing in views (George
+    // 2026-12-20: "farbu daj ako pozink")
+    const OFF: f64 = 0.004;
     let rings = [
-        o.clone(),
-        creabim_core::polygon::grown(&o, t),
+        creabim_core::polygon::grown(&o, OFF),
+        creabim_core::polygon::grown(&o, OFF + t),
         creabim_core::polygon::grown(&o, c.apron),
     ];
     let mut pts: [Vec<DVec2>; 3] = Default::default();
