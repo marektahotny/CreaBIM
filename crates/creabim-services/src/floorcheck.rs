@@ -947,14 +947,15 @@ fn vibration(
         ));
         return out;
     };
-    let (Some(width), Some(ei_b)) = (width, ss.floor_ei_b.filter(|x| *x > 0.0)) else {
+    let (ei_b, deck) = deck_stiffness(ss, tables);
+    let (Some(width), Some(ei_b)) = (width, ei_b) else {
         out.push((
             "Kmitanie: v".into(),
             None,
             "(7.4), (7.6)".into(),
             match width {
                 None => "čaká: šírka stropu b (aspoň dva rovnobežné trámy)".into(),
-                Some(_) => "čaká: tuhosť podlahy kolmo na trámy (EI)b – zadajte ju vyššie".into(),
+                Some(_) => format!("čaká: tuhosť záklopu kolmo na trámy (EI)b – {deck}"),
             },
         ));
         return out;
@@ -977,7 +978,7 @@ fn vibration(
         Some(v / v_lim),
         "(7.4), (7.6), (7.7)".into(),
         format!(
-            "b = {} (obr. 7.2 pre a = {}), ζ = {}, šírka stropu {} m, n40 = {}, (EI)b = {} kNm²/m",
+            "b = {} (obr. 7.2 pre a = {}), ζ = {}, šírka stropu {} m, n40 = {}, (EI)b = {} kNm²/m ({deck})",
             f1x(b_lim),
             f2(a),
             f2(zeta),
@@ -991,6 +992,52 @@ fn vibration(
 
 fn f1x(v: f64) -> String {
     f1(v)
+}
+
+/// The deck's plate stiffness across the joists, kNm²/m, and how it was
+/// got (or what it waits for): E·t³/12 of a m of boards or panels laid
+/// across the joists, or the value typed. The floor's screed or boards
+/// over it are left out (on the safe side).
+pub fn deck_stiffness(ss: &statics::Settings, tables: &[ParamTable]) -> (Option<f64>, String) {
+    let t = ss.deck_t / 1000.0;
+    let ei = |e: f64| e * 1000.0 * t.powi(3) / 12.0; // MPa → kN/m², per m
+    match ss.deck_kind.as_str() {
+        "" => match ss.floor_ei_b.filter(|x| *x > 0.0) {
+            Some(v) => (Some(v), "zadaná".into()),
+            None => (None, "zvoľte záklop alebo zadajte (EI)b".into()),
+        },
+        "boards" => {
+            let g = ss.deck_grade.trim();
+            match value(tables, T_TIMBER, g, "E0_mean") {
+                Some(e) if t > 0.0 => (
+                    Some(ei(e)),
+                    format!(
+                        "dosky {g} {:.0} mm, vlákna kolmo na trámy, E0,mean = {:.0} MPa (STN EN 338)",
+                        ss.deck_t, e
+                    ),
+                ),
+                _ => (None, format!("E0,mean triedy {g} (stat_timber) a hrúbka dosiek")),
+            }
+        }
+        k => match value(tables, statics::T_WOOD_PANELS, k, "Em_0") {
+            Some(e) if t > 0.0 => (
+                Some(ei(e)),
+                format!(
+                    "{} {:.0} mm, hlavná os kolmo na trámy, Em,0 = {:.0} MPa (STN EN 12369-1)",
+                    k.to_uppercase().replace("OSB", "OSB/"),
+                    ss.deck_t,
+                    e
+                ),
+            ),
+            _ => (
+                None,
+                format!(
+                    "Em,0 dosky {} – doplní sa z STN EN 12369-1 tab. 1 (stat_wood_panels)",
+                    k.to_uppercase().replace("OSB", "OSB/")
+                ),
+            ),
+        },
+    }
 }
 
 /// kh of a section's height h (m) by the table's coefficients (3.2(3),
@@ -1233,6 +1280,26 @@ mod tests {
         let v = 4.0 * (0.4 + 0.6 * n40) / (m * 5.0 * 4.0 + 200.0);
         let lim = 100f64.powf(f1 * 0.01 - 1.0);
         assert!((lines[2].1.unwrap() - v / lim).abs() < 1e-9, "{lines:?}");
+    }
+
+    #[test]
+    fn the_decks_stiffness_by_its_kind() {
+        let t = tables();
+        let mut ss = statics::Settings {
+            deck_kind: "boards".into(),
+            deck_t: 24.0,
+            ..Default::default()
+        };
+        // C24 E0,mean 11 000 MPa, 24 mm: 11e6·0,024³/12 = 12,672 kNm²/m
+        let (v, _) = deck_stiffness(&ss, &t);
+        assert!((v.unwrap() - 12.672).abs() < 1e-9, "{v:?}");
+        // OSB without the table's value waits
+        ss.deck_kind = "osb3".into();
+        let (v, why) = deck_stiffness(&ss, &t);
+        assert!(v.is_none() && why.contains("12369"), "{why}");
+        ss.deck_kind = String::new();
+        ss.floor_ei_b = Some(3.0);
+        assert_eq!(deck_stiffness(&ss, &t).0, Some(3.0));
     }
 
     fn tables() -> Vec<ParamTable> {

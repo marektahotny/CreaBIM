@@ -393,6 +393,7 @@ impl CreaBimApp {
                         ui,
                         &floor_rows,
                         &mut st.s,
+                        &tables,
                         floor_written,
                         &mut write_floor,
                         &mut pick,
@@ -1678,6 +1679,7 @@ fn floor_page(
     ui: &mut egui::Ui,
     rows: &[creabim_services::floorcheck::Row],
     s: &mut Settings,
+    tables: &[ParamTable],
     written: bool,
     write: &mut bool,
     pick: &mut Option<ElementId>,
@@ -1700,22 +1702,79 @@ fn floor_page(
                 .suffix(" mm/kN"),
         )
         .on_hover_text(t("STN EN 1995-1-1, 7.3.3 and fig. 7.2 (SK NA.2.6 keeps it): the designer's choice between 0,5 (better floor) and 4,0 mm/kN; b follows from the figure's line"));
-        ui.label(t("Floor stiffness across the joists (EI)b"));
-        let mut has = s.floor_ei_b.is_some();
-        if ui.checkbox(&mut has, "").changed() {
-            s.floor_ei_b = has.then_some(s.floor_ei_b.unwrap_or(1.0));
-        }
-        if let Some(v) = s.floor_ei_b.as_mut() {
+    });
+    // the deck under the floor: its stiffness across the joists (EI)b
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Deck on the joists"))
+            .on_hover_text(t("The boarding nailed or screwed on the joists (záklop). Its stiffness across the joists (EI)b spreads a footstep onto more joists: the stiffer, the less the floor vibrates (v by (7.6), (7.7))."));
+        let kinds: [(&str, &str); 5] = [
+            ("boards", "Solid timber boards"),
+            ("osb3", "OSB/3"),
+            ("osb4", "OSB/4"),
+            ("osb2", "OSB/2"),
+            ("", "Typed (EI)b"),
+        ];
+        let shown = kinds
+            .iter()
+            .find(|k| k.0 == s.deck_kind)
+            .map_or("", |k| k.1);
+        egui::ComboBox::from_id_salt("statics.deck")
+            .selected_text(t(shown))
+            .show_ui(ui, |ui| {
+                for (k, name) in kinds {
+                    ui.selectable_value(&mut s.deck_kind, k.to_string(), t(name))
+                        .on_hover_text(t(match k {
+                            "boards" => "Planed or tongue-and-groove boards, grain across the joists; E0,mean of their strength class (STN EN 338)",
+                            "osb3" => "OSB/3 – load-bearing board for humid conditions (service class 2), the usual deck; major axis (the long side) across the joists; Em,0 by STN EN 12369-1",
+                            "osb4" => "OSB/4 – heavy-duty load-bearing board for humid conditions; major axis across the joists; Em,0 by STN EN 12369-1",
+                            "osb2" => "OSB/2 – load-bearing board for dry conditions only (service class 1); major axis across the joists; Em,0 by STN EN 12369-1",
+                            _ => "Another deck (plywood, CLT, boards with screed acting together): type its (EI)b per m from the maker's data",
+                        }));
+                }
+            });
+        if s.deck_kind.is_empty() {
+            let mut has = s.floor_ei_b.is_some();
+            if ui.checkbox(&mut has, "").changed() {
+                s.floor_ei_b = has.then_some(s.floor_ei_b.unwrap_or(1.0));
+            }
+            if let Some(v) = s.floor_ei_b.as_mut() {
+                ui.add(
+                    egui::DragValue::new(v)
+                        .range(0.001..=10000.0)
+                        .speed(0.1)
+                        .max_decimals(3)
+                        .suffix(" kNm²/m"),
+                );
+            }
+        } else {
+            if s.deck_kind == "boards" {
+                egui::ComboBox::from_id_salt("statics.deck_grade")
+                    .selected_text(s.deck_grade.clone())
+                    .show_ui(ui, |ui| {
+                        for g in ["C16", "C18", "C24", "C30"] {
+                            ui.selectable_value(&mut s.deck_grade, g.to_string(), g);
+                        }
+                    });
+            }
+            ui.label(t("thickness"));
             ui.add(
-                egui::DragValue::new(v)
-                    .range(0.001..=10000.0)
-                    .speed(0.1)
-                    .max_decimals(3)
-                    .suffix(" kNm²/m"),
+                egui::DragValue::new(&mut s.deck_t)
+                    .range(8.0..=60.0)
+                    .speed(0.5)
+                    .max_decimals(0)
+                    .suffix(" mm"),
             );
         }
-        ui.weak(t("(the deck's E·t³/12 per m, for v by (7.6), (7.7))"));
     });
+    let (ei_b, how) = creabim_services::floorcheck::deck_stiffness(s, tables);
+    match ei_b {
+        Some(v) => ui.weak(format!(
+            "(EI)b = E·t³/12 = {} kNm²/m – {how}",
+            crate::i18n::num(v, 3)
+        )),
+        None => ui.colored_label(ui.visuals().warn_fg_color, format!("(EI)b: {how}")),
+    };
+    ui.weak(t("Explanation: (EI)b is how stiff the deck is when it bends across the joists, per metre of floor (E·t³/12; E the modulus of the boards along their grain or of the panel along its major axis, t its thickness). The screed or flooring above is left out, on the safe side. a is the largest deflection under 1 kN of a footstep the designer accepts (0,5 = very stiff floor, 4,0 = soft floor); b goes with it by fig. 7.2."));
     ui.weak(t("Each floor joist and beam (Floor joist) as a simple beam between its supports, the loads from the take-down: bending, shear, compression square to the grain at its bearings and deflections by STN EN 1995-1-1 + NA. Double-click a row to select the member; Write results shows the utilisation in the timber list."));
     ui.add_space(4.0);
     if rows.is_empty() {

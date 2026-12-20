@@ -13122,5 +13122,18 @@
   "Vibration limit a": "Medzná hodnota kmitania a",
   "STN EN 1995-1-1, 7.3.3 and fig. 7.2 (SK NA.2.6 keeps it): the designer's choice between 0,5 (better floor) and 4,0 mm/kN; b follows from the figure's line": "STN EN 1995-1-1, 7.3.3 a obr. 7.2 (SK NA.2.6 bez zmeny): voľba projektanta medzi 0,5 (lepší strop) a 4,0 mm/kN; b vyplýva z čiary obrázka",
   "Floor stiffness across the joists (EI)b": "Tuhosť podlahy kolmo na trámy (EI)b",
-  "(the deck's E·t³/12 per m, for v by (7.6), (7.7))": "(záklop: E·t³/12 na m, pre v podľa (7.6), (7.7))"
+  "(the deck's E·t³/12 per m, for v by (7.6), (7.7))": "(záklop: E·t³/12 na m, pre v podľa (7.6), (7.7))",
+  "Deck on the joists": "Záklop na trámoch",
+  "The boarding nailed or screwed on the joists (záklop). Its stiffness across the joists (EI)b spreads a footstep onto more joists: the stiffer, the less the floor vibrates (v by (7.6), (7.7)).": "Záklop pribitý alebo priskrutkovaný na trámy. Jeho tuhosť kolmo na trámy (EI)b roznesie krok na viac trámov: čím tuhší, tým menej strop kmitá (v podľa (7.6), (7.7)).",
+  "Solid timber boards": "Dosky z rastlého dreva",
+  "OSB/3": "OSB/3",
+  "OSB/4": "OSB/4",
+  "OSB/2": "OSB/2",
+  "Typed (EI)b": "Zadať (EI)b ručne",
+  "Planed or tongue-and-groove boards, grain across the joists; E0,mean of their strength class (STN EN 338)": "Hobľované alebo perované dosky, vlákna kolmo na trámy; E0,mean ich triedy pevnosti (STN EN 338)",
+  "OSB/3 – load-bearing board for humid conditions (service class 2), the usual deck; major axis (the long side) across the joists; Em,0 by STN EN 12369-1": "OSB/3 – nosná doska do vlhkého prostredia (trieda prostredia 2), bežný záklop; hlavná os (dlhšia strana) kolmo na trámy; Em,0 podľa STN EN 12369-1",
+  "OSB/4 – heavy-duty load-bearing board for humid conditions; major axis across the joists; Em,0 by STN EN 12369-1": "OSB/4 – vysoko namáhaná nosná doska do vlhkého prostredia; hlavná os kolmo na trámy; Em,0 podľa STN EN 12369-1",
+  "OSB/2 – load-bearing board for dry conditions only (service class 1); major axis across the joists; Em,0 by STN EN 12369-1": "OSB/2 – nosná doska len do suchého prostredia (trieda prostredia 1); hlavná os kolmo na trámy; Em,0 podľa STN EN 12369-1",
+  "Another deck (plywood, CLT, boards with screed acting together): type its (EI)b per m from the maker's data": "Iný záklop (preglejka, CLT, dosky spolupôsobiace s poterom): zadajte jeho (EI)b na m podľa údajov výrobcu",
+  "Explanation: (EI)b is how stiff the deck is when it bends across the joists, per metre of floor (E·t³/12; E the modulus of the boards along their grain or of the panel along its major axis, t its thickness). The screed or flooring above is left out, on the safe side. a is the largest deflection under 1 kN of a footstep the designer accepts (0,5 = very stiff floor, 4,0 = soft floor); b goes with it by fig. 7.2.": "Vysvetlivky: (EI)b je ohybová tuhosť záklopu pri ohybe kolmo na trámy, na 1 m stropu (E·t³/12; E = modul pružnosti dosiek pozdĺž vlákien alebo dosky OSB v hlavnej osi, t = hrúbka). Poter ani podlaha nad záklopom sa nezapočítavajú (na strane bezpečnosti). a = najväčší priehyb od sily 1 kN (krok človeka), ktorý projektant pripustí (0,5 = veľmi tuhý strop, 4,0 = mäkký strop); b k nemu patrí podľa obr. 7.2."
 }

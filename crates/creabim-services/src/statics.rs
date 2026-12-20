@@ -67,6 +67,10 @@ pub const T_TIMBER_KDEF: &str = "stat_timber_kdef";
 pub const T_TIMBER_DEFLECTION: &str = "stat_timber_deflection";
 /// STN EN 1995-1-1 tab. 2.2 (NA): load-duration class of each action.
 pub const T_TIMBER_DURATION: &str = "stat_timber_duration";
+/// Wood-based panels of a floor deck (OSB): their bending moduli
+/// (STN EN 12369-1, tab. 1), for a timber floor's stiffness across its
+/// joists (vibration, STN EN 1995-1-1, 7.3.3).
+pub const T_WOOD_PANELS: &str = "stat_wood_panels";
 /// STN EN 1992-1-1 tab. 3.1: concrete classes.
 pub const T_CONCRETE: &str = "stat_concrete";
 /// STN EN 1992-1-1 2.4.2.4, 3.1.6 (NA): γc, γs, αcc, αct.
@@ -82,7 +86,7 @@ pub const T_WIND_ZONES: &str = "wind_zones";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 31] = [
+pub const TABLES: [&str; 32] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -97,6 +101,7 @@ pub const TABLES: [&str; 31] = [
     T_TIMBER_KDEF,
     T_TIMBER_DEFLECTION,
     T_TIMBER_DURATION,
+    T_WOOD_PANELS,
     T_CONCRETE,
     T_CONCRETE_GAMMA,
     T_REBAR,
@@ -343,6 +348,19 @@ pub fn template() -> Vec<ParamTable> {
                 ("Q", "úžitkové zaťaženie"),
                 ("S", "sneh"),
                 ("W", "vietor"),
+            ],
+        ),
+        t(
+            T_WOOD_PANELS,
+            "STN EN 12369-1, tab. 1",
+            &["key", "Em_0", "Em_90", "text"],
+            &[
+                (
+                    "osb2",
+                    "OSB/2: Em,0 / Em,90 [MPa] (ohyb, hlavná os / kolmo)",
+                ),
+                ("osb3", "OSB/3: Em,0 / Em,90 [MPa]"),
+                ("osb4", "OSB/4: Em,0 / Em,90 [MPa]"),
             ],
         ),
         t(
@@ -659,6 +677,13 @@ pub struct Settings {
     /// none until typed.
     pub vib_a: f64,
     pub floor_ei_b: Option<f64>,
+    /// The deck the stiffness (EI)b comes from: "" typed (floor_ei_b),
+    /// "boards" (solid timber boards of deck_grade), "osb2"/"osb3"/
+    /// "osb4" (a key of [`T_WOOD_PANELS`]); its thickness, mm. Laid with
+    /// the boards' grain / the panels' major axis across the joists.
+    pub deck_kind: String,
+    pub deck_grade: String,
+    pub deck_t: f64,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -695,6 +720,9 @@ impl Default for Settings {
             floor_plaster: false,
             vib_a: 1.5,
             floor_ei_b: None,
+            deck_kind: String::new(),
+            deck_grade: "C24".into(),
+            deck_t: 22.0,
             step: 0.1,
         }
     }
