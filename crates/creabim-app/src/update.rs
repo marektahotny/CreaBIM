@@ -726,6 +726,9 @@ mod tests {
         assert_eq!(Version::parse("1.1-1"), Some(Version(1, 1, 1)));
         assert!(Version(1, 1, 1) > Version(1, 1, 0));
         assert_eq!(Version(1, 1, 1).shown(), "1.1-1");
+        assert_eq!(Version::parse("1.1-2"), Some(Version(1, 1, 2)));
+        assert!(Version(1, 1, 2) > Version(1, 1, 1));
+        assert_eq!(Version(1, 1, 2).shown(), "1.1-2");
     }
 
     #[test]
@@ -785,6 +788,10 @@ mod tests {
         assert_eq!(
             parse_tag("build-20261220-0900-1.1-1-windows", "windows"),
             Some((Version(1, 1, 1), "2026-12-20 09:00".into()))
+        );
+        assert_eq!(
+            parse_tag("build-20261220-2100-1.1-2-windows", "windows"),
+            Some((Version(1, 1, 2), "2026-12-20 21:00".into()))
         );
         assert_eq!(
             parse_tag("build-20261205-2058-0.9-4-macos", "windows"),
