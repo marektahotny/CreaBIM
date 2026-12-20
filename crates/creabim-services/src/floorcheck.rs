@@ -27,12 +27,13 @@
 
 #![allow(clippy::needless_range_loop)] // the two ends by index
 
+use crate::resize::{self, Proposal};
 use crate::roofcheck::T_TIMBER_COEF;
 use crate::statics::{self, value, LineRow, Load, TakeDown};
 use crate::statics::{T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION, T_TIMBER_DURATION};
 use crate::statics::{T_TIMBER_GAMMA, T_TIMBER_KDEF, T_TIMBER_KMOD};
 use creabim_core::fireparams::ParamTable;
-use creabim_core::framing;
+use creabim_core::framing::{self, SectionData};
 use creabim_core::results::{CalcValue as V, ResultSet, Unit};
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
@@ -277,6 +278,7 @@ pub fn check(
                 b,
                 &names,
                 floor_width(model, take, b),
+                None,
             )
         })
         .collect();
@@ -290,6 +292,7 @@ pub fn check(
     rows
 }
 
+#[allow(clippy::too_many_arguments)]
 fn one(
     model: &Model,
     ss: &statics::Settings,
@@ -298,6 +301,7 @@ fn one(
     b: &LineRow,
     names: &std::collections::HashMap<ElementId, String>,
     width: Option<f64>,
+    over: Option<(f64, f64)>,
 ) -> Row {
     let mut row = Row {
         id: b.id,
@@ -313,7 +317,7 @@ fn one(
     let (ElementKind::Beam(bm), Some(fr)) = (&e.kind, framing::of(e)) else {
         return row;
     };
-    let (bw, h) = (bm.width, bm.depth);
+    let (bw, h) = over.unwrap_or((bm.width, bm.depth));
     let grade = fr.grade.trim().to_string();
     row.sect = format!("{:.0}/{:.0} {}", bw * 1000.0, h * 1000.0, grade);
     let len = bm.start.distance(bm.end);
@@ -796,6 +800,144 @@ fn one(
 /// The floor's width across a joist: the joists of its storey lying
 /// alongside it (parallel, overlapping along it, carrying no joists),
 /// from the outermost to the outermost plus one spacing.
+/// The smallest timber size of the catalogue ([`framing::timber_sizes`])
+/// for each joist or beam that does not pass: each size checked the same
+/// way, its own weight in the load by its section (George 2026-12-20).
+/// Only offered, the model is not changed; after it is taken the beams
+/// under the joists are checked again with their new reactions.
+pub fn proposals(
+    model: &Model,
+    ss: &statics::Settings,
+    tables: &[ParamTable],
+    take: &TakeDown,
+    rows: &[Row],
+) -> Vec<Proposal> {
+    let names: std::collections::HashMap<ElementId, String> =
+        take.beams.iter().map(|b| (b.id, b.name.clone())).collect();
+    let mut out = vec![];
+    for row in rows.iter().filter(|r| r.ok() == Some(false)) {
+        let Some(b) = take.beams.iter().find(|b| b.id == row.id) else {
+            continue;
+        };
+        let Some(ElementKind::Beam(bm)) = model.get(row.id).map(|e| &e.kind) else {
+            continue;
+        };
+        let a0 = (bm.width * bm.depth).max(1e-9);
+        let width = floor_width(model, take, b);
+        let mut p = Proposal {
+            name: row.name.clone(),
+            ids: vec![row.id],
+            from: row.sect.clone(),
+            to: None,
+            util: None,
+            note: String::new(),
+            after: vec![],
+        };
+        let grade = model
+            .get(row.id)
+            .and_then(framing::of)
+            .map(|f| f.grade.clone())
+            .unwrap_or_default();
+        let sizes = framing::timber_sizes_for(&grade);
+        // a quick estimate finds the size (the loads as now, its own
+        // weight by its section) ...
+        let quick = resize::smallest(&sizes, |i| {
+            let sec = &sizes[i];
+            let mut b2 = b.clone();
+            b2.spread.g += b.own * (sec.area / a0 - 1.0);
+            let r = one(
+                model,
+                ss,
+                tables,
+                take,
+                &b2,
+                &names,
+                width,
+                Some((sec.b, sec.h)),
+            );
+            (r.ok() == Some(true)).then(|| (r.util.unwrap_or(0.0), ()))
+        });
+        // ... the whole take-down with it decides (the joists resting on it
+        // may sit otherwise): from there the smallest that passes
+        let full = |i: usize| -> Option<(f64, Vec<creabim_core::Element>)> {
+            let after = resize::timber_as(model, &[row.id], &sizes[i]);
+            let m = resize::with(model, &after)?;
+            let td = statics::take_down(&m, ss, tables);
+            let r = check(&m, ss, tables, &td)
+                .into_iter()
+                .find(|r| r.id == row.id)?;
+            (r.ok() == Some(true)).then(|| (r.util.unwrap_or(0.0), after))
+        };
+        if let Some((q, _, _)) = quick {
+            // the sizes about it: those up to a fifth larger or smaller
+            let near: Vec<usize> = (0..sizes.len())
+                .filter(|&i| {
+                    sizes[i].area >= sizes[q].area * 0.8 && sizes[i].area <= sizes[q].area * 1.25
+                })
+                .collect();
+            let sub: Vec<SectionData> = near.iter().map(|&i| sizes[i].clone()).collect();
+            let mut got =
+                resize::smallest(&sub, |k| full(near[k])).map(|(k, u, a)| (near[k], u, a));
+            if got.is_none() {
+                got = resize::smallest(&sizes, full);
+            }
+            if let Some((i, u, after)) = got {
+                p.to = Some(sizes[i].name.clone());
+                p.util = Some(u);
+                p.after = after;
+            }
+        }
+        if p.to.is_none() {
+            p.note = "žiadny rozmer z katalógu reziva nevyhovuje – skráťte rozpätie (ďalšia podpora), zhustite trámy alebo zvoľte lepené drevo (trieda GL, BSH na mieru)".into();
+        }
+        out.push(p);
+    }
+    // the same members (one mark, one size) take one size, the largest
+    // any of them needs: one button for all
+    let mut grouped: Vec<Proposal> = vec![];
+    for p in out {
+        match grouped
+            .iter_mut()
+            .find(|g| g.name == p.name && g.from == p.from)
+        {
+            None => grouped.push(p),
+            Some(g) => {
+                g.ids.extend(p.ids.iter().copied());
+                let area =
+                    |q: &Proposal| q.to.as_deref().and_then(framing::section).map(|s| s.area);
+                match (area(g), area(&p)) {
+                    (Some(a), Some(b)) => {
+                        if b > a + 1e-12 {
+                            g.to = p.to.clone();
+                        }
+                        g.util = match (g.util, p.util) {
+                            (Some(x), Some(y)) => Some(x.max(y)),
+                            (x, y) => x.or(y),
+                        };
+                    }
+                    _ => {
+                        g.to = None;
+                        g.util = None;
+                        if g.note.is_empty() {
+                            g.note = p.note.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for g in grouped.iter_mut() {
+        g.after = match g.to.as_deref().and_then(framing::section) {
+            Some(sec) => resize::timber_as(model, &g.ids, &sec),
+            None => vec![],
+        };
+        if g.ids.len() > 1 {
+            g.name = format!("{} ({} ks)", g.name, g.ids.len());
+        }
+    }
+    grouped
+}
+
 fn floor_width(model: &Model, take: &TakeDown, b: &LineRow) -> Option<f64> {
     let axis = |id: ElementId| match model.get(id).map(|e| &e.kind) {
         Some(ElementKind::Beam(bm)) => Some((bm.start, bm.end)),
@@ -1292,6 +1434,43 @@ mod tests {
                 "{r:?}"
             );
         }
+    }
+
+    /// A header too small for the test floor gets the smallest passing
+    /// size of the catalogue: taken over it passes, the size before it in
+    /// the list does not.
+    #[test]
+    fn a_failing_beam_gets_the_smallest_passing_size() {
+        let (m0, hid, _) = statics::tests::timber_floor();
+        let t = tables();
+        let ss = statics::Settings::default();
+        let sizes = framing::timber_sizes();
+        let m = resize::with(&m0, &resize::timber_as(&m0, &[hid], &sizes[0])).unwrap();
+        let td = statics::take_down(&m, &ss, &t);
+        let rows = check(&m, &ss, &t, &td);
+        let h = rows.iter().find(|r| r.id == hid).unwrap();
+        assert_eq!(h.ok(), Some(false), "{h:?}");
+        let ps = proposals(&m, &ss, &t, &td, &rows);
+        let p = ps.iter().find(|p| p.ids == vec![hid]).expect("a proposal");
+        let to = p.to.clone().expect("a size passes");
+        let m2 = resize::with(&m, &p.after).unwrap();
+        let td2 = statics::take_down(&m2, &ss, &t);
+        let r2 = check(&m2, &ss, &t, &td2);
+        let h2 = r2.iter().find(|r| r.id == hid).unwrap();
+        assert_eq!(h2.ok(), Some(true), "{h2:?}");
+        assert!(
+            (h2.util.unwrap() - p.util.unwrap()).abs() < 0.02,
+            "{h2:?} {p:?}"
+        );
+        let at = sizes.iter().position(|x| x.name == to).unwrap();
+        assert!(at > 0);
+        let m3 = resize::with(&m, &resize::timber_as(&m, &[hid], &sizes[at - 1])).unwrap();
+        let td3 = statics::take_down(&m3, &ss, &t);
+        let h3 = check(&m3, &ss, &t, &td3)
+            .into_iter()
+            .find(|r| r.id == hid)
+            .unwrap();
+        assert_eq!(h3.ok(), Some(false), "{h3:?}");
     }
 
     /// The case of George's test floor: a beam 160/240 C24 on 5,85 m,

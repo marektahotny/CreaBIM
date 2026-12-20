@@ -13154,5 +13154,13 @@
   "MDF.LA (EN 622-5) – load-bearing MDF for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 10": "MDF.LA (EN 622-5) – nosná MDF jen do suchého prostředí (třída provozu 1); Em podle tloušťky, STN EN 12369-1 tab. 10",
   "Plywood (EN 636) – Em by its stiffness class E in the direction across the joists (usually the face grain), STN EN 12369-2; the class is on the maker's declaration of performance": "Překližka (EN 636) – Em podle třídy tuhosti E ve směru kolmo na trámy (obvykle směr vláken povrchové dýhy), ČSN EN 12369-2; třída je v prohlášení o vlastnostech výrobce",
   "stiffness class": "třída tuhosti",
-  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa"
+  "The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa": "Třída tuhosti E překližky ve směru kolmo na trámy (EN 636, prohlášení výrobce): Em = třída × 100 MPa",
+  "Smallest size that passes": "Nejmenší vyhovující rozměr",
+  "utilisation": "využití",
+  "Take over": "Převzít",
+  "Change it in the model to the proposed size (undo with Ctrl+Z); the check is computed again": "Změní prvek v modelu na navržený rozměr (zpět Ctrl+Z); posudek se přepočítá",
+  "Each size is tried by computing the check again with it (its own weight and stiffness included): timber from the sawn sizes of STN 49 1111, KVH and glulam made to measure (GL grades), cast footings and columns by 50 mm, hangers from the catalogue. Only proposed: nothing changes until you take it over.": "Každý rozměr se zkouší novým výpočtem posudku (s jeho vlastní tíhou a tuhostí): dřevo z řadových rozměrů řeziva STN 49 1111, KVH a lepeného BSH na míru (třídy GL), základy a ŽB sloupy po 50 mm, třmeny z katalogu. Je to jen návrh: nic se nezmění, dokud ho nepřevezmete.",
+  "Nothing to change: the proposal is no longer current.": "Není co měnit: návrh už není aktuální.",
+  "Size taken over": "Rozměr převzat",
+  "size proposal": "návrh"
 }

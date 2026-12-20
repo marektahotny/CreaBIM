@@ -27,6 +27,7 @@
 
 use crate::frame2d::DIVISIONS;
 use crate::frame2d::{self, Case, LineLoad, Member, Node, NodeLoad, PointLoad, Solution};
+use crate::resize::{self, Proposal};
 use crate::statics::{self, value, T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION};
 use crate::statics::{T_TIMBER_DURATION, T_TIMBER_GAMMA, T_TIMBER_KDEF, T_TIMBER_KMOD};
 use crate::wind::{self, RoofWind};
@@ -2810,6 +2811,83 @@ fn purlins(
     out
 }
 
+/// The smallest timber size of the catalogue ([`framing::timber_sizes`])
+/// for each member position (its mark) that does not pass: every size is
+/// tried by checking the whole roof again with all members of that mark
+/// in it (own weight and stiffness change the frame's forces), the first
+/// with which they all pass is proposed (George 2026-12-20). Only
+/// offered, the model is not changed.
+pub fn proposals(
+    model: &Model,
+    ss: &statics::Settings,
+    s: &Settings,
+    tables: &[ParamTable],
+    rc: &RoofCheck,
+) -> Vec<Proposal> {
+    let mut marks: Vec<&str> = vec![];
+    for c in &rc.checks {
+        if c.util.is_some_and(|u| u > 1.0 + 1e-9) && !marks.contains(&c.mark.as_str()) {
+            marks.push(&c.mark);
+        }
+    }
+    let mut out = vec![];
+    for mark in marks {
+        let of_mark: Vec<&Check> = rc.checks.iter().filter(|c| c.mark == mark).collect();
+        let mut ids: Vec<ElementId> = vec![];
+        for c in &of_mark {
+            for id in &c.ids {
+                if !ids.contains(id) {
+                    ids.push(*id);
+                }
+            }
+        }
+        let first = of_mark[0];
+        let mut p = Proposal {
+            name: format!("{} {}", first.mark, first.role),
+            ids: ids.clone(),
+            from: first.sect.clone(),
+            to: None,
+            util: None,
+            note: String::new(),
+            after: vec![],
+        };
+        let sizes = framing::timber_sizes_for(&first.grade);
+        let found = resize::smallest(&sizes, |i| {
+            let after = resize::timber_as(model, &ids, &sizes[i]);
+            if after.len() != ids.len() {
+                return None;
+            }
+            let m = resize::with(model, &after)?;
+            let r = check(&m, ss, s, tables);
+            let mut worst: Option<f64> = None;
+            for c in r
+                .checks
+                .iter()
+                .filter(|c| c.ids.iter().any(|i| ids.contains(i)))
+            {
+                worst = Some(worst.unwrap_or(-1.0).max(c.util?));
+            }
+            worst.filter(|u| *u <= 1.0 + 1e-9).map(|u| (u, after))
+        });
+        if let Some((i, u, after)) = found {
+            let sec = &sizes[i];
+            let pieces = first.sect.split_once(" × ").map(|x| x.0.to_string());
+            p.to = Some(match pieces {
+                // a pair of boards stays a pair
+                Some(n) if n.parse::<usize>().is_ok() => format!("{n} × {}", sec.name),
+                _ => sec.name.clone(),
+            });
+            p.util = Some(u);
+            p.after = after;
+        }
+        if p.to.is_none() {
+            p.note = "žiadny rozmer z katalógu reziva nevyhovuje – zmeňte statickú schému (podopretie, rozpätie, vzdialenosť prvkov) alebo triedu dreva".into();
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// The findings as values on the members, for their properties and the
 /// timber list: the utilisation and what governs.
 pub fn results(r: &RoofCheck, s: &Settings) -> ResultSet {
@@ -3033,6 +3111,55 @@ mod sample {
         let path = std::env::var("CREABIM_ROOF_TSV").ok()?;
         let tsv = std::fs::read_to_string(path).ok()?;
         Some(creabim_core::fireparams::parse(&tsv))
+    }
+
+    #[test]
+    fn a_failing_rafter_gets_the_smallest_passing_size() {
+        let Some(tables) = tables() else {
+            eprintln!("CREABIM_ROOF_TSV not set: skipped");
+            return;
+        };
+        let m = sample_roof(3, 0.9);
+        let s = Settings {
+            roof_g: Some(0.70),
+            snow: Some(1.9),
+            ceiling: 0.40,
+            ..Default::default()
+        };
+        let ss = statics::Settings::default();
+        let r = check(&m, &ss, &s, &tables);
+        let bad: Vec<_> = r.checks.iter().filter(|c| c.ok() == Some(false)).collect();
+        assert!(!bad.is_empty(), "nothing fails");
+        let t0 = std::time::Instant::now();
+        let ps = proposals(&m, &ss, &s, &tables, &r);
+        eprintln!("{} proposals in {:?}", ps.len(), t0.elapsed());
+        for p in &ps {
+            eprintln!("{}", p.text());
+        }
+        let p = ps
+            .iter()
+            .find(|p| p.name.contains("krokva"))
+            .expect("rafter");
+        let to = p.to.clone().expect("a size passes");
+        // taken over, the rafters pass, and no smaller size of the list does
+        let m2 = resize::with(&m, &p.after).unwrap();
+        let r2 = check(&m2, &ss, &s, &tables);
+        for c in r2.checks.iter().filter(|c| c.role == "krokva") {
+            assert!(c.ok() == Some(true), "{} {:?}", c.sect, c.util);
+        }
+        let sizes = framing::timber_sizes_for("C24");
+        let at = sizes.iter().position(|x| x.name == to).unwrap();
+        for smaller in &sizes[..at] {
+            let after = resize::timber_as(&m, &p.ids, smaller);
+            let r3 = check(&resize::with(&m, &after).unwrap(), &ss, &s, &tables);
+            // a shallower rafter may no longer bear on the plates: no check
+            let rafters: Vec<_> = r3.checks.iter().filter(|c| c.role == "krokva").collect();
+            assert!(
+                rafters.is_empty() || rafters.iter().any(|c| c.ok() != Some(true)),
+                "{} passes too",
+                smaller.name
+            );
+        }
     }
 
     #[test]

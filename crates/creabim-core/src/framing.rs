@@ -707,7 +707,40 @@ pub const KVH: [(u32, u32); 10] = [
     (100, 240),
 ];
 
-/// The timber sections offered: the sellers' sizes.
+/// Sawn structural timber made in the sizes of STN 49 1111 / 49 1212
+/// (George's table 2026-12-20, /mnt/project-files/creabim/navrh-prierezu/
+/// rezivo-stn-49-1111-tabulky.png): thickness b, mm, and its widths h.
+/// Squared timber (hranené) of table 2; planks (fošne, doskové omietané)
+/// of table 1 from 45 mm thick – the thinner boards are no beams.
+pub const SAWN: [(u32, &[u32]); 11] = [
+    (45, &[100, 120, 140, 150, 160, 180, 200, 220, 250]),
+    (50, &[100, 120, 140, 150, 160, 180, 200, 220, 250]),
+    (60, &[120, 140, 150, 160, 180, 200, 220, 250]),
+    (75, &[150, 160, 180, 200, 220, 250]),
+    (80, &[80, 100]),
+    (100, &[100, 120, 140, 200, 220, 250]),
+    (120, &[120, 140, 180]),
+    (140, &[140, 160, 200]),
+    (160, &[160, 180, 220, 250]),
+    (180, &[180]),
+    (200, &[200]),
+];
+
+/// The sawn sizes of [`SAWN`] as sections "b/h".
+pub fn sawn_sections() -> Vec<SectionData> {
+    let mut v = vec![];
+    for &(b, hs) in SAWN.iter() {
+        for &h in hs {
+            let mut s = timber(&format!("{b}/{h}"), b as f64 / 1000.0, h as f64 / 1000.0);
+            s.source = "STN 49 1111";
+            v.push(s);
+        }
+    }
+    v
+}
+
+/// The timber sections offered: the sellers' sizes (KVH), then the sawn
+/// sizes of the norm.
 pub fn timber_sections() -> Vec<SectionData> {
     KVH.iter()
         .map(|&(b, h)| {
@@ -719,7 +752,56 @@ pub fn timber_sections() -> Vec<SectionData> {
             s.source = "DEKWOOD KVH";
             s
         })
+        .chain(sawn_sections())
         .collect()
+}
+
+/// Glued laminated timber (BSH) made to measure (tatranskyprofil.eu,
+/// "BSH hranoly na mieru", read 2026-12-20 on George's link): width 60 to
+/// 280 mm by 20 mm, height 120 to 1200 mm by 40 mm (lamellas 40 mm
+/// thick), GL24/GL28; widths 60 and 80 only in an even number of pieces.
+pub fn glulam_sections() -> Vec<SectionData> {
+    let mut v = vec![];
+    for b in (60..=280).step_by(20) {
+        for h in (120..=1200).step_by(40) {
+            let mut s = timber(&format!("{b}/{h}"), b as f64 / 1000.0, h as f64 / 1000.0);
+            s.source = "BSH na mieru";
+            v.push(s);
+        }
+    }
+    v
+}
+
+/// The sizes a check may propose for a member of `grade`: glued
+/// laminated (GL…) from [`glulam_sections`], solid timber from
+/// [`timber_sizes`].
+pub fn timber_sizes_for(grade: &str) -> Vec<SectionData> {
+    if grade.trim().to_uppercase().starts_with("GL") {
+        let mut v = glulam_sections();
+        v.sort_by(|a, b| a.area.total_cmp(&b.area).then(b.h.total_cmp(&a.h)));
+        v
+    } else {
+        timber_sizes()
+    }
+}
+
+/// The timber sizes a statics check may propose for a member that does
+/// not pass, the smallest section first (the deeper of equal areas
+/// first): only the sellers' sizes of [`timber_sections`], never a size
+/// made up (George 2026-11-22, real data).
+pub fn timber_sizes() -> Vec<SectionData> {
+    // the sawn size first where a KVH is of the same b × h
+    let mut v = sawn_sections();
+    for k in timber_sections() {
+        if !v
+            .iter()
+            .any(|s| (s.b - k.b).abs() < 1e-6 && (s.h - k.h).abs() < 1e-6)
+        {
+            v.push(k);
+        }
+    }
+    v.sort_by(|a, b| a.area.total_cmp(&b.area).then(b.h.total_cmp(&a.h)));
+    v
 }
 
 /// Round bars offered for bracing rods, Ø in mm: the threads the
