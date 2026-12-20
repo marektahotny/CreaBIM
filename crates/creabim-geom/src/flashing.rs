@@ -468,18 +468,9 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
             if crate::parts::signed_area(&ccw) < 0.0 {
                 ccw.reverse();
             }
-            let n: Vec<DVec2> = (0..ccw.len())
-                .map(|i| {
-                    let a = ccw[i];
-                    let b = ccw[(i + 1) % ccw.len()];
-                    -(b - a).normalize_or_zero().perp()
-                })
-                .collect();
-            let mut closed = ccw.clone();
-            closed.push(ccw[0]);
-            let mut normals = n.clone();
-            normals.push(n[0]);
-            let apron = creabim_core::flashing::offset_line(&closed, &normals, c.apron);
+            // (George 2026-12-20: the apron's edge drawn round the casing)
+            let mut apron = creabim_core::polygon::grown(&ccw, c.apron);
+            apron.push(apron[0]);
             for w in apron.windows(2) {
                 out.push(PlanItem::Line {
                     id: e.id,
