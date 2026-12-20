@@ -38,6 +38,7 @@ pub mod framing;
 pub mod garden;
 pub mod graphics;
 pub mod grids;
+pub mod hanger;
 pub mod holds;
 pub mod id;
 pub mod joinery;

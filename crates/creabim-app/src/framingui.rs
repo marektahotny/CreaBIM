@@ -497,6 +497,114 @@ fn end_cuts(ui: &mut eframe::egui::Ui, f: &mut Framing) -> bool {
 /// slope, how its ends are held, its turnbuckle and mark, and the
 /// section's properties a calculation takes. The undo label when
 /// something changed.
+/// The joist hangers of a timber beam b × h (m), one row each end:
+/// none or a product that fits, its nailing and nail. True on a change.
+fn hanger_rows(ui: &mut eframe::egui::Ui, f: &mut Framing, b: f64, h: f64) -> bool {
+    use creabim_core::hanger::{self, HangerSpec, Nailing};
+    let tr = crate::i18n::tr;
+    let fits = hanger::fitting(b, h);
+    let mut changed = false;
+    for (end, title) in [(0, "Hanger at start"), (1, "Hanger at end")] {
+        let now = f.hangers[end].clone();
+        let name = |s: &Option<HangerSpec>| {
+            s.as_ref().map_or_else(
+                || tr("None").to_string(),
+                |s| hanger::generic_name(&s.product),
+            )
+        };
+        crate::props::Combo::new(title)
+            .selected_text(name(&now))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(now.is_none(), tr("None")).clicked() && now.is_some() {
+                    f.hangers[end] = None;
+                    changed = true;
+                }
+                if fits.is_empty() {
+                    ui.label(tr("No hanger in the catalogue fits this section"));
+                }
+                for (_, p) in &fits {
+                    let on = now.as_ref().is_some_and(|s| s.product == p.name);
+                    if ui
+                        .selectable_label(on, hanger::generic_name(&p.name))
+                        .clicked()
+                        && !on
+                    {
+                        let mut s = hanger::suggest(b, h).unwrap_or(HangerSpec {
+                            product: p.name.clone(),
+                            nailing: Nailing::Full,
+                            nail: String::new(),
+                        });
+                        s.product = p.name.clone();
+                        if p.pattern(s.nailing).is_none() {
+                            s.nailing = if p.full.is_some() {
+                                Nailing::Full
+                            } else {
+                                Nailing::Partial
+                            };
+                        }
+                        f.hangers[end] = Some(s);
+                        changed = true;
+                    }
+                }
+            });
+        let Some(spec) = f.hangers[end].as_mut() else {
+            continue;
+        };
+        let product = hanger::product(&spec.product).map(|x| x.1);
+        let nailings = [
+            (
+                Nailing::Full,
+                "Full nailing",
+                "Every hole nailed (ETA-06/0270)",
+            ),
+            (
+                Nailing::Partial,
+                "Partial nailing",
+                "The holes the ETA marks for partial nailing",
+            ),
+        ];
+        let before = spec.nailing;
+        if product.is_some_and(|p| p.full.is_some() && p.partial.is_some())
+            && crate::props::choice(ui, "Nailing", &mut spec.nailing, &nailings)
+            && spec.nailing != before
+        {
+            changed = true;
+        }
+        crate::props::Combo::new("Nails")
+            .selected_text(hanger::nail_name(&spec.nail))
+            .show_ui(ui, |ui| {
+                for (k, _) in hanger::nails() {
+                    if ui
+                        .selectable_label(spec.nail == k, hanger::nail_name(&k))
+                        .clicked()
+                        && spec.nail != k
+                    {
+                        spec.nail = k.clone();
+                        changed = true;
+                    }
+                }
+            });
+        if let Some(p) = product {
+            if let Some(q) = p.pattern(spec.nailing) {
+                crate::props::note(
+                    ui,
+                    format!(
+                        "{} {} + {} ks, {} kg",
+                        tr("Nails into the header and the joist:"),
+                        q.nh,
+                        q.nj,
+                        format!("{:.2}", p.mass).replace('.', ",")
+                    ),
+                );
+            }
+        }
+        for w in hanger::nail_fit(spec, 1.0, b) {
+            crate::props::note(ui, w);
+        }
+    }
+    changed
+}
+
 pub fn properties(
     ui: &mut eframe::egui::Ui,
     f: &mut Framing,
@@ -685,6 +793,15 @@ pub fn properties(
             label = "Roof truss";
         }
     }
+    // a joist hanger at each end that butts into a timber beam (George
+    // 2026-12-19): the sizes that fit this section, as the ETA lists them
+    if beam && f.role.is_timber() && f.role != Role::Truss {
+        if let Some(sec) = framing::section(&f.section) {
+            if hanger_rows(ui, f, sec.b, sec.h) {
+                label = "Joist hanger";
+            }
+        }
+    }
     let ends = [
         (EndFix::Pinned, "Pinned", "A hinge: held, free to turn"),
         (EndFix::Fixed, "Fixed", "Held against turning too"),
@@ -742,6 +859,149 @@ mod tests {
     /// for a look in the app: `CREABIM_FRAMING_IN=<.creabim>
     /// CREABIM_FRAMING_OUT=<.creabim> cargo test -p creabim-app
     /// framing_shot -- --ignored --nocapture`.
+    /// A timber floor with joists hung on a timber beam by joist hangers
+    /// (George 2026-12-19), for a look in the app:
+    /// `CREABIM_HANGER_OUT=<.creabim> CREABIM_ROOF_TSV=<statika-parametre.tsv>
+    /// cargo test -p creabim-app hanger_shot -- --ignored`.
+    #[test]
+    #[ignore]
+    fn hanger_shot() {
+        use creabim_core::framing::{Framing, Role};
+        use creabim_core::members::Beam;
+        use creabim_core::{Document, Element, ElementKind, Level, Slab, Transaction, View, Wall};
+        use glam::DVec2;
+        let Ok(o) = std::env::var("CREABIM_HANGER_OUT") else {
+            return;
+        };
+        let tables = std::env::var("CREABIM_ROOF_TSV")
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|s| creabim_core::fireparams::parse(&s))
+            .unwrap_or_default();
+        let mut doc = Document::new();
+        let l1 = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l2 = Element::new(
+            "Podkrovie",
+            ElementKind::Level(Level {
+                elevation: 3.0,
+                height: 3.0,
+            }),
+        );
+        let (a, b) = (l1.id, l2.id);
+        let info = creabim_core::ProjectInfo {
+            name: "Trámový strop".into(),
+            fire_params: tables,
+            ..Default::default()
+        };
+        let mut tx = Transaction::new("t")
+            .insert(Element::new("Projekt", ElementKind::Project(info)))
+            .insert(l1)
+            .insert(l2);
+        let (x1, y1) = (6.0, 5.0);
+        for (p, q) in [
+            (DVec2::new(0.0, 0.0), DVec2::new(x1, 0.0)),
+            (DVec2::new(x1, 0.0), DVec2::new(x1, y1)),
+            (DVec2::new(x1, y1), DVec2::new(0.0, y1)),
+            (DVec2::new(0.0, y1), DVec2::new(0.0, 0.0)),
+        ] {
+            let mut w = Wall::new(a, p, q, 0.3, 2.77);
+            w.bearing = Some(true);
+            tx = tx.insert(Element::new("Stena", ElementKind::Wall(w)));
+        }
+        let beam = |name: &str, p: DVec2, q: DVec2, w: f64, h: f64| {
+            let mut bm = Beam::new(a, p, q);
+            bm.width = w;
+            bm.depth = h;
+            bm.top_offset = 0.03;
+            let mut f = Framing::new(Role::Joist);
+            f.section = format!("{:.0}/{:.0}", w * 1000.0, h * 1000.0);
+            bm.framing = Some(f);
+            Element::new(name, ElementKind::Beam(bm))
+        };
+        // the beam across the middle, on the side walls
+        let ym = 2.5;
+        tx = tx.insert(beam(
+            "Prievlak",
+            DVec2::new(0.0, ym),
+            DVec2::new(x1, ym),
+            0.16,
+            0.24,
+        ));
+        // joists at 625 mm, butting into it from both sides
+        let mut x = 0.15 + 0.625;
+        while x < x1 - 0.3 {
+            tx = tx.insert(beam(
+                "Trám",
+                DVec2::new(x, ym + 0.08),
+                DVec2::new(x, y1),
+                0.1,
+                0.2,
+            ));
+            tx = tx.insert(beam(
+                "Trám",
+                DVec2::new(x, 0.0),
+                DVec2::new(x, ym - 0.08),
+                0.1,
+                0.2,
+            ));
+            x += 0.625;
+        }
+        let mut sl = Slab::new(
+            b,
+            vec![
+                DVec2::new(0.0, 0.0),
+                DVec2::new(x1, 0.0),
+                DVec2::new(x1, y1),
+                DVec2::new(0.0, y1),
+            ],
+            0.03,
+        );
+        sl.kind = Some(creabim_core::SlabKind::Floor);
+        tx = tx.insert(Element::new("Podlaha", ElementKind::Slab(sl)));
+        let mut plan = View::plan(a);
+        plan.scale = 50.0;
+        plan.browser_order = Some(0);
+        if let creabim_core::ViewKind::Plan { cut_height, .. } = &mut plan.kind {
+            *cut_height = 2.9;
+        }
+        tx = tx.insert(Element::new("Pôdorys stropu", ElementKind::View(plan)));
+        let mut axo = View::axonometric(225.0, 35.0);
+        axo.browser_order = Some(1);
+        tx = tx.insert(Element::new("3D", ElementKind::View(axo)));
+        doc.commit(tx).unwrap();
+        // a hanger on every end that butts into the beam
+        let model = doc.model();
+        let mut tx = Transaction::new("papuče");
+        let mut by: std::collections::BTreeMap<_, Vec<usize>> = Default::default();
+        for (id, end, _) in creabim_services::hangercheck::ends_to_hang(model) {
+            by.entry(id).or_default().push(end);
+        }
+        for (id, ends) in by {
+            let before = model.get(id).unwrap().clone();
+            let mut after = before.clone();
+            if let ElementKind::Beam(bm) = &mut after.kind {
+                let (w, h) = (bm.width, bm.depth);
+                let f = bm.framing.as_mut().unwrap();
+                for e in ends {
+                    f.hangers[e] = creabim_core::hanger::suggest(w, h);
+                }
+            }
+            tx = tx.replace(before, after);
+        }
+        doc.commit(tx).unwrap();
+        println!(
+            "hangers {}",
+            creabim_core::hanger::hangers(doc.model()).len()
+        );
+        creabim_store::save(&o, &doc).unwrap();
+    }
+
     #[test]
     #[ignore]
     fn framing_shot() {

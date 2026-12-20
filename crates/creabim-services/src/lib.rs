@@ -44,6 +44,7 @@ pub mod frame2d;
 pub mod frame3d;
 pub mod gas;
 pub mod glaser;
+pub mod hangercheck;
 pub mod heatdetail;
 pub mod heating;
 pub mod heatloss;

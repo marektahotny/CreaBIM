@@ -179,7 +179,8 @@ impl Category {
 
 /// A member of the roof's timber (not a steel frame's).
 fn is_roof_timber(f: Option<&crate::framing::Framing>) -> bool {
-    f.is_some_and(|f| f.role.is_timber())
+    // a floor's joists stay with the storey's beams
+    f.is_some_and(|f| f.role.is_timber() && f.role != crate::framing::Role::Joist)
 }
 
 impl Category {

@@ -905,6 +905,11 @@ pub struct LineRow {
     /// A lintel's loads as they stand over its opening, for its check
     /// (STN EN 1992-1-1): none for the other rows.
     pub lintel: Option<LintelLoad>,
+    /// A beam's reactions at its start and end, kN, characteristic by
+    /// case, and what each end rests on (a wall, a column, another beam);
+    /// zero for the other rows.
+    pub ends: [Load; 2],
+    pub ends_onto: [Option<ElementId>; 2],
 }
 
 /// What stands over an opening, for the check of its lintel.
@@ -1219,6 +1224,9 @@ pub(crate) struct Support {
     pub(crate) top: f64,
     pub(crate) base: f64,
     pub(crate) thick: f64,
+    /// A timber floor's joist (framing role Joist): it lies right under
+    /// the slab it carries.
+    pub(crate) joist: bool,
 }
 
 pub(crate) fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
@@ -1367,12 +1375,18 @@ pub(crate) fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
                     top: base + w.height,
                     base,
                     thick: w.thickness,
+                    joist: false,
                 });
             }
             ElementKind::Beam(b) => {
-                // the timber and steel of a roof are not under slabs;
-                // lintels and ring beams go with their wall
-                if b.framing.is_some()
+                // the timber and steel of a roof are not under slabs (a
+                // floor's joists are); lintels and ring beams go with
+                // their wall
+                let joist = b
+                    .framing
+                    .as_ref()
+                    .is_some_and(|f| f.role == framing::Role::Joist);
+                if (b.framing.is_some() && !joist)
                     || b.lintel.as_ref().is_some_and(|l| !is_free_lintel(l))
                     || b.piece.is_some()
                     || creabim_core::structural::is_ring_beam(e)
@@ -1391,6 +1405,7 @@ pub(crate) fn supports(model: &Model) -> (Vec<Support>, Vec<Support>) {
                     top: z.max(z + b.rise[0].max(b.rise[1])),
                     base: z - b.depth,
                     thick: b.width,
+                    joist,
                 });
             }
             _ => {}
@@ -1966,7 +1981,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             .filter(|w| {
                 w.top <= top + 0.01
                     && w.top >= bottom - 0.6
-                    && w.base < bottom - 0.3
+                    && (w.base < bottom - 0.3 || w.joist)
                     && (polygon::contains(&grown, w.a)
                         || polygon::contains(&grown, w.b)
                         || polygon::contains(&grown, (w.a + w.b) / 2.0))
@@ -2823,7 +2838,98 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                     .map(move |id| (id, m.clone()))
             })
             .collect();
-    for b in beams.iter().filter(|b| !free.contains(&b.id)) {
+    // the timber floors' joists by their positions' marks (D-01…)
+    let joist_marks: std::collections::HashMap<ElementId, String> = framing::positions(model, true)
+        .into_iter()
+        .filter(|p| p.role == framing::Role::Joist)
+        .flat_map(|p| {
+            let m = p.mark;
+            p.members.into_iter().map(move |id| (id, m.clone()))
+        })
+        .collect();
+    let timber_g = value(tables, T_ROOF_LOADS, "timber_c24", "value");
+    // what each end of a beam rests on: a column, a wall or – a floor's
+    // joist (George 2026-12-19) – the beam it butts into, at m along it
+    #[derive(Clone, Copy, PartialEq)]
+    enum Rest {
+        Column(ElementId),
+        Wall(ElementId),
+        Beam(ElementId, f64),
+        Nothing,
+    }
+    let todo: Vec<&Support> = beams.iter().filter(|b| !free.contains(&b.id)).collect();
+    let rest_of = |b: &Support, end: DVec2| -> Rest {
+        if let Some(c) = columns
+            .iter()
+            .filter(|c| c.1.distance(end) < 0.3 && (c.2 - b.base).abs() < 0.6)
+            .min_by(|x, y| x.1.distance(end).total_cmp(&y.1.distance(end)))
+        {
+            return Rest::Column(c.0);
+        }
+        if b.joist {
+            let d = (b.b - b.a).normalize_or_zero();
+            if let Some(o) = todo
+                .iter()
+                .filter(|o| o.id != b.id)
+                .filter(|o| (o.b - o.a).normalize_or_zero().perp_dot(d).abs() > 0.5)
+                .filter(|o| seg_dist(end, o.a, o.b) <= o.thick / 2.0 + 0.03)
+                .filter(|o| b.base >= o.base - 0.01 && b.top <= o.top + 0.05)
+                .min_by(|x, y| seg_dist(end, x.a, x.b).total_cmp(&seg_dist(end, y.a, y.b)))
+            {
+                let len = o.a.distance(o.b).max(1e-9);
+                let t = (end - o.a).dot((o.b - o.a) / len).clamp(0.0, len);
+                return Rest::Beam(o.id, t);
+            }
+        }
+        match walls
+            .iter()
+            .filter(|w| (w.top - b.base).abs() < 0.6 || (w.top - b.top).abs() < 0.6)
+            .min_by(|x, y| seg_dist(end, x.a, x.b).total_cmp(&seg_dist(end, y.a, y.b)))
+            .filter(|w| seg_dist(end, w.a, w.b) < w.thick / 2.0 + 0.3)
+        {
+            Some(w) => Rest::Wall(w.id),
+            None => Rest::Nothing,
+        }
+    };
+    let rests: Vec<[Rest; 2]> = todo
+        .iter()
+        .map(|b| [rest_of(b, b.a), rest_of(b, b.b)])
+        .collect();
+    // a beam before the beams it rests on: their loads take its reactions
+    let mut order: Vec<usize> = vec![];
+    let mut done = vec![false; todo.len()];
+    while order.len() < todo.len() {
+        let before = order.len();
+        for i in 0..todo.len() {
+            if done[i] {
+                continue;
+            }
+            let waits = (0..todo.len()).any(|j| {
+                !done[j]
+                    && j != i
+                    && rests[j]
+                        .iter()
+                        .any(|r| matches!(r, Rest::Beam(id, _) if *id == todo[i].id))
+            });
+            if !waits {
+                done[i] = true;
+                order.push(i);
+            }
+        }
+        if order.len() == before {
+            // beams resting on each other in a ring: the rest as they come
+            for (i, d) in done.iter_mut().enumerate() {
+                if !*d {
+                    *d = true;
+                    order.push(i);
+                }
+            }
+        }
+    }
+    // point loads from the beams resting on a beam: on it, m along it
+    let mut points: Vec<(ElementId, f64, Load)> = vec![];
+    for &i in &order {
+        let b = todo[i];
         let len = b.a.distance(b.b);
         let got = arriving
             .iter()
@@ -2831,64 +2937,93 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             .map(|x| x.1)
             .unwrap_or(Load::ZERO);
         let (own_g, _) = build_up(model, b.id);
-        let own = own_g * b.thick;
-        let total = got.plus(Load {
+        let mut own = own_g * b.thick;
+        if b.joist && own <= 0.0 {
+            match timber_g {
+                Some(g) => own = g * b.thick * (b.top - b.base),
+                None => out.warnings.push(format!(
+                    "Tiaž stropného trámu {}: chýba objemová tiaž dreva (tabuľka roof_loads, timber_c24).",
+                    joist_marks.get(&b.id).cloned().unwrap_or_default()
+                )),
+            }
+        }
+        let spread = got.plus(Load {
             g: own * len,
             q: Some(0.0),
             s: Some(0.0),
         });
+        let mine: Vec<(f64, Load)> = points
+            .iter()
+            .filter(|p| p.0 == b.id)
+            .map(|p| (p.1, p.2))
+            .collect();
+        let pointed = mine.iter().fold(Load::ZERO, |a, p| a.plus(p.1));
+        let total = spread.plus(pointed);
+        // each end's share: half the spread load, the points by lever
+        let mut ends = [spread.scaled(0.5), spread.scaled(0.5)];
+        for (t, l) in &mine {
+            let k = if len > 1e-9 {
+                (t / len).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            ends[0] = ends[0].plus(l.scaled(1.0 - k));
+            ends[1] = ends[1].plus(l.scaled(k));
+        }
         let mut row = LineRow {
             id: b.id,
             kind: LineKind::Beam,
             name: match model.get(b.id).and_then(|e| e.mark.clone()) {
                 Some(m) if !m.trim().is_empty() => m,
-                _ => match p_marks.get(&b.id) {
-                    Some(m) => format!("Prievlak {m}"),
-                    None => format!("Prievlak {:02}", out.beams.len() + 1),
+                _ => match (p_marks.get(&b.id), joist_marks.get(&b.id)) {
+                    (Some(m), _) => format!("Prievlak {m}"),
+                    (None, Some(m)) => format!("Stropný trám {m}"),
+                    (None, None) => format!("Prievlak {:02}", out.beams.len() + 1),
                 },
             },
             storey: String::new(),
             length: len,
-            top: got.scaled(1.0 / len),
+            top: got.plus(pointed).scaled(1.0 / len.max(1e-9)),
             own,
-            base: total.scaled(1.0 / len),
+            base: total.scaled(1.0 / len.max(1e-9)),
             width: b.thick,
             onto: vec![],
             ring: None,
             notes: vec![],
             lintel: None,
+            ends,
+            ends_onto: [None; 2],
         };
-        for end in [b.a, b.b] {
-            if let Some(c) = columns
-                .iter()
-                .filter(|c| c.1.distance(end) < 0.3 && (c.2 - b.base).abs() < 0.6)
-                .min_by(|x, y| x.1.distance(end).total_cmp(&y.1.distance(end)))
-            {
-                add_to(&mut arriving, c.0, total.scaled(0.5));
-                row.notes.push(format!(
-                    "reakcia {:.2} kN (G {:.2}) do stĺpa",
-                    total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
-                    total.g / 2.0
-                ));
-                row.onto.push(c.0);
-                continue;
-            }
-            let under = walls
-                .iter()
-                .filter(|w| (w.top - b.base).abs() < 0.6 || (w.top - b.top).abs() < 0.6)
-                .min_by(|x, y| seg_dist(end, x.a, x.b).total_cmp(&seg_dist(end, y.a, y.b)))
-                .filter(|w| seg_dist(end, w.a, w.b) < w.thick / 2.0 + 0.3);
-            match under {
-                Some(w) => {
-                    add_to(&mut arriving, w.id, total.scaled(0.5));
-                    row.onto.push(w.id);
+        let sum = |l: &Load| l.g + l.q.unwrap_or(0.0) + l.s.unwrap_or(0.0);
+        for k in 0..2 {
+            let r = ends[k];
+            match rests[i][k] {
+                Rest::Column(c) => {
+                    add_to(&mut arriving, c, r);
+                    row.notes
+                        .push(format!("reakcia {:.2} kN (G {:.2}) do stĺpa", sum(&r), r.g));
+                    row.onto.push(c);
+                    row.ends_onto[k] = Some(c);
+                }
+                Rest::Wall(w) => {
+                    add_to(&mut arriving, w, r);
+                    row.onto.push(w);
+                    row.ends_onto[k] = Some(w);
+                    row.notes
+                        .push(format!("reakcia {:.2} kN (G {:.2}) do steny", sum(&r), r.g));
+                }
+                Rest::Beam(o, t) => {
+                    points.push((o, t, r));
+                    row.onto.push(o);
+                    row.ends_onto[k] = Some(o);
                     row.notes.push(format!(
-                        "reakcia {:.2} kN (G {:.2}) do steny",
-                        total.g / 2.0 + total.q.unwrap_or(0.0) / 2.0 + total.s.unwrap_or(0.0) / 2.0,
-                        total.g / 2.0
+                        "reakcia {:.2} kN (G {:.2}) do trámu {}",
+                        sum(&r),
+                        r.g,
+                        joist_marks.get(&o).cloned().unwrap_or_default()
                     ));
                 }
-                None => row.notes.push("koniec bez podpory".into()),
+                Rest::Nothing => row.notes.push("koniec bez podpory".into()),
             }
         }
         if let Some(e) = model.get(b.id) {
@@ -3065,6 +3200,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 ring: None,
                 notes,
                 lintel: Some(lintel),
+                ends: [Load::ZERO; 2],
+                ends_onto: [None; 2],
             };
             let reach = bearing + 0.3;
             for (i, end) in [w.a, w.b].into_iter().enumerate() {
@@ -3189,6 +3326,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             ring: None,
             notes: vec![],
             lintel: None,
+            ends: [Load::ZERO; 2],
+            ends_onto: [None; 2],
         };
         let dir = (w.b - w.a) / len;
         row.ring = rings
@@ -3297,6 +3436,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                         [Some(end(piers[0])), Some(end(piers[1]))]
                     }),
                 }),
+                ends: [Load::ZERO; 2],
+                ends_onto: [None; 2],
                 notes: if lintel.is_none() {
                     let mut n = vec!["preklad nie je v modeli".to_string()];
                     n.extend(lnotes);
@@ -3636,6 +3777,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             ring: None,
             notes: vec![],
             lintel: None,
+            ends: [Load::ZERO; 2],
+            ends_onto: [None; 2],
         };
         if own <= 0.0 {
             row.notes
@@ -4393,7 +4536,7 @@ fn formwork_insulation(model: &Model, id: ElementId) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A house like the maker's truss V05 of George's 2023 trusses
@@ -4966,6 +5109,117 @@ mod tests {
         assert!(
             (wall_g - truss_r).abs() < 0.05 * roof_g + 1e-6,
             "{wall_g} {truss_r}"
+        );
+    }
+
+    /// A timber floor (George 2026-12-19): joists under the boards carry
+    /// the slab; three short joists hang on a trámový výmen (header)
+    /// spanning the walls; the header takes their reactions as points.
+    pub(crate) fn timber_floor() -> (Model, ElementId, Vec<ElementId>) {
+        use creabim_core::framing::{Framing, Role};
+        use creabim_core::members::Beam;
+        use creabim_core::{Element, Level, Slab, Transaction, Wall};
+        let mut m = Model::new();
+        let l1 = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l2 = Element::new(
+            "Podkrovie",
+            ElementKind::Level(Level {
+                elevation: 3.0,
+                height: 3.0,
+            }),
+        );
+        let (a, b) = (l1.id, l2.id);
+        let mut tx = Transaction::new("t").insert(l1).insert(l2);
+        for (p, q) in [
+            (DVec2::new(0.0, 0.0), DVec2::new(0.0, 5.0)),
+            (DVec2::new(4.0, 0.0), DVec2::new(4.0, 5.0)),
+            (DVec2::new(0.0, 5.0), DVec2::new(4.0, 5.0)),
+        ] {
+            let mut w = Wall::new(a, p, q, 0.3, 2.77);
+            w.bearing = Some(true);
+            tx = tx.insert(Element::new("Stena", ElementKind::Wall(w)));
+        }
+        let joist = |p: DVec2, q: DVec2, w: f64| {
+            let mut bm = Beam::new(a, p, q);
+            bm.width = w;
+            bm.depth = 0.2;
+            bm.top_offset = 0.03;
+            bm.framing = Some(Framing::new(Role::Joist));
+            Element::new("Trám", ElementKind::Beam(bm))
+        };
+        let header = joist(DVec2::new(0.0, 2.5), DVec2::new(4.0, 2.5), 0.12);
+        let hid = header.id;
+        tx = tx.insert(header);
+        let mut js = vec![];
+        for x in [1.0, 2.0, 3.0] {
+            let j = joist(DVec2::new(x, 2.56), DVec2::new(x, 5.0), 0.1);
+            js.push(j.id);
+            tx = tx.insert(j);
+        }
+        let mut sl = Slab::new(
+            b,
+            vec![
+                DVec2::new(0.0, 2.5),
+                DVec2::new(4.0, 2.5),
+                DVec2::new(4.0, 5.0),
+                DVec2::new(0.0, 5.0),
+            ],
+            0.03,
+        );
+        sl.kind = Some(creabim_core::SlabKind::Floor);
+        tx = tx.insert(Element::new("Podlaha", ElementKind::Slab(sl)));
+        tx.apply(&mut m).unwrap();
+        (m, hid, js)
+    }
+
+    #[test]
+    fn joists_carry_the_floor_and_hang_their_reactions_on_the_header() {
+        let (m, hid, js) = timber_floor();
+        let (mut t, st) = roof_tables();
+        t.retain(|x| x.id != T_IMPOSED);
+        t.extend(fireparams::parse(
+            "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nA_floor\t2,0\t2,0\tA\t\n",
+        ));
+        let td = take_down(&m, &st, &t);
+        let q_all = 2.0 * 4.0 * 2.5;
+        let floor = td.areas.iter().find(|a| !a.roof).expect("the floor");
+        assert!(floor.unsupported < 0.05, "{floor:?}");
+        // each joist's end at the header rests on it
+        for j in &js {
+            let r = td.beams.iter().find(|r| r.id == *j).expect("a joist's row");
+            assert!(r.name.starts_with("Stropný trám D-"), "{}", r.name);
+            assert_eq!(r.ends_onto[0], Some(hid), "{r:?}");
+            assert!(r.ends[0].q.unwrap() > 0.5, "{r:?}");
+        }
+        let h = td.beams.iter().find(|r| r.id == hid).unwrap();
+        // the header's reactions take the joists' points, all of the
+        // imposed load comes down somewhere
+        let joists_q: f64 = js
+            .iter()
+            .map(|j| {
+                td.beams.iter().find(|r| r.id == *j).unwrap().ends[0]
+                    .q
+                    .unwrap()
+            })
+            .sum();
+        let hq = h.ends[0].q.unwrap() + h.ends[1].q.unwrap();
+        assert!(hq > joists_q - 1e-9, "{hq} {joists_q}");
+        let to_walls: f64 = td
+            .walls
+            .iter()
+            .map(|w| w.top.q.unwrap_or(0.0) * w.length)
+            .sum();
+        assert!((to_walls - q_all).abs() < 0.2, "{to_walls} vs {q_all}");
+        // the points are symmetric: half to each wall
+        assert!(
+            (h.ends[0].q.unwrap() - h.ends[1].q.unwrap()).abs() < 0.2,
+            "{h:?}"
         );
     }
 

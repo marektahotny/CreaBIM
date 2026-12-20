@@ -52,13 +52,17 @@ pub enum Role {
     /// A prefabricated roof truss (priehradový väzník, George 2026-12-06),
     /// drawn as its bottom chord; see [`crate::truss`].
     Truss,
+    /// Stropný trám: a joist of a timber floor or ceiling (George
+    /// 2026-12-19), carrying the slab on it; hung on the trámy it butts
+    /// into with hangers ([`crate::hanger`]).
+    Joist,
 }
 
 impl Role {
     /// In the order a structural drawing lists them (George's sample
     /// výkaz reziva 2026-11-26: pomúrnica, stredová väznica, vrcholová
     /// väznica, stĺpik, krokva, kliešťina, výmena, úžlabná krokva).
-    pub const TIMBER: [Role; 14] = [
+    pub const TIMBER: [Role; 15] = [
         Role::WallPlate,
         Role::Purlin,
         Role::RidgePurlin,
@@ -73,10 +77,11 @@ impl Role {
         Role::TieBeam,
         Role::Sprocket,
         Role::Truss,
+        Role::Joist,
     ];
     pub const STEEL: [Role; 3] = [Role::SteelColumn, Role::SteelBeam, Role::BracingRod];
     /// The timber, then the steel: the menus' order.
-    pub const ALL: [Role; 17] = [
+    pub const ALL: [Role; 18] = [
         Role::WallPlate,
         Role::Purlin,
         Role::RidgePurlin,
@@ -91,6 +96,7 @@ impl Role {
         Role::TieBeam,
         Role::Sprocket,
         Role::Truss,
+        Role::Joist,
         Role::SteelColumn,
         Role::SteelBeam,
         Role::BracingRod,
@@ -115,6 +121,7 @@ impl Role {
             Role::SteelBeam => "Steel beam",
             Role::BracingRod => "Bracing rod",
             Role::Truss => "Roof truss",
+            Role::Joist => "Floor joist",
         }
     }
 
@@ -198,6 +205,7 @@ impl Role {
             Role::SteelBeam => "IPE 200",
             Role::BracingRod => "Ø 16",
             Role::Truss => "45/120",
+            Role::Joist => "KVH 80 × 200",
         }
     }
 
@@ -406,6 +414,14 @@ pub struct Framing {
     /// A prefabricated truss's own data (role [`Role::Truss`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truss: Option<crate::truss::Truss>,
+    /// A joist hanger (trámová papuča) at the start and the end, where
+    /// the member butts into another (George 2026-12-19).
+    #[serde(default, skip_serializing_if = "no_hangers")]
+    pub hangers: [Option<crate::hanger::HangerSpec>; 2],
+}
+
+fn no_hangers(h: &[Option<crate::hanger::HangerSpec>; 2]) -> bool {
+    h[0].is_none() && h[1].is_none()
 }
 
 fn square_ends(c: &[EndCut; 2]) -> bool {
@@ -430,6 +446,7 @@ impl Framing {
             tenons: [0.0; 2],
             bolt: (role == Role::Collar).then_some(12),
             truss: (role == Role::Truss).then(crate::truss::Truss::default),
+            hangers: [None, None],
         }
     }
 }
