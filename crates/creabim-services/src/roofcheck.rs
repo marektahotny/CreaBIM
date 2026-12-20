@@ -241,6 +241,7 @@ pub fn role_name(r: Role) -> &'static str {
         Role::ValleyRafter => "úžlabná krokva",
         Role::HipRafter => "nárožná krokva",
         Role::Sprocket => "námetok",
+        Role::Joist => "stropný trám",
         _ => "prvok",
     }
 }
@@ -2146,7 +2147,9 @@ pub fn check(
         let mut hold: Vec<(DVec2, Option<ElementId>, String, [bool; 3])> = vec![];
         let mut plates = 0;
         // jack rafters (námetky) end on a hip or valley rafter: it carries
-        // them there
+        // them there; rafters cut at a chimney or a roof window end on
+        // its trimmer (výmena, George 2026-12-19: hung in joist hangers)
+        let widest = rs.iter().map(|&i| all[i].sec.b).fold(0.0, f64::max);
         for sm in all.iter().filter(|m| {
             matches!(
                 m.role,
@@ -2155,9 +2158,13 @@ pub fn check(
                     | Role::RidgePurlin
                     | Role::HipRafter
                     | Role::ValleyRafter
+                    | Role::Trimmer
             )
         }) {
-            let hip = matches!(sm.role, Role::HipRafter | Role::ValleyRafter);
+            let hip = matches!(
+                sm.role,
+                Role::HipRafter | Role::ValleyRafter | Role::Trimmer
+            );
             let Some(sd) = plan_dir(sm) else { continue };
             if sd.perp_dot(*d).abs() < 0.5 {
                 continue;
@@ -2166,6 +2173,13 @@ pub fn check(
             let (pa, pb) = (sm.a.truncate(), sm.b.truncate());
             let (oa, ob) = (pa.dot(n) - o, pb.dot(n) - o);
             if oa.signum() == ob.signum() && oa.abs() > 0.05 && ob.abs() > 0.05 {
+                continue;
+            }
+            // a trimmer hangs on the rafters at its ends: it carries only
+            // the ones it spans between
+            if sm.role == Role::Trimmer
+                && (oa.signum() == ob.signum() || oa.abs().min(ob.abs()) < widest / 2.0 + 0.01)
+            {
                 continue;
             }
             let t = if (oa - ob).abs() < 1e-9 {
@@ -2375,8 +2389,16 @@ pub fn check(
     }
     // the purlins on their posts, loaded by the rafters
     let mut purlin_frames = purlins(&all, &each, &mut used, tables, ss, s, rho, snow_key);
-    for (i, f) in purlin_frames.iter_mut().enumerate() {
-        f.name = format!("Väznica P{} – {}", i + 1, f.name);
+    let (mut np, mut nt) = (0, 0);
+    for f in purlin_frames.iter_mut() {
+        // the trimmers by their own numbers, the purlins by P1, P2…
+        if f.members.first().is_some_and(|m| m.role == Role::Trimmer) {
+            nt += 1;
+            f.name = format!("Výmena {nt} – {}", f.name);
+            continue;
+        }
+        np += 1;
+        f.name = format!("Väznica P{np} – {}", f.name);
     }
     for f in kept.iter().chain(purlin_frames.iter()) {
         out.reactions.extend(reactions_of(f));
@@ -2500,9 +2522,10 @@ fn purlins(
 ) -> Vec<Frame> {
     let mut out = vec![];
     for (pi, p) in all.iter().enumerate() {
-        if !matches!(p.role, Role::Purlin | Role::RidgePurlin) {
+        if !matches!(p.role, Role::Purlin | Role::RidgePurlin | Role::Trimmer) {
             continue;
         }
+        let trimmer = p.role == Role::Trimmer;
         // only a purlin the rafters rest on
         let loads: Vec<(DVec2, [f64; NC])> = cross
             .iter()
@@ -2543,7 +2566,7 @@ fn purlins(
                 v
             })
             .collect();
-        if loads.is_empty() {
+        if loads.is_empty() && !trimmer {
             continue;
         }
         let Some(d) = plan_dir(p) else { continue };
@@ -2573,8 +2596,47 @@ fn purlins(
         }];
         let mut hold: Vec<(DVec2, Option<ElementId>, String, [bool; 3])> = vec![];
         let reach = p.sec.b / 2.0 + 0.05;
+        // a trimmer: hinged at its ends on the members it hangs on
+        if trimmer {
+            for (k, end) in [p.a, p.b].into_iter().enumerate() {
+                let e2 = end.truncate();
+                let by = all.iter().filter(|m| m.id != p.id).find(|m| {
+                    if !matches!(
+                        m.role,
+                        Role::Rafter | Role::HipRafter | Role::ValleyRafter | Role::Trimmer
+                    ) {
+                        return false;
+                    }
+                    let (ma, mb) = (m.a.truncate(), m.b.truncate());
+                    let len = ma.distance(mb);
+                    if len < 1e-6 {
+                        return false;
+                    }
+                    let md = (mb - ma) / len;
+                    let t = (e2 - ma).dot(md);
+                    t > -0.02
+                        && t < len + 0.02
+                        && (e2 - (ma + md * t)).length() < m.sec.b / 2.0 + 0.03
+                });
+                if let Some(m) = by {
+                    hold.push((
+                        to2(end),
+                        Some(m.id),
+                        format!("{} {}", m.mark, role_name(m.role)),
+                        [k == 0, true, false],
+                    ));
+                }
+            }
+            if hold.len() < 2 {
+                f.notes.push(format!(
+                    "{} výmena: oba konce musia byť pri krokve (zavesené v papučiach).",
+                    p.mark
+                ));
+                continue;
+            }
+        }
         for (i, m) in all.iter().enumerate() {
-            if !matches!(m.role, Role::Post | Role::KneeBrace | Role::Strut) {
+            if trimmer || !matches!(m.role, Role::Post | Role::KneeBrace | Role::Strut) {
                 continue;
             }
             let (oa, ob) = (m.a.truncate().dot(n) - o, m.b.truncate().dot(n) - o);
@@ -3052,6 +3114,121 @@ mod sample {
         let u = collar.util.unwrap();
         assert!((0.16..0.23).contains(&u), "{u}");
         assert!((24.0..29.0).contains(&collar.n), "{}", collar.n);
+    }
+
+    /// The sample roof with a chimney in the left slope (George
+    /// 2026-12-19, joist hangers): the middle left rafter cut, its two
+    /// pieces ending on two trimmers (výmeny) hung on the rafters beside.
+    pub(crate) fn roof_with_trimmers() -> (Model, Vec<ElementId>, Vec<ElementId>) {
+        use creabim_core::framing::Framing;
+        use creabim_core::{Beam, Element, Transaction};
+        let mut m = sample_roof(5, 0.9);
+        let l = m.levels().next().unwrap().0.id;
+        let tan = 17f64.to_radians().tan();
+        let z_sup = 2.73 + 0.09 / 17f64.to_radians().cos();
+        let z_at = |x: f64| z_sup + (3.92 - x.abs()) * tan;
+        let cut: Vec<ElementId> = m
+            .iter()
+            .filter(|e| {
+                matches!(&e.kind, ElementKind::Beam(b)
+                    if framing::of(e).is_some_and(|f| f.role == Role::Rafter)
+                        && (b.start.y - 1.8).abs() < 1e-6
+                        && b.start.x < 0.0)
+            })
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(cut.len(), 1);
+        let beam = |name: &str, role: Role, a: DVec3, b: DVec3| -> Element {
+            let mut f = Framing::new(role);
+            f.section = "100/180".into();
+            let mut bm = Beam::new(l, a.truncate(), b.truncate());
+            bm.top_offset = 10.0 - (a.z + 0.09);
+            bm.rise = [0.0, b.z - a.z];
+            let mut e = Element::new(name, ElementKind::Beam(bm));
+            framing::apply(&mut e, f);
+            e
+        };
+        let mut tx = Transaction::new("Komín").remove_cascade(&m, cut[0]);
+        let mut trimmers = vec![];
+        for x in [-2.0, -1.0] {
+            let t = beam(
+                "Výmena",
+                Role::Trimmer,
+                DVec3::new(x, 0.95, z_at(x)),
+                DVec3::new(x, 2.65, z_at(x)),
+            );
+            trimmers.push(t.id);
+            tx = tx.insert(t);
+        }
+        tx = tx.insert(beam(
+            "Krokva",
+            Role::Rafter,
+            DVec3::new(-4.949, 1.8, z_at(-4.949)),
+            DVec3::new(-2.05, 1.8, z_at(-2.05)),
+        ));
+        tx = tx.insert(beam(
+            "Krokva",
+            Role::Rafter,
+            DVec3::new(-0.95, 1.8, z_at(-0.95)),
+            DVec3::new(0.0, 1.8, z_at(0.0)),
+        ));
+        tx.apply(&mut m).unwrap();
+        let beside: Vec<ElementId> = m
+            .iter()
+            .filter(|e| {
+                matches!(&e.kind, ElementKind::Beam(b)
+                    if framing::of(e).is_some_and(|f| f.role == Role::Rafter)
+                        && ((b.start.y - 0.9).abs() < 1e-6 || (b.start.y - 2.7).abs() < 1e-6)
+                        && b.start.x < 0.0)
+            })
+            .map(|e| e.id)
+            .collect();
+        (m, trimmers, beside)
+    }
+
+    #[test]
+    fn trimmers_carry_the_cut_rafters_and_hang_on_the_rafters_beside() {
+        let Some(tables) = tables() else {
+            eprintln!("CREABIM_ROOF_TSV not set: the check skipped");
+            return;
+        };
+        let (m, trimmers, beside) = roof_with_trimmers();
+        let s = Settings {
+            roof_g: Some(0.70),
+            snow: Some(1.05),
+            ceiling: 0.40,
+            ..Default::default()
+        };
+        let r = check(&m, &statics::Settings::default(), &s, &tables);
+        // the cut rafters rest on the trimmers
+        assert!(
+            r.reactions
+                .iter()
+                .any(|x| x.by.is_some_and(|b| trimmers.contains(&b))),
+            "{:?}",
+            r.reactions
+                .iter()
+                .map(|x| (&x.frame, &x.what))
+                .collect::<Vec<_>>()
+        );
+        // each trimmer's ends on the rafters beside, pressing down
+        for t in &trimmers {
+            let f = r
+                .frames
+                .iter()
+                .find(|f| f.members.first().is_some_and(|mm| mm.ids == vec![*t]))
+                .expect("the trimmer's frame");
+            let rs: Vec<&Reaction> = r.reactions.iter().filter(|x| x.frame == f.name).collect();
+            assert_eq!(rs.len(), 2, "{rs:?}");
+            for x in rs {
+                assert!(x.by.is_some_and(|b| beside.contains(&b)), "{x:?}");
+                assert!(x.rz_d.unwrap() > 0.3, "{x:?}");
+            }
+        }
+        assert!(
+            r.checks.iter().any(|c| c.role == "výmena"),
+            "the trimmer is checked too"
+        );
     }
 
     /// A Qk combination = γG·G + γQ·(the force alone): its moments less

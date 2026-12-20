@@ -1356,7 +1356,7 @@ fn weld_form(ui: &mut egui::Ui, w: &mut WeldJoint, tables: &[ParamTable]) {
 }
 
 /// The lines of a typed joint's check, with what the tables lack.
-fn result_grid(ui: &mut egui::Ui, id: &str, res: &BoltResult) {
+pub(super) fn result_grid(ui: &mut egui::Ui, id: &str, res: &BoltResult) {
     let t = crate::i18n::tr;
     let warn = ui.visuals().warn_fg_color;
     let err = ui.visuals().error_fg_color;

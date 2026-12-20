@@ -23,9 +23,16 @@ pub struct StaticsState {
     pub layout_roof: Option<ElementId>,
     /// The take-down for the model's revision and these settings.
     cache: Option<(u64, Settings, usize, TakeDown)>,
+    /// The joist hangers checked, for the model's revision and settings.
+    hangers: Option<(
+        u64,
+        Settings,
+        usize,
+        Vec<creabim_services::hangercheck::Row>,
+    )>,
 }
 
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 9] = [
     "Inputs",
     "Slabs and roofs",
     "Roof trusses",
@@ -34,7 +41,11 @@ const PAGES: [&str; 8] = [
     "Footings",
     "Checks",
     "Norm values",
+    "Joist hangers",
 ];
+
+/// The page of the joist hangers.
+const HANGER_PAGE: usize = 8;
 
 /// The page of the roof trusses.
 const TRUSS_PAGE: usize = 2;
@@ -83,6 +94,14 @@ impl CreaBimApp {
                     }
                 }
             }
+            "hangers" => {
+                self.statics_action("statics", "loads");
+                if let Some(st) = self.statics.as_mut() {
+                    st.page = HANGER_PAGE;
+                }
+            }
+            // a hanger on every timber beam's end that butts into another
+            "hangers-place" => self.place_hangers(),
             "params" => self.open_statics_params(),
             // the load areas drawn in the open plan, or not
             "areas" => self.toggle_load_areas(None),
@@ -113,6 +132,69 @@ impl CreaBimApp {
             }
         }
         true
+    }
+
+    /// A hanger on every timber beam's end that butts into another and
+    /// has none yet: the tallest that fits, fully nailed (ETA-06/0270).
+    fn place_hangers(&mut self) {
+        let t = crate::i18n::tr;
+        let model = self.doc.model();
+        let mut tx = creabim_core::Transaction::new("Joist hangers");
+        let (mut n, mut missing) = (0, 0);
+        let mut ends: std::collections::BTreeMap<ElementId, Vec<usize>> = Default::default();
+        for (id, end, _) in creabim_services::hangercheck::ends_to_hang(model) {
+            ends.entry(id).or_default().push(end);
+        }
+        for (id, ends) in ends {
+            let Some(before) = model.get(id).cloned() else {
+                continue;
+            };
+            let mut after = before.clone();
+            let ElementKind::Beam(b) = &mut after.kind else {
+                continue;
+            };
+            let (w, d) = (b.width, b.depth);
+            let Some(f) = b.framing.as_mut() else {
+                continue;
+            };
+            let mut changed = false;
+            for end in ends {
+                if f.hangers[end].is_some() {
+                    continue;
+                }
+                match creabim_core::hanger::suggest(w, d) {
+                    Some(s) => {
+                        f.hangers[end] = Some(s);
+                        changed = true;
+                        n += 1;
+                    }
+                    None => missing += 1,
+                }
+            }
+            if changed {
+                tx = tx.replace(before, after);
+            }
+        }
+        if n == 0 {
+            self.status = if missing > 0 {
+                format!(
+                    "{}: {missing}",
+                    t("No hanger in the catalogue fits these ends")
+                )
+            } else {
+                t("No timber beam's end butts into another without a hanger.").to_string()
+            };
+            return;
+        }
+        let r = self.doc.commit(tx);
+        let mut said = format!("{}: {n}", t("Joist hangers placed"));
+        if missing > 0 {
+            said.push_str(&format!(
+                "; {}: {missing}",
+                t("no hanger in the catalogue fits")
+            ));
+        }
+        self.report(r, said);
     }
 
     /// Turn the load areas of the open plan on or off.
@@ -192,6 +274,23 @@ impl CreaBimApp {
             st.cache = Some((rev, st.s.clone(), tk, td));
         }
         let td = st.cache.as_ref().map(|c| c.3.clone()).unwrap_or_default();
+        if st.page == HANGER_PAGE {
+            let fresh =
+                matches!(&st.hangers, Some((r, s, k, _)) if *r == rev && *s == st.s && *k == tk);
+            if !fresh {
+                let model = self.doc.model();
+                // the roof's members take their forces from the roof check
+                let on_roof = creabim_core::hanger::hangers(model)
+                    .iter()
+                    .any(|h| !td.beams.iter().any(|b| b.id == h.member));
+                let rc = on_roof.then(|| self.roof_check_now().1);
+                let rows =
+                    creabim_services::hangercheck::check(model, &st.s, &tables, &td, rc.as_ref());
+                st.hangers = Some((rev, st.s.clone(), tk, rows));
+            }
+        }
+        let hanger_rows = st.hangers.as_ref().map(|h| h.3.clone()).unwrap_or_default();
+        let mut place = false;
         let found = statics::results(&td, &tables, &st.s).with_settings(&st.s);
         let written = self.is_written(&found);
         let mut write_now = false;
@@ -264,6 +363,7 @@ impl CreaBimApp {
                         footing_note(ui, &td, &st.s);
                     }
                     CHECKS_PAGE => checks_page(ui, model, &td, &tables, &st.s),
+                    HANGER_PAGE => hangers_page(ui, &hanger_rows, &mut pick, &mut place),
                     _ => norm_page(ui, &tables),
                 });
                 if !td.warnings.is_empty() {
@@ -331,6 +431,9 @@ impl CreaBimApp {
             self.toggle_load_areas(None);
         }
         self.statics = if open { Some(st) } else { None };
+        if place {
+            self.place_hangers();
+        }
     }
 }
 
@@ -1468,6 +1571,68 @@ fn checks_page(
                     ui.weak(n);
                 }
             });
+    }
+}
+
+/// The joist hangers checked (ETA-06/0270): each with its force,
+/// capacity and verdict, open for the steps.
+fn hangers_page(
+    ui: &mut egui::Ui,
+    rows: &[creabim_services::hangercheck::Row],
+    pick: &mut Option<ElementId>,
+    place: &mut bool,
+) {
+    let t = crate::i18n::tr;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button(t("Place hangers on all ends"))
+            .on_hover_text(t("Every timber beam's end that butts into another timber beam gets the tallest hanger that fits its section, fully nailed; change it in the member's properties"))
+            .clicked()
+        {
+            *place = true;
+        }
+    });
+    ui.weak(t("Capacities by ETA-06/0270 (annex C) and ETA-04/0013 (tab. B1): R,d = kmod·R,k/γM. The forces: a floor joist's end reaction from the take-down, a roof member's from the roof check."));
+    ui.add_space(4.0);
+    if rows.is_empty() {
+        ui.weak(t("No joist hanger in the model: set one in a timber beam's properties or place them on all ends."));
+        return;
+    }
+    let warn = ui.visuals().warn_fg_color;
+    for (i, r) in rows.iter().enumerate() {
+        let verdict = match (r.ok(), r.util) {
+            (Some(true), Some(u)) => format!("{} {}", t("satisfies"), f2(u)),
+            (Some(false), Some(u)) => format!("{} {}", t("DOES NOT SATISFY"), f2(u)),
+            _ => t("waits").to_string(),
+        };
+        let head = egui::RichText::new(format!(
+            "{} – {} {}: {}, {}",
+            r.name,
+            t("hangs on"),
+            r.header,
+            r.product,
+            verdict
+        ));
+        let head = if r.ok() == Some(true) {
+            head.strong()
+        } else {
+            head.color(warn)
+        };
+        let resp = egui::CollapsingHeader::new(head)
+            .id_salt(("hanger", i))
+            .default_open(std::env::var("CREABIM_SHOT_OPEN").is_ok_and(|n| r.name.contains(&n)))
+            .show(ui, |ui| {
+                ui.label(format!("{}: {}, {}", t("Nails"), r.nailing, r.nails));
+                for l in &r.lines {
+                    ui.label(l);
+                }
+                for w in &r.waits {
+                    ui.colored_label(warn, format!("{}: {w}", t("Waits for")));
+                }
+            });
+        if resp.header_response.double_clicked() {
+            *pick = Some(r.member);
+        }
     }
 }
 

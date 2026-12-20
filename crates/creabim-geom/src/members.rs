@@ -428,6 +428,50 @@ pub fn collar_bolts_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
     (!m.is_empty()).then_some(m)
 }
 
+/// The joist hangers a timber member carries, as one steel mesh: the
+/// seat, sides and flanges of each, with the product's dimensions
+/// (ETA-06/0270); none for anything else.
+pub fn hangers_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
+    let f = creabim_core::framing::of(e)?;
+    if !f.hangers.iter().any(|h| h.is_some()) {
+        return None;
+    }
+    let mut m = TriMesh::default();
+    for h in creabim_core::hanger::hangers(model) {
+        if h.member != e.id {
+            continue;
+        }
+        let x = h.out.extend(0.0);
+        let y = h.out.perp().extend(0.0);
+        for (lo, hi) in creabim_core::hanger::plates(&h) {
+            let c = [
+                (lo[0] + hi[0]) / 2.0,
+                (lo[1] + hi[1]) / 2.0,
+                (lo[2] + hi[2]) / 2.0,
+            ];
+            let half = [
+                (hi[0] - lo[0]).abs() / 2.0,
+                (hi[1] - lo[1]).abs() / 2.0,
+                (hi[2] - lo[2]).abs() / 2.0,
+            ];
+            if half.iter().any(|v| *v <= 0.0) {
+                continue;
+            }
+            let at = creabim_core::hanger::to_model(&h, c);
+            for i in 0..3 {
+                let ax = [x * half[0], y * half[1], DVec3::Z * half[2]];
+                let (u, v, w) = (ax[i], ax[(i + 1) % 3], ax[(i + 2) % 3]);
+                for s in [1.0, -1.0] {
+                    let fc = at + u * s;
+                    let n = u.normalize() * s;
+                    m.add_quad([fc - v - w, fc + v - w, fc + v + w, fc - v + w], n);
+                }
+            }
+        }
+    }
+    (!m.is_empty()).then_some(m)
+}
+
 /// The boxes round a timber member's tenons, in the model.
 pub fn tenon_boxes(model: &Model, e: &Element) -> Vec<(DVec3, DVec3)> {
     let Some(p) = creabim_core::framing::side_profile(model, e) else {
@@ -1412,6 +1456,41 @@ pub fn member_plan(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
                     Pen::Overhead
                 };
                 ring(&mut items, e, pen, &pts);
+            }
+            // its joist hangers: each plate's footprint, cut or seen as
+            // the member is (George 2026-12-19)
+            if creabim_core::framing::of(e).is_some_and(|f| f.hangers.iter().any(|h| h.is_some())) {
+                for h in creabim_core::hanger::hangers(model) {
+                    if h.member != e.id {
+                        continue;
+                    }
+                    for (lo, hi) in creabim_core::hanger::plates(&h) {
+                        let q = |x: f64, y: f64| {
+                            creabim_core::hanger::to_model(&h, [x, y, 0.0]).truncate()
+                        };
+                        let pts = vec![
+                            q(lo[0], lo[1]),
+                            q(hi[0], lo[1]),
+                            q(hi[0], hi[1]),
+                            q(lo[0], hi[1]),
+                        ];
+                        let (z0, z1) = (h.at.z + lo[2], h.at.z + hi[2]);
+                        if z0 < z && z < z1 {
+                            items.push(PlanItem::Polygon {
+                                id: e.id,
+                                pen: Pen::Cut,
+                                points: pts,
+                            });
+                        } else {
+                            let pen = if z1 <= z {
+                                Pen::Projection
+                            } else {
+                                Pen::Overhead
+                            };
+                            ring(&mut items, e, pen, &pts);
+                        }
+                    }
+                }
             }
         }
         ElementKind::Roof(r) => {
