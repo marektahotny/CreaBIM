@@ -1757,6 +1757,7 @@ fn hangers_page(
 
 /// The timber floor's joists and beams checked by STN EN 1995-1-1: one
 /// row each, opened to how it was computed.
+#[allow(clippy::too_many_arguments)]
 fn floor_page(
     ui: &mut egui::Ui,
     rows: &[creabim_services::floorcheck::Row],

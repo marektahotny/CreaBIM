@@ -117,6 +117,10 @@ fn f1(v: f64) -> String {
     format!("{v:.1}").replace('.', ",")
 }
 
+/// The governing combination so far: its worst ratio, criteria, name,
+/// Md, Vd and factors on G, Q, S.
+type Best = (f64, Vec<Line>, String, f64, f64, [f64; 3]);
+
 /// The durations from the shortest.
 const ORDER: [&str; 5] = ["instantaneous", "short", "medium", "long", "permanent"];
 
@@ -636,7 +640,7 @@ fn one(
             ),
         ))
     };
-    let mut best: Option<(f64, Vec<Line>, String, f64, f64, [f64; 3])> = None;
+    let mut best: Option<Best> = None;
     for (f, name) in &combos {
         // the shortest duration among the loads in it
         let mut classes: Vec<String> = vec![];
