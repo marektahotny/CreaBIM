@@ -13219,5 +13219,15 @@
   "pair of bars of a welded fabric": "dvojice prutů svařované sítě",
   "ΣAst,min = 0,25·As in a beam, 0 in a slab": "ΣAst,min = 0,25·As v nosníku, 0 v desce",
   "α4 = 0,7 (fig. 8.1 e)": "α4 = 0,7 (obr. 8.1 e)",
-  "σsd = fyd·As,req/As,prov; 1 = the bar fully stressed": "σsd = fyd·As,req/As,prov; 1 = prut plně využitý"
+  "σsd = fyd·As,req/As,prov; 1 = the bar fully stressed": "σsd = fyd·As,req/As,prov; 1 = prut plně využitý",
+  "Bolt length": "Délka šroubu",
+  "The shortest nominal length for the plates, washers, nut and one pitch past the nut; where the thread starts and whether it lies in each shear plane.": "Nejkratší jmenovitá délka pro plechy, podložky, matici a přesah o jedno stoupání za maticí; kde začíná závit a zda leží v každé střižné rovině.",
+  "Plates from the head, mm": "Plechy od hlavy, mm",
+  "Thicknesses in order from the bolt's head, e.g. 10 + 12": "Tloušťky v pořadí od hlavy šroubu, např. 10 + 12",
+  "Washers": "Podložky",
+  "under the nut": "pod maticí",
+  "under the head and the nut": "pod hlavou i maticí",
+  "preloaded": "předepnutý",
+  "fit bolt": "lícovaný",
+  "Kind of bolt": "Druh šroubu"
 }

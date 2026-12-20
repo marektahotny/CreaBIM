@@ -13219,5 +13219,15 @@
   "pair of bars of a welded fabric": "dvojica prútov zváranej siete",
   "ΣAst,min = 0,25·As in a beam, 0 in a slab": "ΣAst,min = 0,25·As v nosníku, 0 v doske",
   "α4 = 0,7 (fig. 8.1 e)": "α4 = 0,7 (obr. 8.1 e)",
-  "σsd = fyd·As,req/As,prov; 1 = the bar fully stressed": "σsd = fyd·As,req/As,prov; 1 = prút plne využitý"
+  "σsd = fyd·As,req/As,prov; 1 = the bar fully stressed": "σsd = fyd·As,req/As,prov; 1 = prút plne využitý",
+  "Bolt length": "Dĺžka skrutky",
+  "The shortest nominal length for the plates, washers, nut and one pitch past the nut; where the thread starts and whether it lies in each shear plane.": "Najkratšia menovitá dĺžka pre plechy, podložky, maticu a presah o jedno stúpanie za maticou; kde začína závit a či leží v každej strižnej rovine.",
+  "Plates from the head, mm": "Plechy od hlavy, mm",
+  "Thicknesses in order from the bolt's head, e.g. 10 + 12": "Hrúbky v poradí od hlavy skrutky, napr. 10 + 12",
+  "Washers": "Podložky",
+  "under the nut": "pod maticou",
+  "under the head and the nut": "pod hlavou aj maticou",
+  "preloaded": "predpätá",
+  "fit bolt": "lícovaná",
+  "Kind of bolt": "Druh skrutky"
 }

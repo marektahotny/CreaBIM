@@ -310,7 +310,7 @@ pub fn check(an: &Anchor, tables: &[ParamTable]) -> (BoltResult, Found) {
         if an.compression { " (tlak)" } else { "" },
         num(p235, 3),
         if p235 < a235_min - 1e-12 {
-            format!(" → {}", num(a235_min, 2))
+            format!(", použije sa {}", num(a235_min, 2))
         } else {
             String::new()
         }
@@ -425,7 +425,7 @@ mod tests {
             ..Default::default()
         };
         let (r, f) = check(&an, &tables());
-        assert!(r.info.iter().any(|i| i.contains("→ 0,70")), "{:?}", r.info);
+        assert!(r.info.iter().any(|i| i.contains("použije sa 0,70")), "{:?}", r.info);
         assert!((f.lbd - (0.7 * f.lb_rqd).max(f.lb_min)).abs() < 1e-9);
         let (_, c) = check(
             &Anchor {
