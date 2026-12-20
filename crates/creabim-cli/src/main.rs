@@ -62,6 +62,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
+  creabim floor-check <model> [norm tables .tsv…] [plaster=1] [a=1,5] [eib=<kNm²/m>] [deck=<kind>[:<grade>]:<t mm>] [write=<out.creabim>]
   creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
   creabim steel-frame <model|sample> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300 g=0,2 s=1,0]
                                        the steel frame as a space frame: forces,
@@ -569,6 +570,96 @@ fn main() -> ExitCode {
             };
             m.and_then(|m| steel_frame(&m, out, rest))
         }
+        ["floor-check", input, rest @ ..] => load(input).and_then(|m| {
+            use creabim_core::results;
+            use creabim_services::{floorcheck, statics};
+            // the timber floor's members checked (STN EN 1995-1-1), with
+            // the norms' tables given as files
+            let mut app = vec![];
+            for p in rest.iter().filter(|p| !p.contains('=')) {
+                if let Ok(t) = std::fs::read_to_string(p) {
+                    app.extend(creabim_core::fireparams::parse(&t));
+                }
+            }
+            if !app.is_empty() {
+                creabim_core::fireparams::set_app_tables(app);
+            }
+            let mut tables = m
+                .project_info()
+                .map(|(_, p)| creabim_core::fireparams::effective(&p.fire_params))
+                .unwrap_or_else(|| creabim_core::fireparams::app_tables().to_vec());
+            for t in statics::template() {
+                if !tables.iter().any(|x| x.id == t.id) {
+                    tables.push(t);
+                }
+            }
+            let mut ss: statics::Settings = results::settings_of(&m, "statics").unwrap_or_default();
+            if rest.contains(&"plaster=1") {
+                ss.floor_plaster = true;
+            }
+            for a in rest.iter().filter_map(|a| a.split_once('=')) {
+                match a {
+                    ("eib", v) => ss.floor_ei_b = v.replace(',', ".").parse().ok(),
+                    ("a", v) => ss.vib_a = v.replace(',', ".").parse().unwrap_or(ss.vib_a),
+                    // deck=<kind>[:<grade>]:<t mm>, e.g. deck=osb3:22,
+                    // deck=ply:E40:21, deck=boards:C24:24
+                    ("deck", v) => {
+                        let p: Vec<&str> = v.split(':').collect();
+                        ss.deck_kind = p[0].to_string();
+                        if p.len() > 2 {
+                            ss.deck_grade = p[1].to_string();
+                        }
+                        if let Some(t) = p.last().and_then(|t| t.replace(',', ".").parse().ok()) {
+                            ss.deck_t = t;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let (ei_b, how) = floorcheck::deck_stiffness(&ss, &tables);
+            println!("(EI)b = {ei_b:?} kNm²/m – {how}");
+            let td = statics::take_down(&m, &ss, &tables);
+            let rows = floorcheck::check(&m, &ss, &tables, &td);
+            // write=<out.creabim>: the results on the members, saved
+            if let Some(out) = rest.iter().find_map(|a| a.strip_prefix("write=")) {
+                let mut m2 = m.clone();
+                let tx = results::write(&m2, floorcheck::results(&rows, &ss), "");
+                tx.apply(&mut m2).map_err(|e| e.to_string())?;
+                creabim_store::save(out, &Document::from_model(m2))
+                    .map_err(|e| format!("{out}: {e}"))?;
+            }
+            for r in rows {
+                println!(
+                    "{} {} {:?} | L {:.3} m | {} / {} | Md {:.2} kNm Vd {:.2} kN ({}) | {}",
+                    r.name,
+                    r.sect,
+                    r.id,
+                    r.span,
+                    r.ends[0],
+                    r.ends[1],
+                    r.md,
+                    r.vd,
+                    r.combo,
+                    r.util.map_or("waits".into(), |u| format!("{u:.2}"))
+                );
+                for n in &r.notes {
+                    println!("    {n}");
+                }
+                for l in &r.lines {
+                    println!(
+                        "    {} | {} | {} | {}",
+                        l.0,
+                        l.1.map_or("-".into(), |u| format!("{u:.2}")),
+                        l.2,
+                        l.3
+                    );
+                }
+                for w in &r.waits {
+                    println!("    waits: {w}");
+                }
+            }
+            Ok(())
+        }),
         ["roof-check", input, out, rest @ ..] => load(input).and_then(|m| {
             use creabim_core::results;
             use creabim_services::{roofcheck, statics};
