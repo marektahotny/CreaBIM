@@ -1735,6 +1735,8 @@ pub(crate) mod tests {
             }),
             ends: [statics::Load::ZERO; 2],
             ends_onto: [None; 2],
+            spread: crate::statics::Load::ZERO,
+            points: vec![],
         }
     }
 

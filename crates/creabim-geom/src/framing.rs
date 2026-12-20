@@ -196,13 +196,17 @@ pub fn timber_schedule_by(model: &Model, by_section: bool) -> Schedule {
         col("Volume (m³)", 15.0, true),
     ];
     let positions: Vec<Position> = framing::positions(model, true);
-    // the roof check's utilisation of each position, where it was
-    // written (George 2026-12-06): its worst member
+    // the roof check's or the timber floor check's utilisation of each
+    // position, where it was written (George 2026-12-06, 2026-12-20):
+    // its worst member
     let util = |p: &Position| -> Option<f64> {
         p.members
             .iter()
             .flat_map(|id| creabim_core::results::of(model, *id))
-            .filter(|(set, _)| set.calc == creabim_services::roofcheck::CALC)
+            .filter(|(set, _)| {
+                set.calc == creabim_services::roofcheck::CALC
+                    || set.calc == creabim_services::floorcheck::CALC
+            })
             .flat_map(|(_, vals)| vals)
             .filter(|v| v.key == "utilisation")
             .filter_map(|v| match v.value {
