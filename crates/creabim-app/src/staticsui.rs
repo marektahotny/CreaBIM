@@ -392,7 +392,7 @@ impl CreaBimApp {
                     FLOOR_PAGE => floor_page(
                         ui,
                         &floor_rows,
-                        &mut st.s.floor_plaster,
+                        &mut st.s,
                         floor_written,
                         &mut write_floor,
                         &mut pick,
@@ -1677,7 +1677,7 @@ fn hangers_page(
 fn floor_page(
     ui: &mut egui::Ui,
     rows: &[creabim_services::floorcheck::Row],
-    plaster: &mut bool,
+    s: &mut Settings,
     written: bool,
     write: &mut bool,
     pick: &mut Option<ElementId>,
@@ -1687,8 +1687,34 @@ fn floor_page(
         if super::calcresultsui::write_button(ui, written) {
             *write = true;
         }
-        ui.checkbox(plaster, t("Plastered ceiling under the joists"))
+        ui.checkbox(&mut s.floor_plaster, t("Plastered ceiling under the joists"))
             .on_hover_text(t("The deflection limits of SK NA tab. 7.2 for floor beams with plaster (l/350, l/300, l/250); off: without plaster (l/300, l/250, l/200)"));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Vibration limit a"));
+        ui.add(
+            egui::DragValue::new(&mut s.vib_a)
+                .range(0.5..=4.0)
+                .speed(0.05)
+                .max_decimals(2)
+                .suffix(" mm/kN"),
+        )
+        .on_hover_text(t("STN EN 1995-1-1, 7.3.3 and fig. 7.2 (SK NA.2.6 keeps it): the designer's choice between 0,5 (better floor) and 4,0 mm/kN; b follows from the figure's line"));
+        ui.label(t("Floor stiffness across the joists (EI)b"));
+        let mut has = s.floor_ei_b.is_some();
+        if ui.checkbox(&mut has, "").changed() {
+            s.floor_ei_b = has.then_some(s.floor_ei_b.unwrap_or(1.0));
+        }
+        if let Some(v) = s.floor_ei_b.as_mut() {
+            ui.add(
+                egui::DragValue::new(v)
+                    .range(0.001..=10000.0)
+                    .speed(0.1)
+                    .max_decimals(3)
+                    .suffix(" kNm²/m"),
+            );
+        }
+        ui.weak(t("(the deck's E·t³/12 per m, for v by (7.6), (7.7))"));
     });
     ui.weak(t("Each floor joist and beam (Floor joist) as a simple beam between its supports, the loads from the take-down: bending, shear, compression square to the grain at its bearings and deflections by STN EN 1995-1-1 + NA. Double-click a row to select the member; Write results shows the utilisation in the timber list."));
     ui.add_space(4.0);

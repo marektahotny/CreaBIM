@@ -652,6 +652,13 @@ pub struct Settings {
     /// deflection limits of SK NA tab. 7.2 "stropy s omietkou"
     /// (floor_plaster), else "bez omietky" (floor_no_plaster).
     pub floor_plaster: bool,
+    /// The vibration of a residential timber floor (STN EN 1995-1-1,
+    /// 7.3.3): the limit a, mm/kN, chosen by the designer in the
+    /// recommended range of fig. 7.2 (b follows from its curve), and the
+    /// floor's plate stiffness across the joists (EI)b, kNm²/m (the deck),
+    /// none until typed.
+    pub vib_a: f64,
+    pub floor_ei_b: Option<f64>,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -686,6 +693,8 @@ impl Default for Settings {
             col_cement: "N".into(),
             col_base_fixed: false,
             floor_plaster: false,
+            vib_a: 1.5,
+            floor_ei_b: None,
             step: 0.1,
         }
     }

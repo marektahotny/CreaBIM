@@ -13118,5 +13118,9 @@
   "Plastered ceiling under the joists": "Strop s omítkou (podhled pod trámy)",
   "The deflection limits of SK NA tab. 7.2 for floor beams with plaster (l/350, l/300, l/250); off: without plaster (l/300, l/250, l/200)": "Mezní průhyby SK NA tab. 7.2 pro nosníky stropů s omítkou (l/350, l/300, l/250); vypnuto: bez omítky (l/300, l/250, l/200)",
   "Each floor joist and beam (Floor joist) as a simple beam between its supports, the loads from the take-down: bending, shear, compression square to the grain at its bearings and deflections by STN EN 1995-1-1 + NA. Double-click a row to select the member; Write results shows the utilisation in the timber list.": "Každý stropní trám a průvlak (Stropní trám) jako prostý nosník mezi podporami, zatížení z roznosu: ohyb, smyk, tlak kolmo k vláknům v uložení a průhyby podle STN EN 1995-1-1 + NA. Dvojklik na řádek vybere prvek; Zapsat výsledky ukáže využití ve výkazu řeziva.",
-  "No timber floor in the model: draw its joists and beams as Floor joist under a slab.": "V modelu není dřevěný strop: nakreslete jeho trámy a průvlaky jako Stropní trám pod deskou."
+  "No timber floor in the model: draw its joists and beams as Floor joist under a slab.": "V modelu není dřevěný strop: nakreslete jeho trámy a průvlaky jako Stropní trám pod deskou.",
+  "Vibration limit a": "Mezní hodnota kmitání a",
+  "STN EN 1995-1-1, 7.3.3 and fig. 7.2 (SK NA.2.6 keeps it): the designer's choice between 0,5 (better floor) and 4,0 mm/kN; b follows from the figure's line": "STN EN 1995-1-1, 7.3.3 a obr. 7.2 (SK NA.2.6 beze změny): volba projektanta mezi 0,5 (lepší strop) a 4,0 mm/kN; b vyplývá z čáry obrázku",
+  "Floor stiffness across the joists (EI)b": "Tuhost podlahy kolmo na trámy (EI)b",
+  "(the deck's E·t³/12 per m, for v by (7.6), (7.7))": "(záklop: E·t³/12 na m, pro v podle (7.6), (7.7))"
 }

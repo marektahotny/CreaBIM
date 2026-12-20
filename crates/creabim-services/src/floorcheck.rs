@@ -268,7 +268,17 @@ pub fn check(
                 .and_then(framing::of)
                 .is_some_and(|f| f.role == framing::Role::Joist)
         })
-        .map(|b| one(model, ss, tables, take, b, &names))
+        .map(|b| {
+            one(
+                model,
+                ss,
+                tables,
+                take,
+                b,
+                &names,
+                floor_width(model, take, b),
+            )
+        })
         .collect();
     // the worst first: those waiting, then by utilisation (stable: the
     // take-down's order among equals)
@@ -287,6 +297,7 @@ fn one(
     take: &TakeDown,
     b: &LineRow,
     names: &std::collections::HashMap<ElementId, String>,
+    width: Option<f64>,
 ) -> Row {
     let mut row = Row {
         id: b.id,
@@ -764,6 +775,12 @@ fn one(
             format!("l / {} = {} mm", lf, f1(l / lf * 1000.0)),
         ));
     }
+    // the vibration of the floor (7.3.3), on its joists: those carrying
+    // the floor alone (no joists resting on them)
+    if b.points.is_empty() {
+        let lines = vibration(ss, tables, b, bw, h, l, e0, width);
+        row.lines.extend(lines);
+    }
     if kh > 1.0 {
         row.notes.push(format!("kh = {} (3.2(3))", f2(kh)));
     }
@@ -774,6 +791,206 @@ fn one(
         .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))));
     row.util = any;
     row
+}
+
+/// The floor's width across a joist: the joists of its storey lying
+/// alongside it (parallel, overlapping along it, carrying no joists),
+/// from the outermost to the outermost plus one spacing.
+fn floor_width(model: &Model, take: &TakeDown, b: &LineRow) -> Option<f64> {
+    let axis = |id: ElementId| match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Beam(bm)) => Some((bm.start, bm.end)),
+        _ => None,
+    };
+    let (a0, a1) = axis(b.id)?;
+    let d = (a1 - a0).normalize_or_zero();
+    let n = d.perp();
+    let len = a0.distance(a1);
+    let mut across: Vec<f64> = vec![];
+    for o in take
+        .beams
+        .iter()
+        .filter(|o| o.points.is_empty() && o.storey == b.storey)
+    {
+        let Some((p, q)) = axis(o.id) else { continue };
+        if !model
+            .get(o.id)
+            .and_then(framing::of)
+            .is_some_and(|f| f.role == framing::Role::Joist)
+        {
+            continue;
+        }
+        let od = (q - p).normalize_or_zero();
+        if od.perp_dot(d).abs() > 0.05 {
+            continue;
+        }
+        let (t0, t1) = ((p - a0).dot(d), (q - a0).dot(d));
+        if t0.max(t1) < 0.0 || t0.min(t1) > len {
+            continue;
+        }
+        across.push((p - a0).dot(n));
+    }
+    across.sort_by(f64::total_cmp);
+    across.dedup_by(|x, y| (*x - *y).abs() < 0.01);
+    if across.len() < 2 {
+        return None;
+    }
+    let span = across[across.len() - 1] - across[0];
+    Some(span + span / (across.len() - 1) as f64)
+}
+
+/// b of fig. 7.2 for a, along its broken line (the table's points).
+fn vib_b(tables: &[ParamTable], a: f64) -> Option<f64> {
+    // a project keeping an older copy of the table without the figure's
+    // rows takes them from the application's tables
+    let c = |k: &str| {
+        value(tables, T_TIMBER_COEF, k, "value").or_else(|| {
+            value(
+                creabim_core::fireparams::app_tables(),
+                T_TIMBER_COEF,
+                k,
+                "value",
+            )
+        })
+    };
+    let mut pts = vec![];
+    for i in 1..=8 {
+        match (c(&format!("vib_a_{i}")), c(&format!("vib_b_{i}"))) {
+            (Some(x), Some(y)) => pts.push((x, y)),
+            _ => break,
+        }
+    }
+    if pts.len() < 2 || a < pts[0].0 - 1e-9 || a > pts[pts.len() - 1].0 + 1e-9 {
+        return None;
+    }
+    for w in pts.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        if a <= x1 + 1e-9 {
+            return Some(y0 + (y1 - y0) * (a - x0) / (x1 - x0));
+        }
+    }
+    None
+}
+
+/// The checks of 7.3.3 for a joist of b × h on the span l: its spacing
+/// from the imposed load it carries, the floor's mass from its permanent
+/// load only (7.3.3(3)).
+#[allow(clippy::too_many_arguments)]
+fn vibration(
+    ss: &statics::Settings,
+    tables: &[ParamTable],
+    row: &LineRow,
+    bw: f64,
+    h: f64,
+    l: f64,
+    e0: Option<f64>,
+    width: Option<f64>,
+) -> Vec<Line> {
+    let c = |k: &str| value(tables, T_TIMBER_COEF, k, "value");
+    let label = "Kmitanie stropu".to_string();
+    let art = "7.3.3".to_string();
+    let waits = |what: String| vec![(label.clone(), None, art.clone(), format!("čaká: {what}"))];
+    let (Some(e0), Some(zeta), Some(f_min)) = (e0, c("vib_damping"), c("vib_f1_min")) else {
+        return waits("E0,mean, ζ (vib_damping) alebo vib_f1_min (stat_timber_coef)".into());
+    };
+    let qk = value(tables, statics::T_IMPOSED, &ss.default_use, "qk");
+    let q = row.spread.q.unwrap_or(0.0);
+    let Some(qk) = qk.filter(|x| *x > 0.0) else {
+        return waits(format!("qk {} (stat_imposed)", ss.default_use));
+    };
+    if q <= 1e-9 {
+        return waits("trám nenesie strop (nulové úžitkové zaťaženie)".into());
+    }
+    // the joists' spacing: the width of floor each carries
+    let s = q / qk;
+    let ei = e0 * 1e6 * bw * h.powi(3) / 12.0; // N·m²
+    let ei_l = ei / s; // N·m²/m
+    let m = row.spread.g * 1000.0 / 9.81 / s; // kg/m²
+    let f1 = std::f64::consts::PI / (2.0 * l * l) * (ei_l / m).sqrt();
+    let mut out: Vec<Line> = vec![(
+        format!("Kmitanie: f1 = {} Hz > {} Hz", f1x(f1), f1x(f_min)),
+        Some(f_min / f1),
+        "7.3.3(1), (7.5)".into(),
+        format!(
+            "rozostup trámov {} m, m = {} kg/m² (len stále zaťaženie), (EI)ℓ = {} kNm²/m{}",
+            f2(s),
+            f1x(m),
+            f1x(ei_l / 1000.0),
+            if f1 <= f_min {
+                " – pri f1 ≤ 8 Hz treba osobitné posúdenie"
+            } else {
+                ""
+            }
+        ),
+    )];
+    if f1 <= f_min {
+        return out;
+    }
+    // w/F: 1 kN on the one joist, as a simple beam (on the safe side:
+    // no spreading to its neighbours)
+    let a = ss.vib_a;
+    let w_f = 1000.0 * l.powi(3) / (48.0 * ei) * 1000.0; // mm/kN
+    out.push((
+        format!("Kmitanie: w/F = {} mm/kN ≤ a = {} mm/kN", f2(w_f), f2(a)),
+        Some(w_f / a),
+        "(7.3)".into(),
+        "F = 1 kN v strede jedného trámu, bez roznesenia na susedné (na strane bezpečnosti)".into(),
+    ));
+    let Some(b_lim) = vib_b(tables, a) else {
+        out.push((
+            "Kmitanie: v".into(),
+            None,
+            "(7.4)".into(),
+            format!(
+                "čaká: b pre a = {} z obr. 7.2 (vib_a_i, vib_b_i v stat_timber_coef)",
+                f2(a)
+            ),
+        ));
+        return out;
+    };
+    let (Some(width), Some(ei_b)) = (width, ss.floor_ei_b.filter(|x| *x > 0.0)) else {
+        out.push((
+            "Kmitanie: v".into(),
+            None,
+            "(7.4), (7.6)".into(),
+            match width {
+                None => "čaká: šírka stropu b (aspoň dva rovnobežné trámy)".into(),
+                Some(_) => "čaká: tuhosť podlahy kolmo na trámy (EI)b – zadajte ju vyššie".into(),
+            },
+        ));
+        return out;
+    };
+    let ei_b = ei_b * 1000.0;
+    let n40 = (((40.0 / f1).powi(2) - 1.0) * (width / l).powi(4) * ei_l / ei_b)
+        .max(0.0)
+        .powf(0.25)
+        // f1 over 40 Hz leaves no mode under it by (7.7); the first
+        // mode is still counted (on the safe side)
+        .max(1.0);
+    let v = 4.0 * (0.4 + 0.6 * n40) / (m * width * l + 200.0);
+    let v_lim = b_lim.powf(f1 * zeta - 1.0);
+    out.push((
+        format!(
+            "Kmitanie: v = {} ≤ b^(f1·ζ−1) = {} m/(Ns²)",
+            format!("{v:.4}").replace('.', ","),
+            format!("{v_lim:.4}").replace('.', ",")
+        ),
+        Some(v / v_lim),
+        "(7.4), (7.6), (7.7)".into(),
+        format!(
+            "b = {} (obr. 7.2 pre a = {}), ζ = {}, šírka stropu {} m, n40 = {}, (EI)b = {} kNm²/m",
+            f1x(b_lim),
+            f2(a),
+            f2(zeta),
+            f2(width),
+            f2(n40),
+            f2(ei_b / 1000.0)
+        ),
+    ));
+    out
+}
+
+fn f1x(v: f64) -> String {
+    f1(v)
 }
 
 /// kh of a section's height h (m) by the table's coefficients (3.2(3),
@@ -962,6 +1179,62 @@ mod tests {
         assert!((u - 1.62).abs() < 0.01, "{u}");
     }
 
+    #[test]
+    fn the_curve_of_fig_7_2() {
+        let t = tables();
+        assert!((vib_b(&t, 1.5).unwrap() - 100.0).abs() < 1e-9);
+        assert!((vib_b(&t, 0.5).unwrap() - 150.0).abs() < 1e-9);
+        assert!((vib_b(&t, 3.0).unwrap() - 65.0).abs() < 1e-9);
+        assert!(vib_b(&t, 4.5).is_none());
+    }
+
+    /// A joist 100/200 C24 at 0,5 m on 4 m, g 0,25 kN/m, q 1,0 kN/m:
+    /// f1, w/F and v by the formulas of 7.3.3 by hand.
+    #[test]
+    fn a_joists_vibration_by_hand() {
+        let t = tables();
+        let ss = statics::Settings {
+            floor_ei_b: Some(5.0),
+            ..Default::default()
+        };
+        let row = LineRow {
+            id: ElementId::from_u128(1),
+            kind: statics::LineKind::Beam,
+            name: String::new(),
+            storey: String::new(),
+            length: 4.0,
+            top: Load::ZERO,
+            own: 0.0,
+            base: Load::ZERO,
+            width: 0.1,
+            onto: vec![],
+            ring: None,
+            notes: vec![],
+            lintel: None,
+            ends: [Load::ZERO; 2],
+            ends_onto: [None; 2],
+            spread: Load {
+                g: 0.25,
+                q: Some(1.0),
+                s: Some(0.0),
+            },
+            points: vec![],
+        };
+        let lines = vibration(&ss, &t, &row, 0.1, 0.2, 4.0, Some(11000.0), Some(5.0));
+        let ei: f64 = 11000.0e6 * 0.1 * 0.008 / 12.0;
+        let (eil, m): (f64, f64) = (ei / 0.5, 0.25 * 1000.0 / 9.81 / 0.5);
+        let f1 = std::f64::consts::PI / 32.0 * (eil / m).sqrt();
+        assert!((lines[0].1.unwrap() - 8.0 / f1).abs() < 1e-9, "{lines:?}");
+        let wf = 64.0e6 / (48.0 * ei);
+        assert!((lines[1].1.unwrap() - wf / 1.5).abs() < 1e-9, "{lines:?}");
+        let n40 = (((40.0 / f1).powi(2) - 1.0) * (5.0f64 / 4.0).powi(4) * eil / 5000.0)
+            .powf(0.25)
+            .max(1.0);
+        let v = 4.0 * (0.4 + 0.6 * n40) / (m * 5.0 * 4.0 + 200.0);
+        let lim = 100f64.powf(f1 * 0.01 - 1.0);
+        assert!((lines[2].1.unwrap() - v / lim).abs() < 1e-9, "{lines:?}");
+    }
+
     fn tables() -> Vec<ParamTable> {
         let mut t = statics::template();
         let add = creabim_core::fireparams::parse(concat!(
@@ -977,6 +1250,7 @@ mod tests {
             "#table stat_timber_duration\n#columns key\tclass\ttext\nG\tpermanent\t\nQ\tmedium\t\nS\tmedium\t\n",
             "#table stat_timber_kmod\n#columns key\tpermanent\tlong\tmedium\tshort\tinstantaneous\nsolid_1\t0,60\t0,70\t0,80\t0,90\t1,10\n",
             "#table stat_timber_coef\n#columns key\tvalue\ttext\nkcr\t0,67\t\nkc90\t1,0\t\nkc90_disc_solid\t1,5\t\nkc90_spread\t30\t\nkh_ref\t150\t\nkh_exp\t0,2\t\nkh_max\t1,3\t\n",
+            "vib_damping\t0,01\t\nvib_f1_min\t8\t\nvib_a_1\t0,5\t\nvib_b_1\t150\t\nvib_a_2\t1,0\t\nvib_b_2\t120\t\nvib_a_3\t2,0\t\nvib_b_3\t80\t\nvib_a_4\t4,0\t\nvib_b_4\t50\t\n",
         ));
         t.retain(|x| !add.iter().any(|a| a.id == x.id));
         t.extend(add);

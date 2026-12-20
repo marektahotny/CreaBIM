@@ -62,7 +62,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
-  creabim floor-check <model> [norm tables .tsv…] [plaster=1] [write=<out.creabim>]
+  creabim floor-check <model> [norm tables .tsv…] [plaster=1] [a=1,5] [eib=<kNm²/m>] [write=<out.creabim>]
   creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
   creabim steel-frame <model|sample> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300 g=0,2 s=1,0]
                                        the steel frame as a space frame: forces,
@@ -596,6 +596,13 @@ fn main() -> ExitCode {
             let mut ss: statics::Settings = results::settings_of(&m, "statics").unwrap_or_default();
             if rest.contains(&"plaster=1") {
                 ss.floor_plaster = true;
+            }
+            for a in rest.iter().filter_map(|a| a.split_once('=')) {
+                match a {
+                    ("eib", v) => ss.floor_ei_b = v.replace(',', ".").parse().ok(),
+                    ("a", v) => ss.vib_a = v.replace(',', ".").parse().unwrap_or(ss.vib_a),
+                    _ => {}
+                }
             }
             let td = statics::take_down(&m, &ss, &tables);
             let rows = floorcheck::check(&m, &ss, &tables, &td);
