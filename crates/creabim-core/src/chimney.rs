@@ -251,6 +251,16 @@ const fn abs_large(flue: u16, a: f64, liner: f64, insulation: f64, kg_m: f64) ->
     }
 }
 
+/// KERASTAR's liner wall for flue `d`, mm (IDL 10/2024); a Ø between two
+/// it makes takes the thicker wall.
+fn kerastar_liner(d: u16) -> f64 {
+    KERASTAR
+        .iter()
+        .find(|k| k.flue >= d)
+        .or(KERASTAR.last())
+        .map_or(0.0, |k| k.liner)
+}
+
 /// The ABSOLUT liner and insulation of a flue, mm (IDL 10/2024 p. 1).
 fn absolut_layers(flue: u16) -> (f64, f64) {
     match flue {
@@ -680,23 +690,62 @@ impl Chimney {
         (cells.outline, holes)
     }
 
+    /// The liner's wall and the insulation round flue `d` of type `t`, mm:
+    /// the type's own where its sheet prints them (KERASTAR, ABSOLUT); an
+    /// ABSOLUT two-flue block's each as the single flue's; UNI SMART, UNI
+    /// ADVANCED PLUS and STABIL, whose sheets print neither, as KERASTAR's
+    /// of that Ø with its 60 mm of mineral wool (George 2026-12-20: "sprav
+    /// to ako pri KERASTAR"), the Ø350 KERASTAR doesn't make with the
+    /// thicker wall of its neighbours.
+    pub fn layers_of(&self, t: &Type, d: u16) -> (f64, f64) {
+        if t.liner > 0.0 && (d == t.flue || t.flue2 == 0) {
+            return (t.liner, t.insulation);
+        }
+        match self.system {
+            System::Absolut => absolut_layers(d),
+            System::Kerastar => (t.liner, t.insulation),
+            _ => (kerastar_liner(d), 60.0),
+        }
+    }
+
     /// Its materials in plan, centred on `c`, the block's length along
     /// `dir`, m (George 2026-12-20: each drawn in its own material): the
     /// block (or a KERASTAR's stainless jacket) with its cells and shafts
     /// left open, and round each flue its insulation and its ceramic
-    /// liner, as thick as the maker prints them. A layer the maker's
-    /// sheets give no thickness for is not drawn: the block then reaches
-    /// the flue.
+    /// liner, as thick as the maker prints them. Where the maker
+    /// prints no thickness, KERASTAR's (see [`Self::layers_of`]); where its
+    /// wool would not fit the block, the liner alone.
     pub fn pieces(&self, c: DVec2, dir: DVec2) -> Vec<Piece> {
         let t = self.kind();
         let cells = self.cells(c, dir);
         let mut out = vec![];
         // each flue's radii, mm: the flue, the liner's outside, the
         // insulation's outside
-        let radii = |d: u16| {
-            let r0 = d as f64 / 2.0;
-            let r1 = r0 + t.liner;
-            (r0, r1, r1 + t.insulation)
+        // the insulation where it fits the block: in a two-flue block
+        // sized for thinner layers than KERASTAR's, only the liner
+        let mut wool = true;
+        let (radii, holes) = loop {
+            let radii = |d: u16| {
+                let (liner, insulation) = self.layers_of(t, d);
+                let r0 = d as f64 / 2.0;
+                let r1 = r0 + liner;
+                (r0, r1, r1 + if wool { insulation } else { 0.0 })
+            };
+            let mut holes: Vec<Vec<DVec2>> = cells
+                .flues
+                .iter()
+                .map(|(p, d)| circle(*p, radii(*d).2 / 1000.0, SIDES))
+                .collect();
+            holes.extend(cells.shafts.iter().cloned());
+            let fits = holes.iter().enumerate().all(|(i, h)| {
+                crate::polygon::inside(h, &cells.outline)
+                    && holes[..i].iter().all(|g| !crate::polygon::overlap(h, g))
+            });
+            if fits || !wool {
+                let r: Vec<(f64, f64, f64)> = cells.flues.iter().map(|(_, d)| radii(*d)).collect();
+                break (r, holes);
+            }
+            wool = false;
         };
         let ring = |p: DVec2, outer: f64, inner: f64| {
             (
@@ -708,19 +757,12 @@ impl Chimney {
             Outer::Round(_) => Layer::Jacket,
             Outer::Block(..) => Layer::Block,
         };
-        let mut holes: Vec<Vec<DVec2>> = cells
-            .flues
-            .iter()
-            .map(|(p, d)| circle(*p, radii(*d).2 / 1000.0, SIDES))
-            .collect();
-        holes.extend(cells.shafts.iter().cloned());
         out.push(Piece {
             layer: shell,
             outline: cells.outline.clone(),
             holes,
         });
-        for (p, d) in &cells.flues {
-            let (r0, r1, r2) = radii(*d);
+        for ((p, _), &(r0, r1, r2)) in cells.flues.iter().zip(&radii) {
             if r2 > r1 + 1e-9 {
                 let (outline, holes) = ring(*p, r2, r1);
                 out.push(Piece {
@@ -918,7 +960,7 @@ mod tests {
         assert_eq!(k[0].layer, Layer::Jacket);
         assert!((r(&k[0].outline) - 171.0).abs() < 1e-6);
         assert!((r(&k[1].outline) - 168.5).abs() < 1e-6);
-        // UNI SMART: no layer thickness printed, the block reaches the flue
+        // UNI SMART: as KERASTAR's, liner 7 and 60 mm of wool round Ø160
         let u = Chimney {
             system: System::UniSmart,
             flue: 160,
@@ -927,8 +969,22 @@ mod tests {
             ..Default::default()
         }
         .pieces(DVec2::ZERO, DVec2::X);
-        assert_eq!(u.len(), 1);
+        assert_eq!(u.len(), 5);
         assert_eq!(u[0].holes.len(), 3);
+        assert!((r(&u[0].holes[0]) - 147.0).abs() < 1e-6);
+        assert!((r(&u[2].holes[0]) - 80.0).abs() < 1e-6);
+        // 18 18 in 360 × 670: two rings of wool would overlap, the liner only
+        let u = Chimney {
+            system: System::UniSmart,
+            flue: 180,
+            flue2: 180,
+            ..Default::default()
+        }
+        .pieces(DVec2::ZERO, DVec2::X);
+        let kinds: Vec<Layer> = u.iter().map(|x| x.layer).collect();
+        assert_eq!(kinds, vec![Layer::Block, Layer::Liner, Layer::Liner]);
+        assert_eq!(kerastar_liner(350), 12.0);
+        assert_eq!(kerastar_liner(120), 6.5);
         // every material inside the block, none overlapping
         for s in System::ALL {
             for t in s.types() {
@@ -938,8 +994,14 @@ mod tests {
                 }
                 .with(t);
                 let (o, _) = c.shape(DVec2::ZERO, DVec2::X);
-                for h in &c.pieces(DVec2::ZERO, DVec2::X)[0].holes {
+                let holes = &c.pieces(DVec2::ZERO, DVec2::X)[0].holes;
+                for h in holes {
                     assert!(crate::polygon::inside(h, &o), "{s:?} {t:?}");
+                    for g in holes {
+                        if !std::ptr::eq(h, g) {
+                            assert!(!crate::polygon::overlap(h, g), "{s:?} {t:?}");
+                        }
+                    }
                 }
             }
         }
