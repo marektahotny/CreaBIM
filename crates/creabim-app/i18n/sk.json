@@ -13111,5 +13111,12 @@
   "Fork end with pin": "Vidlicová hlava s čapom",
   "pin": "čap",
   "Tie rods: the greatest pull of the ultimate combinations against the design tension resistance Ft,Rd of the whole tension rod system (rod, fork ends, pins, couplers, gusset plates) its European Technical Assessment gives by STN EN 1993-1-1 and 1993-1-8 (γM0 = 1,00, γM2 = 1,25); a tie rod only pulls and is not bent. Shortest length: the fork ends screwed fully in and each piece of rod its two threads long.": "Tiahla: najväčší ťah z kombinácií MSÚ voči návrhovej únosnosti Ft,Rd celého systému tiahla (tyč, vidlicové hlavy, čapy, spojky, styčníkové plechy) podľa jeho európskeho technického posúdenia, STN EN 1993-1-1 a 1993-1-8 (γM0 = 1,00, γM2 = 1,25); tiahlo prenáša len ťah a nesmie byť ohýbané. Najmenšia dĺžka: vidlicové hlavy naskrutkované úplne a každý kus tyče dlhý aspoň dva závity.",
-  "Bracing rods and tie rods": "Zavetrovacie tyče a tiahla"
+  "Bracing rods and tie rods": "Zavetrovacie tyče a tiahla",
+  "Timber floor": "Trámový strop",
+  "Timber joist floor check…": "Posúdenie dreveného trámového stropu…",
+  "Each floor joist and beam of a timber floor by STN EN 1995-1-1 + NA: bending, shear, bearing (compression square to the grain) and deflections against SK NA tab. 7.2": "Každý stropný trám a prievlak dreveného stropu podľa STN EN 1995-1-1 + NA: ohyb, šmyk, uloženie (tlak kolmo na vlákna) a priehyby voči SK NA tab. 7.2",
+  "Plastered ceiling under the joists": "Strop s omietkou (podhľad pod trámami)",
+  "The deflection limits of SK NA tab. 7.2 for floor beams with plaster (l/350, l/300, l/250); off: without plaster (l/300, l/250, l/200)": "Medzné priehyby SK NA tab. 7.2 pre nosníky stropov s omietkou (l/350, l/300, l/250); vypnuté: bez omietky (l/300, l/250, l/200)",
+  "Each floor joist and beam (Floor joist) as a simple beam between its supports, the loads from the take-down: bending, shear, compression square to the grain at its bearings and deflections by STN EN 1995-1-1 + NA. Double-click a row to select the member; Write results shows the utilisation in the timber list.": "Každý stropný trám a prievlak (Stropný trám) ako prostý nosník medzi podporami, zaťaženie z roznosu: ohyb, šmyk, tlak kolmo na vlákna v uložení a priehyby podľa STN EN 1995-1-1 + NA. Dvojklik na riadok vyberie prvok; Zapísať výsledky ukáže využitie vo výkaze reziva.",
+  "No timber floor in the model: draw its joists and beams as Floor joist under a slab.": "V modeli nie je drevený strop: nakreslite jeho trámy a prievlaky ako Stropný trám pod doskou."
 }

@@ -30,9 +30,11 @@ pub struct StaticsState {
         usize,
         Vec<creabim_services::hangercheck::Row>,
     )>,
+    /// The timber floor's members checked, likewise.
+    floor: Option<(u64, Settings, usize, Vec<creabim_services::floorcheck::Row>)>,
 }
 
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 10] = [
     "Inputs",
     "Slabs and roofs",
     "Roof trusses",
@@ -42,7 +44,11 @@ const PAGES: [&str; 9] = [
     "Checks",
     "Norm values",
     "Joist hangers",
+    "Timber floor",
 ];
+
+/// The page of the timber floor's check (George 2026-12-20).
+const FLOOR_PAGE: usize = 9;
 
 /// The page of the joist hangers.
 const HANGER_PAGE: usize = 8;
@@ -98,6 +104,12 @@ impl CreaBimApp {
                 self.statics_action("statics", "loads");
                 if let Some(st) = self.statics.as_mut() {
                     st.page = HANGER_PAGE;
+                }
+            }
+            "floor" => {
+                self.statics_action("statics", "loads");
+                if let Some(st) = self.statics.as_mut() {
+                    st.page = FLOOR_PAGE;
                 }
             }
             // a hanger on every timber beam's end that butts into another
@@ -290,6 +302,19 @@ impl CreaBimApp {
             }
         }
         let hanger_rows = st.hangers.as_ref().map(|h| h.3.clone()).unwrap_or_default();
+        if st.page == FLOOR_PAGE {
+            let fresh =
+                matches!(&st.floor, Some((r, s, k, _)) if *r == rev && *s == st.s && *k == tk);
+            if !fresh {
+                let rows =
+                    creabim_services::floorcheck::check(self.doc.model(), &st.s, &tables, &td);
+                st.floor = Some((rev, st.s.clone(), tk, rows));
+            }
+        }
+        let floor_rows = st.floor.as_ref().map(|h| h.3.clone()).unwrap_or_default();
+        let floor_found = creabim_services::floorcheck::results(&floor_rows, &st.s);
+        let floor_written = self.is_written(&floor_found);
+        let mut write_floor = false;
         let mut place = false;
         let found = statics::results(&td, &tables, &st.s).with_settings(&st.s);
         let written = self.is_written(&found);
@@ -364,6 +389,14 @@ impl CreaBimApp {
                     }
                     CHECKS_PAGE => checks_page(ui, model, &td, &tables, &st.s),
                     HANGER_PAGE => hangers_page(ui, &hanger_rows, &mut pick, &mut place),
+                    FLOOR_PAGE => floor_page(
+                        ui,
+                        &floor_rows,
+                        &mut st.s.floor_plaster,
+                        floor_written,
+                        &mut write_floor,
+                        &mut pick,
+                    ),
                     _ => norm_page(ui, &tables),
                 });
                 if !td.warnings.is_empty() {
@@ -376,6 +409,9 @@ impl CreaBimApp {
             });
         if write_now {
             self.write_results_said(found);
+        }
+        if write_floor && !floor_rows.is_empty() {
+            self.write_results_said(floor_found);
         }
         if let Some(id) = pick {
             self.selection.only(id);
@@ -1632,6 +1668,102 @@ fn hangers_page(
             });
         if resp.header_response.double_clicked() {
             *pick = Some(r.member);
+        }
+    }
+}
+
+/// The timber floor's joists and beams checked by STN EN 1995-1-1: one
+/// row each, opened to how it was computed.
+fn floor_page(
+    ui: &mut egui::Ui,
+    rows: &[creabim_services::floorcheck::Row],
+    plaster: &mut bool,
+    written: bool,
+    write: &mut bool,
+    pick: &mut Option<ElementId>,
+) {
+    let t = crate::i18n::tr;
+    ui.horizontal_wrapped(|ui| {
+        if super::calcresultsui::write_button(ui, written) {
+            *write = true;
+        }
+        ui.checkbox(plaster, t("Plastered ceiling under the joists"))
+            .on_hover_text(t("The deflection limits of SK NA tab. 7.2 for floor beams with plaster (l/350, l/300, l/250); off: without plaster (l/300, l/250, l/200)"));
+    });
+    ui.weak(t("Each floor joist and beam (Floor joist) as a simple beam between its supports, the loads from the take-down: bending, shear, compression square to the grain at its bearings and deflections by STN EN 1995-1-1 + NA. Double-click a row to select the member; Write results shows the utilisation in the timber list."));
+    ui.add_space(4.0);
+    if rows.is_empty() {
+        ui.weak(t(
+            "No timber floor in the model: draw its joists and beams as Floor joist under a slab.",
+        ));
+        return;
+    }
+    let warn = ui.visuals().warn_fg_color;
+    for (i, r) in rows.iter().enumerate() {
+        let verdict = match (r.waits.is_empty(), r.ok(), r.util) {
+            (true, Some(true), Some(u)) => format!("{} {}", t("satisfies"), f2(u)),
+            (true, Some(false), Some(u)) => format!("{} {}", t("DOES NOT SATISFY"), f2(u)),
+            _ => t("waits").to_string(),
+        };
+        let gov = r
+            .governs()
+            .map(|l| format!(" – {}", l.0.split(" =").next().unwrap_or(&l.0)))
+            .unwrap_or_default();
+        let head = egui::RichText::new(format!(
+            "{} {}, L = {} m: {}{}",
+            r.name,
+            r.sect,
+            f2(r.span),
+            verdict,
+            gov
+        ));
+        let head = if r.ok() == Some(true) && r.waits.is_empty() {
+            head.strong()
+        } else {
+            head.color(warn)
+        };
+        let resp = egui::CollapsingHeader::new(head)
+            .id_salt(("floor", i))
+            .default_open(std::env::var("CREABIM_SHOT_OPEN").is_ok_and(|n| r.name.contains(&n)))
+            .show(ui, |ui| {
+                ui.label(format!("{}: {} / {}", t("Supports"), r.ends[0], r.ends[1]));
+                for l in &r.lines {
+                    let over = l.1.is_some_and(|u| u > 1.0 + 1e-9);
+                    let u = l.1.map_or("—".to_string(), f2);
+                    let txt = format!("{} ({})", l.0, l.2);
+                    ui.horizontal(|ui| {
+                        let (u, txt) = if over {
+                            (
+                                egui::RichText::new(u).color(warn).strong(),
+                                egui::RichText::new(txt).color(warn),
+                            )
+                        } else {
+                            (egui::RichText::new(u).strong(), egui::RichText::new(txt))
+                        };
+                        ui.add_sized([40.0, 16.0], egui::Label::new(u));
+                        ui.add(egui::Label::new(txt).wrap());
+                    });
+                    if !l.3.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(48.0);
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&l.3).weak()).wrap(),
+                            );
+                        });
+                    }
+                }
+                if !r.combo.is_empty() {
+                    ui.label(format!("{}: {}", t("Combination"), r.combo));
+                }
+                for n in &r.notes {
+                    ui.add(egui::Label::new(n).wrap());
+                }
+                for w in &r.waits {
+                    ui.colored_label(warn, format!("{}: {w}", t("Waits for")));
+                }
+            });
+        if resp.header_response.double_clicked() {
+            *pick = Some(r.id);
         }
     }
 }

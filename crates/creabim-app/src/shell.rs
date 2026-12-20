@@ -934,6 +934,9 @@ impl CreaBimApp {
                 Item::new("statics:hangers", "Joist hangers check…")
                     .icon("problem")
                     .hint("Each joist hanger's force from the take-down or the roof check against its capacity by ETA-06/0270"),
+                Item::new("statics:floor", "Timber joist floor check…")
+                    .icon("roof-check")
+                    .hint("Each floor joist and beam of a timber floor by STN EN 1995-1-1 + NA: bending, shear, bearing (compression square to the grain) and deflections against SK NA tab. 7.2"),
                 Item::new("statics:rebar", "Reinforcement of members on a drawing…")
                     .icon("rebar-detail")
                     .hint("The reinforcement details of the cast lintels and ring beams at 1:25 onto a reinforcement drawing, their bar marks numbered for the whole project"),

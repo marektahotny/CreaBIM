@@ -648,6 +648,10 @@ pub struct Settings {
     pub col_t0: f64,
     pub col_cement: String,
     pub col_base_fixed: bool,
+    /// A timber floor's ceiling under its joists is plastered: the
+    /// deflection limits of SK NA tab. 7.2 "stropy s omietkou"
+    /// (floor_plaster), else "bez omietky" (floor_no_plaster).
+    pub floor_plaster: bool,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -681,6 +685,7 @@ impl Default for Settings {
             col_t0: 28.0,
             col_cement: "N".into(),
             col_base_fixed: false,
+            floor_plaster: false,
             step: 0.1,
         }
     }
@@ -910,6 +915,12 @@ pub struct LineRow {
     /// zero for the other rows.
     pub ends: [Load; 2],
     pub ends_onto: [Option<ElementId>; 2],
+    /// A beam's loads as they lie on it, for the check of a timber
+    /// floor's beam (STN EN 1995-1-1): spread evenly along it (with its
+    /// own weight), kN/m, and the points of the beams resting on it, m
+    /// from its start, kN; empty for the other rows.
+    pub spread: Load,
+    pub points: Vec<(f64, Load)>,
 }
 
 /// What stands over an opening, for the check of its lintel.
@@ -2993,6 +3004,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             lintel: None,
             ends,
             ends_onto: [None; 2],
+            spread: spread.scaled(1.0 / len.max(1e-9)),
+            points: mine.clone(),
         };
         let sum = |l: &Load| l.g + l.q.unwrap_or(0.0) + l.s.unwrap_or(0.0);
         for k in 0..2 {
@@ -3202,6 +3215,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 lintel: Some(lintel),
                 ends: [Load::ZERO; 2],
                 ends_onto: [None; 2],
+                spread: Load::ZERO,
+                points: vec![],
             };
             let reach = bearing + 0.3;
             for (i, end) in [w.a, w.b].into_iter().enumerate() {
@@ -3328,6 +3343,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             lintel: None,
             ends: [Load::ZERO; 2],
             ends_onto: [None; 2],
+            spread: Load::ZERO,
+            points: vec![],
         };
         let dir = (w.b - w.a) / len;
         row.ring = rings
@@ -3438,6 +3455,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                 }),
                 ends: [Load::ZERO; 2],
                 ends_onto: [None; 2],
+                spread: Load::ZERO,
+                points: vec![],
                 notes: if lintel.is_none() {
                     let mut n = vec!["preklad nie je v modeli".to_string()];
                     n.extend(lnotes);
@@ -3779,6 +3798,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             lintel: None,
             ends: [Load::ZERO; 2],
             ends_onto: [None; 2],
+            spread: Load::ZERO,
+            points: vec![],
         };
         if own <= 0.0 {
             row.notes

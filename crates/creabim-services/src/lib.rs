@@ -37,6 +37,7 @@ pub mod firewater;
 pub mod fittings;
 pub mod fixtures;
 pub mod fixturespec;
+pub mod floorcheck;
 pub mod floorheat;
 pub mod fluid;
 pub mod foundation;
