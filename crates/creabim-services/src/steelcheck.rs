@@ -627,6 +627,39 @@ pub fn section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces) -> (Util, u8) 
 }
 
 /// The resistance of a rolled I, H or U section (8.2) in class 1–3.
+/// NA.5.10.1 (STN EN 1993-1-1:2024/NA:2025): the theoretical shear area
+/// of an I/H section loaded along its web, hf = h − tf between the
+/// flanges' middles.
+pub fn shear_area_na(s: &SectionData) -> f64 {
+    let hf = s.h - s.tf;
+    if hf <= 0.0 || s.tw <= 0.0 {
+        return 0.0;
+    }
+    let (tt, bh) = (s.tf / s.tw, s.b / hf);
+    let num = (1.0 / 6.0 + tt * bh * (1.0 + (s.tf / hf).powi(2) / 3.0)).powi(2);
+    let den = 1.0 / 30.0 + tt * bh * (1.0 / 3.0 + bh * (tt + s.b / (6.0 * hf)));
+    hf * s.tw * num / den
+}
+
+/// NA.5.7.5 / NA.5.7.6 (STN EN 1993-1-1:2024/NA:2025): the exact
+/// my = MN,y/Mpl,y of a doubly symmetric I/H section of three
+/// rectangles under n = N/Npl, with Aw/A = (A − 2btf)/A and tw/b.
+pub fn m_n_exact(s: &SectionData, n: f64) -> f64 {
+    let n = n.abs().min(1.0);
+    let w = ((s.area - 2.0 * s.b * s.tf) / s.area).clamp(0.0, 1.0);
+    let k = 1.0 - s.tw / s.b;
+    let d = 1.0 - (w - 1.0).powi(2) * k;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    let m = if n <= w {
+        1.0 - n * n / d
+    } else {
+        1.0 - (n * n - (w - n).powi(2) * k) / d
+    };
+    m.clamp(0.0, 1.0)
+}
+
 fn open_section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces, cl: u8) -> Util {
     let fy = st.fy;
     let npl = s.area * fy / n.gm0;
@@ -641,8 +674,13 @@ fn open_section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces, cl: u8) -> Ut
     // (tw + 2r)tf ≥ η·hw·tw (η 1,0, the note's conservative value);
     // c) rolled channel: A − 2btf + (tw + r)tf; along the flanges b)
     // rolled I/H 2btf (a rolled channel isn't listed: the same 2btf)
+    // NA.5.10: for small I/H sections the area a) is unrealistically big
+    // (HEM 100: 1,88·hw·tw against 1,17); the smaller of a) and the
+    // theoretical area (NA.5.10.1) is used
     let avz = match s.shape {
-        Shape::I => (s.area - 2.0 * s.b * s.tf + (s.tw + 2.0 * s.r) * s.tf).max(hw * s.tw),
+        Shape::I => (s.area - 2.0 * s.b * s.tf + (s.tw + 2.0 * s.r) * s.tf)
+            .max(hw * s.tw)
+            .min(shear_area_na(s)),
         _ => s.area - 2.0 * s.b * s.tf + (s.tw + s.r) * s.tf,
     };
     let avy = 2.0 * s.b * s.tf;
@@ -670,7 +708,11 @@ fn open_section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces, cl: u8) -> Ut
         if s.shape == Shape::I {
             // 8.2.9.1: rolled I and H, MN,y,Rd and MN,z,Rd with a
             let a = ((s.area - 2.0 * s.b * s.tf) / s.area).min(0.5);
-            let mny = (mply * (1.0 - nn) / (1.0 - 0.5 * a)).min(mply);
+            // (8.48), and NA.5.7: it is up to ~7 % unsafe for a small n,
+            // so the exact m–n relation (NA.5.7.5)/(NA.5.7.6) also holds
+            let mny = (mply * (1.0 - nn) / (1.0 - 0.5 * a))
+                .min(mply)
+                .min(mply * m_n_exact(s, nn));
             let mnz = if nn <= a {
                 mplz
             } else {
@@ -686,7 +728,7 @@ fn open_section(n: &Norm, s: &SectionData, st: &Steel, f: &Forces, cl: u8) -> Ut
             } else {
                 biax
             };
-            u = u.max(Util::new(one, "8.2.9.1"));
+            u = u.max(Util::new(one, "8.2.9.1, NA.5.7"));
         } else {
             // a channel: the linear sum of the utilisations, always on
             // the safe side
@@ -1112,6 +1154,57 @@ mod tests {
         assert_eq!(cl, 1);
         // Mpl,y = 220,64 cm³ · 235 MPa = 51,85 kNm
         assert!((u.u - 20.0 / 51.85).abs() < 1e-3, "{u:?}");
+    }
+
+    #[test]
+    fn the_shear_area_follows_na_5_10() {
+        // tab. NA.5.10.1: Avz/(hw·tw) = 1,01 for IPE 100
+        let s = SectionData {
+            shape: Shape::I,
+            h: 0.100,
+            b: 0.055,
+            tw: 0.0041,
+            tf: 0.0057,
+            ..ipe200()
+        };
+        let r = shear_area_na(&s) / ((s.h - 2.0 * s.tf) * s.tw);
+        assert!((r - 1.01).abs() < 5e-3, "{r}");
+        // and 1,17 for HEM 100 (120 × 106 × 12 × 20)
+        let s = SectionData {
+            h: 0.120,
+            b: 0.106,
+            tw: 0.012,
+            tf: 0.020,
+            ..s
+        };
+        let r = shear_area_na(&s) / ((s.h - 2.0 * s.tf) * s.tw);
+        assert!((r - 1.17).abs() < 1e-2, "{r}");
+    }
+
+    #[test]
+    fn the_exact_m_n_relation_of_na_5_7() {
+        let s = ipe200();
+        assert!((m_n_exact(&s, 0.0) - 1.0).abs() < 1e-12);
+        assert!(m_n_exact(&s, 1.0).abs() < 1e-12);
+        // continuous where the neutral axis leaves the web
+        let w = (s.area - 2.0 * s.b * s.tf) / s.area;
+        assert!((m_n_exact(&s, w - 1e-9) - m_n_exact(&s, w + 1e-9)).abs() < 1e-6);
+        // (8.48) says 1,0 at n = a/2, the exact relation is lower
+        let a = w.min(0.5);
+        assert!(m_n_exact(&s, a / 2.0) < 1.0);
+        // and the check takes the lower one
+        let n = Norm::of(&tables()).unwrap();
+        let st = Steel::new(235.0, 210000.0);
+        let npl = s.area * st.fy;
+        let f = Forces {
+            n: -a / 2.0 * npl,
+            my: 40.0,
+            ..Default::default()
+        };
+        let (u, _) = section(&n, &s, &st, &f);
+        let mpl = s.wply.unwrap() * st.fy;
+        let want = 40.0 / (mpl * m_n_exact(&s, a / 2.0));
+        assert!((u.u - want).abs() < 1e-6, "{u:?} {want}");
     }
 
     #[test]
