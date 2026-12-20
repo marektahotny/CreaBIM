@@ -1707,11 +1707,20 @@ fn floor_page(
     ui.horizontal_wrapped(|ui| {
         ui.label(t("Deck on the joists"))
             .on_hover_text(t("The boarding nailed or screwed on the joists (záklop). Its stiffness across the joists (EI)b spreads a footstep onto more joists: the stiffer, the less the floor vibrates (v by (7.6), (7.7))."));
-        let kinds: [(&str, &str); 5] = [
+        let kinds: [(&str, &str); 14] = [
             ("boards", "Solid timber boards"),
             ("osb3", "OSB/3"),
             ("osb4", "OSB/4"),
             ("osb2", "OSB/2"),
+            ("p5", "Particleboard P5"),
+            ("p4", "Particleboard P4"),
+            ("p7", "Particleboard P7"),
+            ("p6", "Particleboard P6"),
+            ("hb_hla2", "Hardboard HB.HLA2"),
+            ("mbh_la2", "Medium board MBH.LA2"),
+            ("mdf_hls", "MDF.HLS"),
+            ("mdf_la", "MDF.LA"),
+            ("ply", "Plywood"),
             ("", "Typed (EI)b"),
         ];
         let shown = kinds
@@ -1720,6 +1729,7 @@ fn floor_page(
             .map_or("", |k| k.1);
         egui::ComboBox::from_id_salt("statics.deck")
             .selected_text(t(shown))
+            .height(500.0)
             .show_ui(ui, |ui| {
                 for (k, name) in kinds {
                     ui.selectable_value(&mut s.deck_kind, k.to_string(), t(name))
@@ -1728,6 +1738,15 @@ fn floor_page(
                             "osb3" => "OSB/3 – load-bearing board for humid conditions (service class 2), the usual deck; major axis (the long side) across the joists; Em,0 by STN EN 12369-1",
                             "osb4" => "OSB/4 – heavy-duty load-bearing board for humid conditions; major axis across the joists; Em,0 by STN EN 12369-1",
                             "osb2" => "OSB/2 – load-bearing board for dry conditions only (service class 1); major axis across the joists; Em,0 by STN EN 12369-1",
+                            "p5" => "Particleboard P5 (EN 312-5) – load-bearing board for humid conditions; Em by its thickness, STN EN 12369-1 tab. 5",
+                            "p7" => "Particleboard P7 (EN 312-7) – heavy-duty load-bearing board for humid conditions; Em by its thickness, STN EN 12369-1 tab. 7",
+                            "p6" => "Particleboard P6 (EN 312-6) – heavy-duty load-bearing board for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 6",
+                            "hb_hla2" => "Hardboard HB.HLA2 (EN 622-2) – load-bearing hardboard for humid conditions; Em by its thickness, STN EN 12369-1 tab. 8",
+                            "mbh_la2" => "Medium board MBH.LA2 (EN 622-3) – load-bearing medium board for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 9",
+                            "mdf_hls" => "MDF.HLS (EN 622-5) – load-bearing MDF for humid conditions, there only for instantaneous or short-term loads; Em by its thickness, STN EN 12369-1 tab. 11",
+                            "mdf_la" => "MDF.LA (EN 622-5) – load-bearing MDF for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 10",
+                            "ply" => "Plywood (EN 636) – Em by its stiffness class E in the direction across the joists (usually the face grain), STN EN 12369-2; the class is on the maker's declaration of performance",
+                            "p4" => "Particleboard P4 (EN 312-4) – load-bearing board for dry conditions only (service class 1); Em by its thickness, STN EN 12369-1 tab. 4",
                             _ => "Another deck (plywood, CLT, boards with screed acting together): type its (EI)b per m from the maker's data",
                         }));
                 }
@@ -1756,12 +1775,29 @@ fn floor_page(
                         }
                     });
             }
+            if s.deck_kind == "ply" {
+                let shown = if s.deck_grade.starts_with('E') {
+                    s.deck_grade.clone()
+                } else {
+                    t("stiffness class")
+                };
+                egui::ComboBox::from_id_salt("statics.deck_ply")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for n in [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 120, 140] {
+                            let g = format!("E{n}");
+                            ui.selectable_value(&mut s.deck_grade, g.clone(), g);
+                        }
+                    })
+                    .response
+                    .on_hover_text(t("The stiffness class E of the plywood in the direction across the joists (EN 636, maker's declaration): Em = class × 100 MPa"));
+            }
             ui.label(t("thickness"));
             ui.add(
                 egui::DragValue::new(&mut s.deck_t)
-                    .range(8.0..=60.0)
+                    .range(3.0..=60.0)
                     .speed(0.5)
-                    .max_decimals(0)
+                    .max_decimals(1)
                     .suffix(" mm"),
             );
         }

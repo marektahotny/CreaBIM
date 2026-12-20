@@ -62,7 +62,7 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
   creabim pdf <model> <out.pdf>        export every sheet to one PDF
   creabim trusses <model> [layout <spacing m> <out> | wind <zone> <terrain> <tables.tsv>...]
   creabim report-docx <model> <list|summary|zti|vyk|fire|all> <out>
-  creabim floor-check <model> [norm tables .tsv…] [plaster=1] [a=1,5] [eib=<kNm²/m>] [write=<out.creabim>]
+  creabim floor-check <model> [norm tables .tsv…] [plaster=1] [a=1,5] [eib=<kNm²/m>] [deck=<kind>[:<grade>]:<t mm>] [write=<out.creabim>]
   creabim roof-check <model> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300]
   creabim steel-frame <model|sample> <out.pdf> [norm tables .tsv…] [wind=2 terrain=III snow=2 alt=300 g=0,2 s=1,0]
                                        the steel frame as a space frame: forces,
@@ -601,9 +601,23 @@ fn main() -> ExitCode {
                 match a {
                     ("eib", v) => ss.floor_ei_b = v.replace(',', ".").parse().ok(),
                     ("a", v) => ss.vib_a = v.replace(',', ".").parse().unwrap_or(ss.vib_a),
+                    // deck=<kind>[:<grade>]:<t mm>, e.g. deck=osb3:22,
+                    // deck=ply:E40:21, deck=boards:C24:24
+                    ("deck", v) => {
+                        let p: Vec<&str> = v.split(':').collect();
+                        ss.deck_kind = p[0].to_string();
+                        if p.len() > 2 {
+                            ss.deck_grade = p[1].to_string();
+                        }
+                        if let Some(t) = p.last().and_then(|t| t.replace(',', ".").parse().ok()) {
+                            ss.deck_t = t;
+                        }
+                    }
                     _ => {}
                 }
             }
+            let (ei_b, how) = floorcheck::deck_stiffness(&ss, &tables);
+            println!("(EI)b = {ei_b:?} kNm²/m – {how}");
             let td = statics::take_down(&m, &ss, &tables);
             let rows = floorcheck::check(&m, &ss, &tables, &td);
             // write=<out.creabim>: the results on the members, saved

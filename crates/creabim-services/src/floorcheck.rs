@@ -1019,41 +1019,109 @@ pub fn deck_stiffness(ss: &statics::Settings, tables: &[ParamTable]) -> (Option<
                 _ => (None, format!("E0,mean triedy {g} (stat_timber) a hrúbka dosiek")),
             }
         }
-        k => match value(tables, statics::T_WOOD_PANELS, k, "Em_0") {
-            // the table's thicknesses: over t_min up to t_max
-            Some(_)
-                if value(tables, statics::T_WOOD_PANELS, k, "t_min")
-                    .is_some_and(|x| ss.deck_t <= x)
-                    || value(tables, statics::T_WOOD_PANELS, k, "t_max")
-                        .is_some_and(|x| ss.deck_t > x) =>
-            {
-                (
+        kind => {
+            // the panel's rows: "osb3", or by thickness bands "p4_1",
+            // "p4_2"… each over t_min up to t_max; plywood by the
+            // stiffness class of its grain across the joists, "ply_e40"
+            let ply = kind == "ply";
+            let grade = ss.deck_grade.trim().to_lowercase();
+            if ply && !grade.starts_with('e') {
+                return (
                     None,
-                    format!(
-                        "hrúbka {:.0} mm je mimo rozsahu tabuľky STN EN 12369-1 (> {} až {} mm)",
-                        ss.deck_t,
-                        value(tables, statics::T_WOOD_PANELS, k, "t_min").unwrap_or(0.0),
-                        value(tables, statics::T_WOOD_PANELS, k, "t_max").unwrap_or(0.0)
-                    ),
-                )
+                    "zvoľte triedu tuhosti preglejky E (EN 636) v smere kolmo na trámy".into(),
+                );
             }
-            Some(e) if t > 0.0 => (
-                Some(ei(e)),
-                format!(
-                    "{} {:.0} mm, hlavná os kolmo na trámy, Em,0 = {:.0} MPa (STN EN 12369-1)",
-                    k.to_uppercase().replace("OSB", "OSB/"),
-                    ss.deck_t,
-                    e
+            let key = if ply {
+                format!("ply_{grade}")
+            } else {
+                kind.to_string()
+            };
+            let k = key.as_str();
+            let norm = if ply {
+                "STN EN 12369-2"
+            } else {
+                "STN EN 12369-1"
+            };
+            let name = if ply {
+                format!("preglejka {}", ss.deck_grade.trim())
+            } else {
+                panel_name(k)
+            };
+            let tt = format!("{:.1}", ss.deck_t).replace('.', ",");
+            let tt = tt.trim_end_matches(",0");
+            let Some(tab) = tables.iter().find(|x| x.id == statics::T_WOOD_PANELS) else {
+                return (
+                    None,
+                    format!("tabuľka stat_wood_panels ({norm}) pre {name}"),
+                );
+            };
+            let num = |r: &Vec<String>, c: &str| {
+                tab.column(c)
+                    .and_then(|i| r.get(i))
+                    .and_then(|v| creabim_core::fireparams::number(v))
+            };
+            let rows: Vec<&Vec<String>> = tab
+                .rows
+                .iter()
+                .filter(|r| {
+                    r.first()
+                        .is_some_and(|key| key == k || key.starts_with(&format!("{k}_")))
+                })
+                .collect();
+            let fits = rows.iter().find(|r| {
+                num(r, "t_min").is_none_or(|x| ss.deck_t > x)
+                    && num(r, "t_max").is_none_or(|x| ss.deck_t <= x)
+            });
+            match fits.map(|r| num(r, "Em_0")) {
+                Some(Some(e)) if t > 0.0 => (
+                    Some(ei(e)),
+                    format!(
+                        "{name} {tt} mm, hlavná os kolmo na trámy, Em = {:.0} MPa ({norm})",
+                        e
+                    ),
                 ),
-            ),
-            _ => (
-                None,
-                format!(
-                    "Em,0 dosky {} – doplní sa z STN EN 12369-1 (stat_wood_panels)",
-                    k.to_uppercase().replace("OSB", "OSB/")
+                Some(_) => (
+                    None,
+                    format!("Em dosky {name} – doplní sa z {norm} (stat_wood_panels)"),
                 ),
-            ),
-        },
+                None if rows.is_empty() => (
+                    None,
+                    format!("Em dosky {name} – doplní sa z {norm} (stat_wood_panels)"),
+                ),
+                None => {
+                    let lo = rows
+                        .iter()
+                        .filter_map(|r| num(r, "t_min"))
+                        .fold(f64::INFINITY, f64::min);
+                    let hi = rows
+                        .iter()
+                        .filter_map(|r| num(r, "t_max"))
+                        .fold(0.0, f64::max);
+                    (
+                        None,
+                        format!(
+                            "hrúbka {tt} mm je mimo rozsahu tabuľky {norm} pre {name} (> {} až {} mm)",
+                            lo, hi
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// A deck panel's name by its key.
+fn panel_name(k: &str) -> String {
+    match k {
+        "p4" => "trieska P4".into(),
+        "p5" => "trieska P5".into(),
+        "p6" => "trieska P6".into(),
+        "p7" => "trieska P7".into(),
+        "hb_hla2" => "HB.HLA2".into(),
+        "mbh_la2" => "MBH.LA2".into(),
+        "mdf_la" => "MDF.LA".into(),
+        "mdf_hls" => "MDF.HLS".into(),
+        _ => k.to_uppercase().replace("OSB", "OSB/"),
     }
 }
 
@@ -1328,6 +1396,27 @@ mod tests {
         );
         ss.deck_t = 30.0;
         assert!(deck_stiffness(&ss, &t2).0.is_none());
+        // particleboard by its thickness band
+        t2.retain(|x| x.id != statics::T_WOOD_PANELS);
+        t2.extend(creabim_core::fireparams::parse(
+            "#table stat_wood_panels\n#columns key\tEm_0\tEm_90\tt_min\tt_max\ttext\np4_1\t3200\t3200\t6\t13\t\np4_2\t2900\t2900\t13\t20\t\nply_e40\t4000\t\t\t\t\n",
+        ));
+        ss.deck_kind = "p4".into();
+        ss.deck_t = 18.0;
+        let (v, _) = deck_stiffness(&ss, &t2);
+        assert!((v.unwrap() - 2900.0 * 0.018f64.powi(3) / 12.0 * 1000.0).abs() < 1e-9);
+        ss.deck_t = 13.0;
+        let (v, _) = deck_stiffness(&ss, &t2);
+        assert!((v.unwrap() - 3200.0 * 0.013f64.powi(3) / 12.0 * 1000.0).abs() < 1e-9);
+        // plywood by its stiffness class across the joists
+        ss.deck_kind = "ply".into();
+        ss.deck_grade = "C24".into();
+        assert!(deck_stiffness(&ss, &t2).0.is_none());
+        ss.deck_grade = "E40".into();
+        ss.deck_t = 21.0;
+        let (v, why) = deck_stiffness(&ss, &t2);
+        assert!((v.unwrap() - 4000.0 * 0.021f64.powi(3) / 12.0 * 1000.0).abs() < 1e-9);
+        assert!(why.contains("12369-2"), "{why}");
         ss.deck_kind = String::new();
         ss.floor_ei_b = Some(3.0);
         assert_eq!(deck_stiffness(&ss, &t).0, Some(3.0));
