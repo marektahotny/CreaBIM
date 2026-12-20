@@ -928,7 +928,15 @@ pub fn proposals(
     }
     for g in grouped.iter_mut() {
         g.after = match g.to.as_deref().and_then(framing::section) {
-            Some(sec) => resize::timber_as(model, &g.ids, &sec),
+            Some(sec) => {
+                let grade = model
+                    .get(g.ids[0])
+                    .and_then(framing::of)
+                    .map(|f| f.grade.clone())
+                    .unwrap_or_default();
+                g.note = resize::glulam_note(&grade, &sec);
+                resize::timber_as(model, &g.ids, &sec)
+            }
             None => vec![],
         };
         if g.ids.len() > 1 {

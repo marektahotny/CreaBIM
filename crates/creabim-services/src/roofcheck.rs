@@ -2879,6 +2879,7 @@ pub fn proposals(
             });
             p.util = Some(u);
             p.after = after;
+            p.note = resize::glulam_note(&first.grade, sec);
         }
         if p.to.is_none() {
             p.note = "žiadny rozmer z katalógu reziva nevyhovuje – zmeňte statickú schému (podopretie, rozpätie, vzdialenosť prvkov) alebo triedu dreva".into();

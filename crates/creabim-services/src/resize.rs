@@ -140,6 +140,17 @@ pub fn smallest<T>(
     best
 }
 
+/// What to mind about a glued laminated section made to measure: widths
+/// 60 and 80 mm only in an even number of pieces (the maker's
+/// configurator), empty otherwise.
+pub fn glulam_note(grade: &str, s: &SectionData) -> String {
+    if grade.trim().to_uppercase().starts_with("GL") && s.b <= 0.08 + 1e-9 {
+        "šírku 60 a 80 mm lepeného dreva vyrábajú len v párnom počte kusov; štíhly nosník musí byť bočne držaný (záklop)".into()
+    } else {
+        String::new()
+    }
+}
+
 /// The next multiple of `step` at or above `v` (m), past rounding noise.
 pub fn step_up(v: f64, step: f64) -> f64 {
     ((v / step) - 1e-6).ceil() * step
@@ -178,6 +189,18 @@ mod tests {
             sizes[want].name
         );
         assert!(smallest(&sizes, |_| None::<(f64, ())>).is_none());
+    }
+
+    #[test]
+    fn a_glulam_class_is_read_from_its_own_table() {
+        use crate::statics::{value, T_TIMBER};
+        let t = creabim_core::fireparams::parse(concat!(
+            "#table stat_timber\n#columns key\tfm_k\nC24\t24\n",
+            "#table stat_glulam\n#columns key\tfm_k\nGL24h\t24\nGL28h\t28\n",
+        ));
+        assert_eq!(value(&t, T_TIMBER, "C24", "fm_k"), Some(24.0));
+        assert_eq!(value(&t, T_TIMBER, "GL28h", "fm_k"), Some(28.0));
+        assert_eq!(value(&t, T_TIMBER, "GL99", "fm_k"), None);
     }
 
     #[test]
