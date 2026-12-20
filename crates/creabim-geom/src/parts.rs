@@ -653,22 +653,50 @@ pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneIt
         // where the chimney leaves the roof
         let rules =
             creabim_core::chimneycheck::Rules::read(&creabim_core::room::project_tables(model));
-        let roof = creabim_core::chimneycheck::check_part(model, e.id, p, &rules)
-            .and_then(|f| f.roof)
-            .map(|r| r.penetration);
+        let roof =
+            creabim_core::chimneycheck::check_part(model, e.id, p, &rules).and_then(|f| f.roof);
+        // the casing's foot follows the roof all round (George 2026-12-20:
+        // "musí začínať pekne na streche z každej strany"); on a flat roof
+        // at least 150 mm above it, as the maker's flat-roof detail
         if let Some(r) = roof {
-            let from = r + mm(Head::CASING_ABOVE_ROOF);
-            if from < top - 0.05 {
-                let outer = grown(outline, mm(Head::CASING_OUT));
-                let inner = grown(outline, mm(Head::CASING_OUT - Head::CASING));
-                push(
-                    slab_mesh_with_holes(&outer, &[inner], top, top - from),
-                    Layer::Casing,
-                );
+            let lift = if r.sloped {
+                0.0
+            } else {
+                mm(Head::CASING_ABOVE_ROOF)
+            };
+            let foot = |q: DVec2| {
+                creabim_core::chimneycheck::roof_top_at(model, r.id, q).unwrap_or(r.penetration)
+                    + lift
+            };
+            let outer = grown(outline, mm(Head::CASING_OUT));
+            let inner = grown(outline, mm(Head::CASING_OUT - Head::CASING));
+            if outer.iter().chain(&inner).all(|q| foot(*q) < top - 0.05) {
+                push(sloped_ring(&outer, &inner, &foot, top), Layer::Casing);
             }
         }
     }
     Some(out)
+}
+
+/// A ring between `outer` and `inner` (counter-clockwise, as many corners
+/// each, corner by corner), from `foot` at each corner up to `top`.
+fn sloped_ring(outer: &[DVec2], inner: &[DVec2], foot: &dyn Fn(DVec2) -> f64, top: f64) -> TriMesh {
+    let mut m = TriMesh::default();
+    let n = outer.len();
+    let up = |q: DVec2| q.extend(top);
+    let down = |q: DVec2| q.extend(foot(q));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (o0, o1, i0, i1) = (outer[i], outer[j], inner[i], inner[j]);
+        let out = -(o1 - o0).normalize_or_zero().perp();
+        // outer face, outwards; inner face, towards the chimney
+        m.add_quad([down(o0), down(o1), up(o1), up(o0)], out.extend(0.0));
+        m.add_quad([down(i1), down(i0), up(i0), up(i1)], (-out).extend(0.0));
+        // top and foot
+        m.add_quad([up(i0), up(o0), up(o1), up(i1)], DVec3::Z);
+        m.add_quad([down(o0), down(i0), down(i1), down(o1)], -DVec3::Z);
+    }
+    m
 }
 
 /// A convex counter-clockwise outline grown by `d` all round.
