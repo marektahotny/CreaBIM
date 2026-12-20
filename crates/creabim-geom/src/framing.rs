@@ -137,6 +137,7 @@ struct Lot<'a> {
     volume: f64,
     mass: Option<f64>,
     turnbuckles: usize,
+    couplers: usize,
 }
 
 fn lots(positions: &[Position]) -> Vec<Lot<'_>> {
@@ -161,6 +162,7 @@ fn lots(positions: &[Position]) -> Vec<Lot<'_>> {
                     volume: 0.0,
                     mass: Some(0.0),
                     turnbuckles: 0,
+                    couplers: 0,
                 });
                 out.last_mut().unwrap()
             }
@@ -174,6 +176,7 @@ fn lots(positions: &[Position]) -> Vec<Lot<'_>> {
         lot.volume += p.volume();
         lot.mass = lot.mass.zip(p.mass()).map(|(a, b)| a + b);
         lot.turnbuckles += p.turnbuckles;
+        lot.couplers += p.couplers;
     }
     out
 }
@@ -393,7 +396,8 @@ pub fn steel_schedule(model: &Model) -> Schedule {
     steel_schedule_by(model, false)
 }
 
-/// A bracing rod's turnbuckles, a row under it.
+/// A bracing rod's turnbuckles, a row under it: by its standard and
+/// size, no maker named (George 2026-12-15, public procurement).
 fn turnbuckle_row(id: ElementId, t: &framing::Turnbuckle, n: usize) -> Row {
     use creabim_core::words::tr;
     Row {
@@ -401,7 +405,7 @@ fn turnbuckle_row(id: ElementId, t: &framing::Turnbuckle, n: usize) -> Row {
         cells: vec![
             String::new(),
             format!("{} M{}", tr("Turnbuckle"), t.thread),
-            format!("Rothoblaas {}", t.code),
+            format!("DIN 1478, L = {:.0} mm", t.length * 1000.0),
             "S355".into(),
             n.to_string(),
             String::new(),
@@ -411,6 +415,41 @@ fn turnbuckle_row(id: ElementId, t: &framing::Turnbuckle, n: usize) -> Row {
         ],
         group: false,
     }
+}
+
+/// A tie rod system's parts, rows under its rod: a fork end with its pin
+/// at each end, its couplers. No maker named; the forks' and couplers'
+/// masses the ETA gives not.
+fn tie_rod_rows(id: ElementId, t: &framing::TieRodSize, rods: usize, couplers: usize) -> Vec<Row> {
+    use creabim_core::words::tr;
+    let row = |what: String, size: String, n: usize| Row {
+        id,
+        cells: vec![
+            String::new(),
+            what,
+            size,
+            String::new(),
+            n.to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ],
+        group: false,
+    };
+    let mut v = vec![row(
+        format!("{} {}", tr("Fork end with pin"), t.name()),
+        format!("{} Ø {:.0}", tr("pin"), t.pin),
+        2 * rods,
+    )];
+    if couplers > 0 {
+        v.push(row(
+            format!("{} {}", tr("Coupler"), t.name()),
+            format!("L = {:.0} mm", t.coupler_l),
+            couplers,
+        ));
+    }
+    v
 }
 
 /// The list of KARI mesh in the base slabs (George 2026-11-27): the
@@ -526,6 +565,11 @@ pub fn steel_schedule_by(model: &Model, by_section: bool) -> Schedule {
                     rows.push(turnbuckle_row(l.first.members[0], &t, l.turnbuckles));
                 }
             }
+            if l.first.role == framing::Role::TieRod {
+                if let Some(t) = framing::tie_rod(&l.first.section.name) {
+                    rows.extend(tie_rod_rows(l.first.members[0], &t, l.count, l.couplers));
+                }
+            }
         }
     }
     for p in positions.iter().filter(|_| !by_section) {
@@ -549,6 +593,11 @@ pub fn steel_schedule_by(model: &Model, by_section: bool) -> Schedule {
         if p.turnbuckles > 0 && p.section.shape == Shape::Bar {
             if let Some(t) = framing::turnbuckle_for(p.section.b) {
                 rows.push(turnbuckle_row(p.members[0], &t, p.turnbuckles));
+            }
+        }
+        if p.role == framing::Role::TieRod {
+            if let Some(t) = framing::tie_rod(&p.section.name) {
+                rows.extend(tie_rod_rows(p.members[0], &t, p.count(), p.couplers));
             }
         }
     }
@@ -812,7 +861,50 @@ mod tests {
         assert_eq!(s.rows[0].cells[0], "O-01");
         // 22,4 kg/m × 5 m
         assert_eq!(s.rows[0].cells[8], "112,00");
-        assert!(s.rows[2].cells[2].contains("SSS12125"));
+        // the turnbuckle by its standard, no maker named
+        assert_eq!(s.rows[2].cells[2], "DIN 1478, L = 125 mm");
+    }
+
+    #[test]
+    fn a_tie_rod_lists_its_rod_forks_and_couplers_without_a_maker() {
+        let mut m = Model::new();
+        let l = level(&mut m);
+        let mut f = Framing::new(Role::TieRod);
+        f.couplers = 1;
+        let mut e = Element::new(
+            "Tiahlo",
+            ElementKind::Beam(Beam::new(l, DVec2::ZERO, DVec2::new(3.0, 0.0))),
+        );
+        framing::apply(&mut e, f);
+        Transaction::new("t").insert(e).apply(&mut m).unwrap();
+        let s = steel_schedule(&m);
+        assert_eq!(s.rows.len(), 3, "{:?}", s.rows);
+        let rod = &s.rows[0].cells;
+        assert_eq!((rod[2].as_str(), rod[3].as_str()), ("M20", "S460"));
+        assert_eq!(rod[5], "3,000");
+        // the rod between the fork ends: 3 − 2·(0,110 − 0,027) m of Ø 20
+        let kg = std::f64::consts::PI / 4.0 * 0.02 * 0.02 * 7850.0 * 2.834;
+        assert_eq!(rod[8], format!("{kg:.2}").replace('.', ","));
+        assert!(s.rows[1].cells[1].contains("M20") && s.rows[1].cells[4] == "2");
+        assert_eq!(s.rows[1].cells[2], "pin Ø 19");
+        assert_eq!(s.rows[2].cells[2], "L = 78 mm");
+        assert_eq!(s.rows[2].cells[4], "1");
+        let by = steel_schedule_by(&m, true);
+        assert_eq!(by.rows.len(), 3);
+        for r in s.rows.iter().chain(&by.rows) {
+            for c in &r.cells {
+                for maker in [
+                    "HALFEN",
+                    "Halfen",
+                    "DETAN",
+                    "Leviat",
+                    "Rothoblaas",
+                    "TENDITORE",
+                ] {
+                    assert!(!c.contains(maker), "{c}");
+                }
+            }
+        }
     }
 
     #[test]

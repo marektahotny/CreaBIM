@@ -57,6 +57,33 @@ pub fn timber_grade_label(grade: &str) -> String {
 }
 pub const STEEL_GRADES: [&str; 3] = ["S235", "S275", "S355"];
 
+/// The grades a tie rod of `section` ("M20") comes in (its ETA's Annex
+/// B2, B11); every grade for a size not known.
+fn tie_grades(section: &str) -> Vec<&'static str> {
+    framing::tie_rod(section).map_or_else(|| framing::TIE_GRADES.to_vec(), |t| t.grades())
+}
+
+/// A tie rod's grade kept if its new size comes in it, else S460 (every
+/// size's).
+fn fit_tie_grade(f: &mut Framing) {
+    if f.role == Role::TieRod && !tie_grades(&f.section).contains(&f.grade.as_str()) {
+        f.grade = "S460".into();
+    }
+}
+
+/// A member changed into or out of a tie rod takes its new kind's section
+/// and grade: a tie rod's sizes are its system's, not the round bars'.
+fn switch_role(f: &mut Framing, role: Role) {
+    let was = f.role;
+    f.role = role;
+    if (was == Role::TieRod) != (role == Role::TieRod) {
+        f.section = role.default_section().into();
+        f.grade = role.default_grade().into();
+        f.turnbuckle = role == Role::BracingRod;
+        f.couplers = 0;
+    }
+}
+
 /// The bar while a member is drawn.
 pub fn tool_options(m: &MemberSettings) -> Vec<serde_json::Value> {
     let Some(f) = &m.framing else {
@@ -66,7 +93,7 @@ pub fn tool_options(m: &MemberSettings) -> Vec<serde_json::Value> {
         json!({
             "kind": "menu", "key": "framing.role", "label": "Member",
             "value": f.role.label(), "icon": f.role.icon(),
-            "hint": "What is drawn: the roof's timber (rafter, purlin, wall plate, post…) or a steel column, beam or bracing rod",
+            "hint": "What is drawn: the roof's timber (rafter, purlin, wall plate, post…) or a steel column, beam, bracing rod or tie rod",
         }),
         json!({
             "kind": "menu", "key": "framing.section", "label": "Cross-section",
@@ -104,7 +131,14 @@ pub fn tool_options(m: &MemberSettings) -> Vec<serde_json::Value> {
         v.push(json!({
             "kind": "toggle", "id": "member:framing.turnbuckle", "label": "Turnbuckle",
             "on": f.turnbuckle, "icon": "link",
-            "hint": "A turnbuckle at the rod's middle: Rothoblaas TENDITORE for its thread (M12–M30)",
+            "hint": "A turnbuckle to DIN 1478 at the rod's middle, for its thread (M12–M30)",
+        }));
+    }
+    if f.role == Role::TieRod {
+        v.push(json!({
+            "kind": "number", "key": "member.framing_couplers", "label": "Couplers",
+            "value": f.couplers as f64, "unit": "", "step": 1.0, "min": 0.0, "max": 9.0,
+            "hint": "How many couplers join the tie rod's pieces of rod (none: one rod between the fork ends)",
         }));
     }
     if f.role == Role::Collar {
@@ -121,6 +155,11 @@ pub fn tool_options(m: &MemberSettings) -> Vec<serde_json::Value> {
 pub fn set_option(m: &mut MemberSettings, key: &str, v: f64) -> bool {
     match key {
         "framing_angle" => m.framing_angle = v.clamp(-80.0, 80.0),
+        "framing_couplers" => {
+            if let Some(f) = &mut m.framing {
+                f.couplers = v.round().clamp(0.0, 9.0) as u8;
+            }
+        }
         "framing_b" | "framing_h" => {
             let Some(f) = &mut m.framing else { return true };
             let s = framing::section(&f.section);
@@ -235,7 +274,12 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
                     ]
                 };
                 let rod = f.is_some_and(|f| f.role == Role::BracingRod);
-                if rod {
+                if f.is_some_and(|f| f.role == Role::TieRod) {
+                    framing::section_names(Role::TieRod)
+                        .into_iter()
+                        .map(item)
+                        .collect()
+                } else if rod {
                     family("Ø")
                 } else {
                     vec![
@@ -263,6 +307,11 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
                         Item::sub(*title, grades.iter().map(|g| item(g)).collect())
                     })
                     .collect()
+            } else if f.is_some_and(|f| f.role == Role::TieRod) {
+                tie_grades(f.map(|f| f.section.as_str()).unwrap_or_default())
+                    .into_iter()
+                    .map(item)
+                    .collect()
             } else {
                 STEEL_GRADES.iter().map(|g| item(g)).collect()
             }
@@ -286,6 +335,7 @@ impl CreaBimApp {
                             .and_then(|s| framing::turnbuckle_for(s.b))
                             .is_some();
                     }
+                    fit_tie_grade(f);
                 }
             }
             "framing.grade" => f.grade = arg.to_string(),
@@ -515,7 +565,7 @@ pub fn properties(
             };
             for r in roles {
                 if ui.selectable_label(f.role == *r, tr(r.label())).clicked() && f.role != *r {
-                    f.role = *r;
+                    switch_role(f, *r);
                     label = "Member";
                 }
             }
@@ -526,6 +576,7 @@ pub fn properties(
             for n in framing::section_names(f.role) {
                 if ui.selectable_label(f.section == n, &n).clicked() && f.section != n {
                     f.section = n;
+                    fit_tie_grade(f);
                     label = "Member section";
                 }
             }
@@ -569,6 +620,10 @@ pub fn properties(
                     for g in grades {
                         pick(ui, g);
                     }
+                }
+            } else if f.role == Role::TieRod {
+                for g in tie_grades(&f.section.clone()) {
+                    pick(ui, g);
                 }
             } else {
                 for g in STEEL_GRADES {
@@ -700,11 +755,44 @@ pub fn properties(
             ui,
             "Turnbuckle",
             &mut f.turnbuckle,
-            tr("Rothoblaas TENDITORE at its middle"),
+            tr("A turnbuckle to DIN 1478 at its middle"),
         )
         .changed()
     {
         label = "Turnbuckle";
+    }
+    // a tie rod's couplers and what its system needs (George 2026-12-19)
+    if f.role == Role::TieRod {
+        let mut n = f.couplers as u32;
+        if crate::props::row(ui, "Couplers", |ui| {
+            crate::props::fill(ui, eframe::egui::DragValue::new(&mut n).range(0..=9)).changed()
+        }) {
+            f.couplers = n as u8;
+            label = "Tie rod couplers";
+        }
+        if let Some(t) = framing::tie_rod(&f.section) {
+            let num = |v: f64, p: usize| crate::i18n::num(v, p);
+            crate::props::row(ui, "Ft,Rd", |ui| {
+                ui.label(
+                    t.resistance(&f.grade)
+                        .map_or_else(|| "—".to_string(), |r| format!("{} kN", num(r, 2))),
+                )
+                .on_hover_text(tr("Design tension resistance of the whole tension rod system (ETA, γM0 = 1,00, γM2 = 1,25)"));
+            });
+            crate::props::row(ui, "Gusset plate", |ui| {
+                ui.label(format!(
+                    "t ≥ {} mm, S355, q ≥ {} mm, r ≥ {} mm",
+                    num(t.plate_t, 0),
+                    num(t.q355, 1),
+                    num(t.r, 1)
+                ))
+                .on_hover_text(tr("The least gusset plate the fork end takes: thickness, width round the pin and edge past the pin's centre"));
+            });
+            crate::props::row(ui, "Shortest length", |ui| {
+                ui.label(format!("{} m", num(t.min_length(f.couplers), 3)))
+                    .on_hover_text(tr("Pin to pin: the fork ends screwed fully in, each piece of rod its two threads long"));
+            });
+        }
     }
     let mut mark = f.mark.clone().unwrap_or_default();
     if crate::props::row(ui, "Position mark", |ui| {

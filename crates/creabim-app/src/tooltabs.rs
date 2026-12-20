@@ -557,7 +557,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 key: "tab:steel",
                 label: "Steel members",
                 icon: "steel-frame",
-                hint: "Steel columns, level and sloped beams (IPE, HEA, HEB, UPN, hollow sections, angles) and bracing rods with a turnbuckle, with their position marks",
+                hint: "Steel columns, level and sloped beams (IPE, HEA, HEB, UPN, hollow sections, angles), bracing rods with a turnbuckle and tie rods, with their position marks",
             },
             // prefabricated roof trusses and their reactions (George
             // 2026-12-06: the makers no longer give the reactions)
