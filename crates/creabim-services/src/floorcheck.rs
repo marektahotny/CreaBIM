@@ -70,6 +70,30 @@ pub struct Row {
     /// How it was computed.
     pub notes: Vec<String>,
     pub waits: Vec<String>,
+    /// Along the span, for the diagrams and the deformed shape (George
+    /// 2026-12-20): none until the check is computed.
+    pub curves: Option<Curves>,
+}
+
+/// The beam's design moment and shear (governing combination) and its
+/// deflections (characteristic combination, instantaneous and final)
+/// at points along the span from its first support.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Curves {
+    /// m from the first support, rising, 0 … span.
+    pub x: Vec<f64>,
+    /// Md kNm (sagging +).
+    pub m: Vec<f64>,
+    /// Vd kN.
+    pub v: Vec<f64>,
+    /// w_inst and w_fin, m, down +; empty when not computed.
+    pub w_inst: Vec<f64>,
+    pub w_fin: Vec<f64>,
+    /// The limits l/… of w_inst and w_fin, m.
+    pub lim_inst: Option<f64>,
+    pub lim_fin: Option<f64>,
+    /// Where the joists' points act, m from the first support.
+    pub points: Vec<f64>,
 }
 
 impl Row {
@@ -93,6 +117,10 @@ fn f2(v: f64) -> String {
 fn f1(v: f64) -> String {
     format!("{v:.1}").replace('.', ",")
 }
+
+/// The governing combination so far: its worst ratio, criteria, name,
+/// Md, Vd and factors on G, Q, S.
+type Best = (f64, Vec<Line>, String, f64, f64, [f64; 3]);
 
 /// The durations from the shortest.
 const ORDER: [&str; 5] = ["instantaneous", "short", "medium", "long", "permanent"];
@@ -233,6 +261,16 @@ impl Beam {
             };
         }
         m
+    }
+    fn shear(&self, x: f64, w: f64, pts: &[(f64, f64)]) -> f64 {
+        let (ra, _) = self.reactions(w, pts);
+        let mut v = ra - w * x;
+        for &(a, p) in pts {
+            if a < x {
+                v -= p;
+            }
+        }
+        v
     }
     /// The deflection times EI (kN·m³).
     fn deflection_ei(&self, x: f64, w: f64, pts: &[(f64, f64)]) -> f64 {
@@ -606,7 +644,7 @@ fn one(
             ),
         ))
     };
-    let mut best: Option<(f64, Vec<Line>, String, f64, f64)> = None;
+    let mut best: Option<Best> = None;
     for (f, name) in &combos {
         // the shortest duration among the loads in it
         let mut classes: Vec<String> = vec![];
@@ -706,7 +744,7 @@ fn one(
         }
         let worst = lines.iter().filter_map(|x| x.1).fold(0.0, f64::max);
         if best.as_ref().is_none_or(|b| worst > b.0) {
-            best = Some((worst, lines, name.clone(), md, vd));
+            best = Some((worst, lines, name.clone(), md, vd, *f));
         }
     }
     for k in 0..2 {
@@ -718,11 +756,31 @@ fn one(
             ));
         }
     }
-    if let Some((_, lines, name, md, vd)) = best {
+    // the points along the span the diagrams are drawn by: a shear's
+    // jump at a joist on either side of it
+    let xs: Vec<f64> = {
+        let mut x: Vec<f64> = (0..=100).map(|i| l * i as f64 / 100.0).collect();
+        for p in &cases[0].1 {
+            x.push((p.0 - 1e-6).max(0.0));
+            x.push((p.0 + 1e-6).min(l));
+        }
+        x.sort_by(|a, b| a.total_cmp(b));
+        x.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        x
+    };
+    if let Some((_, lines, name, md, vd, f)) = best {
         row.lines = lines;
         row.combo = name;
         row.md = md;
         row.vd = vd;
+        let (w, p) = combined(f);
+        row.curves = Some(Curves {
+            m: xs.iter().map(|x| beam.moment(*x, w, &p)).collect(),
+            v: xs.iter().map(|x| beam.shear(*x, w, &p)).collect(),
+            x: xs.clone(),
+            points: cases[0].1.iter().map(|p| p.0).collect(),
+            ..Default::default()
+        });
     }
     // deflections
     if let (Some(e0), Some(kdef), Some(p2q), Some(p2s), Some(li), Some(ln), Some(lf)) =
@@ -745,6 +803,19 @@ fn one(
                 parts = (g, q, s);
             }
             wf = wf.max(fin);
+        }
+        if let Some(c) = row.curves.as_mut() {
+            for &x in &xs {
+                let (g, q, s) = (wx(0, x), wx(1, x), wx(2, x));
+                c.w_inst.push(g + (q + p0s * s).max(s + p0q * q));
+                c.w_fin.push(
+                    g * (1.0 + kdef)
+                        + (q * (1.0 + p2q * kdef) + s * (p0s + p2s * kdef))
+                            .max(s * (1.0 + p2s * kdef) + q * (p0q + p2q * kdef)),
+                );
+            }
+            c.lim_inst = Some(l / li);
+            c.lim_fin = Some(l / lf);
         }
         row.notes.push(format!(
                 "priehyby okamžité: od G {} mm, od Q {} mm, od S {} mm; E0,mean = {} MPa, kdef = {}, ψ2 = {}",
@@ -1374,6 +1445,47 @@ mod tests {
         let (u0, u1) = inside(DVec2::new(-1.0, 0.0), DVec2::X, &rev).unwrap();
         assert!((u0 - t0).abs() < 1e-9 && (u1 - t1).abs() < 1e-9);
         assert!(inside(DVec2::new(-1.0, 2.0), DVec2::X, &poly).is_none());
+    }
+
+    /// The diagrams along the span agree with the check's own values:
+    /// the largest Md and Vd, w_fin as its criterion, nought at the
+    /// supports (George 2026-12-20, deformed shape).
+    #[test]
+    fn the_curves_follow_the_check() {
+        let (m, _, _) = statics::tests::timber_floor();
+        let t = tables();
+        let ss = statics::Settings::default();
+        let td = statics::take_down(&m, &ss, &t);
+        for r in check(&m, &ss, &t, &td) {
+            let c = r.curves.as_ref().expect("curves");
+            assert!((c.x[0]).abs() < 1e-9 && (c.x.last().unwrap() - r.span).abs() < 1e-9);
+            let mmax = c.m.iter().cloned().fold(0.0, f64::max);
+            assert!(
+                (mmax - r.md).abs() < 0.01 * r.md.max(1.0),
+                "{mmax} {}",
+                r.md
+            );
+            let vmax = c.v.iter().map(|v| v.abs()).fold(0.0, f64::max);
+            assert!(
+                (vmax - r.vd).abs() < 0.01 * r.vd.max(1.0),
+                "{vmax} {}",
+                r.vd
+            );
+            assert!(c.w_fin[0].abs() < 1e-9 && c.w_fin.last().unwrap().abs() < 1e-9);
+            let wf = c.w_fin.iter().cloned().fold(0.0, f64::max);
+            let line = r
+                .lines
+                .iter()
+                .find(|l| l.0.starts_with("Priehyb w_fin"))
+                .unwrap();
+            let lim = c.lim_fin.unwrap();
+            assert!(
+                (wf / lim - line.1.unwrap()).abs() < 0.02,
+                "{} {}",
+                wf / lim,
+                line.1.unwrap()
+            );
+        }
     }
 
     /// The floor of the take-down test (walls 0,3, header 120/200 on 4 m,

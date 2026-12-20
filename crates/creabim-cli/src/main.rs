@@ -628,6 +628,15 @@ fn main() -> ExitCode {
                 creabim_store::save(out, &Document::from_model(m2))
                     .map_err(|e| format!("{out}: {e}"))?;
             }
+            // pdf=<out.pdf>: the protocol with the diagrams
+            if let Some(out) = rest.iter().find_map(|a| a.strip_prefix("pdf=")) {
+                let set = vec![(
+                    "Medzné priehyby:".to_string(),
+                    if ss.floor_plaster { "s omietkou" } else { "bez omietky" }.to_string(),
+                )];
+                std::fs::write(out, creabim_geom::floorreport::pdf(&rows, &set, ""))
+                    .map_err(|e| format!("{out}: {e}"))?;
+            }
             for r in rows {
                 println!(
                     "{} {} {:?} | L {:.3} m | {} / {} | Md {:.2} kNm Vd {:.2} kN ({}) | {}",
