@@ -425,7 +425,11 @@ mod tests {
             ..Default::default()
         };
         let (r, f) = check(&an, &tables());
-        assert!(r.info.iter().any(|i| i.contains("použije sa 0,70")), "{:?}", r.info);
+        assert!(
+            r.info.iter().any(|i| i.contains("použije sa 0,70")),
+            "{:?}",
+            r.info
+        );
         assert!((f.lbd - (0.7 * f.lb_rqd).max(f.lb_min)).abs() < 1e-9);
         let (_, c) = check(
             &Anchor {
