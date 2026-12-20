@@ -1395,6 +1395,110 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
     out
 }
 
+/// The least size, by 50 mm, of each strip (its width) and pad (both
+/// sides) whose design contact pressure σd is over its Rd: each size is
+/// checked again (the footing's own weight and the soil on its ledges by
+/// the size, Rd by its width), the first with σd ≤ Rd is proposed (George
+/// 2026-12-20). The depth is not changed: a footing too shallow is said
+/// so. Only offered, the model is not changed.
+pub fn proposals(
+    model: &Model,
+    td: &TakeDown,
+    tables: &[ParamTable],
+    s: &Settings,
+    fc: &Check,
+) -> Vec<crate::resize::Proposal> {
+    use crate::resize::{self, Proposal};
+    const STEP: f64 = 0.05;
+    const MORE: f64 = 3.0;
+    let mut out = vec![];
+    for row in &fc.rows {
+        let (Some(sd), Some(rd)) = (row.sigma_d, row.rd) else {
+            continue;
+        };
+        if sd <= rd + 1e-9 {
+            continue;
+        }
+        let Some(e) = model.get(row.id) else { continue };
+        let ElementKind::Footing(f) = &e.kind else {
+            continue;
+        };
+        let strip = row.strip;
+        let (b0, l0) = (f.width, f.length);
+        let mut p = Proposal {
+            name: row.name.clone(),
+            ids: vec![row.id],
+            from: if strip {
+                format!("šírka {} m", resize::m2(b0))
+            } else {
+                format!("{} × {} m", resize::m2(b0), resize::m2(l0))
+            },
+            to: None,
+            util: None,
+            note: String::new(),
+            after: vec![],
+        };
+        let shallow = row
+            .lines
+            .iter()
+            .any(|l| l.0.to_lowercase().contains("hĺbka") && l.1.contains("NEVYHOVUJE"));
+        let mut b = resize::step_up(b0 + 1e-4, STEP);
+        let mut l = resize::step_up(l0 + 1e-4, STEP);
+        while b <= b0 + MORE + 1e-9 {
+            let mut e2 = e.clone();
+            if let ElementKind::Footing(f2) = &mut e2.kind {
+                f2.width = b;
+                if !strip {
+                    f2.length = l;
+                }
+            }
+            let Some(m) = resize::with(model, std::slice::from_ref(&e2)) else {
+                break;
+            };
+            // its own weight by its size
+            let mut td2 = td.clone();
+            if strip {
+                if let Some(r) = td2.footings.iter_mut().find(|r| r.id == row.id) {
+                    r.base.g += r.own * (b / b0.max(1e-9) - 1.0);
+                    r.width = b;
+                }
+            } else if let Some(r) = td2.pads.iter_mut().find(|r| r.id == row.id) {
+                let k = b * l / (b0 * l0).max(1e-9);
+                r.base.g += r.own * (k - 1.0);
+                r.area *= k;
+            }
+            let c = check(&m, &td2, tables, s);
+            if let Some(r) = c.rows.iter().find(|r| r.id == row.id) {
+                if let (Some(sd), Some(rd)) = (r.sigma_d, r.rd) {
+                    if sd <= rd + 1e-9 {
+                        p.to = Some(if strip {
+                            format!("šírka {} m", resize::m2(b))
+                        } else {
+                            format!("{} × {} m", resize::m2(b), resize::m2(l))
+                        });
+                        p.util = Some(sd / rd);
+                        p.after = vec![e2];
+                        break;
+                    }
+                }
+            }
+            b += STEP;
+            l += STEP;
+        }
+        if p.to.is_some() && shallow {
+            p.note = "hĺbka založenia nevyhovuje – šírka ju nenahradí, upravte ju zvlášť".into();
+        }
+        if p.to.is_none() {
+            p.note = format!(
+                "ani o {} m väčší základ nevyhovuje – zvážte hlbšie založenie alebo iný spôsob zakladania",
+                resize::m2(MORE)
+            );
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// The soil the footings were checked with, as the report says it: what
 /// was assumed (or found by the survey), the resistance and settlement it
 /// gave, and – for a soil assumed – that it is to be verified before the
@@ -1585,6 +1689,7 @@ pub fn report_text(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::resize;
 
     fn t(id: &str, cols: &[&str], rows: &[&[&str]]) -> ParamTable {
         ParamTable {
@@ -1742,6 +1847,113 @@ pub(crate) mod tests {
         // at 0: Nc = π + 2 (the limit of (11)), Nq = 1, Nγ = 0
         let (nc, nq, ng) = factors(0.0, 1.5);
         assert!((nc - (PI + 2.0)).abs() < 1e-9 && (nq - 1.0).abs() < 1e-9 && ng.abs() < 1e-9);
+    }
+
+    /// A pad too small for the bearing typed gets the least size by 50 mm
+    /// with which σd ≤ Rd (its own weight growing with it); taken over it
+    /// passes, 50 mm less does not.
+    #[test]
+    fn a_pad_too_small_gets_the_least_size_by_50_mm() {
+        use creabim_core::{Column, Element, Footing, Level, Material, Profile, Transaction};
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mat = Element::new(
+            "Betón",
+            ElementKind::Material(Material {
+                density: Some(2500.0),
+                ..Default::default()
+            }),
+        );
+        let mat_id = mat.id;
+        let mut c = Column::new(
+            l,
+            DVec2::ZERO,
+            Profile::Rectangle {
+                width: 0.3,
+                depth: 0.3,
+            },
+        );
+        c.height = Some(3.0);
+        c.material = Some(mat_id);
+        let c = Element::new("Stĺp", ElementKind::Column(c));
+        let col = match &c.kind {
+            ElementKind::Column(x) => x.clone(),
+            _ => unreachable!(),
+        };
+        let mut pad = Footing::under_column(c.id, &col);
+        pad.width = 0.6;
+        pad.length = 0.6;
+        pad.thickness = 0.5;
+        pad.material = Some(mat_id);
+        let pad = Element::new("Pätka", ElementKind::Footing(pad));
+        let pad_id = pad.id;
+        Transaction::new("t")
+            .insert(lv)
+            .insert(mat)
+            .insert(c)
+            .insert(pad)
+            .apply(&mut m)
+            .unwrap();
+        let mut t = statics::template();
+        let add = creabim_core::fireparams::parse(concat!(
+            "#table stat_combination\n#columns key\tvalue\ttext\nexpression\t6.10\t\ngamma_G_sup\t1,35\t\ngamma_G_inf\t1,0\t\ngamma_Q\t1,5\t\nxi\t0,85\t\n",
+            "#table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\ttext\nA\t0,7\t0,5\t0,3\t\nsnow_up_to_1000\t0,5\t0,2\t0\t\n",
+        ));
+        t.retain(|x| {
+            !add.iter().any(|a| a.id == x.id) && !test_tables().iter().any(|a| a.id == x.id)
+        });
+        t.extend(add);
+        t.extend(test_tables());
+        let s = Settings {
+            ground_rd: Some(30.0),
+            soil: Soil {
+                gamma: Some(19.0),
+                terrain: Some(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let td = statics::take_down(&m, &s, &t);
+        let fc = check(&m, &td, &t, &s);
+        let r = fc.rows.iter().find(|r| r.id == pad_id).expect("the pad");
+        assert!(r.sigma_d.unwrap() > 30.0, "{r:?} {:?}", fc.missing);
+        let ps = proposals(&m, &td, &t, &s, &fc);
+        let p = ps
+            .iter()
+            .find(|p| p.ids == vec![pad_id])
+            .expect("a proposal");
+        assert!(p.to.is_some(), "{p:?}");
+        let size = |m: &Model| match &m.get(pad_id).unwrap().kind {
+            ElementKind::Footing(f) => (f.width, f.length),
+            _ => unreachable!(),
+        };
+        let m2 = resize::with(&m, &p.after).unwrap();
+        let (b, l) = size(&m2);
+        assert!(((b * 20.0).round() - b * 20.0).abs() < 1e-9 && (b - l).abs() < 1e-9);
+        let pass = |b: f64| {
+            let mut e = m.get(pad_id).unwrap().clone();
+            if let ElementKind::Footing(f) = &mut e.kind {
+                f.width = b;
+                f.length = b;
+            }
+            let m3 = resize::with(&m, &[e]).unwrap();
+            let td3 = statics::take_down(&m3, &s, &t);
+            let r = check(&m3, &td3, &t, &s)
+                .rows
+                .into_iter()
+                .find(|r| r.id == pad_id)
+                .unwrap();
+            r.sigma_d.unwrap() <= r.rd.unwrap() + 1e-9
+        };
+        assert!(pass(b), "{b}");
+        assert!(!pass(b - 0.05), "{b}");
     }
 
     #[test]

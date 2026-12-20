@@ -71,6 +71,7 @@ pub mod rccolumn;
 pub mod rclintel;
 pub mod recuperation;
 pub mod refrigerant;
+pub mod resize;
 pub mod roofcheck;
 pub mod sanitary;
 pub mod servicecalc;

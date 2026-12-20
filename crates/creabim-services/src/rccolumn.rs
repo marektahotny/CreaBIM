@@ -1331,6 +1331,121 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
     out
 }
 
+/// The least section, by 50 mm, of each RC column that no reinforcement
+/// tried makes pass: the sections at least as large as now each way (a
+/// round one's diameter) from the smallest area, each checked again in
+/// the frame (its stiffness, its own weight), the first that passes with
+/// its least reinforcement is proposed (George 2026-12-20). Only offered,
+/// the model is not changed.
+pub fn proposals(
+    model: &Model,
+    td: &TakeDown,
+    tables: &[ParamTable],
+    s: &Settings,
+    cc: &Columns,
+) -> Vec<crate::resize::Proposal> {
+    use crate::resize::{self, Proposal};
+    const STEP: f64 = 0.05;
+    const STEPS: usize = 10;
+    let mut out = vec![];
+    for (id, c) in &cc.columns {
+        let Ok(c) = c else { continue };
+        if c.ok() {
+            continue;
+        }
+        let Some(e) = model.get(*id) else { continue };
+        let ElementKind::Column(col) = &e.kind else {
+            continue;
+        };
+        let mm = |v: f64| format!("{:.0}", v * 1000.0);
+        let label = |p: &Profile| match p {
+            Profile::Rectangle { width, depth } => format!("{} × {} mm", mm(*width), mm(*depth)),
+            Profile::Round { diameter } => format!("Ø {} mm", mm(*diameter)),
+        };
+        // the sections to try, the smallest area first (the squarer of equal)
+        let mut tries: Vec<Profile> = vec![];
+        match col.profile {
+            Profile::Rectangle { width, depth } => {
+                let (w0, d0) = (resize::step_up(width, STEP), resize::step_up(depth, STEP));
+                for i in 0..=STEPS {
+                    for j in 0..=STEPS {
+                        let (w, d) = (w0 + i as f64 * STEP, d0 + j as f64 * STEP);
+                        if w <= width + 1e-6 && d <= depth + 1e-6 {
+                            continue;
+                        }
+                        tries.push(Profile::Rectangle { width: w, depth: d });
+                    }
+                }
+                tries.sort_by(|a, b| {
+                    let key = |p: &Profile| match p {
+                        Profile::Rectangle { width, depth } => {
+                            (width * depth, (width - depth).abs())
+                        }
+                        _ => (0.0, 0.0),
+                    };
+                    let (x, y) = (key(a), key(b));
+                    x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1))
+                });
+            }
+            Profile::Round { diameter } => {
+                let d0 = resize::step_up(diameter + 1e-4, STEP);
+                for i in 0..=STEPS {
+                    tries.push(Profile::Round {
+                        diameter: d0 + i as f64 * STEP,
+                    });
+                }
+            }
+        }
+        let a0 = col.profile.area().max(1e-9);
+        let mut p = Proposal {
+            name: c.name.clone(),
+            ids: vec![*id],
+            from: label(&col.profile),
+            to: None,
+            util: None,
+            note: String::new(),
+            after: vec![],
+        };
+        for prof in tries {
+            let mut e2 = e.clone();
+            if let ElementKind::Column(c2) = &mut e2.kind {
+                c2.profile = prof;
+            }
+            let Some(m) = resize::with(model, std::slice::from_ref(&e2)) else {
+                break;
+            };
+            let k = prof.area() / a0;
+            let mut td2 = td.clone();
+            if let Some(r) = td2.columns.iter_mut().find(|r| r.id == *id) {
+                r.base.g += r.own * (k - 1.0);
+                r.own *= k;
+                r.area *= k;
+            }
+            let cc2 = check_columns(&m, &td2, tables, s);
+            if let Some((_, Ok(c2))) = cc2.columns.iter().find(|x| x.0 == *id) {
+                if c2.ok() {
+                    p.to = Some(format!("{}, výstuž {}", label(&prof), c2.reinforcement()));
+                    p.util = Some(c2.utilisation());
+                    p.after = vec![e2];
+                    if col.in_wall.is_some() {
+                        p.note =
+                            "stĺp je v stene – overte, či sa väčší prierez do nej zmestí".into();
+                    }
+                    break;
+                }
+            }
+        }
+        if p.to.is_none() {
+            p.note = format!(
+                "ani o {:.0} mm väčší prierez nevyhovuje – zmeňte statickú schému (stuženie, výška, zaťaženie) alebo triedu betónu",
+                STEP * STEPS as f64 * 1000.0
+            );
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// The worst case of a layout: utilisation, NEd, MEd, MRd, λ, λlim, φef,
 /// the frame's model.
 type Worst = (f64, f64, [f64; 2], [f64; 2], [f64; 2], f64, f64, String);
@@ -1980,6 +2095,91 @@ mod tests {
         // SK NA: φ ≥ 10 mm, links ≤ 15φ
         assert!(short.layout.phi >= 10.0);
         assert!(short.links.1 <= 15.0 * short.layout.phi + 1e-9);
+    }
+
+    /// A column no reinforcement makes hold gets the least section by
+    /// 50 mm that does; 50 mm less each way does not.
+    #[test]
+    fn a_column_too_small_gets_the_least_section_by_50_mm() {
+        use creabim_core::{Column, Element, Level, Material, Transaction};
+        let t = combination_tables();
+        let s = Settings {
+            concrete: "C25/30".into(),
+            concrete_exposure: "XC1".into(),
+            col_exposure_out: "XC1".into(),
+            ..Default::default()
+        };
+        let mut m = Model::new();
+        let lv = Element::new(
+            "1. NP",
+            ElementKind::Level(Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = lv.id;
+        let mat = Element::new(
+            "Betón",
+            ElementKind::Material(Material {
+                density: Some(2500.0),
+                ..Default::default()
+            }),
+        );
+        let mat_id = mat.id;
+        let mut c = Column::new(
+            l,
+            DVec2::ZERO,
+            Profile::Rectangle {
+                width: 0.2,
+                depth: 0.2,
+            },
+        );
+        c.height = Some(3.0);
+        c.material = Some(mat_id);
+        let c = Element::new("Stĺp", ElementKind::Column(c));
+        let id = c.id;
+        Transaction::new("t")
+            .insert(lv)
+            .insert(mat)
+            .insert(c)
+            .apply(&mut m)
+            .unwrap();
+        assert!(is_rc(&m, Some(mat_id)), "the material must read as RC");
+        let mut td = statics::take_down(&m, &s, &t);
+        let r = td.columns.iter_mut().find(|r| r.id == id).expect("its row");
+        r.base.g += 1500.0;
+        let cc = check_columns(&m, &td, &t, &s);
+        let c0 = cc.columns.iter().find(|x| x.0 == id).unwrap();
+        assert!(matches!(&c0.1, Ok(c) if !c.ok()), "{c0:?} {:?}", cc.missing);
+        let ps = proposals(&m, &td, &t, &s, &cc);
+        let p = ps.iter().find(|p| p.ids == vec![id]).expect("a proposal");
+        assert!(p.to.is_some(), "{p:?}");
+        let ElementKind::Column(c2) = &p.after[0].kind else {
+            unreachable!()
+        };
+        let Profile::Rectangle { width, depth } = c2.profile else {
+            unreachable!()
+        };
+        let on50 = |v: f64| ((v * 20.0).round() - v * 20.0).abs() < 1e-9;
+        assert!(on50(width) && on50(depth), "{width} {depth}");
+        // one step smaller each way fails
+        let passes = |w: f64, d: f64| {
+            let mut e = m.get(id).unwrap().clone();
+            if let ElementKind::Column(c) = &mut e.kind {
+                c.profile = Profile::Rectangle { width: w, depth: d };
+            }
+            let m3 = crate::resize::with(&m, &[e]).unwrap();
+            let mut td3 = td.clone();
+            let k = w * d / 0.04;
+            let r = td3.columns.iter_mut().find(|r| r.id == id).unwrap();
+            r.base.g += r.own * (k - 1.0);
+            r.own *= k;
+            matches!(check_columns(&m3, &td3, &t, &s).columns.iter().find(|x| x.0 == id), Some((_, Ok(c))) if c.ok())
+        };
+        assert!(passes(width, depth));
+        if width > 0.2 + 1e-9 && depth > 0.2 + 1e-9 {
+            assert!(!passes(width - 0.05, depth - 0.05));
+        }
     }
 
     #[test]
