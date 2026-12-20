@@ -247,6 +247,23 @@ pub fn chimney_outline(model: &Model, part: ElementId) -> Option<Vec<DVec2>> {
     }
 }
 
+/// What a chimney's flashing wraps, in plan: the head's sheet casing
+/// where the chimney has one (it stands on the roof), else the chimney's
+/// own outline.
+pub fn chimney_skin(model: &Model, part: ElementId) -> Option<Vec<DVec2>> {
+    let mut o = chimney_outline(model, part)?;
+    let ElementKind::Part(p) = &model.get(part)?.kind else {
+        return None;
+    };
+    if p.chimney.as_ref().is_some_and(|c| c.has_casing()) {
+        if crate::polygon::signed_area2(&o) < 0.0 {
+            o.reverse();
+        }
+        o = crate::polygon::grown(&o, crate::chimney::Head::CASING_OUT / 1000.0);
+    }
+    Some(o)
+}
+
 /// The roof's top at `p`, of the roof that covers it.
 pub fn roof_top_at(model: &Model, p: DVec2) -> Option<f64> {
     model.iter().find_map(|e| match &e.kind {
@@ -277,7 +294,7 @@ pub fn over_roof(model: &Model, p: glam::DVec3) -> bool {
 
 /// Round the chimney, m: its outline's perimeter.
 pub fn chimney_length(model: &Model, c: &ChimneyFlashing) -> f64 {
-    chimney_outline(model, c.part).map_or(0.0, |o| {
+    chimney_skin(model, c.part).map_or(0.0, |o| {
         (0..o.len())
             .map(|i| o[i].distance(o[(i + 1) % o.len()]))
             .sum()
@@ -309,6 +326,64 @@ impl RoofOutlet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chimneys_flashing_wraps_its_casing() {
+        // ABSOLUT 20 single flue, 380 × 380: the head's casing stands
+        // 65 mm out, so the flashing runs 4 × 0,51 m; KERASTAR has no
+        // casing and is flashed on its own jacket
+        let mut m = Model::new();
+        let lv = crate::Element::new(
+            "L",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let lid = lv.id;
+        let block = crate::chimney::Chimney {
+            system: crate::chimney::System::Absolut,
+            ..Default::default()
+        };
+        let part = |c: crate::chimney::Chimney| {
+            crate::Element::new(
+                "K",
+                ElementKind::Part(crate::parts::Part::chimney(
+                    lid,
+                    c,
+                    DVec2::ZERO,
+                    DVec2::X,
+                    0.0,
+                    6.0,
+                )),
+            )
+        };
+        let (a, k) = (part(block), part(crate::chimney::Chimney::default()));
+        let (aid, kid) = (a.id, k.id);
+        crate::Transaction::new("t")
+            .insert(lv)
+            .insert(a)
+            .insert(k)
+            .apply(&mut m)
+            .unwrap();
+        let perimeter = |o: &[DVec2]| -> f64 {
+            (0..o.len())
+                .map(|i| o[i].distance(o[(i + 1) % o.len()]))
+                .sum()
+        };
+        let len = chimney_length(&m, &ChimneyFlashing::new(aid));
+        assert!((len - 4.0 * 0.51).abs() < 1e-6, "{len}");
+        let bare = chimney_outline(&m, aid).unwrap();
+        assert!(len > perimeter(&bare) + 0.5);
+        let no_head = crate::chimney::Chimney {
+            head: false,
+            ..block
+        };
+        assert!(!no_head.has_casing());
+        let len = chimney_length(&m, &ChimneyFlashing::new(kid));
+        let jacket = perimeter(&chimney_outline(&m, kid).unwrap());
+        assert!((len - jacket).abs() < 1e-9);
+    }
 
     #[test]
     fn a_parapet_capping_comes_out_as_georges() {

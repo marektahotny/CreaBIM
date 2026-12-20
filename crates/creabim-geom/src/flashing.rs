@@ -237,7 +237,7 @@ pub fn capping_substrate(
 /// The flashing round a chimney: up its faces and out over the roof,
 /// following the roof's slope round it.
 fn chimney_mesh(model: &Model, c: &creabim_core::roofmetal::ChimneyFlashing, t: f64) -> TriMesh {
-    let Some(mut o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+    let Some(mut o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
         return TriMesh::default();
     };
     // counter-clockwise: the chimney to the left of the path
@@ -245,20 +245,79 @@ fn chimney_mesh(model: &Model, c: &creabim_core::roofmetal::ChimneyFlashing, t: 
         o.reverse();
     }
     let t = t.max(MIN_SHEET);
-    let path: Vec<DVec3> = o
-        .iter()
-        .map(|p| p.extend(creabim_core::roofmetal::roof_top_at(model, *p).unwrap_or(0.0)))
-        .collect();
-    // x = 0 the chimney's face, out to the right (negative x)
-    let profile = [
-        DVec2::new(0.0, 0.0),
-        DVec2::new(0.0, c.upstand),
-        DVec2::new(-t, c.upstand),
-        DVec2::new(-t, t),
-        DVec2::new(-c.apron, t),
-        DVec2::new(-c.apron, 0.0),
+    let roof = |p: DVec2| creabim_core::roofmetal::roof_top_at(model, p).unwrap_or(0.0);
+    // the face, the upstand's outside and the apron's edge, corner by
+    // corner, each edge in pieces of at most 50 mm so that the sheet lies
+    // on the roof's slope (and over a hip or a ridge) all the way out
+    // (George 2026-12-20: "má to lemovať šikminu strechy")
+    // the sheet stands a few millimetres off the chimney's face: a face
+    // must be nearer than that to show over one drawn first, and the
+    // flashing's zinc grey went under the casing in views (George
+    // 2026-12-20: "farbu daj ako pozink")
+    const OFF: f64 = 0.004;
+    let rings = [
+        creabim_core::polygon::grown(&o, OFF),
+        creabim_core::polygon::grown(&o, OFF + t),
+        creabim_core::polygon::grown(&o, c.apron),
     ];
-    crate::parts::sweep_mesh(&profile, &path, true)
+    let mut pts: [Vec<DVec2>; 3] = Default::default();
+    let n = o.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let k = ((rings[2][i].distance(rings[2][j]) / 0.05).ceil() as usize).max(1);
+        for s in 0..k {
+            let f = s as f64 / k as f64;
+            for r in 0..3 {
+                pts[r].push(rings[r][i].lerp(rings[r][j], f));
+            }
+        }
+    }
+    let mut m = TriMesh::default();
+    let mut quad = |q: [DVec3; 4], out: DVec3| {
+        let nrm = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or_zero();
+        if nrm.dot(out) < 0.0 {
+            m.add_quad([q[3], q[2], q[1], q[0]], -nrm);
+        } else {
+            m.add_quad(q, nrm);
+        }
+    };
+    let n = pts[0].len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let at = |r: usize, k: usize, dz: f64| {
+            let p = pts[r][k];
+            p.extend(roof(p) + dz)
+        };
+        let side = -(pts[0][j] - pts[0][i])
+            .normalize_or_zero()
+            .perp()
+            .extend(0.0);
+        let u = c.upstand;
+        // up the chimney's face: its inside, outside and top
+        quad(
+            [at(0, i, 0.0), at(0, j, 0.0), at(0, j, u), at(0, i, u)],
+            -side,
+        );
+        quad([at(1, i, t), at(1, j, t), at(1, j, u), at(1, i, u)], side);
+        quad(
+            [at(0, i, u), at(0, j, u), at(1, j, u), at(1, i, u)],
+            DVec3::Z,
+        );
+        // out over the roof: on it, its top and its edge
+        quad(
+            [at(0, i, 0.0), at(2, i, 0.0), at(2, j, 0.0), at(0, j, 0.0)],
+            -DVec3::Z,
+        );
+        quad(
+            [at(1, i, t), at(1, j, t), at(2, j, t), at(2, i, t)],
+            DVec3::Z,
+        );
+        quad(
+            [at(2, i, 0.0), at(2, j, 0.0), at(2, j, t), at(2, i, t)],
+            side,
+        );
+    }
+    m
 }
 
 /// A downpipe's outline in plan, round as a 24-gon.
@@ -402,7 +461,7 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
             }
         }
         FlashingItem::Chimney(c) => {
-            let Some(o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+            let Some(o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
                 return out;
             };
             let m = o.iter().copied().sum::<DVec2>() / o.len() as f64;
@@ -414,18 +473,9 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
             if crate::parts::signed_area(&ccw) < 0.0 {
                 ccw.reverse();
             }
-            let n: Vec<DVec2> = (0..ccw.len())
-                .map(|i| {
-                    let a = ccw[i];
-                    let b = ccw[(i + 1) % ccw.len()];
-                    -(b - a).normalize_or_zero().perp()
-                })
-                .collect();
-            let mut closed = ccw.clone();
-            closed.push(ccw[0]);
-            let mut normals = n.clone();
-            normals.push(n[0]);
-            let apron = creabim_core::flashing::offset_line(&closed, &normals, c.apron);
+            // (George 2026-12-20: the apron's edge drawn round the casing)
+            let mut apron = creabim_core::polygon::grown(&ccw, c.apron);
+            apron.push(apron[0]);
             for w in apron.windows(2) {
                 out.push(PlanItem::Line {
                     id: e.id,
@@ -584,7 +634,7 @@ pub fn roof_plan_marks(model: &Model, scale: f64) -> Vec<PlanItem> {
                 (at, -p.inward)
             }
             FlashingItem::Chimney(c) => {
-                let Some(o) = creabim_core::roofmetal::chimney_outline(model, c.part) else {
+                let Some(o) = creabim_core::roofmetal::chimney_skin(model, c.part) else {
                     continue;
                 };
                 let m = o.iter().copied().sum::<DVec2>() / o.len() as f64;

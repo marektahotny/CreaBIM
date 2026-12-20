@@ -251,6 +251,16 @@ const fn abs_large(flue: u16, a: f64, liner: f64, insulation: f64, kg_m: f64) ->
     }
 }
 
+/// KERASTAR's liner wall for flue `d`, mm (IDL 10/2024); a Ø between two
+/// it makes takes the thicker wall.
+fn kerastar_liner(d: u16) -> f64 {
+    KERASTAR
+        .iter()
+        .find(|k| k.flue >= d)
+        .or(KERASTAR.last())
+        .map_or(0.0, |k| k.liner)
+}
+
 /// The ABSOLUT liner and insulation of a flue, mm (IDL 10/2024 p. 1).
 fn absolut_layers(flue: u16) -> (f64, f64) {
     match flue {
@@ -433,6 +443,106 @@ pub struct Chimney {
     /// height above the roof depends on it).
     #[serde(default, skip_serializing_if = "is_zero32")]
     pub input_kw: u32,
+    /// With the maker's prefabricated foot: the cleaning door, the cover
+    /// of the condensate drain and, for ABSOLUT, the insulating base
+    /// (George 2026-12-20).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub foot: bool,
+    /// Where the flue pipe joins: 1–4, the maker's connection heights
+    /// counted from the lowest ([`Foot::connections`]); 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub connection: u8,
+    /// With the maker's head above the roof: cover plate, cone, cap and
+    /// the prefabricated casing.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub head: bool,
+    /// Which face the doors and the connection are on: quarter turns
+    /// from the face to the left of the block's length.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub face: u8,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn is_zero8(v: &u8) -> bool {
+    *v == 0
+}
+
+/// A prefabricated foot, mm (Schiedel detail sheets George sent
+/// 2026-12-20: "Prefabrikovaná komínová päta", "Napojovacie výšky",
+/// ABSOLUT and UNI SMART), every height from the foot's underside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foot {
+    /// The insulating base under it (termoizolačný deliaci prvok).
+    pub base: f64,
+    /// Its height above the base.
+    pub height: f64,
+    /// The cleaning door: width, height, its underside.
+    pub door: (f64, f64, f64),
+    /// The cover of the condensate drain: width, height, its underside.
+    pub cover: (f64, f64, f64),
+    /// The centres of the flue connections the blocks above it allow.
+    pub connections: [f64; 4],
+}
+
+/// ABSOLUT: base 100, foot 1 070; door 270 × 380 from 620, cover
+/// 220 × 220 from 260; connections 1 270, 1 600, 1 940, 2 270 (from the
+/// top of the base, as dimensioned).
+const ABSOLUT_FOOT: Foot = Foot {
+    base: 100.0,
+    height: 1070.0,
+    door: (270.0, 380.0, 620.0),
+    cover: (220.0, 220.0, 260.0),
+    connections: [1270.0, 1600.0, 1940.0, 2270.0],
+};
+
+/// UNI SMART: foot 1 330 on the structural floor; door 270 × 380 from
+/// 650, cover 220 × 220 from 390; connections 1 170, 1 500, 1 830, 2 160.
+const UNI_FOOT: Foot = Foot {
+    base: 0.0,
+    height: 1330.0,
+    door: (270.0, 380.0, 650.0),
+    cover: (220.0, 220.0, 390.0),
+    connections: [1170.0, 1500.0, 1830.0, 2160.0],
+};
+
+/// The head above the roof, mm, measured off the Schiedel sheets' details
+/// of a flat and a pitched roof by their dimensions (200, 50, min. 150;
+/// George 2026-12-20: "skús to podľa výkresov odmerať"), the flue
+/// Ø180–200 drawn: the cover plate 100 past the block each side and 80
+/// thick; the cone 145 tall from Ø flue + 150 to Ø flue + 20; the cap
+/// Ø flue + 20, 150 tall, its top Ø flue + 80, 10 thick; the casing
+/// 15 thick, 65 out from the block, ending at least 150 above the roof.
+pub struct Head;
+
+impl Head {
+    pub const PLATE_OVER: f64 = 100.0;
+    pub const PLATE: f64 = 80.0;
+    pub const CONE: f64 = 145.0;
+    pub const CONE_BASE: f64 = 150.0;
+    pub const CAP_OVER: f64 = 20.0;
+    pub const CAP: f64 = 150.0;
+    pub const TOP_OVER: f64 = 80.0;
+    pub const TOP: f64 = 10.0;
+    pub const CASING_OUT: f64 = 65.0;
+    pub const CASING: f64 = 15.0;
+    pub const CASING_ABOVE_ROOF: f64 = 150.0;
+}
+
+impl System {
+    /// Its prefabricated foot: ABSOLUT's, or UNI SMART's for the UNI and
+    /// STABIL blocks (the same foot); none for KERASTAR.
+    pub fn foot(self) -> Option<Foot> {
+        match self {
+            System::Kerastar => None,
+            System::Absolut => Some(ABSOLUT_FOOT),
+            _ => Some(UNI_FOOT),
+        }
+    }
 }
 
 /// The fuel a chimney's appliances burn.
@@ -482,8 +592,119 @@ impl Default for Chimney {
             shaft: false,
             fuel: Fuel::Solid,
             input_kw: 0,
+            foot: true,
+            connection: 0,
+            head: true,
+            face: 0,
         }
     }
+}
+
+/// Where a chimney's flues and shafts lie in plan.
+struct Cells {
+    outline: Vec<DVec2>,
+    /// Each flue's centre and inner Ø, mm.
+    flues: Vec<(DVec2, u16)>,
+    shafts: Vec<Vec<DVec2>>,
+}
+
+/// A material of a chimney, as drawn in plans and sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layer {
+    /// The block: lightweight concrete.
+    Block,
+    /// A KERASTAR's stainless jacket.
+    Jacket,
+    /// The insulation round a flue: ABSOLUT's foam concrete, KERASTAR's
+    /// mineral wool.
+    Insulation,
+    /// The ceramic liner.
+    Liner,
+    /// The insulating base under the foot.
+    Base,
+    /// The concrete cover plate of the head.
+    Plate,
+    /// The prefabricated casing above the roof.
+    Casing,
+    /// Steel: doors, cone, cap, the flue connection.
+    Steel,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 8] = [
+        Layer::Block,
+        Layer::Jacket,
+        Layer::Insulation,
+        Layer::Liner,
+        Layer::Base,
+        Layer::Plate,
+        Layer::Casing,
+        Layer::Steel,
+    ];
+
+    /// Its number among [`Layer::ALL`].
+    pub fn index(self) -> usize {
+        Layer::ALL.iter().position(|l| *l == self).unwrap_or(0)
+    }
+
+    /// The layer of number `i`.
+    pub fn of_index(i: usize) -> Layer {
+        Layer::ALL.get(i).copied().unwrap_or(Layer::Block)
+    }
+
+    /// Its name in the drawings (the maker's words, no maker named).
+    pub fn label(self) -> &'static str {
+        match self {
+            Layer::Block => "Komínová tvárnica – ľahčený betón",
+            Layer::Jacket => "Plášť komína – nerezová oceľ",
+            Layer::Insulation => "Tepelná izolácia komína",
+            Layer::Liner => "Keramická komínová vložka",
+            Layer::Base => "Termoizolačný deliaci prvok",
+            Layer::Plate => "Krycia doska komína – betón",
+            Layer::Casing => "Prefabrikovaný komínový plášť",
+            Layer::Steel => "Oceľ – dvierka, kónus, krycia hlava, dymovod",
+        }
+    }
+
+    /// How a cut through it is filled.
+    pub fn hatch(self) -> crate::Hatch {
+        match self {
+            Layer::Block | Layer::Plate | Layer::Casing => crate::Hatch::Concrete,
+            Layer::Jacket | Layer::Liner | Layer::Steel => crate::Hatch::Solid,
+            Layer::Insulation | Layer::Base => crate::Hatch::Insulation,
+        }
+    }
+
+    /// Its colour in 3D and the colour drawing styles.
+    pub fn colour(self) -> [f32; 3] {
+        match self {
+            Layer::Block => [0.78, 0.76, 0.72],
+            Layer::Jacket => [0.77, 0.78, 0.79],
+            Layer::Insulation => [0.93, 0.86, 0.45],
+            Layer::Liner => [0.72, 0.42, 0.30],
+            Layer::Base => [0.55, 0.55, 0.55],
+            Layer::Plate => [0.70, 0.70, 0.68],
+            Layer::Casing => [0.62, 0.40, 0.33],
+            Layer::Steel => [0.35, 0.36, 0.38],
+        }
+    }
+
+    /// What it does in the chimney.
+    pub fn function(self) -> crate::LayerFunction {
+        match self {
+            Layer::Insulation | Layer::Base => crate::LayerFunction::Insulation,
+            Layer::Jacket | Layer::Casing | Layer::Steel => crate::LayerFunction::Finish,
+            _ => crate::LayerFunction::Structure,
+        }
+    }
+}
+
+/// One material of a chimney in plan: its outline and holes, m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub layer: Layer,
+    pub outline: Vec<DVec2>,
+    pub holes: Vec<Vec<DVec2>>,
 }
 
 /// Points on a circle, counter-clockwise.
@@ -502,6 +723,12 @@ const SIDES: usize = 48;
 impl Chimney {
     pub fn kind(&self) -> &'static Type {
         self.system.of(self.flue, self.flue2, self.shaft)
+    }
+
+    /// Has a head with its sheet casing above the roof (block systems;
+    /// KERASTAR's head has no maker sheet yet).
+    pub fn has_casing(&self) -> bool {
+        self.head && matches!(self.kind().outer, Outer::Block(..))
     }
 
     /// The same chimney set to type `t`.
@@ -533,9 +760,10 @@ impl Chimney {
         }
     }
 
-    /// Its outline and holes (flues, shafts) in plan, centred on `c`, the
-    /// block's length along `dir`, m.
-    pub fn shape(&self, c: DVec2, dir: DVec2) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
+    /// Where its flues and shafts lie in plan, centred on `c`, the block's
+    /// length along `dir`, m: the outline, each flue's centre and inner Ø
+    /// (mm), and each shaft's rectangle.
+    fn cells(&self, c: DVec2, dir: DVec2) -> Cells {
         let t = self.kind();
         let u = dir.try_normalize().unwrap_or(DVec2::X);
         let v = u.perp();
@@ -548,12 +776,14 @@ impl Chimney {
                 at(x - w / 2.0, y + h / 2.0),
             ]
         };
-        let flue = |x: f64, d: u16| circle(at(x, 0.0), d as f64 / 2000.0, SIDES);
         match t.outer {
-            Outer::Round(d) => (circle(c, d / 2000.0, SIDES), vec![flue(0.0, t.flue)]),
+            Outer::Round(d) => Cells {
+                outline: circle(c, d / 2000.0, SIDES),
+                flues: vec![(c, t.flue)],
+                shafts: vec![],
+            },
             Outer::Block(a, b) => {
                 let outline = rect(0.0, 0.0, a, b);
-                let mut holes = vec![];
                 // flue cells as wide as the block, at its ends
                 let end = (a - b) / 2.0;
                 let (shaft_x, flues) = if t.flue2 > 0 {
@@ -564,20 +794,164 @@ impl Chimney {
                 } else {
                     (0.0, vec![(0.0, t.flue)])
                 };
-                for (x, d) in flues {
-                    holes.push(flue(x, d));
-                }
+                let mut shafts = vec![];
                 if let Some(s) = t.shaft {
                     let n = s.count.max(1) as f64;
                     let gap = (b - n * s.along) / (n + 1.0);
                     for i in 0..s.count.max(1) {
                         let y = -b / 2.0 + gap * (i as f64 + 1.0) + s.along * (i as f64 + 0.5);
-                        holes.push(rect(shaft_x, y, s.across, s.along));
+                        shafts.push(rect(shaft_x, y, s.across, s.along));
                     }
                 }
-                (outline, holes)
+                Cells {
+                    outline,
+                    flues: flues.into_iter().map(|(x, d)| (at(x, 0.0), d)).collect(),
+                    shafts,
+                }
             }
         }
+    }
+
+    /// Its outline and holes (flues, shafts) in plan, centred on `c`, the
+    /// block's length along `dir`, m.
+    pub fn shape(&self, c: DVec2, dir: DVec2) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
+        let cells = self.cells(c, dir);
+        let mut holes: Vec<Vec<DVec2>> = cells
+            .flues
+            .iter()
+            .map(|(p, d)| circle(*p, *d as f64 / 2000.0, SIDES))
+            .collect();
+        holes.extend(cells.shafts);
+        (cells.outline, holes)
+    }
+
+    /// The liner's wall and the insulation round flue `d` of type `t`, mm:
+    /// the type's own where its sheet prints them (KERASTAR, ABSOLUT); an
+    /// ABSOLUT two-flue block's each as the single flue's; UNI SMART, UNI
+    /// ADVANCED PLUS and STABIL, whose sheets print neither, as KERASTAR's
+    /// of that Ø with its 60 mm of mineral wool (George 2026-12-20: "sprav
+    /// to ako pri KERASTAR"), the Ø350 KERASTAR doesn't make with the
+    /// thicker wall of its neighbours.
+    pub fn layers_of(&self, t: &Type, d: u16) -> (f64, f64) {
+        if t.liner > 0.0 && (d == t.flue || t.flue2 == 0) {
+            return (t.liner, t.insulation);
+        }
+        match self.system {
+            System::Absolut => absolut_layers(d),
+            System::Kerastar => (t.liner, t.insulation),
+            _ => (kerastar_liner(d), 60.0),
+        }
+    }
+
+    /// Its materials in plan, centred on `c`, the block's length along
+    /// `dir`, m (George 2026-12-20: each drawn in its own material): the
+    /// block (or a KERASTAR's stainless jacket) with its cells and shafts
+    /// left open, and round each flue its insulation and its ceramic
+    /// liner, as thick as the maker prints them. Where the maker
+    /// prints no thickness, KERASTAR's (see [`Self::layers_of`]); where its
+    /// wool would not fit the block, the liner alone.
+    pub fn pieces(&self, c: DVec2, dir: DVec2) -> Vec<Piece> {
+        let t = self.kind();
+        let cells = self.cells(c, dir);
+        let mut out = vec![];
+        // each flue's radii, mm: the flue, the liner's outside, the
+        // insulation's outside
+        // the insulation where it fits the block: in a two-flue block
+        // sized for thinner layers than KERASTAR's, only the liner
+        let mut wool = true;
+        let (radii, holes) = loop {
+            let radii = |d: u16| {
+                let (liner, insulation) = self.layers_of(t, d);
+                let r0 = d as f64 / 2.0;
+                let r1 = r0 + liner;
+                (r0, r1, r1 + if wool { insulation } else { 0.0 })
+            };
+            let mut holes: Vec<Vec<DVec2>> = cells
+                .flues
+                .iter()
+                .map(|(p, d)| circle(*p, radii(*d).2 / 1000.0, SIDES))
+                .collect();
+            holes.extend(cells.shafts.iter().cloned());
+            let fits = holes.iter().enumerate().all(|(i, h)| {
+                crate::polygon::inside(h, &cells.outline)
+                    && holes[..i].iter().all(|g| !crate::polygon::overlap(h, g))
+            });
+            if fits || !wool {
+                let r: Vec<(f64, f64, f64)> = cells.flues.iter().map(|(_, d)| radii(*d)).collect();
+                break (r, holes);
+            }
+            wool = false;
+        };
+        let ring = |p: DVec2, outer: f64, inner: f64| {
+            (
+                circle(p, outer / 1000.0, SIDES),
+                vec![circle(p, inner / 1000.0, SIDES)],
+            )
+        };
+        let shell = match t.outer {
+            Outer::Round(_) => Layer::Jacket,
+            Outer::Block(..) => Layer::Block,
+        };
+        out.push(Piece {
+            layer: shell,
+            outline: cells.outline.clone(),
+            holes,
+        });
+        for ((p, _), &(r0, r1, r2)) in cells.flues.iter().zip(&radii) {
+            if r2 > r1 + 1e-9 {
+                let (outline, holes) = ring(*p, r2, r1);
+                out.push(Piece {
+                    layer: Layer::Insulation,
+                    outline,
+                    holes,
+                });
+            }
+            if r1 > r0 + 1e-9 {
+                let (outline, holes) = ring(*p, r1, r0);
+                out.push(Piece {
+                    layer: Layer::Liner,
+                    outline,
+                    holes,
+                });
+            }
+        }
+        out
+    }
+
+    /// The face the doors and the connection are on, for a chimney
+    /// centred on `c` with its block's length along `dir`, m: a point on
+    /// it in front of the (first) flue, its outward normal, and how far
+    /// the face lies from the flue's centre.
+    pub fn door_face(&self, c: DVec2, dir: DVec2) -> (DVec2, DVec2, f64) {
+        let u = dir.try_normalize().unwrap_or(DVec2::X);
+        let n = match self.face % 4 {
+            0 => u.perp(),
+            1 => u,
+            2 => -u.perp(),
+            _ => -u,
+        };
+        let cells = self.cells(c, dir);
+        let flue = cells.flues.first().map_or(c, |f| f.0);
+        // the outline's farthest reach along n from the flue
+        let reach = cells
+            .outline
+            .iter()
+            .map(|p| (*p - flue).dot(n))
+            .fold(0.0, f64::max);
+        (flue + n * reach, n, reach)
+    }
+
+    /// Each flue's centre and inner Ø (mm), for a chimney centred on `c`
+    /// with its block's length along `dir`, m.
+    pub fn flues(&self, c: DVec2, dir: DVec2) -> Vec<(DVec2, u16)> {
+        self.cells(c, dir).flues
+    }
+
+    /// The flue connection's centre above the chimney's underside, mm.
+    pub fn connection_height(&self) -> Option<f64> {
+        let f = self.system.foot()?;
+        let i = self.connection.checked_sub(1)? as usize;
+        Some(f.base + f.connections.get(i)?)
     }
 
     /// Where an outline made by [`Self::shape`] sits: its centre and the
@@ -724,6 +1098,77 @@ mod tests {
                 for h in &holes {
                     assert!(crate::polygon::inside(h, &o), "{s:?} {t:?}");
                     for g in &holes {
+                        if !std::ptr::eq(h, g) {
+                            assert!(!crate::polygon::overlap(h, g), "{s:?} {t:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_material_is_as_thick_as_the_maker_prints() {
+        let r = |p: &[DVec2]| {
+            let c = p.iter().copied().sum::<DVec2>() / p.len() as f64;
+            p[0].distance(c) * 1000.0
+        };
+        // ABSOLUT 20: liner 8,5, insulation 35,5 (IDL 10/2024)
+        let c = Chimney {
+            system: System::Absolut,
+            flue: 200,
+            ..Default::default()
+        };
+        let p = c.pieces(DVec2::ZERO, DVec2::X);
+        let kinds: Vec<Layer> = p.iter().map(|x| x.layer).collect();
+        assert_eq!(kinds, vec![Layer::Block, Layer::Insulation, Layer::Liner]);
+        assert!((r(&p[0].holes[0]) - 144.0).abs() < 1e-6);
+        assert!((r(&p[1].outline) - 144.0).abs() < 1e-6);
+        assert!((r(&p[1].holes[0]) - 108.5).abs() < 1e-6);
+        assert!((r(&p[2].holes[0]) - 100.0).abs() < 1e-6);
+        // KERASTAR 200: jacket to Ø342, mineral wool 60
+        let k = Chimney::default().pieces(DVec2::ZERO, DVec2::X);
+        assert_eq!(k[0].layer, Layer::Jacket);
+        assert!((r(&k[0].outline) - 171.0).abs() < 1e-6);
+        assert!((r(&k[1].outline) - 168.5).abs() < 1e-6);
+        // UNI SMART: as KERASTAR's, liner 7 and 60 mm of wool round Ø160
+        let u = Chimney {
+            system: System::UniSmart,
+            flue: 160,
+            flue2: 160,
+            shaft: true,
+            ..Default::default()
+        }
+        .pieces(DVec2::ZERO, DVec2::X);
+        assert_eq!(u.len(), 5);
+        assert_eq!(u[0].holes.len(), 3);
+        assert!((r(&u[0].holes[0]) - 147.0).abs() < 1e-6);
+        assert!((r(&u[2].holes[0]) - 80.0).abs() < 1e-6);
+        // 18 18 in 360 × 670: two rings of wool would overlap, the liner only
+        let u = Chimney {
+            system: System::UniSmart,
+            flue: 180,
+            flue2: 180,
+            ..Default::default()
+        }
+        .pieces(DVec2::ZERO, DVec2::X);
+        let kinds: Vec<Layer> = u.iter().map(|x| x.layer).collect();
+        assert_eq!(kinds, vec![Layer::Block, Layer::Liner, Layer::Liner]);
+        assert_eq!(kerastar_liner(350), 12.0);
+        assert_eq!(kerastar_liner(120), 6.5);
+        // every material inside the block, none overlapping
+        for s in System::ALL {
+            for t in s.types() {
+                let c = Chimney {
+                    system: s,
+                    ..Default::default()
+                }
+                .with(t);
+                let (o, _) = c.shape(DVec2::ZERO, DVec2::X);
+                let holes = &c.pieces(DVec2::ZERO, DVec2::X)[0].holes;
+                for h in holes {
+                    assert!(crate::polygon::inside(h, &o), "{s:?} {t:?}");
+                    for g in holes {
                         if !std::ptr::eq(h, g) {
                             assert!(!crate::polygon::overlap(h, g), "{s:?} {t:?}");
                         }

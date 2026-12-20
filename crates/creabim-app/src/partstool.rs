@@ -948,18 +948,19 @@ fn chimney_fields(ui: &mut egui::Ui, p: &mut Part) -> bool {
             dec(sh.along)
         ));
     }
-    if t.liner > 0.0 {
+    let (liner, insulation) = c.layers_of(t, t.flue);
+    if liner > 0.0 {
         info.push(format!(
             "{}: {} mm",
             crate::i18n::t("Liner wall"),
-            dec(t.liner)
+            dec(liner)
         ));
     }
-    if t.insulation > 0.0 {
+    if insulation > 0.0 {
         info.push(format!(
             "{}: {} mm",
             crate::i18n::t("Insulation"),
-            dec(t.insulation)
+            dec(insulation)
         ));
     }
     if t.kg_m > 0.0 {
@@ -978,6 +979,85 @@ fn chimney_fields(ui: &mut egui::Ui, p: &mut Part) -> bool {
         p.reshape_chimney();
     }
     changed
+}
+
+/// A chimney's foot with its doors, its flue connection and its head
+/// above the roof (George 2026-12-20, the maker's detail sheets).
+fn chimney_parts_fields(ui: &mut egui::Ui, p: &mut Part) -> Option<&'static str> {
+    let c = p.chimney.as_mut()?;
+    let mut label = None;
+    let foot = c.system.foot();
+    if foot.is_some() {
+        if crate::props::switch(ui, &mut c.foot, "Chimney foot with doors")
+            .on_hover_text(crate::i18n::t(
+                "The maker's prefabricated foot: cleaning door 270 × 380 mm, cover of the condensate drain 220 × 220 mm; ABSOLUT on a 100 mm insulating base",
+            ))
+            .changed()
+        {
+            label = Some("Chimney foot");
+        }
+        let mm = |v: f64| format!("{} mm", v.round() as i64);
+        let name = |i: u8| match (i, foot) {
+            (0, _) => crate::i18n::t("None").to_string(),
+            (i, Some(f)) => mm(f.base + f.connections[(i - 1) as usize]),
+            _ => String::new(),
+        };
+        crate::props::row(ui, "Flue connection", |ui| {
+            egui::ComboBox::from_id_salt("chimney_connection")
+                .icon(crate::props::combo_icon)
+                .selected_text(name(c.connection.min(4)))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for i in 0..=4u8 {
+                        if ui.selectable_label(c.connection == i, name(i)).clicked()
+                            && c.connection != i
+                        {
+                            c.connection = i;
+                            label = Some("Flue connection");
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(crate::i18n::t(
+                    "The height of the flue pipe's centre above the chimney's underside, as the maker's connection heights",
+                ));
+        });
+    }
+    let faces = [
+        "Left of the block",
+        "Block's end",
+        "Right of the block",
+        "Block's start",
+    ];
+    crate::props::row(ui, "Doors and connection on", |ui| {
+        egui::ComboBox::from_id_salt("chimney_face")
+            .icon(crate::props::combo_icon)
+            .selected_text(crate::i18n::t(faces[(c.face % 4) as usize]))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for (i, f) in faces.iter().enumerate() {
+                    let i = i as u8;
+                    if ui
+                        .selectable_label(c.face % 4 == i, crate::i18n::t(f))
+                        .clicked()
+                        && c.face % 4 != i
+                    {
+                        c.face = i;
+                        label = Some("Chimney doors face");
+                    }
+                }
+            });
+    });
+    if matches!(c.kind().outer, creabim_core::chimney::Outer::Block(..))
+        && crate::props::switch(ui, &mut c.head, "Chimney head")
+            .on_hover_text(crate::i18n::t(
+                "Cover plate, cone and cap on top, and the prefabricated casing down to 150 mm above the roof; sizes measured off the maker's detail drawings",
+            ))
+            .changed()
+    {
+        label = Some("Chimney head");
+    }
+    label
 }
 
 /// What burns in a chimney's appliances and their rated heat input: the
@@ -1583,6 +1663,9 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
         label = "Chimney type";
     }
     if let Some(l) = chimney_use_fields(ui, p) {
+        label = l;
+    }
+    if let Some(l) = chimney_parts_fields(ui, p) {
         label = l;
     }
     chimney_height_result(ui, model, p);

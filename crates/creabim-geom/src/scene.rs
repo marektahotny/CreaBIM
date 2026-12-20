@@ -1318,6 +1318,7 @@ pub fn is_cutter(model: &Model, id: ElementId) -> bool {
 /// shapes (a cutter that is itself cut cuts with its uncut shape, so cuts
 /// can never loop), and turn the cutters into ghosts.
 fn apply_cuts(model: &Model, items: &mut [SceneItem]) {
+    apply_chimney_cuts(model, items);
     let cuts = all_cuts(model);
     if cuts.is_empty() {
         return;
@@ -1348,6 +1349,59 @@ fn apply_cuts(model: &Model, items: &mut [SceneItem]) {
     for item in items.iter_mut() {
         if original.contains_key(&item.id) {
             item.ghost = true;
+        }
+    }
+}
+
+/// The solid a chimney cuts with: its outline pulled up its full height,
+/// flues and shafts and all (George 2026-12-20: "ako keby to bol kváder").
+pub fn chimney_tool(model: &Model, id: ElementId) -> Option<TriMesh> {
+    let ElementKind::Part(p) = &model.get(id)?.kind else {
+        return None;
+    };
+    p.chimney?;
+    let creabim_core::parts::Form::Extrusion {
+        outline,
+        base,
+        height,
+        plane: None,
+        ..
+    } = &p.form
+    else {
+        return None;
+    };
+    let z = creabim_core::members::elevation(model, p.level) + base;
+    Some(slab_mesh_with_holes(outline, &[], z + height, *height))
+}
+
+/// Cut what each chimney passes through (walls, slabs, roofs, ceilings)
+/// with [`chimney_tool`]: its flues and shafts then run open through them,
+/// and the chimney itself stays drawn.
+fn apply_chimney_cuts(model: &Model, items: &mut [SceneItem]) {
+    let cuts = creabim_core::parts::chimney_cuts(model);
+    if cuts.is_empty() {
+        return;
+    }
+    let mut tools: std::collections::HashMap<ElementId, Option<TriMesh>> =
+        std::collections::HashMap::new();
+    for (target, chimney) in cuts {
+        if !items.iter().any(|i| i.id == target) {
+            continue;
+        }
+        let Some(tool) = tools
+            .entry(chimney)
+            .or_insert_with(|| chimney_tool(model, chimney))
+            .as_ref()
+        else {
+            continue;
+        };
+        for item in items.iter_mut().filter(|i| i.id == target && !i.ghost) {
+            let cut = boolean_mesh(&item.mesh, tool, BoolOp::Difference);
+            // a cut that came out broken is left undone
+            let (v0, v1) = (closed_volume(&item.mesh), closed_volume(&cut));
+            if v1 < v0 + 1e-7 && v1 >= -1e-9 {
+                item.mesh = cut;
+            }
         }
     }
 }
