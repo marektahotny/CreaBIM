@@ -14,7 +14,7 @@ use crate::roofcheck::{self, RoofCheck};
 use crate::statics::{self, Load, TakeDown};
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing;
-use creabim_core::hanger::{self, Hanger};
+use creabim_core::hanger::{self, Hanger, HangerSpec};
 use creabim_core::{ElementId, ElementKind, Model};
 
 /// One hanger's check.
@@ -109,6 +109,96 @@ pub fn check(
         .into_iter()
         .map(|h| one(model, ss, tables, take, roof, &h, gamma, &name_of))
         .collect()
+}
+
+/// The lightest hanger of the catalogue that fits the joist and passes,
+/// for each hanger that does not (George 2026-12-20): every product of
+/// the joist's width no taller than it, each nailing and nail that fits
+/// the members, checked with the same forces; the lightest passing
+/// first, then the fewer nails. Only offered, the model is not changed.
+pub fn proposals(
+    model: &Model,
+    ss: &statics::Settings,
+    tables: &[ParamTable],
+    take: &TakeDown,
+    roof: Option<&RoofCheck>,
+    rows: &[Row],
+) -> Vec<crate::resize::Proposal> {
+    use crate::resize::Proposal;
+    let names = marks(model);
+    let name_of = |id: ElementId| names.get(&id).cloned().unwrap_or_else(|| "prvok".into());
+    let gamma = statics::value(tables, statics::T_TIMBER_GAMMA, "connections", "value");
+    let all = hanger::hangers(model);
+    let mut out = vec![];
+    for row in rows.iter().filter(|r| r.ok() == Some(false)) {
+        let Some(h) = all
+            .iter()
+            .find(|h| h.member == row.member && h.end == row.end)
+        else {
+            continue;
+        };
+        // the candidates: (mass, nails in all, spec)
+        let mut cands: Vec<(f64, u32, f64, HangerSpec)> = vec![];
+        for (_, p) in hanger::fitting(h.joist_b, h.joist_h) {
+            for nailing in hanger::Nailing::ALL {
+                let Some(pat) = p.pattern(nailing) else {
+                    continue;
+                };
+                for (key, nail) in hanger::nails() {
+                    let spec = HangerSpec {
+                        product: p.name.clone(),
+                        nailing,
+                        nail: key,
+                    };
+                    if !hanger::nail_fit(&spec, h.header_b.unwrap_or(1.0), h.joist_b).is_empty() {
+                        continue;
+                    }
+                    cands.push((p.mass, pat.nh + pat.nj, nail.l, spec));
+                }
+            }
+        }
+        cands.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.cmp(&b.1))
+                .then(a.2.total_cmp(&b.2))
+        });
+        let mut p = Proposal {
+            name: row.name.clone(),
+            ids: vec![row.member],
+            from: format!("{}, {} pribitie, {}", row.product, row.nailing, row.nails),
+            to: None,
+            util: None,
+            note: String::new(),
+            after: vec![],
+        };
+        for (_, _, _, spec) in cands {
+            let h2 = Hanger {
+                spec: spec.clone(),
+                ..h.clone()
+            };
+            let r = one(model, ss, tables, take, roof, &h2, gamma, &name_of);
+            if r.ok() == Some(true) {
+                p.to = Some(format!(
+                    "{}, {} pribitie, {}",
+                    r.product, r.nailing, r.nails
+                ));
+                p.util = r.util;
+                if let Some(mut e) = model.get(row.member).cloned() {
+                    if let Some(mut f) = framing::of(&e).cloned() {
+                        f.hangers[row.end] = Some(spec);
+                        framing::apply(&mut e, f);
+                        p.after = vec![e];
+                    }
+                }
+                break;
+            }
+        }
+        if p.to.is_none() {
+            p.note = "žiadna papuča z katalógu pre tento prierez nevyhovuje – zväčšite zavesený prvok alebo ho podoprite".into();
+        }
+        out.push(p);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -391,6 +481,65 @@ mod tests {
             assert!(r.util.unwrap() >= fd / rd - 1e-9, "{r:?}");
             assert!(r.ok() == Some(true), "{r:?}");
             assert!(!r.product.contains("BS"), "no maker's type: {}", r.product);
+        }
+    }
+
+    /// Too small hangers under a heavy floor: each gets the lightest that
+    /// passes; taken over, all pass.
+    #[test]
+    fn a_failing_hanger_gets_the_lightest_that_passes() {
+        let (mut m, _hid, js) = statics::tests::timber_floor();
+        let mut tx = Transaction::new("papuče");
+        for j in &js {
+            let e = m.get(*j).unwrap();
+            let mut e2 = e.clone();
+            if let ElementKind::Beam(b) = &mut e2.kind {
+                let p = hanger::fitting(b.width, b.depth).last().unwrap().1;
+                let f = b.framing.as_mut().unwrap();
+                let mut spec = hanger::suggest(b.width, b.depth).unwrap();
+                spec.product = p.name.clone();
+                if p.partial.is_some() {
+                    spec.nailing = hanger::Nailing::Partial;
+                }
+                f.hangers[0] = Some(spec);
+            }
+            tx = tx.replace(e.clone(), e2);
+        }
+        tx.apply(&mut m).unwrap();
+        let mut t = statics::template();
+        let add = creabim_core::fireparams::parse(concat!(
+            "#table roof_loads\n#columns key\tvalue\tunit\ttext\ntimber_c24\t4,1\tkN/m³\t\n",
+            "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nA_floor\t9,0\t2,0\tA\t\n",
+            "#table stat_combination\n#columns key\tvalue\ttext\nexpression\t6.10\t\ngamma_G_sup\t1,35\t\ngamma_G_inf\t1,0\t\ngamma_Q\t1,5\t\nxi\t0,85\t\n",
+            "#table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\ttext\nA\t0,7\t0,5\t0,3\t\nsnow_up_to_1000\t0,5\t0,2\t0\t\n",
+            "#table stat_timber\n#columns key\trho_k\nC24\t350\n",
+            "#table stat_timber_gamma\n#columns key\tvalue\ttext\nconnections\t1,30\t\n",
+            "#table stat_timber_duration\n#columns key\tclass\ttext\nG\tpermanent\t\nQ\tmedium\t\nS\tmedium\t\n",
+            "#table stat_timber_kmod\n#columns key\tpermanent\tlong\tmedium\tshort\tinstantaneous\nsolid_1\t0,60\t0,70\t0,80\t0,90\t1,10\n",
+        ));
+        t.retain(|x| x.id != statics::T_IMPOSED && !add.iter().any(|a| a.id == x.id));
+        t.extend(add);
+        let ss = statics::Settings::default();
+        let td = statics::take_down(&m, &ss, &t);
+        let rows = check(&m, &ss, &t, &td, None);
+        assert!(rows.iter().any(|r| r.ok() == Some(false)), "{rows:?}");
+        let ps = proposals(&m, &ss, &t, &td, None, &rows);
+        assert_eq!(
+            ps.len(),
+            rows.iter().filter(|r| r.ok() == Some(false)).count()
+        );
+        let mut tx = Transaction::new("návrh");
+        for p in &ps {
+            assert!(p.to.is_some(), "{p:?}");
+            assert!(!p.to.as_ref().unwrap().contains("BS"), "no maker's type");
+            for a in &p.after {
+                tx = tx.replace(m.get(a.id).unwrap().clone(), a.clone());
+            }
+        }
+        tx.apply(&mut m).unwrap();
+        let td2 = statics::take_down(&m, &ss, &t);
+        for r in check(&m, &ss, &t, &td2, None) {
+            assert_eq!(r.ok(), Some(true), "{r:?}");
         }
     }
 }

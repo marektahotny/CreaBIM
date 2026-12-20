@@ -221,10 +221,15 @@ pub fn menu_items(m: &MemberSettings, key: &str) -> Option<Vec<Item>> {
             let item =
                 |n: String| Item::new(format!("framing.section:{n}"), n.clone()).checked(n == now);
             if f.is_some_and(|f| f.role.is_timber()) {
-                framing::timber_sections()
-                    .into_iter()
-                    .map(|s| item(s.name))
-                    .collect()
+                // the sellers' KVH, then the sawn sizes of STN 49 1111
+                let mut v: Vec<Item> = vec![];
+                for s in framing::timber_sections() {
+                    if s.source != "DEKWOOD KVH" && v.len() == framing::KVH.len() {
+                        v.push(Item::Separator);
+                    }
+                    v.push(item(s.name));
+                }
+                v
             } else {
                 let all = framing::steel_sections();
                 let family = |p: &str| -> Vec<Item> {

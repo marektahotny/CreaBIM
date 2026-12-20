@@ -27,6 +27,13 @@ pub struct RoofCheckState {
     pub combo: usize,
     /// The check for the model's revision, the settings and the tables.
     cache: Option<(u64, Settings, usize, RoofCheck)>,
+    /// The sizes proposed for the members that do not pass, likewise.
+    proposals: Option<(
+        u64,
+        Settings,
+        usize,
+        Vec<creabim_services::resize::Proposal>,
+    )>,
 }
 
 const PAGES: [&str; 4] = [
@@ -160,6 +167,23 @@ impl CreaBimApp {
             self.roof_check = Some(st);
             return;
         };
+        // the sizes proposed, when the checks are shown (each size is a
+        // whole check again)
+        if st.page == 1 {
+            let fresh =
+                matches!(&st.proposals, Some((r, s, k, _)) if *r == rev && *s == st.s && *k == tk);
+            if !fresh {
+                let ss = self.roof_statics_settings();
+                let p = roofcheck::proposals(self.doc.model(), &ss, &st.s, &tables, &rc);
+                st.proposals = Some((rev, st.s.clone(), tk, p));
+            }
+        }
+        let props = st
+            .proposals
+            .as_ref()
+            .map(|p| p.3.clone())
+            .unwrap_or_default();
+        let mut take: Option<creabim_services::resize::Proposal> = None;
         let found = roofcheck::results(&rc, &st.s);
         let written = self.is_written(&found);
         let (mut write_now, mut params, mut pdf) = (false, false, false);
@@ -201,7 +225,10 @@ impl CreaBimApp {
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| match st.page {
                     0 => frames_page(ui, &mut st, &rc),
-                    1 => checks_page(ui, &rc, &mut pick),
+                    1 => {
+                        super::staticsui::proposals_ui(ui, &props, &mut take, &mut pick);
+                        checks_page(ui, &rc, &mut pick)
+                    }
                     2 => reactions_page(ui, &rc),
                     _ => sources_page(ui, &rc),
                 });
@@ -219,6 +246,9 @@ impl CreaBimApp {
         }
         if pdf {
             self.roof_check_pdf();
+        }
+        if let Some(p) = take {
+            self.take_proposal(&p);
         }
         self.roof_check = if open { Some(st) } else { None };
     }

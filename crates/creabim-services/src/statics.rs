@@ -537,9 +537,23 @@ pub fn project_tables(own: &[ParamTable]) -> Vec<ParamTable> {
 /// A number of table `id`, row `key`, column `col`; none while the cell
 /// is empty (doplní sa z normy).
 pub fn value(tables: &[ParamTable], id: &str, key: &str, col: &str) -> Option<f64> {
-    let t = tables.iter().find(|t| t.id == id)?;
-    fireparams::number(t.cell(key, col))
+    let found = tables
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| fireparams::number(t.cell(key, col)));
+    // glued laminated timber (GL24h…) has its own table of the same
+    // columns: a timber class not among the solid ones is looked up there
+    // (George 2026-12-20)
+    if found.is_none() && id == T_TIMBER {
+        let t = tables.iter().find(|t| t.id == T_GLULAM)?;
+        return fireparams::number(t.cell(key, col));
+    }
+    found
 }
+
+/// The strength classes of glued laminated timber (EN 1194 / EN 14080),
+/// columns as [`T_TIMBER`]'s.
+pub const T_GLULAM: &str = "stat_glulam";
 
 /// The rows of table `id` as (key, text) for a choice.
 pub fn keys(tables: &[ParamTable], id: &str) -> Vec<(String, String)> {
