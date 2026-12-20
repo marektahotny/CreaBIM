@@ -69,7 +69,8 @@ impl CreaBimApp {
             "roof-pdf" => self.roof_check_pdf(),
             _ if arg.starts_with("roof-force") => {
                 // "roof-force2": the frames' moments drawn (by eye)
-                let n = arg[10..].parse::<usize>().unwrap_or(0).min(2);
+                // ("roof-force3": the deformed shape)
+                let n = arg[10..].parse::<usize>().unwrap_or(0).min(3);
                 self.roof_check_action("statics", "roof");
                 if let Some(st) = self.roof_check.as_mut() {
                     st.force = n;
@@ -340,7 +341,10 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
     let combo = fr
         .combos
         .get(st.combo.min(fr.combos.len().saturating_sub(1)));
-    let size = Vec2::new(ui.available_width().max(300.0), 300.0);
+    // within the window's visible width (a long settings row widens
+    // the content past it)
+    let visible = (ui.clip_rect().right() - ui.cursor().left() - 8.0).max(300.0);
+    let size = Vec2::new(ui.available_width().min(visible).max(300.0), 300.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
