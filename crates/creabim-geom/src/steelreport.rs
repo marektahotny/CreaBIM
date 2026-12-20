@@ -689,9 +689,9 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
     d.page();
     d.heading("5. Posúdenie prvkov – STN EN 1993-1-1:2024");
     d.para(
-        "Posúdenie podľa STN EN 1993-1-1:2024 (2. generácia Eurokódov). Národná príloha k nej \
-         zatiaľ nevyšla, preto sú použité odporúčané hodnoty normy (γM0 = γM1 = 1,00 pri fy podľa \
-         výrobkovej normy). Zaťaženia a kombinácie sú podľa STN EN 1990 a STN EN 1991 \
+        "Posúdenie podľa STN EN 1993-1-1:2024 (2. generácia Eurokódov) s národnou prílohou NA. \
+         NA určuje len postup a) v 5.2.1(1) a vlastnú frekvenciu v 9.2(2)B, ostatné parametre sú \
+         odporúčané hodnoty normy (γM0 = γM1 = 1,00 pri fy podľa výrobkovej normy). Zaťaženia a kombinácie sú podľa STN EN 1990 a STN EN 1991 \
          (1. generácia, s NA) – kombinácia generácií je zvolená vedome, do vydania 2. generácie \
          EN 1990/1991.",
         2.6,
