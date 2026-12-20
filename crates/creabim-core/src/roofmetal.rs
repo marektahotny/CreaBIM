@@ -358,10 +358,7 @@ mod tests {
                 )),
             )
         };
-        let (a, k) = (
-            part(block.clone()),
-            part(crate::chimney::Chimney::default()),
-        );
+        let (a, k) = (part(block), part(crate::chimney::Chimney::default()));
         let (aid, kid) = (a.id, k.id);
         crate::Transaction::new("t")
             .insert(lv)
