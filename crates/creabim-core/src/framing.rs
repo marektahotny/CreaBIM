@@ -56,6 +56,10 @@ pub enum Role {
     /// 2026-12-19), carrying the slab on it; hung on the trámy it butts
     /// into with hangers ([`crate::hanger`]).
     Joist,
+    /// A tie rod (tiahlo, George 2026-12-19): a prefabricated tension rod
+    /// system, a rod threaded M6–M95 with a fork end connector at each
+    /// end pinned to a gusset plate; only pulls. See [`TIE_RODS`].
+    TieRod,
 }
 
 impl Role {
@@ -79,9 +83,14 @@ impl Role {
         Role::Truss,
         Role::Joist,
     ];
-    pub const STEEL: [Role; 3] = [Role::SteelColumn, Role::SteelBeam, Role::BracingRod];
+    pub const STEEL: [Role; 4] = [
+        Role::SteelColumn,
+        Role::SteelBeam,
+        Role::BracingRod,
+        Role::TieRod,
+    ];
     /// The timber, then the steel: the menus' order.
-    pub const ALL: [Role; 18] = [
+    pub const ALL: [Role; 19] = [
         Role::WallPlate,
         Role::Purlin,
         Role::RidgePurlin,
@@ -100,6 +109,8 @@ impl Role {
         Role::SteelColumn,
         Role::SteelBeam,
         Role::BracingRod,
+        // last: the menus' actions number the roles by their place here
+        Role::TieRod,
     ];
 
     pub fn label(self) -> &'static str {
@@ -122,6 +133,7 @@ impl Role {
             Role::BracingRod => "Bracing rod",
             Role::Truss => "Roof truss",
             Role::Joist => "Floor joist",
+            Role::TieRod => "Tie rod",
         }
     }
 
@@ -129,9 +141,15 @@ impl Role {
     pub fn icon(self) -> &'static str {
         match self {
             Role::Post | Role::SteelColumn => "column",
-            Role::BracingRod => "spline",
+            Role::BracingRod | Role::TieRod => "spline",
             _ => "beam",
         }
+    }
+
+    /// A rod of the bracing: a bracing rod or a tie rod, only pulling
+    /// when the calculation takes rods so.
+    pub fn is_rod(self) -> bool {
+        matches!(self, Role::BracingRod | Role::TieRod)
     }
 
     pub fn is_timber(self) -> bool {
@@ -165,6 +183,7 @@ impl Role {
                 | Role::Sprocket
                 | Role::SteelBeam
                 | Role::BracingRod
+                | Role::TieRod
         )
     }
 
@@ -185,6 +204,8 @@ impl Role {
     pub fn default_grade(self) -> &'static str {
         if self.is_timber() {
             "C24"
+        } else if self == Role::TieRod {
+            "S460"
         } else {
             "S235"
         }
@@ -204,6 +225,7 @@ impl Role {
             Role::SteelColumn => "HEA 160",
             Role::SteelBeam => "IPE 200",
             Role::BracingRod => "Ø 16",
+            Role::TieRod => "M20",
             Role::Truss => "45/120",
             Role::Joist => "KVH 80 × 200",
         }
@@ -392,6 +414,9 @@ pub struct Framing {
     /// A bracing rod's turnbuckle (napínák) at its middle.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turnbuckle: bool,
+    /// A tie rod's couplers (spojky) joining its rod's pieces.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub couplers: u8,
     /// A mark typed over the numbered one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
@@ -424,6 +449,10 @@ fn no_hangers(h: &[Option<crate::hanger::HangerSpec>; 2]) -> bool {
     h[0].is_none() && h[1].is_none()
 }
 
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
 fn square_ends(c: &[EndCut; 2]) -> bool {
     c[0] == EndCut::Square && c[1] == EndCut::Square
 }
@@ -440,6 +469,7 @@ impl Framing {
             grade: role.default_grade().into(),
             ends: role.default_ends(),
             turnbuckle: role == Role::BracingRod,
+            couplers: 0,
             mark: None,
             cuts: [EndCut::Square; 2],
             seat: matches!(role, Role::Rafter | Role::HipRafter | Role::ValleyRafter),
@@ -739,6 +769,330 @@ const fn tb(code: &'static str, thread: u32, a: f64, c: f64, k: f64, n: f64) -> 
 pub fn turnbuckle_for(d: f64) -> Option<Turnbuckle> {
     let mm = (d * 1000.0).round() as u32;
     TURNBUCKLES.iter().copied().find(|t| t.thread == mm)
+}
+
+// ---------------------------------------------------------------- tie rods
+
+/// One size of the prefabricated tension rod system (tiahlo) a tie rod
+/// is: its rod, fork end connector, the gusset plate it needs and its
+/// coupler, mm, and the design tension resistance of the whole system,
+/// kN. From the European Technical Assessment ETA-05/0207 of 10 September
+/// 2024 (DIBt, EAD 200032-00-0602; /mnt/project-files/creabim/tiahla/):
+/// Annex B3 (fork end, gusset plate), B4 (rod), B5 (coupler), B11
+/// (Ft,Rd with γM0 1,00 and γM2 1,25 as STN EN 1993-1-1:2024 tab. 8.1
+/// and 1993-1-8 recommend). The maker is the data's source only: it is
+/// never written in an output (George 2026-12-15).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TieRodSize {
+    /// The thread, M6…M95.
+    pub thread: u32,
+    /// The rod's nominal Ø ds, a rolled thread's reduced Ø dr and the
+    /// length o threaded at each end (B4).
+    pub ds: f64,
+    pub dr: f64,
+    pub o: f64,
+    /// The fork end: its length from the pin's centre LDT, its outer Ø
+    /// dA, its width over the fork IB, the pin's Ø d1, its thread
+    /// engagement om and adjustment ± oj (B3).
+    pub ldt: f64,
+    pub da: f64,
+    pub ib: f64,
+    pub pin: f64,
+    pub om: f64,
+    pub oj: f64,
+    /// The gusset plate's least thickness b, width round the pin q (S355
+    /// plate; S235 only to M12, its own q235) and edge past the pin r (B3).
+    pub plate_t: f64,
+    pub q355: f64,
+    pub q235: Option<f64>,
+    pub r: f64,
+    /// A coupler's length LM and least outer Ø for ≥ S355 (B5).
+    pub coupler_l: f64,
+    pub coupler_d: f64,
+    /// Ft,Rd of the system for the rod's grade S520, S470, S460, S355
+    /// (B11); None where the ETA gives no rod of that grade.
+    pub ft_rd: [Option<f64>; 4],
+}
+
+/// The rod grades of a tie rod, in the order of [`TieRodSize::ft_rd`]
+/// (ETA-05/0207 Annex B2: S520, S470 from M16, S460 all, S355J2 to M12).
+pub const TIE_GRADES: [&str; 4] = ["S520", "S470", "S460", "S355"];
+
+impl TieRodSize {
+    /// "M20".
+    pub fn name(&self) -> String {
+        format!("M{}", self.thread)
+    }
+    /// Ft,Rd of the system for the rod's grade, kN.
+    pub fn resistance(&self, grade: &str) -> Option<f64> {
+        let g: String = grade.trim().chars().take(4).collect();
+        let i = TIE_GRADES.iter().position(|x| *x == g)?;
+        self.ft_rd[i]
+    }
+    /// The grades the ETA gives this size's rod in.
+    pub fn grades(&self) -> Vec<&'static str> {
+        TIE_GRADES
+            .iter()
+            .zip(self.ft_rd)
+            .filter(|(_, r)| r.is_some())
+            .map(|(g, _)| *g)
+            .collect()
+    }
+    /// The rod's length, m, of a system `system` m long from pin to pin:
+    /// less a fork end's length each end, plus its thread engagement in
+    /// each (B3, the adjustment at its middle).
+    pub fn rod_length(&self, system: f64) -> f64 {
+        (system - 2.0 * (self.ldt - self.om) / 1000.0).max(0.0)
+    }
+    /// The shortest system from pin to pin, m: each fork end screwed in
+    /// to the end of its adjustment, om + oj (B3), and every piece of
+    /// rod at least its two threaded ends 2 o long (B4); `couplers`
+    /// couplers more pieces, the rods meeting in each coupler's middle.
+    pub fn min_length(&self, couplers: u8) -> f64 {
+        let pieces = couplers as f64 + 1.0;
+        (2.0 * (self.ldt - self.om - self.oj) + pieces * 2.0 * self.o) / 1000.0
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn trs(
+    thread: u32,
+    ds: f64,
+    dr: f64,
+    o: f64,
+    (ldt, da, ib, pin, om, oj): (f64, f64, f64, f64, f64, f64),
+    (plate_t, q355, q235, r): (f64, f64, f64, f64),
+    (coupler_l, coupler_d): (f64, f64),
+    ft_rd: [f64; 4],
+) -> TieRodSize {
+    const fn opt(v: f64) -> Option<f64> {
+        if v > 0.0 {
+            Some(v)
+        } else {
+            None
+        }
+    }
+    TieRodSize {
+        thread,
+        ds,
+        dr,
+        o,
+        ldt,
+        da,
+        ib,
+        pin,
+        om,
+        oj,
+        plate_t,
+        q355,
+        q235: opt(q235),
+        r,
+        coupler_l,
+        coupler_d,
+        ft_rd: [opt(ft_rd[0]), opt(ft_rd[1]), opt(ft_rd[2]), opt(ft_rd[3])],
+    }
+}
+
+/// ETA-05/0207 (2024) sizes M6–M95: thread, ds, dr, o; (LDT, dA, IB, pin Ø
+/// d1, om, oj); (gusset b, q355, q235 or 0, r); (coupler LM, min dM ≥
+/// S355); Ft,Rd kN S520, S470, S460, S355 (0: not given).
+pub const TIE_RODS: [TieRodSize; 19] = [
+    trs(
+        6,
+        6.0,
+        5.21,
+        18.0,
+        (42.0, 9.6, 18.0, 6.0, 10.5, 4.5),
+        (5.0, 16.7, 18.0, 9.3),
+        (34.0, 12.0),
+        [0.0, 0.0, 9.05, 7.39],
+    ),
+    trs(
+        8,
+        8.0,
+        7.04,
+        21.0,
+        (50.0, 12.6, 22.0, 7.0, 12.5, 4.5),
+        (7.0, 21.3, 21.0, 11.8),
+        (40.0, 15.0),
+        [0.0, 0.0, 16.47, 13.44],
+    ),
+    trs(
+        10,
+        10.0,
+        8.86,
+        25.0,
+        (60.0, 15.7, 28.0, 9.0, 15.0, 5.0),
+        (8.0, 26.3, 28.0, 14.8),
+        (40.0, 20.0),
+        [0.0, 0.0, 26.10, 21.30],
+    ),
+    trs(
+        12,
+        12.0,
+        10.68,
+        31.0,
+        (73.0, 18.7, 32.0, 11.0, 18.5, 6.5),
+        (10.0, 31.4, 33.0, 17.8),
+        (50.0, 22.0),
+        [0.0, 0.0, 37.92, 30.94],
+    ),
+    trs(
+        16,
+        16.0,
+        14.50,
+        38.0,
+        (89.0, 25.0, 44.0, 15.0, 22.5, 7.5),
+        (15.0, 41.0, 0.0, 23.8),
+        (62.0, 27.0),
+        [81.22, 78.96, 70.50, 0.0],
+    ),
+    trs(
+        20,
+        20.0,
+        18.16,
+        45.0,
+        (110.0, 31.0, 52.0, 19.0, 27.0, 8.0),
+        (18.0, 53.0, 0.0, 29.3),
+        (78.0, 35.0),
+        [126.9, 123.4, 110.2, 0.0],
+    ),
+    trs(
+        24,
+        24.0,
+        21.80,
+        57.0,
+        (133.0, 37.0, 60.0, 23.0, 34.0, 11.0),
+        (20.0, 66.0, 0.0, 34.8),
+        (94.0, 42.0),
+        [182.7, 177.7, 158.6, 0.0],
+    ),
+    trs(
+        27,
+        27.0,
+        24.80,
+        64.0,
+        (147.0, 42.0, 65.0, 26.0, 37.5, 12.5),
+        (22.0, 77.0, 0.0, 39.3),
+        (104.0, 47.0),
+        [238.1, 231.5, 206.7, 0.0],
+    ),
+    trs(
+        30,
+        30.0,
+        27.46,
+        70.0,
+        (160.0, 46.5, 72.0, 29.0, 42.5, 12.5),
+        (25.0, 83.0, 0.0, 43.3),
+        (120.0, 52.0),
+        [290.6, 282.5, 252.3, 0.0],
+    ),
+    trs(
+        36,
+        36.0,
+        33.12,
+        83.0,
+        (192.0, 53.5, 84.0, 33.0, 51.0, 14.0),
+        (30.0, 97.0, 0.0, 51.3),
+        (140.0, 60.0),
+        [423.4, 411.6, 367.5, 0.0],
+    ),
+    trs(
+        42,
+        42.0,
+        38.78,
+        91.0,
+        (225.0, 63.0, 97.0, 40.0, 55.0, 15.0),
+        (35.0, 117.0, 0.0, 59.8),
+        (158.0, 75.0),
+        [581.1, 564.9, 504.4, 0.0],
+    ),
+    trs(
+        48,
+        48.0,
+        44.43,
+        104.0,
+        (265.0, 74.0, 111.0, 46.0, 62.5, 17.5),
+        (40.0, 134.0, 0.0, 70.3),
+        (180.0, 85.0),
+        [763.7, 742.5, 662.9, 0.0],
+    ),
+    trs(
+        52,
+        52.0,
+        48.43,
+        116.0,
+        (285.0, 80.0, 119.0, 48.0, 70.5, 20.0),
+        (45.0, 143.0, 0.0, 76.0),
+        (195.0, 90.0),
+        [911.3, 885.9, 791.0, 0.0],
+    ),
+    trs(
+        56,
+        56.0,
+        52.09,
+        128.0,
+        (305.0, 86.0, 130.0, 52.0, 77.5, 22.5),
+        (50.0, 152.0, 0.0, 82.5),
+        (210.0, 95.0),
+        [1052.4, 1023.1, 913.5, 0.0],
+    ),
+    trs(
+        60,
+        60.0,
+        56.09,
+        140.0,
+        (335.0, 91.0, 139.0, 56.0, 85.0, 25.0),
+        (55.0, 162.0, 0.0, 88.0),
+        (245.0, 100.0),
+        [1224.5, 1190.5, 1062.9, 0.0],
+    ),
+    trs(
+        64,
+        64.0,
+        59.74,
+        157.0,
+        (380.0, 116.0, 157.0, 65.0, 95.0, 30.0),
+        (55.0, 185.0, 0.0, 107.0),
+        (270.0, 130.0),
+        [1387.2, 1348.7, 1204.2, 0.0],
+    ),
+    trs(
+        76,
+        76.0,
+        71.74,
+        192.0,
+        (460.0, 134.0, 180.0, 75.0, 115.0, 39.0),
+        (65.0, 222.0, 0.0, 129.0),
+        (328.0, 150.0),
+        [2016.2, 1960.2, 1750.2, 0.0],
+    ),
+    trs(
+        85,
+        85.0,
+        80.74,
+        218.0,
+        (520.0, 152.0, 202.0, 85.0, 130.0, 45.0),
+        (75.0, 248.0, 0.0, 149.0),
+        (370.0, 170.0),
+        [2564.9, 2493.7, 2226.5, 0.0],
+    ),
+    trs(
+        95,
+        95.0,
+        90.72,
+        263.0,
+        (580.0, 173.0, 229.0, 95.0, 155.0, 60.0),
+        (85.0, 281.0, 0.0, 159.0),
+        (450.0, 190.0),
+        [3252.0, 3161.6, 2822.9, 0.0],
+    ),
+];
+
+/// A tie rod's size by its section name "M20".
+pub fn tie_rod(name: &str) -> Option<TieRodSize> {
+    let n: u32 = name.trim().strip_prefix('M')?.trim().parse().ok()?;
+    TIE_RODS.iter().copied().find(|t| t.thread == n)
 }
 
 /// A bolt's washer (DIN 440 R, for timber) and nut (DIN 934 / ISO 4032),
@@ -1153,6 +1507,12 @@ pub fn section(name: &str) -> Option<SectionData> {
     {
         return Some(s);
     }
+    if let Some(t) = tie_rod(name) {
+        let mut s = bar(t.ds / 1000.0);
+        s.name = t.name();
+        s.source = "ETA (EAD 200032-00-0602)";
+        return Some(s);
+    }
     if let Some(d) = name.strip_prefix("Ø") {
         let d: f64 = d.trim().replace(',', ".").parse().ok()?;
         return (d > 0.0).then(|| bar(d / 1000.0));
@@ -1234,6 +1594,8 @@ pub fn section_names(role: Role) -> Vec<String> {
         timber_sections().into_iter().map(|s| s.name).collect()
     } else if role == Role::BracingRod {
         BARS.iter().map(|d| format!("Ø {d}")).collect()
+    } else if role == Role::TieRod {
+        TIE_RODS.iter().map(|t| t.name()).collect()
     } else {
         steel_sections().into_iter().map(|s| s.name).collect()
     }
@@ -1686,6 +2048,8 @@ pub struct Position {
     pub members: Vec<ElementId>,
     /// Bracing rods with a turnbuckle.
     pub turnbuckles: usize,
+    /// Tie rods' couplers, all of them.
+    pub couplers: usize,
     /// A truss's shape ([`crate::truss::shape_key`]); empty for others.
     pub key: String,
 }
@@ -1698,11 +2062,15 @@ impl Position {
     pub fn volume(&self) -> f64 {
         self.section.area * self.length * self.count() as f64
     }
-    /// Steel mass of all of them, kg.
+    /// Steel mass of all of them, kg: a tie rod's by its rod's length
+    /// between the fork ends ([`TieRodSize::rod_length`]; the forks,
+    /// pins and couplers, whose masses the ETA gives not, left out).
     pub fn mass(&self) -> Option<f64> {
-        self.section
-            .mass
-            .map(|m| m * self.length * self.count() as f64)
+        let len = match (self.role, tie_rod(&self.section.name)) {
+            (Role::TieRod, Some(t)) => t.rod_length(self.length),
+            _ => self.length,
+        };
+        self.section.mass.map(|m| m * len * self.count() as f64)
     }
     /// The surface of all of them painted, m²: their sides along the
     /// length (the ends left out).
@@ -1739,10 +2107,16 @@ pub fn positions(model: &Model, timber: bool) -> Vec<Position> {
                 && p.mark == f.mark.clone().unwrap_or_default()
         };
         let tb = (f.role == Role::BracingRod && f.turnbuckle) as usize;
+        let cp = if f.role == Role::TieRod {
+            f.couplers as usize
+        } else {
+            0
+        };
         match out.iter_mut().find(|p| same(p)) {
             Some(p) => {
                 p.members.push(e.id);
                 p.turnbuckles += tb;
+                p.couplers += cp;
             }
             None => out.push(Position {
                 mark: f.mark.clone().unwrap_or_default(),
@@ -1752,6 +2126,7 @@ pub fn positions(model: &Model, timber: bool) -> Vec<Position> {
                 length: len,
                 members: vec![e.id],
                 turnbuckles: tb,
+                couplers: cp,
                 key,
             }),
         }
@@ -1793,6 +2168,81 @@ pub fn mark_of(model: &Model, id: ElementId) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ETA-05/0207 Annex B11 against its own formula (Annex A.1):
+    /// Ft,Rd = min(A·fy/γM0; 0,9·As·fu/γM2), γM0 1,00, γM2 1,25, fy and
+    /// fu of Annex B2, As of the ISO metric thread, A the rod's least
+    /// unthreaded section (a rolled thread's dr, a cut one's ds).
+    #[test]
+    fn tie_rod_resistance_matches_eta_formula() {
+        let pitch = [
+            (6, 1.0),
+            (8, 1.25),
+            (10, 1.5),
+            (12, 1.75),
+            (16, 2.0),
+            (20, 2.5),
+            (24, 3.0),
+            (27, 3.0),
+            (30, 3.5),
+            (36, 4.0),
+            (42, 4.5),
+            (48, 5.0),
+            (52, 5.0),
+            (56, 5.5),
+            (60, 5.5),
+            (64, 6.0),
+            (76, 6.0),
+            (85, 6.0),
+            (95, 6.0),
+        ];
+        let fyu = [
+            (520.0, 720.0),
+            (470.0, 700.0),
+            (460.0, 625.0),
+            (355.0, 510.0),
+        ];
+        let mut n = 0;
+        for t in TIE_RODS {
+            let p = pitch.iter().find(|x| x.0 == t.thread).unwrap().1;
+            let d = t.thread as f64;
+            let (d2, d3) = (d - 0.649519 * p, d - 1.226869 * p);
+            let a_s = std::f64::consts::PI / 4.0 * ((d2 + d3) / 2.0).powi(2);
+            for (k, (fy, fu)) in fyu.iter().enumerate() {
+                let Some(ft) = t.ft_rd[k] else { continue };
+                let thread = 0.9 * a_s * fu / 1.25 / 1000.0;
+                let ok = [t.dr, t.ds].iter().any(|dd| {
+                    let a = std::f64::consts::PI / 4.0 * dd * dd * fy / 1000.0;
+                    (a.min(thread) - ft).abs() / ft < 0.003
+                });
+                assert!(ok, "M{} grade {k}: {ft}", t.thread);
+                n += 1;
+            }
+        }
+        assert_eq!(n, 2 * 4 + 15 * 3);
+    }
+
+    #[test]
+    fn tie_rod_sections_and_lengths() {
+        let s = section("M20").unwrap();
+        assert_eq!(s.name, "M20");
+        assert_eq!(s.shape, Shape::Bar);
+        assert!((s.b - 0.020).abs() < 1e-9);
+        let t = tie_rod("M20").unwrap();
+        assert_eq!(t.resistance("S460"), Some(110.2));
+        assert_eq!(t.resistance("S355"), None);
+        assert_eq!(t.grades(), vec!["S520", "S470", "S460"]);
+        assert_eq!(tie_rod("M12").unwrap().grades(), vec!["S460", "S355"]);
+        // 2·(110 − 27 − 8) + 2·45 = 240 mm; a coupler: one more 2·45
+        assert!((t.min_length(0) - 0.240).abs() < 1e-9);
+        assert!((t.min_length(1) - 0.330).abs() < 1e-9);
+        // rod between the forks: 3 m less 2·(110 − 27)
+        assert!((t.rod_length(3.0) - 2.834).abs() < 1e-9);
+        assert_eq!(section_names(Role::TieRod).len(), 19);
+        assert!(Role::TieRod.is_rod() && !Role::TieRod.is_timber());
+        assert_eq!(Framing::new(Role::TieRod).grade, "S460");
+        assert_eq!(Role::ALL.last(), Some(&Role::TieRod));
+    }
 
     #[test]
     fn timber_properties_are_worked_out_from_b_and_h() {

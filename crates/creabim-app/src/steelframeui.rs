@@ -372,7 +372,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Settings, r: &SteelFrame) {
                 .response
                 .on_hover_text(t("Which beams carry the roof: its load goes to the nearest of them in the plan; automatic takes the beams along the slope when there are any"));
             ui.end_row();
-            ui.label(t("Bracing rods"));
+            ui.label(t("Bracing rods and tie rods"));
             ui.checkbox(&mut s.tension_only, t("tension only"))
                 .on_hover_text(t("A rod that would be pressed drops out of the frame (slender rods buckle), as the crossed rods of the sample; off: rods take compression too"));
             ui.end_row();
@@ -831,7 +831,7 @@ fn forces_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementI
             row.text(with(e.max[0]));
             row.text(with(e.min[0]));
             for k in 1..6 {
-                if b.role == Role::BracingRod {
+                if b.role.is_rod() {
                     row.text("—".to_string());
                     continue;
                 }
@@ -842,7 +842,7 @@ fn forces_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementI
                 };
                 row.text(with(p));
             }
-            if b.role == Role::BracingRod {
+            if b.role.is_rod() {
                 row.text("—".to_string());
                 row.text("—".to_string());
             } else {
@@ -988,8 +988,14 @@ fn check_page(
                 row.text(c.note.clone());
                 return;
             }
-            row.text(format!("{}", c.class));
-            row.text(f2(c.lcr.iter().fold(0.0f64, |a, v| a.max(*v))));
+            // a tie rod has no class or buckling length: it only pulls
+            if b.role == Role::TieRod {
+                row.text("—".to_string());
+                row.text("—".to_string());
+            } else {
+                row.text(format!("{}", c.class));
+                row.text(f2(c.lcr.iter().fold(0.0f64, |a, v| a.max(*v))));
+            }
             row.text(pct(c.section));
             row.text(c.member.map_or("—".into(), pct));
             if defl {
@@ -1013,7 +1019,22 @@ fn check_page(
         },
         None,
     );
+    // a tie rod's gusset plate, its pressing or shortness (George
+    // 2026-12-19)
+    for (i, b) in r.bars.iter().enumerate() {
+        if b.role != Role::TieRod {
+            continue;
+        }
+        if let Some(Some(c)) = r.checks.get(i) {
+            if c.verdict != Verdict::NotChecked && !c.note.is_empty() {
+                ui.weak(format!("{} {}: {}", t("Tie rod"), b.mark, c.note));
+            }
+        }
+    }
     ui.weak(t("STN EN 1993-1-1:2024 with its recommended values (no NA yet), loads by STN EN 1990/1991 with NA. Section: 8.2 at every point; buckling: 8.3.1 and 8.3.3, Lcr between columns (β = 1). Lightest that passes: the lightest section of the same kind in the catalogue with the same forces – after changing it compute again (self-weight, stiffness, αcr) and check the joints and anchors."));
+    if r.bars.iter().any(|b| b.role == Role::TieRod) {
+        ui.weak(t("Tie rods: the greatest pull of the ultimate combinations against the design tension resistance Ft,Rd of the whole tension rod system (rod, fork ends, pins, couplers, gusset plates) its European Technical Assessment gives by STN EN 1993-1-1 and 1993-1-8 (γM0 = 1,00, γM2 = 1,25); a tie rod only pulls and is not bent. Shortest length: the fork ends screwed fully in and each piece of rod its two threads long."));
+    }
 }
 
 fn pct(v: f64) -> String {
@@ -1641,6 +1662,30 @@ mod tests {
         } else {
             steelframe::sample_shelter(4, 1.5, 4.0, 2.6, 2.2)
         };
+        // CREABIM_STEEL_TIE=M12:S460: its bracing rods tie rods
+        if let Some((size, grade)) = std::env::var("CREABIM_STEEL_TIE").ok().and_then(|v| {
+            v.split_once(':')
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+        }) {
+            use creabim_core::framing::{self, Role};
+            let rods: Vec<creabim_core::Element> = m
+                .iter()
+                .filter(|e| framing::of(e).is_some_and(|f| f.role == Role::BracingRod))
+                .cloned()
+                .collect();
+            let mut tx = creabim_core::Transaction::new("tie rods");
+            for e in rods {
+                let mut f = framing::of(&e).unwrap().clone();
+                f.role = Role::TieRod;
+                f.turnbuckle = false;
+                f.section = size.clone();
+                f.grade = grade.clone();
+                let mut after = e.clone();
+                framing::apply(&mut after, f);
+                tx = tx.replace(e, after);
+            }
+            tx.apply(&mut m).unwrap();
+        }
         let mut tables = vec![];
         for p in std::env::var("CREABIM_STEEL_TSV")
             .unwrap_or_default()

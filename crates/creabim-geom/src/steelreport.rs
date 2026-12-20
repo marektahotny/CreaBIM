@@ -281,6 +281,7 @@ pub fn pdf_with(
             match b.role {
                 Role::SteelColumn => "stĺp".into(),
                 Role::BracingRod => "tyč".into(),
+                Role::TieRod => "tiahlo".into(),
                 _ if b.carries => "nosník strechy".into(),
                 _ => "nosník".into(),
             },
@@ -327,7 +328,7 @@ pub fn pdf_with(
             num(sct.iz * 1e8, 2),
             creabim_core::steeltables::torsion_constant(&sct.name)
                 .map_or("vypočítané".into(), |v| num(v * 1e8, 2)),
-            sct.source.to_string(),
+            section_source(sct),
         ]);
     }
     d.table(
@@ -463,7 +464,7 @@ pub fn pdf_with(
                 e.min[k]
             }
         };
-        let rod = b.role == Role::BracingRod;
+        let rod = b.role.is_rod();
         rows.push(vec![
             b.mark.clone(),
             b.section.name.clone(),
@@ -501,7 +502,7 @@ pub fn pdf_with(
         .bars
         .iter()
         .enumerate()
-        .filter(|(_, b)| b.role != Role::BracingRod)
+        .filter(|(_, b)| !b.role.is_rod())
         .filter_map(|(bi, b)| {
             let e = r.env.get(bi)?;
             Some(vec![
@@ -665,6 +666,20 @@ pub fn pdf_with(
     d.write()
 }
 
+/// Where a section's values come from, by its product standard: no maker
+/// named in an output (George 2026-12-15, public procurement), the
+/// maker's table kept only as the data's source.
+fn section_source(s: &creabim_core::framing::SectionData) -> String {
+    use creabim_core::framing::Shape;
+    match s.shape {
+        Shape::Hollow if s.hot_finished => "tabuľka podľa EN 10210-2".into(),
+        Shape::Hollow => "tabuľka podľa EN 10219-2".into(),
+        Shape::I | Shape::U => "tabuľka podľa EN 10365".into(),
+        Shape::L => "tabuľka podľa EN 10056-1".into(),
+        _ => s.source.to_string(),
+    }
+}
+
 /// The members' check by STN EN 1993-1-1:2024.
 fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
     if r.checks.is_empty() {
@@ -768,8 +783,16 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
         rows.push(vec![
             b.mark.clone(),
             b.section.name.clone(),
-            format!("{}", c.class),
-            num(lcr, 2),
+            if b.role == Role::TieRod {
+                "—".into()
+            } else {
+                format!("{}", c.class)
+            },
+            if b.role == Role::TieRod {
+                "—".into()
+            } else {
+                num(lcr, 2)
+            },
             pct(c.section),
             c.member.map_or("—".into(), pct),
             format!(" {} {}", pct(c.util), c.what),
@@ -796,11 +819,48 @@ fn check(d: &mut Doc, r: &SteelFrame, s: &Settings) {
     d.para(
         "Využitie: prierez = najväčšie z kritérií 8.2 v bodoch prvku, prút = vzper a ohyb s tlakom \
          8.3; rozhoduje najväčšie zo všetkých kombinácií MSÚ. Najľahší vyhovujúci = najľahší \
-         prierez rovnakého druhu z ponuky (Ferona), ktorý vyhovie s tými istými vnútornými silami \
+         prierez rovnakého druhu z ponuky, ktorý vyhovie s tými istými vnútornými silami \
          – po zmene prierezu treba výpočet zopakovať (zmení sa vlastná tiaž, tuhosť, αcr a \
          rozdelenie síl) a overiť spoje a kotvenie.",
         2.4,
     );
+    // tie rods (George 2026-12-19)
+    let ties: Vec<(&steelframe::Bar, &steelframe::BarCheck)> = r
+        .bars
+        .iter()
+        .zip(&r.checks)
+        .filter(|(b, _)| b.role == Role::TieRod)
+        .filter_map(|(b, c)| c.as_ref().map(|c| (b, c)))
+        .collect();
+    if !ties.is_empty() {
+        d.subheading("Tiahlá");
+        d.para(
+            "Tiahlo = prefabrikovaný systém tiahiel s európskym technickým posúdením (EAD \
+             200032-00-0602): tyč so závitom, vidlicové hlavy s čapmi na styčníkových plechoch, \
+             prípadne spojky. Návrhová únosnosť celého systému v ťahu Ft,Rd = min(A·fy,k/γM0; \
+             0,9·As·fu,k/γM2) podľa STN EN 1993-1-1 a STN EN 1993-1-8, γM0 = 1,00, γM2 = 1,25, \
+             hodnoty z posúdenia systému. Posudzuje sa najväčší ťah z kombinácií MSÚ NEd ≤ Ft,Rd; \
+             tiahlo prenáša len ťah, nesmie byť namáhané ohybom a nie je určené na únavové \
+             namáhanie. Najmenšia dĺžka systému: vidlicové hlavy naskrutkované na koniec \
+             rektifikácie a každý kus tyče aspoň dva závity dlhý.",
+            2.4,
+        );
+        // tie rods alike said once, their marks together
+        let mut said: Vec<(String, Vec<String>)> = vec![];
+        for (b, c) in ties {
+            if c.note.is_empty() {
+                continue;
+            }
+            let what = format!("{} {}: {}", b.section.name, b.grade, c.note);
+            match said.iter_mut().find(|x| x.0 == what) {
+                Some(x) => x.1.push(b.mark.clone()),
+                None => said.push((what, vec![b.mark.clone()])),
+            }
+        }
+        for (what, marks) in said {
+            d.para(&format!("• {} {}", marks.join(", "), what), 2.4);
+        }
+    }
 }
 
 /// The welds at the members' ends and the base plates' friction by STN

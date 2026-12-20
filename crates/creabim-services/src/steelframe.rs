@@ -165,6 +165,8 @@ pub struct Bar {
     pub a: DVec3,
     pub b: DVec3,
     pub ends: [EndFix; 2],
+    /// A tie rod's couplers.
+    pub couplers: u8,
     /// Its finite members in order from `a`, and where each starts along
     /// it, m.
     pub elems: Vec<usize>,
@@ -549,6 +551,7 @@ fn drawn(model: &Model, out: &mut SteelFrame) {
             a,
             b,
             ends: f.ends,
+            couplers: f.couplers,
             elems: vec![],
             at: vec![],
             carries: false,
@@ -585,7 +588,7 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
         pts[i].push((0.0, na));
         pts[i].push((1.0, nb));
     }
-    let rod = |b: &Bar| b.role == Role::BracingRod;
+    let rod = |b: &Bar| b.role.is_rod();
     // an end on another member: at its end, or on its axis between
     for i in 0..n {
         for k in 0..2 {
@@ -720,7 +723,7 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
         let l = b.length();
         let (it, _) = torsion(&b.section);
         let up = up_of(model, b);
-        let is_rod = b.role == Role::BracingRod;
+        let is_rod = b.role.is_rod();
         let col = b.role == Role::SteelColumn;
         b.elems.clear();
         b.at.clear();
@@ -2922,6 +2925,10 @@ fn check_members(
     let catalogue = framing::steel_sections();
     let mut res = vec![];
     for (bi, b) in out.bars.iter().enumerate() {
+        if b.role == Role::TieRod {
+            res.push(Some(tie_check(out, s, bi)));
+            continue;
+        }
         if !sc::checkable(&b.section) {
             res.push(Some(BarCheck {
                 verdict: Verdict::NotChecked,
@@ -3052,6 +3059,132 @@ fn check_members(
     res
 }
 
+/// fy of a tie rod's grade, MPa (ETA-05/0207 Annex B2: Rp0,2).
+fn tie_fy(grade: &str) -> f64 {
+    match grade.trim().get(..4).unwrap_or("") {
+        "S520" => 520.0,
+        "S470" => 470.0,
+        "S460" => 460.0,
+        _ => 355.0,
+    }
+}
+
+/// A tie rod's check (George 2026-12-19): its greatest pull of the
+/// ultimate combinations against the design tension resistance of the
+/// whole system Ft,Rd its ETA gives (rod, fork ends, pins, couplers,
+/// gusset plates: Annex A.1 and B11, by STN EN 1993-1-1 and 1993-1-8,
+/// γM0 1,00, γM2 1,25); no pressing (it only pulls: Annex A.1, the
+/// system not bent); its length not under the shortest the system makes.
+/// The smallest size of the same grade that takes the pull proposed.
+fn tie_check(out: &SteelFrame, s: &Settings, bi: usize) -> BarCheck {
+    let b = &out.bars[bi];
+    let num = |v: f64, p: usize| format!("{v:.p$}").replace('.', ",");
+    let Some(size) = framing::tie_rod(&b.section.name) else {
+        return BarCheck {
+            verdict: Verdict::NotChecked,
+            note: format!("tiahlo „{}“ nie je v ponuke systému", b.section.name),
+            ..Default::default()
+        };
+    };
+    let Some(ft) = size.resistance(&b.grade) else {
+        return BarCheck {
+            verdict: Verdict::NotChecked,
+            note: format!(
+                "systém nemá tiahlo {} v triede {} (len {})",
+                size.name(),
+                b.grade,
+                size.grades().join(", ")
+            ),
+            ..Default::default()
+        };
+    };
+    // the greatest pull and push of the ultimate combinations
+    let (mut nt, mut nt_combo, mut nc) = (0.0_f64, 0usize, 0.0_f64);
+    for (ci, c) in out.combos.iter().enumerate() {
+        if !c.uls {
+            continue;
+        }
+        let Some(sol) = &c.sol else { continue };
+        for &mi in &b.elems {
+            if !sol.active.get(mi).copied().unwrap_or(true) {
+                continue;
+            }
+            let l = out.fe.length(&out.fe.members[mi]);
+            for x in [0.0, l] {
+                let n = sol.forces(mi, x).n;
+                if n > nt {
+                    nt = n;
+                    nt_combo = ci;
+                }
+                nc = nc.min(n);
+            }
+        }
+    }
+    let util = nt / ft;
+    let len = b.length();
+    let lmin = size.min_length(b.couplers);
+    let pressed = !s.tension_only && nc < -0.01;
+    let short = len + 1e-6 < lmin;
+    let plate = format!(
+        "styčníkový plech S355 hr. ≥ {} mm, šírka okolo čapu ≥ {} mm{}, okraj za stredom čapu ≥ {} mm; čap Ø {} mm",
+        num(size.plate_t, 0),
+        num(size.q355, 1),
+        size.q235
+            .map(|q| format!(" (plech S235: ≥ {} mm)", num(q, 1)))
+            .unwrap_or_default(),
+        num(size.r, 1),
+        num(size.pin, 0),
+    );
+    let mut notes = vec![];
+    if pressed {
+        notes.push(format!(
+            "tlak {} kN: tiahlo prenáša len ťah – počítaj tyče len na ťah alebo použi prút",
+            num(-nc, 2)
+        ));
+    }
+    if short {
+        notes.push(format!(
+            "dĺžka {} m je kratšia ako najmenšia dĺžka systému {} m",
+            num(len, 3),
+            num(lmin, 3)
+        ));
+    }
+    notes.push(plate);
+    // the smallest of the same grade taking the pull
+    let best = framing::TIE_RODS
+        .iter()
+        .filter_map(|t| t.resistance(&b.grade).map(|r| (t, r)))
+        .find(|(t, r)| nt <= *r && len + 1e-6 >= t.min_length(b.couplers))
+        .map(|(t, r)| (t.name(), nt / r));
+    let passes = util <= 1.0 && !pressed && !short;
+    let verdict = match (&best, passes) {
+        _ if pressed => Verdict::NoneFits,
+        (Some(bst), true) if bst.0 != size.name() => Verdict::Lighter,
+        (_, true) => Verdict::Passes,
+        (Some(_), false) => Verdict::Heavier,
+        (None, false) => Verdict::NoneFits,
+    };
+    BarCheck {
+        fy: tie_fy(&b.grade),
+        class: 1,
+        util,
+        what: format!("tiahlo N,Ed ≤ Ft,Rd = {} kN (ETA)", num(ft, 2)),
+        combo: nt_combo,
+        section: util,
+        member: None,
+        w: None,
+        lcr: vec![],
+        curve: String::new(),
+        proposal: if matches!(verdict, Verdict::Lighter | Verdict::Heavier) {
+            best
+        } else {
+            None
+        },
+        verdict,
+        note: notes.join("; "),
+    }
+}
+
 fn describe(out: &SteelFrame, e: &frame3d::Error) -> String {
     match e {
         frame3d::Error::Mechanism { node, dof } => {
@@ -3112,7 +3245,7 @@ fn envelopes(out: &mut SteelFrame) {
                         }
                         seen[bi] = true;
                     }
-                } else if b.role != Role::BracingRod {
+                } else if !b.role.is_rod() {
                     for st in 1..10 {
                         let s = l * st as f64 / 10.0;
                         let (v, w) = sol.deflection(&out.fe, mi, s);
@@ -3180,7 +3313,7 @@ pub fn results(r: &SteelFrame, s: &Settings) -> ResultSet {
             V::num("n_max", "N max (ťah +)", e.max[0].v, Unit::None),
             V::num("n_min", "N min (tlak −)", e.min[0].v, Unit::None),
         ];
-        if b.role != Role::BracingRod {
+        if !b.role.is_rod() {
             let my = if e.max[4].v.abs() >= e.min[4].v.abs() {
                 e.max[4].v
             } else {
@@ -3727,5 +3860,73 @@ mod tests {
             "{:?}",
             r.waits
         );
+    }
+    /// Tie rods (George 2026-12-19): the greatest pull against the ETA's
+    /// Ft,Rd, the smallest size of the grade taking it proposed, a size
+    /// not made in the grade not checked.
+    #[test]
+    fn tie_rods_are_checked_against_the_systems_resistance() {
+        let mut m = bosaniho_shelter();
+        let rods: Vec<creabim_core::Element> = m
+            .iter()
+            .filter(|e| framing::of(e).is_some_and(|f| f.role == Role::BracingRod))
+            .cloned()
+            .collect();
+        assert!(!rods.is_empty());
+        let mut tx = creabim_core::Transaction::new("tiahla");
+        for (k, e) in rods.iter().enumerate() {
+            let mut f = framing::of(e).unwrap().clone();
+            f.role = Role::TieRod;
+            f.turnbuckle = false;
+            // one of them in a grade the size is not made in
+            (f.section, f.grade) = if k == 0 {
+                ("M20".into(), "S355".into())
+            } else {
+                ("M30".into(), "S460".into())
+            };
+            let mut after = e.clone();
+            framing::apply(&mut after, f);
+            tx = tx.replace(e.clone(), after);
+        }
+        tx.apply(&mut m).unwrap();
+        let s = Settings {
+            roof_g: Some(0.3 / 1.375),
+            snow: Some(1.4 / 1.375),
+            wind: false,
+            ..Default::default()
+        };
+        let mut t = tables();
+        t.extend(crate::steelcheck::test_tables());
+        let r = calc(&m, &statics::Settings::default(), &s, &t);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let ties: Vec<usize> = (0..r.bars.len())
+            .filter(|&i| r.bars[i].role == Role::TieRod)
+            .collect();
+        assert_eq!(ties.len(), rods.len());
+        let mut checked = 0;
+        for &i in &ties {
+            let c = r.checks[i].as_ref().unwrap();
+            if r.bars[i].section.name == "M20" {
+                assert_eq!(c.verdict, Verdict::NotChecked, "{c:?}");
+                assert!(c.note.contains("S355"), "{}", c.note);
+                continue;
+            }
+            checked += 1;
+            let n = r.env[i].max[0].v.max(0.0);
+            assert!((c.util - n / 252.3).abs() < 1e-6, "{} {n}", c.util);
+            assert!(
+                c.note.contains("styčníkový plech S355 hr. ≥ 25 mm"),
+                "{}",
+                c.note
+            );
+            // M30 is far more than a shelter's bracing needs: a smaller
+            // one of S460 is proposed, and it takes the pull
+            assert_eq!(c.verdict, Verdict::Lighter, "{c:?}");
+            let (name, u) = c.proposal.clone().unwrap();
+            let p = framing::tie_rod(&name).unwrap();
+            assert!(p.thread < 30 && u <= 1.0);
+            assert!((u - n / p.resistance("S460").unwrap()).abs() < 1e-6);
+        }
+        assert!(checked > 0);
     }
 }
