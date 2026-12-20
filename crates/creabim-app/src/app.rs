@@ -34,6 +34,8 @@ use std::collections::HashMap;
 mod actionbar;
 #[path = "airbalanceui.rs"]
 mod airbalanceui;
+#[path = "anchorageui.rs"]
+mod anchorageui;
 #[path = "appmenu.rs"]
 pub(crate) mod appmenu;
 #[path = "areasui.rs"]
@@ -582,6 +584,8 @@ pub struct CreaBimApp {
     steel_frame: Option<steelframeui::SteelFrameState>,
     /// The typed timber connection's window.
     timber_joint: Option<timberjointui::TimberJointState>,
+    /// The typed bar anchorage's window.
+    anchorage: Option<anchorageui::AnchorageState>,
     /// The cooling load window, while it is open.
     cooling: Option<creabim_services::coolingload::Settings>,
     /// The air balance window is open.
@@ -869,6 +873,7 @@ impl CreaBimApp {
             rebar_place: None,
             steel_frame: None,
             timber_joint: None,
+            anchorage: None,
             cooling: None,
             air_balance: false,
             ducts_written: false,
@@ -16095,6 +16100,7 @@ impl eframe::App for CreaBimApp {
             rebar_window,
             steel_frame_window,
             timber_joint_window,
+            anchorage_window,
             cooling_window,
             air_balance_window,
             ducts_window,

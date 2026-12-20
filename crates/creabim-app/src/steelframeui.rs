@@ -1366,31 +1366,33 @@ pub(super) fn result_grid(ui: &mut egui::Ui, id: &str, res: &BoltResult) {
     for i in &res.info {
         ui.add(egui::Label::new(egui::RichText::new(i).weak()).wrap());
     }
-    egui::Grid::new(id)
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            ui.strong(t("Check"));
-            ui.strong(t("Action"));
-            ui.strong(t("Resistance"));
-            ui.strong(t("Utilisation"));
-            ui.end_row();
-            for l in &res.lines {
-                ui.label(&l.what);
-                ui.label(&l.ed);
-                ui.label(&l.rd);
-                let col = if l.ok { ui.visuals().text_color() } else { err };
-                let u = if l.util.is_finite() {
-                    format!("{} %", pct(l.util))
-                } else if l.ok {
-                    t("meets").to_string()
-                } else {
-                    t("does not meet").to_string()
-                };
-                ui.colored_label(col, u);
+    if !res.lines.is_empty() {
+        egui::Grid::new(id)
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                ui.strong(t("Check"));
+                ui.strong(t("Action"));
+                ui.strong(t("Resistance"));
+                ui.strong(t("Utilisation"));
                 ui.end_row();
-            }
-        });
+                for l in &res.lines {
+                    ui.label(&l.what);
+                    ui.label(&l.ed);
+                    ui.label(&l.rd);
+                    let col = if l.ok { ui.visuals().text_color() } else { err };
+                    let u = if l.util.is_finite() {
+                        format!("{} %", pct(l.util))
+                    } else if l.ok {
+                        t("meets").to_string()
+                    } else {
+                        t("does not meet").to_string()
+                    };
+                    ui.colored_label(col, u);
+                    ui.end_row();
+                }
+            });
+    }
     if !res.missing.is_empty() {
         ui.colored_label(
             warn,
