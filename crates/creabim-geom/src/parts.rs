@@ -3,7 +3,7 @@
 //! `creabim_core::parts` and `creabim_core::site`).
 
 use crate::plan::{Pen, PlanItem};
-use crate::scene::{slab_mesh_with_holes, SceneItem, PLAIN_SURFACE};
+use crate::scene::{slab_mesh, slab_mesh_with_holes, SceneItem, PLAIN_SURFACE};
 use crate::triangulate::triangulate;
 use crate::TriMesh;
 use creabim_core::parts::{Form, Part};
@@ -536,22 +536,19 @@ pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneIt
     else {
         return None;
     };
+    use creabim_core::chimney::{Head, Layer};
     let (at, dir) = creabim_core::chimney::Chimney::placement(outline);
     let z = members::elevation(model, p.level) + base;
     let own = creabim_core::material_of(model, e);
     let mut out = vec![];
-    for piece in c.pieces(at, dir) {
-        let l = piece.layer;
-        let shell = matches!(
-            l,
-            creabim_core::chimney::Layer::Block | creabim_core::chimney::Layer::Jacket
-        );
+    let mut push = |mesh: TriMesh, l: Layer| {
+        let shell = matches!(l, Layer::Block | Layer::Jacket);
         let material = own.filter(|_| shell);
         let (color, surface) =
             material.map_or((l.colour(), PLAIN_SURFACE), |(_, m)| (m.color, m.surface()));
         out.push(SceneItem {
             id: e.id,
-            mesh: slab_mesh_with_holes(&piece.outline, &piece.holes, z + height, *height),
+            mesh,
             color,
             surface,
             ghost: false,
@@ -564,8 +561,133 @@ pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneIt
             }),
             finish: None,
         });
+    };
+    let mm = |v: f64| v / 1000.0;
+    let foot = c.system.foot().filter(|_| c.foot);
+    // the insulating base under the foot (George's sheets: ABSOLUT 100 mm)
+    let lift = foot.map_or(0.0, |f| mm(f.base)).min(*height);
+    if lift > 0.0 {
+        push(
+            slab_mesh_with_holes(outline, &[], z + lift, lift),
+            Layer::Base,
+        );
+    }
+    for piece in c.pieces(at, dir) {
+        push(
+            slab_mesh_with_holes(&piece.outline, &piece.holes, z + height, height - lift),
+            piece.layer,
+        );
+    }
+    // the doors and the flue connection on the face picked
+    let (face, n, _) = c.door_face(at, dir);
+    let t = n.perp();
+    let on_face = |w: f64, out: f64| {
+        vec![
+            face - t * (w / 2.0),
+            face + t * (w / 2.0),
+            face + t * (w / 2.0) + n * out,
+            face - t * (w / 2.0) + n * out,
+        ]
+    };
+    if let Some(f) = foot {
+        for (w, h, from) in [f.door, f.cover] {
+            let z0 = z + mm(f.base + from);
+            if z0 + mm(h) <= z + height {
+                push(
+                    slab_mesh(&on_face(mm(w), 0.025), z0 + mm(h), mm(h)),
+                    Layer::Steel,
+                );
+            }
+        }
+    }
+    if let Some(h) = c.connection_height().filter(|h| mm(*h) < *height) {
+        let d = c.flues(at, dir).first().map_or(c.flue, |f| f.1);
+        let r = mm(d as f64) / 2.0;
+        let a = face.extend(z + mm(h));
+        let b = a + (n * 0.2).extend(0.0);
+        let mut m = TriMesh::default();
+        crate::mep::lathe(
+            &mut m,
+            &[(a, 0.0), (a, r), (b, r), (b, 0.0)],
+            (b - a).normalize(),
+        );
+        push(m, Layer::Steel);
+    }
+    // the head above the roof: cover plate, cone, cap; the casing down to
+    // 150 mm over the roof (block systems: KERASTAR's has no sheet yet)
+    if c.head && matches!(c.kind().outer, creabim_core::chimney::Outer::Block(..)) {
+        let top = z + height;
+        let plate = grown(outline, mm(Head::PLATE_OVER));
+        push(
+            slab_mesh(&plate, top + mm(Head::PLATE), mm(Head::PLATE)),
+            Layer::Plate,
+        );
+        let z1 = top + mm(Head::PLATE);
+        for (fc, d) in c.flues(at, dir) {
+            let d = d as f64;
+            let c0 = fc.extend(z1);
+            let c1 = fc.extend(z1 + mm(Head::CONE));
+            let c2 = fc.extend(z1 + mm(Head::CONE + Head::CAP));
+            let c3 = fc.extend(z1 + mm(Head::CONE + Head::CAP + Head::TOP));
+            let (rb, rc, rt) = (
+                mm(d + Head::CONE_BASE) / 2.0,
+                mm(d + Head::CAP_OVER) / 2.0,
+                mm(d + Head::TOP_OVER) / 2.0,
+            );
+            let mut m = TriMesh::default();
+            crate::mep::lathe(
+                &mut m,
+                &[
+                    (c0, 0.0),
+                    (c0, rb),
+                    (c1, rc),
+                    (c2, rc),
+                    (c2, rt),
+                    (c3, rt),
+                    (c3, 0.0),
+                ],
+                DVec3::Z,
+            );
+            push(m, Layer::Steel);
+        }
+        // where the chimney leaves the roof
+        let rules =
+            creabim_core::chimneycheck::Rules::read(&creabim_core::room::project_tables(model));
+        let roof = creabim_core::chimneycheck::check_part(model, e.id, p, &rules)
+            .and_then(|f| f.roof)
+            .map(|r| r.penetration);
+        if let Some(r) = roof {
+            let from = r + mm(Head::CASING_ABOVE_ROOF);
+            if from < top - 0.05 {
+                let outer = grown(outline, mm(Head::CASING_OUT));
+                let inner = grown(outline, mm(Head::CASING_OUT - Head::CASING));
+                push(
+                    slab_mesh_with_holes(&outer, &[inner], top, top - from),
+                    Layer::Casing,
+                );
+            }
+        }
     }
     Some(out)
+}
+
+/// A convex counter-clockwise outline grown by `d` all round.
+fn grown(poly: &[DVec2], d: f64) -> Vec<DVec2> {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b, c) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+            // outward normals of the two edges at b (outline counter-clockwise)
+            let n1 = -(b - a).normalize_or_zero().perp();
+            let n2 = -(c - b).normalize_or_zero().perp();
+            let k = 1.0 + n1.dot(n2);
+            if k < 1e-6 {
+                b + n1 * d
+            } else {
+                b + (n1 + n2) * (d / k)
+            }
+        })
+        .collect()
 }
 
 /// The scene items of a part or a site element: a void as a see-through

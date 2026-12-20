@@ -443,6 +443,106 @@ pub struct Chimney {
     /// height above the roof depends on it).
     #[serde(default, skip_serializing_if = "is_zero32")]
     pub input_kw: u32,
+    /// With the maker's prefabricated foot: the cleaning door, the cover
+    /// of the condensate drain and, for ABSOLUT, the insulating base
+    /// (George 2026-12-20).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub foot: bool,
+    /// Where the flue pipe joins: 1–4, the maker's connection heights
+    /// counted from the lowest ([`Foot::connections`]); 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub connection: u8,
+    /// With the maker's head above the roof: cover plate, cone, cap and
+    /// the prefabricated casing.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub head: bool,
+    /// Which face the doors and the connection are on: quarter turns
+    /// from the face to the left of the block's length.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub face: u8,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn is_zero8(v: &u8) -> bool {
+    *v == 0
+}
+
+/// A prefabricated foot, mm (Schiedel detail sheets George sent
+/// 2026-12-20: "Prefabrikovaná komínová päta", "Napojovacie výšky",
+/// ABSOLUT and UNI SMART), every height from the foot's underside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foot {
+    /// The insulating base under it (termoizolačný deliaci prvok).
+    pub base: f64,
+    /// Its height above the base.
+    pub height: f64,
+    /// The cleaning door: width, height, its underside.
+    pub door: (f64, f64, f64),
+    /// The cover of the condensate drain: width, height, its underside.
+    pub cover: (f64, f64, f64),
+    /// The centres of the flue connections the blocks above it allow.
+    pub connections: [f64; 4],
+}
+
+/// ABSOLUT: base 100, foot 1 070; door 270 × 380 from 620, cover
+/// 220 × 220 from 260; connections 1 270, 1 600, 1 940, 2 270 (from the
+/// top of the base, as dimensioned).
+const ABSOLUT_FOOT: Foot = Foot {
+    base: 100.0,
+    height: 1070.0,
+    door: (270.0, 380.0, 620.0),
+    cover: (220.0, 220.0, 260.0),
+    connections: [1270.0, 1600.0, 1940.0, 2270.0],
+};
+
+/// UNI SMART: foot 1 330 on the structural floor; door 270 × 380 from
+/// 650, cover 220 × 220 from 390; connections 1 170, 1 500, 1 830, 2 160.
+const UNI_FOOT: Foot = Foot {
+    base: 0.0,
+    height: 1330.0,
+    door: (270.0, 380.0, 650.0),
+    cover: (220.0, 220.0, 390.0),
+    connections: [1170.0, 1500.0, 1830.0, 2160.0],
+};
+
+/// The head above the roof, mm, measured off the Schiedel sheets' details
+/// of a flat and a pitched roof by their dimensions (200, 50, min. 150;
+/// George 2026-12-20: "skús to podľa výkresov odmerať"), the flue
+/// Ø180–200 drawn: the cover plate 100 past the block each side and 80
+/// thick; the cone 145 tall from Ø flue + 150 to Ø flue + 20; the cap
+/// Ø flue + 20, 150 tall, its top Ø flue + 80, 10 thick; the casing
+/// 15 thick, 65 out from the block, ending at least 150 above the roof.
+pub struct Head;
+
+impl Head {
+    pub const PLATE_OVER: f64 = 100.0;
+    pub const PLATE: f64 = 80.0;
+    pub const CONE: f64 = 145.0;
+    pub const CONE_BASE: f64 = 150.0;
+    pub const CAP_OVER: f64 = 20.0;
+    pub const CAP: f64 = 150.0;
+    pub const TOP_OVER: f64 = 80.0;
+    pub const TOP: f64 = 10.0;
+    pub const CASING_OUT: f64 = 65.0;
+    pub const CASING: f64 = 15.0;
+    pub const CASING_ABOVE_ROOF: f64 = 150.0;
+}
+
+impl System {
+    /// Its prefabricated foot: ABSOLUT's, or UNI SMART's for the UNI and
+    /// STABIL blocks (the same foot); none for KERASTAR.
+    pub fn foot(self) -> Option<Foot> {
+        match self {
+            System::Kerastar => None,
+            System::Absolut => Some(ABSOLUT_FOOT),
+            _ => Some(UNI_FOOT),
+        }
+    }
 }
 
 /// The fuel a chimney's appliances burn.
@@ -492,6 +592,10 @@ impl Default for Chimney {
             shaft: false,
             fuel: Fuel::Solid,
             input_kw: 0,
+            foot: true,
+            connection: 0,
+            head: true,
+            face: 0,
         }
     }
 }
@@ -516,10 +620,27 @@ pub enum Layer {
     Insulation,
     /// The ceramic liner.
     Liner,
+    /// The insulating base under the foot.
+    Base,
+    /// The concrete cover plate of the head.
+    Plate,
+    /// The prefabricated casing above the roof.
+    Casing,
+    /// Steel: doors, cone, cap, the flue connection.
+    Steel,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 4] = [Layer::Block, Layer::Jacket, Layer::Insulation, Layer::Liner];
+    pub const ALL: [Layer; 8] = [
+        Layer::Block,
+        Layer::Jacket,
+        Layer::Insulation,
+        Layer::Liner,
+        Layer::Base,
+        Layer::Plate,
+        Layer::Casing,
+        Layer::Steel,
+    ];
 
     /// Its number among [`Layer::ALL`].
     pub fn index(self) -> usize {
@@ -538,15 +659,19 @@ impl Layer {
             Layer::Jacket => "Plášť komína – nerezová oceľ",
             Layer::Insulation => "Tepelná izolácia komína",
             Layer::Liner => "Keramická komínová vložka",
+            Layer::Base => "Termoizolačný deliaci prvok",
+            Layer::Plate => "Krycia doska komína – betón",
+            Layer::Casing => "Prefabrikovaný komínový plášť",
+            Layer::Steel => "Oceľ – dvierka, kónus, krycia hlava, dymovod",
         }
     }
 
     /// How a cut through it is filled.
     pub fn hatch(self) -> crate::Hatch {
         match self {
-            Layer::Block => crate::Hatch::Concrete,
-            Layer::Jacket | Layer::Liner => crate::Hatch::Solid,
-            Layer::Insulation => crate::Hatch::Insulation,
+            Layer::Block | Layer::Plate | Layer::Casing => crate::Hatch::Concrete,
+            Layer::Jacket | Layer::Liner | Layer::Steel => crate::Hatch::Solid,
+            Layer::Insulation | Layer::Base => crate::Hatch::Insulation,
         }
     }
 
@@ -557,14 +682,18 @@ impl Layer {
             Layer::Jacket => [0.77, 0.78, 0.79],
             Layer::Insulation => [0.93, 0.86, 0.45],
             Layer::Liner => [0.72, 0.42, 0.30],
+            Layer::Base => [0.55, 0.55, 0.55],
+            Layer::Plate => [0.70, 0.70, 0.68],
+            Layer::Casing => [0.62, 0.40, 0.33],
+            Layer::Steel => [0.35, 0.36, 0.38],
         }
     }
 
     /// What it does in the chimney.
     pub fn function(self) -> crate::LayerFunction {
         match self {
-            Layer::Insulation => crate::LayerFunction::Insulation,
-            Layer::Jacket => crate::LayerFunction::Finish,
+            Layer::Insulation | Layer::Base => crate::LayerFunction::Insulation,
+            Layer::Jacket | Layer::Casing | Layer::Steel => crate::LayerFunction::Finish,
             _ => crate::LayerFunction::Structure,
         }
     }
@@ -781,6 +910,42 @@ impl Chimney {
             }
         }
         out
+    }
+
+    /// The face the doors and the connection are on, for a chimney
+    /// centred on `c` with its block's length along `dir`, m: a point on
+    /// it in front of the (first) flue, its outward normal, and how far
+    /// the face lies from the flue's centre.
+    pub fn door_face(&self, c: DVec2, dir: DVec2) -> (DVec2, DVec2, f64) {
+        let u = dir.try_normalize().unwrap_or(DVec2::X);
+        let n = match self.face % 4 {
+            0 => u.perp(),
+            1 => u,
+            2 => -u.perp(),
+            _ => -u,
+        };
+        let cells = self.cells(c, dir);
+        let flue = cells.flues.first().map_or(c, |f| f.0);
+        // the outline's farthest reach along n from the flue
+        let reach = cells
+            .outline
+            .iter()
+            .map(|p| (*p - flue).dot(n))
+            .fold(0.0, f64::max);
+        (flue + n * reach, n, reach)
+    }
+
+    /// Each flue's centre and inner Ø (mm), for a chimney centred on `c`
+    /// with its block's length along `dir`, m.
+    pub fn flues(&self, c: DVec2, dir: DVec2) -> Vec<(DVec2, u16)> {
+        self.cells(c, dir).flues
+    }
+
+    /// The flue connection's centre above the chimney's underside, mm.
+    pub fn connection_height(&self) -> Option<f64> {
+        let f = self.system.foot()?;
+        let i = self.connection.checked_sub(1)? as usize;
+        Some(f.base + f.connections.get(i)?)
     }
 
     /// Where an outline made by [`Self::shape`] sits: its centre and the
