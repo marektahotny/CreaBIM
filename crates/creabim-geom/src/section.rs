@@ -2027,6 +2027,16 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // there, each network dashed with its symbols and code, each symbol
     // in place of its sketch
     if matches!(kind, creabim_core::ViewKind::Plan { .. }) && v.graphics.range.is_site() {
+        // the roof's sheet metal (gutters, downpipes, chimney flashing,
+        // capping…) belongs to the roof plan, not the site plan (George
+        // 2026-12-20: "lemovanie komína… aj odkvapový žľab… vypni pre
+        // situáciu")
+        d.items.retain(|it| {
+            !matches!(
+                model.get(it.id()).map(|e| &e.kind),
+                Some(ElementKind::Flashing(_))
+            )
+        });
         crate::netlines::net_lines(model, &mut d.items, v.scale / 1000.0);
         crate::turningplan::turning_lines(model, &mut d.items, v.scale / 1000.0);
         crate::roadplan::road_lines(model, &mut d.items, v.scale / 1000.0);
