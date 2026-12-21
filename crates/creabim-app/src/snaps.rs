@@ -1295,6 +1295,24 @@ impl Snapper {
         })
     }
 
+    /// The straight edge under the pointer at `cursor`, in the snapper's
+    /// own coordinates, where the settings let helper lines come from it.
+    pub fn straight_edge(
+        &self,
+        cfg: &SnapSettings,
+        cursor: Pos2,
+        project: &dyn Fn(DVec3) -> Option<Pos2>,
+    ) -> Option<(DVec3, DVec3)> {
+        if !cfg.allows(SnapKind::OnTempGuide) {
+            return None;
+        }
+        let s = self.snap(cfg, cursor, project, None, None)?;
+        match self.reference_at(&s)? {
+            Reference::Edge { a, b, arc: None } => Some((a, b)),
+            _ => None,
+        }
+    }
+
     /// A point cloud's slice as the plan shows it: its points snap.
     pub fn add_cloud(
         &mut self,
