@@ -291,7 +291,8 @@ fn components(m: &TriMesh) -> Vec<TriMesh> {
             parent[b] = a;
         }
     }
-    let mut groups: std::collections::HashMap<usize, TriMesh> = Default::default();
+    // by the first corner, so the parts come in the same order every time
+    let mut groups: std::collections::BTreeMap<usize, TriMesh> = Default::default();
     for (k, t) in m.indices.chunks_exact(3).enumerate() {
         let r = root(&mut parent, tris[k][0]);
         let g = groups.entry(r).or_default();

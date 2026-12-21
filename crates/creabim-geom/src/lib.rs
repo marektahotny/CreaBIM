@@ -28,6 +28,7 @@ pub mod detail;
 pub mod doclist;
 pub mod docset;
 pub mod drainsections;
+pub mod drawcompare;
 pub mod ductsection;
 pub mod dxfout;
 pub mod elplan;
