@@ -371,6 +371,7 @@ impl PlanGraphics {
             .iter()
             .find(|c| c.category == category)
             .map(|c| c.pen)
+            .or_else(|| self.pen_of(category.parent()?))
     }
 
     /// The pens a view at 1:`scale` draws with.

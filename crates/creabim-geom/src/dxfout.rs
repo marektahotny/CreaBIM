@@ -897,7 +897,7 @@ fn encode(text: &str, version: DxfVersion) -> String {
 pub fn layer_of(
     model: &Model,
     id: creabim_core::ElementId,
-    cutters: &std::collections::HashSet<creabim_core::ElementId>,
+    cutters: &creabim_core::visibility::Kinds,
 ) -> String {
     // a utility network on a layer of its kind
     if let Some(n) = crate::netlines::net_of(model, id) {
@@ -916,12 +916,12 @@ pub fn layer_of(
 fn fills_of(
     model: &Model,
     id: creabim_core::ElementId,
-    cutters: &std::collections::HashSet<creabim_core::ElementId>,
+    cutters: &creabim_core::visibility::Kinds,
 ) -> bool {
     model
         .get(id)
         .and_then(|e| creabim_core::visibility::Category::of(e, cutters))
-        != Some(creabim_core::visibility::Category::Objects)
+        .is_none_or(|c| !c.is_in(creabim_core::visibility::Category::Objects))
 }
 
 /// Draws `drawing` on the canvas, each element's lines on the layer of

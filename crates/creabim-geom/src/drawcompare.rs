@@ -11,7 +11,7 @@
 
 use crate::paper::{self, Anchor, Canvas, PaperMap, Stroke};
 use crate::schedule::Schedule;
-use creabim_core::visibility::{cutters, Category};
+use creabim_core::visibility::{cutters, Category, Kinds};
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -205,7 +205,7 @@ impl Canvas for Notes {
 pub struct Keys<'a> {
     model: &'a Model,
     made: HashMap<ElementId, String>,
-    cutters: std::collections::HashSet<ElementId>,
+    cutters: Kinds,
 }
 
 impl<'a> Keys<'a> {

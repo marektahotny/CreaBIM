@@ -227,12 +227,16 @@ impl Looks {
             }
             // the view's overrides: its category's, then its own
             let ours = |o: &&styles::Override| match o.target {
-                Target::Category(c) => c == cat,
+                Target::Category(c) => cat.is_in(c),
                 Target::Element(id) => id == e.id,
             };
             let mut overrides: Vec<&styles::Override> =
                 v.look.overrides.iter().filter(ours).collect();
-            overrides.sort_by_key(|o| matches!(o.target, Target::Element(_)));
+            // the wider category's, its own, the element's
+            overrides.sort_by_key(|o| match o.target {
+                Target::Category(c) => u8::from(c == cat),
+                Target::Element(_) => 2,
+            });
             // the view's own weight for it wins over the rules below
             let weighted = overrides
                 .iter()

@@ -2943,7 +2943,8 @@ pub(crate) fn category_pens(
     if graphics.category_pens.is_empty() {
         return;
     }
-    let cutters = std::collections::HashSet::new();
+    // the terminals share the furniture's pen, the parts of a category its
+    let cutters = creabim_core::visibility::Kinds::default();
     let mut of: std::collections::HashMap<ElementId, Option<Pen>> = Default::default();
     for it in items.iter_mut() {
         let (PlanItem::Line { id, pen, .. }
