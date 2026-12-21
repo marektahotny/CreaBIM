@@ -1114,6 +1114,158 @@ fn foundations_legend(b: &mut Builder, level: ElementId, name: &str) -> ElementI
     })
 }
 
+/// The site plan's view: seen from above with the footprint (on any
+/// level, whatever its scale), else a small-scale plan of `bottom` seen
+/// from above (its "outer walls only" switched off). Another profession's
+/// copy of it is not it.
+fn site_view(b: &Builder, bottom: ElementId) -> Option<ElementId> {
+    let on = |v: &View, l: ElementId| matches!(v.kind, ViewKind::Plan { level, .. } if level == l);
+    let site = |e: &Element, v: &View| {
+        matches!(v.kind, ViewKind::Plan { .. })
+            && v.graphics.range.is_site()
+            && other_profession_view(v)
+            && other_profession(&e.name).is_none()
+    };
+    b.find(|e, v| site(e, v) && on(v, bottom))
+        .or_else(|| b.find(site))
+        .or_else(|| b.find(|_, v| on(v, bottom) && v.graphics.range.from_above && v.scale > 150.0))
+}
+
+/// The sheet `view` stands on.
+fn sheet_with(m: &Model, view: ElementId) -> Option<ElementId> {
+    m.iter().find_map(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.view == view => Some(vp.sheet),
+        _ => None,
+    })
+}
+
+/// The map put in (its drawings and orthophoto) shown in the site plan
+/// `site` too, when it shows none of it: a site plan made after the map
+/// was put in (George 2026-12-21: the map made only the "3D terén" plan).
+fn show_map(b: &mut Builder, site: ElementId) {
+    let Some(group) = b.m.project_info().map(|(_, p)| p.map_group.clone()) else {
+        return;
+    };
+    let map: Vec<Element> = group
+        .iter()
+        .filter_map(|id| b.m.get(*id))
+        .filter(|e| matches!(e.kind, ElementKind::Reference(_)))
+        .cloned()
+        .collect();
+    let has =
+        |e: &Element| matches!(&e.kind, ElementKind::Reference(r) if r.shown_in.contains(&site));
+    if map.iter().any(has) {
+        return;
+    }
+    for old in map {
+        let mut now = old.clone();
+        if let ElementKind::Reference(r) = &mut now.kind {
+            r.shown_in.push(site);
+        }
+        let one = Transaction::new("one").replace(old.clone(), now.clone());
+        if one.apply(&mut b.m).is_ok() {
+            let tx = std::mem::replace(&mut b.tx, Transaction::new(""));
+            b.tx = tx.replace(old, now);
+            b.fixed = true;
+        }
+    }
+}
+
+/// Lays `view` in a free spot of `sheet`.
+fn lay_on(b: &mut Builder, sheet: ElementId, view: ElementId, at: DVec2) {
+    let vp = crate::sheet::new_viewport(&b.m, sheet, view, at);
+    b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
+    b.fixed = true;
+}
+
+/// Part C: the site plan seen from above on the lowest storey `bottom`,
+/// its legend, the area data and the identification, on `C00_SIT_001`.
+/// Returns the site plan's view.
+fn site_part(b: &mut Builder, bottom: ElementId) -> ElementId {
+    let site = site_view(b, bottom).unwrap_or_else(|| {
+        let mut v = View::plan(bottom);
+        v.graphics.range.from_above = true;
+        v.graphics.range.footprint = true;
+        v.scale = 200.0;
+        b.view(tr("Site plan"), v)
+    });
+    show_map(b, site);
+    // its legend, always: the map's lines, the building, the networks
+    // drawn now or later (George 2026-11-29: a site plan made before its
+    // networks never got one)
+    let legend = b.find(|_, v| v.site_legend).unwrap_or_else(|| {
+        let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+        v.site_legend = true;
+        b.view(tr("Site plan legend"), v)
+    });
+    // beside it the area data and the identification of the construction
+    let schedule = |b: &mut Builder, c: ScheduleCategory, name: &str| {
+        b.find(|_, v| matches!(v.kind, ViewKind::Schedule { category, .. } if category == c))
+            .unwrap_or_else(|| b.view(tr(name), View::schedule(c)))
+    };
+    let figures = schedule(b, ScheduleCategory::BuildingFigures, "Area data");
+    let ident = schedule(b, ScheduleCategory::Identification, "Identification data");
+    const NUMBER: &str = "C00_SIT_001";
+    b.sheet(
+        NUMBER.into(),
+        tr("Site plan"),
+        &[site, legend, figures, ident],
+    );
+    // the sheet was there but the site plan is on none (deleted and made
+    // again): back on it
+    if sheet_with(&b.m, site).is_none() {
+        let sheet = b.m.iter().find_map(|e| match &e.kind {
+            ElementKind::Sheet(s) if s.number == NUMBER => Some(e.id),
+            _ => None,
+        });
+        if let Some(sheet) = sheet {
+            let at = crate::sheet::free_spot(&b.m, sheet, site);
+            lay_on(b, sheet, site, at);
+        }
+    }
+    // a site plan's sheet made before: its legend beside it, once
+    if let (None, Some(sheet)) = (sheet_with(&b.m, legend), sheet_with(&b.m, site)) {
+        let at = crate::sheet::legend_spot(&b.m, sheet, legend);
+        lay_on(b, sheet, legend, at);
+    }
+    site
+}
+
+/// The site plan's sheet, its drawing made first when the project has
+/// none: the site plan alone, without the rest of the drawing set, and
+/// with no walls drawn yet too (George 2026-12-21: "neviem vytvorit
+/// vykres situacia"). The transaction is empty when nothing is missing;
+/// none for a project with no level.
+pub fn site_plan_sheet(model: &Model) -> Option<(Transaction, ElementId)> {
+    let levels = levels::sorted(model);
+    let walled = |id: ElementId| {
+        model
+            .iter()
+            .any(|e| matches!(&e.kind, ElementKind::Wall(w) if w.level == id))
+    };
+    let bottom = levels
+        .iter()
+        .find(|l| walled(l.0))
+        .or_else(|| levels.iter().find(|l| l.2.elevation > -1.0))
+        .or_else(|| levels.first())?
+        .0;
+    let mut b = Builder {
+        m: model.clone(),
+        tx: Transaction::new("Site plan drawing"),
+        made: Made::default(),
+        fixed: false,
+    };
+    if let Some(site) = site_view(&b, bottom) {
+        if let Some(sheet) = sheet_with(&b.m, site) {
+            show_map(&mut b, site);
+            return Some((b.tx, sheet));
+        }
+    }
+    let site = site_part(&mut b, bottom);
+    let sheet = sheet_with(&b.m, site)?;
+    Some((b.tx, sheet))
+}
+
 /// The house a new project's sections and elevations are set round, m.
 const FRAME: DVec2 = DVec2::new(10.0, 8.0);
 
@@ -1194,57 +1346,7 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
     };
 
     // C: the site, seen from above
-    let site = b
-        .find(|_, v| {
-            matches!(v.kind, ViewKind::Plan { level, .. } if level == bottom.0)
-                && v.graphics.range.from_above
-                && v.scale > 150.0
-        })
-        .unwrap_or_else(|| {
-            let mut v = View::plan(bottom.0);
-            v.graphics.range.from_above = true;
-            v.graphics.range.footprint = true;
-            v.scale = 200.0;
-            b.view(tr("Site plan"), v)
-        });
-    // its legend, always: the map's lines, the building, the networks
-    // drawn now or later (George 2026-11-29: a site plan made before its
-    // networks never got one)
-    let legend = Some(b.find(|_, v| v.site_legend).unwrap_or_else(|| {
-        let mut v = View::schedule(ScheduleCategory::ServicesLegend);
-        v.site_legend = true;
-        b.view(tr("Site plan legend"), v)
-    }));
-    // beside it the area data and the identification of the construction
-    let figures = schedule(&mut b, ScheduleCategory::BuildingFigures, "Area data");
-    let ident = schedule(
-        &mut b,
-        ScheduleCategory::Identification,
-        "Identification data",
-    );
-    b.sheet(
-        "C00_SIT_001".into(),
-        tr("Site plan"),
-        &std::iter::once(site)
-            .chain(legend)
-            .chain([figures, ident])
-            .collect::<Vec<_>>(),
-    );
-    // a site plan's sheet made before: its legend beside it, once
-    if let Some(legend) = legend {
-        let placed = |m: &Model, v: ElementId| {
-            m.iter().find_map(|e| match &e.kind {
-                ElementKind::Viewport(vp) if vp.view == v => Some(vp.sheet),
-                _ => None,
-            })
-        };
-        if let (None, Some(sheet)) = (placed(&b.m, legend), placed(&b.m, site)) {
-            let at = crate::sheet::legend_spot(&b.m, sheet, legend);
-            let vp = crate::sheet::new_viewport(&b.m, sheet, legend, at);
-            b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
-            b.fixed = true;
-        }
-    }
+    site_part(&mut b, bottom.0);
 
     // D S01 ASR: foundations, a plan a storey, the roof, sections,
     // elevations, the lists of windows and doors
@@ -2307,6 +2409,69 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    /// George 2026-12-21 "neviem vytvorit vykres situacia": the site
+    /// plan's drawing alone, with no wall drawn; asked again it only opens;
+    /// with the site plan deleted and its sheet left, back on that sheet.
+    #[test]
+    fn the_site_plan_drawing_alone() {
+        let mut doc = Document::new();
+        let level = creabim_core::Level {
+            elevation: 0.0,
+            height: 3.0,
+        };
+        doc.commit(
+            Transaction::new("Levels").insert(Element::new("1. NP", ElementKind::Level(level))),
+        )
+        .unwrap();
+        let (tx, sheet) = site_plan_sheet(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(numbers(doc.model()), ["C00_SIT_001"]);
+        let (tx, again) = site_plan_sheet(doc.model()).unwrap();
+        assert!(tx.ops.is_empty());
+        assert_eq!(again, sheet);
+
+        // the site plan deleted with its viewport, the sheet left
+        let site = |m: &Model| {
+            m.iter().find_map(|e| match &e.kind {
+                ElementKind::View(v) if v.graphics.range.is_site() => Some(e.clone()),
+                _ => None,
+            })
+        };
+        let view = site(doc.model()).unwrap();
+        let tx = Transaction::new("Delete").remove_cascade(doc.model(), view.id);
+        doc.commit(tx).unwrap();
+        let (tx, again) = site_plan_sheet(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(again, sheet);
+        assert_eq!(numbers(doc.model()), ["C00_SIT_001"]);
+        assert!(sheet_with(doc.model(), site(doc.model()).unwrap().id) == Some(sheet));
+
+        // a map put in while there was no site plan in it: shown there too
+        let map = creabim_core::Reference::new(
+            creabim_core::RefSource::Dxf {
+                path: "situacia.dxf".into(),
+                unit: Some(1.0),
+            },
+            vec![],
+        );
+        let map = Element::new("Map", ElementKind::Reference(map));
+        let id = map.id;
+        doc.commit(Transaction::new("Map").insert(map)).unwrap();
+        let info = creabim_core::ProjectInfo {
+            map_group: vec![id],
+            ..Default::default()
+        };
+        let tx = creabim_core::set_project(doc.model(), info);
+        doc.commit(tx).unwrap();
+        let (tx, _) = site_plan_sheet(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let shown = match &doc.model().get(id).unwrap().kind {
+            ElementKind::Reference(r) => r.shown_in.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(shown, [site(doc.model()).unwrap().id]);
     }
 
     /// The parts with a title page, the project's own first.

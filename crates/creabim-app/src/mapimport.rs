@@ -144,6 +144,16 @@ impl CreaBimApp {
                 return;
             }
         };
+        // a project with no site plan gets one, with its sheet, so the map
+        // is seen where it belongs (George 2026-12-21)
+        if let Some((tx, _)) = creabim_geom::docset::site_plan_sheet(self.doc.model()) {
+            if !tx.ops.is_empty() {
+                if let Err(e) = self.doc.commit(tx) {
+                    self.status = e.to_string();
+                    return;
+                }
+            }
+        }
         // the map's drawings show there and in the site plan
         let mut shown_in = vec![view];
         for e in self.doc.model().iter() {

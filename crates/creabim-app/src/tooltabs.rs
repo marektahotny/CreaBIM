@@ -162,6 +162,13 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
         // ground, the networks, the rainwater, the legend (each tool once,
         // George 2026-12-03: "nechcem nikde zdvojené nástroje")
         1 => vec![
+            act(
+                "site:plan",
+                "Site plan drawing",
+                "map",
+                "The site plan and its sheet with the legend, area data and identification: made if missing, then opened. Works before any wall is drawn",
+            ),
+            Sep,
             Entry::Menu {
                 key: "tab:site.maps",
                 label: "Map underlays",
