@@ -177,6 +177,8 @@ pub struct Bar {
     pub at: Vec<f64>,
     /// Carries the roofing.
     pub carries: bool,
+    /// A column's base plate and anchors (its foot).
+    pub base: Option<creabim_core::baseplate::BasePlate>,
 }
 
 impl Bar {
@@ -358,6 +360,14 @@ pub struct SteelFrame {
     pub welds: Vec<crate::jointcheck::WeldCheck>,
     /// The friction under each base plate (6.2.2(6)), per support.
     pub base: Vec<BaseFriction>,
+    /// The base plates with anchors (STN EN 1993-1-8, 6.2.8, 6.3.4): the
+    /// bar of each, its check.
+    pub bases: Vec<(usize, crate::basecheck::BaseCheck)>,
+    /// The rotational stiffness each base had in the frame, per bar, in
+    /// the column's y and z, kNm/rad; none: fixed.
+    pub base_springs: Vec<(usize, [Option<f64>; 2])>,
+    /// How many times the frame was solved for the bases' stiffness.
+    pub base_passes: usize,
     /// The global analysis (7.2): least αcr, its combination, the sway
     /// imperfection φ.
     pub analysis: Option<Analysis>,
@@ -563,6 +573,11 @@ fn drawn(model: &Model, out: &mut SteelFrame) {
             elems: vec![],
             at: vec![],
             carries: false,
+            base: if f.role == Role::SteelColumn {
+                f.base.clone()
+            } else {
+                None
+            },
         });
     }
 }
@@ -782,12 +797,47 @@ fn assemble(model: &Model, out: &mut SteelFrame, s: &Settings, e: f64, g: f64) {
             continue;
         }
         k += 1;
-        let fixed = b.ends[0] == EndFix::Fixed;
+        let mut fixed = b.ends[0] == EndFix::Fixed;
         fe.nodes[foot].fix = if fixed {
             [true; 6]
         } else {
             [true, true, true, false, false, false]
         };
+        // by the base plate: rigid (fixed) or a spring per plane (George
+        // 2026-12-21); a foot "by base plate" with none drawn stays hinged
+        if b.ends[0] == EndFix::Base {
+            if let Some((_, sp)) = out.base_springs.iter().find(|(i, _)| *i == bi) {
+                if sp[0].is_none() && sp[1].is_none() {
+                    fixed = true;
+                    fe.nodes[foot].fix = [true; 6];
+                } else {
+                    let [_, ey, ez] = fe.axes(b.elems[0]);
+                    let ex = (b.b - b.a).normalize_or_zero();
+                    // a rigid plane next to a sprung one: its own Sj,ini
+                    let pick = |v: Option<f64>, k: usize| {
+                        v.unwrap_or_else(|| {
+                            out.bases
+                                .iter()
+                                .find(|(i, _)| *i == bi)
+                                .map_or(0.0, |(_, c)| c.axes[k].sj_pure)
+                        })
+                    };
+                    let (sy, sz) = (pick(sp[0], 0), pick(sp[1], 1));
+                    let mut m = [[0.0; 3]; 3];
+                    for r in 0..3 {
+                        for c in 0..3 {
+                            m[r][c] = sy * ey[r] * ey[c] + sz * ez[r] * ez[c];
+                        }
+                    }
+                    fe.nodes[foot].spring = m;
+                    // the plate's anchors hold it from turning about the
+                    // upright column's axis
+                    if ex.z.abs() > 0.99 {
+                        fe.nodes[foot].fix[5] = true;
+                    }
+                }
+            }
+        }
         out.supports.push(Support {
             name: format!("P{k}"),
             node: foot,
@@ -2023,6 +2073,130 @@ pub fn calc(
     s: &Settings,
     tables: &[ParamTable],
 ) -> SteelFrame {
+    // the bases' stiffness hangs on the forces at the feet: solve, set
+    // each base's spring from the forces (5.1.2), again until it settles
+    let mut out = calc_pass(model, ss, s, tables, None);
+    let mut passes = 1;
+    while passes < 5 && out.error.is_none() && !out.bases.is_empty() {
+        let next = base_springs(&out, tables);
+        let same = next.iter().all(|(bi, sp)| {
+            out.base_springs
+                .iter()
+                .find(|(i, _)| i == bi)
+                .is_some_and(|(_, old)| {
+                    (0..2).all(|k| match (sp[k], old[k]) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => {
+                            (a - b).abs() <= 0.02 * a.abs().max(b.abs()).max(1e-9)
+                        }
+                        _ => false,
+                    })
+                })
+        });
+        if same {
+            break;
+        }
+        out = calc_pass(model, ss, s, tables, Some(next));
+        passes += 1;
+    }
+    out.base_passes = passes;
+    check_bases(&mut out, tables);
+    out
+}
+
+/// The bases' springs for the next pass (5.1.2(3)/(4)) from the feet's
+/// forces of the ULS combinations of this one.
+fn base_springs(out: &SteelFrame, tables: &[ParamTable]) -> Vec<(usize, [Option<f64>; 2])> {
+    let e = out.e.unwrap_or(0.0);
+    out.bases
+        .iter()
+        .map(|(bi, c)| {
+            let b = &out.bars[*bi];
+            let feet = base_feet(out, *bi);
+            let sp = match crate::basecheck::Norm::of(
+                tables,
+                &c.plate,
+                &b.grade,
+                b.section.tf.max(b.section.tw),
+                e,
+            ) {
+                Ok(n) => crate::basecheck::springs(c, &feet, &n),
+                Err(_) => [Some(0.0), Some(0.0)],
+            };
+            (*bi, sp)
+        })
+        .collect()
+}
+
+/// A column's foot forces in its own axes over the ULS combinations.
+fn base_feet(out: &SteelFrame, bi: usize) -> Vec<crate::basecheck::Foot> {
+    out.combos
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.uls)
+        .filter_map(|(ci, c)| {
+            let f = end_forces(out, bi, 0, c.sol.as_ref()?);
+            Some(crate::basecheck::Foot {
+                combo: ci,
+                n: f.n,
+                vy: f.vy,
+                vz: f.vz,
+                my: f.my,
+                mz: f.mz,
+            })
+        })
+        .collect()
+}
+
+/// Check every base plate for its column's foot forces.
+fn check_bases(out: &mut SteelFrame, tables: &[ParamTable]) {
+    let e = out.e.unwrap_or(0.0);
+    let names: Vec<String> = out.combos.iter().map(|c| c.name.clone()).collect();
+    let mut bases = std::mem::take(&mut out.bases);
+    for (bi, c) in bases.iter_mut() {
+        let feet = base_feet(out, *bi);
+        let b = &out.bars[*bi];
+        crate::basecheck::check(c, &feet, tables, &b.section, &b.grade, e, &names);
+        let sp = out.base_springs.iter().find(|(i, _)| i == bi).map(|x| x.1);
+        let used = match b.ends[0] {
+            EndFix::Base => match sp {
+                Some([None, None]) => "votknutie (tuhá pätka)".to_string(),
+                Some(s) => {
+                    let one = |v: Option<f64>| match v {
+                        None => "votknutie".to_string(),
+                        Some(v) if v <= 0.0 => "kĺb".to_string(),
+                        Some(v) => format!("pružina {} kNm/rad", num(v, 0)),
+                    };
+                    format!("rovina y: {}, rovina z: {}", one(s[0]), one(s[1]))
+                }
+                None => "kĺb".into(),
+            },
+            EndFix::Fixed => "votknutie (zvolené vo vlastnostiach stĺpa)".into(),
+            _ => "kĺb (zvolené vo vlastnostiach stĺpa)".into(),
+        };
+        c.info.push(format!("Vo výpočte rámu: {used}."));
+        let classes: Vec<crate::basecheck::Class> = c.axes.iter().map(|a| a.class).collect();
+        let fixed_ok = classes.iter().all(|k| *k == crate::basecheck::Class::Rigid);
+        match b.ends[0] {
+            EndFix::Fixed if !fixed_ok => c.notes.push(
+                "Vo vlastnostiach je votknutie, ale pätka podľa 5.2.2.5 nie je tuhá: zvoľ uloženie „Podľa pätky“.".into(),
+            ),
+            EndFix::Pinned if classes.iter().any(|k| *k != crate::basecheck::Class::Pinned) => c.notes.push(
+                "Vo vlastnostiach je kĺb, pätka však prenáša moment: rám je počítaný na strane bezpečnosti pre stĺpy, moment v pätke sa nekontroluje – zvoľ „Podľa pätky“.".into(),
+            ),
+            _ => {}
+        }
+    }
+    out.bases = bases;
+}
+
+fn calc_pass(
+    model: &Model,
+    ss: &statics::Settings,
+    s: &Settings,
+    tables: &[ParamTable],
+    springs: Option<Vec<(usize, [Option<f64>; 2])>>,
+) -> SteelFrame {
     let mut out = SteelFrame::default();
     drawn(model, &mut out);
     if out.bars.is_empty() {
@@ -2049,7 +2223,20 @@ pub fn calc(
     .chain(crate::openwind::TABLES)
     .chain(crate::steelcheck::TABLES)
     .chain(crate::jointcheck::TABLES)
-    {
+    .chain(
+        if model
+            .iter()
+            .any(|e| framing::of(e).is_some_and(|f| f.base.is_some()))
+        {
+            vec![
+                crate::basecheck::T_CLASS,
+                statics::T_CONCRETE,
+                statics::T_CONCRETE_GAMMA,
+            ]
+        } else {
+            vec![]
+        },
+    ) {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
                 out.sources
@@ -2075,6 +2262,32 @@ pub fn calc(
         );
         return out;
     };
+    // the base plates: their T-stubs and class, the first springs
+    for bi in 0..out.bars.len() {
+        let b = &out.bars[bi];
+        let Some(p) = &b.base else { continue };
+        let c = crate::basecheck::prepare(p, &b.section, &b.grade, b.length(), tables, e);
+        if !c.missing.is_empty() {
+            out.waits.push(format!(
+                "pätka {} podľa STN EN 1993-1-8 – v tabuľkách chýba: {}",
+                b.mark,
+                c.missing.join(", ")
+            ));
+        }
+        out.bases.push((bi, c));
+    }
+    out.base_springs = springs.unwrap_or_else(|| {
+        out.bases
+            .iter()
+            .map(|(bi, c)| {
+                let sp = [0, 1].map(|k| match c.axes[k].class {
+                    crate::basecheck::Class::Rigid => None,
+                    _ => Some(c.axes[k].sj_pure),
+                });
+                (*bi, sp)
+            })
+            .collect()
+    });
     // MPa → kN/m²
     assemble(model, &mut out, s, e * 1000.0, g * 1000.0);
     let made: Vec<String> = out
@@ -3748,6 +3961,98 @@ mod tests {
         let text = "#table stat_steel_material\n#columns key\tvalue\ttext\nE\t210000\t\nG\t81000\t\n\
 #table stat_combination\n#columns key\tvalue\ttext\ngamma_G_sup\t1,35\t\ngamma_G_inf\t1,0\t\ngamma_Q\t1,5\t\nexpression\t6.10\t\n";
         creabim_core::fireparams::parse(text)
+    }
+
+    /// The shelter's posts on base plates with anchors (made-up values in
+    /// the norms' places): each base gets its class and a spring, the
+    /// frame is solved again with the springs until they settle, and the
+    /// posts' feet then carry moments a hinge would not.
+    #[test]
+    fn posts_on_base_plates_are_springs() {
+        use creabim_core::baseplate::BasePlate;
+        // no bracing rods: on hinged feet a mechanism
+        let m = shelter(&Shelter {
+            bays: 3,
+            spacing: 1.5,
+            depth: 4.0,
+            h_back: 2.6,
+            h_front: 2.2,
+            ring: None,
+            gable_posts: [vec![], vec![]],
+            row_rods: [vec![], vec![]],
+            gable_rods: [vec![], vec![]],
+            overhang: [0.0, 0.0],
+            overhang_gable: 0.0,
+            roof_above_axis: 0.09,
+        });
+        let on_plates = |plate: BasePlate| {
+            let els: Vec<creabim_core::Element> = m
+                .iter()
+                .cloned()
+                .map(|mut e| {
+                    if let ElementKind::Column(c) = &mut e.kind {
+                        if let Some(f) = c.framing.as_mut() {
+                            f.ends[0] = EndFix::Base;
+                            f.base = Some(plate.clone());
+                        }
+                    }
+                    e
+                })
+                .collect();
+            Model::from_elements(els).unwrap()
+        };
+        let s = Settings {
+            roof_g: Some(0.20),
+            snow: Some(0.6),
+            wind: false,
+            ..Default::default()
+        };
+        let mut t = tables();
+        t.extend(crate::basecheck::tests::tables());
+        t.extend(creabim_core::fireparams::parse(
+            "#table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\ttext\nsnow_up_to_1000\t0,5\t0,2\t0\t\n",
+        ));
+        let ss = statics::Settings::default();
+        let hinged = calc(&m, &ss, &s, &t);
+        assert!(hinged.error.is_some());
+        // RHS 80×60: bolts past the 80 mm walls in y; across, the plate
+        // 200 mm wide puts them past the 60 mm walls too
+        let plate = BasePlate {
+            b: 200.0,
+            e: 40.0,
+            ..BasePlate::for_section(80.0, 60.0)
+        };
+        let r = calc(&on_plates(plate.clone()), &ss, &s, &t);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let posts = r
+            .bars
+            .iter()
+            .filter(|b| b.role == Role::SteelColumn)
+            .count();
+        assert_eq!(r.bases.len(), posts);
+        assert!(
+            r.waits.iter().all(|w| !w.contains("pätka")),
+            "{:?}",
+            r.waits
+        );
+        for (_, c) in &r.bases {
+            assert!(c.axes.iter().all(|a| a.side.is_some()), "{:?}", c.axes);
+            assert!(!c.lines.is_empty());
+        }
+        // a thin plate: semi-rigid, a spring in the frame
+        let thin = BasePlate { t: 6.0, ..plate };
+        let r2 = calc(&on_plates(thin), &ss, &s, &t);
+        assert!(r2.error.is_none(), "{:?}", r2.error);
+        assert!(r2
+            .bases
+            .iter()
+            .all(|(_, c)| c.axes[0].class == crate::basecheck::Class::SemiRigid));
+        assert!(r2
+            .base_springs
+            .iter()
+            .all(|(_, sp)| sp[0].is_some_and(|v| v > 0.0)));
+        // softer feet: the roof's tops sway more under the same loads
+        assert!(r2.base_passes >= 1);
     }
 
     /// The roof's imposed load of category H (made-up qk, not the

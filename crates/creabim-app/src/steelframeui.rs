@@ -1575,9 +1575,140 @@ fn holes_label(h: Holes) -> &'static str {
     }
 }
 
+/// The base plates with anchors by STN EN 1993-1-8 (George
+/// 2026-12-21): each base's class (rigid / semi-rigid / pinned) per
+/// plane, how stiff it was in the frame, its checks.
+fn plates_part(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
+    use creabim_services::basecheck::Class;
+    let t = crate::i18n::tr;
+    let err = ui.visuals().error_fg_color;
+    let warn = ui.visuals().warn_fg_color;
+    ui.strong(t("Base plates (STN EN 1993-1-8, 6.2.8, 6.3.4, 5.2.2.5)"));
+    if r.bases.is_empty() {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(t("No column has a base plate. Set it in the column's Properties (Base plate, Start support: By base plate): the program then decides whether the foot is rigid, semi-rigid (a spring) or pinned and checks the plate, the anchors and the concrete under it.")).weak(),
+            )
+            .wrap(),
+        );
+        return;
+    }
+    for (bi, c) in &r.bases {
+        let b = &r.bars[*bi];
+        let sp = r.supports.iter().find(|s| s.bar == *bi);
+        let classes = c
+            .axes
+            .iter()
+            .enumerate()
+            .map(|(k, a)| {
+                format!(
+                    "{}: {}",
+                    if k == 0 { "y" } else { "z" },
+                    t(match a.class {
+                        Class::Rigid => "rigid",
+                        Class::SemiRigid => "semi-rigid",
+                        Class::Pinned => "pinned",
+                    })
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let head = format!(
+            "{} {} – {}: {}{}",
+            sp.map_or("", |s| s.name.as_str()),
+            b.mark,
+            c.plate.describe(),
+            classes,
+            if c.lines.is_empty() {
+                String::new()
+            } else {
+                format!(", {} {} %", t("utilisation"), pct(c.util))
+            }
+        );
+        let col = if c.util > 1.0 + 1e-9 {
+            err
+        } else {
+            ui.visuals().text_color()
+        };
+        egui::CollapsingHeader::new(egui::RichText::new(head).color(col))
+            .id_salt(("steel_frame.plate", *bi))
+            .default_open(std::env::var("CREABIM_SHOT_OPEN").is_ok_and(|n| b.mark == n))
+            .show(ui, |ui| {
+                // wrap within the window's visible width
+                let right = ui.clip_rect().right() - 12.0;
+                ui.set_max_width((right - ui.min_rect().left()).max(200.0));
+                if ui.link(t("Select it in the model")).clicked() {
+                    *pick = Some(vec![b.id]);
+                }
+                for i in &c.info {
+                    ui.add(egui::Label::new(egui::RichText::new(i).weak()).wrap());
+                }
+                for (k, a) in c.axes.iter().enumerate() {
+                    let plane = if k == 0 { "y" } else { "z" };
+                    match (&a.side, a.pocket) {
+                        (_, Some(_)) => {
+                            ui.label(format!(
+                                "{} {plane}: {} – {}",
+                                t("Plane"),
+                                t("rigid"),
+                                a.why
+                            ));
+                        }
+                        (Some(sd), None) => {
+                            ui.label(format!(
+                                "{} {plane}: Sj,ini = {} kNm/rad {} 30·E·Ic/Lc = {} kNm/rad: {}",
+                                t("Plane"),
+                                crate::i18n::num(a.sj_pure, 0),
+                                if a.class == Class::Rigid { "≥" } else { "<" },
+                                crate::i18n::num(a.rigid_limit, 0),
+                                t(match a.class {
+                                    Class::Rigid => "rigid",
+                                    Class::SemiRigid => "semi-rigid",
+                                    Class::Pinned => "pinned",
+                                })
+                            ));
+                            for h in &sd.how {
+                                ui.add(egui::Label::new(egui::RichText::new(h).weak()).wrap());
+                            }
+                        }
+                        (None, None) => {
+                            ui.label(format!(
+                                "{} {plane}: {} – {}",
+                                t("Plane"),
+                                t("pinned"),
+                                a.why
+                            ));
+                        }
+                    }
+                }
+                let res = creabim_services::jointcheck::BoltResult {
+                    lines: c.lines.clone(),
+                    info: vec![],
+                    missing: c.missing.clone(),
+                    util: c.util,
+                };
+                result_grid(ui, &format!("steel_frame.plate_lines.{bi}"), &res);
+                for n in &c.notes {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(format!("• {n}")).color(warn)).wrap(),
+                    );
+                }
+            });
+    }
+    if r.base_passes > 1 {
+        ui.weak(format!(
+            "{} {}",
+            t("The frame was solved again with the bases' stiffness from the forces at the feet (5.1.2), times:"),
+            r.base_passes
+        ));
+    }
+    ui.add_space(8.0);
+}
+
 fn feet_page(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementId>>) {
     use crate::sheet::{self, Col};
     let t = crate::i18n::tr;
+    plates_part(ui, r, pick);
     ui.label(t("The force of each column's foot on its foundation in global axes: N up = tension (pulls the anchors), Vx, Vy horizontal. For each support the combination with the most tension, the most compression and the most shear: the input of the anchors' design (Hilti PROFIS)."));
     let mut rows: Vec<(usize, &str, FootForce)> = vec![];
     for (k, f) in r.feet.iter().enumerate() {
@@ -1668,8 +1799,8 @@ fn sources_page(ui: &mut egui::Ui, r: &SteelFrame) {
     ui.strong(t("What the calculation does not hold yet"));
     let warn = ui.visuals().warn_fg_color;
     for w in [
-        "I, U and L sections (tab. 7.4, lateral-torsional buckling with Mcr), the resistance of hollow section joints (STN EN 1993-1-8, 7.4–7.7), end plates and base plates in bending, rod threads and turnbuckles are not checked yet.",
-        "The check of the anchors by STN EN 1992-4: the forces on the foundations are the input of Hilti PROFIS; the base plate, welds and footing are not checked.",
+        "The resistance of hollow section joints (STN EN 1993-1-8, 7.4–7.7), end plates in bending, rod threads and turnbuckles are not checked yet.",
+        "The anchors in the concrete by STN EN 1992-4 (cone, pull-out): the norm is not among the sources; the forces on the foundations are the input of Hilti PROFIS. A base plate cast into a floor slab is not covered by STN EN 1993-1-8.",
     ] {
         ui.colored_label(warn, format!("• {}", t(w)));
     }
@@ -1721,6 +1852,33 @@ mod tests {
                 f.turnbuckle = false;
                 f.section = size.clone();
                 f.grade = grade.clone();
+                let mut after = e.clone();
+                framing::apply(&mut after, f);
+                tx = tx.replace(e, after);
+            }
+            tx.apply(&mut m).unwrap();
+        }
+        // CREABIM_STEEL_PLATE=L,B,T[,encased]: every column on that base
+        // plate, its foot by the plate (George 2026-12-21)
+        if let Ok(v) = std::env::var("CREABIM_STEEL_PLATE") {
+            use creabim_core::framing::{self, EndFix, Role};
+            let n: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let posts: Vec<creabim_core::Element> = m
+                .iter()
+                .filter(|e| framing::of(e).is_some_and(|f| f.role == Role::SteelColumn))
+                .cloned()
+                .collect();
+            let mut tx = creabim_core::Transaction::new("base plates");
+            for e in posts {
+                let mut f = framing::of(&e).unwrap().clone();
+                f.ends[0] = EndFix::Base;
+                f.base = Some(creabim_core::baseplate::BasePlate {
+                    l: n.first().copied().unwrap_or(200.0),
+                    b: n.get(1).copied().unwrap_or(180.0),
+                    t: n.get(2).copied().unwrap_or(10.0),
+                    encased: n.get(3).copied().unwrap_or(0.0),
+                    ..Default::default()
+                });
                 let mut after = e.clone();
                 framing::apply(&mut after, f);
                 tx = tx.replace(e, after);

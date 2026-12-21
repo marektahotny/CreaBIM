@@ -1580,8 +1580,85 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
         });
         creabim_core::Model::from_elements(els).map_err(|e| format!("{e:?}"))?
     };
+    // plate=L,B,T[,M16,4.6,ex,e] (mm) [enc=<slab mm>] [axis]: every steel
+    // column on that base plate, its foot "by base plate"
+    let plate = rest.iter().find_map(|a| a.strip_prefix("plate="));
+    let swapped = match plate {
+        None => swapped,
+        Some(v) => {
+            let p: Vec<&str> = v.split(',').collect();
+            let mut bp = creabim_core::baseplate::BasePlate::default();
+            let f = |i: usize, d: f64| p.get(i).and_then(|x| num(x)).unwrap_or(d);
+            bp.l = f(0, bp.l);
+            bp.b = f(1, bp.b);
+            bp.t = f(2, bp.t);
+            if let Some(x) = p.get(3) {
+                bp.size = x.to_string();
+            }
+            if let Some(x) = p.get(4) {
+                bp.class = x.to_string();
+            }
+            bp.ex = f(5, bp.ex);
+            bp.e = f(6, bp.e);
+            bp.encased = rest
+                .iter()
+                .find_map(|a| a.strip_prefix("enc="))
+                .and_then(num)
+                .unwrap_or(0.0);
+            if rest.contains(&"axis") {
+                bp.layout = creabim_core::baseplate::AnchorLayout::Axis;
+            }
+            let els = swapped.iter().cloned().map(|mut e| {
+                if let creabim_core::ElementKind::Column(c) = &mut e.kind {
+                    if let Some(f) = c.framing.as_mut() {
+                        if f.role == creabim_core::framing::Role::SteelColumn {
+                            f.ends[0] = creabim_core::framing::EndFix::Base;
+                            f.base = Some(bp.clone());
+                        }
+                    }
+                }
+                e
+            });
+            creabim_core::Model::from_elements(els).map_err(|e| format!("{e:?}"))?
+        }
+    };
     let m = &swapped;
     let r = steelframe::calc(m, &ss, &s, &tables);
+    for (bi, c) in &r.bases {
+        println!(
+            "BASE {} {} (passes {})",
+            r.bars[*bi].mark,
+            c.plate.describe(),
+            r.base_passes
+        );
+        for i in &c.info {
+            println!("  {i}");
+        }
+        for (k, a) in c.axes.iter().enumerate() {
+            println!(
+                "  plane {k}: {} Sj,ini {:.0} limit {:.0} kNm/rad {}",
+                a.class.sk(),
+                a.sj_pure,
+                a.rigid_limit,
+                a.why
+            );
+            if let Some(sd) = &a.side {
+                for h in &sd.how {
+                    println!("    {h}");
+                }
+            }
+        }
+        for l in &c.lines {
+            println!("  {} | {} | {} | {:.3}", l.what, l.ed, l.rd, l.util);
+        }
+        for n in &c.notes {
+            println!("  ! {n}");
+        }
+        if !c.missing.is_empty() {
+            println!("  MISSING {:?}", c.missing);
+        }
+    }
+    println!("springs {:?}", r.base_springs);
     println!(
         "{} members, {} nodes, {} supports, {} cases, {} combinations; {:.2} kg",
         r.bars.len(),
