@@ -910,12 +910,19 @@ fn check_page(
     });
     if r.checks.is_empty() {
         let warn = ui.visuals().warn_fg_color;
-        ui.colored_label(
-            warn,
-            t("The check needs the tables of STN EN 1993-1-1 (Fill in the norm values…):"),
-        );
-        for w in r.waits.iter().filter(|w| w.contains("1993")) {
-            ui.colored_label(warn, format!("• {w}"));
+        let missing: Vec<&String> = r.waits.iter().filter(|w| w.contains("1993-1-1")).collect();
+        if !missing.is_empty() {
+            ui.colored_label(
+                warn,
+                t("The check needs the tables of STN EN 1993-1-1 (Fill in the norm values…):"),
+            );
+            for w in missing {
+                ui.colored_label(warn, format!("• {w}"));
+            }
+        } else if r.error.is_some() {
+            // the frame could not be solved (the red line above says why):
+            // no forces, so nothing to check, the tables are not at fault
+            ui.label(t("The members are checked once the frame can be computed (see the message above)."));
         }
         return;
     }

@@ -11441,6 +11441,7 @@
  "deflection limit of beams": "limit priehybu nosníkov",
  "STN EN 1993-1-1:2024 9.2 gives no limit: it is agreed for the project (L/200 … L/300); off: the deflection is only shown": "STN EN 1993-1-1:2024 čl. 9.2 limit neuvádza: dohodne sa pre projekt (L/200 … L/300); vypnuté: priehyb sa len zobrazí",
  "The check needs the tables of STN EN 1993-1-1 (Fill in the norm values…):": "Posúdenie potrebuje tabuľky STN EN 1993-1-1 (Doplniť hodnoty noriem…):",
+ "The members are checked once the frame can be computed (see the message above).": "Prvky sa posúdia, až keď sa konštrukcia dá vypočítať (pozri hlásenie vyššie).",
  "Least elastic critical load factor": "Najmenší súčiniteľ kritického zaťaženia",
  "elastic check": "pružné posúdenie",
  "sway imperfection": "imperfekcia naklonením",
