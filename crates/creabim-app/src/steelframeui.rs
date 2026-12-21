@@ -38,7 +38,7 @@ pub struct SteelFrameState {
     serial: u64,
     diagram_cache: Option<(u64, usize, Quantity, std::rc::Rc<Diagram>)>,
     /// The typed bolted joint's check, for its input and tables.
-    bolt_cache: Option<(BoltJoint, usize, BoltResult)>,
+    bolt_cache: Option<(BoltJoint, usize, BoltResult, BoltResult)>,
     /// The typed fillet weld's check, for its input and tables.
     weld_cache: Option<(WeldJoint, usize, BoltResult)>,
     /// The calculation for the model's revision, both settings and the
@@ -1247,12 +1247,46 @@ fn bolt_part(ui: &mut egui::Ui, st: &mut SteelFrameState, tables: &[ParamTable])
     ui.weak(t("A plate with a grid of bolts, rows along the force; the joint's shear and tension shared evenly (3.12(3)). Type the joint from the drawing or the detail."));
     bolt_form(ui, &mut st.s.bolt, tables);
     let tk = tables_key(tables);
-    let fresh = matches!(&st.bolt_cache, Some((j, k, _)) if *j == st.s.bolt && *k == tk);
+    let fresh = matches!(&st.bolt_cache, Some((j, k, _, _)) if *j == st.s.bolt && *k == tk);
     if !fresh {
-        st.bolt_cache = Some((st.s.bolt.clone(), tk, jc::bolts(&st.s.bolt, tables)));
+        st.bolt_cache = Some((
+            st.s.bolt.clone(),
+            tk,
+            jc::bolts(&st.s.bolt, tables),
+            jc::bolt_length(&st.s.bolt, tables),
+        ));
     }
-    if let Some((_, _, res)) = &st.bolt_cache {
+    if let Some((_, _, res, _)) = &st.bolt_cache {
         result_grid(ui, "steel_frame.bolts", res);
+    }
+    ui.add_space(6.0);
+    ui.strong(t("Bolt length"));
+    ui.add(egui::Label::new(egui::RichText::new(t("The shortest nominal length for the plates, washers, nut and one pitch past the nut; where the thread starts and whether it lies in each shear plane.")).weak()).wrap());
+    let l = &mut st.s.bolt.length;
+    egui::Grid::new("steel_frame.bolt_length")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(t("Plates from the head, mm"));
+            ui.add(egui::TextEdit::singleline(&mut l.plates).desired_width(160.0))
+                .on_hover_text(t("Thicknesses in order from the bolt's head, e.g. 10 + 12"));
+            ui.end_row();
+            ui.label(t("Washers"));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut l.washers, 0, "0");
+                ui.selectable_value(&mut l.washers, 1, t("under the nut"));
+                ui.selectable_value(&mut l.washers, 2, t("under the head and the nut"));
+            });
+            ui.end_row();
+            ui.label(t("Kind of bolt"));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut l.preloaded, t("preloaded"));
+                ui.checkbox(&mut l.fit, t("fit bolt"));
+            });
+            ui.end_row();
+        });
+    if let Some((_, _, _, len)) = &st.bolt_cache {
+        result_grid(ui, "steel_frame.bolt_len", len);
     }
 }
 
@@ -1368,31 +1402,33 @@ pub(super) fn result_grid(ui: &mut egui::Ui, id: &str, res: &BoltResult) {
     for i in &res.info {
         ui.add(egui::Label::new(egui::RichText::new(i).weak()).wrap());
     }
-    egui::Grid::new(id)
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            ui.strong(t("Check"));
-            ui.strong(t("Action"));
-            ui.strong(t("Resistance"));
-            ui.strong(t("Utilisation"));
-            ui.end_row();
-            for l in &res.lines {
-                ui.label(&l.what);
-                ui.label(&l.ed);
-                ui.label(&l.rd);
-                let col = if l.ok { ui.visuals().text_color() } else { err };
-                let u = if l.util.is_finite() {
-                    format!("{} %", pct(l.util))
-                } else if l.ok {
-                    t("meets").to_string()
-                } else {
-                    t("does not meet").to_string()
-                };
-                ui.colored_label(col, u);
+    if !res.lines.is_empty() {
+        egui::Grid::new(id)
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                ui.strong(t("Check"));
+                ui.strong(t("Action"));
+                ui.strong(t("Resistance"));
+                ui.strong(t("Utilisation"));
                 ui.end_row();
-            }
-        });
+                for l in &res.lines {
+                    ui.label(&l.what);
+                    ui.label(&l.ed);
+                    ui.label(&l.rd);
+                    let col = if l.ok { ui.visuals().text_color() } else { err };
+                    let u = if l.util.is_finite() {
+                        format!("{} %", pct(l.util))
+                    } else if l.ok {
+                        t("meets").to_string()
+                    } else {
+                        t("does not meet").to_string()
+                    };
+                    ui.colored_label(col, u);
+                    ui.end_row();
+                }
+            });
+    }
     if !res.missing.is_empty() {
         ui.colored_label(
             warn,

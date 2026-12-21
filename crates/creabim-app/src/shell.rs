@@ -928,6 +928,9 @@ impl CreaBimApp {
                 Item::new("statics:timber-joint", "Timber joints – nails, bolts, dowels…")
                     .icon("roof-check")
                     .hint("One timber connection typed by you: nails, screws, bolts or dowels, timber–timber or steel plate–timber, single or double shear, checked by STN EN 1995-1-1 chapter 8 with spacings and splitting"),
+                Item::new("statics:anchorage", "Anchorage length of reinforcement…")
+                    .icon("rebar-detail")
+                    .hint("The design anchorage length lbd of one reinforcing bar by STN EN 1992-1-1, 8.4: bond, shape of the end, cover, transverse bars and pressure"),
                 Item::new("statics:checks", "Checks of the members…")
                     .icon("problem")
                     .hint("The timber roof, the lintels and the footings with their inputs from the model, and what each check still waits for from the norms"),

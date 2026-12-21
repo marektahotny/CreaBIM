@@ -594,6 +594,8 @@ pub struct BoltJoint {
     /// The joint's design shear and tension, kN (shared evenly, 3.12(3)).
     pub v_ed: f64,
     pub t_ed: f64,
+    /// The plates clamped, for the bolt's length.
+    pub length: BoltLength,
 }
 
 impl Default for BoltJoint {
@@ -617,6 +619,7 @@ impl Default for BoltJoint {
             exposed: true,
             v_ed: 0.0,
             t_ed: 0.0,
+            length: BoltLength::default(),
         }
     }
 }
@@ -650,6 +653,233 @@ fn kn(v: f64) -> String {
 
 pub fn num(v: f64, d: usize) -> String {
     format!("{v:.d$}").replace('.', ",")
+}
+
+/// An M12 or M14 bolt in a hole 2 mm larger (3.6.1(5)).
+fn clearance_2mm(j: &BoltJoint, d: f64) -> bool {
+    (j.size == "M12" || j.size == "M14") && j.d0 - d > 1.5
+}
+
+// ------------------------------------------------------- bolt length
+
+/// Product dimensions of bolts, nuts and washers (ISO 261, 4032, 7089,
+/// 4014/888), from the makers' published tables.
+pub const T_BOLT_DIMS: &str = "stat_steel_bolt_dims";
+/// The nominal lengths and the rules of a bolt's length.
+pub const T_BOLT_LENGTHS: &str = "stat_steel_bolt_lengths";
+
+/// The plates a bolt clamps, its washers and kind.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoltLength {
+    /// The plates' thicknesses in order from the head, mm ("10 + 12").
+    pub plates: String,
+    /// Washers: 1 under the nut, 2 also under the head.
+    pub washers: usize,
+    pub preloaded: bool,
+    /// A fit bolt (3.6.1(6)–(9)).
+    pub fit: bool,
+}
+
+impl Default for BoltLength {
+    fn default() -> Self {
+        Self {
+            plates: "10 + 10".into(),
+            washers: 1,
+            preloaded: false,
+            fit: false,
+        }
+    }
+}
+
+/// The plates' thicknesses typed ("10 + 12", "10; 12"), mm.
+pub fn plate_list(text: &str) -> Vec<f64> {
+    text.split(['+', ';', ' ', '/'])
+        .filter_map(|x| fireparams::number(x.trim()))
+        .filter(|x| *x > 0.0)
+        .collect()
+}
+
+/// The bolt's length: the shortest nominal length for the plates,
+/// washers, nut and the end's protrusion, where its thread starts, the
+/// thread in the grip and in each shear plane, and for a fit bolt
+/// 3.6.1(7)(8).
+pub fn bolt_length(j: &BoltJoint, tables: &[ParamTable]) -> BoltResult {
+    let mut m = Miss::default();
+    let mut out = BoltResult::default();
+    let bl = &j.length;
+    let pitch = m.v(tables, T_BOLT_DIMS, &j.size, "P");
+    let nut = m.v(tables, T_BOLT_DIMS, &j.size, "m");
+    let hw = m.v(tables, T_BOLT_DIMS, &j.size, "h_washer");
+    let k_prot = m.v(tables, T_BOLT_LENGTHS, "protrusion_pitch", "value");
+    let k_grip = m.v(
+        tables,
+        T_BOLT_LENGTHS,
+        if bl.preloaded {
+            "grip_threads_preloaded"
+        } else {
+            "grip_threads_plain"
+        },
+        "value",
+    );
+    let series: Vec<f64> = cell(tables, T_BOLT_LENGTHS, "series", "value")
+        .map(numbers)
+        .unwrap_or_default();
+    if series.is_empty() {
+        m.0.push(format!("{T_BOLT_LENGTHS}: series"));
+    }
+    let plates = plate_list(&bl.plates);
+    if !m.0.is_empty() {
+        out.missing = m.0;
+        return out;
+    }
+    if plates.is_empty() {
+        out.info.push("Zadajte hrúbky spájaných plechov.".into());
+        return out;
+    }
+    let rule = |out: &mut BoltResult, what: String, ed: String, rd: String, ok: bool| {
+        if !ok {
+            out.util = f64::INFINITY;
+        }
+        out.lines.push(BoltLine {
+            what,
+            ed,
+            rd,
+            util: f64::NAN,
+            ok,
+        });
+    };
+    let mm = |x: f64| num(x, 1) + " mm";
+    let washers = bl.washers.min(2);
+    let head_w = if washers >= 2 { 1.0 } else { 0.0 };
+    let sum_t: f64 = plates.iter().sum();
+    let grip = sum_t + washers as f64 * hw;
+    let l_min = grip + nut + k_prot * pitch;
+    out.info.push(format!(
+        "Zovretie Σt {} + podložky {} × {} = {}; matica m = {}, presah {} × P {}; teda l ≥ {}.",
+        num(sum_t, 1),
+        washers,
+        num(hw, 1),
+        mm(grip),
+        num(nut, 1),
+        num(k_prot, 0),
+        num(pitch, 2),
+        mm(l_min)
+    ));
+    let Some(l) = series.iter().copied().find(|x| *x >= l_min - 1e-9) else {
+        rule(
+            &mut out,
+            "Menovitá dĺžka z radu ISO 4014 / ISO 888".into(),
+            mm(l_min),
+            format!("≤ {}", mm(series.last().copied().unwrap_or(0.0))),
+            false,
+        );
+        return out;
+    };
+    let col = if l <= 125.0 {
+        "b125"
+    } else if l <= 200.0 {
+        "b200"
+    } else {
+        "b_over"
+    };
+    let Some(b) = value(tables, T_BOLT_DIMS, &j.size, col) else {
+        out.missing.push(format!("{T_BOLT_DIMS}: {} {col}", j.size));
+        return out;
+    };
+    // the thread starts this far under the head (fully threaded when ≤ 0)
+    let ls = (l - b).max(0.0);
+    out.info.push(format!(
+        "Navrhnutá skrutka {} × {} (ISO 4014): dĺžka závitu b = {}, driek bez závitu {}.",
+        j.size,
+        num(l, 0),
+        mm(b),
+        mm(ls)
+    ));
+    rule(
+        &mut out,
+        format!(
+            "Presah za maticou ≥ {} stúpanie (EN 1090-2 8.2.2)",
+            num(k_prot, 0)
+        ),
+        mm(l - grip - nut),
+        format!("≥ {}", mm(k_prot * pitch)),
+        l - grip - nut >= k_prot * pitch - 1e-9,
+    );
+    let in_grip = grip - ls;
+    rule(
+        &mut out,
+        format!(
+            "Závit v zovretí ≥ {} × P ({}, EN 1090-2 8.2.2)",
+            num(k_grip, 0),
+            if bl.preloaded {
+                "predpätá"
+            } else {
+                "nepredpätá"
+            }
+        ),
+        mm(in_grip),
+        format!("≥ {}", mm(k_grip * pitch)),
+        in_grip >= k_grip * pitch - 1e-9,
+    );
+    // the shear planes between the plates, from under the head
+    let mut at = head_w * hw;
+    let mut planes_in_thread = 0;
+    for (i, t) in plates.iter().enumerate().take(plates.len() - 1) {
+        at += t;
+        let thread = at > ls + 1e-9;
+        if thread {
+            planes_in_thread += 1;
+        }
+        out.info.push(format!(
+            "Strižná rovina {} ({} pod hlavou): {}.",
+            i + 1,
+            mm(at),
+            if thread { "v závite" } else { "v drieku" }
+        ));
+    }
+    if plates.len() - 1 != j.planes.max(1) {
+        out.info.push(format!(
+            "Pozor: {} plechy dávajú {} strižných rovín, v posúdení je zadaných {}.",
+            plates.len(),
+            plates.len() - 1,
+            j.planes.max(1)
+        ));
+    }
+    if planes_in_thread > 0 && !j.thread {
+        rule(
+            &mut out,
+            "Strih v závite: posúdenie skrutky musí rátať so závitom v strižnej rovine".into(),
+            "závit v rovine".into(),
+            "posúdené v drieku".into(),
+            false,
+        );
+    }
+    if bl.fit {
+        let div = value(tables, T_BOLT_LENGTHS, "fit_thread_divisor", "value").unwrap_or(3.0);
+        rule(
+            &mut out,
+            "Lícovaná skrutka: závit nie v strižnej rovine (3.6.1(7))".into(),
+            format!("{planes_in_thread} rovín v závite"),
+            "0".into(),
+            planes_in_thread == 0,
+        );
+        let last = plates[plates.len() - 1];
+        let end = head_w * hw + sum_t;
+        let start = end - last;
+        let thread_len = (end - ls.max(start)).max(0.0);
+        rule(
+            &mut out,
+            format!(
+                "Lícovaná skrutka: závit v otlačovanej dĺžke ≤ t/{} (3.6.1(8))",
+                num(div, 0)
+            ),
+            mm(thread_len),
+            format!("≤ {}", mm(last / div)),
+            thread_len <= last / div + 1e-9,
+        );
+    }
+    out
 }
 
 /// The check of a typed bolted joint (concentric, shared evenly).
@@ -735,8 +965,9 @@ pub fn bolts(j: &BoltJoint, tables: &[ParamTable]) -> BoltResult {
                 how.push_str(&format!(", dlhý spoj βLf = {} (3.8)", num(b, 3)));
             }
         }
-        // 3.6.1(5): M12/M14 in 2 mm clearance holes
-        if (j.size == "M12" || j.size == "M14") && j.d0 - d > 1.5 && j.class != "4.6" {
+        // 3.6.1(5): M12/M14 in 2 mm clearance holes, × 0,85 for the
+        // classes the clause names
+        if clearance_2mm(j, d) && ["4.8", "5.8", "6.8", "8.8", "10.9"].contains(&j.class.as_str()) {
             if let Some(k) = value(tables, T_BOLT_RES, "m12_m14_2mm", "value") {
                 v *= k;
                 how.push_str(&format!(", × {} (3.6.1(5))", num(k, 2)));
@@ -814,6 +1045,24 @@ pub fn bolts(j: &BoltJoint, tables: &[ParamTable]) -> BoltResult {
         kn(fb_min),
         fv_ed / fb_min,
     );
+    // 3.6.1(5) as the corrigendum (STN EN 1993-1-8/AC) words it: in 2 mm
+    // clearance holes the group's bearing no more than its bolt shear
+    if let (true, Some(fv)) = (clearance_2mm(j, d), fv_rd) {
+        let sum_fb: f64 = fb_each.iter().map(|x| x.4).sum();
+        let sum_fv = n * fv;
+        out.lines.push(BoltLine {
+            what:
+                "M12/M14 v otvoroch s vôľou 2 mm: otlačenie skupiny ≤ strih skupiny (3.6.1(5), AC)"
+                    .into(),
+            ed: kn(sum_fb),
+            rd: format!("≤ {}", kn(sum_fv)),
+            util: f64::NAN,
+            ok: sum_fb <= sum_fv + 1e-9,
+        });
+        if sum_fb > sum_fv + 1e-9 {
+            out.util = f64::INFINITY;
+        }
+    }
     // 3.7 group
     if let Some(fv) = fv_rd {
         let sum_fb: f64 = fb_each.iter().map(|x| x.4).sum();
@@ -977,6 +1226,103 @@ mod tests {
         assert_eq!(w.a_need, 3.0);
         // t·fy/γM0 = 3·235 = 705 kN/m → a = 705/207,85 = 3,4 mm
         assert!((w.a_full - 3.4).abs() < 1e-9);
+    }
+
+    fn dims() -> Vec<ParamTable> {
+        let mut t = tables();
+        t.extend(fireparams::parse(
+            "#table stat_steel_bolt_dims\n#columns key\tP\tm\th_washer\tb125\tb200\tb_over\ttext\n\
+             M16\t2\t14,8\t3\t38\t44\t57\t\nM12\t1,75\t10,8\t2,5\t30\t36\t\t\n\
+             #table stat_steel_bolt_lengths\n#columns key\tvalue\ttext\n\
+             series\t12; 16; 20; 25; 30; 35; 40; 45; 50; 55; 60; 65; 70; 80; 90; 100; 110; 120; 130; 140; 150; 160\t\n\
+             protrusion_pitch\t1\t\ngrip_threads_plain\t1\t\ngrip_threads_preloaded\t4\t\nfit_thread_divisor\t3\t\n",
+        ));
+        t
+    }
+
+    /// M16 through 10 + 10 with one washer: l ≥ 20 + 3 + 14,8 + 2 =
+    /// 39,8 → 40, b = 38: the thread starts 2 mm under the head, the
+    /// shear plane at 10 mm lies in the thread.
+    #[test]
+    fn bolt_length_m16() {
+        let j = BoltJoint::default();
+        let r = bolt_length(&j, &dims());
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        assert!(
+            r.info.iter().any(|i| i.contains("M16 × 40")),
+            "{:?}",
+            r.info
+        );
+        assert!(r.info.iter().any(|i| i.contains("v závite")));
+        assert!(r.lines.iter().all(|l| l.ok), "{:?}", r.lines);
+        // assessed in the shank while the plane is in the thread: fails
+        let r = bolt_length(
+            &BoltJoint {
+                thread: false,
+                ..j.clone()
+            },
+            &dims(),
+        );
+        assert!(r.util.is_infinite());
+        // thick plates 40 + 40, 2 washers: l ≥ 80 + 6 + 14,8 + 2 = 102,8
+        // → 110, b 38: shank 72, plane at 3 + 40 = 43 in the shank
+        let thick = BoltJoint {
+            thread: false,
+            length: BoltLength {
+                plates: "40 + 40".into(),
+                washers: 2,
+                ..Default::default()
+            },
+            ..j.clone()
+        };
+        let r = bolt_length(&thick, &dims());
+        assert!(
+            r.info.iter().any(|i| i.contains("M16 × 110")),
+            "{:?}",
+            r.info
+        );
+        assert!(r.info.iter().any(|i| i.contains("v drieku")));
+        // thread in grip 86 − 72 = 14 ≥ 2; preloaded needs 8: ok
+        assert!(r.lines.iter().all(|l| l.ok), "{:?}", r.lines);
+        // a fit bolt through 40 + 20: l ≥ 66 + 14,8 + 2 → 90, shank 52;
+        // thread in the last plate 3 + 60 − 52 = 11 > 20/3
+        let fit = BoltJoint {
+            length: BoltLength {
+                fit: true,
+                plates: "40 + 20".into(),
+                ..thick.length.clone()
+            },
+            ..thick
+        };
+        let r = bolt_length(&fit, &dims());
+        assert!(
+            r.lines.iter().any(|l| l.what.contains("3.6.1(8)") && !l.ok),
+            "{:?}",
+            r.lines
+        );
+    }
+
+    /// AC 3.6.1(5): M12 in a 14 mm hole, bearing of the group above its
+    /// shear fails.
+    #[test]
+    fn m12_in_2mm_holes() {
+        let j = BoltJoint {
+            size: "M12".into(),
+            thread: false,
+            d0: 14.0,
+            t: 20.0,
+            e1: 60.0,
+            p1: 80.0,
+            v_ed: 10.0,
+            ..Default::default()
+        };
+        let r = bolts(&j, &tables());
+        let l = r
+            .lines
+            .iter()
+            .find(|l| l.what.contains("3.6.1(5)"))
+            .unwrap();
+        assert!(!l.ok, "{:?}", l);
     }
 
     /// AC:2009: an edge bolt of two columns close together takes

@@ -799,6 +799,7 @@ impl CreaBimApp {
                     || self.rebar_action(head, arg)
                     || self.steel_frame_action(head, arg)
                     || self.timber_joint_action(head, arg)
+                    || self.anchorage_action(head, arg)
                     || self.cooling_action(head, arg)
                     || self.air_balance_action(head, arg)
                     || self.ducts_action(head, arg)
